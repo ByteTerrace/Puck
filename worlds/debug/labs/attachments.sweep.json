@@ -1,5 +1,5 @@
 {
-  "note": "The attachment lab's composition switches, read as a window over their own timeline: puck bench frames worlds/debug/labs/attachments.puck --plan worlds/debug/labs/attachments.sweep.json --window. The figure is dressed with the first arm before the window opens, so the window holds the helm and arm switches alone.",
+  "note": "The attachment lab's composition switches, read as a window over their own timeline: puck bench route --world worlds/debug/labs/attachments.puck --route worlds/debug/labs/attachments.sweep.json --window. The figure is dressed with the first arm before the window opens, so the window holds the helm and arm switches alone.",
   "tour": {
     "prelude": [
       "world.wait bakes 300",

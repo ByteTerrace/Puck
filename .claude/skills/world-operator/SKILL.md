@@ -13,15 +13,14 @@ description: >-
 | Goal | Use |
 |---|---|
 | Validate `.puck` compilation offline without writing | `puck_compile` (MCP) or `puck lint <file>` |
-| Search `worlds/standard` templates and helpers | `puck_library` (MCP) or `puck library search <words>` |
-| Run `.puck` inline `test` blocks | `puck_test` (MCP) or `puck test <source-or-dir>` |
+| Search `worlds/standard` templates and helpers | `puck_library` (MCP) or `puck library <words>` |
+| Run `.puck` inline `test` blocks, canary proofs and disclosure fixtures | `puck_test` (MCP) or `puck test <source, canary dir, fixture or dir>` (`--plan` boots nothing) |
 | Inspect static map layout, elevation, spawn/walk reach | `puck map <world> --output <png>`, `puck reach <world>` |
 | Capture multi-camera stills + tolerance reference audit | `puck look <world> --attach <pid> [--reference]` |
 | Judge tick-pinned body/camera motion or sweeps | `puck motion`, `puck sweep` |
-| Prove disclosure noninterference or run canary checks | `puck disclosure`, `puck canary` |
 | Run live console commands and inspect/capture frames | `puck_worlds` → `puck_world_start` → `puck_world_start_wait` → `puck_exec` → `puck_capture_frame` → `puck_world_stop` |
-| Judge whether a change altered the work done (deterministic counts per backend) | `puck counters`, then `puck counters compare <before> <after>` |
-| Judge whether a change altered timing (the one timing judge) | `puck measure request` over `puck benchmark` or `puck bench frames`, then `puck measure run` |
+| Judge whether a change altered the work done (deterministic counts per backend) | `puck bench counters`, then `puck bench compare <before> <after>` |
+| Judge whether a change altered timing (the one timing judge) | `puck measure request` over a timed `puck bench` lane (`route`, `startup`, `world`, `loops`, `idle`), then `puck measure run` |
 | Read live GPU frame timings and pass counters | `puck_world_start(windowed: true, unbounded: true, measure: true)` + `world.gpu-timing` |
 
 ## Live World discipline and rules that bite

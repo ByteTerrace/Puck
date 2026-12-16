@@ -11,6 +11,11 @@ public static class FileWalk {
     // that is outside a git work tree or that git ignores. A root inside a work tree uses git's ignore rules
     // instead. Naming one as a root still walks it, and so does naming a file inside it.
     public static IReadOnlySet<string> SkipDirectories => CliTreeFiles.SkippedDirectories;
+    // The quarantined prior-art tree, read-only by AGENTS.md. The verbs that rewrite or judge live sources (format,
+    // migrate, lint) exclude it by name below a root (Quarantine); search and declarations read it as prior art. A root
+    // named inside it still walks it.
+    public const string QuarantineDirectory = "experimental";
+    public static IReadOnlyList<CliGlob> Quarantine { get; } = [new CliGlob(glob: QuarantineDirectory)];
 
     // The walk as a verb's help describes it, so no help text keeps a copy of the rules or the prune list.
     internal static string WalkSummary => $"""

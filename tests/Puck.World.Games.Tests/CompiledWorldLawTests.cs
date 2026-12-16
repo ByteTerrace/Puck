@@ -64,7 +64,7 @@ public sealed class CompiledWorldLawTests {
             actual: HashAfter(definition: cached.Admission.Definition, ticks: 30)
         );
         // Whether a boot finds a compiled world is the per-user cache's state, so it moves only the kinds classed
-        // Pacing: `puck counters` boots each backend's leg against one cache, and the leg that finds the other's
+        // Pacing: `puck bench counters` boots each backend's leg against one cache, and the leg that finds the other's
         // compiled world must read every deterministic count the first leg read.
         Assert.Equal(expected: DeterministicCounts(work: fresh.Work), actual: DeterministicCounts(work: cached.Work));
     }

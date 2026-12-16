@@ -600,7 +600,7 @@ public static partial class AzureCommand {
             // installed extensions over the silo it hosts. Both run from the version directory, as the units do.
             var log = Path.Combine(path1: fixture, path2: $"boot-{boot}.log");
             using var host = Puck.Abstractions.ChildProcess.StartRedirected(
-                arguments: ["world", "host", "serve", "--silo", Path.Combine(path1: fixture, path2: "silo.json"), .. ((boot == 1) ? [] : (string[])["--mcp", Path.Combine(path1: fixture, path2: "mcp.json")])],
+                arguments: ["silo", "serve", "--silo", Path.Combine(path1: fixture, path2: "silo.json"), .. ((boot == 1) ? [] : (string[])["--mcp", Path.Combine(path1: fixture, path2: "mcp.json")])],
                 fileName: executable,
                 workingDirectory: version
             );

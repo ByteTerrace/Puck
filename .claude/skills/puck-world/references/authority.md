@@ -12,7 +12,7 @@ Use this checklist when changing ingress submission, grants, `WorldStateDisclosu
 ## Disclosure, stream spans, and replay
 
 - **One disclosure door (`WorldStateDisclosure`, `WorldStateReadView`):** Never bypass filtered projections via command output, rule diagnostics, replay exports, or queries.
-- **Atomic span transitions (`WorldDeliveryCursor`, `WorldStreamIngress`):** Every cut, generation bump, bind, or close moves `WorldStreamStamp` atomically—closing the old span and withdrawing the mirror before opening the next—and ends observing views via `WorldViewAccess.Available` / `WorldViewGraphHost.BindAccess` / `WorldServer.DetachSessionSinks`. Verify with `puck disclosure`.
+- **Atomic span transitions (`WorldDeliveryCursor`, `WorldStreamIngress`):** Every cut, generation bump, bind, or close moves `WorldStreamStamp` atomically—closing the old span and withdrawing the mirror before opening the next—and ends observing views via `WorldViewAccess.Available` / `WorldViewGraphHost.BindAccess` / `WorldServer.DetachSessionSinks`. Verify with `puck test` on the disclosure fixtures (`puck test worlds/debug/*-disclosure.puck`).
 - **Replay boundaries (`WorldReplayTape`, `WorldHistory`):** Replays reproduce the server event stream captured at the authority boundary (`world.history`, `help replay`). External/provider observations enter only through recorded doors so replays match without live side effects.
 
 ## Boundary handoff and control

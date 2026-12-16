@@ -705,7 +705,7 @@ fractions agree on the Q16 grid, the lattice's bounds out to the carrier's ends,
 and a lattice step refused at them with its state unchanged;
 `CapsuleSweepCeilingLawTests` holds the validation refusal; the
 quarantined `experimental/tests/Puck.World.Canaries/thin-wall-sweep` script
-describes the running-World check but is not selected by `puck canary`.
+describes the running-World check; nothing runs a quarantined script.
 
 `FixedSurfaceQuery` is the nearest-surface-point primitive over the same
 collider vocabulary—the analytic anchor query climbing (surface attach) and

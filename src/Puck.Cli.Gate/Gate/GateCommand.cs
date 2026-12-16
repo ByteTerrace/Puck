@@ -40,11 +40,9 @@ public static class GateCommand {
     /// <returns>The command.</returns>
     public static Command Create(TimeProvider clock) {
         var mergeBaseOption = AffectedCommand.MergeBase(description: "Required. The branch the change lands on, such as origin/main or the integration branch your brief names; the change is read against its merge base with HEAD.");
-        var gpuOption = AffectedCommand.Gpu();
-
-        gpuOption.Description = "Add affected canaries (side by side, up to --gpu-jobs legs on the GPU), then device suites and docs citations, one step after another.";
+        var gpuOption = new Option<bool>(name: "--gpu") { Description = "Add the canaries the change reaches (puck test, up to --gpu-jobs legs on the GPU), then the device suites, docs citations and the windowed verbs check, one step after another: real-World and GPU work, so run it on a machine with no competing build or GPU load." };
         var gpuJobsOption = Canary.CanaryGpuJobs.Create();
-        var suiteJobsOption = AffectedSuites.Jobs();
+        var suiteJobsOption = GateSuites.Jobs();
         var command = new Command(
             description: "Build the solution and run the checks a branch's change needs, against its merge base.",
             name: Verb
@@ -53,14 +51,15 @@ public static class GateCommand {
         mergeBaseOption.Required = true;
         command.Detail(detail: (GatePlan.Detail() + $"""
 
-            Baseline steps run only when affected reaches their owning project or declared data inputs.
-            The affected step runs its suites side by side up to --suite-jobs. The chosen canaries, side by
-            side up to --gpu-jobs legs on the GPU, follow the baseline checks, only with --gpu.
-            Checks write nothing.
-            Before each heavy step, admission waits for disk headroom by host load's default thresholds.
+            The change is read and planned once, as puck affected plans it, before the first step; every
+            plan-driven step (suites, tests, canary manifests, docs check, baselines, canaries) takes the
+            plan's own items and is skipped when the plan chose none. The suites step runs the chosen
+            suites' CPU tests side by side, up to --suite-jobs, on the solution build. The format step checks
+            the changed sources pull-request format would format. Checks write nothing.
+            Before each heavy step, admission waits for disk headroom by admission's default thresholds.
             CPU load is advisory: a step runs whatever the CPU, and the gate prints a load over the threshold.
             A step that opens a device (the --gpu steps) also waits while the GPU's video memory is full beside another working device holder, and a heavy suite
-            ({string.Join(separator: ", ", values: HostProcesses.HeavyTestAssemblies)}, also inside affected --run) holds the shared
+            ({string.Join(separator: ", ", values: HostProcesses.HeavyTestAssemblies)}, in the suites step too) holds the shared
             heavy lease through admission and execution. Nested runs use serialized child leases after
             validating the ancestor holder, so they never wait on their own enclosing lease.
             A step waits at most {HostAdmission.Timeout.TotalMinutes:0} minutes and a heavy suite {CliLease.DefaultWait.TotalHours:0} hours, reporting when waiting

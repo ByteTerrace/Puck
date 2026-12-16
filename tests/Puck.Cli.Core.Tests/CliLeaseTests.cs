@@ -159,7 +159,6 @@ public sealed class CliLeaseTests : IDisposable {
         Assert.Contains("rebuild the CLI", refused.Message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.queue")));
         Assert.Equal((CliLease.Protocol + 1), CliLease.RecordedProtocol(root: m_root));
-        Assert.StartsWith("protocol: ", LeaseCommand.Render(clock: TimeProvider.System, root: m_root), StringComparison.Ordinal);
     }
     // Law: the newest CLI to queue raises the stamp under the admission lock, and a waiter already queued from an older CLI
     // leaves the queue by name on its next pass instead of waiting beside it.
@@ -460,81 +459,6 @@ public sealed class CliLeaseTests : IDisposable {
         await Assert.ThrowsAsync<ArgumentException>(testCode: async () => await CliLease.AcquireAsync(checkout: m_root, root: m_root, name: "gpu", holder: "", wait: TimeSpan.Zero, clock: TimeProvider.System, cancellationToken: Token));
         Assert.False(condition: Directory.Exists(path: m_root));
     }
-    [Fact]
-    public async Task TheCommandForwardsArgumentsAndFailureAndAlwaysReleases() {
-        var command = CliRoot.Compose(description: "Lease test", verbs: [LeaseCommand.Create(clock: TimeProvider.System, leaseRoot: m_root)]);
-        var args = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "exit 7" } : new[] { "/bin/sh", "-c", "exit 7" });
-
-        Assert.Equal(expected: 7, actual: await CliRoot.InvokeAsync(args: ["lease", "heavy", "--holder", "agents-slim", "--", .. args], root: command));
-        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: m_root, path2: "heavy")));
-        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--wait", "-1", "--", "dotnet", "--version"], root: command));
-        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--", "agents-slim-missing-executable"], root: command));
-        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu")));
-    }
-    // Law: heavy and GPU admission wait unreserved and reserve only on a nonwaiting reading with
-    // the lease held, bounded by what --wait left. A refusal starts nothing and releases the lease. The build lease and
-    // the quiet window (which settles on the same readings) take no admission of their own.
-    [Fact]
-    public async Task HeavyAndGpuLeasesWaitWithoutTheirLeaseAndARefusalStartsNothing() {
-        var asked = new List<(string Step, bool Device, bool Heavy, bool Held, bool Grant, TimeSpan? Bound)>();
-        var refuse = false;
-        HostAdmit admit = (_, step, device, heavySuite, bound, grant, _, _, _) => {
-            asked.Add(item: (step, device, heavySuite, Directory.Exists(path: Path.Combine(path1: m_root, path2: (device ? "gpu" : "heavy"))), grant, bound));
-
-            return Task.FromResult(result: !refuse);
-        };
-        var command = CliRoot.Compose(description: "Lease test", verbs: [LeaseCommand.Create(admit: admit, clock: TimeProvider.System, leaseRoot: m_root)]);
-        var args = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "exit 0" } : new[] { "/bin/sh", "-c", "exit 0" });
-
-        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "heavy", "--holder", "agents-slim", "--wait", "60", "--", .. args], root: command));
-        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--", .. args], root: command));
-        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "build", "--holder", "agents-slim", "--", .. args], root: command));
-        Assert.Equal(expected: 4, actual: asked.Count);
-        Assert.Equal(expected: ("lease heavy agents-slim", false, true, false), actual: (asked[0].Step, asked[0].Device, asked[0].Heavy, asked[0].Held));
-        Assert.InRange(actual: asked[0].Bound!.Value, low: TimeSpan.FromSeconds(seconds: 50), high: TimeSpan.FromSeconds(seconds: 60));
-        Assert.Equal(expected: ("lease gpu agents-slim", true, false, false, TimeSpan.Zero), actual: (asked[2].Step, asked[2].Device, asked[2].Heavy, asked[2].Held, asked[2].Bound!.Value));
-        Assert.Equal(expected: (true, false, true), actual: (asked[3].Device, asked[3].Heavy, asked[3].Held));
-        Assert.Equal(expected: [false, true, false, true], actual: asked.Select(selector: item => item.Grant).ToArray());
-        Assert.All(asked.Where(predicate: item => item.Grant), item => Assert.Equal(TimeSpan.Zero, item.Bound));
-
-        refuse = true;
-        var marker = Path.Combine(path1: m_root, path2: "ran");
-        var touch = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "mkdir", marker } : new[] { "/bin/mkdir", marker });
-
-        Assert.Equal(expected: 2, actual: await CliRoot.InvokeAsync(args: ["lease", "gpu", "--holder", "agents-slim", "--", .. touch], root: command));
-        Assert.False(condition: Directory.Exists(path: marker));
-        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu")));
-    }
-    [Fact]
-    public async Task CancellingTheCommandKillsItsChildBeforeReleasingTheLease() {
-        Directory.CreateDirectory(path: m_root);
-        var ready = new TaskCompletionSource<int>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
-        using var watcher = new FileSystemWatcher(filter: "child-*", path: m_root);
-
-        watcher.Created += (_, change) => {
-            if (int.TryParse(s: change.Name?[6..], result: out var pid)) { ready.TrySetResult(result: pid); }
-        };
-        watcher.EnableRaisingEvents = true;
-        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
-        var marker = Path.Combine(path1: m_root, path2: "child-");
-        var args = (OperatingSystem.IsWindows()
-            ? new[] { "powershell.exe", "-NoProfile", "-NonInteractive", "-Command", (("[void][IO.Directory]::CreateDirectory('" + marker.Replace(newValue: "''", oldValue: "'")) + "' + $PID); Start-Sleep -Seconds 60") }
-            : new[] { "/bin/sh", "-c", (("mkdir '" + marker.Replace(newValue: "'\\''", oldValue: "'")) + "'$$; sleep 60") });
-        var command = CliRoot.Compose(description: "Lease test", verbs: [LeaseCommand.Create(clock: TimeProvider.System, leaseRoot: m_root)]);
-        var parsed = command.Parse(args: ["lease", "gpu", "--holder", "agents-slim", "--", .. args]);
-        var run = parsed.InvokeAsync(configuration: CliRoot.Invocation(), cancellationToken: cancellation.Token);
-        int pid;
-
-        try { pid = await ready.Task.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 15), cancellationToken: Token); } finally { await cancellation.CancelAsync(); }
-        Assert.Equal(expected: 130, actual: await run);
-        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu")));
-        try {
-            using var child = Process.GetProcessById(processId: pid);
-
-            Assert.True(condition: child.HasExited);
-        } catch (ArgumentException) { }
-    }
-
     // This process, recognized by its id and start ticks, as an acquisition nested under a lease this process holds sees its
     // holder; a holder file naming any other start ticks is another process.
     private static bool Self(int pid, long ticks) {

@@ -2,6 +2,7 @@ using Puck.Confinement;
 using System.CommandLine;
 using System.Text.Json.Nodes;
 using Puck.Cli.Format;
+using Puck.Cli.Source;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Formatting;
 using Puck.Transpiler.Parsing;
@@ -201,13 +202,15 @@ public static class PuckMigrateCommand {
 
         return 2;
     }
-    private static IReadOnlyList<string> Sources(string fullPath) => (Directory.Exists(path: fullPath)
-        ? [.. Directory.GetFiles(
-            path: fullPath,
-            searchOption: SearchOption.AllDirectories,
-            searchPattern: "*.puck"
-        ).Order(comparer: StringComparer.Ordinal)]
-        : [fullPath]
+    // The .puck sources under a path, chosen by the CLI's file walk (FileWalk): what git tracks or leaves unignored, never
+    // build output, another agent's worktree, or the read-only experimental/ quarantine below the path; a named file is
+    // that file. Null when the path names nothing (already reported).
+    private static IReadOnlyList<string>? Sources(string fullPath) => FileWalk.Enumerate(
+        exclude: FileWalk.Quarantine,
+        extension: ".puck",
+        include: [],
+        roots: [fullPath],
+        verb: "migrate"
     );
     /// <summary>Returns why <paramref name="path"/> could not be opened for writing, or <see langword="null"/>.</summary>
     private static string? Unwritable(string path) {
@@ -479,22 +482,15 @@ public static class PuckMigrateCommand {
             );
         }
 
-        var fullPath = Path.GetFullPath(path: path);
-
-        if (
-            !Directory.Exists(path: fullPath) &&
-            !File.Exists(path: fullPath)
-        ) {
-            Console.Error.WriteLine(value: $"error: Path '{path}' not found.");
-
-            return 2;
+        if (Sources(fullPath: Path.GetFullPath(path: path)) is not { } sources) {
+            return CliExit.Refused;
         }
 
         if (migration.ProvesAcrossSources) {
-            return Across(check: check, keep: keep, migration: migration, sources: Sources(fullPath: fullPath));
+            return Across(check: check, keep: keep, migration: migration, sources: sources);
         }
 
-        var plans = Sources(fullPath: fullPath)
+        var plans = sources
             .Select(selector: source => Planned(
                 migration: migration,
                 path: source

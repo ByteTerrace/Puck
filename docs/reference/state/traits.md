@@ -545,7 +545,7 @@ outside the domain refuses the write), a transform only while every row it
 resolves to reads whole (a live key's row, a zone's token domain, a pool's
 fields), and a spatial guard only while every placement any spatial read could
 observe has dependencies that read whole, whatever region it names.
-`puck disclosure worlds/debug/disclosure-probe.puck` compares a second seat's and two sessions' answers with zero, one
+`puck test worlds/debug/disclosure-probe.puck` compares a second seat's and two sessions' answers with zero, one
 and two hidden cells.
 [State in Puck.World](worlds.md) describes the disclosure tiers.
 

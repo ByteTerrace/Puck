@@ -8,18 +8,13 @@ using Puck.Cli.Automation;
 using Puck.Cli.Baselines;
 using Puck.Cli.Branding;
 using Puck.Cli.Bench;
-using Puck.Cli.Canary;
-using Puck.Cli.CartridgeCost;
 using Puck.Cli.Channel;
-using Puck.Cli.Counters;
 using Puck.Cli.Deps;
 using Puck.Cli.Docs;
 using Puck.Cli.Export;
 using Puck.Cli.Format;
 using Puck.Cli.Gate;
 using Puck.Cli.Host;
-using Puck.Cli.Lanes;
-using Puck.Cli.Laws;
 using Puck.Cli.Locks;
 using Puck.Cli.Look;
 using Puck.Cli.Map;
@@ -28,15 +23,17 @@ using Puck.Cli.Motion;
 using Puck.Cli.NuGet;
 using Puck.Cli.Official;
 using Puck.Cli.Packaging;
+using Puck.Cli.Profile;
 using Puck.Cli.PullRequest;
-using Puck.Cli.Qualification;
 using Puck.Cli.Scan;
 using Puck.Cli.Schema;
 using Puck.Cli.Search;
 using Puck.Cli.Shaders;
+using Puck.Cli.Soak;
 using Puck.Cli.Sweep;
+using Puck.Cli.Test;
 using Puck.Cli.WasmStdlib;
-using Puck.Cli.WorktreeReport;
+using Puck.Cli.Worktrees;
 
 namespace Puck.Cli;
 
@@ -66,7 +63,7 @@ public static class PuckRootCommand {
         if (CliExtensions.TryCreateVerb(clock: clock, command: out var command, extension: verb.Extension, name: verb.Name, reason: out var reason)) { return command; }
         return new UnavailableVerb(description: verb.Description, name: verb.Name, reason: () => reason);
     }
-    // The bench lanes read the host through the probe `puck host load`, the gate and the leases use, made on first use so
+    // The bench lanes read the host through the probe `puck lease load`, the gate and the leases use, made on first use so
     // a verb that measures nothing never pays its process walk.
     private static BenchHostSample BenchHost() {
         Puck.Cli.Host.HostProbe? probe = null;
@@ -81,6 +78,9 @@ public static class PuckRootCommand {
             }
         };
     }
+    /// <summary>The verbs whose measured commands <c>puck measure</c> runs: every timed bench lane, and the sweep.</summary>
+    /// <returns>The verbs, made afresh.</returns>
+    public static IEnumerable<Command> MeasuredCommands() => [BenchRunner.Create(), SweepCommand.Create()];
     /// <summary>Every checked-in generated file's product: the one registry <c>puck generate</c> holds, which the gate
     /// and CI check.</summary>
     /// <param name="clock">The CLI host's clock.</param>
@@ -104,22 +104,15 @@ public static class PuckRootCommand {
     /// <param name="schemaBootstrap">Whether this is the schema bootstrap binary, which carries only <c>generate schema</c>.</param>
     /// <returns>The root command.</returns>
     public static RootCommand Create(TimeProvider clock, string? invoked, bool schemaBootstrap) {
-        var shaders = ShadersCommand.Create();
-        shaders.Subcommands.Add(ShadeCompileCommand.Create());
         Command[] verbs = (schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : [
             AffectedCommand.Create(),
-            AgentsCommand.Create(),
             ArchitectureCommand.Create(),
             ArtifactsCommand.Create(),
             AssembleCommand.Create(),
             .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
             AnatomyCommand.Create(),
             BenchRunner.Create(sampleHost: BenchHost()),
-            BenchmarkCommand.Create(sampleHost: BenchHost()),
-            CanaryCommand.Create(),
-            CartridgeCostCommand.Create(),
             ChannelCommand.Create(clock: clock),
-            CountersCommand.Create(),
             DeclarationsCommand.Create(),
             DeploymentCommand.Create(clock: clock),
             DepsCommand.Create(),
@@ -129,28 +122,27 @@ public static class PuckRootCommand {
             FormatCommand.Create(),
             GenerateCommand.Create(products: Products(clock: clock)),
             GateCommand.Create(clock: clock),
-            HostCommand.Create(),
-            LanesCommand.Create(clock: clock),
-            LawsCommand.Create(),
-            LeaseCommand.Create(admit: HostAdmission.For(clock: clock), clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
+            LeaseCommand.Create(clock: clock),
             LocksCommand.Create(),
             LookCommand.Create(),
-            MeasureCommand.Create(clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
+            MeasureCommand.Create(clock: clock, measured: MeasuredCommands, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
             McpCommand.Create(),
             MapCommand.Create(),
             MotionCommand.Create(),
             NuGetCommand.Create(),
             OfficialCommand.Create(),
+            ProfileCommand.Create(),
             PullRequestCommand.Create(),
-            QualifyCommand.Create(),
             ReferencesCommand.Create(),
             ScanCommand.Create(),
             SearchCommand.Create(),
-            shaders,
+            SetupCommand.Create(),
+            ShadersCommand.Create(composed: WorldsRoot.ShaderVerbs()),
             SiloCommand.Create(clock: clock),
+            SoakCommand.Create(),
             SweepCommand.Create(),
-            SymbolCommand.Create(),
-            WorktreeReportCommand.Create(clock: clock),
+            TestCommand.Create(),
+            WorktreesCommand.Create(clock: clock),
             .. WorldsRoot.Verbs(),
         ]);
 

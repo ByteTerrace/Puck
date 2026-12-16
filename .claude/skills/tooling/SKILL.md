@@ -15,7 +15,8 @@ description: >-
 | Architecture gate & closure | `ArchitectureModel`, `ArchitectureGraph`, `PuckArchitectureGate` (`build/Puck.Architecture.targets`, `build/Architecture.props`). Enforce policy over resolved transitive references; report declared edges separately. |
 | Build identity & stamps | `AssemblyReach`, `SourceTreeStamp`, `BuildStamp`, `MeshBuildIdentity` (include shared `build/` task sources in compile/cache inputs). |
 | CLI verbs & generated artifacts | `PuckRootCommand`, `SchemaCommand`, `DepsCommand`, `LockFiles`, `CliGeneratedSection`, `CliGeneratedFile`, `CandidateCliInstall`, `AssemblePlayerCommand`, `ReleaseChannelHost`. |
-| Host admission & leases | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission`, `HostAdmission`, `HostIdleness`. |
+| Host admission & leases | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission`, `HostAdmission`, `HostIdleness`, and `LeaseCommand` (`puck lease`; `lease load` reads what admission judges). |
+| Checkout setup | `SetupCommand` (`puck setup`: the `.agents/skills` link and `core.hooksPath`). |
 | Confined I/O, atomic writes, Git/Markdown | `ConfinedDirectory`, `AtomicFile`, `PuckPaths`, `CliGit`, `MarkdownFence`; see [file and process helpers](references/file-helpers.md). |
 
 ## Hazards that bite
@@ -32,7 +33,7 @@ description: >-
 puck generate schema --bootstrap  # regenerate schema + TS world types after model changes
 puck generate --check             # verify every generated product that builds nothing (gate & CI run it)
 puck architecture --check         # verify declared layering + docs/project-map.md (PuckArchitectureGate enforces)
-puck docs links                   # verify links, anchors, symbols, rot, skill lint & AGENTS.md budget
+puck docs check                   # verify links, anchors, symbols, rot, skill lint & AGENTS.md budget
 ```
 
 See [CLI reference](../../../docs/reference/cli.md), [contributing](../../../docs/contributing.md), and [file helpers](references/file-helpers.md).

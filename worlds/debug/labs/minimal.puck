@@ -7,7 +7,7 @@
 // benchmark's remote pair and four-seat runs.
 //
 //   dotnet run --project src/Puck.World -c Release -- --world worlds/debug/labs/minimal.puck
-//   puck benchmark --world worlds/debug/labs/minimal.puck --route walk
+//   puck bench route --world worlds/debug/labs/minimal.puck --route walk
 schema: "puck.world.definition.v1"
 documentId: "lab-minimal"
 

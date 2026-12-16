@@ -45,9 +45,11 @@ public static class CacheCommand {
 
         unused.Required = true;
         var prune = new Command(
-            description: """
-            Remove every file of a shader compiler cache that no compile has used for --unused-minutes.
+            description: "Remove every file of a shader compiler cache that no compile has used for --unused-minutes.",
+            name: "prune"
+        ) { cache, unused };
 
+        prune.Detail(detail: """
             A compile stamps each cache entry and duration record it reads, and publishing writes a
             new one, so a file's last write time is when a compile last used it. Prune removes each
             entry (*.spv, *.dxil), each abandoned staged publication (*.tmp) and each duration record
@@ -55,9 +57,7 @@ public static class CacheCommand {
             cache, builds, then prunes with a bound longer than the job before it saves, so the saved
             cache holds what that job's builds used. Exit 0 pruned (a missing cache holds nothing),
             2 an invalid bound.
-            """,
-            name: "prune"
-        ) { cache, unused };
+            """);
 
         prune.SetAction(action: result => Run(
             cacheDirectory: Path.GetFullPath(path: (result.GetValue(option: cache) ?? ShaderCompiler.DefaultCacheDirectory)),

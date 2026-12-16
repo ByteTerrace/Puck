@@ -425,7 +425,7 @@ takes a still of each exhibit it shows, beside its screen and its prototype's
 mesh audit: the old debug world's walkthrough (prior art in
 `experimental/debug-world/walkthrough-tests.puck`) held the programs and its sweep's
 route stops played them; the benchmark's exhibits route replaces both
-([`puck benchmark`](../../docs/reference/cli.md#puck-benchmarkthe-route-benchmark)).
+([`puck bench route`](../../docs/reference/cli.md#puck-bench-route)).
 
 Every inspection the debug world offers works on an exhibit:
 

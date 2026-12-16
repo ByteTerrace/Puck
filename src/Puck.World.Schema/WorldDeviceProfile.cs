@@ -29,7 +29,7 @@ namespace Puck.World;
 /// <param name="FrameBar">The device's frame bar: the window size its frame time is judged at and the rate it must hold
 /// there. A host started with <c>--frame-bar</c> opens its window at this size, and a benchmark run judges its iterations
 /// against this rate's period. Absent where the world states no bar for the device.</param>
-/// <param name="Rules">What the device spends on each quantity the rule work sheet prices, as <c>puck bench rules</c>
+/// <param name="Rules">What the device spends on each quantity the rule work sheet prices, as <c>puck bench calibrate rules</c>
 /// measured it there. Rule admission converts the sheet to time with each device's figures and holds the slowest device
 /// the world authors to the tick's rule budget (<see cref="WorldRuleTimePricing"/>); a device without figures is priced
 /// at the slowest calibrated device's, and says so.</param>

@@ -1,4 +1,4 @@
-// The gallery's kit pieces, each as a creation of its own so `puck mesh preview --world worlds/debug/gallery-kit.puck
+// The gallery's kit pieces, each as a creation of its own so `puck creation preview --world worlds/debug/gallery-kit.puck
 // --prototype <id>` judges its form in seconds without a World.
 
 schema: "puck.world.definition.v1"

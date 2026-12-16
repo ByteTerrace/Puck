@@ -35,7 +35,7 @@ between extensions, refuses startup by name. The silo exposes fixed-row Console
 sessions as `IControlSessionHost`; it has no MCP project or package dependency.
 `--mcp <remote.json>` names the control configuration for
 the installed hosted control, [Puck.Mcp](../Puck.Mcp/README.md#host-extension),
-and is refused when none is installed; `puck mcp --silo <path> --http <remote.json>`
+and is refused when none is installed; `puck silo serve --silo <path> --mcp <remote.json>`
 runs the same composition. The host admits the validated issuer/subject through explicit OAuth admission and stamps the resulting Peer generation on commands. Replica disclosure authorizes text reads; writes require ordinary row grants. Remote sessions cannot use local administrative verbs. Row retirement closes all of its
 attached Console sessions, including queued commands and waits.
 Discovery runs on the ordinary command pump and filters registered help through

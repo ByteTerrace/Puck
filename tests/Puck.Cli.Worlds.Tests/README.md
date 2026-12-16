@@ -14,13 +14,11 @@ member publishes none of them, and that `--output` names their directory. It als
 the semantic-validation gate on an update, stale-byte refusal without output replacement, and a document written away
 from its source naming its asset and graph files from where it lands.
 
-`TestCommandLawTests`, `TestCommandCompositionLawTests`, `TestCommandParlorLawTests`, the schedule laws and `CompositionBootLawTests` boot the real `Puck.World` executable out
-of its own Release output, so the suite builds that project first; nothing here links against it. Quarantined: every
-one of those that boots a verdict world, a game or a `worlds/` package, with `ScheduledStepVocabularyLawTests`,
-`WorldListenRefusalLawTests`, `SkyBaselineFixtureLawTests` and the shipped-world laws of
-`WorldDocumentOutputLawTests`, lives in `experimental/tests/Puck.Cli.Worlds.Tests/`;
-`TestCommandLawTests` keeps runner isolation, sibling export and refusal-reporting
-invariants here, including scoped inputs denied authority.
+The laws that boot the real `Puck.World` executable out of its own Release output build that project first; nothing
+here links against it. Quarantined: every one that boots a verdict world, a game or a `worlds/` package, with
+`ScheduledStepVocabularyLawTests`, `WorldListenRefusalLawTests`, `SkyBaselineFixtureLawTests` and the shipped-world
+laws of `WorldDocumentOutputLawTests`, lives in `experimental/tests/Puck.Cli.Worlds.Tests/`. `puck test`'s laws live
+with the verb in [`Puck.Cli.Runs.Tests`](../Puck.Cli.Runs.Tests/README.md).
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 

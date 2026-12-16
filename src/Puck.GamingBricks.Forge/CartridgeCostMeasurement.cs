@@ -34,7 +34,7 @@ public readonly record struct CartridgeCostCapacity(CartridgeCostShape Shape, in
 /// emitter's instructions.
 /// <para>
 /// The package holds no machine, so the caller supplies one: a function that compiles a probe for its target, boots it,
-/// runs the given frames with no input held, and returns the byte variable <see cref="Ticks"/>. <c>puck cartridge-cost</c>
+/// runs the given frames with no input held, and returns the byte variable <see cref="Ticks"/>. <c>puck bench calibrate cartridges</c>
 /// supplies both real machines; fold the capacities it reports into <see cref="CartridgeCost"/>'s weights and
 /// <see cref="CartridgeCostProfile"/>'s reservations.
 /// </para>

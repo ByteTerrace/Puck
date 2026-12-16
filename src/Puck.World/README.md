@@ -178,7 +178,7 @@ Use `linux-x64` for a Linux desktop. World publishes with
 precompilation to reduce first-use JIT work. This makes publishing slower and
 assemblies larger; ordinary `dotnet build` and `dotnet run` still use IL, which
 compiles every method a boot calls. The tools' World build store (the World
-`puck_world_start`, `puck canary` and `puck test` boot) publishes the
+`puck_world_start` and `puck test` boot) publishes the
 checkout's portable build this way, one image per assembly, each made again
 only when its assembly changed. `-p:PublishReadyToRun=false` opts out for a comparison. The plain restore
 prepares both desktop runtime graphs and the compiler pack in World's own
@@ -278,8 +278,8 @@ choice `--backend directx|vulkan` (Direct3D 12 is the Windows default),
 because changing APIs rebuilds the whole render host. `--debug-layers [basic|full]`
 creates the device with its backend's validation, printing `[vulkan-debug]` or
 `[d3d12-debug]` lines and naming the device's objects. A bare flag is `basic`, the
-API layer (on Vulkan with synchronization validation), which `puck canary
---debug-layers` and `puck qualify` pass; `full` adds the GPU's own checks
+API layer (on Vulkan with synchronization validation), which `puck soak` passes
+for the backends its profile lists; `full` adds the GPU's own checks
 (Direct3D 12 GPU-based validation, Vulkan GPU-assisted validation and best
 practices), at the cost of minutes of pipeline instrumentation and much slower
 frames ([Direct3D 12](../../docs/rendering/directx.md#validation),
@@ -394,8 +394,8 @@ one followed by trailing bytes, is refused at boot by name. A fresh challenge au
 and binds every connection to its claimed source-authority namespace before any
 observe, reserve, commit, status, intent, or submission operation is accepted;
 omitting the key disables federation by name while leaving ordinary admitted
-peer listening available. `puck canary` creates a run-scoped key for every
-runner-owned authority pair.
+peer listening available. `puck federate` stages a key for every
+authority of a federation it stages.
 
 **Hosted Puck.** Sign in with a ByteTerrace API Users account. An install from
 the [player channel](../../docs/contributing.md) carries the
@@ -830,7 +830,7 @@ names an instance of a
 [frame graph](../../docs/reference/shaders.md#frame-graphs) and its source: a
 `puck.render.graph.v1` graph document, a one-off HLSL shader read as a
 one-pass graph, or a shader package directory written by
-`puck shaders package`, which loads from its precompiled binaries with its
+`puck shaders pipeline --output`, which loads from its precompiled binaries with its
 source tree gone and no compiler on the machine. A document or shader source
 loads the package `puck assemble worlds` stored for it in `packages/` beside the
 booted document when one matches, which is every source a compiled package's
@@ -986,7 +986,7 @@ states the contract.
 A row naming a package reads the same way:
 
 ```text
-puck shaders package tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/packages/ink
+puck shaders pipeline tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/packages/ink
 pipeline.load ink ../../../../artifacts/packages/ink
 pipeline.wait ink installed
 ```
@@ -1037,8 +1037,8 @@ Exactly one outcome follows on stderr:
 `[pipeline: <name> wait <phase> reached]`, `… failed: <why>`,
 `… unsupported: <why>`, or `… timed out after <seconds>s: <state>`. A load
 refused because a shader tool is absent reports `[pipeline: <name> unsupported:
-…]`. The `pipeline-*` canaries drive these phases
-offscreen on both backends; see [`puck canary`](../../docs/reference/cli.md#puck-canaryreal-world-behavioral-proofs).
+…]`. The quarantined `pipeline-*` canaries under `experimental/tests/Puck.World.Canaries`
+describe these phases offscreen on both backends, a shape `puck test` no longer runs.
 
 `pipeline.load <name> <source> [camera]` authors a row through normal world
 validation. The rendered host creates it only after the mutation is accepted.
@@ -2613,7 +2613,7 @@ nothing is refused and lists the sources. `--json` prints one line:
 `{"sources":[{"name":…,"counts":{"<kind>":<value>}}],"gpu":{"device":{…},"capabilities":{…},"nodes":[…]},"allocation":{"gcMode":…,"windows":{…}},"kinds":{"<kind>":{"unit":…,"class":…}}}`.
 The `kinds` legend gives every reported kind's unit and class
 (`deterministic`, `per-backend-deterministic` or `pacing`), which
-`puck counters` reads to tag each count.
+`puck bench counters` reads to tag each count.
 A headless host has no `gpu` section. Totals only go up; read twice and subtract
 for a window. A peak kind has `"peak":true` in the legend and holds the largest
 value one staging or build raised since `world.counters <source-or-prefix>
@@ -2939,18 +2939,18 @@ while another capture is pending, the record is still written and the echo says
 no capture was armed. It is bindable, so a binding row or a document-authored
 command (the debug world's `gallery.flag`) may call it.
 
-Committed, re-runnable proofs cover most load-bearing seams as `puck canary`
-manifests under `tests/Puck.World.Canaries/`—`sdf-decode-sign-refusal`
+Canary manifests quarantined under `experimental/tests/Puck.World.Canaries/`
+describe most load-bearing seams—`sdf-decode-sign-refusal`
 (all twelve builder-mirrored sign fields) and `world-seat-binding-recompose`
 (a forced seat recompose against a registered command, cleanly, with no
-binding-narration) among them—see the
-[`puck canary` reference](../../docs/reference/cli.md#puck-canaryreal-world-behavioral-proofs)
-for the `stream` override that lets a `world.grant` claim bind its
+binding-narration) among them; a canary is a `puck test` path once it is live
+again. See the [canary proofs](../../docs/reference/cli.md#canary-proofs) and the
+manifest loader for the `stream` override that lets a `world.grant` claim bind its
 stderr-narrated confirmation. Strict-parse and mutation-all-or-nothing are
 proved in-process by
 `tests/Puck.World.Schema.Tests/StrictParseLawTests.cs` and
 `tests/Puck.World.Server.Tests/MutationAllOrNothingLawTests.cs`,
-and cited repository paths are checked by `puck docs links`.
+and cited repository paths are checked by `puck docs check`.
 `four-corners-sharded` is the stronger five-authority federation proof: four
 ground worlds plus the floating island, each its own real process on its own
 dynamic loopback endpoint, with one human-driven body ringing all four

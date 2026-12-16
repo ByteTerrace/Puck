@@ -743,7 +743,7 @@ rule, a new game, and the computer arranging, taking and playing);
 glass (the computer at both empty chairs, a seated player's selection and swap,
 READY and a move, the cancel button, the pieces put away); and
 [`hidden-ranks-disclosure.puck`](../debug/hidden-ranks-disclosure.puck) is the
-noninterference fixture (`puck disclosure`) that changes red's ranks and holds that
+noninterference fixture (`puck test`) that changes red's ranks and holds that
 blue's seat is handed the same bytes.
 [`poker-tests.puck`](../debug/poker-tests.puck),
 [`poker-computer-tests.puck`](../debug/poker-computer-tests.puck) and
@@ -753,7 +753,7 @@ betting, side pots, showdowns and computer, and its glass.
 [`dominoes-station-tests.puck`](../debug/dominoes-station-tests.puck) and
 [`dominoes-disclosure.puck`](../debug/dominoes-disclosure.puck) hold draw
 dominoes' rules, its holodeck tiles and racks at the glass, and its
-noninterference proof (`puck disclosure worlds/debug/dominoes-disclosure.puck`);
+noninterference proof (`puck test worlds/debug/dominoes-disclosure.puck`);
 [`snake-tests.puck`](../debug/snake-tests.puck) and
 [`snake-station-tests.puck`](../debug/snake-station-tests.puck) hold Snake's
 uncapped growth, collisions, wrap, versus play, speed-up, best score, sub-tick

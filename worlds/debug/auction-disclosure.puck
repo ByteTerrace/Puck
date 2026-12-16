@@ -1,4 +1,4 @@
-// The auction table (auction.puck) as a fixture of the noninterference harness: `puck disclosure
+// The auction table (auction.puck) as a fixture of the noninterference harness: `puck test
 // worlds/debug/auction-disclosure.puck` boots one world per variant of auction-disclosure.disclosure.json beside it. A lot
 // opens at tick 2 in every world; the variants seal seat 3's bid (or none, or another amount) through the operator, and
 // seat 2 bids, reads and is drawn on the same way in each, with a replica and a presentation session watching. The run

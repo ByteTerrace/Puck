@@ -995,7 +995,10 @@ and free of overlap, and pins the roles case by case.
 The diagnostics the server publishes and the ones `puck lint` prints are both
 `Validation/WorldSourceDiagnostics`: a compile through `WorldCompiler.Compile` and the lint (the source tier), then
 the engine's validation of the composed world when the document is a root and the reference lint (the semantic
-tier). `puck lint` always runs both. A buffer with no file path
+tier). `puck lint` always runs both, and adds for a root the checks `puck compile` makes of what a running
+World would refuse once it starts (`WorldReachChecks`: its tests' expectations and every document its references
+reach, `WorldSemanticValidator.ValidateRuntimeReach`), which an editor's diagnosis leaves out for their cost. A buffer
+with no file path
 cannot compose an import, so a document naming one is diagnosed no further than its lowering; a
 document naming none is validated as it stands. A source in another vocabulary is parsed with that vocabulary and
 handed to the dispatcher the host supplied, which is how a cartridge is diagnosed.

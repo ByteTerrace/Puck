@@ -172,7 +172,7 @@ from the building plan and uses the lift buttons to move between storeys.
 Every crossing uses the seat's controls from a fixed start. Check `arrival`
 for each chapter. A run can finish after a failed approach. Read the end stamp in the report
 before using the figures. The
-[route benchmark's reference](../../docs/reference/cli.md#puck-benchmarkthe-route-benchmark)
+[route benchmark's reference](../../docs/reference/cli.md#puck-bench-route)
 gives the commands and report layout.
 
 ## What was taken out
@@ -1102,7 +1102,7 @@ The pieces that repeat are the standard's
 stamped by the shell and the displays: the display plinth, the branched pier, the window bay,
 the fan shade, the balustrade, the lattice, the planter, the bench and the banner.
 [`gallery-kit.puck`](../debug/gallery-kit.puck) holds one of each for
-`puck mesh preview`. A piece bakes once however many times the plan stamps it.
+`puck creation preview`. A piece bakes once however many times the plan stamps it.
 
 The fan shades are moving parts. Each leaf swings about its hub on one driver
 that follows its level's `hallBlinds` cell, so `gallery.blinds <level> Down`

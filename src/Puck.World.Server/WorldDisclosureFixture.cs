@@ -51,7 +51,7 @@ public sealed record WorldDisclosureLeg(string Variant, string Observer, IReadOn
 
 /// <summary>
 /// A noninterference fixture: the <c>&lt;world&gt;.disclosure.json</c> beside a world that says how to build a pair of
-/// it identical except for hidden state, and which non-operator principals to observe. <c>puck disclosure</c> boots one
+/// it identical except for hidden state, and which non-operator principals to observe. <c>puck test</c> boots one
 /// world per variant (and the first variant twice, as the control), drives the same inputs in each, and compares what
 /// every observed principal received.
 /// </summary>

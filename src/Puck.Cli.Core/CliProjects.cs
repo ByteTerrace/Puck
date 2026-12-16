@@ -2,7 +2,7 @@ using Puck.Abstractions;
 
 namespace Puck.Cli;
 
-/// <summary>Finds the single project owning a directory, with an optional boundary for a disposable proof tree.</summary>
+/// <summary>Finds the single project owning a directory, with an optional boundary the search never leaves.</summary>
 public static class CliProjects {
     /// <summary>The one project file in the nearest directory (from <paramref name="start"/> up) that holds any, or
     /// <see langword="null"/> when that directory holds several: ambiguity never selects a more distant project.</summary>

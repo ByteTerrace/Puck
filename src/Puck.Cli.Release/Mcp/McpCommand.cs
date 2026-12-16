@@ -3,12 +3,13 @@ using Puck.Mcp;
 
 namespace Puck.Cli.Mcp;
 
-// The `puck mcp` verb: two exclusive hosting shapes, one process each — a local stdio operator attachment, or the
-// OAuth-protected HTTP extension composed over an owned World silo. The command validator is what guarantees a
-// complete pair reaches RunAsync, so the branch there reads a non-null path without re-checking its partner.
+// The `puck mcp` verb: serves the Puck operator tools to an MCP client over stdio from a checkout. `operator` is what a
+// client launches; `install` activates a completed local build into a launcher install root; `worker` is the backend the
+// installed stub starts behind a persistent `operator` front. The hosted, OAuth-protected remote MCP is the silo's
+// (`world host serve --silo <silo.json> --mcp <configuration.json>`), never this verb's.
 public static class McpCommand {
     // Starts one World through the CLI's one World launch (WorldLaunch). The build comes from the same content-keyed
-    // store `puck test` and `puck canary` use: an unchanged source state reuses its build, a changed one is built once (into
+    // store `puck test` uses: an unchanged source state reuses its build, a changed one is built once (into
     // the store, never over the checkout's bin/Release, which a running World may hold open), and a concurrent build of one
     // state is shared; a World that opens a device on Vulkan or a backend its document picks builds with SPIR-V, and one started with direct3dAgility carries the Agility SDK's D3D12 folder (a publish drops it otherwise). The build
     // blocks, so it runs on its own thread; a cancelled start abandons it and releases whatever it finishes with. The build
@@ -141,7 +142,7 @@ public static class McpCommand {
             reservation?.Dispose();
             build.Dispose();
 
-            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the whole of the start's {world.Wait.TotalSeconds:0}-second timeout, so no World was started. Retry the start when `puck host load` reports CAPACITY.");
+            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the whole of the start's {world.Wait.TotalSeconds:0}-second timeout, so no World was started. Retry the start when `puck lease load` reports CAPACITY.");
         } catch {
             reservation?.Dispose();
             build.Dispose();
@@ -194,7 +195,7 @@ public static class McpCommand {
 
         lock (LibraryGate) {
             if ((HeldLibrary is not { } held) || (held.Newest != newest) || (held.Files != files.Length)) {
-                var (indexed, failed) = Puck.Cli.Library.LibraryCommand.Index(directory: directory);
+                var (indexed, failed) = (Puck.Cli.Library.LibraryCommand.Index(directory: directory) ?? ([], [directory]));
 
                 HeldLibrary = (newest, files.Length, indexed, failed);
             }
@@ -231,7 +232,9 @@ public static class McpCommand {
         var transcript = new StringWriter();
         int exit;
 
-        using (RoutedConsole.Capture(into: TextWriter.Synchronized(writer: transcript))) {
+        var captured = TextWriter.Synchronized(writer: transcript);
+
+        using (CliConsole.Bind(error: captured, output: captured)) {
             try {
                 exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, paths: [path], reproduce: request.Reproduce);
             } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)) {
@@ -245,31 +248,6 @@ public static class McpCommand {
     // The worker's standard output and error. Standard output is the protocol's alone, so a stray write from any code a
     // call runs lands on standard error; a call that opens a capture (puck_test) receives what its own flow writes, on
     // either stream, and nothing another call writes meanwhile.
-    private sealed class RoutedConsole(TextWriter fallback) : TextWriter {
-        private static readonly AsyncLocal<TextWriter?> Open = new();
-
-        public override System.Text.Encoding Encoding => fallback.Encoding;
-        private TextWriter Target => (Open.Value ?? fallback);
-
-        public override void Write(char value) => Target.Write(value: value);
-        public override void Write(string? value) => Target.Write(value: value);
-        public override void Write(char[] buffer, int index, int count) => Target.Write(buffer: buffer, index: index, count: count);
-        public override void WriteLine(string? value) => Target.WriteLine(value: value);
-        public override void Flush() => Target.Flush();
-
-        // Sends what this flow writes to the capture until the scope ends.
-        public static IDisposable Capture(TextWriter into) {
-            var previous = Open.Value;
-
-            Open.Value = into;
-            return new Scope(restore: () => Open.Value = previous);
-        }
-
-        private sealed class Scope(Action restore) : IDisposable {
-            public void Dispose() => restore();
-        }
-    }
-
     // One puck_compile check: the source resolved against the adapter's checkout, compiled and validated as
     // every `puck compile` does, its findings located for the caller.
     private static OperatorCompileAnswer CheckSource(string checkout, string source, bool validate) {
@@ -300,9 +278,10 @@ public static class McpCommand {
             Success: check.Success
         );
     }
-    private static async Task<int> RunAsync(string? attachmentPath, string? configurationPath, string? siloPath, string? installRoot, string? buildSource, string? checkoutPath, bool worker, bool prepareInstall, CancellationToken cancellationToken) {
-        // The root already turns Ctrl+C and SIGTERM into this token with no deadline; this handler adds Ctrl+Break,
-        // so every console interrupt is a graceful drain rather than a tear-down mid-session.
+    // Runs one mode until its client leaves. The root turns Ctrl+C and SIGTERM into the token with no deadline; this adds
+    // Ctrl+Break, so every console interrupt is a graceful drain rather than a tear-down mid-session. A failure that stops
+    // the serving is named in the adapter log, where the client's server log reads it, and refuses.
+    private static async Task<int> HostAsync(Func<CancellationToken, Task<int>> serve, CancellationToken cancellationToken) {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
         ConsoleCancelEventHandler cancel = (_, eventArgs) => {
             eventArgs.Cancel = true;
@@ -313,174 +292,165 @@ public static class McpCommand {
         Console.CancelKeyPress += cancel;
 
         try {
-            if ((installRoot is not null) && (buildSource is not null)) {
-                // The front, every worker and each build's activation share the install root's adapter log.
-                Puck.Mcp.AdapterLog.Configure(installRoot: installRoot);
-                if (prepareInstall) {
-                    // The activated version is this verb's one line of standard output: a following front reads it.
-                    Console.Out.WriteLine(value: await LocalAdapterInstall.ActivateAsync(build: buildSource, install: installRoot, token: stop.Token).ConfigureAwait(continueOnCapturedContext: false));
-                    return 0;
-                }
-                if (!worker) {
-                    // The stub counts each launch of a pending version; a front that started proves it as a worker
-                    // does, or a client's probe-and-reconnect reaches the attempt ceiling and rolls a good build back.
-                    await LocalAdapterInstall.HealthyAsync(install: installRoot, cancellationToken: stop.Token).ConfigureAwait(continueOnCapturedContext: false);
-                    await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
-                        Path.Combine(path1: installRoot, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub")),
-                        ["mcp", "--profile", "operator", "--worker", "--install-root", installRoot, "--build-source", buildSource,
-                            "--checkout", (checkoutPath ?? RepositoryPaths.FindRoot()!), "--attach", (attachmentPath ?? "latest")],
-                        LocalAdapterInstall.Follow(build: buildSource, install: installRoot), stop.Token).ConfigureAwait(continueOnCapturedContext: false);
-                    return 0;
-                }
-                await LocalAdapterInstall.HealthyAsync(install: installRoot, cancellationToken: stop.Token).ConfigureAwait(continueOnCapturedContext: false);
-            }
-            if (siloPath is not null) {
-                return await Puck.World.Silo.WorldSiloApplication
-                    .RunAsync(
-                    args: ["--silo", siloPath, "--mcp", configurationPath!],
-                    cancellationToken: stop.Token
-                )
-                    .ConfigureAwait(continueOnCapturedContext: false);
-            }
-
-            // An MCP client launches the installed tool, which can lag the checkout it serves; the warning reaches the
-            // client's server log before the first call does.
-            if (await CliRevision.StaleWarningAsync(
-                built: CliRevision.Built,
-                cancellationToken: stop.Token
-            ).ConfigureAwait(continueOnCapturedContext: false) is { } warning) {
-                Puck.Mcp.AdapterLog.Write(line: warning);
-            }
-
-            // A World the adapter starts boots from this checkout or one of its worktrees through the CLI's one World
-            // launch: a windowed one holds the machine's shared GPU lease, the one `puck lease gpu` takes, and every start
-            // waits for the host admission `puck lease` and the gate wait on.
-            var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
-            var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
-            // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls.
-            // puck_test runs each batch in a fresh worker, as the CLI does.
-            var language = ((checkout is null) ? null : new OperatorLanguage(
-                Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate),
-                Search: (query, limit) => SearchLibrary(checkout: checkout, limit: limit, query: query),
-                Test: request => RunTest(checkout: checkout, request: request)
-            ));
-
-            // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
-            // lands on standard error instead of corrupting a reply, unless the call opened a capture (RoutedConsole).
-            var standardError = Console.Error;
-
-            Console.SetOut(newOut: new RoutedConsole(fallback: standardError));
-            Console.SetError(newError: new RoutedConsole(fallback: standardError));
-
-            // Worlds publish their capability files in the user's temporary directory, so following the newest World
-            // is following that directory.
-            await OperatorMcpServer
-                .RunAsync(
-                language: language,
-                target: (((attachmentPath is null) || string.Equals(a: attachmentPath, b: "latest", comparisonType: StringComparison.OrdinalIgnoreCase))
-                    ? Path.GetTempPath()
-                    : attachmentPath),
-                cancellationToken: stop.Token,
-                input: Console.OpenStandardInput(),
-                launch: launch,
-                output: Console.OpenStandardOutput()
-            )
-                .ConfigureAwait(continueOnCapturedContext: false);
-
-            return 0;
-        } catch (Exception error) when ((error is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or System.Net.Sockets.SocketException or System.Text.Json.JsonException or OperationCanceledException or ArgumentException or InvalidOperationException)) {
+            return await serve(arg: stop.Token).ConfigureAwait(continueOnCapturedContext: false);
+        } catch (Exception error) when (!stop.IsCancellationRequested && (error is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or System.Net.Sockets.SocketException or System.Text.Json.JsonException or OperationCanceledException or ArgumentException or InvalidOperationException)) {
             Puck.Mcp.AdapterLog.Write(line: $"puck mcp: {error.Message}");
 
-            return 1;
+            return CliExit.Refused;
         } finally {
             Console.CancelKeyPress -= cancel;
         }
     }
+    // Serves the operator tools for one checkout over this process's standard input and output.
+    private static async Task<int> ServeAsync(string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken) {
+        // An MCP client launches the installed tool, which can lag the checkout it serves; the warning reaches the
+        // client's server log before the first call does.
+        if (await CliRevision.StaleWarningAsync(
+            built: CliRevision.Built,
+            cancellationToken: cancellationToken
+        ).ConfigureAwait(continueOnCapturedContext: false) is { } warning) {
+            Puck.Mcp.AdapterLog.Write(line: warning);
+        }
 
-    public static Command Create() {
-        var attachOption = new Option<string?>(name: "--attach") {
-            Description = "The attachment file printed by `world.control start` in a running World's console, or `latest` to follow the newest running World across restarts. When omitted with --profile operator, defaults to `latest`. Each tool call attaches on demand, so the adapter may start before any World.",
-        };
-        var httpOption = new Option<string?>(name: "--http") {
-            Description = "The remote MCP deployment configuration — listener, OAuth protected-resource settings, and grants — monitored for grant changes while hosting. Requires --silo.",
-        };
-        var profileOption = new Option<string?>(name: "--profile") {
-            Description = "The local stdio profile. `operator` serves one attachment over this process's standard input and output.",
-        };
-        var siloOption = new Option<string?>(name: "--silo") {
-            Description = "The silo document (puck.silo.configuration.v1) to run, forwarded to Puck.World.Silo unchanged; the MCP extension composes over that host. Requires --http.",
-        };
-        var installOption = new Option<string?>("--install-root") { Description = "Local launcher install root for the persistent operator session." };
-        var buildOption = new Option<string?>("--build-source") { Description = "Completed local CLI build tracked through the development release channel." };
-        var checkoutOption = new Option<string?>("--checkout") { Description = "Checkout served by an installed operator adapter." };
-        var workerOption = new Option<bool>("--worker") { Description = "Serve one installed backend behind the persistent operator session." };
-        var prepareOption = new Option<bool>("--prepare-install") { Description = "Stage and activate a completed local build, then exit." };
-        var command = new Command(
-            description: "Host the Puck Console over MCP, on local stdio or OAuth-protected HTTP.",
-            name: "mcp"
-        ) { attachOption, httpOption, profileOption, siloOption, installOption, buildOption, checkoutOption, workerOption, prepareOption };
-
-        command.Detail(detail: """
-            Both shapes target MCP 2026-07-28; local stdio also answers the initialize handshake of earlier revisions.
-
-              puck mcp --profile operator [--attach <attachment file|latest>]    local stdio, one attachment
-              puck mcp --silo <silo.json> --http <configuration.json>           hosted HTTP over an owned World silo
-
-            The two shapes are exclusive; options never mix across them.
-            """);
-
-        profileOption.AcceptOnlyFromAmong(values: ["operator"]);
-        command.Validators.Add(item: result => {
-            if (((result.GetValue(option: installOption) is null) != (result.GetValue(option: buildOption) is null)) ||
-                ((result.GetValue(option: workerOption) || result.GetValue(option: prepareOption)) && (result.GetValue(option: installOption) is null))) {
-                result.AddError(errorMessage: "--install-root and --build-source are paired; --worker and --prepare-install require them.");
-            }
-            var attachmentPath = result.GetValue(option: attachOption);
-            var configurationPath = result.GetValue(option: httpOption);
-            var profile = result.GetValue(option: profileOption);
-            var siloPath = result.GetValue(option: siloOption);
-            var stdio = ((attachmentPath is not null) || (profile is not null));
-            var hosted = ((configurationPath is not null) || (siloPath is not null));
-
-            if (((result.GetValue(option: installOption) is not null) || (result.GetValue(option: checkoutOption) is not null)) &&
-                ((profile != "operator") || hosted)) {
-                result.AddError(errorMessage: "Installed adapter options require --profile operator and cannot mix with --silo/--http.");
-            }
-
-            if (
-                stdio &&
-                hosted
-            ) {
-                result.AddError(errorMessage: "--profile/--attach and --silo/--http are exclusive: local stdio and hosted HTTP are separate processes.");
-            } else if (
-                stdio &&
-                (profile is null)
-            ) {
-                result.AddError(errorMessage: "Local stdio hosting needs --profile operator.");
-            } else if (
-                hosted &&
-                ((configurationPath is null) || (siloPath is null))
-            ) {
-                result.AddError(errorMessage: "Hosted HTTP needs both --silo <silo.json> and --http <configuration.json>.");
-            } else if (
-                !stdio &&
-                !hosted
-            ) {
-                result.AddError(errorMessage: "puck mcp hosts either --profile operator [--attach <attachment file|latest>] or --silo <silo.json> --http <configuration.json>.");
-            }
-        });
-        command.SetAction(action: (parseResult, cancellationToken) => RunAsync(
-            attachmentPath: parseResult.GetValue(option: attachOption),
-            cancellationToken: cancellationToken,
-            configurationPath: parseResult.GetValue(option: httpOption),
-            siloPath: parseResult.GetValue(option: siloOption),
-            installRoot: parseResult.GetValue(option: installOption),
-            buildSource: parseResult.GetValue(option: buildOption),
-            checkoutPath: parseResult.GetValue(option: checkoutOption),
-            worker: parseResult.GetValue(option: workerOption),
-            prepareInstall: parseResult.GetValue(option: prepareOption)
+        // A World the adapter starts boots from this checkout or one of its worktrees through the CLI's one World
+        // launch: a windowed one holds the machine's shared GPU lease, the one `puck lease gpu` takes, and every start
+        // waits for the host admission `puck lease` and the gate wait on.
+        var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
+        var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
+        // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls.
+        // puck_test runs each batch in a fresh worker, as the CLI does.
+        var language = ((checkout is null) ? null : new OperatorLanguage(
+            Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate),
+            Search: (query, limit) => SearchLibrary(checkout: checkout, limit: limit, query: query),
+            Test: request => RunTest(checkout: checkout, request: request)
         ));
 
+        // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
+        // lands on standard error instead of corrupting a reply, unless the call bound a capture (CliConsole.Bind).
+        CliConsole.Reserve(output: CliConsole.Error);
+
+        // Worlds publish their capability files in the user's temporary directory, so following the newest World
+        // is following that directory.
+        await OperatorMcpServer
+            .RunAsync(
+            language: language,
+            target: (((attachmentPath is null) || string.Equals(a: attachmentPath, b: Latest, comparisonType: StringComparison.OrdinalIgnoreCase))
+                ? Path.GetTempPath()
+                : attachmentPath),
+            cancellationToken: cancellationToken,
+            input: Console.OpenStandardInput(),
+            launch: launch,
+            output: Console.OpenStandardOutput()
+        )
+            .ConfigureAwait(continueOnCapturedContext: false);
+
+        return CliExit.Success;
+    }
+    // The persistent front an installed stub runs: it follows completed builds and starts one owned worker per activated
+    // version through the stub, so a rebuild never ends the client's session.
+    private static async Task<int> FrontAsync(string installRoot, string buildSource, string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken) {
+        // The stub counts each launch of a pending version; a front that started proves it as a worker does, or a
+        // client's probe-and-reconnect reaches the attempt ceiling and rolls a good build back.
+        await LocalAdapterInstall.HealthyAsync(install: installRoot, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
+            Path.Combine(path1: installRoot, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub")),
+            LocalAdapterInstall.WorkerArguments(attach: (attachmentPath ?? Latest), build: buildSource, checkout: (checkoutPath ?? RepositoryPaths.FindRoot()!), install: installRoot),
+            LocalAdapterInstall.Follow(build: buildSource, install: installRoot), cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+
+        return CliExit.Success;
+    }
+
+    private const string Latest = "latest";
+
+    private static Option<string?> AttachOption() => new(name: "--attach") {
+        Description = $"The attachment file printed by `world.control start` in a running World's console, or `{Latest}` (the default) to follow the newest running World across restarts. Each tool call attaches on demand, so the adapter may start before any World.",
+    };
+    private static Option<string?> CheckoutOption() => new(name: "--checkout") { Description = "The checkout whose Worlds, sources and tests the tools serve; defaults to the one the working directory is in." };
+    private static Option<string> InstallRootOption(bool hidden) => new(name: "--install-root") { Description = "The launcher install root the local development channel activates builds into.", Hidden = hidden, Required = !hidden };
+    private static Option<string> BuildSourceOption(bool hidden) => new(name: "--build-source") { Description = "The completed local CLI build the development channel tracks.", Hidden = hidden, Required = !hidden };
+
+    private static Command OperatorCommand() {
+        var attach = AttachOption();
+        var checkout = CheckoutOption();
+        // The installed launcher's plumbing: with both, this process is the persistent front of an installed session.
+        var installRoot = InstallRootOption(hidden: true);
+        var buildSource = BuildSourceOption(hidden: true);
+        var command = new Command(name: "operator", description: "Serve the operator tools to an MCP client over standard input and output, attached to a running World.") { attach, checkout, installRoot, buildSource };
+
+        command.Detail(detail: """
+            MCP 2026-07-28; the initialize handshake of earlier revisions is answered too. Standard output carries the
+            protocol alone; anything else the tools write goes to standard error and the adapter log. A client launches it
+            through build/mcp/puck-mcp.ps1, which activates the checkout's build into a local install and runs this verb
+            behind the installed stub, so a rebuild reaches the session without ending it.
+
+            Exit codes: 0 the client closed the session; 2 the session could not be served (named in the adapter log).
+            """);
+        command.Validators.Add(item: result => {
+            if ((result.GetResult(option: installRoot) is { Implicit: false }) != (result.GetResult(option: buildSource) is { Implicit: false })) {
+                result.AddError(errorMessage: "--install-root and --build-source are paired.");
+            }
+        });
+        command.SetAction(action: (parse, cancellationToken) => HostAsync(cancellationToken: cancellationToken, serve: token => {
+            if ((parse.GetValue(option: installRoot) is { } install) && (parse.GetValue(option: buildSource) is { } build)) {
+                // The front, every worker and each build's activation share the install root's adapter log.
+                Puck.Mcp.AdapterLog.Configure(installRoot: install);
+
+                return FrontAsync(attachmentPath: parse.GetValue(option: attach), buildSource: build, cancellationToken: token, checkoutPath: parse.GetValue(option: checkout), installRoot: install);
+            }
+            return ServeAsync(attachmentPath: parse.GetValue(option: attach), cancellationToken: token, checkoutPath: parse.GetValue(option: checkout));
+        }));
         return command;
     }
+    private static Command InstallCommand() {
+        var installRoot = InstallRootOption(hidden: false);
+        var buildSource = BuildSourceOption(hidden: false);
+        var command = new Command(name: "install", description: "Stage and activate a completed local CLI build into a launcher install root, and print the activated version.") { installRoot, buildSource };
+
+        command.Detail(detail: """
+            The build activates itself: it installs the application stub it carries and that stub's configuration, then
+            publishes, verifies, stages and activates through the launcher release chain. A running operator front runs
+            each completed build's own install this way, so the install root is only ever written by the build being
+            activated. The activated version is the one line of standard output.
+
+            Exit codes: 0 activated, or kept the installed version a refused build would have replaced; 2 the build or
+            the install root cannot be read or written.
+            """);
+        command.SetAction(action: (parse, cancellationToken) => HostAsync(cancellationToken: cancellationToken, serve: async token => {
+            var install = parse.GetRequiredValue(option: installRoot);
+
+            Puck.Mcp.AdapterLog.Configure(installRoot: install);
+            Console.Out.WriteLine(value: await LocalAdapterInstall.ActivateAsync(build: parse.GetRequiredValue(option: buildSource), install: install, token: token).ConfigureAwait(continueOnCapturedContext: false));
+
+            return CliExit.Success;
+        }));
+        return command;
+    }
+    private static Command WorkerCommand() {
+        var attach = AttachOption();
+        var checkout = CheckoutOption();
+        var installRoot = InstallRootOption(hidden: false);
+        var buildSource = BuildSourceOption(hidden: false);
+        var command = new Command(name: "worker", description: "Serve one installed build behind a persistent operator front; the installed stub starts it.") { attach, checkout, installRoot, buildSource };
+
+        command.Hidden = true;
+        command.Detail(detail: "Exit codes: 0 the front closed the session; 2 the session could not be served (named in the adapter log).");
+        command.SetAction(action: (parse, cancellationToken) => HostAsync(cancellationToken: cancellationToken, serve: async token => {
+            var install = parse.GetRequiredValue(option: installRoot);
+
+            Puck.Mcp.AdapterLog.Configure(installRoot: install);
+            await LocalAdapterInstall.HealthyAsync(install: install, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+
+            return await ServeAsync(attachmentPath: parse.GetValue(option: attach), cancellationToken: token, checkoutPath: parse.GetValue(option: checkout)).ConfigureAwait(continueOnCapturedContext: false);
+        }));
+        return command;
+    }
+
+    public static Command Create() => new(
+        description: "Serve the Puck operator tools to an MCP client over stdio from this checkout.",
+        name: "mcp"
+    ) {
+        InstallCommand(),
+        OperatorCommand(),
+        WorkerCommand(),
+    };
 }

@@ -13,16 +13,19 @@ namespace Puck.Cli.Creation;
 /// usage, a PUCK122 warning line for each blend joining shapes that move independently
 /// (<see cref="CreationMotion.MovingBlends"/>), field-scope clamps and segments, then constructs the world's deterministic contact field, and <c>shape --world
 /// &lt;path&gt; --prototype &lt;id&gt; [--shape &lt;name&gt;...]</c> reads each shape's law (<see cref="CreationShapeLaws"/>),
-/// the twin of the in-engine <c>creation.shape</c>. Exit codes: 0 succeeded, 1 loading, render emission or contact
-/// compilation failed (stats), or loading failed (shape), 2 a usage error (unknown prototype/shape name, missing file).
+/// the twin of the in-engine <c>creation.shape</c>, and <c>preview</c> draws a prototype's CPU-baked rest mesh
+/// (<see cref="CreationPreviewCommand"/>). Exit codes: 0 succeeded; 1 the creation's geometry or the world's contact
+/// field failed its inspection (stats); 2 a usage error, a document that does not load, or an unknown prototype or shape
+/// name.
 /// </summary>
 public static partial class CreationCommand {
     public static Command Create() => new(
-        description: "Inspect creations: their field budget and each shape's law.",
+        description: "Inspect a prototype's creation offline: its field budget, each shape's law, and a CPU-baked preview.",
         name: "creation"
     ) {
-        StatsCommand(),
+        CreationPreviewCommand.Create(),
         ShapeCommand(),
+        StatsCommand(),
     };
 
     private static Command StatsCommand() {
@@ -67,9 +70,7 @@ public static partial class CreationCommand {
         var creations = definition.Creations;
 
         if (WorldDefinitionRows.FindCreation(creations: creations, id: prototypeId) is not { } creation) {
-            Console.Error.WriteLine(value: $"creation shape: '{fullPath}' names no prototype '{prototypeId}' — prototypes: {string.Join(separator: ", ", values: creations.Select(selector: static candidate => candidate.Id.Value))}");
-
-            return 2;
+            return CliExit.Refuse(verb: "creation shape", what: $"'{fullPath}'", why: $"names no prototype '{prototypeId}'; prototypes: {string.Join(separator: ", ", values: creations.Select(selector: static candidate => candidate.Id.Value))}");
         }
 
         // Normalized and in the engine frame, as the World's creation.shape reads it.
@@ -81,9 +82,7 @@ public static partial class CreationCommand {
             var found = shapes.ToList().FindIndex(match: shape => string.Equals(a: shape.Name?.Value, b: name, comparisonType: StringComparison.Ordinal));
 
             if (found < 0) {
-                Console.Error.WriteLine(value: $"creation shape: '{prototypeId}' has no shape named '{name}' — shapes: {string.Join(separator: ", ", values: shapes.Select(selector: static (shape, at) => (shape.Name?.Value ?? $"#{at}")))}");
-
-                return 2;
+                return CliExit.Refuse(verb: "creation shape", what: $"'{prototypeId}'", why: $"has no shape named '{name}'; shapes: {string.Join(separator: ", ", values: shapes.Select(selector: static (shape, at) => (shape.Name?.Value ?? $"#{at}")))}");
             }
             selected.Add(item: found);
         }
@@ -94,18 +93,14 @@ public static partial class CreationCommand {
 
         Console.Out.WriteLine(value: CreationShapeLaws.Describe(laws: laws, prototype: prototypeId, shapeCount: shapes.Count, verb: "creation shape"));
 
-        return 0;
+        return CliExit.Success;
     }
     private static int RunStats(string worldPath, string? prototypeId, string[] choose) {
         if (!CliAttachmentChoices.TryRead(choose: out var held, error: out var chooseError, values: choose)) {
-            Console.Error.WriteLine(value: $"creation stats: {chooseError}.");
-
-            return 2;
+            return CliExit.Refuse(verb: "creation stats", what: "--choose", why: $"{chooseError}.");
         }
         if ((held.Count > 0) && (prototypeId is null)) {
-            Console.Error.WriteLine(value: "creation stats: --choose composes one prototype; name it with --prototype.");
-
-            return 2;
+            return CliExit.Refuse(verb: "creation stats", what: "--choose", why: "composes one prototype; name it with --prototype.");
         }
         if (!CliWorldDocuments.TryLoad(definition: out var loaded, fullPath: out var fullPath, path: worldPath, verb: "creation stats")) {
             return CliExit.Refused;
@@ -123,17 +118,13 @@ public static partial class CreationCommand {
             .ToList();
 
         if (prototypes.Count == 0) {
-            Console.Error.WriteLine(value: ((prototypeId is null)
-                ? $"creation stats: '{fullPath}' declares no prototype carrying a creation document."
-                : $"creation stats: '{fullPath}' names no prototype '{prototypeId}' with a creation document."));
-
-            return 2;
+            return CliExit.Refuse(verb: "creation stats", what: $"'{fullPath}'", why: ((prototypeId is null)
+                ? "declares no prototype carrying a creation document."
+                : $"names no prototype '{prototypeId}' with a creation document."));
         }
         if (held.Count > 0) {
             if (CliAttachmentChoices.Compose(choose: held, definition: definition, error: out var composeError, prototype: prototypes[0]) is not { } composed) {
-                Console.Error.WriteLine(value: $"creation stats: {composeError}.");
-
-                return 2;
+                return CliExit.Refuse(verb: "creation stats", what: $"'{prototypes[0].Id}'", why: $"{composeError}.");
             }
 
             Console.Out.WriteLine(value: $"[{prototypes[0].Id}] composed as {composed.Hash} from {string.Join(separator: " + ", values: (composed.ComposedFrom ?? [composed]).Select(selector: static row => row.Id.Value))}");
@@ -151,7 +142,7 @@ public static partial class CreationCommand {
                     prototype: prototype
                 );
             } catch (Exception exception) when ((exception is InvalidOperationException or ArgumentException)) {
-                return CliExit.Refuse(verb: "creation stats", what: $"'{prototype.Id}'", why: $"step-clamp inspection failed: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
+                return Found(what: $"'{prototype.Id}'", why: $"step-clamp inspection failed: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
             }
         }
 
@@ -161,14 +152,21 @@ public static partial class CreationCommand {
                 out _,
                 out var contactReason
             )) {
-                return CliExit.Refuse(verb: "creation stats", what: "the world", why: $"contact inspection failed: {contactReason}");
+                return Found(what: "the world", why: $"contact inspection failed: {contactReason}");
             }
         } catch (Exception exception) when ((exception is InvalidOperationException or ArgumentException)) {
-            return CliExit.Refuse(verb: "creation stats", what: "the world", why: $"contact inspection failed: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
+            return Found(what: "the world", why: $"contact inspection failed: {exception.Message.ReplaceLineEndings(replacementText: " ")}");
         }
 
         Console.Out.WriteLine(value: "  contact: accepted — the world's deterministic field compiled, including solid placements and screens; render-only facets remain omitted.");
-        return 0;
+        return CliExit.Success;
+    }
+    // A finding the inspection made about the document (a geometry it cannot stamp, a contact field that does not
+    // compile): the check ran and found a problem, named on standard error.
+    private static int Found(string what, string why) {
+        Console.Error.WriteLine(value: $"puck creation stats: {what}: {why}");
+
+        return CliExit.Failed;
     }
     private static void ReportPrototype(string id, CreationDocument document) {
         var shapes = (document.Shapes ?? []);

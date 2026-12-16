@@ -4,7 +4,7 @@
 // `puck test worlds/debug/labs/rules.puck --reproduce` (each a fresh World, every tick replayed with the schedules off),
 // and they are a route too:
 //
-//   puck benchmark --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck
+//   puck bench route --headless --world worlds/debug/labs/rules.puck --route worlds/debug/labs/rules.puck
 //
 // plays them one after another in one World, which is why each starts its subject from rest.
 //

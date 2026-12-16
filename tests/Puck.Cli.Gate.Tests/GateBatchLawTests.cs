@@ -1,5 +1,4 @@
 using System.CommandLine;
-using Puck.Cli.Affected;
 using Puck.Testing;
 using Xunit;
 
@@ -15,12 +14,12 @@ internal sealed class GateClock : TimeProvider {
     public void Advance(TimeSpan duration) => m_ticks += duration.Ticks;
 }
 
-/// <summary><see cref="GateRun"/> runs the device suites and the citations after affected only with the GPU, launches no build that leaves an MSBuild node behind, and flushes its step summary as it goes.</summary>
+/// <summary><see cref="GateRun"/> runs the device suites and the citations after the CPU checks only with the GPU, launches no build that leaves an MSBuild node behind, and flushes its step summary as it goes.</summary>
 public sealed class GateBatchLawTests : GateRunLaws {
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
-    public void DeviceSuitesThenCitationsFollowAffectedOnlyWithGpu(bool gpu) {
+    public void DeviceSuitesThenCitationsFollowTheCpuChecksOnlyWithGpu(bool gpu) {
         using var branches = new Branches();
 
         using var directory = new TemporaryDirectory(prefix: "puck-gate-batch-law-");
@@ -34,20 +33,20 @@ public sealed class GateBatchLawTests : GateRunLaws {
             Assert.DoesNotContain(collection: runner.Steps, filter: step => step.SequenceEqual(other: ["docs", "citations"]));
             return;
         }
-        Assert.True(condition: (deviceStart > runner.Events.IndexOf(item: "run affected")));
+        Assert.True(condition: (deviceStart > runner.Events.IndexOf(item: "run generate")));
         Assert.DoesNotContain("--gpu", runner.Steps[0]);
         Assert.Equal(new[] { "Puck.World.Tests", "Puck.DirectX.Tests", "Puck.Vulkan.Tests", "Puck.Platform.Windows.Tests" },
             runner.Devices.Select(selector: arguments => Path.GetFileNameWithoutExtension(path: arguments[2])));
         foreach (var arguments in runner.Devices) {
             var suite = Path.GetFileNameWithoutExtension(path: arguments[2]);
 
-            Assert.Equal([.. AffectedCommand.TestArguments(suite: suite), .. GatePlan.DeviceSuites.Single(predicate: device => (device.Suite == suite)).Selection], arguments);
+            Assert.Equal([.. GatePlan.SuiteArguments(suite: suite), .. GatePlan.DeviceSuites.Single(predicate: device => (device.Suite == suite)).Selection], arguments);
         }
         Assert.Equal(new[] { "run Puck.World.Tests", "run Puck.DirectX.Tests", "run Puck.Vulkan.Tests", "run Puck.Platform.Windows.Tests", "run docs citations", "run verbs windowed" },
             runner.Events.Skip(count: deviceStart).Where(predicate: entry => entry.StartsWith(comparisonType: StringComparison.Ordinal, value: "run ")));
     }
     [Fact]
-    public void EveryBuildAndTestTheGateAndAffectedLaunchLeavesNoMSBuildNodeBehind() {
+    public void EveryBuildAndTestTheGateLaunchesLeavesNoMSBuildNodeBehind() {
         Assert.Equal(actual: CliOptions.NoNodeReuse, expected: "-nodeReuse:false");
         Assert.Contains(collection: GatePlan.Steps.Single(predicate: static step => (step.Kind == GateStepKind.Build)).Arguments, expected: CliOptions.NoNodeReuse);
         // A suite run takes no MSBuild switch, which the test application refuses: it runs the binaries a build wrote.
@@ -55,9 +54,8 @@ public sealed class GateBatchLawTests : GateRunLaws {
             Assert.Contains(collection: step.Arguments, expected: "--no-build");
             Assert.DoesNotContain(collection: step.Arguments, expected: CliOptions.NoNodeReuse);
         });
-        Assert.Contains(collection: AffectedCommand.TestArguments(suite: "Puck.Cli.Tests"), expected: "--no-build");
-        Assert.DoesNotContain(collection: AffectedCommand.TestArguments(suite: "Puck.Cli.Tests"), expected: CliOptions.NoNodeReuse);
-        Assert.Contains(collection: AffectedCommand.BuildArguments(suite: "Puck.Cli.Tests"), expected: CliOptions.NoNodeReuse);
+        Assert.Contains(collection: GatePlan.SuiteArguments(suite: "Puck.Cli.Tests"), expected: "--no-build");
+        Assert.DoesNotContain(collection: GatePlan.SuiteArguments(suite: "Puck.Cli.Tests"), expected: CliOptions.NoNodeReuse);
         Assert.Contains(collection: CliProjectBuild.Arguments(project: "src/Puck.World/Puck.World.csproj"), expected: CliOptions.NoNodeReuse);
     }
     [Fact]
@@ -112,9 +110,9 @@ public sealed class GateAdmissionLawTests : GateRunLaws {
 
         Assert.Equal(CliExit.Success, Gate(branches, runner, directory, gpu: true).ExitCode);
         // Heavy device-suite admission is inside the process runner's lease, not this preflight.
-        Assert.Equal(expected: [("build", false, false), ("affected", false, false), ("verbs", false, false), ("Puck.DirectX.Tests", true, false), ("Puck.Vulkan.Tests", true, false), ("Puck.Platform.Windows.Tests", true, false), ("docs citations", true, false), ("verbs windowed", true, false)], actual: runner.Admissions);
-        // The baselines and affected's suites run CPU tests alone: none of their classes carries the Gpu trait.
-        Assert.All(collection: GatePlan.Steps.Where(predicate: static step => ((step.Kind is GateStepKind.Build or GateStepKind.Baseline) || (step.Name == "affected"))), action: static step => Assert.False(condition: step.Gpu));
+        Assert.Equal(expected: [("build", false, false), ("verbs", false, false), ("Puck.DirectX.Tests", true, false), ("Puck.Vulkan.Tests", true, false), ("Puck.Platform.Windows.Tests", true, false), ("docs citations", true, false), ("verbs windowed", true, false)], actual: runner.Admissions);
+        // The baselines, the suites and the test paths run CPU work alone: none of their classes carries the Gpu trait.
+        Assert.All(collection: GatePlan.Steps.Where(predicate: static step => (step.Kind is GateStepKind.Build or GateStepKind.Baseline or GateStepKind.Suites or GateStepKind.Tests)), action: static step => Assert.False(condition: step.Gpu));
     }
     [Fact]
     public void AdmissionTimeoutRefusesBeforeStartingTheStep() {

@@ -61,19 +61,19 @@ if ($null -eq $build) {
     }
 }
 
-# The build activates itself: `--prepare-install` installs the stub and its configuration from this build, beside the
+# The build activates itself: `mcp install` installs the stub and its configuration from this build, beside the
 # release record the same build writes, then publishes, verifies, stages and activates through the launcher release
 # chain. The running front follows later builds the same way, so this launcher holds no install logic of its own.
 $install = Join-Path $source '.claude/mcp-install'
 $null = New-Item -ItemType Directory -Force -Path $install
 $dll = Join-Path $build 'Puck.Cli.dll'
-& dotnet $dll mcp --profile operator --prepare-install --install-root $install --build-source $build 2>&1 | ForEach-Object { [Console]::Error.WriteLine($_) }
+& dotnet $dll mcp install --install-root $install --build-source $build 2>&1 | ForEach-Object { [Console]::Error.WriteLine($_) }
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 $stub = Join-Path $install ($IsWindows ? 'Puck.Launcher.Stub.exe' : 'Puck.Launcher.Stub')
 $psi = [System.Diagnostics.ProcessStartInfo]::new($stub)
 $psi.UseShellExecute = $false
-foreach ($arg in @('mcp', '--profile', 'operator', '--install-root', $install, '--build-source', $build, '--checkout', $source) + @($args)) {
+foreach ($arg in @('mcp', 'operator', '--install-root', $install, '--build-source', $build, '--checkout', $source) + @($args)) {
     [void] $psi.ArgumentList.Add([string]$arg)
 }
 $process = [System.Diagnostics.Process]::Start($psi)

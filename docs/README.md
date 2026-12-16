@@ -20,6 +20,6 @@ Puck is a general-purpose C# engine for document-defined, peer-interconnecting i
 - [`src/Puck.World/README.md`](../src/Puck.World/README.md) and [`src/Puck.World.Server/README.md`](../src/Puck.World.Server/README.md) document the live World host, console commands, and authoritative server runtime.
 - [`experimental/README.md`](../experimental/README.md) describes the firewalled prior-art archive (read, cite, or delete when eclipsed—never build or edit).
 
-Durable docs state current behavior, contracts, and limitations in the present tense, without dates, commit SHAs, or duplicated paragraphs (`puck docs links` checks links, anchors, C# symbols, rot markers, and cross-page duplication in CI).
+Durable docs state current behavior, contracts, and limitations in the present tense, without dates, commit SHAs, or duplicated paragraphs (`puck docs check` checks links, anchors, C# symbols, rot markers, and cross-page duplication in CI).
 
 📚 [Repository overview](../README.md) · 🛠️ [Contributing](contributing.md) · 🎨 [Branding](../branding/README.md)

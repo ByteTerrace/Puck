@@ -1,5 +1,5 @@
 {
-  "note": "The humanoid lab's form switches, each read as a window over its own timeline: puck bench frames worlds/debug/labs/humanoid.puck --plan worlds/debug/labs/humanoid.sweep.json --window. The prelude settles the boot, so a window holds the switch and nothing else.",
+  "note": "The humanoid lab's form switches, each read as a window over its own timeline: puck bench route --world worlds/debug/labs/humanoid.puck --route worlds/debug/labs/humanoid.sweep.json --window. The prelude settles the boot, so a window holds the switch and nothing else.",
   "tour": {
     "prelude": [
       "world.wait bakes 300",

@@ -1,21 +1,24 @@
 using System.Text.Json;
+using Puck.Cli.Canary;
 
 namespace Puck.Cli.Affected;
 
 /// <summary>Recognizes manifest edits that only change root prose; their strict load still runs.</summary>
 public static class AffectedManifestProse {
-    private const string Root = "tests/Puck.World.Canaries/";
-    private const string Suffix = "/canary.json";
+    private const string Root = (CanaryManifestLoader.Root + "/");
+    private const string Suffix = ("/" + CanaryManifestLoader.ManifestFileName);
 
-    /// <summary>Returns the canary directory for a manifest path, or null for another file.</summary>
-    public static string? Id(string path) => ((path.StartsWith(comparisonType: StringComparison.Ordinal, value: Root) &&
+    /// <summary>Returns the canary directory a manifest path names, repository-relative, or null for another file.</summary>
+    /// <param name="path">The changed file, repository-relative with forward slashes.</param>
+    /// <returns>The directory, or <see langword="null"/>.</returns>
+    public static string? Directory(string path) => ((path.StartsWith(comparisonType: StringComparison.Ordinal, value: Root) &&
         path.EndsWith(comparisonType: StringComparison.Ordinal, value: Suffix) &&
         (path.Length > (Root.Length + Suffix.Length)) &&
-        (path[Root.Length..^Suffix.Length] is { Length: > 0 } id) && !id.Contains(value: '/')) ? id : null);
+        (path[Root.Length..^Suffix.Length] is { Length: > 0 } id) && !id.Contains(value: '/')) ? path[..^Suffix.Length] : null);
     /// <summary>Compares both manifests with only title and binding omitted. Every execution and verdict field
     /// remains, including nested names and text. Additions, deletions and malformed JSON keep ordinary selection.</summary>
     public static bool IsUnchanged(string path, IAffectedTree before, IAffectedTree after) {
-        if ((Id(path: path) is null) || (before.ReadText(path: path) is not { } oldText) || (after.ReadText(path: path) is not { } newText)) {
+        if ((Directory(path: path) is null) || (before.ReadText(path: path) is not { } oldText) || (after.ReadText(path: path) is not { } newText)) {
             return false;
         }
 

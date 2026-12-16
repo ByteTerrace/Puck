@@ -10,7 +10,7 @@ description: >-
 
 ## The creation frame
 
-Author `puck.creation.v2` in engine coordinates: **+Y up, −Z forward, +X right** (`puck migrate frame` upgrades legacy v1). Text runs, face lights, and screens face local **+Z**—turn half a turn about Y to place on a creation's front.
+Author `puck.creation.v2` in engine coordinates: **+Y up, −Z forward, +X right** (validation refuses legacy v1). Text runs, face lights, and screens face local **+Z**—turn half a turn about Y to place on a creation's front.
 
 - `SdfSolidPrimitive` / `SdfSolidGeometry` (`Puck.SignedDistance`) own unit shapes and effective scale clamps; `CreationCanonicalizer.Canonicalize` (`Puck.World.Authoring`) normalizes unit vectors (`2^-20`) and hashes canonical bytes into the creation pin (`prototypes[].hash`).
 - Fine details contour no finer than `finestDetail` (default `2 mm` via `CreationDocument.FinestSpacing`, minimum `1 mm` for palm-scale fasteners/stalks; far views skip unresolvable detail). See [Authoring SDF scenes](../../../docs/rendering/sdf/authoring-scenes.md) and [Materials and primitives](../../../docs/rendering/sdf/materials-and-primitives.md).
@@ -45,7 +45,7 @@ Quick geometric traps:
 puck lint <file>.puck
 puck creation stats --world <file>.puck --prototype <id> [--choose <register>=<value>]
 puck mesh audit --world <file>.puck [--choose <register>=<value>]
-puck mesh preview <file>.puck --prototype <id>
+puck creation preview --world <file>.puck --prototype <id> --output <dir>
 ```
 
 For live iteration via [world-operator](../world-operator/SKILL.md): inspect rig poses with `body.rig`, attachment choices with `world.looks`, math text with `world.texts`, and occluders with `world.occluders`. Replace single fields live with `world.row.set creations <id> document.shapes[name=<shape>].<field> <json>`, read back with `world.row`, then wait for `world.wait residency 60` before capturing (edit source templates for permanent changes).

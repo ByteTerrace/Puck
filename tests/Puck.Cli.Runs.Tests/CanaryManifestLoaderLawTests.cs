@@ -6,280 +6,175 @@ using Xunit;
 namespace Puck.Cli.Runs.Tests;
 
 /// <summary>
-/// Proves <c>CanaryManifestLoader.TryLoadAll</c>'s strict/tolerant split against a synthetic repository tree — no
-/// dependency on the real <c>tests/Puck.World.Canaries</c> corpus. One good manifest and one orphan directory (no
-/// <c>canary.json</c>) sit side by side: the non-strict (running) shape must skip the orphan, name it, and still
-/// load the good manifest; the strict (<c>--list</c>) shape must refuse the whole discovery on the orphan alone.
-/// Headless legs admit up to 90 seconds of simulation work while GPU legs retain their 60-second ceiling.
+/// Proves <see cref="CanaryManifestLoader"/> against a synthetic repository tree — no dependency on the real
+/// <c>tests/Puck.World.Canaries</c> corpus. One good manifest and one orphan directory (no <c>canary.json</c>) sit side by
+/// side: loading the good directory as a <c>puck test</c> path succeeds, and discovering the whole canary tree, as
+/// <c>puck affected</c> does, refuses on the orphan alone. Headless legs admit up to 90 seconds of simulation work while
+/// windowed legs retain their 60-second ceiling, and every member of a shape the harness no longer runs is refused.
 /// </summary>
 public sealed class CanaryManifestLoaderLawTests : IDisposable {
     private readonly TemporaryDirectory m_directory = new(bestEffortDelete: true, prefix: "puck-cli-tests-canary-loader-");
 
     public CanaryManifestLoaderLawTests() {
-        var canaryRoot = Path.Combine(
-            path1: m_directory.RootPath,
-            path2: "tests",
-            path3: "Puck.World.Canaries"
-        );
-        var goodDirectory = Path.Combine(
-            path1: canaryRoot,
-            path2: "good-one"
-        );
-        var orphanDirectory = Path.Combine(
-            path1: canaryRoot,
-            path2: "orphan-one"
-        );
-
-        Directory.CreateDirectory(path: goodDirectory);
-        Directory.CreateDirectory(path: orphanDirectory);
-
-        File.WriteAllText(
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "positive-world.json"
-            ),
-            contents: "{}"
-        );
-        File.WriteAllText(
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "discriminating-world.json"
-            ),
-            contents: "{}"
-        );
-        File.WriteAllText(
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "positive.script.txt"
-            ),
-            contents: "wire.errors\n"
-        );
-        File.WriteAllText(
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "discriminating.script.txt"
-            ),
-            contents: "wire.errors\n"
-        );
+        Directory.CreateDirectory(path: GoodDirectory);
+        Directory.CreateDirectory(path: Path.Combine(path1: m_directory.RootPath, path2: "tests/Puck.World.Canaries/orphan-one"));
+        File.WriteAllText(path: Path.Combine(path1: GoodDirectory, path2: "positive-world.json"), contents: "{}");
+        File.WriteAllText(path: Path.Combine(path1: GoodDirectory, path2: "discriminating-world.json"), contents: "{}");
+        File.WriteAllText(path: Path.Combine(path1: GoodDirectory, path2: "positive.script.txt"), contents: "wire.errors\n");
+        File.WriteAllText(path: Path.Combine(path1: GoodDirectory, path2: "discriminating.script.txt"), contents: "wire.errors\n");
         // world is resolved against the REPOSITORY root, not the canary directory — script is resolved against the
         // canary directory itself (CanaryManifestLoader.ReadLeg's own basePath split).
-        File.WriteAllText(
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "canary.json"
-            ),
-            contents: LegManifest(
-                id: "good-one",
-                worldPrefix: "tests/Puck.World.Canaries/good-one/"
-            )
-        );
-        // orphanDirectory deliberately gets no canary.json — the "has no canary.json" refusal.
+        Write(manifest: LegManifest());
     }
 
-    private static string LegManifest(string id, string worldPrefix, string relaunch = "", string root = "") =>
+    private string GoodDirectory => Path.Combine(path1: m_directory.RootPath, path2: "tests/Puck.World.Canaries/good-one");
+
+    private static string LegManifest(string id = "good-one", string relaunch = "", string root = "") =>
         $$"""
         {
           "id": "{{id}}",
-          "title": "a synthetic manifest for the loader's own tolerance law",
-          "binding": "a synthetic manifest for the loader's own tolerance law",
+          "title": "a synthetic manifest for the loader's own laws",
+          "binding": "a synthetic manifest for the loader's own laws",
           "bootShape": "headless",
           "requirements": [],
           "timeoutSeconds": 10,{{root}}
           "positive": {
-            "world": "{{worldPrefix}}positive-world.json",
+            "world": "tests/Puck.World.Canaries/good-one/positive-world.json",
             "script": "positive.script.txt",
             "commands": [ { "verb": "wire.errors", "occurrence": 1, "outcome": "accepted" } ],{{relaunch}}
             "expect": [ { "type": "line", "name": "clean-wire", "stream": "stdout", "match": "contains", "text": "[wire.errors: 0 rejected]", "present": true } ]
           },
           "discriminating": {
-            "world": "{{worldPrefix}}discriminating-world.json",
+            "world": "tests/Puck.World.Canaries/good-one/discriminating-world.json",
             "script": "discriminating.script.txt",
             "commands": [ { "verb": "wire.errors", "occurrence": 1, "outcome": "accepted" } ],
             "expect": [ { "type": "line", "name": "clean-wire", "stream": "stdout", "match": "contains", "text": "[wire.errors: 0 rejected]", "present": true } ]
           }
         }
         """;
+    private void Write(string manifest) => File.WriteAllText(path: Path.Combine(path1: GoodDirectory, path2: "canary.json"), contents: manifest);
+    private (bool Loaded, CanaryManifest? Manifest, string Error) Load() {
+        var loaded = CanaryManifestLoader.TryLoad(directory: GoodDirectory, error: out var error, manifest: out var manifest, repositoryRoot: m_directory.RootPath);
 
+        return (loaded, manifest, error);
+    }
+
+    public void Dispose() => m_directory.Dispose();
     [InlineData("", false)]
     [InlineData("\n\"exclusive\": true,", true)]
     [InlineData("\n\"exclusive\": false,", null)]
     [InlineData("\n\"exclusive\": \"yes\",", null)]
     [Theory]
     public void AnExclusiveProofSaysSoAndEveryOtherLeavesTheMemberOut(string member, bool? exclusive) {
-        var directory = Path.Combine(path1: m_directory.RootPath, path2: "tests", path3: "Puck.World.Canaries", path4: "good-one");
-
-        File.WriteAllText(path: Path.Combine(path1: directory, path2: "canary.json"), contents: LegManifest(
-            id: "good-one", root: member,
-            worldPrefix: "tests/Puck.World.Canaries/good-one/"));
-        var loaded = CanaryManifestLoader.TryLoadAll(error: out _, manifests: out var manifests,
-            refused: out var refused, repositoryRoot: m_directory.RootPath, strict: false);
+        Write(manifest: LegManifest(root: member));
+        var (loaded, manifest, error) = Load();
 
         Assert.Equal(expected: exclusive.HasValue, actual: loaded);
         if (exclusive is { } expected) {
-            Assert.Equal(expected: expected, actual: manifests[0].Exclusive);
+            Assert.Equal(expected: expected, actual: manifest!.Exclusive);
         } else {
-            Assert.Empty(collection: manifests);
-            Assert.Contains(collection: refused, filter: refusal => refusal.Reason.Contains(comparisonType: StringComparison.Ordinal, value: "exclusive must be true when present"));
+            Assert.Contains(actualString: error, expectedSubstring: "exclusive must be true when present");
         }
-    }
-    [Fact]
-    public void ANamedStrictListLoadsOnlyItsManifestAndRefusesUnknownIds() {
-        Assert.True(condition: CanaryManifestLoader.TryLoadAll(repositoryRoot: m_directory.RootPath, strict: true,
-            only: new HashSet<string>(collection: ["good-one"]), manifests: out var manifests, refused: out var refused, error: out var error), userMessage: error);
-        Assert.Equal(expected: "good-one", actual: Assert.Single(collection: manifests).Id);
-        Assert.Empty(collection: refused);
-        Assert.False(condition: CanaryManifestLoader.TryLoadAll(repositoryRoot: m_directory.RootPath, strict: true,
-            only: new HashSet<string>(collection: ["missing"]), manifests: out _, refused: out _, error: out error));
-        Assert.Contains(actualString: error, expectedSubstring: "unknown canary id(s): missing");
-        Assert.False(condition: CanaryManifestLoader.TryLoadAll(repositoryRoot: m_directory.RootPath, strict: true,
-            only: new HashSet<string>(collection: ["orphan-one"]), manifests: out _, refused: out _, error: out error));
-        Assert.Contains(actualString: error, expectedSubstring: "has no canary.json");
     }
     [InlineData("title")]
     [InlineData("binding")]
     [Theory]
-    public void ANamedStrictListStillRefusesInvalidProse(string field) {
-        var path = Path.Combine(path1: m_directory.RootPath, path2: "tests/Puck.World.Canaries/good-one/canary.json");
-        var text = File.ReadAllText(path: path);
+    public void AStrictLoadStillRefusesInvalidProse(string field) {
+        Write(manifest: LegManifest().Replace(comparisonType: StringComparison.Ordinal, newValue: $"\"{field}\": \"\"", oldValue: $"\"{field}\": \"a synthetic manifest for the loader's own laws\""));
+        var (loaded, _, error) = Load();
 
-        File.WriteAllText(path: path, contents: text.Replace(comparisonType: StringComparison.Ordinal, newValue: $"\"{field}\": \"\"", oldValue: $"\"{field}\": \"a synthetic manifest for the loader's own tolerance law\""));
-        Assert.False(condition: CanaryManifestLoader.TryLoadAll(repositoryRoot: m_directory.RootPath, strict: true,
-            only: new HashSet<string>(collection: ["good-one"]), manifests: out _, refused: out _, error: out var error));
+        Assert.False(condition: loaded);
         Assert.Contains(actualString: error, expectedSubstring: field);
     }
-    [InlineData("--list", "good-one", true)]
-    [InlineData("--all", "good-one", false)]
-    [InlineData("--list", "--all", false)]
-    [InlineData("--list", "--merge", false)]
-    [InlineData("--list", "--plan", false)]
-    [Theory]
-    public void AScopedListIsOneSelectionForm(string first, string second, bool accepted) {
-        var parsed = CanaryCommand.Create().Parse(args: [first, second]);
+    [Fact]
+    public void ACanaryIsNamedByItsDirectory() {
+        Write(manifest: LegManifest(id: "other-one"));
+        var (loaded, _, error) = Load();
 
-        Assert.Equal(expected: accepted, actual: (parsed.Errors.Count == 0));
+        Assert.False(condition: loaded);
+        Assert.Contains(actualString: error, expectedSubstring: "does not match its directory name 'good-one'");
     }
     [InlineData("headless", 0, false, 90)]
     [InlineData("headless", 1, true, 90)]
-    [InlineData("headless", 60, true, 90)]
     [InlineData("headless", 61, true, 90)]
     [InlineData("headless", 90, true, 90)]
     [InlineData("headless", 91, false, 90)]
     [InlineData("windowed", 60, true, 60)]
     [InlineData("windowed", 61, false, 60)]
+    [InlineData("stub", 60, true, 60)]
     [Theory]
     public void AHeadlessLegHasABoundedSimulationBudgetWithoutWideningTheGpuBudget(string bootShape, int seconds, bool accepted, int ceiling) {
-        var directory = Path.Combine(path1: m_directory.RootPath, path2: "tests", path3: "Puck.World.Canaries", path4: "good-one");
-
-        File.WriteAllText(path: Path.Combine(path1: directory, path2: "canary.json"), contents: LegManifest(
-            id: "good-one", worldPrefix: "tests/Puck.World.Canaries/good-one/").Replace(
-                newValue: $"\"bootShape\": \"{bootShape}\"", oldValue: "\"bootShape\": \"headless\"").Replace(
-                newValue: $"\"timeoutSeconds\": {seconds}", oldValue: "\"timeoutSeconds\": 10"));
-        var loaded = CanaryManifestLoader.TryLoadAll(error: out _, manifests: out var manifests,
-            refused: out var refused, repositoryRoot: m_directory.RootPath, strict: false);
+        Write(manifest: LegManifest().Replace(newValue: $"\"bootShape\": \"{bootShape}\"", oldValue: "\"bootShape\": \"headless\"").Replace(newValue: $"\"timeoutSeconds\": {seconds}", oldValue: "\"timeoutSeconds\": 10"));
+        var (loaded, manifest, error) = Load();
 
         Assert.Equal(actual: loaded, expected: accepted);
         if (accepted) {
-            Assert.Equal(expected: seconds, actual: Assert.Single(collection: manifests).TimeoutSeconds);
+            Assert.Equal(expected: seconds, actual: manifest!.TimeoutSeconds);
         } else {
-            Assert.Empty(collection: manifests);
-            Assert.Contains(collection: refused, filter: refusal => refusal.Reason.Contains(
-                comparisonType: StringComparison.Ordinal, value: $"timeoutSeconds must be in 1..{ceiling}"));
+            Assert.Contains(actualString: error, expectedSubstring: $"timeoutSeconds must be in 1..{ceiling}");
         }
     }
+    // The shapes the harness no longer runs: an offscreen boot and its backends, a federated mesh or companion authority,
+    // a prepared shader package with the compiler hidden, and the image and audio observations. Each is refused by name,
+    // so a manifest written for one never loads as a proof that silently checks less.
+    [InlineData("\"bootShape\": \"headless\"", "\"bootShape\": \"offscreen\"", "bootShape 'offscreen' is invalid")]
+    [InlineData("\"requirements\": []", "\"requirements\": [],\n  \"backends\": [\"vulkan\", \"directx\"]", "backends")]
+    [InlineData("\"requirements\": []", "\"requirements\": [\"audio-output\"]", "requirement 'audio-output' is invalid")]
+    [InlineData("\"script\": \"positive.script.txt\",", "\"script\": \"positive.script.txt\", \"authorityWorld\": \"tests/Puck.World.Canaries/good-one/discriminating-world.json\",", "authorityWorld")]
+    [InlineData("\"script\": \"positive.script.txt\",", "\"script\": \"positive.script.txt\", \"authorities\": [],", "authorities")]
+    [InlineData("\"script\": \"positive.script.txt\",", "\"script\": \"positive.script.txt\", \"package\": { \"source\": \"positive.script.txt\", \"output\": \"tint\" },", "package")]
+    [InlineData("\"script\": \"positive.script.txt\",", "\"script\": \"positive.script.txt\", \"hideShaderCompiler\": true,", "hideShaderCompiler")]
+    [InlineData("\"type\": \"line\", \"name\": \"clean-wire\"", "\"type\": \"framesAgree\", \"name\": \"clean-wire\"", "type 'framesAgree' is invalid")]
+    [InlineData("\"type\": \"line\", \"name\": \"clean-wire\"", "\"type\": \"imageRegion\", \"name\": \"clean-wire\"", "type 'imageRegion' is invalid")]
+    [Theory]
+    public void AShapeTheHarnessNoLongerRunsIsRefusedByName(string original, string replacement, string refusal) {
+        var manifest = LegManifest();
+
+        Assert.Contains(actualString: manifest, expectedSubstring: original);
+        Write(manifest: ReplaceFirst(original: original, replacement: replacement, text: manifest));
+        var (loaded, _, error) = Load();
+
+        Assert.False(condition: loaded);
+        Assert.Contains(actualString: error, expectedSubstring: refusal);
+    }
+
+    private static string ReplaceFirst(string text, string original, string replacement) {
+        var index = text.IndexOf(comparisonType: StringComparison.Ordinal, value: original);
+
+        return ((text[..index] + replacement) + text[(index + original.Length)..]);
+    }
+
     [InlineData("true", true)]
     [InlineData("false", false)]
     [InlineData("null", null)]
     [InlineData("1", null)]
     [Theory]
     public void AScheduledLegIsAnExplicitBooleanAndOrdinaryLegsStayUnarmed(string spelling, bool? armed) {
-        var directory = Path.Combine(path1: m_directory.RootPath, path2: "tests", path3: "Puck.World.Canaries", path4: "good-one");
-
-        File.WriteAllText(path: Path.Combine(path1: directory, path2: "canary.json"), contents: LegManifest(
-            id: "good-one", relaunch: $"\n\"runSchedule\": {spelling},",
-            worldPrefix: "tests/Puck.World.Canaries/good-one/"));
-        var loaded = CanaryManifestLoader.TryLoadAll(error: out _, manifests: out var manifests,
-            refused: out var refused, repositoryRoot: m_directory.RootPath, strict: false);
+        Write(manifest: LegManifest(relaunch: $"\n\"runSchedule\": {spelling},"));
+        var (loaded, manifest, error) = Load();
 
         Assert.Equal(expected: armed.HasValue, actual: loaded);
         if (armed is { } expected) {
-            Assert.Equal(expected: expected, actual: manifests[0].Positive.RunSchedule);
-            Assert.False(condition: manifests[0].Discriminating.RunSchedule);
+            Assert.Equal(expected: expected, actual: manifest!.Positive.RunSchedule);
+            Assert.False(condition: manifest.Discriminating.RunSchedule);
         } else {
-            Assert.Empty(collection: manifests);
-            Assert.Contains(collection: refused, filter: refusal => refusal.Reason.Contains(comparisonType: StringComparison.Ordinal, value: "runSchedule must be true or false"));
+            Assert.Contains(actualString: error, expectedSubstring: "runSchedule must be true or false");
         }
     }
     [Fact]
     public void AScheduledRelaunchCanReadARepositoryFixture() {
-        var directory = Path.Combine(path1: m_directory.RootPath, path2: "tests/Puck.World.Canaries/good-one");
-
-        File.WriteAllText(path: Path.Combine(path1: directory, path2: "canary.json"), contents: LegManifest(
-            id: "good-one", worldPrefix: "tests/Puck.World.Canaries/good-one/", relaunch: """
+        Write(manifest: LegManifest(relaunch: """
             "runSchedule": true,
             "relaunch": { "sourceWorld": "tests/Puck.World.Canaries/good-one/discriminating-world.json", "script": "positive.script.txt", "commands": [ { "verb": "wire.errors", "occurrence": 1, "outcome": "accepted" } ] },
             """));
-        Assert.True(condition: CanaryManifestLoader.TryLoadAll(error: out var error, manifests: out var manifests,
-            refused: out _, repositoryRoot: m_directory.RootPath, strict: false), userMessage: error);
-        Assert.True(condition: manifests[0].Positive.RunSchedule);
-        Assert.Equal(expected: Path.GetFullPath(path: Path.Combine(path1: directory, path2: "discriminating-world.json")).Replace(newChar: '/', oldChar: '\\'),
-            actual: manifests[0].Positive.Relaunch!.WorldSourcePath!.Replace(newChar: '/', oldChar: '\\'));
-        Assert.Null(@object: manifests[0].Positive.Relaunch!.WorldFileName);
+        var (loaded, manifest, error) = Load();
+
+        Assert.True(condition: loaded, userMessage: error);
+        Assert.True(condition: manifest!.Positive.RunSchedule);
+        Assert.Equal(expected: Path.GetFullPath(path: Path.Combine(path1: GoodDirectory, path2: "discriminating-world.json")).Replace(newChar: '/', oldChar: '\\'),
+            actual: manifest.Positive.Relaunch!.WorldSourcePath!.Replace(newChar: '/', oldChar: '\\'));
+        Assert.Null(@object: manifest.Positive.Relaunch!.WorldFileName);
     }
-    [Fact]
-    public void ASkippedManifestFailsAWholeSuiteRunAndLeavesANamedSelectionAlone() {
-        // Skipping keeps the other proofs running; it must not also make the suite report green with one of its
-        // proofs unread. A selection that named its proofs is answered on those alone.
-        Assert.Equal(
-            expected: 1,
-            actual: CanaryCommand.SuiteExit(
-                kind: CanaryCommand.CanarySelectionKind.Automatic,
-                refusedCount: 1,
-                runExit: 0
-            )
-        );
-        Assert.Equal(
-            expected: 1,
-            actual: CanaryCommand.SuiteExit(
-                kind: CanaryCommand.CanarySelectionKind.All,
-                refusedCount: 1,
-                runExit: 0
-            )
-        );
-        Assert.Equal(
-            expected: 1,
-            actual: CanaryCommand.SuiteExit(
-                kind: CanaryCommand.CanarySelectionKind.Capability,
-                refusedCount: 1,
-                runExit: 0
-            )
-        );
-        Assert.Equal(
-            expected: 0,
-            actual: CanaryCommand.SuiteExit(
-                kind: CanaryCommand.CanarySelectionKind.Ids,
-                refusedCount: 1,
-                runExit: 0
-            )
-        );
-        Assert.Equal(
-            expected: 0,
-            actual: CanaryCommand.SuiteExit(
-                kind: CanaryCommand.CanarySelectionKind.All,
-                refusedCount: 0,
-                runExit: 0
-            )
-        );
-        // A real failure never softens into a skip report.
-        Assert.Equal(
-            expected: 2,
-            actual: CanaryCommand.SuiteExit(
-                kind: CanaryCommand.CanarySelectionKind.All,
-                refusedCount: 1,
-                runExit: 2
-            )
-        );
-    }
-    public void Dispose() => m_directory.Dispose();
     // A relaunch names the document the first boot writes by its bare file name in the run directory, or names none and
     // boots the leg's own world again; a path, which could reach outside that directory, is refused by name.
     [InlineData("saved.world.json", true)]
@@ -290,127 +185,19 @@ public sealed class CanaryManifestLoaderLawTests : IDisposable {
     [InlineData(null, true, true)]
     [Theory]
     public void ARelaunchBootsABareNamedSavedDocumentOrItsOwnWorld(string? world, bool loads, bool scheduled = false) {
-        var goodDirectory = Path.Combine(
-            path1: m_directory.RootPath,
-            path2: "tests",
-            path3: "Puck.World.Canaries",
-            path4: "good-one"
-        );
+        Write(manifest: LegManifest(relaunch: $$"""
 
-        Directory.Delete(
-            path: Path.Combine(
-                path1: m_directory.RootPath,
-                path2: "tests",
-                path3: "Puck.World.Canaries",
-                path4: "orphan-one"
-            )
-        );
-        File.WriteAllText(
-            contents: LegManifest(
-                id: "good-one",
-                relaunch: $$"""
+            "runSchedule": {{(scheduled ? "true" : "false")}},
+            "relaunch": { {{((world is null) ? string.Empty : $"\"world\": \"{world}\", ")}}"script": "positive.script.txt", "commands": [ { "verb": "wire.errors", "occurrence": 1, "outcome": "accepted" } ] },
+            """));
+        var (loaded, manifest, error) = Load();
 
-                "runSchedule": {{(scheduled ? "true" : "false")}},
-                "relaunch": { {{((world is null) ? string.Empty : $"\"world\": \"{world}\", ")}}"script": "positive.script.txt", "commands": [ { "verb": "wire.errors", "occurrence": 1, "outcome": "accepted" } ] },
-                """,
-                worldPrefix: "tests/Puck.World.Canaries/good-one/"
-            ),
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "canary.json"
-            )
-        );
-
-        var loaded = CanaryManifestLoader.TryLoadAll(
-            error: out var error,
-            manifests: out var manifests,
-            refused: out _,
-            repositoryRoot: m_directory.RootPath,
-            strict: true
-        );
-
-        Assert.Equal(
-            actual: loaded,
-            expected: loads
-        );
+        Assert.Equal(actual: loaded, expected: loads);
         if (loads) {
-            Assert.Equal(
-                actual: manifests[0].Positive.Relaunch?.WorldFileName,
-                expected: world
-            );
-            Assert.Null(@object: manifests[0].Discriminating.Relaunch);
+            Assert.Equal(actual: manifest!.Positive.Relaunch?.WorldFileName, expected: world);
+            Assert.Null(@object: manifest.Discriminating.Relaunch);
         } else {
-            Assert.Contains(
-                actualString: error,
-                comparisonType: StringComparison.Ordinal,
-                expectedSubstring: "must be a bare file name"
-            );
-        }
-    }
-    // A package is prepared in the run directory under a bare directory name the runner owns, from a canary file, and
-    // what it alters is a logical path inside the package; anything that could reach elsewhere is refused by name.
-    [InlineData("\"output\": \"tint\"", null)]
-    [InlineData("\"output\": \"tint\", \"alter\": \"lib/tint.hlsl\"", null)]
-    [InlineData("\"output\": \"../tint\"", "must be a bare directory name")]
-    [InlineData("\"output\": \"state\"", "must be a bare directory name")]
-    [InlineData("\"output\": \"tint\", \"alter\": \"../tint.hlsl\"", "alter must be a logical path")]
-    [InlineData("\"output\": \"tint\", \"alter\": \"/tint.hlsl\"", "alter must be a logical path")]
-    [Theory]
-    public void APackageIsPreparedUnderABareNameAndAltersOnlyItsOwnFiles(string members, string? refusal) {
-        var goodDirectory = Path.Combine(
-            path1: m_directory.RootPath,
-            path2: "tests",
-            path3: "Puck.World.Canaries",
-            path4: "good-one"
-        );
-
-        Directory.Delete(
-            path: Path.Combine(
-                path1: m_directory.RootPath,
-                path2: "tests",
-                path3: "Puck.World.Canaries",
-                path4: "orphan-one"
-            )
-        );
-        File.WriteAllText(
-            contents: LegManifest(
-                id: "good-one",
-                relaunch: $$"""
-
-                "package": { "source": "positive.script.txt", {{members}} },
-                """,
-                worldPrefix: "tests/Puck.World.Canaries/good-one/"
-            ),
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "canary.json"
-            )
-        );
-
-        var loaded = CanaryManifestLoader.TryLoadAll(
-            error: out var error,
-            manifests: out var manifests,
-            refused: out _,
-            repositoryRoot: m_directory.RootPath,
-            strict: true
-        );
-
-        Assert.Equal(
-            actual: loaded,
-            expected: (refusal is null)
-        );
-        if (refusal is null) {
-            Assert.Equal(
-                actual: manifests[0].Positive.Package?.OutputName,
-                expected: "tint"
-            );
-            Assert.Null(@object: manifests[0].Discriminating.Package);
-        } else {
-            Assert.Contains(
-                actualString: error,
-                comparisonType: StringComparison.Ordinal,
-                expectedSubstring: refusal
-            );
+            Assert.Contains(actualString: error, comparisonType: StringComparison.Ordinal, expectedSubstring: "must be a bare file name");
         }
     }
     // A declared fixture may sit in a subdirectory of its canary, a tree a script names by directory; a file there the
@@ -420,124 +207,38 @@ public sealed class CanaryManifestLoaderLawTests : IDisposable {
     [InlineData("tree/passes/kernel.hlsl", "empty/", "holds no file")]
     [Theory]
     public void AFixtureTreeHoldsOnlyDeclaredFixtures(string fixture, string? extra, string? refusal) {
-        var goodDirectory = Path.Combine(
-            path1: m_directory.RootPath,
-            path2: "tests",
-            path3: "Puck.World.Canaries",
-            path4: "good-one"
-        );
-
-        Directory.Delete(
-            path: Path.Combine(
-                path1: m_directory.RootPath,
-                path2: "tests",
-                path3: "Puck.World.Canaries",
-                path4: "orphan-one"
-            )
-        );
-
         foreach (var path in ((string?[])[fixture, extra]).OfType<string>()) {
-            var full = Path.Combine(
-                path1: goodDirectory,
-                path2: path
-            );
+            var full = Path.Combine(path1: GoodDirectory, path2: path);
 
             if (path.EndsWith(value: '/')) {
                 Directory.CreateDirectory(path: full);
             } else {
                 Directory.CreateDirectory(path: Path.GetDirectoryName(path: full)!);
-                File.WriteAllText(
-                    contents: "// fixture",
-                    path: full
-                );
+                File.WriteAllText(contents: "// fixture", path: full);
             }
         }
 
-        File.WriteAllText(
-            contents: LegManifest(
-                id: "good-one",
-                worldPrefix: "tests/Puck.World.Canaries/good-one/"
-            ).Replace(
-                comparisonType: StringComparison.Ordinal,
-                newValue: $"\"timeoutSeconds\": 10,\n  \"fixtures\": [\"{fixture}\"],",
-                oldValue: "\"timeoutSeconds\": 10,"
-            ),
-            path: Path.Combine(
-                path1: goodDirectory,
-                path2: "canary.json"
-            )
-        );
+        Write(manifest: LegManifest().Replace(comparisonType: StringComparison.Ordinal, newValue: $"\"timeoutSeconds\": 10,\n  \"fixtures\": [\"{fixture}\"],", oldValue: "\"timeoutSeconds\": 10,"));
+        var (loaded, _, error) = Load();
 
-        var loaded = CanaryManifestLoader.TryLoadAll(
-            error: out var error,
-            manifests: out _,
-            refused: out _,
-            repositoryRoot: m_directory.RootPath,
-            strict: true
-        );
-
-        Assert.Equal(
-            actual: loaded,
-            expected: (refusal is null)
-        );
+        Assert.Equal(actual: loaded, expected: (refusal is null));
         if (refusal is not null) {
-            Assert.Contains(
-                actualString: error,
-                comparisonType: StringComparison.Ordinal,
-                expectedSubstring: refusal
-            );
+            Assert.Contains(actualString: error, comparisonType: StringComparison.Ordinal, expectedSubstring: refusal);
         }
     }
     [Fact]
-    public void NonStrictLoadSkipsTheOrphanAndStillLoadsTheGoodManifest() {
-        var loaded = CanaryManifestLoader.TryLoadAll(
-            error: out var error,
-            manifests: out var manifests,
-            refused: out var refused,
-            repositoryRoot: m_directory.RootPath,
-            strict: false
-        );
-
-        Assert.True(
-            condition: loaded,
-            userMessage: error
-        );
-        Assert.Single(collection: manifests);
-        Assert.Equal(
-            expected: "good-one",
-            actual: manifests[0].Id
-        );
-        Assert.Single(collection: refused);
-        Assert.Equal(
-            expected: "orphan-one",
-            actual: refused[0].Directory
-        );
-        Assert.Contains(
-            expectedSubstring: "no canary.json",
-            actualString: refused[0].Reason,
-            comparisonType: StringComparison.Ordinal
-        );
-    }
-    [Fact]
-    public void StrictLoadRefusesTheWholeDiscoveryOnTheOrphanAlone() {
-        var loaded = CanaryManifestLoader.TryLoadAll(
-            error: out var error,
-            manifests: out _,
-            refused: out _,
-            repositoryRoot: m_directory.RootPath,
-            strict: true
-        );
+    public void DiscoveryRefusesTheWholeCanaryTreeOnTheOrphanAlone() {
+        var loaded = CanaryManifestLoader.TryLoadAll(error: out var error, manifests: out _, repositoryRoot: m_directory.RootPath);
 
         Assert.False(condition: loaded);
-        Assert.Contains(
-            actualString: error,
-            comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "orphan-one"
-        );
-        Assert.Contains(
-            actualString: error,
-            comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "no canary.json"
-        );
+        Assert.Contains(actualString: error, comparisonType: StringComparison.Ordinal, expectedSubstring: "orphan-one");
+        Assert.Contains(actualString: error, comparisonType: StringComparison.Ordinal, expectedSubstring: "no canary.json");
+    }
+    [Fact]
+    public void DiscoveryLoadsEveryCanaryOnceTheTreeHoldsOnlyCanaries() {
+        Directory.Delete(path: Path.Combine(path1: m_directory.RootPath, path2: "tests/Puck.World.Canaries/orphan-one"));
+
+        Assert.True(condition: CanaryManifestLoader.TryLoadAll(error: out var error, manifests: out var manifests, repositoryRoot: m_directory.RootPath), userMessage: error);
+        Assert.Equal(expected: "good-one", actual: Assert.Single(collection: manifests).Id);
     }
 }

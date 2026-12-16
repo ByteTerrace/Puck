@@ -1,5 +1,5 @@
 // Hidden ranks on a game station (../standard/games/hidden-ranks/station.puck) as a fixture of the noninterference
-// harness: `puck disclosure worlds/debug/hidden-ranks-disclosure.puck` boots one world per variant of
+// harness: `puck test worlds/debug/hidden-ranks-disclosure.puck` boots one world per variant of
 // hidden-ranks-disclosure.disclosure.json beside it. Seat 1 sits at the near chair (red) and seat 2 at the far chair
 // (blue), and both armies are dealt the same seeded arrangement in every world, every piece standing on the glass as a
 // body with its faces; the variants then change what only red's holder and the world know (the ranks of red's pieces,

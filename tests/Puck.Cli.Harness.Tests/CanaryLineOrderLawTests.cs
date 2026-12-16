@@ -47,21 +47,17 @@ public sealed class CanaryLineOrderLawTests {
         CanaryAssertions.Evaluate(
             leg: new CanaryLeg(
                 Assertions: [new CanaryLineOrderAssertion(
-                    Authority: null,
                     Lines: lines,
                     Match: match,
                     Name: "order",
                     Stream: CanaryStream.Stdout
                 )],
-                Authorities: [],
-                AuthorityWorldPath: null,
                 Commands: [],
-                Connect: false,
                 Name: "positive",
                 ScriptPath: "script.txt",
                 WorldPath: "world.json"
             ),
-            primaryTranscript: new CanaryTranscript(
+            transcript: new CanaryTranscript(
                 RunDirectory: ".",
                 Stderr: [],
                 Stdout: Transcript

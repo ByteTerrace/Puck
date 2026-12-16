@@ -8,7 +8,8 @@ using Xunit;
 
 namespace Puck.Cli.Runs.Tests;
 
-/// <summary>Laws for detail identities through readings and comparison.</summary>
+/// <summary>Laws for detail identities through readings and reports; their comparison is bench compare's
+/// (tests/Puck.Cli.Bench.Tests/BenchCompareLawTests.cs).</summary>
 public sealed class CountersDetailLawTests {
     [Fact]
     public void ReadingRetainsExecutedAndSkippedDetailsWithTheirPassClass() {
@@ -30,16 +31,6 @@ public sealed class CountersDetailLawTests {
         Assert.Equal(expected: new[] { "plain", "slot:0" }, actual: run.Passes[1].Details);
     }
     [Fact]
-    public void EqualPassTotalsDoNotHideAChangedLayerCost() {
-        var left = Report(run: Run(counts: [Count(detail: null, value: 9), Count(detail: "stars", value: 4), Count(detail: "clouds", value: 5)]));
-        var right = Report(run: Run(counts: [Count(detail: null, value: 9), Count(detail: "stars", value: 3), Count(detail: "clouds", value: 6)]));
-        var differences = CountersComparison.Reports(left: left, right: right);
-
-        Assert.Equal(expected: 2, actual: differences.Count);
-        Assert.Contains(collection: differences, filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "detail=stars"));
-        Assert.Contains(collection: differences, filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "detail=clouds"));
-    }
-    [Fact]
     public void ReportsRequireDetailKeysAndPassDetails() {
         var report = Report(run: Run(counts: [Count(detail: null, value: 1)]));
         var json = JsonNode.Parse(json: JsonSerializer.Serialize(value: report, jsonTypeInfo: WorldJsonContext.Default.WorldCountersReport))!;
@@ -53,15 +44,6 @@ public sealed class CountersDetailLawTests {
 
     private static GpuDeviceIdentity Device => new(Backend: "vulkan", AdapterName: "GPU", VendorId: 1, DeviceId: 2,
         DriverVersion: "d", DriverVersionRaw: 0, ApiVersion: "a");
-
-    [Fact]
-    public void SkippedDetailIdentitiesParticipateInComparison() {
-        var left = Run(counts: []) with { Passes = [new WorldCountersPass(Class: WorkClass.Deterministic, Label: "sky", Node: "world", State: GpuPassState.Skipped) { Details = ["plain", "stars"] }] };
-        var right = left with { Passes = [left.Passes[0] with { Details = ["plain"] }] };
-
-        Assert.Equal(expected: "vulkan: pass detail node=world pass=sky detail=stars left=present right=absent",
-            actual: Assert.Single(collection: CountersComparison.Reports(left: Report(run: left), right: Report(run: right))));
-    }
 
     private static WorldCount Count(string? detail, long value) => new(Source: "gpu", Node: "world", Pass: "sky",
         Kind: GpuWork.SkyHashes.Name, Class: WorkClass.PerBackendDeterministic, Value: value, Detail: detail);

@@ -80,7 +80,7 @@ public sealed class AffectedConsumersLawTests {
             canariesReaching: static _ => new HashSet<string>(),
             changed: ["src/Engine/Assets/addons/guest.wasm"],
             consumersOf: static _ => [],
-            declaresTests: static _ => false,
+            testPaths: static _ => [],
             linkedBy: linkedBy,
             projects: Projects,
             worldClosure: new HashSet<string>(),

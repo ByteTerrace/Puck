@@ -12,18 +12,22 @@ namespace Puck.Cli.Bench;
 public static partial class IterationBenchmarks {
     // The stages a loop line reports, in order.
     private static readonly string[] Stages = ["first", "frame", "shaded", "shown", "meshes", "lit"];
+    // The edit classes a round times, in order.
+    private static readonly string[] Classes = ["boot", "edit", "revert", "restart"];
 
     public static Command Create(BenchHostSample? sampleHost) {
         var world = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = $"The world to boot, relative to the repository's worlds directory or under it. Default: the official world's package, {CliPaths.OfficialWorld}." };
         var edit = new Option<string?>(name: "--edit") { Required = true, Description = "The .puck edit, as <file>|<text>|<replacement>: the file relative to the worlds directory, and text it holds exactly once, in a file the world reads (a copy of the worlds directory is edited, never the checkout). What the loop measures is what the edit changes, so no world supplies one." };
-        var artifact = new Option<string?>(name: "--world-artifact") { Description = "Measure this Puck.World entry assembly instead of the build of the checkout's sources, which is built first, outside every sample." };
-        var output = new Option<string?>(name: "--output") { Description = "Parent of the run directory and of the worlds copy the World edits. Default: artifacts/loops." };
+        var artifact = new Option<string?>(name: MeasuredCommand.ArtifactOption) { Description = "Measure this Puck.World entry assembly instead of the build of the checkout's sources, which is built first, outside every sample." };
+        var output = new Option<string?>(name: MeasuredCommand.OutputOption) { Description = "Parent of the run directory and of the worlds copy the World edits. Default: artifacts/loops." };
         var cache = new Option<string?>(name: "--cache-dir") { Description = "World cache root; omitted, the per-user caches, so the boot reads the warm mesh store." };
         var samples = CliOptions.Count(defaultValue: 1, description: "Rounds of boot, edit, revert and restart, 1 to 20.", maximum: 20, minimum: 1, name: "--samples");
         var timeout = CliOptions.Count(defaultValue: 600, description: "Seconds a loop may take to settle before the round fails, 10 to 3600.", maximum: 3600, minimum: 10, name: "--timeout-seconds");
         var backend = WorldLaunch.BackendOption(description: "Graphics backend: auto, directx or vulkan.");
         var json = new Option<bool>("--json") { Description = "Print the report (puck.bench.v1) on standard output instead of the summary lines." };
-        var command = new Command(description: "Time the edit loops in a windowed World: boot, a .puck edit, its revert, and a restart, each from the edit to the first frame showing it and to the settled frame.", name: "loops") { world, edit, artifact, output, cache, samples, timeout, backend, json };
+        var names = Classes.SelectMany(selector: static edited => Stages.Select(selector: stage => $"{edited}.{stage}")).ToHashSet(comparer: StringComparer.Ordinal);
+        var lane = new MeasuredLane(Pointer: (parse, pointer) => BenchFigures.Pointer(pointer: pointer, named: names.Contains, samples: parse.GetValue(option: samples), described: string.Join(separator: ", ", values: names))) { Replication = samples };
+        var command = new MeasuredCommand(description: "Time the edit loops in a windowed World: boot, a .puck edit, its revert, and a restart, each from the edit to the first frame showing it and to the settled frame.", lane: lane, name: "loops") { world, edit, artifact, output, cache, samples, timeout, backend, json };
 
         command.SetAction(action: parse => Run(parse.GetValue(argument: world), parse.GetValue(option: edit), parse.GetValue(option: artifact), parse.GetValue(option: output),
             parse.GetValue(option: cache), parse.GetValue(option: samples), parse.GetValue(option: timeout), parse.GetValue(option: backend), parse.GetValue(option: json), sampleHost));

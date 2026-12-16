@@ -27,7 +27,7 @@ public sealed class AffectedSelectionLawTests {
         changed: changed,
         compiledUnchanged: compiledUnchanged,
         consumersOf: (consumersOf ?? (static _ => [])),
-        declaresTests: static path => path.Contains(comparisonType: StringComparison.Ordinal, value: "tested"),
+        testPaths: static path => (path.Contains(comparisonType: StringComparison.Ordinal, value: "tested") ? [path] : []),
         projects: Projects,
         canariesReaching: (canariesReaching ?? (static _ => new HashSet<string>())),
         worldClosure: WorldClosure,
@@ -45,20 +45,52 @@ public sealed class AffectedSelectionLawTests {
     }
     [Fact]
     public void ACanaryIsChosenByItsDirectoryItsNamedFilesAndTheWorldBuild() {
-        Assert.Equal(actual: Select(changed: ["tests/Canaries/doors/positive.script.txt"]).Canaries, expected: ["doors"]);
-        Assert.Equal(actual: Select(changed: ["src/World/Assets/ink.hlsl"]).Canaries, expected: ["ink"]);
+        Assert.Equal(actual: Select(changed: ["tests/Canaries/doors/positive.script.txt"]).Canaries, expected: ["tests/Canaries/doors"]);
+        Assert.Equal(actual: Select(changed: ["src/World/Assets/ink.hlsl"]).Canaries, expected: ["tests/Canaries/ink"]);
 
         var plan = Select(changed: ["src/World/Door.cs"]);
 
-        Assert.Equal(actual: plan.Canaries, expected: ["doors", "ink"]);
+        Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/doors", "tests/Canaries/ink"]);
         Assert.Equal(actual: plan.Suites, expected: ["Cli.Tests", "World.Tests"]);
     }
     [Fact]
     public void AChangedPuckSourceWithTestBlocksIsRunByPuckTest() {
         var plan = Select(changed: ["worlds/garden/tested.puck", "worlds/garden/module.puck"]);
 
-        Assert.Equal(actual: plan.Worlds, expected: ["worlds/garden/tested.puck"]);
+        Assert.Equal(actual: plan.Tests, expected: ["worlds/garden/tested.puck"]);
         Assert.Empty(collection: plan.Suites);
+    }
+    // A disclosure fixture is a puck test path: chosen when it changes, or when the world beside it changes, so a leak
+    // its world's change brings is found by the gate rather than by hand.
+    [Fact]
+    public void AChangedFixtureOrTheWorldBesideItChoosesTheFixture() {
+        using var checkout = new Puck.Testing.TemporaryDirectory(prefix: "puck-affected-fixture-law-");
+
+        checkout.WriteText(name: "worlds/debug/hearts-disclosure.puck", text: "schema: \"puck.world.definition.v1\"\n");
+        checkout.WriteText(name: "worlds/debug/hearts-disclosure.disclosure.json", text: "{}");
+        checkout.WriteText(name: "worlds/debug/tested.puck", text: "test \"a\" { expect { true } }\n");
+        checkout.WriteText(name: "worlds/debug/plain.puck", text: "schema: \"puck.world.definition.v1\"\n");
+
+        // The planner spells the suffix as the World's fixture reader does, without reading the World runtime.
+        Assert.Equal(actual: AffectedCommand.DisclosureFixtureSuffix, expected: Puck.World.Server.WorldDisclosureFixture.Suffix);
+        Assert.Equal(expected: ["worlds/debug/hearts-disclosure.disclosure.json"], actual: AffectedCommand.TestPaths(path: "worlds/debug/hearts-disclosure.puck", repositoryRoot: checkout.RootPath));
+        Assert.Equal(expected: ["worlds/debug/hearts-disclosure.disclosure.json"], actual: AffectedCommand.TestPaths(path: "worlds/debug/hearts-disclosure.disclosure.json", repositoryRoot: checkout.RootPath));
+        Assert.Equal(expected: ["worlds/debug/tested.puck"], actual: AffectedCommand.TestPaths(path: "worlds/debug/tested.puck", repositoryRoot: checkout.RootPath));
+        Assert.Empty(collection: AffectedCommand.TestPaths(path: "worlds/debug/plain.puck", repositoryRoot: checkout.RootPath));
+
+        var plan = AffectedSelection.Select(
+            canaries: Canaries,
+            changed: ["worlds/debug/hearts-disclosure.puck"],
+            consumersOf: static _ => [],
+            testPaths: path => AffectedCommand.TestPaths(path: path, repositoryRoot: checkout.RootPath),
+            projects: Projects,
+            canariesReaching: static _ => new HashSet<string>(),
+            worldClosure: WorldClosure,
+            worldInput: static _ => false
+        );
+
+        Assert.Equal(expected: ["worlds/debug/hearts-disclosure.disclosure.json"], actual: plan.Tests);
+        Assert.Empty(collection: plan.Canaries);
     }
     [InlineData(false, false)]
     [InlineData(false, true)]
@@ -82,16 +114,16 @@ public sealed class AffectedSelectionLawTests {
         const string Path = "src/World/Assets/worlds/tested.puck";
         var plan = Select(changed: [Path], compiledUnchanged: static path => (path == Path));
 
-        Assert.Equal(expected: [Path], actual: plan.Worlds);
+        Assert.Equal(expected: [Path], actual: plan.Tests);
     }
     [Fact]
     public void AWorldBuildSourceChoosesEveryCanaryUnlessDocumentsReachIt() {
-        Assert.Equal(actual: Select(changed: ["src/World/New.cs"]).Canaries, expected: ["doors", "ink"]);
+        Assert.Equal(actual: Select(changed: ["src/World/New.cs"]).Canaries, expected: ["tests/Canaries/doors", "tests/Canaries/ink"]);
         Assert.Empty(collection: Select(changed: ["src/Maths/Field.cs"]).Canaries);
         // A deleted source of the World build is an input of every canary too, and nothing reads it.
-        Assert.Equal(actual: Select(changed: ["src/World/Gone.cs"], deleted: new HashSet<string>(collection: ["src/World/Gone.cs"])).Canaries, expected: ["doors", "ink"]);
+        Assert.Equal(actual: Select(changed: ["src/World/Gone.cs"], deleted: new HashSet<string>(collection: ["src/World/Gone.cs"])).Canaries, expected: ["tests/Canaries/doors", "tests/Canaries/ink"]);
         // A file documents reach is executed only by the canaries whose documents name it.
-        Assert.Equal(actual: Select(changed: ["src/World/Assets/other.hlsl"], canariesReaching: static _ => new HashSet<string>(collection: ["doors"])).Canaries, expected: ["doors"]);
+        Assert.Equal(actual: Select(changed: ["src/World/Assets/other.hlsl"], canariesReaching: static _ => new HashSet<string>(collection: ["doors"])).Canaries, expected: ["tests/Canaries/doors"]);
     }
     [Fact]
     public void BuildInfrastructureReachesEverySuiteAndProseReachesNothing() {
@@ -123,7 +155,7 @@ public sealed class AffectedSelectionLawTests {
         // A lock of a project the World is built from changes what every canary boots.
         var world = Select(changed: ["src/Core/packages.lock.json"]);
 
-        Assert.Equal(actual: world.Canaries, expected: ["doors", "ink"]);
+        Assert.Equal(actual: world.Canaries, expected: ["tests/Canaries/doors", "tests/Canaries/ink"]);
         Assert.Empty(collection: world.Suites);
     }
     [Fact]
@@ -138,9 +170,9 @@ public sealed class AffectedSelectionLawTests {
             var inside = Select(changed: [path]);
 
             Assert.Equal(actual: inside.Suites, expected: ["Cli.Tests", "Maths.Tests", "World.Tests"]);
-            Assert.Equal(actual: inside.Canaries, expected: ["doors", "ink"]);
+            Assert.Equal(actual: inside.Canaries, expected: ["tests/Canaries/doors", "tests/Canaries/ink"]);
         }
-        Assert.Equal(actual: Select(changed: ["build/World.targets"], worldInput: static path => (path == "build/World.targets")).Canaries, expected: ["doors", "ink"]);
+        Assert.Equal(actual: Select(changed: ["build/World.targets"], worldInput: static path => (path == "build/World.targets")).Canaries, expected: ["tests/Canaries/doors", "tests/Canaries/ink"]);
     }
     [Fact]
     public void AFileNoProjectOwnsChoosesTheProjectsThatNameItsDirectory() {
@@ -161,12 +193,12 @@ public sealed class AffectedSelectionLawTests {
         var lines = text.ToString().Split(separator: Environment.NewLine, options: StringSplitOptions.RemoveEmptyEntries);
 
         Assert.NotEmpty(collection: plan.Suites);
-        Assert.NotEmpty(collection: plan.Worlds);
+        Assert.NotEmpty(collection: plan.Tests);
         Assert.NotEmpty(collection: plan.Canaries);
 
         var commands = lines.Select(selector: PuckArguments).OfType<string[]>().ToArray();
 
-        Assert.Equal(expected: (plan.Worlds.Count + plan.Canaries.Count), actual: commands.Length);
+        Assert.Equal(expected: (plan.Tests.Count + plan.Canaries.Count), actual: commands.Length);
 
         foreach (var args in commands) {
             var parsed = PuckRootCommand.Create(clock: TimeProvider.System).Parse(args: args);
@@ -181,10 +213,12 @@ public sealed class AffectedSelectionLawTests {
             return [.. CommandLineParser.SplitCommandLine(commandLine: line["puck ".Length..])];
         }
 
-        return ((line.StartsWith(comparisonType: StringComparison.Ordinal, value: "test ") ||
-            line.StartsWith(comparisonType: StringComparison.Ordinal, value: "canary "))
+        // A test line is a puck test path, and so is a canary line's directory.
+        return (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "test ")
             ? [.. CommandLineParser.SplitCommandLine(commandLine: line)]
-            : null);
+            : (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "canary ")
+                ? ["test", .. CommandLineParser.SplitCommandLine(commandLine: line["canary ".Length..])]
+                : null));
     }
 
 }

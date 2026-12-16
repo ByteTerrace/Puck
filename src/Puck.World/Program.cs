@@ -121,8 +121,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         Description = "Arms the world document's schedule section and names where the run writes its state export and submission manifest. Absent, a document carrying a schedule submits no row and writes no export, and the boot says so once: a published world travels, and a section that submits commands runs only where the operator asked for it.",
     };
     // A developer and qualification diagnostic, never world-authored: the validation of whichever backend the run hosts
-    // on. A bare flag is the basic level, which `puck canary --debug-layers` and `puck qualify` (its profile's debugLayers)
-    // pass to the Worlds they start; `full` adds the GPU's own checks.
+    // on. A bare flag is the basic level, which `puck soak` passes (its profile's debugLayers) to the Worlds it starts;
+    // `full` adds the GPU's own checks.
     var debugLayersOption = new Option<GpuValidation>(name: "--debug-layers") {
         Arity = ArgumentArity.ZeroOrOne,
         CustomParser = static result => WorldDiagnosticFlags.ParseValidation(
@@ -274,7 +274,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // An operator's per-run opt-in, never world-authored: a document cannot open a control endpoint on whoever boots it.
     var controlOption = new Option<bool>(name: "--control") {
         DefaultValueFactory = static _ => false,
-        Description = "Start the local trusted Operator control endpoint at boot, as a first console line `world.control start` would, and print its attachment file on standard error. `puck mcp --profile operator` then attaches to this World. Absent, the endpoint stays closed until a console line starts it.",
+        Description = "Start the local trusted Operator control endpoint at boot, as a first console line `world.control start` would, and print its attachment file on standard error. `puck mcp operator` then attaches to this World. Absent, the endpoint stays closed until a console line starts it.",
     };
     // An OPERATOR's per-run choice, never world-authored (the --control pattern): a document cannot decide whose hardware a
     // run may read. Agents and automation boot with `none`, so the owner's pads, keyboard and mouse never drive their Worlds.

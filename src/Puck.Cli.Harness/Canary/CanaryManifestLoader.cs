@@ -1,11 +1,18 @@
+using System.Diagnostics.CodeAnalysis;
 using System.Text.Json;
 using Puck.Abstractions;
 using Puck.Cli.Refusals;
 
 namespace Puck.Cli.Canary;
 
+/// <summary>Reads canary manifests strictly: every member the runner does not read, every file a canary directory holds
+/// that no leg names, and every path that leaves the repository is a refusal naming the manifest.</summary>
 public static partial class CanaryManifestLoader {
-    private const int MaximumFederatedLegTimeoutSeconds = 240;
+    /// <summary>The manifest file a canary directory holds.</summary>
+    public const string ManifestFileName = "canary.json";
+    /// <summary>The tree the repository's canaries live in, repository-relative: every directory in it is one canary.</summary>
+    public const string Root = "tests/Puck.World.Canaries";
+
     private const int MaximumHeadlessLegTimeoutSeconds = 90;
     private const int MaximumLegTimeoutSeconds = 60;
     private const string UnknownMemberDetail = "strict manifests refuse fields the runner does not read.";
@@ -46,31 +53,7 @@ public static partial class CanaryManifestLoader {
 
         return true;
     }
-    // Absent (null) reads the leg's own default transcript — the entry whose world/script equal the leg's, or the
-    // sole transcript for a non-federated leg. A leg with no authorities[] cannot name one at all.
-    private static string? ReadAssertionAuthority(JsonElement element, string context, IReadOnlySet<string> authorityIds) {
-        if (!element.TryGetProperty(
-            propertyName: "authority",
-            value: out var authorityElement
-        )) {
-            return null;
-        }
-        if (
-            (authorityElement.ValueKind != JsonValueKind.String) ||
-            string.IsNullOrWhiteSpace(value: authorityElement.GetString())
-        ) {
-            throw new CanaryManifestRefusal(message: $"{context} authority must be a non-blank authority id.");
-        }
-
-        var authorityId = authorityElement.GetString()!;
-
-        if (!authorityIds.Contains(item: authorityId)) {
-            throw new CanaryManifestRefusal(message: $"{context} names authority '{authorityId}', which this leg's authorities[] does not declare.");
-        }
-
-        return authorityId;
-    }
-    private static IReadOnlyList<CanaryAssertion> ReadAssertions(JsonElement element, string context, IReadOnlySet<string> authorityIds) {
+    private static IReadOnlyList<CanaryAssertion> ReadAssertions(JsonElement element, string context) {
         var array = CliStrictJson.ReadRequiredArray(
             context: context,
             element: element,
@@ -107,23 +90,19 @@ public static partial class CanaryManifestLoader {
             );
             CanaryAssertion assertion = type switch {
                 "line" => ReadLineAssertion(
-                authorityIds: authorityIds,
                 context: $"{context} expect[{index}]",
                 element: row
             ),
                 "lines" => ReadLineOrderAssertion(
-                authorityIds: authorityIds,
                 context: $"{context} expect[{index}]",
                 element: row
             ),
                 "response" => ReadResponseAssertion(
-                authorityIds: authorityIds,
                 context: $"{context} expect[{index}]",
                 element: row,
                 values: values
             ),
                 "sequence" => ReadSequenceAssertion(
-                authorityIds: authorityIds,
                 context: $"{context} expect[{index}]",
                 element: row
             ),
@@ -136,19 +115,7 @@ public static partial class CanaryManifestLoader {
                 context: $"{context} expect[{index}]",
                 element: row
             ),
-                "framesAgree" => ReadFrameAgreementAssertion(
-                context: $"{context} expect[{index}]",
-                element: row
-            ),
-                "imageRegion" => ReadImageRegionAssertion(
-                context: $"{context} expect[{index}]",
-                element: row
-            ),
-                "imageDifference" => ReadImageDifferenceAssertion(
-                context: $"{context} expect[{index}]",
-                element: row
-            ),
-                _ => throw new CanaryManifestRefusal(message: $"{context} expect[{index}] type '{type}' is invalid; use exactly 'line', 'lines', 'response', 'sequence', 'relation', 'filesDiffer', 'framesAgree', 'imageRegion', or 'imageDifference' (casing is significant)."),
+                _ => throw new CanaryManifestRefusal(message: $"{context} expect[{index}] type '{type}' is invalid; use exactly 'line', 'lines', 'response', 'sequence', 'relation', or 'filesDiffer' (casing is significant)."),
             };
 
             if (!names.Add(item: assertion.Name)) {
@@ -180,115 +147,11 @@ public static partial class CanaryManifestLoader {
 
         return assertions;
     }
-    // authorities[] replaces the singular authorityWorld/connect pair with an N-ary listener mesh: every entry
-    // binds its own real endpoint, none dials out, and neighbours resolve each other symbolically (the quilt
-    // adjacency/references mechanism), never through a runner-owned --connect argument.
-    private static IReadOnlyList<CanaryAuthorityRole> ReadAuthorities(JsonElement element, string context, string repositoryRoot, string canaryDirectory, string legWorldPath, string legScriptPath) {
-        if (!element.TryGetProperty(
-            propertyName: "authorities",
-            value: out var authoritiesElement
-        )) {
-            return [];
-        }
-        if (authoritiesElement.ValueKind != JsonValueKind.Array) {
-            throw new CanaryManifestRefusal(message: $"{context} authorities must be an array.");
-        }
-
-        var count = authoritiesElement.GetArrayLength();
-
-        if (count < 2) {
-            throw new CanaryManifestRefusal(message: $"{context} authorities must name at least two listeners; a single authority is the existing single-process shape.");
-        }
-
-        var roles = new List<CanaryAuthorityRole>(capacity: count);
-        var ids = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-        for (var index = 0; (index < count); index++) {
-            var rowContext = $"{context} authorities[{index}]";
-            var row = CliStrictJson.RequireObject(
-                context: rowContext,
-                element: authoritiesElement[index],
-                refusal: Refusal
-            );
-
-            CliStrictJson.RequireOnlyMembers(
-                element: row,
-                context: rowContext,
-                unknownMemberDetail: UnknownMemberDetail,
-                refusal: Refusal,
-                "id",
-                "script",
-                "world"
-            );
-
-            var authorityId = CliStrictJson.ReadRequiredString(
-                context: rowContext,
-                element: row,
-                member: "id",
-                refusal: Refusal
-            );
-
-            if (!IsSafeToken(
-                allowColon: false,
-                allowDot: false,
-                value: authorityId
-            )) {
-                throw new CanaryManifestRefusal(message: $"{rowContext} id '{authorityId}' is not a safe lower-case token; use letters, digits, and single interior hyphens only.");
-            }
-            if (!ids.Add(item: authorityId)) {
-                throw new CanaryManifestRefusal(message: $"{rowContext} repeats authority id '{authorityId}'.");
-            }
-
-            var authorityWorldText = CliStrictJson.ReadRequiredString(
-                context: rowContext,
-                element: row,
-                member: "world",
-                refusal: Refusal
-            );
-            var authorityScriptText = CliStrictJson.ReadRequiredString(
-                context: rowContext,
-                element: row,
-                member: "script",
-                refusal: Refusal
-            );
-            var authorityWorldPath = ResolveFile(
-                basePath: repositoryRoot,
-                containmentRoot: repositoryRoot,
-                context: $"{rowContext} world",
-                rawPath: authorityWorldText
-            );
-            var authorityScriptPath = ResolveFile(
-                basePath: canaryDirectory,
-                containmentRoot: repositoryRoot,
-                context: $"{rowContext} script",
-                rawPath: authorityScriptText
-            );
-
-            roles.Add(item: new CanaryAuthorityRole(
-                Id: authorityId,
-                ScriptPath: authorityScriptPath,
-                WorldPath: authorityWorldPath
-            ));
-        }
-
-        if (!roles.Any(predicate: role => (PuckPaths.Comparer.Equals(
-            x: role.WorldPath,
-            y: legWorldPath
-        ) && PuckPaths.Comparer.Equals(
-            x: role.ScriptPath,
-            y: legScriptPath
-        )))) {
-            throw new CanaryManifestRefusal(message: $"{context} authorities must include an entry whose world and script equal this leg's own — the entry unscoped assertions read by default.");
-        }
-
-        return roles;
-    }
     private static CanaryBootShape ReadBootShape(string value, string id) => value switch {
         "headless" => CanaryBootShape.Headless,
         "windowed" => CanaryBootShape.Windowed,
         "stub" => CanaryBootShape.Stub,
-        "offscreen" => CanaryBootShape.Offscreen,
-        _ => throw new CanaryManifestRefusal(message: $"canary '{id}' bootShape '{value}' is invalid; use exactly 'headless', 'windowed', 'stub', or 'offscreen' (casing is significant)."),
+        _ => throw new CanaryManifestRefusal(message: $"canary '{id}' bootShape '{value}' is invalid; use exactly 'headless', 'windowed', or 'stub' (casing is significant)."),
     };
     private static IReadOnlyList<CanaryCommandClaim> ReadCommands(JsonElement element, string context, string scriptPath) {
         var array = CliStrictJson.ReadRequiredArray(
@@ -526,73 +389,12 @@ public static partial class CanaryManifestLoader {
 
         return fixtures;
     }
-    private static CanaryFrameAgreementAssertion ReadFrameAgreementAssertion(JsonElement element, string context) {
+    private static CanaryLineAssertion ReadLineAssertion(JsonElement element, string context) {
         CliStrictJson.RequireOnlyMembers(
             element: element,
             context: context,
             unknownMemberDetail: UnknownMemberDetail,
             refusal: Refusal,
-            "after",
-            "agree",
-            "before",
-            "name",
-            "type"
-        );
-
-        var name = CliStrictJson.ReadRequiredString(
-            context: context,
-            element: element,
-            member: "name",
-            refusal: Refusal
-        );
-        var before = ReadRunRelativePath(
-            context: context,
-            element: element,
-            member: "before"
-        );
-        var after = ReadRunRelativePath(
-            context: context,
-            element: element,
-            member: "after"
-        );
-
-        // Stated, never defaulted: the two directions are opposite proofs, and a silently-defaulted one would read as
-        // the assertion the author did not write.
-        if (!element.TryGetProperty(
-            propertyName: "agree",
-            value: out var agreeElement
-        )) {
-            throw new CanaryManifestRefusal(message: $"{context} framesAgree must state agree explicitly as true or false.");
-        }
-
-        var agree = agreeElement.ValueKind switch {
-            JsonValueKind.True => true,
-            JsonValueKind.False => false,
-            _ => throw new CanaryManifestRefusal(message: $"{context} agree must be true or false."),
-        };
-
-        if (string.Equals(
-            a: before,
-            b: after,
-            comparisonType: StringComparison.Ordinal
-        )) {
-            throw new CanaryManifestRefusal(message: $"{context} before and after must name two distinct files.");
-        }
-
-        return new CanaryFrameAgreementAssertion(
-            After: after,
-            Agree: agree,
-            Before: before,
-            Name: name
-        );
-    }
-    private static CanaryLineAssertion ReadLineAssertion(JsonElement element, string context, IReadOnlySet<string> authorityIds) {
-        CliStrictJson.RequireOnlyMembers(
-            element: element,
-            context: context,
-            unknownMemberDetail: UnknownMemberDetail,
-            refusal: Refusal,
-            "authority",
             "match",
             "name",
             "present",
@@ -606,11 +408,6 @@ public static partial class CanaryManifestLoader {
             element: element,
             member: "name",
             refusal: Refusal
-        );
-        var authority = ReadAssertionAuthority(
-            authorityIds: authorityIds,
-            context: context,
-            element: element
         );
         var stream = ReadStream(
             value: CliStrictJson.ReadRequiredString(
@@ -652,7 +449,6 @@ public static partial class CanaryManifestLoader {
         }
 
         return new CanaryLineAssertion(
-            Authority: authority,
             Match: match,
             Name: name,
             Present: present,
@@ -660,13 +456,12 @@ public static partial class CanaryManifestLoader {
             Text: text
         );
     }
-    private static CanaryLineOrderAssertion ReadLineOrderAssertion(JsonElement element, string context, IReadOnlySet<string> authorityIds) {
+    private static CanaryLineOrderAssertion ReadLineOrderAssertion(JsonElement element, string context) {
         CliStrictJson.RequireOnlyMembers(
             element: element,
             context: context,
             unknownMemberDetail: UnknownMemberDetail,
             refusal: Refusal,
-            "authority",
             "lines",
             "match",
             "name",
@@ -679,11 +474,6 @@ public static partial class CanaryManifestLoader {
             element: element,
             member: "name",
             refusal: Refusal
-        );
-        var authority = ReadAssertionAuthority(
-            authorityIds: authorityIds,
-            context: context,
-            element: element
         );
         var stream = ReadStream(
             value: CliStrictJson.ReadRequiredString(
@@ -732,7 +522,6 @@ public static partial class CanaryManifestLoader {
         }
 
         return new CanaryLineOrderAssertion(
-            Authority: authority,
             Lines: lines,
             Match: match,
             Name: name,
@@ -975,7 +764,7 @@ public static partial class CanaryManifestLoader {
             }
 
             var value = item.GetString()!;
-            var valid = ((value is "gpu" or "audio-output") || (value.StartsWith(
+            var valid = ((value == "gpu") || (value.StartsWith(
                 comparisonType: StringComparison.Ordinal,
                 value: "input:"
             ) && IsSafeToken(
@@ -985,7 +774,7 @@ public static partial class CanaryManifestLoader {
             )));
 
             if (!valid) {
-                throw new CanaryManifestRefusal(message: $"canary '{id}' requirement '{value}' is invalid; use 'gpu', 'audio-output', or 'input:<lower-case-hardware-name>'.");
+                throw new CanaryManifestRefusal(message: $"canary '{id}' requirement '{value}' is invalid; use 'gpu' or 'input:<lower-case-hardware-name>'.");
             }
 
             if (!seen.Add(item: value)) {
@@ -997,13 +786,12 @@ public static partial class CanaryManifestLoader {
 
         return requirements;
     }
-    private static CanaryResponseAssertion ReadResponseAssertion(JsonElement element, string context, HashSet<string> values, IReadOnlySet<string> authorityIds) {
+    private static CanaryResponseAssertion ReadResponseAssertion(JsonElement element, string context, HashSet<string> values) {
         CliStrictJson.RequireOnlyMembers(
             element: element,
             context: context,
             unknownMemberDetail: UnknownMemberDetail,
             refusal: Refusal,
-            "authority",
             "count",
             "extract",
             "name",
@@ -1018,11 +806,6 @@ public static partial class CanaryManifestLoader {
             element: element,
             member: "name",
             refusal: Refusal
-        );
-        var authority = ReadAssertionAuthority(
-            authorityIds: authorityIds,
-            context: context,
-            element: element
         );
         var stream = ReadStream(
             value: CliStrictJson.ReadRequiredString(
@@ -1146,7 +929,6 @@ public static partial class CanaryManifestLoader {
         }
 
         return new CanaryResponseAssertion(
-            Authority: authority,
             Count: selector.Count,
             Extractions: extractions,
             Name: name,
@@ -1256,13 +1038,12 @@ public static partial class CanaryManifestLoader {
             Verb: verb
         );
     }
-    private static CanarySequenceAssertion ReadSequenceAssertion(JsonElement element, string context, IReadOnlySet<string> authorityIds) {
+    private static CanarySequenceAssertion ReadSequenceAssertion(JsonElement element, string context) {
         CliStrictJson.RequireOnlyMembers(
             element: element,
             context: context,
             unknownMemberDetail: UnknownMemberDetail,
             refusal: Refusal,
-            "authority",
             "name",
             "responses",
             "stream",
@@ -1274,11 +1055,6 @@ public static partial class CanaryManifestLoader {
             element: element,
             member: "name",
             refusal: Refusal
-        );
-        var authority = ReadAssertionAuthority(
-            authorityIds: authorityIds,
-            context: context,
-            element: element
         );
         var stream = ReadStream(
             value: CliStrictJson.ReadRequiredString(
@@ -1325,7 +1101,6 @@ public static partial class CanaryManifestLoader {
         }
 
         return new CanarySequenceAssertion(
-            Authority: authority,
             Name: name,
             Responses: responses,
             Stream: stream
@@ -1382,16 +1157,6 @@ public static partial class CanaryManifestLoader {
             path: discriminating.WorldPath
         )) {
             expected.Add(item: discriminating.WorldPath);
-        }
-        foreach (var role in positive.Authorities.Concat(second: discriminating.Authorities)) {
-            expected.Add(item: role.ScriptPath);
-
-            if (PuckPaths.IsWithin(
-                root: canaryDirectory,
-                path: role.WorldPath
-            )) {
-                expected.Add(item: role.WorldPath);
-            }
         }
         foreach (var relaunch in new[] { positive.Relaunch, discriminating.Relaunch }) {
             if (relaunch is not null) {
@@ -1481,370 +1246,182 @@ public static partial class CanaryManifestLoader {
                 : assertion))],
         };
     }
-    private static bool TryLoadManifest(string repositoryRoot, string directory, string manifestPath, out CanaryManifest manifest, out string error) {
-        manifest = null!;
+
+    // The id, prose, shape, requirements, ceiling and placement a manifest's root declares, read before its legs.
+    private sealed record CanaryHeader(string Id, string Title, string Binding, CanaryBootShape BootShape, IReadOnlyList<string> Requirements, int TimeoutSeconds, bool Exclusive);
+
+    private static CanaryHeader ReadHeader(JsonElement root) {
+        CliStrictJson.RequireOnlyMembers(
+            element: root,
+            context: "manifest root",
+            unknownMemberDetail: UnknownMemberDetail,
+            refusal: Refusal,
+            "binding",
+            "bootShape",
+            "discriminating",
+            "exclusive",
+            "fixtures",
+            "id",
+            "positive",
+            "requirements",
+            "timeoutSeconds",
+            "title"
+        );
+
+        var id = CliStrictJson.ReadRequiredString(context: "manifest root", element: root, member: "id", refusal: Refusal);
+
+        if (!IsSafeToken(allowColon: false, allowDot: false, value: id)) {
+            throw new CanaryManifestRefusal(message: $"id '{id}' is not a safe lower-case token; use letters, digits, and single interior hyphens only.");
+        }
+
+        var context = $"canary '{id}'";
+        var bootShape = ReadBootShape(id: id, value: CliStrictJson.ReadRequiredString(context: context, element: root, member: "bootShape", refusal: Refusal));
+        var timeoutSeconds = CliStrictJson.ReadRequiredInt32(context: context, element: root, member: "timeoutSeconds", refusal: Refusal);
+        // The leg ends when its script does (the runner closes every script with wire.errors and quit); this is only the
+        // ceiling a hung leg is killed at.
+        var maximum = ((bootShape == CanaryBootShape.Headless) ? MaximumHeadlessLegTimeoutSeconds : MaximumLegTimeoutSeconds);
+
+        if ((timeoutSeconds <= 0) || (timeoutSeconds > maximum)) {
+            throw new CanaryManifestRefusal(message: $"{context} timeoutSeconds must be in 1..{maximum}; it must distinguish a hang without making the run unbounded.");
+        }
+
+        var exclusive = (root.TryGetProperty(propertyName: "exclusive", value: out var exclusiveElement) && (exclusiveElement.ValueKind switch {
+            JsonValueKind.True => true,
+            _ => throw new CanaryManifestRefusal(message: $"{context} exclusive must be true when present; a proof that may share the machine leaves it out."),
+        }));
+
+        return new CanaryHeader(
+            Binding: CliStrictJson.ReadRequiredString(context: context, element: root, member: "binding", refusal: Refusal),
+            BootShape: bootShape,
+            Exclusive: exclusive,
+            Id: id,
+            Requirements: ReadRequirements(element: root, id: id),
+            TimeoutSeconds: timeoutSeconds,
+            Title: CliStrictJson.ReadRequiredString(context: context, element: root, member: "title", refusal: Refusal)
+        );
+    }
+    // The pair is a proof only when the discriminating leg changes what the positive one boots or runs, and a stub leg
+    // launches the World through the launcher, which takes no schedule directory.
+    private static void RequireDiscriminator(CanaryHeader header, CanaryLeg positive, CanaryLeg discriminating) {
+        if (PuckPaths.Comparer.Equals(x: positive.WorldPath, y: discriminating.WorldPath) && PuckPaths.Comparer.Equals(x: positive.ScriptPath, y: discriminating.ScriptPath)) {
+            throw new CanaryManifestRefusal(message: $"canary '{header.Id}' discriminating leg changes neither world nor script; prose alone cannot make the positive observation turn red.");
+        }
+        if ((header.BootShape == CanaryBootShape.Stub) && (positive.RunSchedule || discriminating.RunSchedule)) {
+            throw new CanaryManifestRefusal(message: $"canary '{header.Id}' runSchedule requires a direct World boot, not bootShape 'stub'.");
+        }
+    }
+    // A canary's identity comes from one place: its directory's name is its id.
+    private static void RequireIdentity(CanaryHeader header, string directory) {
+        var name = Path.GetFileName(path: Path.TrimEndingDirectorySeparator(path: directory));
+
+        if (!string.Equals(a: header.Id, b: name, comparisonType: StringComparison.Ordinal)) {
+            throw new CanaryManifestRefusal(message: $"id '{header.Id}' does not match its directory name '{name}'; discovery identity must come from one place.");
+        }
+    }
+    private static CanaryManifest ReadManifest(string repositoryRoot, string directory, string manifestPath) {
+        using var document = CliStrictJson.ParseStrict(duplicateDetail: "the reviewer and runtime must see one value.", maxDepth: 32, path: manifestPath, refusal: Refusal);
+        var root = CliStrictJson.RequireObject(context: "manifest root", element: document.RootElement, refusal: Refusal);
+        var header = ReadHeader(root: root);
+
+        RequireIdentity(directory: directory, header: header);
+
+        CanaryLeg Leg(string name) => ReadLeg(
+            canaryDirectory: directory,
+            element: CliStrictJson.ReadRequiredObject(context: $"canary '{header.Id}'", element: root, member: name, refusal: Refusal),
+            id: header.Id,
+            name: name,
+            repositoryRoot: repositoryRoot
+        );
+        var positive = Leg(name: "positive");
+        var discriminating = Leg(name: "discriminating");
+        var fixtures = ReadFixtures(canaryDirectory: directory, element: root, id: header.Id, repositoryRoot: repositoryRoot);
+
+        RequireDiscriminator(discriminating: discriminating, header: header, positive: positive);
+        RefuseUnexpectedFiles(canaryDirectory: directory, discriminating: discriminating, fixtures: fixtures, id: header.Id, manifestPath: manifestPath, positive: positive, repositoryRoot: repositoryRoot);
+
+        return new CanaryManifest(
+            Binding: header.Binding,
+            BootShape: header.BootShape,
+            DirectoryPath: directory,
+            Discriminating: WithRefusalCensus(leg: discriminating, repositoryRoot: repositoryRoot),
+            Exclusive: header.Exclusive,
+            Fixtures: fixtures,
+            Id: header.Id,
+            Positive: WithRefusalCensus(leg: positive, repositoryRoot: repositoryRoot),
+            Requirements: header.Requirements,
+            TimeoutSeconds: header.TimeoutSeconds,
+            Title: header.Title
+        );
+    }
+
+    /// <summary>Whether <paramref name="directory"/> is a canary: it holds a <see cref="ManifestFileName"/>.</summary>
+    /// <param name="directory">The directory.</param>
+    /// <returns><see langword="true"/> when the directory holds a manifest.</returns>
+    public static bool IsCanaryDirectory(string directory) => File.Exists(path: Path.Combine(path1: directory, path2: ManifestFileName));
+    /// <summary>Strictly loads the canary <paramref name="directory"/> holds: its manifest, every world, script and
+    /// fixture its legs name, and nothing else in the directory; its id is the directory's name.</summary>
+    /// <param name="repositoryRoot">The repository root, which every path the manifest names stays inside.</param>
+    /// <param name="directory">The canary's directory.</param>
+    /// <param name="manifest">The manifest, when it loaded.</param>
+    /// <param name="error">Why it did not, naming the manifest, or empty.</param>
+    /// <returns><see langword="true"/> when the manifest loaded.</returns>
+    public static bool TryLoad(string repositoryRoot, string directory, [NotNullWhen(returnValue: true)] out CanaryManifest? manifest, out string error) {
+        var full = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: directory));
+        var manifestPath = Path.Combine(path1: full, path2: ManifestFileName);
+        var shown = CliPaths.ToDisplay(fullPath: manifestPath, relativeTo: repositoryRoot);
+
+        manifest = null;
         error = string.Empty;
 
         try {
-            using var document = CliStrictJson.ParseStrict(
-                duplicateDetail: "the reviewer and runtime must see one value.",
-                maxDepth: 32,
-                path: manifestPath,
-                refusal: Refusal
-            );
-            var root = CliStrictJson.RequireObject(
-                element: document.RootElement,
-                context: "manifest root",
-                refusal: Refusal
-            );
-
-            CliStrictJson.RequireOnlyMembers(
-                element: root,
-                context: "manifest root",
-                unknownMemberDetail: UnknownMemberDetail,
-                refusal: Refusal,
-                "backends",
-                "binding",
-                "bootShape",
-                "discriminating",
-                "exclusive",
-                "fixtures",
-                "id",
-                "positive",
-                "requirements",
-                "timeoutSeconds",
-                "title"
-            );
-
-            var id = CliStrictJson.ReadRequiredString(
-                context: "manifest root",
-                element: root,
-                member: "id",
-                refusal: Refusal
-            );
-
-            if (!IsSafeToken(
-                allowColon: false,
-                allowDot: false,
-                value: id
-            )) {
-                throw new CanaryManifestRefusal(message: $"id '{id}' is not a safe lower-case token; use letters, digits, and single interior hyphens only.");
-            }
-
-            var title = CliStrictJson.ReadRequiredString(
-                context: $"canary '{id}'",
-                element: root,
-                member: "title",
-                refusal: Refusal
-            );
-            var binding = CliStrictJson.ReadRequiredString(
-                context: $"canary '{id}'",
-                element: root,
-                member: "binding",
-                refusal: Refusal
-            );
-            var bootShape = ReadBootShape(
-                value: CliStrictJson.ReadRequiredString(
-                    context: $"canary '{id}'",
-                    element: root,
-                    member: "bootShape",
-                    refusal: Refusal
-                ),
-                id: id
-            );
-            var requirements = ReadRequirements(
-                element: root,
-                id: id
-            );
-            var timeoutSeconds = CliStrictJson.ReadRequiredInt32(
-                context: $"canary '{id}'",
-                element: root,
-                member: "timeoutSeconds",
-                refusal: Refusal
-            );
-            var exclusive = false;
-
-            if (root.TryGetProperty(propertyName: "exclusive", value: out var exclusiveElement)) {
-                exclusive = exclusiveElement.ValueKind switch {
-                    JsonValueKind.True => true,
-                    _ => throw new CanaryManifestRefusal(message: $"canary '{id}' exclusive must be true when present; a proof that may share the machine leaves it out."),
-                };
-            }
-
-            var positive = ReadLeg(
-                element: CliStrictJson.ReadRequiredObject(
-                    context: $"canary '{id}'",
-                    element: root,
-                    member: "positive",
-                    refusal: Refusal
-                ),
-                id: id,
-                name: "positive",
-                repositoryRoot: repositoryRoot,
-                canaryDirectory: directory
-            );
-            var discriminating = ReadLeg(
-                element: CliStrictJson.ReadRequiredObject(
-                    context: $"canary '{id}'",
-                    element: root,
-                    member: "discriminating",
-                    refusal: Refusal
-                ),
-                id: id,
-                name: "discriminating",
-                repositoryRoot: repositoryRoot,
-                canaryDirectory: directory
-            );
-            // A federated mesh leg spawns several concurrently-launched Puck.World processes on a shared machine
-            // rather than one — real spawn/handshake variance earns it a wider ceiling than the single-process budget.
-            var isFederated = ((positive.Authorities.Count != 0) || (discriminating.Authorities.Count != 0));
-            var maximumLegTimeoutSeconds = (isFederated
-                ? MaximumFederatedLegTimeoutSeconds
-                : ((bootShape == CanaryBootShape.Headless)
-                    ? MaximumHeadlessLegTimeoutSeconds
-                    : MaximumLegTimeoutSeconds)
-            );
-
-            // The leg ends when its script does (the runner closes every script with wire.errors and quit); this is
-            // only the ceiling a hung leg is killed at.
-            if (
-                (timeoutSeconds <= 0) ||
-                (timeoutSeconds > maximumLegTimeoutSeconds)
-            ) {
-                throw new CanaryManifestRefusal(message: $"canary '{id}' timeoutSeconds must be in 1..{maximumLegTimeoutSeconds}; it must distinguish a hang without making the gate unbounded.");
-            }
-
-            if (
-                PuckPaths.Comparer.Equals(
-                x: positive.WorldPath,
-                y: discriminating.WorldPath
-            ) &&
-                PuckPaths.Comparer.Equals(
-                x: positive.ScriptPath,
-                y: discriminating.ScriptPath
-            )
-            ) {
-                throw new CanaryManifestRefusal(message: $"canary '{id}' discriminating leg changes neither world nor script; prose alone cannot make the positive observation turn red.");
-            }
-
-            if ((bootShape == CanaryBootShape.Stub) && (positive.RunSchedule || discriminating.RunSchedule)) {
-                throw new CanaryManifestRefusal(message: $"canary '{id}' runSchedule requires a direct World boot, not bootShape 'stub'.");
-            }
-
-            var backends = ReadBackends(
-                bootShape: bootShape,
-                discriminating: discriminating,
-                element: root,
-                id: id,
-                positive: positive,
-                requirements: requirements
-            );
-            var fixtures = ReadFixtures(
-                canaryDirectory: directory,
-                element: root,
-                id: id,
-                repositoryRoot: repositoryRoot
-            );
-
-            RefuseUnexpectedFiles(
-                canaryDirectory: directory,
-                discriminating: discriminating,
-                fixtures: fixtures,
-                id: id,
-                manifestPath: manifestPath,
-                positive: positive,
-                repositoryRoot: repositoryRoot
-            );
-
-            manifest = new CanaryManifest(
-                Backends: backends,
-                Binding: binding,
-                BootShape: bootShape,
-                DirectoryPath: directory,
-                Discriminating: WithRefusalCensus(leg: discriminating, repositoryRoot: repositoryRoot),
-                Exclusive: exclusive,
-                Fixtures: fixtures,
-                Id: id,
-                Positive: WithRefusalCensus(leg: positive, repositoryRoot: repositoryRoot),
-                Requirements: requirements,
-                TimeoutSeconds: timeoutSeconds,
-                Title: title
-            );
+            manifest = ReadManifest(directory: full, manifestPath: manifestPath, repositoryRoot: repositoryRoot);
 
             return true;
         } catch (CanaryManifestRefusal refusal) {
-            error = $"manifest '{CliPaths.ToDisplay(
-                fullPath: manifestPath,
-                relativeTo: repositoryRoot
-            )}' refused: {refusal.Message}";
-
-            return false;
+            error = $"manifest '{shown}' refused: {refusal.Message}";
         } catch (JsonException exception) {
-            error = $"manifest '{CliPaths.ToDisplay(
-                fullPath: manifestPath,
-                relativeTo: repositoryRoot
-            )}' refused: invalid JSON ({exception.Message.ReplaceLineEndings(replacementText: " ")}).";
-
-            return false;
+            error = $"manifest '{shown}' refused: invalid JSON ({exception.Message.ReplaceLineEndings(replacementText: " ")}).";
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-            error = $"manifest '{CliPaths.ToDisplay(
-                fullPath: manifestPath,
-                relativeTo: repositoryRoot
-            )}' could not be read: {exception.Message.ReplaceLineEndings(replacementText: " ")}.";
-
-            return false;
+            error = $"manifest '{shown}' could not be read: {exception.Message.ReplaceLineEndings(replacementText: " ")}.";
         }
-    }
 
-    /// <summary>Loads every manifest under <c>tests/Puck.World.Canaries</c>. <paramref name="strict"/> true (the
-    /// <c>--list</c> shape) refuses the whole discovery on the first bad manifest, naming exactly that one — the
-    /// shape an author curating manifests wants, so a refusal always points at a single, unambiguous cause.
-    /// <paramref name="strict"/> false (every running shape) instead SKIPS a manifest that refuses to load, collects
-    /// its reason into <paramref name="refused"/> keyed by directory name, and keeps loading the rest: one rotten
-    /// manifest — a dead world path, a stale command claim — never blocks every other proof from running. No canary directory, or one with no canary in it, is an empty suite: discovery
-    /// succeeds with no manifest. A structural refusal that is not about any one manifest (a stray root file, every
-    /// manifest refused) still fails outright in both modes.
-    /// When <paramref name="only"/> names ids, discovery is restricted to those directories and refuses unknown ids;
-    /// the named manifests still pass every strict load check.</summary>
-    public static bool TryLoadAll(string repositoryRoot, bool strict, out IReadOnlyList<CanaryManifest> manifests, out IReadOnlyList<(string Directory, string Reason)> refused, out string error, IReadOnlySet<string>? only = null) {
-        var canaryRoot = Path.Combine(
-            path1: repositoryRoot,
-            path2: "tests",
-            path3: "Puck.World.Canaries"
-        );
+        return false;
+    }
+    /// <summary>Strictly loads every canary under <see cref="Root"/>, in ordinal directory order. Every entry there is a
+    /// canary directory: a stray file, a directory holding no manifest, a manifest that does not load, or two manifests
+    /// sharing an id refuses the whole discovery, naming exactly that one. No canary tree is an empty set.</summary>
+    /// <param name="repositoryRoot">The repository root.</param>
+    /// <param name="manifests">The manifests, when every one loaded.</param>
+    /// <param name="error">The refusal, or empty.</param>
+    /// <returns><see langword="true"/> when every manifest loaded.</returns>
+    public static bool TryLoadAll(string repositoryRoot, out IReadOnlyList<CanaryManifest> manifests, out string error) {
+        var canaryRoot = Path.Combine(path1: repositoryRoot, path2: Root);
         var loaded = new List<CanaryManifest>();
-        var skipped = new List<(string Directory, string Reason)>();
 
         manifests = loaded;
-        refused = skipped;
         error = string.Empty;
 
-        // No canary directory is an empty suite: discovery selects nothing, and only a named id is refused.
         if (!Directory.Exists(path: canaryRoot)) {
-            if (only is { Count: > 0 }) {
-                error = $"unknown canary id(s): {string.Join(separator: ", ", values: only.Order(comparer: StringComparer.Ordinal))}.";
-
-                return false;
-            }
-
             return true;
         }
 
-        var rootFiles = Directory.GetFiles(
-            path: canaryRoot,
-            searchOption: SearchOption.TopDirectoryOnly,
-            searchPattern: "*"
-        );
-
-        if (rootFiles.Length != 0) {
-            error = $"unexpected file '{CliPaths.ToDisplay(
-                relativeTo: repositoryRoot,
-                fullPath: rootFiles.Order(comparer: StringComparer.Ordinal).First()
-            )}' sits outside a canary directory; every proof artifact must be owned by one manifest.";
+        if (Directory.GetFiles(path: canaryRoot).Order(comparer: StringComparer.Ordinal).FirstOrDefault() is { } stray) {
+            error = $"unexpected file '{CliPaths.ToDisplay(fullPath: stray, relativeTo: repositoryRoot)}' sits outside a canary directory; every proof artifact must be owned by one manifest.";
 
             return false;
         }
 
-        var directories = Directory.GetDirectories(path: canaryRoot).Order(comparer: StringComparer.Ordinal).ToArray();
+        foreach (var directory in Directory.GetDirectories(path: canaryRoot).Order(comparer: StringComparer.Ordinal)) {
+            if (!IsCanaryDirectory(directory: directory)) {
+                error = $"canary directory '{CliPaths.ToDisplay(fullPath: directory, relativeTo: repositoryRoot)}' has no {ManifestFileName}; an orphan directory is not a proof.";
 
-        if (only is not null) {
-            var known = directories.Select(selector: static directory => Path.GetFileName(path: directory)).ToHashSet(comparer: StringComparer.Ordinal);
-            var missing = only.Except(second: known, comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal).ToArray();
-
-            if (missing.Length > 0) {
-                error = $"unknown canary id(s): {string.Join(separator: ", ", value: missing)}.";
                 return false;
             }
-            directories = [.. directories.Where(predicate: directory => only.Contains(item: Path.GetFileName(path: directory)))];
-        }
-
-        if (directories.Length == 0) {
-            return true;
-        }
-
-        var ids = new HashSet<string>(comparer: StringComparer.Ordinal);
-
-        foreach (var directory in directories) {
-            var directoryName = Path.GetFileName(path: directory);
-            var manifestPath = Path.Combine(
-                path1: directory,
-                path2: "canary.json"
-            );
-
-            if (!File.Exists(path: manifestPath)) {
-                var reason = "has no canary.json; an orphan directory is not a proof.";
-
-                if (strict) {
-                    error = $"canary directory '{directoryName}' {reason}";
-
-                    return false;
-                }
-
-                skipped.Add(item: (directoryName, reason));
-
-                continue;
-            }
-
-            if (!TryLoadManifest(
-                directory: directory,
-                error: out var manifestError,
-                manifest: out var manifest,
-                manifestPath: manifestPath,
-                repositoryRoot: repositoryRoot
-            )) {
-                if (strict) {
-                    error = manifestError;
-
-                    return false;
-                }
-
-                skipped.Add(item: (directoryName, manifestError));
-
-                continue;
-            }
-
-            if (!ids.Add(item: manifest.Id)) {
-                var reason = $"duplicate canary id '{manifest.Id}'; selection would not identify one proof.";
-
-                if (strict) {
-                    error = reason;
-
-                    return false;
-                }
-
-                skipped.Add(item: (directoryName, reason));
-
-                continue;
-            }
-
-            if (!string.Equals(
-                a: manifest.Id,
-                b: directoryName,
-                comparisonType: StringComparison.Ordinal
-            )) {
-                var reason = $"id '{manifest.Id}' does not match its directory name '{directoryName}'; discovery identity must come from one place.";
-
-                if (strict) {
-                    error = $"manifest '{CliPaths.ToDisplay(
-                        fullPath: manifestPath,
-                        relativeTo: repositoryRoot
-                    )}' refused: {reason}";
-
-                    return false;
-                }
-
-                skipped.Add(item: (directoryName, reason));
-
-                continue;
+            if (!TryLoad(directory: directory, error: out error, manifest: out var manifest, repositoryRoot: repositoryRoot)) {
+                return false;
             }
 
             loaded.Add(item: manifest);
-        }
-
-        if (loaded.Count == 0) {
-            error = $"every discovered manifest was refused ({skipped.Count} of {directories.Length}); an empty surviving suite cannot report green.";
-
-            return false;
         }
 
         return true;

@@ -1,5 +1,5 @@
 // What a seat and a session that may not read some of a row's cells are told about that row: the smallest fixture of
-// the noninterference harness. `puck disclosure worlds/debug/disclosure-probe.puck` boots one world per variant of
+// the noninterference harness. `puck test worlds/debug/disclosure-probe.puck` boots one world per variant of
 // disclosure-probe.disclosure.json beside it. Each variant's operator steps mint zero, one or two cells only seat1
 // reads into `hand` (or one only later), seat2 runs the same console lines in every world, and a replica, a
 // presentation and a writing session observe each world; anything seat2 or a session receives that differs between

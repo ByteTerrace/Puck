@@ -12,13 +12,13 @@ using Puck.World.Server;
 
 namespace Puck.Cli.Bench;
 
-// puck bench rules: measures, on the machine it runs on, what each quantity the rule work sheet prices costs, and writes
+// puck bench calibrate rules: measures, on the machine it runs on, what each quantity the rule work sheet prices costs, and writes
 // the calibration a device profile carries (render.devices[].rules). Each scenario is a world of compiled rules shaped to
 // add one quantity to the one before it, run in process with every binding judged in place every tick (the sheet's worst
 // case), and timed by the tick's own rule part (HostFrameWorkPart.TickRules). The units come from the evaluator's own
 // spent counts at the sheet's prices, so the figures divide measured time by exactly what the sheet counts.
 internal static class RuleCalibrationBench {
-    private const string Verb = "bench rules";
+    private const string Verb = "bench calibrate rules";
     private const int RateHz = 30;
     // Sized so each scenario's rule pass is tens to hundreds of microseconds above the empty pass, and the scenario
     // worlds stay inside the uncalibrated budget their own admission prices them at.
@@ -324,7 +324,7 @@ internal static class RuleCalibrationBench {
         return Document(name: "sweep", rules: rules.ToString(), state: state.ToString());
     }
     private static string Document(string name, string state, string rules) => string.Create(provider: CultureInfo.InvariantCulture, handler: $$"""
-        // A rule calibration scenario (puck bench rules): {{name}}.
+        // A rule calibration scenario (puck bench calibrate rules): {{name}}.
         schema: "puck.world.definition.v1"
         documentId: "rule-calibration-{{name}}"
 

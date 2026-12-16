@@ -65,10 +65,17 @@ public static class ComposedWorlds {
     /// as publishable.</summary>
     /// <param name="primary">The primary world's entry (<see cref="TryResolvePrimary"/>).</param>
     /// <returns>The composed worlds.</returns>
-    /// <exception cref="InvalidDataException">A reference escapes the primary world's directory, two worlds share a
+    /// <exception cref="InvalidDataException">A reference escapes the authored worlds directory, two worlds share a
     /// hosted name, or a world cannot be composed, relocated or validated.</exception>
     public static Composition Compose(string primary) {
         var root = Path.GetDirectoryName(path: primary)!;
+        // The authored worlds directory no reference may leave: the directory the primary's package stands in, beside
+        // the packages a neighbour of another package (a moon beside the world it circles) lies in, or the primary's own
+        // directory when it lies in no package. Every document still lands beside the primary (`root`), its asset paths
+        // rebased to resolve from there.
+        var authored = (WorldPackageManifest.TryFindRoot(manifest: out _, path: primary, root: out var package)
+            ? Path.GetDirectoryName(path: Path.TrimEndingDirectorySeparator(path: package))!
+            : root);
         var primaryName = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: primary));
         var machines = CliWorldVocabulary.EnsureInstalled();
         var catalogFingerprint = CliWorldVocabulary.Fingerprint(catalog: machines);
@@ -93,7 +100,7 @@ public static class ComposedWorlds {
             }
             var relative = Path.GetRelativePath(
                 path: path,
-                relativeTo: root
+                relativeTo: authored
             );
 
             if (

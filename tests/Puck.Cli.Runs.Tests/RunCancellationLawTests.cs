@@ -1,6 +1,5 @@
 using System.CommandLine.Invocation;
 using System.Diagnostics;
-using Puck.Cli.Counters;
 using Puck.Cli.Motion;
 using Puck.Testing;
 using Xunit;
@@ -9,11 +8,9 @@ namespace Puck.Cli.Runs.Tests;
 
 /// <summary>Long-running CLI actions carry caller cancellation to their existing waits and exit guard.</summary>
 public sealed class RunCancellationLawTests {
-    [InlineData(false)]
-    [InlineData(true)]
-    [Theory]
-    public async Task MotionAndCountersUseTheCancellableActionGuard(bool motion) {
-        var command = (motion ? MotionCommand.Create() : CountersCommand.Create());
+    [Fact]
+    public async Task MotionUsesTheCancellableActionGuard() {
+        var command = MotionCommand.Create();
 
         Assert.IsAssignableFrom<AsynchronousCommandLineAction>(@object: command.Action);
         CliExit.Guard(command: command);
@@ -21,11 +18,8 @@ public sealed class RunCancellationLawTests {
 
         cancellation.Cancel();
 
-        // The caller cancelled before the action starts, so neither verb reads the files its arguments name.
-        string[] arguments = motion
-            ? ["--world", "world.puck", "--scenarios", "motion.scenarios.json", "--list"]
-            : ["--world", "tests/Puck.Counters/avatar.puck", "--script", "tests/Puck.Counters/avatar.script.txt"];
-        var exit = await command.Parse(args: arguments).InvokeAsync(cancellationToken: cancellation.Token);
+        // The caller cancelled before the action starts, so the verb reads none of the files its arguments name.
+        var exit = await command.Parse(args: ["--world", "world.puck", "--scenarios", "motion.scenarios.json", "--list"]).InvokeAsync(cancellationToken: cancellation.Token);
 
         Assert.Equal(actual: exit, expected: CliExit.Cancelled);
     }

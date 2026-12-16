@@ -374,7 +374,7 @@ namespace Puck.World;
 [JsonSerializable(typeof(WorldSiloDefinition))]
 // A local World's issuer configuration (--issuer-config-file), the same shape as the silo document's issuer member.
 [JsonSerializable(typeof(WorldIssuerConfiguration))]
-// The counters report (puck.counters.report.v1) — the document `puck counters` writes and compares, sharing this
+// The counters report (puck.counters.report.v1) — the document `puck bench counters` writes and `puck bench compare` compares, sharing this
 // context's strictness so a foreign or damaged report is refused by name, and its schema rides the same exporter.
 [JsonSerializable(typeof(WorldCountersReport))]
 [JsonSourceGenerationOptions(

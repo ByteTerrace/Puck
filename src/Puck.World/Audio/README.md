@@ -142,7 +142,7 @@ Run the game and read `audio.state`, `audio.emitters`, `speaker.state`,
 `voice.state`, `music.state`, and `instrument.state` over stdin; the mixer
 core's own proofs, if any, live beside it in `Puck.Audio`, not here.
 The quarantined scripts under `experimental/tests/Puck.World.Canaries/`
-describe these checks but are not selected by `puck canary`:
+describe these checks, and `puck test` runs none of them:
 `experimental/tests/Puck.World.Canaries/music-conditional-layer-and-embellishment` checks
 the embellishment and unconditional-layer lanes through the real windowed
 composition root; `experimental/tests/Puck.World.Canaries/instrument-clock-source` checks

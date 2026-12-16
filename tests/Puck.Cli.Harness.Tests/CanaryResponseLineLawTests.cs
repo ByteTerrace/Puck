@@ -210,7 +210,7 @@ public sealed class CanaryResponseLineLawTests {
                         )
                     )
                 ),
-                primaryTranscript: new CanaryTranscript(
+                transcript: new CanaryTranscript(
                     RunDirectory: ".",
                     Stderr: [],
                     Stdout: Transcript
@@ -219,7 +219,6 @@ public sealed class CanaryResponseLineLawTests {
         );
 
     private static CanaryResponseAssertion Read(string name, int occurrence) => new(
-        Authority: null,
         Count: 2,
         Extractions: [new CanaryValueExtraction(
             Component: null,
@@ -234,10 +233,7 @@ public sealed class CanaryResponseLineLawTests {
     );
     private static CanaryLeg Leg(params CanaryAssertion[] assertions) => new(
         Assertions: assertions,
-        Authorities: [],
-        AuthorityWorldPath: null,
         Commands: [],
-        Connect: false,
         Name: "positive",
         ScriptPath: "script.txt",
         WorldPath: "world.json"
@@ -247,7 +243,6 @@ public sealed class CanaryResponseLineLawTests {
             leg: new CanaryLeg(
                 Assertions: [
                     new CanaryResponseAssertion(
-                        Authority: null,
                         Count: 2,
                         Extractions: [new CanaryValueExtraction(
                             After: after,
@@ -279,15 +274,12 @@ public sealed class CanaryResponseLineLawTests {
                         )
                     ),
                 ],
-                Authorities: [],
-                AuthorityWorldPath: null,
                 Commands: [],
-                Connect: false,
                 Name: "positive",
                 ScriptPath: "script.txt",
                 WorldPath: "world.json"
             ),
-            primaryTranscript: new CanaryTranscript(
+            transcript: new CanaryTranscript(
                 RunDirectory: ".",
                 Stderr: [],
                 Stdout: (transcript ?? Transcript)

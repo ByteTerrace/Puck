@@ -16,15 +16,17 @@ public sealed record AffectedProject(string Directory, string Name, IReadOnlyLis
 public sealed record AffectedCanary(string Directory, IReadOnlyList<string> Files, string Id);
 /// <summary>What a change needs run.</summary>
 /// <param name="Baselines">The committed baseline artifacts, in ordinal name order, checked by the gate.</param>
-/// <param name="Canaries">The canary ids, ordinal order.</param>
-/// <param name="CanaryChecks">The canary ids whose manifests need strict loading and listing, ordinal order.</param>
+/// <param name="Canaries">The canary directories, repository-relative, ordinal order: <c>puck test</c> paths.</param>
+/// <param name="CanaryChecks">The canary directories whose manifests need only their strict load
+/// (<c>puck test --plan</c>), ordinal order.</param>
 /// <param name="Everything">Whether build infrastructure changed, which reaches every suite.</param>
 /// <param name="Suites">The test suites, ordinal order.</param>
-/// <param name="Worlds">Changed <c>.puck</c> sources that declare <c>test</c> blocks, for <c>puck test</c>; ordinal
+/// <param name="Tests">The <c>puck test</c> paths a change selects: changed <c>.puck</c> sources that declare
+/// <c>test</c> blocks, changed disclosure fixtures, and the fixture beside a changed <c>.puck</c> world; ordinal
 /// order.</param>
-/// <param name="DocsLinks">Whether <c>puck docs links</c> must run: a change touched a page of the documentation corpus
+/// <param name="DocsCheck">Whether <c>puck docs check</c> must run: a change touched a page of the documentation corpus
 /// (<see cref="DocsCorpus"/>), a C# source whose declarations a page may cite, or deleted a file a page may link.</param>
-public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, IReadOnlyList<string> Suites, IReadOnlyList<string> Worlds, bool DocsLinks = false);
+public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, IReadOnlyList<string> Suites, IReadOnlyList<string> Tests, bool DocsCheck = false);
 /// <summary>
 /// Chooses the suites and canaries a set of changed files needs, and nothing wider. Suites follow the project graph:
 /// a changed project and every project that references it, transitively. Canaries follow the files their manifests name
@@ -53,7 +55,7 @@ public static class AffectedSelection {
             comparisonType: StringComparison.OrdinalIgnoreCase,
             value: ".md"
         ));
-    // What `puck docs links` reads that a change can break: a corpus page, a C# source under src/ or tests/ whose
+    // What `puck docs check` reads that a change can break: a corpus page, a C# source under src/ or tests/ whose
     // declarations a page cites by name, or any deleted file, which a page may link or cite by path. A trivia-only C#
     // edit never reaches here, since it changes no declaration.
     private static bool CitedByDocuments(string path, bool deleted) =>
@@ -76,7 +78,9 @@ public static class AffectedSelection {
     /// <param name="worldInput">Whether a build-infrastructure path is an input of the World build (one of the roots
     /// <see cref="WorldArtifactClosure"/> walks and the World build key hashes): a change to it may change every World
     /// a canary boots, so it selects every canary, and a change to any other such path selects none.</param>
-    /// <param name="declaresTests">Whether a changed <c>.puck</c> source declares <c>test</c> blocks.</param>
+    /// <param name="testPaths">The <c>puck test</c> paths a changed, present file selects
+    /// (<see cref="AffectedCommand.TestPaths"/>): itself when it is a <c>.puck</c> source declaring <c>test</c> blocks or
+    /// a disclosure fixture, and the fixture beside a <c>.puck</c> world.</param>
     /// <param name="canariesReaching">The canaries whose manifest worlds and fixtures reach a changed file through the
     /// documents they name (<see cref="AffectedDocuments"/>); none when none do.</param>
     /// <param name="compiledUnchanged">Whether a changed shipped world file compiles to the same document value at the
@@ -100,7 +104,7 @@ public static class AffectedSelection {
         IReadOnlyList<AffectedCanary> canaries,
         Func<string, IReadOnlyList<string>> consumersOf,
         IReadOnlySet<string> worldClosure,
-        Func<string, bool> declaresTests,
+        Func<string, IReadOnlyList<string>> testPaths,
         Func<string, IReadOnlySet<string>> canariesReaching,
         Func<string, bool> worldInput,
         Func<string, bool>? compiledUnchanged = null,
@@ -111,7 +115,7 @@ public static class AffectedSelection {
         Func<string, IReadOnlyList<string>>? linkedBy = null
     ) {
         var everything = false;
-        var docsLinks = false;
+        var docsCheck = false;
         var worldBuild = false;
         var seeds = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
         // Projects a change reaches alone, without the projects that reference them: a project's own restore lock.
@@ -119,7 +123,7 @@ public static class AffectedSelection {
         var selected = new SortedSet<string>(comparer: StringComparer.Ordinal);
         var checks = new SortedSet<string>(comparer: StringComparer.Ordinal);
         var effective = new List<string>();
-        var worlds = new SortedSet<string>(comparer: StringComparer.Ordinal);
+        var tests = new SortedSet<string>(comparer: StringComparer.Ordinal);
         // Deepest directory first, so a nested project owns its files rather than its parent.
         var owners = projects.OrderByDescending(keySelector: static project => project.Directory.Length).ToArray();
 
@@ -127,12 +131,12 @@ public static class AffectedSelection {
             if (triviaOnly?.Invoke(arg: path) == true) {
                 continue;
             }
-            if ((proseOnly?.Invoke(arg: path) == true) && (AffectedManifestProse.Id(path: path) is { } id)) {
-                _ = checks.Add(item: id);
+            if ((proseOnly?.Invoke(arg: path) == true) && (AffectedManifestProse.Directory(path: path) is { } manifestDirectory)) {
+                _ = checks.Add(item: manifestDirectory);
                 continue;
             }
             effective.Add(item: path);
-            docsLinks |= CitedByDocuments(path: path, deleted: (deleted?.Contains(item: path) ?? false));
+            docsCheck |= CitedByDocuments(path: path, deleted: (deleted?.Contains(item: path) ?? false));
 
             if (StartsWithAny(path: path, prefixes: BuildInfrastructure)) {
                 everything = true;
@@ -158,12 +162,8 @@ public static class AffectedSelection {
 
             var isDeleted = (deleted?.Contains(item: path) ?? false);
 
-            if (
-                !isDeleted &&
-                path.EndsWith(comparisonType: StringComparison.Ordinal, value: ".puck") &&
-                declaresTests(arg: path)
-            ) {
-                _ = worlds.Add(item: path);
+            if (!isDeleted) {
+                tests.UnionWith(other: testPaths(arg: path));
             }
 
             if (compiledUnchanged?.Invoke(arg: path) == true) {
@@ -262,14 +262,17 @@ public static class AffectedSelection {
             return (reachedProjects.Contains(item: artifact.Project) || inputs.Match(files: effective).HasMatches);
         }).OrderBy(keySelector: static artifact => artifact.Name, comparer: StringComparer.Ordinal);
 
+        // Selection names a canary by id; a plan names it by its directory, the path puck test runs.
+        var directories = canaries.ToDictionary(comparer: StringComparer.Ordinal, elementSelector: static canary => canary.Directory, keySelector: static canary => canary.Id);
+
         return new AffectedPlan(
             Baselines: [.. baselines],
-            Canaries: [.. selected],
+            Canaries: [.. selected.Select(selector: id => directories[id]).Order(comparer: StringComparer.Ordinal)],
             CanaryChecks: [.. checks],
             Everything: everything,
             Suites: [.. reached.Where(predicate: static project => project.IsSuite).Select(selector: static project => project.Name).Order(comparer: StringComparer.Ordinal)],
-            Worlds: [.. worlds],
-            DocsLinks: docsLinks
+            Tests: [.. tests],
+            DocsCheck: docsCheck
         );
     }
 }

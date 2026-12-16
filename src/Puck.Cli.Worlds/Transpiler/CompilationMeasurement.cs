@@ -8,9 +8,10 @@ using System.Globalization;
 
 namespace Puck.Cli.Transpiler;
 
-// The measurement is process-wide state of one verb invocation: the compilers deep below Run report each source's
-// evaluation work to it (Note) without every layer between carrying it.
-internal sealed class CompilationMeasurement : IDisposable {
+/// <summary>The compile work, allocation and kept record publication of one verb invocation, reported when it is
+/// disposed (<c>compile --measure</c>, <c>test --compile-work</c>). It is process-wide state: the compilers deep below a
+/// verb report each source's evaluation work to it (<c>Note</c>) without every layer between carrying it.</summary>
+public sealed class CompilationMeasurement : IDisposable {
     // The sources named when a run compiled several: the ones nearest the work limit.
     private const int LargestShown = 5;
     private static readonly Lock Gate = new();

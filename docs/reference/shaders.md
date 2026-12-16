@@ -2763,11 +2763,11 @@ interface, so a quality tier cannot change what a pass reads.
 ```
 
 ```sh
-puck shaders package tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/ink
+puck shaders pipeline tests/Shared/Pipelines/ink/ink.graph.json --output artifacts/ink
 puck shaders pipeline artifacts/ink
 ```
 
-`shaders package` compiles every pass through the same `ShaderPipelineLoader`
+`shaders pipeline --output` compiles every pass through the same `ShaderPipelineLoader`
 and `ShaderCompiler` a live World uses, holds every binary's reflected frame
 block to its interface's layout—SPIR-V always, and DXIL on Windows through the
 `dxcompiler.dll` beside DXC—compiles and reflects each interface's echo pass the
@@ -2920,7 +2920,7 @@ manifest written last: the manifest is its commit record. A clean or rebuild
 that stops part way can leave a store directory with files and no manifest.
 It is never loaded as a package (a load treats it as a miss) and the next store
 removes it and writes the package in its place, so no interrupted build wedges
-a later one. `puck shaders package` still refuses an output holding files and
+a later one. `puck shaders pipeline --output` still refuses an output holding files and
 no manifest, since a directory a person names is not the store's to remove.
 
 Every writer that recovers, publishes or removes a package holds that
@@ -3024,11 +3024,11 @@ the bytes it owns. `VulkanAttachmentLawTests` and `DirectXAttachmentLawTests`
 refuse, before any object is created, a framebuffer over images that do not
 match its render pass and a pipeline whose depth test disagrees with it.
 `ShaderPipelineVertexInputTests` cover the
-`vertex` member. `puck canary pipeline-feedback pipeline-ink pipeline-edit
-pipeline-supersede pipeline-shapes pipeline-resize pipeline-counters pipeline-override
-pipeline-package pipeline-budget pipeline-churn pipeline-fault pipeline-geometry pipeline-echo
-interface-echo no-device-compile` runs the real World
-offscreen on Vulkan and on Direct3D 12. It checks a float
+`vertex` member. The quarantined canaries `pipeline-feedback`, `pipeline-ink`, `pipeline-edit`,
+`pipeline-supersede`, `pipeline-shapes`, `pipeline-resize`, `pipeline-counters`, `pipeline-override`,
+`pipeline-package`, `pipeline-budget`, `pipeline-churn`, `pipeline-fault`, `pipeline-geometry`, `pipeline-echo`,
+`interface-echo` and `no-device-compile` under `experimental/tests/Puck.World.Canaries` describe the real World
+offscreen on Vulkan and on Direct3D 12, a shape the canary harness (`puck test`) no longer runs. Each checks a float
 history against an arithmetic oracle across pause, reset, step and paused
 capture, and checks the shipped ink pipeline's exposure parameter in the
 regions its arithmetic predicts. The edit canary loads the feedback graph with
@@ -3068,7 +3068,7 @@ after a second reset has a larger identity than any before it. Its discriminatin
 leg adds a fourth pass, which changes the conversion's barrier count. The
 render node's work laws derive the same lines on the fake GPU from the canary's
 own fixtures. The package canary's runner packages its tint pipeline once per
-run with the candidate CLI's `shaders package`, deletes the source copy, and
+run with the candidate CLI's `shaders pipeline --output`, deletes the source copy, and
 copies the package into each leg. The leg
 commits a gain override on a source row, points the row at the relocated
 package with that override, and relaunches on the saved document; all three
@@ -3087,7 +3087,7 @@ before that capture creates the readback's staging buffer, the instance owns
 exactly its installed graph, and after it, the graph plus the staging buffer's
 width times height times four bytes, since both backends keep that buffer for
 the next capture of the same extent.
-Run with `puck canary --debug-layers`, any validation message fails it. The Direct3D 12 drain does not report the layer's pipeline-library miss
+Under the validation layer (`--debug-layers`), any validation message fails it. The Direct3D 12 drain does not report the layer's pipeline-library miss
 (`LOADPIPELINE_NAMENOTFOUND`), which the cache counts as `gpu.pipeline-cache.misses`. The echo canary runs
 a generated echo pass with `pipeline.sentinels` on and reads every frame-block
 member back as its sentinel; its discriminating leg's echo expects time and
@@ -3103,7 +3103,7 @@ the next. `pipeline.wait installed` fails with `GPU_CREATION_FAULT` naming
 image creation 2, `gpu.faults list` reads nothing armed after exactly two image
 creations, `pipeline.inspect` reads the installed graph's 52224 bytes again,
 the installed graph still steps, and the same edit reloaded with nothing armed
-creates its six images and installs. Run with `puck canary --debug-layers`, any
+creates its six images and installs. Under the validation layer, any
 validation message fails it. Its discriminating leg arms the seventh image,
 which the edit never reaches. The suite also compiles every canary
 document; the broken edit fails in its middle pass. A missing GPU or compiler

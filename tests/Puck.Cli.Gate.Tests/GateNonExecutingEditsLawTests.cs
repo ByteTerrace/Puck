@@ -29,18 +29,20 @@ public sealed class GateNonExecutingEditsLawTests : GateRunLaws {
         Assert.Equal(actual: changed, expected: [path]);
         Assert.Empty(collection: plan!.Canaries);
         Assert.Empty(collection: plan.Suites);
-        Assert.Equal(expected: (prose ? ["example"] : Array.Empty<string>()), actual: plan.CanaryChecks);
+        Assert.Equal(expected: (prose ? ["tests/Puck.World.Canaries/example"] : Array.Empty<string>()), actual: plan.CanaryChecks);
 
         using var directory = new TemporaryDirectory(prefix: "puck-gate-law-");
         var runner = new FakeRunner(build: new GateStepResult(ExitCode: 0, Output: string.Empty));
 
-        var (exitCode, _, _) = Gate(branches: branches, directory: directory, runner: runner, gpu: gpu, target: baseline);
+        var (exitCode, _, _) = Gate(branches: branches, directory: directory, gpu: gpu, runner: runner, target: baseline);
 
         Assert.Equal(actual: exitCode, expected: CliExit.Success);
-        Assert.Contains(collection: runner.Steps, filter: step => step.SequenceEqual(other: ["affected", "--merge-base", baseline, "--run", "--suite-jobs", "2"]));
+        // A prose-only manifest edit runs only that manifest's strict load, and a trivia-only edit runs nothing it reaches.
+        Assert.Equal(expected: prose, actual: runner.Steps.Any(predicate: static step => step.SequenceEqual(other: ["test", "--plan", "tests/Puck.World.Canaries/example"])));
+        Assert.Empty(collection: runner.Suites);
         Assert.Equal(expected: gpu, actual: runner.Steps.Any(predicate: step => step.SequenceEqual(other: ["docs", "citations"])));
         Assert.Equal(expected: !prose, actual: runner.Steps.Any(predicate: step => ((step[0] == "format") && (step[1] == "--check"))));
         if (!prose) { Assert.Equal(expected: [Source], actual: runner.FormatSources); }
-        Assert.DoesNotContain(collection: runner.Steps, filter: step => (step[0] == "canary"));
+        Assert.DoesNotContain(collection: runner.Steps, filter: static step => ((step[0] == "test") && (step[1] != "--plan")));
     }
 }

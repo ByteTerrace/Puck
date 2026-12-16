@@ -18,7 +18,7 @@ public abstract class AffectedEditLaws {
             changed: changed,
             projects: [new(Directory: "src/World", IsSuite: false, Name: "World", References: []), new(Directory: "tests/World.Tests", IsSuite: true, Name: "World.Tests", References: ["World"])],
             canaries: [new(Directory: "tests/Puck.World.Canaries/example", Files: [], Id: "example")],
-            consumersOf: _ => ["World"], worldClosure: new HashSet<string>(collection: ["World"]), declaresTests: _ => false,
+            consumersOf: _ => ["World"], worldClosure: new HashSet<string>(collection: ["World"]), testPaths: _ => [],
             canariesReaching: _ => new HashSet<string>(collection: ["example"]), worldInput: _ => true,
             triviaOnly: path => AffectedCSharpTrivia.IsUnchanged(after: after, before: before, path: path),
             proseOnly: path => AffectedManifestProse.IsUnchanged(after: after, before: before, path: path));
@@ -45,7 +45,7 @@ public sealed class AffectedNonExecutingEditsLawTests : AffectedEditLaws {
         Assert.Empty(collection: plan.Canaries);
         Assert.Empty(collection: plan.CanaryChecks);
         Assert.Empty(collection: plan.Baselines);
-        Assert.Empty(collection: plan.Worlds);
+        Assert.Empty(collection: plan.Tests);
         Assert.False(condition: plan.Everything);
     }
     [Fact]
@@ -76,7 +76,7 @@ public sealed class AffectedNonExecutingEditsLawTests : AffectedEditLaws {
         var plan = Select(checkout: checkout, since: since, Source);
 
         Assert.Equal(expected: ["World.Tests"], actual: plan.Suites);
-        Assert.Equal(expected: ["example"], actual: plan.Canaries);
+        Assert.Equal(expected: ["tests/Puck.World.Canaries/example"], actual: plan.Canaries);
     }
     [InlineData("#if SYMBOL\nclass Value { int Read() => 1; }\n#endif", "#if SYMBOL\nclass Value { int Read() => 2; }\n#endif")]
     [InlineData("#if SYMBOL\nclass Value {}\n#endif", "// comment\n#if SYMBOL\nclass Value {}\n#endif")]
@@ -98,7 +98,7 @@ public sealed class AffectedNonExecutingEditsLawTests : AffectedEditLaws {
         var plan = Select(checkout: checkout, since: since, Source);
 
         Assert.Equal(expected: ["World.Tests"], actual: plan.Suites);
-        Assert.Equal(expected: ["example"], actual: plan.Canaries);
+        Assert.Equal(expected: ["tests/Puck.World.Canaries/example"], actual: plan.Canaries);
     }
 }
 /// <summary>A canary manifest edit that changes only its root prose selects only its strict manifest check, while every execution and verdict field, and every added, deleted or malformed manifest, still selects the run.</summary>
@@ -116,7 +116,7 @@ public sealed class AffectedManifestEditsLawTests : AffectedEditLaws {
 
         var plan = Select(checkout: checkout, since: since, Manifest);
 
-        Assert.Equal(expected: ["example"], actual: plan.CanaryChecks);
+        Assert.Equal(expected: ["tests/Puck.World.Canaries/example"], actual: plan.CanaryChecks);
         Assert.Empty(collection: plan.Canaries);
         Assert.Empty(collection: plan.Suites);
         Assert.Empty(collection: plan.Baselines);
@@ -141,7 +141,7 @@ public sealed class AffectedManifestEditsLawTests : AffectedEditLaws {
 
         var plan = Select(checkout: checkout, since: since, Manifest);
 
-        Assert.Equal(expected: ["example"], actual: plan.Canaries);
+        Assert.Equal(expected: ["tests/Puck.World.Canaries/example"], actual: plan.Canaries);
         Assert.Empty(collection: plan.CanaryChecks);
     }
     [InlineData(null, Json)]
@@ -159,7 +159,7 @@ public sealed class AffectedManifestEditsLawTests : AffectedEditLaws {
         if (after is not null) { checkout.Write(name: Manifest, text: after); } else { File.Delete(path: Path.Combine(path1: checkout.Root, path2: Manifest)); }
         var plan = Select(checkout: checkout, since: since, Manifest);
 
-        Assert.Equal(expected: ["example"], actual: plan.Canaries);
+        Assert.Equal(expected: ["tests/Puck.World.Canaries/example"], actual: plan.Canaries);
         Assert.Empty(collection: plan.CanaryChecks);
     }
 }

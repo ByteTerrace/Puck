@@ -4,6 +4,9 @@ using Xunit;
 namespace Puck.Cli.Tests;
 
 public sealed class MeasureLawTests {
+    // The commands a request may name, resolved as puck measure resolves them.
+    private static readonly MeasuredVerbs Verbs = new(verbs: PuckRootCommand.MeasuredCommands);
+
     // A sample taken on a quiet machine with nothing to settle. The runner stamps samples as timings, whose quiet test reads
     // the machine's lease directory; these laws judge the drain's pairing by load alone, so they stamp without it.
     private static readonly Puck.Hosting.ForeignLoad Quiet = new(WallSeconds: 10, Processors: 16, OthersCpuSeconds: 0.5, OthersShare: 0.003, OthersCores: 0.05);
@@ -107,31 +110,72 @@ public sealed class MeasureLawTests {
     }
 
     [Fact]
-    public void WindowedPointersUseTheSelectedStopsAndPassesBeforeFreezingBuilds() {
-        MeasureCommand.ValidateMetric(["bench", "frames"], "/metrics/boot.frames.p99/median");
-        var error = Assert.Throws<InvalidDataException>(() => MeasureCommand.ValidateMetric(["bench", "frames"], "/metrics/boot.frames.p95/median"));
-        Assert.Contains("/metrics/boot.frames.p50/median", error.Message);
+    public void ATourPointerNamesItsBackendsChaptersAndPassesBeforeFreezingBuilds() {
+        string[] boot = ["bench", "route", "--route", "boot", "--backend", "vulkan"];
+
+        Verbs.File(boot, null, ["/metrics/boot.vulkan.settled.boot.host.frames.p99/median"]);
+        var error = Assert.Throws<InvalidDataException>(() => Verbs.File(boot, null, ["/metrics/boot.vulkan.settled.boot.host.frames.p95/median"]));
+        Assert.Contains("boot.vulkan.settled.boot.host.frames.p50", error.Message);
         Assert.Contains("puck.bench.v1", error.Message);
-        Assert.Throws<InvalidDataException>(() => MeasureCommand.ValidateMetric(["bench", "frames"], "/metrics/boot.frames.p99/samples/1"));
-        MeasureCommand.ValidateMetric(["bench", "frames", "--samples", "1"], "/metrics/boot.frames.p99/samples/0");
-        MeasureCommand.ValidateMetric(["bench", "frames", "--gpu-pass", "world/glass"], "/metrics/boot.gpu.world~1glass/median");
-        Assert.Throws<InvalidDataException>(() => MeasureCommand.ValidateMetric(["bench", "frames"], "/metrics/boot.gpu.world~1glass/median"));
-        using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-frames-plan-");
+        Assert.Throws<InvalidDataException>(() => Verbs.File(boot, null, ["/metrics/boot.vulkan.settled.boot.host.frames.p99/samples/1"]));
+        Verbs.File([.. boot, "--samples", "1"], null, ["/metrics/boot.vulkan.settled.boot.host.frames.p99/samples/0"]);
+        Verbs.File([.. boot, "--gpu-pass", "world/glass"], null, ["/metrics/boot.vulkan.settled.boot.gpu.world:glass.mean/median"]);
+        Assert.Throws<InvalidDataException>(() => Verbs.File(boot, null, ["/metrics/boot.vulkan.settled.boot.gpu.world:glass.mean/median"]));
+        Verbs.File([.. boot, "--all-gpu-passes"], null, ["/metrics/boot.vulkan.settled.boot.gpu.world:any.mean/median"]);
+        using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-route-plan-");
         var plan = temporary.PathOf("plan.json");
         File.WriteAllText(plan, """{"tour":{"stops":[{"name":"pool","lines":[]},{"name":"lake","lines":[]}]}}""");
-        MeasureCommand.ValidateMetric(["bench", "frames", "--plan", plan, "--stop", "pool"], "/metrics/pool.frames.p50/median");
-        Assert.Throws<InvalidDataException>(() => MeasureCommand.ValidateMetric(["bench", "frames", "--plan", plan, "--stop", "pool"], "/metrics/lake.frames.p50/median"));
+        string[] tour = ["bench", "route", "--route", plan, "--chapter", "pool", "--backend", "vulkan"];
+        Verbs.File(tour, null, ["/metrics/plan-json.vulkan.settled.pool.host.frames.p50/median"]);
+        Assert.Throws<InvalidDataException>(() => Verbs.File(tour, null, ["/metrics/plan-json.vulkan.settled.lake.host.frames.p50/median"]));
+        Verbs.File([.. tour, "--window"], null, ["/metrics/plan-json.vulkan.window.pool.window.produce-work.p99/median"]);
+        // A World-played route's chapters are known only from its source, so its pointers are judged by shape.
+        Verbs.File(["bench", "route", "--route", "gallery-quick"], null, ["/metrics/gallery-quick.directx.cold.my-chapter.frames.interval.p99/median"]);
+        Assert.Throws<InvalidDataException>(() => Verbs.File(["bench", "route", "--route", "gallery-quick"], null, ["/metrics/cold.my-chapter/median"]));
     }
 
     [Fact]
     public void ReplicationInsideAPairIsRefusedAndAnAbsentCountIsFrozenAsOne() {
-        var error = Assert.Throws<ArgumentException>(() => MeasureCommand.ValidateMetric(["bench", "frames", "--samples", "3"], "/metrics/boot.frames.p99/median"));
+        var error = Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "route", "--route", "boot", "--backend", "vulkan", "--samples", "3"], null, ["/metrics/boot.vulkan.settled.boot.host.frames.p99/median"]));
         Assert.Contains("--samples 3", error.Message);
-        Assert.Throws<ArgumentException>(() => MeasureCommand.PinInnerSamples(["bench", "world", "--repeats=5"]));
-        Assert.Throws<ArgumentException>(() => MeasureCommand.PinInnerSamples(["bench", "startup", "worlds/debug", "--samples", "0"]));
-        Assert.Equal(["bench", "startup", "worlds/debug", "--samples", "1"], MeasureCommand.PinInnerSamples(["bench", "startup", "worlds/debug"]));
-        Assert.Equal(["bench", "frames", "--samples", "1", "--stop", "a"], MeasureCommand.PinInnerSamples(["bench", "frames", "--samples", "1", "--stop", "a"]));
-        Assert.Equal(["sweep", "--plan", "p.json"], MeasureCommand.PinInnerSamples(["sweep", "--plan", "p.json"]));
+        Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "world", "--repeats=5"], null, ["/metrics/idle-tick/median"]));
+        Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "startup", "worlds/debug", "--samples", "0"], null, ["/metrics/startup/median"]));
+        Assert.Equal(["bench", "startup", "worlds/debug", "--samples", "1"], Verbs.File(["bench", "startup", "worlds/debug"], null, ["/metrics/startup/median"]));
+        Assert.Equal(["bench", "world", "--repeats", "1"], Verbs.File(["bench", "world"], null, ["/metrics/idle-tick/median"]));
+        Assert.Equal(["bench", "route", "--samples", "1", "--route", "boot", "--backend", "vulkan"], Verbs.File(["bench", "route", "--samples", "1", "--route", "boot", "--backend", "vulkan"], null, ["/metrics/boot.vulkan.settled.boot.host.frames.p99/median"]));
+        Assert.Equal(["bench", "idle", "--ticks", "60"], Verbs.File(["bench", "idle", "--ticks", "60"], null, ["/metrics/still.work-counts/median"]));
+        Assert.Equal(["sweep", "--plan", "p.json"], Verbs.File(["sweep", "--plan", "p.json"], null, ["/signals/0/metrics/a"]));
+    }
+
+    // Every lane that times a World build declares the contract puck measure runs it by, and every one that does reads its
+    // build and writes its report through the options the pairs supply; a lane added without one is caught here.
+    [Fact]
+    public void EveryLaneThatTimesAWorldBuildIsMeasuredAndNothingElseIs() {
+        Assert.Equal(["bench world", "bench startup", "bench loops", "bench route", "bench idle", "sweep"], Verbs.Lanes());
+
+        static IEnumerable<System.CommandLine.Command> Walk(System.CommandLine.Command command) => command.Subcommands.SelectMany(child => Walk(child).Prepend(child));
+
+        foreach (var command in PuckRootCommand.MeasuredCommands().SelectMany(verb => Walk(verb).Prepend(verb))) {
+            var supplied = command.Options.Count(option => option.Name is MeasuredCommand.ArtifactOption or MeasuredCommand.OutputOption);
+            var builds = command.Options.Any(option => option.Name == MeasuredCommand.ArtifactOption);
+
+            Assert.True((command is MeasuredCommand) == builds, $"{command.Name}: a lane takes {MeasuredCommand.ArtifactOption} exactly when it is measured");
+            if (command is MeasuredCommand) { Assert.Equal(2, supplied); }
+        }
+    }
+
+    // A lane that times no World build, and a retired or misspelled lane, are refused when the question is filed, naming
+    // what measure can run, never frozen and run wrongly.
+    [Fact]
+    public void ACommandThatIsNoMeasuredLaneIsRefusedByNameWhenFiled() {
+        var kernels = Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "kernels"], null, ["/metrics/x/median"]));
+        Assert.Contains("bench kernels times no World build", kernels.Message);
+        Assert.Contains("bench route", kernels.Message);
+        Assert.Contains("does not parse", Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "frames"], null, ["/metrics/x/median"])).Message);
+        Assert.Contains("does not parse", Assert.Throws<ArgumentException>(() => Verbs.File(["benchmark", "--route", "gallery-quick"], null, ["/metrics/x/median"])).Message);
+        Assert.Contains("does not parse", Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "route", "--stop", "a"], null, ["/metrics/x/median"])).Message);
+        Assert.Contains("supplies", Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "world", "--output", "x"], null, ["/metrics/idle-tick/median"])).Message);
+        Assert.Contains("reads no figure set", Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "world"], MeasuredFigures.GpuPasses, [])).Message);
     }
 
     [Fact]
@@ -162,26 +206,26 @@ public sealed class MeasureLawTests {
     [Fact]
     public void GpuMetricsRequireAFullCompletedWindowForEverySelectedPass() {
         const string Pending = "[world.gpu-timing: on window=32 settled\nworld/glass: per-submission=0.500 ms per-presented-frame=0.125 ms samples=8 frames=31 submission=42 lastSubmission=40 present max-submission=0.600 ms maxFrame=40]";
-        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending, ["world/glass"]));
-        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending.Replace("frames=31", "frames=32", StringComparison.Ordinal), ["world/missing"]));
-        var measured = Puck.Cli.Bench.FrameBenchmarks.ReadGpu(Pending.Replace("frames=31", "frames=32", StringComparison.Ordinal), ["world/glass"]);
+        Assert.Null(Puck.Cli.Bench.RouteBenchmarks.ReadGpu(Pending, ["world/glass"]));
+        Assert.Null(Puck.Cli.Bench.RouteBenchmarks.ReadGpu(Pending.Replace("frames=31", "frames=32", StringComparison.Ordinal), ["world/missing"]));
+        var measured = Puck.Cli.Bench.RouteBenchmarks.ReadGpu(Pending.Replace("frames=31", "frames=32", StringComparison.Ordinal), ["world/glass"]);
         Assert.Equal(0.125, measured!["world/glass"]);
-        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadGpu("[world.gpu-timing: on window=32 settled\nworld: refused timestamps unavailable]", ["world/glass"]));
+        Assert.Null(Puck.Cli.Bench.RouteBenchmarks.ReadGpu("[world.gpu-timing: on window=32 settled\nworld: refused timestamps unavailable]", ["world/glass"]));
 
         const string TwoPasses = "[world.gpu-timing: on window=32 settled\nworld/views: per-submission=5.000 ms per-presented-frame=5.000 ms samples=32 frames=32 submission=42 lastSubmission=42 present max-submission=6.000 ms maxFrame=40\nworld/surface: per-submission=1.500 ms per-presented-frame=1.500 ms samples=32 frames=32 submission=42 lastSubmission=42 present max-submission=2.000 ms maxFrame=40]";
-        var all = Puck.Cli.Bench.FrameBenchmarks.ReadAllGpu(TwoPasses);
+        var all = Puck.Cli.Bench.RouteBenchmarks.ReadAllGpu(TwoPasses);
         Assert.NotNull(all);
         Assert.Equal(2, all!.Count);
         Assert.Equal(5.0, all["world/views"]);
         Assert.Equal(1.5, all["world/surface"]);
-        Assert.Null(Puck.Cli.Bench.FrameBenchmarks.ReadAllGpu(TwoPasses.Replace("frames=32 submission=42 lastSubmission=42 present max-submission=2.000", "frames=31 submission=42 lastSubmission=42 present max-submission=2.000", StringComparison.Ordinal)));
+        Assert.Null(Puck.Cli.Bench.RouteBenchmarks.ReadAllGpu(TwoPasses.Replace("frames=32 submission=42 lastSubmission=42 present max-submission=2.000", "frames=31 submission=42 lastSubmission=42 present max-submission=2.000", StringComparison.Ordinal)));
     }
 
     [Fact]
     public async Task JointVerdictJudgesVectorOfFiguresNamesCarriersAndRefusesTooFewUnitsWithoutGuessing() {
         using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-measure-joint-");
         var request = new MeasurementRequest("j", "gpu passes", temporary.RootPath, DateTimeOffset.UnixEpoch, new("a", "tree-a", null), new("b", "tree-b", null),
-            ["bench", "frames", "--all-gpu-passes", "--samples", "1"], [], "views faster without surface regression", null, Figures: MeasureFigures.GpuPasses);
+            ["bench", "route", "--route", "boot", "--all-gpu-passes", "--samples", "1"], [], "views faster without surface regression", null, Figures: MeasuredFigures.GpuPasses);
         var path = temporary.PathOf("j/request.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
@@ -226,20 +270,19 @@ public sealed class MeasureLawTests {
 
     [Fact]
     public async Task ChapterUnitAndBakeFigureValidationWorkEndToEnd() {
-        // Bake metric validation and preset normalization.
-        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/cold-bake/median");
-        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/bake.stage.crossings/median");
-        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/bake.allocated/median");
-        MeasureCommand.ValidateMetric(["bench", "startup", "--bake"], "/metrics/bake.private-resident-peak/median");
-        Assert.Throws<InvalidDataException>(() => MeasureCommand.ValidateMetric(["bench", "startup"], "/metrics/bake.allocated/median"));
-        Assert.Equal(["bench", "frames", "--all-gpu-passes"], MeasureFigures.NormalizeCommand(["bench", "frames"], MeasureFigures.GpuPasses));
-        Assert.Throws<ArgumentException>(() => MeasureFigures.Validate(["bench", "startup"], MeasureFigures.Bake));
-        Assert.Throws<ArgumentException>(() => MeasureFigures.Validate(["bench", "frames", "--headless", "--window"], MeasureFigures.GpuPasses));
+        // Bake metric validation and figure-set arguments.
+        Verbs.File(["bench", "startup", "--bake"], null, ["/metrics/cold-bake/median", "/metrics/bake.stage.crossings/median", "/metrics/bake.allocated/median", "/metrics/bake.private-resident-peak/median"]);
+        Assert.Throws<InvalidDataException>(() => Verbs.File(["bench", "startup"], null, ["/metrics/bake.allocated/median"]));
+        Assert.Equal(["bench", "route", "--route", "boot", "--backend", "vulkan", "--samples", "1", "--all-gpu-passes"], Verbs.File(["bench", "route", "--route", "boot", "--backend", "vulkan"], MeasuredFigures.GpuPasses, []));
+        Assert.Equal(["bench", "route", "--route", "gallery-quick", "--samples", "1"], Verbs.File(["bench", "route", "--route", "gallery-quick"], MeasuredFigures.GpuPasses, []));
+        Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "startup"], MeasuredFigures.Bake, []));
+        Assert.Throws<ArgumentException>(() => Verbs.File(["bench", "route", "--route", "gallery-quick", "--headless"], MeasuredFigures.GpuPasses, []));
 
         // Benchmark chapter extraction preserves route order and supports --unit chapter.
         using var benchJson = JsonDocument.Parse("""
         {
           "schema": "puck.bench.v1",
+          "verb": "bench route",
           "benchmark": {
             "runs": [{
               "leg": "gallery-quick",
@@ -258,7 +301,7 @@ public sealed class MeasureLawTests {
           }
         }
         """);
-        var flat = MeasureFigures.Read(["benchmark"], MeasureFigures.GpuPasses, benchJson.RootElement, out var chapters);
+        var (flat, chapters) = Verbs.Figures(["bench", "route", "--route", "gallery-quick"], MeasuredFigures.GpuPasses, benchJson.RootElement);
         Assert.Equal(4, flat.Count);
         Assert.NotNull(chapters);
         Assert.Equal(["gallery-quick.directx.cold.spawn", "gallery-quick.directx.cold.arcade"], chapters!.Select(c => c.Name));
@@ -266,7 +309,7 @@ public sealed class MeasureLawTests {
         // --unit chapter over 2 pairs x 2 chapters = 4 chapter units decides cleanly.
         using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-measure-chapter-");
         var request = new MeasurementRequest("c", "chapters", temporary.RootPath, DateTimeOffset.UnixEpoch, new("a", "tree-a", null), new("b", "tree-b", null),
-            ["benchmark", "--route", "gallery-quick"], [], "views faster", null, Figures: MeasureFigures.GpuPasses);
+            ["bench", "route", "--route", "gallery-quick"], [], "views faster", null, Figures: MeasuredFigures.GpuPasses);
         var path = temporary.PathOf("c/request.json");
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
@@ -339,14 +382,16 @@ public sealed class MeasureLawTests {
 
     [Fact]
     public void FilingRefusesTheRetiredStartupShapeBeforeFreezingBuilds() {
-        var error = Assert.Throws<InvalidDataException>(() => MeasureCommand.ValidateMetric(["bench", "startup"], "/Summary/MedianMilliseconds"));
+        var error = Assert.Throws<InvalidDataException>(() => Verbs.File(["bench", "startup"], null, ["/Summary/MedianMilliseconds"]));
         Assert.Contains("puck.bench.v1", error.Message);
-        Assert.Contains("/metrics/startup/median", error.Message);
-        MeasureCommand.ValidateMetric(["bench", "world"], "/metrics/idle-tick/median");
-        MeasureCommand.ValidateMetric(["sweep"], "/signals/0/metrics/a~1b~0c");
-        var failure = Assert.Throws<ArgumentException>(() => MeasureCommand.ValidateMetric(
-            ["benchmark", "--setting", "world.shadows on"], "/metrics/boot.frames.avg/median"));
+        Assert.Contains("startup", error.Message);
+        Verbs.File(["bench", "world"], null, ["/metrics/idle-tick/median"]);
+        Verbs.File(["sweep"], null, ["/signals/0/metrics/a~1b~0c"]);
+        Assert.Throws<InvalidDataException>(() => Verbs.File(["sweep"], null, ["/metrics/idle-tick/median"]));
+        var failure = Assert.Throws<ArgumentException>(() => Verbs.File(
+            ["bench", "route", "--setting", "world.shadows on"], null, ["/metrics/gallery-quick.directx.cold.a.frames.interval.p99/median"]));
         Assert.Contains("off|low|medium|high", failure.Message);
+        Assert.Contains("--state-edit", Verbs.ConsoleLineOptions(["bench", "idle"]));
     }
 
     [Fact]
@@ -440,10 +485,13 @@ public sealed class MeasureLawTests {
         Assert.Equal("old world", File.ReadAllText(Path.Combine(frozen, "worlds/debug/debug.puck")));
         Assert.Equal("old plan", File.ReadAllText(Path.Combine(frozen, "plans/measure.json")));
         Assert.Equal("old code", File.ReadAllText(Path.Combine(frozen, "src/Puck.World/input.cs")));
-        var command = MeasureCommand.FreezeCommand(tree.Root, ["sweep", "--plan=" + Path.Combine(tree.Root, "plans/measure.json"), "--world", Path.Combine(tree.Root, "worlds/debug")]);
+        var command = MeasureCommand.FreezeCommand(tree.Root, ["sweep", "--plan=" + Path.Combine(tree.Root, "plans/measure.json"), "--world", Path.Combine(tree.Root, "worlds/debug")], []);
         Assert.Equal(new[] { "sweep", "--plan=plans/measure.json", "--world", "worlds/debug" }, command);
-        Assert.Throws<ArgumentException>(() => MeasureCommand.FreezeCommand(tree.Root, ["bench", "world", "../outside.puck"]));
-        Assert.Throws<ArgumentException>(() => MeasureCommand.FreezeCommand(tree.Root, ["sweep", "--plan", target.PathOf("external.json")]));
+        Assert.Throws<ArgumentException>(() => MeasureCommand.FreezeCommand(tree.Root, ["bench", "world", "../outside.puck"], []));
+        Assert.Throws<ArgumentException>(() => MeasureCommand.FreezeCommand(tree.Root, ["sweep", "--plan", target.PathOf("external.json")], []));
+        // A console line is the World's, never a path, so a lane's console-line option keeps it verbatim.
+        Assert.Equal(["bench", "route", "--setting", "../world.load elsewhere", "--setting=../world.load there"], MeasureCommand.FreezeCommand(tree.Root, ["bench", "route", "--setting", "../world.load elsewhere", "--setting=../world.load there"], ["--setting"]));
+        Assert.Throws<ArgumentException>(() => MeasureCommand.FreezeCommand(tree.Root, ["bench", "route", "--setting", "../world.load elsewhere"], []));
     }
 
     [Fact]
@@ -473,216 +521,4 @@ public sealed class MeasureLawTests {
         Assert.Null(Puck.Hosting.LeaseFiles.RootOf(external.RootPath));
     }
 
-    [Fact]
-    public async Task DesignedExperimentEstimatesMainEffectsInteractionsAliasChainsAndExcludesPartialBlocks() {
-        using var temporary = new Puck.Testing.TemporaryDirectory(prefix: "puck-measure-exp-");
-
-        // 1. Factor parsing: console setting shorthand, explicit CLI options, empty baseline, and refusals.
-        var parsed = MeasureExperiment.ParseFactors(
-            ["views-rate=world.views-rate 0 0|world.views-rate 0.1 1", "shadows=--setting \"world.shadows low\"|--setting \"world.shadows high\"", "uncapped=|--uncapped"],
-            ["benchmark", "--route", "gallery-quick"],
-            temporary.RootPath
-        );
-        Assert.Equal(["--setting", "world.views-rate 0 0"], parsed[0].LowArguments);
-        Assert.Equal(["--setting", "world.views-rate 0.1 1"], parsed[0].HighArguments);
-        Assert.Equal(["--setting", "world.shadows low"], parsed[1].LowArguments);
-        Assert.Equal(["--setting", "world.shadows high"], parsed[1].HighArguments);
-        Assert.Empty(parsed[2].LowArguments);
-        Assert.Equal(["--uncapped"], parsed[2].HighArguments);
-        Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("bad=world.shadows low|world.shadows high", ["bench", "startup", "--bake"], temporary.RootPath));
-        Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("same=world.shadows low|world.shadows low", ["benchmark"], temporary.RootPath));
-        var badShadows = Assert.Throws<ArgumentException>(() => MeasureExperiment.ParseFactor("shadows=world.shadows off|world.shadows on", ["benchmark"], temporary.RootPath));
-        Assert.Contains("off|low|medium|high", badShadows.Message);
-
-        // 2. Full 2^2 factorial with 4 replicates where replicate #2 has one partial run (excluded whole -> 3 balanced blocks).
-        ExperimentFactor[] factors = [
-            new("views-rate", ["--setting", "world.views-rate 0 0"], ["--setting", "world.views-rate 0.1 1"]),
-            new("shadows", ["--setting", "world.shadows low"], ["--setting", "world.shadows high"]),
-        ];
-        var request = new ExperimentRequest(
-            Id: "exp1",
-            Name: "frame-knobs",
-            Checkout: temporary.RootPath,
-            Created: DateTimeOffset.UnixEpoch,
-            Build: new("a", "tree-a", "deadbeef"),
-            Command: ["bench", "frames", "--all-gpu-passes", "--samples", "1"],
-            Factors: factors,
-            Fraction: 0,
-            Generators: null,
-            MaxOrder: 2,
-            Metrics: [],
-            Decides: "views-rate and shadows effects and interaction",
-            Report: null,
-            Figures: MeasureFigures.GpuPasses
-        );
-        var path = temporary.PathOf("exp1/experiment.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var loaded = Quiet with { OthersCpuSeconds = 40, OthersShare = 0.25, OthersCores = 4 };
-        double[,] noise = {
-            { -0.04, 0.03, 0.02, -0.01 },
-            { 0.05, -0.02, -0.03, 0.04 },
-            { 0.00, 0.00, 0.00, 0.00 }, // replicate 2 (will be excluded whole)
-            { -0.01, -0.01, 0.01, -0.03 },
-            { 0.00, 0.00, 0.00, 0.00 }, // replicate 4 (a child command fails)
-        };
-        using var deadline = new Puck.Abstractions.OperationDeadline(Timeout.InfiniteTimeSpan, TimeProvider.System);
-        var (exit, output, error) = await ConsoleCapture.RunSplitAsync(() => MeasureExperiment.DrainAsync(
-            [(path, request)],
-            repeats: 5,
-            seed: 7UL,
-            sampleAsync: (item, design, replicate, position, treatment, expanded, directory, token) => {
-                if (replicate == 4 && position == 1) { throw new InvalidOperationException("a treatment command failed"); }
-                var a = design.Level(treatment, 0);
-                var b = design.Level(treatment, 1);
-                var eps = noise[replicate, treatment];
-                // True effects: A shifts views by -2.0 (half-effect -1.0), B shifts surface by +0.8 (half-effect +0.4),
-                // interaction A*B shifts views by -0.6 (half-effect -0.3); resolve is pure noise.
-                var readings = new Dictionary<string, double>(StringComparer.Ordinal) {
-                    ["/metrics/boot.gpu.world~1views/median"] = 8.0 + (-1.0 * a) + (-0.3 * a * b) + eps,
-                    ["/metrics/boot.gpu.world~1surface/median"] = 2.0 + (0.4 * b) - (0.5 * eps),
-                    ["/metrics/boot.gpu.world~1resolve/median"] = 1.5 + (0.25 * eps),
-                };
-                if (a > 0) { readings["/metrics/boot.gpu.world~1optional/median"] = 0.3; }
-                var sampleLoad = ((replicate == 2) && (position == 1)) ? loaded : Quiet;
-                var provenance = Puck.Hosting.ReadingProvenance.Of(load: sampleLoad, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false).ToJson();
-                return Task.FromResult(new ExperimentSample(replicate, position, treatment, [a, b], readings, "fixture", Provenance: provenance));
-            },
-            token: CancellationToken.None,
-            windowDeadline: deadline
-        ));
-
-        Assert.True(exit == CliExit.Success, output + error);
-        Assert.Contains("replicate #3: PARTIAL, excluded whole to preserve balance", output);
-        Assert.Contains("3 of 5 replicate block(s) usable", output);
-        Assert.Contains("unmatched figures", output);
-        var reportPath = Directory.GetFiles(temporary.PathOf("exp1/answers"), "report.json", SearchOption.AllDirectories).Single();
-        var report = JsonSerializer.Deserialize<ExperimentReport>(File.ReadAllText(reportPath))!;
-        Assert.Equal(3, report.UsableReplicates);
-        Assert.Equal(2, report.PartialReplicates);
-        Assert.Equal(20, report.Samples.Length);
-        Assert.Contains("a treatment command failed", report.Samples.Single(sample => sample.Failure is not null).Failure);
-        Assert.Equal(["/metrics/boot.gpu.world~1optional/median"], report.UnmatchedFigures!);
-        Assert.Equal(3, report.Effects.Length);
-        var effectA = report.Effects.Single(e => e.Name == "views-rate");
-        var effectB = report.Effects.Single(e => e.Name == "shadows");
-        var effectAB = report.Effects.Single(e => e.Name == "views-rate*shadows");
-        Assert.True(effectA.Joint.Changed);
-        Assert.Contains("/metrics/boot.gpu.world~1views/median", effectA.Joint.Carriers);
-        Assert.InRange(effectA.Metrics.Single(m => m.Metric == "/metrics/boot.gpu.world~1views/median").MeanDifference!.Value, -2.15, -1.85);
-        Assert.True(effectB.Joint.Changed);
-        Assert.Contains("/metrics/boot.gpu.world~1surface/median", effectB.Joint.Carriers);
-        Assert.InRange(effectB.Metrics.Single(m => m.Metric == "/metrics/boot.gpu.world~1surface/median").MeanDifference!.Value, 0.7, 0.9);
-        Assert.True(effectAB.Joint.Changed);
-        Assert.Contains("/metrics/boot.gpu.world~1views/median", effectAB.Joint.Carriers);
-        Assert.InRange(effectAB.Metrics.Single(m => m.Metric == "/metrics/boot.gpu.world~1views/median").MeanDifference!.Value, -0.75, -0.45);
-
-        // 3. Fractional 2^(4-1) resolution IV with --unit chapter and custom generator D=A*B*C:
-        // main effects are clear, 2FIs carry exact alias chains (a*b = c*d).
-        ExperimentFactor[] fourFactors = [
-            new("a", ["--setting", "a 0"], ["--setting", "a 1"]),
-            new("b", ["--setting", "b 0"], ["--setting", "b 1"]),
-            new("c", ["--setting", "c 0"], ["--setting", "c 1"]),
-            new("d", ["--setting", "d 0"], ["--setting", "d 1"]),
-        ];
-        var (fracDesign, fracP, fracGens) = MeasureExperiment.BuildDesign(fourFactors, fraction: 0, generatorSpecs: ["d=a*b*c"]);
-        Assert.Equal(1, fracP);
-        Assert.Equal(4, fracDesign.Resolution);
-        var fracRequest = request with { Id = "exp2", Name = "frac-iv", Factors = fourFactors, Fraction = fracP, Generators = fracGens, Command = ["benchmark", "--route", "gallery-quick"] };
-        var fracPath = temporary.PathOf("exp2/experiment.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(fracPath)!);
-        var chapterAnalysis = new MeasurementAnalysisOptions(Puck.Maths.JointComparisonOptions.Default, MeasurementUnit.Chapter);
-        var (fracExit, fracOut, fracErr) = await ConsoleCapture.RunSplitAsync(() => MeasureExperiment.DrainAsync(
-            [(fracPath, fracRequest)],
-            repeats: 1,
-            seed: 3UL,
-            sampleAsync: (item, design, replicate, position, treatment, expanded, directory, token) => {
-                var lv = new int[4];
-                design.Levels(treatment, lv);
-                MeasurementChapter[] chapters = [
-                    new("ch1", new Dictionary<string, double> { ["gpu.views.mean"] = 10.0 + (-1.2 * lv[0]) + (0.04 * lv[1]), ["gpu.surface.mean"] = 2.0 + (0.02 * lv[2]) }),
-                    new("ch2", new Dictionary<string, double> { ["gpu.views.mean"] = 12.0 + (-1.1 * lv[0]) - (0.03 * lv[1]), ["gpu.surface.mean"] = 2.4 - (0.01 * lv[2]) }),
-                    new("ch3", new Dictionary<string, double> { ["gpu.views.mean"] = 9.5 + (-1.3 * lv[0]) + (0.02 * lv[1]), ["gpu.surface.mean"] = 1.9 + (0.03 * lv[2]) }),
-                    new("ch4", new Dictionary<string, double> { ["gpu.views.mean"] = 11.0 + (-1.15 * lv[0]) - (0.02 * lv[1]), ["gpu.surface.mean"] = 2.2 - (0.02 * lv[2]) }),
-                ];
-                var provenance = Puck.Hosting.ReadingProvenance.Of(load: Quiet, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false).ToJson();
-                return Task.FromResult(new ExperimentSample(replicate, position, treatment, lv, new Dictionary<string, double>(), "fixture", Provenance: provenance, Chapters: chapters));
-            },
-            token: CancellationToken.None,
-            windowDeadline: deadline,
-            analysis: chapterAnalysis
-        ));
-
-        Assert.True(fracExit == CliExit.Success, fracOut + fracErr);
-        Assert.Contains("effect a [clear]", fracOut);
-        Assert.Contains("effect a*b (= c*d)", fracOut);
-        var fracReport = JsonSerializer.Deserialize<ExperimentReport>(File.ReadAllText(Directory.GetFiles(temporary.PathOf("exp2/answers"), "report.json", SearchOption.AllDirectories).Single()))!;
-        Assert.True(fracReport.Effects.Single(e => e.Name == "a").Joint.Changed);
-        Assert.False(fracReport.Effects.Single(e => e.Name == "b").Joint.Changed);
-        Assert.Equal(["c*d"], fracReport.Effects.Single(e => e.Name == "a*b").Aliases);
-
-        // 4. Provenance mismatch across runs fails the experiment.
-        var badRequest = request with { Id = "exp3", Name = "mismatch" };
-        var badPath = temporary.PathOf("exp3/experiment.json");
-        Directory.CreateDirectory(Path.GetDirectoryName(badPath)!);
-        var (badExit, _, badErr) = await ConsoleCapture.RunSplitAsync(() => MeasureExperiment.DrainAsync(
-            [(badPath, badRequest)],
-            repeats: 2,
-            seed: 1UL,
-            sampleAsync: (item, design, replicate, position, treatment, expanded, directory, token) => {
-                var provenance = Puck.Hosting.ReadingProvenance.Of(load: Quiet, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false, device: ((position == 0) ? "rtx4070" : "rtx2060")).ToJson();
-                return Task.FromResult(new ExperimentSample(replicate, position, treatment, [1, 1], new Dictionary<string, double> { ["/metrics/boot.gpu.world~1views/median"] = 5.0 }, "fixture", Provenance: provenance));
-            },
-            token: CancellationToken.None,
-            windowDeadline: deadline
-        ));
-        Assert.Equal(CliExit.Refused, badExit);
-        Assert.Contains("differ in device", badErr);
-    }
-
-    [Fact]
-    public async Task ExperimentRequestFreezesOneBuildAndRefusesResolutionBelowThreeBeforeFreezing() {
-        using var tree = new GitScratchCheckout();
-        tree.Write("Puck.slnx", "<Solution />");
-        tree.Write("worlds/debug/debug.puck", "frozen world");
-        tree.Write("build/Puck.World.dll", "fixture build");
-        tree.Commit("inputs");
-
-        var ok = await CliProcess.RunAsync("dotnet", [typeof(MeasureCommand).Assembly.Location, "measure", "experiment", "request",
-            "--name", "render-knobs",
-            "--world-artifact", Path.Combine(tree.Root, "build/Puck.World.dll"),
-            "--input-tree", tree.Root,
-            "--factor", "views-rate=world.views-rate 0 0|world.views-rate 0.1 1",
-            "--factor", "shadows=world.shadows low|world.shadows high",
-            "--factor", "gi=world.gi off|world.gi on",
-            "--fraction", "1",
-            "--figures", "gpu-passes",
-            "--decides", "separate views-rate, shadows and gi main effects",
-            "--", "benchmark", "--route", "gallery-quick", "--backend", "directx"],
-            workingDirectory: tree.Root, timeout: TimeSpan.FromSeconds(30), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.True(ok.ExitCode == 0, ok.Stdout + ok.Stderr);
-        Assert.Contains("2^(3-1) resolution III, 4 runs/replicate", ok.Stdout);
-        Assert.Contains("effect views-rate (= shadows*gi)", ok.Stdout);
-        var manifest = Directory.GetFiles(Path.Combine(tree.Root, ".claude/scratch/measure/experiments"), "experiment.json", SearchOption.AllDirectories).Single();
-        var item = JsonSerializer.Deserialize<ExperimentRequest>(File.ReadAllText(manifest))!;
-        Assert.Equal(3, item.Factors.Length);
-        Assert.Equal(["--setting", "world.views-rate 0 0"], item.Factors[0].LowArguments);
-        Assert.Equal(["--setting", "world.views-rate 0.1 1"], item.Factors[0].HighArguments);
-
-        var bad = await CliProcess.RunAsync("dotnet", [typeof(MeasureCommand).Assembly.Location, "measure", "experiment", "request",
-            "--name", "bad-res",
-            "--world-artifact", Path.Combine(tree.Root, "build/Puck.World.dll"),
-            "--input-tree", tree.Root,
-            "--factor", "a=world.a 0|world.a 1",
-            "--factor", "b=world.b 0|world.b 1",
-            "--factor", "c=world.c 0|world.c 1",
-            "--factor", "d=world.d 0|world.d 1",
-            "--generator", "c=a*b",
-            "--generator", "d=a*b",
-            "--figures", "gpu-passes",
-            "--decides", "refused",
-            "--", "benchmark", "--route", "gallery-quick"],
-            workingDirectory: tree.Root, timeout: TimeSpan.FromSeconds(30), cancellationToken: TestContext.Current.CancellationToken);
-        Assert.NotEqual(0, bad.ExitCode);
-        Assert.Contains("resolution 2", bad.Stderr);
-    }
 }

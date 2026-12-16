@@ -33,7 +33,7 @@ public sealed class ReferencesUnresolvedAnalyzerLawTests {
         );
         await File.WriteAllTextAsync(
             cancellationToken: TestContext.Current.CancellationToken,
-            contents: "public sealed class Probe { public int Value() => 1; public int Read() => Value(); }",
+            contents: "public interface IProbe { int Value(); } public sealed class Probe : IProbe { public int Value() => 1; public int Read() => Value(); }",
             path: Path.Combine(
                 path1: directory,
                 path2: "Probe.cs"
@@ -59,7 +59,21 @@ public sealed class ReferencesUnresolvedAnalyzerLawTests {
         );
         Assert.Contains(
             actualString: output,
-            expectedSubstring: "ref Method Probe.Value()"
+            expectedSubstring: "ref method Probe.Value()"
         );
+
+        // --relation chooses what each matched declaration reports, and --kind holds the match to the kinds
+        // `puck declarations` prints: the interface's implementer under impl, the declaration alone under decl.
+        var (implExit, implOutput, implError) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["references", "IProbe", "--project", project, "--relation", "impl", "--kind", "interface"]));
+
+        Assert.True(condition: (implExit == 0), userMessage: $"references --relation impl exited {implExit}:{Environment.NewLine}{implError}");
+        Assert.Contains(actualString: implOutput, expectedSubstring: "decl interface IProbe");
+        Assert.Contains(actualString: implOutput, expectedSubstring: "impl class Probe");
+
+        var (declExit, declOutput, _) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["references", "Value", "--project", project, "--relation", "decl", "--kind", "method"]));
+
+        Assert.Equal(expected: 0, actual: declExit);
+        Assert.Contains(actualString: declOutput, expectedSubstring: "decl method Probe.Value()");
+        Assert.DoesNotContain(actualString: declOutput, expectedSubstring: " ref ");
     }
 }

@@ -10,8 +10,8 @@ namespace Puck.Cli.Format.Rewriters;
 // stay tight too), and exactly ONE blank line at every subject shift (a member-kind change OR an
 // accessibility-scope change, e.g. a `protected override` method followed by a `public` one). A field's
 // kind is its storage class — const, static readonly, static, readonly, mutable — with the initializer-
-// coupled block (see InitializerCoupling) as its own kind, so each of member-groups' organizational
-// groups is one blank-line-delimited unit. Leading comments stay attached while the blank lines ahead
+// coupled block (see InitializerCoupling) as its own kind, so each storage class and the coupled block
+// is one blank-line-delimited unit. Leading comments stay attached while the blank lines ahead
 // of them are normalized; #directive-led members are left alone because their guarded region cannot be
 // inferred from trivia alone. This is the one spacing rule .editorconfig and the SDK formatter cannot express.
 internal sealed class MemberSpacingRewriter : CSharpSyntaxRewriter {
@@ -34,8 +34,8 @@ internal sealed class MemberSpacingRewriter : CSharpSyntaxRewriter {
         BaseTypeDeclarationSyntax => "type",
         _ => member.Kind().ToString()
     };
-    // The field buckets mirror member-groups' emission order: the coupled block, then one bucket per
-    // storage kind, so each organizational group reads as one blank-line-delimited unit.
+    // The field buckets: the coupled block, then one bucket per storage kind (RewriteShaping.StorageOf),
+    // so each group reads as one blank-line-delimited unit.
     private static string FieldBucket(FieldDeclarationSyntax field, HashSet<string> coupled) {
         if (coupled.Contains(item: field.Declaration.Variables[0].Identifier.ValueText)) {
             return "member-coupled";
@@ -77,8 +77,8 @@ internal sealed class MemberSpacingRewriter : CSharpSyntaxRewriter {
             return members;
         }
 
-        // KEEP IN SYNC with member-groups: the coupled set is the same block that pass gathers, so the
-        // spacing here keeps it one tight unit even when it mixes fields and properties.
+        // The coupled set is the block member-order keeps whole, so the spacing here keeps it one tight
+        // unit even when it mixes fields and properties.
         var coupled = InitializerCoupling.CoupledMemberNames(members: members);
         var first = members[0];
         var firstLead = first.GetLeadingTrivia();

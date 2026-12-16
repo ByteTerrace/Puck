@@ -1,6 +1,6 @@
 # Puck.Cli.Content
 
-Puck.Cli.Content holds content generators and export tools: `export` (the HGB boot ROMs, the AGB BIOS, the Humble Gaming Deck's cartridges and the Rust addon guests), `generate branding`, `generate wasm-stdlib` and `cartridge-cost`.
+Puck.Cli.Content holds content generators and export tools: `export` (the HGB boot ROMs, the AGB BIOS, the Humble Gaming Deck's cartridges and the Rust addon guests), `generate branding` and `generate wasm-stdlib`.
 
 ## Documentation
 

@@ -132,18 +132,6 @@ public static class CliGit {
 
         return run.Stdout;
     }
-    /// <summary>Indicates whether <paramref name="candidate"/> is an ancestor of <paramref name="descendant"/> in
-    /// <paramref name="repository"/>.</summary>
-    /// <param name="repository">The directory git runs against.</param>
-    /// <param name="candidate">The possible ancestor.</param>
-    /// <param name="descendant">The commit to test against.</param>
-    /// <returns><see langword="true"/> when git answers yes; <see langword="false"/> for no or for an unknown
-    /// revision.</returns>
-    public static bool IsAncestor(string repository, string candidate, string descendant) =>
-        (Run(
-            arguments: ["merge-base", "--is-ancestor", candidate, descendant],
-            repository: repository
-        ).ExitCode == 0);
     /// <summary>Resolves the best common ancestor of two revisions in <paramref name="repository"/>.</summary>
     /// <param name="repository">The directory git runs against.</param>
     /// <param name="first">One revision, such as <c>HEAD</c>.</param>

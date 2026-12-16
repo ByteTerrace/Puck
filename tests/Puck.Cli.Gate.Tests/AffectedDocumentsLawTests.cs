@@ -54,12 +54,12 @@ public sealed class AffectedDocumentsLawTests {
             canariesReaching: static path => ((path == "src/World/Assets/ink.hlsl") ? new HashSet<string>(collection: ["ink"]) : new HashSet<string>()),
             changed: ["src/World/Assets/ink.hlsl"],
             consumersOf: static _ => [],
-            declaresTests: static _ => false,
+            testPaths: static _ => [],
             projects: [new AffectedProject(Directory: "src/World", IsSuite: false, Name: "World", References: [])],
             worldClosure: new HashSet<string>(collection: ["World"], comparer: StringComparer.OrdinalIgnoreCase),
             worldInput: static _ => false
         );
 
-        Assert.Equal(actual: plan.Canaries, expected: ["ink"]);
+        Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/ink"]);
     }
 }

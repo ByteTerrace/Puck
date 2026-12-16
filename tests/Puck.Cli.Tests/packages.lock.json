@@ -985,7 +985,6 @@
           "Puck.Cli.Format": "[1.0.0, )",
           "Puck.Cli.Gate": "[1.0.0, )",
           "Puck.Cli.Harness": "[1.0.0, )",
-          "Puck.Cli.Laws": "[1.0.0, )",
           "Puck.Cli.Release": "[1.0.0, )",
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Shaders": "[1.0.0, )",
@@ -1225,7 +1224,10 @@
         "type": "Project",
         "dependencies": {
           "BenchmarkDotNet": "[0.15.*, )",
+          "ByteTerrace.Puck.AdvancedGamingBrick.Forge": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.HumbleGamingBrick.Forge": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.HumbleGamingDeck.Forge": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Maths": "[0.1.0-alpha, )",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
@@ -1279,6 +1281,7 @@
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.*, )",
           "Microsoft.Extensions.FileSystemGlobbing": "[11.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
+          "Puck.Cli.Format": "[1.0.0, )",
           "Puck.Cli.Harness": "[1.0.0, )",
           "Puck.World.Transpiler": "[1.0.0, )"
         }
@@ -1293,15 +1296,6 @@
           "Puck.Cli.Core": "[1.0.0, )",
           "Puck.Launcher": "[1.0.0, )",
           "Puck.SdfVm.Model": "[1.0.0, )"
-        }
-      },
-      "puck.cli.laws": {
-        "type": "Project",
-        "dependencies": {
-          "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
-          "Microsoft.Build.Framework": "[18.*, )",
-          "Puck.Cli.Core": "[1.0.0, )",
-          "Puck.Cli.Source": "[1.0.0, )"
         }
       },
       "puck.cli.release": {

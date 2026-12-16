@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using Puck.Testing;
-using Puck.Cli.Canary;
 using Xunit;
 
 namespace Puck.Cli.Runs.Tests;
@@ -400,12 +399,13 @@ public sealed class WorldArtifactBuildLawTests {
     [InlineData("world")]
     [InlineData("stub")]
     [Theory]
-    public void ACanaryBuildDirectoryExistsOnlyWhenABuildWritesItsLog(string id) {
+    public void ABuildLogDirectoryExistsOnlyWhenABuildWritesItsLog(string id) {
         using var checkout = new Checkout();
         var builder = new CountingBuilder();
-        var builtLogDirectory = CanaryCommand.BuildRunDirectory(id: id);
-        var reusedLogDirectory = CanaryCommand.BuildRunDirectory(id: id);
-        var namedLogDirectory = CanaryCommand.BuildRunDirectory(id: id);
+        string LogDirectory() => Path.Combine(path1: Path.GetTempPath(), path2: $"puck-test-{id}-build-{Environment.ProcessId}-{Guid.NewGuid():N}");
+        var builtLogDirectory = LogDirectory();
+        var reusedLogDirectory = LogDirectory();
+        var namedLogDirectory = LogDirectory();
 
         try {
             Assert.False(condition: Directory.Exists(path: builtLogDirectory));

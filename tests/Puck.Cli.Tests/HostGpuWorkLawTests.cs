@@ -9,7 +9,6 @@ namespace Puck.Cli.Tests;
 /// holds the device, under the GPU lease its launch takes), a build, a shell or a CPU selection. Every law feeds injected
 /// command lines; none reads the machine.</summary>
 public sealed class HostGpuWorkLawTests {
-
     [InlineData("Puck.World", @"C:\Puck\src\Puck.World\bin\Release\net11.0\Puck.World.exe --world worlds/a.puck")]
     [InlineData("dotnet", @"dotnet C:\Users\a\AppData\Local\Puck\world-builds\k\Puck.World.dll --world w --headless false --devices none")]
     [InlineData("Puck.World.Tests", @"C:\Puck\tests\Puck.World.Tests\bin\Release\net11.0\Puck.World.Tests.exe --port 1")]
@@ -33,14 +32,14 @@ public sealed class HostGpuWorkLawTests {
     [InlineData("dotnet", @"""C:\Program Files\dotnet\dotnet.exe"" exec ""C:\Program Files\dotnet\sdk\10.0.402\Roslyn\bincore\csc.dll"" /noconfig /out:obj\Release\net11.0\Puck.World.dll")]
     [InlineData("dotnet", @"""C:\Program Files\dotnet\dotnet.exe"" ""C:\Program Files\dotnet\sdk\10.0.402\Roslyn\bincore\VBCSCompiler.dll"" -pipename:x")]
     [InlineData("VBCSCompiler", "VBCSCompiler.exe -pipename:x")]
-    [InlineData("pwsh", "pwsh -c Get-Process Puck.World; puck canary x")]
-    [InlineData("bash", "bash -c 'grep -E \"Puck.Cli.dll canary\"'")]
+    [InlineData("pwsh", "pwsh -c Get-Process Puck.World; puck test x")]
+    [InlineData("bash", "bash -c 'grep -E \"Puck.Cli.dll test\"'")]
     // A filter or follower whose arguments name a test assembly runs no test: a run is the process executing it.
     [InlineData("grep", "grep.exe --line-buffered -E \"passed|Puck.World.Tests exit\"")]
     [InlineData("tail", @"tail -f C:\scratch\Puck.World.Tests\gate.steps")]
     [InlineData("node", "node watch.js tests/Puck.World.Tests/bin/Release/net11.0/Puck.World.Tests.dll")]
     [InlineData("dotnet", "dotnet tool run report --assembly Puck.World.Tests.dll")]
-    [InlineData("dotnet", "dotnet /tmp/cli/Puck.Cli.dll host load --watch")]
+    [InlineData("dotnet", "dotnet /tmp/cli/Puck.Cli.dll lease load --watch")]
     [InlineData("Puck.Cli.Tests", @"C:\Puck\tests\Puck.Cli.Tests\bin\Release\net11.0\Puck.Cli.Tests.exe -class Puck.Cli.Tests.CanaryPlanLawTests")]
     [InlineData("testhost", @"testhost.exe C:\Puck\tests\Puck.Cli.Tests\bin\Release\net11.0\Puck.Cli.Tests.dll")]
     [Theory]
@@ -72,14 +71,14 @@ public sealed class HostGpuWorkLawTests {
     }
     [InlineData("dotnet", "dotnet run --project src/Puck.World")]
     [InlineData("dotnet", "dotnet test tests/Puck.Cli.Tests --logger Puck.World.dll")]
-    [InlineData("dotnet", "dotnet tool run puck canary x")]
-    [InlineData("tool", "tool /tmp/puck canary")]
+    [InlineData("dotnet", "dotnet tool run puck test x")]
+    [InlineData("tool", "tool /tmp/puck test")]
     [InlineData("dotnet", "dotnet /tmp/tool.dll --input /tmp/Puck.World.dll")]
-    [InlineData("dotnet", "dotnet /tmp/tool.dll --input /tmp/Puck.Cli.dll canary")]
-    [InlineData("puck", "puck canary --list")]
-    [InlineData("puck", "puck canary --plan --merge")]
-    [InlineData("puck", "puck counters compare left right")]
-    [InlineData("puck", "puck counters --help")]
+    [InlineData("dotnet", "dotnet /tmp/tool.dll --input /tmp/Puck.Cli.dll test")]
+    [InlineData("puck", "puck test --plan x")]
+    [InlineData("puck", "puck test --plan --json x")]
+    [InlineData("puck", "puck bench compare left right")]
+    [InlineData("puck", "puck bench counters --help")]
     [Theory]
     public void OnlyTheRunningEntryPointCanClaimGpuWork(string name, string commandLine) =>
         Assert.False(condition: HostProcesses.IsGpuWork(commandLine: commandLine, name: name));
@@ -95,7 +94,7 @@ public sealed class HostGpuWorkLawTests {
     // than each reading the other as the GPU's holder.
     [InlineData("dotnet", @"dotnet ""C:\scratch\l1-cli\Puck.Cli.dll"" canary pipeline-ink")]
     [InlineData("dotnet", "dotnet /tmp/cli/Puck.Cli.dll sweep")]
-    [InlineData("puck", "puck counters --world w.json")]
+    [InlineData("puck", "puck bench counters --world w.json")]
     [InlineData("Puck.Cli", "\"C:/a path/Puck.Cli.exe\" qualify")]
     [InlineData("puck", "puck motion --backend vulkan")]
     [Theory]

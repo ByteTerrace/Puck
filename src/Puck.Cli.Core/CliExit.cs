@@ -39,7 +39,7 @@ public static class CliExit {
     /// <summary>Reports a selection that leaves a verb nothing to do, the one way every verb says so, so that zero work
     /// never reads as a pass. A selection the caller named (a path, a filter, a tag) is a refusal on standard error; a
     /// verb's own default selection coming up empty is a notice there, and the verb succeeds.</summary>
-    /// <param name="verb">The command path, such as <c>lint</c> or <c>docs links</c>.</param>
+    /// <param name="verb">The command path, such as <c>lint</c> or <c>docs check</c>.</param>
     /// <param name="selection">What selected nothing: the path, the filter or the option as the caller typed it.</param>
     /// <param name="why">What the selection lacks, such as <c>holds no .puck source</c>.</param>
     /// <param name="named">Whether the caller named the selection; <see langword="false"/> for the verb's default.</param>

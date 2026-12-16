@@ -1,7 +1,7 @@
 using System.Text;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Presentation;
-using Puck.Cli.Qualification;
+using Puck.Cli.Soak;
 using Puck.World;
 
 using Xunit;
@@ -9,8 +9,8 @@ using Xunit;
 namespace Puck.Cli.Runs.Tests;
 
 /// <summary>
-/// CONTRACT UNDER TEST: <c>puck qualify</c> reads a <c>puck.release.profile.v1</c> document strictly and refuses one
-/// qualification could not honor, naming the member: an unknown or missing member, a foreign schema tag, a backend no
+/// CONTRACT UNDER TEST: <c>puck soak</c> reads a <c>puck.release.profile.v1</c> document strictly and refuses one
+/// the soak could not honor, naming the member: an unknown or missing member, a foreign schema tag, a backend no
 /// leg boots, a validation layer on a backend the profile does not run, an odd resolution axis, a workload named twice
 /// or booting anything but a package-relative <c>.world.json</c>, and a matrix cell with no threshold row, two, or a
 /// pipeline threshold that disagrees with its workload, or a device with a measured figure beside it. A threshold that
@@ -27,7 +27,6 @@ public sealed class ReleaseProfileLawTests {
           "publish": { "mode": "ReadyToRun", "entryAssembly": "Puck.World.dll", "compiler": "None" },
           "backends": ["vulkan", "directx"],
           "debugLayers": ["vulkan"],
-          "functional": ["pipeline-feedback"],
           "resolutions": [{ "width": 1280, "height": 800 }],
           "workloads": [
             { "name": "world", "world": "Assets/worlds/puck.world.json", "warmupTicks": 30, "soakTicks": 60, "worldReloads": 2, "pipeline": null, "timeoutSeconds": 120 },
@@ -70,15 +69,15 @@ public sealed class ReleaseProfileLawTests {
 
         return profile!;
     }
-    private static QualificationScript Script(QualificationCell cell) {
+    private static SoakScript Script(SoakCell cell) {
         var rows = ((cell.Workload.Pipeline is null)
             ? null
-            : new QualificationPipelineRows(
+            : new SoakPipelineRows(
                 Layout: JsonNode.Parse(json: Layout)!.AsObject(),
                 Source: "../pipelines/ink.graph.json"
             ));
 
-        Assert.True(condition: QualificationPlan.TryWrite(
+        Assert.True(condition: SoakPlan.TryWrite(
             cell: cell,
             reason: out var reason,
             rows: rows,
@@ -105,7 +104,11 @@ public sealed class ReleaseProfileLawTests {
             document["backends"] = new JsonArray("vulkan");
             document["debugLayers"] = new JsonArray("directx");
         }));
-        Assert.Contains(expectedSubstring: "functional", actualString: Refusal(edit: static document => document["functional"]!.AsArray().Add(value: "pipeline-feedback")));
+    }
+    [Fact]
+    public void AProfileNamingFunctionalCanariesIsRefused() {
+        // The soak runs no canary; a canary is a test path (puck test --world-artifact).
+        Assert.Contains(expectedSubstring: "functional", actualString: Refusal(edit: static document => document["functional"] = new JsonArray("pipeline-feedback")));
     }
     [Fact]
     public void AResolutionMustHalveExactly() {
@@ -140,32 +143,32 @@ public sealed class ReleaseProfileLawTests {
     public void ADeviceBoundsItsCellByTheMemoryBarTheWorldAuthors() {
         static WorldDeviceProfile Device(string name, int width, int height, int? deviceMiB, int? hostMiB) => new(
             DeviceMemoryMiB: deviceMiB,
-            FrameBar: new WorldFrameBar(Width: width, Height: height, Hertz: 60),
+            FrameBar: new WorldFrameBar(Height: height, Hertz: 60, Width: width),
             HostMemoryMiB: hostMiB,
             Match: name,
             Name: name,
             Quality: QualityTier.High
         );
 
-        WorldDeviceProfile[] devices = [Device(name: "discrete", width: 1920, height: 1080, deviceMiB: 4608, hostMiB: 6144), Device(name: "unified", width: 1280, height: 800, deviceMiB: null, hostMiB: 10240), Device(name: "unbarred", width: 640, height: 480, deviceMiB: null, hostMiB: null)];
-        var cells = QualificationPlan.Cells(profile: Profile());
+        WorldDeviceProfile[] devices = [Device(deviceMiB: 4608, height: 1080, hostMiB: 6144, name: "discrete", width: 1920), Device(deviceMiB: null, height: 800, hostMiB: 10240, name: "unified", width: 1280), Device(deviceMiB: null, height: 480, hostMiB: null, name: "unbarred", width: 640)];
+        var cells = SoakPlan.Cells(profile: Profile());
         var row = cells[0].Threshold;
 
-        Assert.True(condition: QualificationBars.TryResolve(devices: devices, reason: out _, resolved: out var unnamed, threshold: row));
-        Assert.Equal(expected: row, actual: unnamed);
-        Assert.True(condition: QualificationBars.TryResolve(devices: devices, reason: out _, resolved: out var unified, threshold: (row with { Device = "unified" })));
+        Assert.True(condition: SoakBars.TryResolve(devices: devices, reason: out _, resolved: out var unnamed, threshold: row));
+        Assert.Equal(actual: unnamed, expected: row);
+        Assert.True(condition: SoakBars.TryResolve(devices: devices, reason: out _, resolved: out var unified, threshold: (row with { Device = "unified" })));
         Assert.Equal(expected: (10240L << 20), actual: unified!.PeakDeviceLocalBytes);
 
         var discrete = (row with { Device = "discrete", Height = 1080, Width = 1920 });
 
-        Assert.True(condition: QualificationBars.TryResolve(devices: devices, reason: out _, resolved: out var resolved, threshold: discrete));
+        Assert.True(condition: SoakBars.TryResolve(devices: devices, reason: out _, resolved: out var resolved, threshold: discrete));
         Assert.Equal(expected: (4608L << 20), actual: resolved!.PeakDeviceLocalBytes);
         Assert.Contains(expectedSubstring: "authors no render.devices profile 'absent'", actualString: Resolve(threshold: (row with { Device = "absent" })));
         Assert.Contains(expectedSubstring: "does not stand for it", actualString: Resolve(threshold: (row with { Device = "discrete" })));
         Assert.Contains(expectedSubstring: "neither a device nor a host memory bar", actualString: Resolve(threshold: (row with { Device = "unbarred", Height = 480, Width = 640 })));
 
-        string Resolve(QualificationThreshold threshold) {
-            Assert.False(condition: QualificationBars.TryResolve(devices: devices, reason: out var reason, resolved: out _, threshold: threshold));
+        string Resolve(SoakThreshold threshold) {
+            Assert.False(condition: SoakBars.TryResolve(devices: devices, reason: out var reason, resolved: out _, threshold: threshold));
 
             return reason;
         }
@@ -177,7 +180,7 @@ public sealed class ReleaseProfileLawTests {
     }
     [Fact]
     public void TheMatrixIsBackendMajorWithEachCellsOwnThreshold() {
-        var cells = QualificationPlan.Cells(profile: Profile());
+        var cells = SoakPlan.Cells(profile: Profile());
 
         Assert.Equal(
             actual: cells.Select(selector: static cell => cell.Id),
@@ -190,7 +193,7 @@ public sealed class ReleaseProfileLawTests {
     }
     [Fact]
     public void AWorldCellSoaksTwiceAroundItsReloads() {
-        var script = Script(cell: QualificationPlan.Cells(profile: Profile())[0]);
+        var script = Script(cell: SoakPlan.Cells(profile: Profile())[0]);
         var lines = script.Text.Split(separator: '\n');
 
         Assert.Equal(actual: script.Expectation.CountersReadings, expected: 4);
@@ -207,12 +210,12 @@ public sealed class ReleaseProfileLawTests {
                 comparisonType: StringComparison.Ordinal,
                 value: "world."
             )).Take(count: 2),
-            expected: ["world.cadence off", $"world.wait ready {QualificationPlan.ReadySeconds}"]
+            expected: ["world.cadence off", $"world.wait ready {SoakPlan.ReadySeconds}"]
         );
     }
     [Fact]
     public void APipelineCellArmsWhatItsExpectationCounts() {
-        var cell = QualificationPlan.Cells(profile: Profile())[1];
+        var cell = SoakPlan.Cells(profile: Profile())[1];
         var script = Script(cell: cell);
         var lines = script.Text.Split(separator: '\n');
         var pipeline = cell.Workload.Pipeline!;
@@ -235,32 +238,32 @@ public sealed class ReleaseProfileLawTests {
     }
     [Fact]
     public void AnOverlayBootsTheWorldOffscreenAtTheCellsExtent() {
-        var cell = QualificationPlan.Cells(profile: Profile())[1];
-        var overlay = JsonNode.Parse(json: QualificationPlan.Overlay(cell: cell))!;
+        var cell = SoakPlan.Cells(profile: Profile())[1];
+        var overlay = JsonNode.Parse(json: SoakPlan.Overlay(cell: cell))!;
 
         Assert.Equal(actual: ((string?)overlay["basis"]), expected: "pipeline");
         Assert.Equal(actual: ((string?)overlay["host"]!["presentation"]), expected: "offscreen");
         Assert.Equal(actual: ((int?)overlay["host"]!["width"]), expected: 1280);
         Assert.Equal(actual: ((int?)overlay["host"]!["height"]), expected: 800);
-        Assert.Equal(actual: QualificationPlan.OverlayFileName(cell: cell), expected: "qualify-ink-1280x800.world.json");
+        Assert.Equal(actual: SoakPlan.OverlayFileName(cell: cell), expected: "soak-ink-1280x800.world.json");
     }
     [Fact]
     public void AScriptIsRefusedWhenItsSlotCannotHalveOrShowsNoInstance() {
-        var cell = QualificationPlan.Cells(profile: Profile())[1];
+        var cell = SoakPlan.Cells(profile: Profile())[1];
 
-        static QualificationPipelineRows Rows(string layout) => new(
+        static SoakPipelineRows Rows(string layout) => new(
             Layout: JsonNode.Parse(json: layout)!.AsObject(),
             Source: "ink.graph.json"
         );
 
-        Assert.False(condition: QualificationPlan.TryWrite(
+        Assert.False(condition: SoakPlan.TryWrite(
             cell: cell,
             reason: out var uneven,
             rows: Rows(layout: Layout.Replace(comparisonType: StringComparison.Ordinal, newValue: "\"width\":0.99921875,", oldValue: "\"width\":1,")),
             script: out _
         ));
         Assert.Contains(actualString: uneven, expectedSubstring: "whole pixels");
-        Assert.False(condition: QualificationPlan.TryWrite(
+        Assert.False(condition: SoakPlan.TryWrite(
             cell: cell,
             reason: out var missing,
             rows: Rows(layout: Layout.Replace(comparisonType: StringComparison.Ordinal, newValue: "\"instance\":\"other\"", oldValue: "\"instance\":\"ink\"")),
@@ -270,24 +273,24 @@ public sealed class ReleaseProfileLawTests {
     }
     [Fact]
     public void RowsAreReadFromWhatTheWorldAuthors() {
-        var pipeline = new QualificationPipeline(Instance: "ink", Layout: "pipeline", Loads: 1, Reloads: 1, Resizes: 1, SettleFrames: 4);
+        var pipeline = new SoakPipeline(Instance: "ink", Layout: "pipeline", Loads: 1, Reloads: 1, Resizes: 1, SettleFrames: 4);
         var world = string.Concat(str0: """{"views":{"layouts":[""", str1: Layout, str2: """],"graphs":[{"name":"ink","source":"../pipelines/ink.graph.json"}]}}""");
 
-        Assert.True(condition: QualificationPlan.TryReadRows(
+        Assert.True(condition: SoakPlan.TryReadRows(
             pipeline: pipeline,
             reason: out var reason,
             rows: out var rows,
             worldText: world
         ), userMessage: reason);
         Assert.Equal(actual: rows!.Source, expected: "../pipelines/ink.graph.json");
-        Assert.False(condition: QualificationPlan.TryReadRows(
+        Assert.False(condition: SoakPlan.TryReadRows(
             pipeline: (pipeline with { Layout = "absent" }),
             reason: out var noLayout,
             rows: out _,
             worldText: world
         ));
         Assert.Contains(actualString: noLayout, expectedSubstring: "views.layouts");
-        Assert.False(condition: QualificationPlan.TryReadRows(
+        Assert.False(condition: SoakPlan.TryReadRows(
             pipeline: (pipeline with { Instance = "absent" }),
             reason: out var noPipeline,
             rows: out _,

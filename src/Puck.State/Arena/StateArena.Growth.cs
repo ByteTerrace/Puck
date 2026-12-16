@@ -72,7 +72,7 @@ public sealed partial class StateArena {
     public Func<ArenaReservation, string?>? GrowthAdmission { get; set; }
     /// <summary>Gets the growth units the arena's storage performed changing reservations, rewinds included: what the
     /// cells and components it copied, cleared and re-addressed cost where its rows actually sat. It depends on the
-    /// arena's storage history, so it is measurement only (what <c>puck bench rules</c> times growth against) and never
+    /// arena's storage history, so it is measurement only (what <c>puck bench calibrate rules</c> times growth against) and never
     /// decides an admission; <see cref="PriceCharged"/> does.</summary>
     public long ReservationWorkCharged { get; private set; }
     // The committed prices, one total per ArenaAccount.

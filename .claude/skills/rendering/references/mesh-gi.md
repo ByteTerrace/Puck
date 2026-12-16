@@ -3,7 +3,7 @@
 Start in `SdfMeshIrradiance` for probe windows and `SdfMeshProbeTrace` for trace semantics (`SdfMeshProbeGpuWork` for GPU submission, plus CPU reference paths). Keep nearest-hit and any-hit traversal on the same hierarchy and preserve the enclosed-light facing rule across hardware `RayQuery` and software BVH paths.
 
 - Always hold a claim on the active scene/export during reads until replacements commit (including deferred or refused uploads), reusing mesh planes without copying.
-- Use `puck mesh scene` to inspect the acceleration tree and traversal diagnostics.
+- Use `puck bench scene` to inspect the acceleration tree and traversal diagnostics.
 
 ## What counts as a lighting change
 

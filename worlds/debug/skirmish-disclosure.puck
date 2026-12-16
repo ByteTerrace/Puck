@@ -1,4 +1,4 @@
-// The skirmish table (skirmish.puck) as a fixture of the noninterference harness: `puck disclosure
+// The skirmish table (skirmish.puck) as a fixture of the noninterference harness: `puck test
 // worlds/debug/skirmish-disclosure.puck` boots one world per variant of skirmish-disclosure.disclosure.json beside it.
 // The variants put red's first unit somewhere in blue's fog (cell 1, 5 or 0), take it off the board, or move red's third
 // unit within the fog later in the run; red's second unit steps in every world, then seat 2 (blue) starts both of its

@@ -18,7 +18,7 @@ namespace Puck.World;
 /// <param name="Captures">The places the route's key views are taken at: after the timed run, a capture pass frames each
 /// named place's region from four sides once its bakes settle (<c>world.benchmark marks</c>). Absent takes none.</param>
 public sealed record WorldRoute(
-    [property: DocumentText("a route's name, which world.benchmark and puck benchmark take")]
+    [property: DocumentText("a route's name, which world.benchmark and puck bench route take")]
     [property: JsonPropertyName("name")] string Name,
     [property: DocumentText("a seat program name")]
     [property: JsonPropertyName("program")] string Program,

@@ -591,7 +591,7 @@ The registered laws compare ordering against independent enumeration, check
 large counts with `BigInteger`, and exercise invalid inputs and unchanged
 destinations on failure. The Deep tier checks every five-card hand.
 `CombinationQueries` and `PermutationQueries` in the
-[Maths benchmark harness](cli.md#puck-benchthe-puckmaths-microscope)
+[Maths benchmark harness](cli.md#puck-bench-kernelsthe-puckmaths-microscope)
 measure representative small and wide spaces, including an independent
 quadratic permutation-ranking baseline.
 
