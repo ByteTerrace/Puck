@@ -18,7 +18,6 @@ using Puck.Cli.Firmware;
 using Puck.Cli.Format;
 using Puck.Cli.Gate;
 using Puck.Cli.Host;
-using Puck.Cli.Landing;
 using Puck.Cli.Lanes;
 using Puck.Cli.Laws;
 using Puck.Cli.Locks;
@@ -53,6 +52,21 @@ public static class PuckRootCommand {
     /// <returns>The root command: its verbs in ordinal name order, its help naming the tool <see cref="CliHelp.ToolName"/>,
     /// and every action guarded by <see cref="CliExit.Guard"/>.</returns>
     public static RootCommand Create(TimeProvider clock) => Create(clock: clock, schemaBootstrap: SchemaBootstrap.IsBootstrap);
+    // The verbs installed extensions provide, which the root lists whether or not one is installed. Only an invocation of
+    // one composes the installation: building the tree for any other verb loads no extension, so an installation no verb
+    // reads can never break one.
+    private static readonly (string Name, string Extension, string Description)[] ExtensionVerbs = [
+        ("azure", "Puck.Cli.Azure", "Build, deploy, publish and verify the Azure production; provided by the Puck.Cli.Azure extension."),
+    ];
+    // An extension verb: its own command when the invocation names it and its extension is installed, otherwise one that
+    // refuses with the reason it is unavailable.
+    private static Command ExtensionVerb((string Name, string Extension, string Description) verb, string? invoked, TimeProvider clock) {
+        if (!string.Equals(a: invoked, b: verb.Name, comparisonType: StringComparison.Ordinal)) {
+            return new UnavailableVerb(description: verb.Description, name: verb.Name, reason: () => (CliExtensions.TryCreateVerb(clock: clock, command: out _, extension: verb.Extension, name: verb.Name, reason: out var why) ? "this command tree was built without composing extensions; invoke the verb through PuckRootCommand.Invoke." : why));
+        }
+        if (CliExtensions.TryCreateVerb(clock: clock, command: out var command, extension: verb.Extension, name: verb.Name, reason: out var reason)) { return command; }
+        return new UnavailableVerb(description: verb.Description, name: verb.Name, reason: () => reason);
+    }
     // The bench lanes read the host through the probe `puck host load`, the gate and the leases use, made on first use so
     // a verb that measures nothing never pays its process walk.
     private static BenchHostSample BenchHost() {
@@ -68,21 +82,40 @@ public static class PuckRootCommand {
             }
         };
     }
+    /// <summary>Every checked-in generated file's product: the one registry <c>puck generate</c> holds, which the gate
+    /// and CI check.</summary>
+    /// <param name="clock">The CLI host's clock.</param>
+    /// <returns>The products.</returns>
+    public static CliGeneratedProduct[] Products(TimeProvider clock) => [
+        ArchitectureCommand.Product,
+        .. BaselineProducts.Products(),
+        BrandingCommand.Product,
+        PackagesCommand.Product,
+        SchemaCommand.Product(clock: clock),
+        ShaderIncludesCommand.Product,
+        WasmStdlibCommand.Product,
+        .. WorldsRoot.Products(),
+    ];
     // A bootstrap binary cannot start a consumer of the deliberately absent model table.
-    public static RootCommand Create(TimeProvider clock, bool schemaBootstrap) {
+    public static RootCommand Create(TimeProvider clock, bool schemaBootstrap) => Create(clock: clock, invoked: null, schemaBootstrap: schemaBootstrap);
+    /// <summary>Creates the root command for an invocation of <paramref name="invoked"/>.</summary>
+    /// <param name="clock">The CLI host's clock.</param>
+    /// <param name="invoked">The verb the invocation names (its first argument), or <see langword="null"/>; only an
+    /// extension verb named here composes the installed extensions.</param>
+    /// <param name="schemaBootstrap">Whether this is the schema bootstrap binary, which carries only <c>generate schema</c>.</param>
+    /// <returns>The root command.</returns>
+    public static RootCommand Create(TimeProvider clock, string? invoked, bool schemaBootstrap) {
         var shaders = ShadersCommand.Create();
         shaders.Subcommands.Add(ShadeCompileCommand.Create());
-        Command[] verbs = (schemaBootstrap ? [SchemaCommand.Create(clock: clock)] : [
+        Command[] verbs = (schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : [
             AffectedCommand.Create(),
             AgentsCommand.Create(),
             ArchitectureCommand.Create(),
             ArtifactsCommand.Create(),
-            .. CliExtensions.Installed.Contributions<WorldReleaseHost>().Select(entry => entry.Value.CreateCommand(clock: clock)),
+            .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
             AnatomyCommand.Create(),
-            BaselinesCommand.Create(),
             BenchRunner.Create(sampleHost: BenchHost()),
             BenchmarkCommand.Create(sampleHost: BenchHost()),
-            BrandingCommand.Create(),
             BundleCommand.Create(),
             CanaryCommand.Create(),
             CartridgeCostCommand.Create(),
@@ -94,9 +127,9 @@ public static class PuckRootCommand {
             DocsCommand.Create(),
             FirmwareCommand.Create(),
             FormatCommand.Create(),
+            GenerateCommand.Create(products: Products(clock: clock)),
             GateCommand.Create(clock: clock),
             HostCommand.Create(),
-            LandingCommand.Create(),
             LanesCommand.Create(clock: clock),
             LawsCommand.Create(),
             LeaseCommand.Create(admit: HostAdmission.For(clock: clock), clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
@@ -108,19 +141,16 @@ public static class PuckRootCommand {
             MotionCommand.Create(),
             NuGetCommand.Create(),
             OfficialCommand.Create(),
-            PackagesCommand.Create(),
             PublishCommand.Create(),
             PullRequestCommand.Create(),
             QualifyCommand.Create(),
             ReferencesCommand.Create(),
             ScanCommand.Create(),
-            SchemaCommand.Create(clock: clock),
             SearchCommand.Create(),
             shaders,
             SweepCommand.Create(),
             SymbolCommand.Create(),
             WasmBuildCommand.Create(),
-            WasmStdlibCommand.Create(),
             WorktreeReportCommand.Create(clock: clock),
             WorldCommand.Create(clock: clock),
             .. WorldsRoot.Verbs(),
@@ -159,12 +189,43 @@ public static class PuckRootCommand {
         }
     }
 
-    public static int Invoke(string[] args) => CliRoot.Invoke(
-        args: args,
-        root: Create(clock: TimeProvider.System)
-    );
-    public static Task<int> InvokeAsync(string[] args) => CliRoot.InvokeAsync(
-        args: args,
-        root: Create(clock: TimeProvider.System)
-    );
+    // An unavailable extension verb refuses before parsing, so any subcommand, option or --help of it is refused with the
+    // reason rather than read as unknown.
+    private static int? Unavailable(RootCommand root, string[] args) => (((args.Length > 0) && (root.Subcommands.FirstOrDefault(predicate: verb => (verb.Name == args[0])) is UnavailableVerb unavailable))
+        ? unavailable.Refuse()
+        : null);
+
+    public static int Invoke(string[] args) {
+        var root = Create(clock: TimeProvider.System, invoked: args.FirstOrDefault(), schemaBootstrap: SchemaBootstrap.IsBootstrap);
+
+        return (Unavailable(args: args, root: root) ?? CliRoot.Invoke(
+            args: args,
+            root: root
+        ));
+    }
+    public static async Task<int> InvokeAsync(string[] args) {
+        var root = Create(clock: TimeProvider.System, invoked: args.FirstOrDefault(), schemaBootstrap: SchemaBootstrap.IsBootstrap);
+
+        return (Unavailable(args: args, root: root) ?? await CliRoot.InvokeAsync(
+            args: args,
+            root: root
+        ));
+    }
+
+    // An extension verb whose extension the invocation could not compose: it keeps its place in the listing and refuses
+    // with the reason (a missing or stale installation names the command that installs it).
+    private sealed class UnavailableVerb : Command {
+        private readonly Func<string> m_reason;
+
+        public UnavailableVerb(string name, string description, Func<string> reason) : base(description: description, name: name) {
+            m_reason = reason;
+            SetAction(action: _ => Refuse());
+        }
+
+        public int Refuse() {
+            Console.Error.WriteLine(value: $"puck {Name}: {m_reason()}");
+
+            return CliExit.Refused;
+        }
+    }
 }

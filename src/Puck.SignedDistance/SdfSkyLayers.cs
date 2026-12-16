@@ -97,7 +97,7 @@ public interface ISdfSkyKind {
 /// and environment passes walk in the authored order: what every layer carries (its kind, blend, counter detail row,
 /// visibility, opacity, mask, clock phase and transform) and its kind's parameters in the payload
 /// (<see cref="P0"/> to <see cref="P7"/>), which each kind decodes through its generated decoder. Its public fields are
-/// the record's layout, whose HLSL declaration <c>puck shaders generate</c> writes from this type.
+/// the record's layout, whose HLSL declaration <c>puck generate shaders</c> writes from this type.
 /// </summary>
 [StructLayout(LayoutKind.Explicit, Size = 192)]
 public record struct SdfSkyLayer {

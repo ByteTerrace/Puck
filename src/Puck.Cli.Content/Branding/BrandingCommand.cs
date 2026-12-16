@@ -5,7 +5,7 @@ using Puck.Assets;
 
 namespace Puck.Cli.Branding;
 
-// `puck branding` is the report-and-sync surface for branding/manifest.json. The default writes every
+// `puck generate branding` is the report-and-sync surface for branding/manifest.json. The default writes every
 // non-deferred copy from its canonical source; --check is read-only and reports source, copy, and wiring drift.
 // All sources, destinations, and wiring are preflighted before the default mode writes anything.
 // Exit 0 wrote/matched, 1 found a branding problem, 2 could not locate the repository root.
@@ -533,7 +533,7 @@ public static class BrandingCommand {
     }
     private static int Run(bool check) {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
-            return 2;
+            return CliExit.Refused;
         }
 
         return Run(
@@ -596,9 +596,12 @@ public static class BrandingCommand {
         return true;
     }
 
-    public static Command Create() => CliOptions.CheckVerb(
+    /// <summary>The <c>puck generate branding</c> product.</summary>
+    public static CliGeneratedProduct Product { get; } = new(Create: Create, Run: Run);
+
+    private static Command Create() => CliOptions.CheckVerb(
         checkDescription: "Check that every distributed copy is byte-identical to its canonical asset, and the required wiring, without writing; exit 1 on drift.",
-        description: "Synchronize and check the maintained branding assets.",
+        description: "Copy the maintained branding assets to every place that distributes them, or check the copies.",
         name: "branding",
         run: Run
     );

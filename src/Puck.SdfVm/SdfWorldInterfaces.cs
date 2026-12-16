@@ -4,7 +4,7 @@ namespace Puck.SdfVm;
 
 /// <summary>
 /// The SDF kernels' pass interfaces (<see cref="SdfKernelInterfaces"/>) as this build's engine binds them: stamped with
-/// the instruction set <c>puck shaders generate</c> recorded (<see cref="SdfIsaFingerprint.Value"/>) when it wrote the
+/// the instruction set <c>puck generate shaders</c> recorded (<see cref="SdfIsaFingerprint.Value"/>) when it wrote the
 /// kernels' declarations, so a host names its instruction set without describing the encoding. A reload holds each
 /// kernel to its interface's layout, stamp included (<see cref="SdfKernelSet.LayoutOf"/>,
 /// <see cref="SdfWorldPipelines.PrepareReload"/>), and the mesh pass draws with <see cref="Mesh"/>

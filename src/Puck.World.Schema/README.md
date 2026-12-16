@@ -888,11 +888,11 @@ reaches the wire un-flattened regardless.
 `DocumentNameAttribute`. `DocumentTextAttribute` identifies literal text and names that
 belong to another vocabulary. Bindable values carry their state binding through their
 type. The schema generator embeds these classifications in `WorldModelShape`, including
-the converter-backed expression instruction arms. After changing the model, run `puck schema --bootstrap`,
+the converter-backed expression instruction arms. After changing the model, run `puck generate schema --bootstrap`,
 which regenerates the schemas, the model table and [the name positions](../../docs/world-name-registry.md)
 from the source model in one run, then rebuild. A text member with no classification refuses that run,
 naming the member and the annotation, and a build of this project whose model table lacks a public
-property fails with `PUCKSCHEMA001`. `puck registry --check` reports unclassified text and checks the
+property fails with `PUCKSCHEMA001`. `puck generate schema --check` reports unclassified text and checks the
 generated reference against the compiled model.
 `WorldModuleNamespace.cs` reads the same registry at compose time: an import
 entry carrying `as` qualifies every name its fragment declares by the alias,
@@ -982,7 +982,7 @@ If a model rename makes the checked-in getters uncompilable, an existing CLI
 copy can run `schema --bootstrap`. Its private build omits the generated table,
 accepts only the schema verb and refuses any table read; the existing reflective
 generator then writes the current shape. Rebuild normally afterwards. The
-[CLI reference](../../docs/reference/cli.md#puck-schemaworlddef-json-schema)
+[CLI reference](../../docs/reference/cli.md#puck-generate-schemaworlddef-json-schema)
 owns the bootstrap options and failure logs.
 
 **Identity conventions.** Every row is addressed by a stable string id, with

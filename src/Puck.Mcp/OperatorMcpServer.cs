@@ -343,9 +343,11 @@ public static class OperatorMcpServer {
             if (match.Summary.Length > 0) { text.Append(value: "    ").Append(value: match.Summary.Replace(oldValue: "\n", newValue: " ", comparisonType: StringComparison.Ordinal)).Append(value: '\n'); }
         }
         text.Append(value: $"{answer.Matches.Count} of {answer.Searched} declaration(s) match '{query}'.");
+        foreach (var path in answer.Unparsed) { text.Append(value: $"\n{path} did not parse, so its declarations were not searched."); }
         return new() {
             Content = [new TextContentBlock { Text = text.ToString() }],
-            StructuredContent = JsonElement.Parse(json: new System.Text.Json.Nodes.JsonObject { ["searched"] = answer.Searched, ["matches"] = matches }.ToJsonString()),
+            IsError = (answer.Unparsed.Count > 0),
+            StructuredContent = JsonElement.Parse(json: new System.Text.Json.Nodes.JsonObject { ["searched"] = answer.Searched, ["matches"] = matches, ["unparsed"] = new System.Text.Json.Nodes.JsonArray([.. answer.Unparsed.Select(selector: static path => (System.Text.Json.Nodes.JsonNode?)path)]) }.ToJsonString()),
         };
     }
 

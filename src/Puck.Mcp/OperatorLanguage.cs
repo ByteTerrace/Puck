@@ -47,7 +47,9 @@ public sealed record OperatorDiagnostic(string Code, string Severity, string Mes
 /// <summary>One <c>puck_library</c> answer.</summary>
 /// <param name="Matches">The declarations found, best first.</param>
 /// <param name="Searched">How many declarations the library holds.</param>
-public sealed record OperatorLibraryAnswer(IReadOnlyList<OperatorLibraryMatch> Matches, int Searched);
+/// <param name="Unparsed">The sources that did not parse, whose declarations went unsearched; a non-empty list makes the
+/// answer an error, since no answer that missed them is whole.</param>
+public sealed record OperatorLibraryAnswer(IReadOnlyList<OperatorLibraryMatch> Matches, int Searched, IReadOnlyList<string> Unparsed);
 
 /// <summary>One declaration <c>puck_library</c> found.</summary>
 /// <param name="Kind">The declaration's kind: <c>template</c>, <c>function</c> or <c>let</c>.</param>

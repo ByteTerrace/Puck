@@ -58,7 +58,7 @@ public static partial class WorldSchema {
     /// schema it was built with (<see cref="BuiltIdentity"/>), read from the checked-in <see cref="IdentityFileName"/>.</summary>
     public const string BuiltIdentityKey = "Puck.WorldSchemaIdentity";
     /// <summary>The file, beside the root schema file, that holds the schema's content identity (<see cref="IdentityOf"/>)
-    /// as one line: <c>puck schema</c> writes it with the schema's files and <c>puck schema --check</c> compares it, and an
+    /// as one line: <c>puck generate schema</c> writes it with the schema's files and <c>puck generate schema --check</c> compares it, and an
     /// executable that reports the schema it was built with reads it at build time (<see cref="BuiltIdentityKey"/>).</summary>
     public const string IdentityFileName = $"{SchemaId}.identity";
 

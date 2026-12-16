@@ -1,12 +1,11 @@
-using System.CommandLine;
 using Puck.World.Server;
 
 namespace Puck.Cli.Automation;
 
 /// <summary>An installed release host. Its operations drive the shared durable release coordinator through a
-/// provider's runtime adapter; registration and command creation perform no deployment I/O.</summary>
+/// provider's runtime adapter; registration performs no deployment I/O. A provider's own verb is a separate
+/// <see cref="CliExtensionVerb"/> contribution.</summary>
 public abstract class WorldReleaseHost {
-    public abstract Command CreateCommand(TimeProvider clock);
     public abstract Task<WorldReleaseGroupSnapshot?> ReadWorldReleaseStatusAsync(CancellationToken cancellationToken);
     public abstract Task<WorldReleaseGroupSnapshot> FinalizeWorldReleaseAsync(TimeProvider clock, CancellationToken cancellationToken);
     public abstract Task<WorldReleaseRunResult> ResumeWorldReleaseAsync(TimeProvider clock, CancellationToken cancellationToken);

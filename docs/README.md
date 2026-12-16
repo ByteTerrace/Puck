@@ -15,7 +15,7 @@ Puck is a general-purpose C# engine for document-defined, peer-interconnecting i
 
 ## Orientation
 
-- [Project map](project-map.md) maps every `Puck.*` project and its generated layering block (`puck architecture --map` / `--check`; never hand-edit generated blocks).
+- [Project map](project-map.md) maps every `Puck.*` project and its generated layering block (`puck generate project-map` / `--check`; never hand-edit generated blocks).
 - [Contributing](contributing.md) owns machine setup, pinned external toolchains, `.githooks/`, and verification commands across .NET, Dashboard, Rust WASM, Bicep, and VS Code.
 - [`src/Puck.World/README.md`](../src/Puck.World/README.md) and [`src/Puck.World.Server/README.md`](../src/Puck.World.Server/README.md) document the live World host, console commands, and authoritative server runtime.
 - [`experimental/README.md`](../experimental/README.md) describes the firewalled prior-art archive (read, cite, or delete when eclipsed—never build or edit).

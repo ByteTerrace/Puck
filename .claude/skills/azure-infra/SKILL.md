@@ -22,6 +22,7 @@ dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release -p:PublishAot=fals
 
 ## Hazards & contracts that bite
 
+- **`puck azure` is an extension verb:** It exists only with `Puck.Cli.Azure` installed at the checkout root (`dotnet publish src/Puck.Cli.Azure -c Release -o extensions/Puck.Cli.Azure`); a missing install, or one built from other sources than the CLI, is refused with that command ([extensions in the CLI](../../../docs/reference/extensions.md#extensions-in-the-cli)). Reinstall after pulling.
 - **Error-level Bicep linting:** `bicepconfig.json` enforces almost every linter rule and compiler warning as an error. Suppress only proven false positives with `#disable-next-line` stating why. Order top-level sections consistently: `Imports`, `Types`, `Functions`, `Parameters`, `Variables`, `Resources`, `Outputs`.
 - **Template Specs before app deploys:** Local `avm/ptn` patterns are referenced by relative path at compile time and tracked in `template-specs.json` for `bvm` Template Spec checks; bump manifest versions on contract changes and publish before dependent deployments.
 - **Stable names & deterministic RBAC GUIDs:** Preserve existing `<prefix><abbrev>p<index>` resource names (use `PetName` tags for human labels). Role assignment names must stay on AVM's `guid(scopeResourceId, principalId, roleDefinitionId)` helper—Azure cannot rename or duplicate an existing assignment.

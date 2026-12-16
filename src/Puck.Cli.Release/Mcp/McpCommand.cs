@@ -181,7 +181,7 @@ public static class McpCommand {
     }
     // The standard library's declarations, indexed once per change to its sources: the newest write time and the file
     // count stand for the tree, so an edit, an added file or a deleted one indexes it again.
-    private static (DateTime Newest, int Files, IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> Declarations)? HeldLibrary;
+    private static (DateTime Newest, int Files, IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> Declarations, IReadOnlyList<string> Unparsed)? HeldLibrary;
     private static readonly Lock LibraryGate = new();
 
     // One puck_library search over the checkout's standard library.
@@ -190,19 +190,23 @@ public static class McpCommand {
         var files = new DirectoryInfo(path: directory).EnumerateFiles(searchPattern: "*.puck", searchOption: SearchOption.AllDirectories).ToArray();
         var newest = ((files.Length == 0) ? DateTime.MinValue : files.Max(selector: static file => file.LastWriteTimeUtc));
         IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> declarations;
+        IReadOnlyList<string> unparsed;
 
         lock (LibraryGate) {
             if ((HeldLibrary is not { } held) || (held.Newest != newest) || (held.Files != files.Length)) {
-                HeldLibrary = (newest, files.Length, Puck.Cli.Library.LibraryCommand.Index(directory: directory).Declarations);
+                var (indexed, failed) = Puck.Cli.Library.LibraryCommand.Index(directory: directory);
+
+                HeldLibrary = (newest, files.Length, indexed, failed);
             }
-            declarations = HeldLibrary.Value.Declarations;
+            (declarations, unparsed) = (HeldLibrary.Value.Declarations, HeldLibrary.Value.Unparsed);
         }
         var terms = query.Split(separator: ' ', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
 
         return new OperatorLibraryAnswer(
             Matches: [.. Puck.Transpiler.Modules.DocumentDeclarations.Search(declarations: declarations, limit: limit, terms: terms).Select(selector: static match => new OperatorLibraryMatch(
                 Kind: match.Kind, Line: match.Span.Line, Path: match.Path, Signature: match.Signature, Summary: match.Summary))],
-            Searched: declarations.Count
+            Searched: declarations.Count,
+            Unparsed: [.. unparsed.Select(selector: static path => Puck.Abstractions.PuckPaths.Slashed(path: path))]
         );
     }
     // One puck_test run: the request's test worlds, inside the adapter's checkout, run by the verb in fresh workers as the

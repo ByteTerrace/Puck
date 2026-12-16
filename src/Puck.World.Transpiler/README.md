@@ -178,9 +178,9 @@ kinds and defaults, the document member it lowers to, and what the printer
 requires before it may print a document node back as that construct.
 `Puck.Transpiler`'s parser asks it which modifiers a declaration writes bare,
 `Decompiler/`'s sugar guards take their admitted and required key sets from it,
-`Lsp/`'s completion and hover are generated from it, and `puck vocabulary`
+`Lsp/`'s completion and hover are generated from it, and `puck generate vocabulary`
 writes [the manual's table](../../docs/reference/world-vocabulary.md) from it
-(`puck vocabulary --check` fails on drift). Adding a member to a construct is
+(`puck generate vocabulary --check` fails on drift). Adding a member to a construct is
 one edit there; the sections below narrate what those rows mean.
 
 ## Grammar

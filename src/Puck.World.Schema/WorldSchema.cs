@@ -83,7 +83,7 @@ public static partial class WorldSchema {
 
     /// <summary>Gets whether every XML documentation file the schema draws on was found and loaded. <see langword="false"/>
     /// means <see cref="Export"/> still succeeds but every node's <c>description</c> is omitted — a caller (the
-    /// <c>puck schema</c> verb) reports that plainly rather than failing.</summary>
+    /// <c>puck generate schema</c> verb) reports that plainly rather than failing.</summary>
     public static bool HasXmlDocumentation =>
         (XmlDocIndex.Value is not null);
 
@@ -100,7 +100,7 @@ public static partial class WorldSchema {
     public sealed record SplitSchema(JsonObject Root, IReadOnlyList<(string Name, JsonNode Node)> Sections, JsonObject Common) {
         /// <summary>Gets the schema's files as they are checked in: each name relative to the root file's directory and
         /// forward-slashed (the root file first, then every section and <see cref="CommonDefsFileName"/> under
-        /// <see cref="SectionsDirectoryName"/>), with its canonical text (<see cref="ToCanonicalText"/>). <c>puck schema</c>
+        /// <see cref="SectionsDirectoryName"/>), with its canonical text (<see cref="ToCanonicalText"/>). <c>puck generate schema</c>
         /// writes these files and the schema's content identity is computed over them (<see cref="IdentityOf"/>).</summary>
         public IReadOnlyList<(string Name, string Text)> Files => [
             ($"{SchemaId}.schema.json", ToCanonicalText(node: Root)),

@@ -46,14 +46,16 @@ The kinds in use today, and who reads them:
 | `PuckHostedService` | any | `registry.Add` | every host: started with the host, stopped and disposed with it |
 | `HostedControl` | always `control` | `AddHostedControl` | a host with an `IControlSessionHost`, when a control configuration is named |
 | `McpServicesProvider` | provider name | `registry.Add` | remote MCP, when its configuration names `services` |
-| `WorldReleaseHost` | host name | `registry.Add` | CLI release operations (`--host`), official content scanning, and the provider's command tree |
+| `WorldReleaseHost` | host name | `registry.Add` | CLI release operations (`--host`) and official content scanning |
+| `CliExtensionVerb` | verb name | `registry.Add` | the `puck` root, when an invocation names the verb |
 
-The CLI discovers the same installation directories through `CliExtensions`.
-`Puck.Cli.Azure` contributes the `azure` release host and `puck azure` commands;
+`Puck.Cli.Azure` contributes the `azure` release host and the `puck azure` verb;
 the provider-neutral CLI package references neither it nor Azure SDKs. `puck embed`
 selects a `WorldExtensionEmbeddingProviderType` using `--provider`, with an optional
 `--settings` JSON object file. Both selections default to the single installed
 contribution of their kind and refuse missing or ambiguous selections by name.
+How the CLI finds and checks its installation is under
+[extensions in the CLI](#extensions-in-the-cli).
 
 The *extension configuration* is the host-approved `puck.world.extensions.v1`
 document described in
@@ -167,6 +169,28 @@ before the set that owns their extensions.
 by kind and key, for example
 `Puck.World.Server: WorldStorageProvider directory`. It is how a running
 World or silo shows what it composed.
+
+## Extensions in the CLI
+
+The CLI composes its installation only when a verb reads it: an extension's own
+verb (`puck azure`), or a selection such as `--host` or `--provider`. Building
+the command tree for any other verb loads nothing, so an unusable installation
+fails only the verbs that read it, each with a one-line refusal (exit 2).
+`CliExtensions` searches `extensions` under the working directory, then under
+the checkout holding it, then beside the CLI, so a verb run anywhere in a
+checkout finds the copy installed at its root:
+
+```text
+dotnet publish src/Puck.Cli.Azure -c Release -o extensions/Puck.Cli.Azure
+```
+
+The root lists each extension verb whether or not its extension is installed.
+Invoked without it, the verb refuses, naming the directories searched and the
+command above. An installation carries private copies of the `Puck.*`
+assemblies it was compiled against; when one differs from the CLI's own (its
+module version id, which a deterministic build of the same sources keeps), the
+extension was built from other sources than the CLI, and the CLI refuses it as
+stale before loading anything from it. Reinstall it with the same command.
 
 ## Writing an extension
 

@@ -333,7 +333,7 @@ both boot the engine with no special flags or globals).
 presentation dimension of `Fixtures/browser-parity/presentation.world.json`
 through `BrowserCostAnalyzer`, exactly as the `AnalyzeCosts` export spells it,
 and compares the result with the committed
-`Fixtures/browser-parity/expected.json`; `puck baselines browser-parity`
+`Fixtures/browser-parity/expected.json`; `puck generate browser-parity`
 re-records that baseline from a fresh run.
 `src/Puck.Dashboard/src/portal/tests/engine-wasm.test.cjs` sends the same
 document through the published engine's `AnalyzeCosts` under Node and asserts

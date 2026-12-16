@@ -54,8 +54,8 @@ jobs:
         uses: ./.github/actions/setup-puck
       # Before any further build: a build writes every generated declaration the model has changed, so the check also
       # holds each file to what the commit carries.
-      - name: puck shaders generate --check
-        run: puck shaders generate --check
+      - name: puck generate shaders --check
+        run: puck generate shaders --check
         shell: bash
       - name: Build semantic context
         run: dotnet build Puck.slnx -c Release --no-restore

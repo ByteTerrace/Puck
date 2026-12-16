@@ -8,11 +8,13 @@ public static class WorldConsoleVerbs {
     private const string Prefix = "[world.affordances: ";
 
     /// <summary>Resolves a World build and unions its headless and, unless omitted, windowed vocabulary.
-    /// Authored commands are included only when requested; the engine catalog excludes them.</summary>
+    /// Authored commands are included only when requested; the engine catalog excludes them. <paramref name="renderedOnly"/>
+    /// names the verbs only the windowed boot registered: empty under <paramref name="headlessOnly"/>.</summary>
     public static bool TryEnumerate(string repositoryRoot, string runDirectory, string verb,
-        out Dictionary<string, JsonElement> verbs, out string error, bool headlessOnly = false,
+        out Dictionary<string, JsonElement> verbs, out HashSet<string> renderedOnly, out string error, bool headlessOnly = false,
         bool includeAuthored = false, string? worldArtifact = null, string? cacheDirectory = null) {
         verbs = new(comparer: StringComparer.Ordinal);
+        renderedOnly = new(comparer: StringComparer.Ordinal);
         if (!WorldLaunch.TryResolve(named: worldArtifact, build: out var world, error: out error,
             logDirectory: runDirectory, repositoryRoot: repositoryRoot,
             spirv: (!headlessOnly && WorldLaunch.NeedsSpirv(backend: null, shape: WorldShape.Windowed)), verb: verb)) {
@@ -41,7 +43,12 @@ public static class WorldConsoleVerbs {
                         error = $"the {shape} Puck.World boot {(process.TimedOut ? "timed out" : $"exited {process.ExitCode}")} without an accepted world.affordances manifest; transcripts are at {CliPaths.ToDisplay(fullPath: runDirectory)}.";
                         return false;
                     }
-                    foreach (var row in found) { verbs[row.GetProperty(propertyName: "name").GetString()!] = row; }
+                    foreach (var row in found) {
+                        var name = row.GetProperty(propertyName: "name").GetString()!;
+
+                        if (!headless && !verbs.ContainsKey(key: name)) { _ = renderedOnly.Add(item: name); }
+                        verbs[name] = row;
+                    }
                 } catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or TimeoutException or JsonException or KeyNotFoundException or ArgumentException) {
                     error = $"could not enumerate the {shape} Puck.World boot: {exception.Message.ReplaceLineEndings(replacementText: " ")}";
                     return false;

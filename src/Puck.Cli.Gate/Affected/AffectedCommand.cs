@@ -487,7 +487,7 @@ public static class AffectedCommand {
 
               A baseline is chosen when its owning test project is reached or a changed or deleted
               file matches its declared data inputs. Each baseline line names its artifact and is
-              followed by the exact puck baselines <artifact> --check command the gate runs.
+              followed by the exact puck generate <artifact> --check command the gate runs.
 
               --run runs manifest checks, then builds the chosen suites in one build and runs the CPU
               tests of up to --suite-jobs of them at once; a heavy suite starts first and waits on the

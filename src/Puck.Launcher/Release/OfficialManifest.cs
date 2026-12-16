@@ -23,7 +23,7 @@ public sealed record OfficialObjectRef(string Path, string Hash, long Size, stri
 /// <param name="Dirty">Whether the worlds directory differs from <paramref name="Commit"/>: a tracked file modified,
 /// staged or deleted, or an untracked or ignored file present, anywhere under it. Always <see langword="true"/> with
 /// <see cref="NoCommit"/>, since no commit holds what was read.</param>
-/// <param name="Generator">The generator string <c>puck schema</c> stamps into <c>x-puck.generator</c>.</param>
+/// <param name="Generator">The generator string <c>puck generate schema</c> stamps into <c>x-puck.generator</c>.</param>
 /// <param name="WorldSchema">The world document schema (<c>puck.world.definition.v1</c>).</param>
 public sealed record OfficialBuildInfo(string Commit, bool Dirty, string Generator, string WorldSchema) {
     /// <summary>The <see cref="Commit"/> of a build whose worlds no commit holds.</summary>
@@ -176,7 +176,7 @@ public sealed record OfficialAssetEntry(
 /// <param name="Channel">The channel this manifest belongs to (<c>dev</c> for a local dry run; <c>stable</c>/<c>next</c>
 /// in production).</param>
 /// <param name="Build">What built this manifest.</param>
-/// <param name="WorldSchemaBundle">The single-file world schema bundle (<c>puck schema --bundle</c>'s output) this
+/// <param name="WorldSchemaBundle">The single-file world schema bundle (the single-file schema <c>WorldSchema.Bundle</c> builds) this
 /// build ships.</param>
 /// <param name="Engine">The shipped browser-wasm engine.</param>
 /// <param name="Sources">Every authoring-workspace file under the worlds directory, recursively.</param>

@@ -38,7 +38,7 @@ public enum SdfOccluderFit {
 /// toward every ranged light, screen and emitter face (Quilez, "sphere soft shadow" and "capsule soft shadow"); never
 /// toward a directional light, whose cascades shadow it. It is one record of the occluders table the kernels read
 /// (<c>sdfOccluders</c>, a World-group structured buffer of <see cref="SdfOccluders.MaxOccluders"/> records): its public
-/// fields are the record's layout, whose HLSL declaration <c>puck shaders generate</c> writes from this type. Every
+/// fields are the record's layout, whose HLSL declaration <c>puck generate shaders</c> writes from this type. Every
 /// value is in world space and presentation float; nothing here reaches the simulation.
 /// </summary>
 /// <remarks>An occluder's ambient term adds nothing at a point <see cref="Reach"/> or farther from its center, eased to

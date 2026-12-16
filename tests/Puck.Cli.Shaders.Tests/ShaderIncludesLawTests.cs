@@ -6,13 +6,13 @@ using Xunit;
 namespace Puck.Cli.Shaders.Tests;
 
 /// <summary>
-/// Laws for <c>puck shaders generate</c>: it owns every generated shader interface, not only <c>sdf-isa.hlsli</c>.
+/// Laws for <c>puck generate shaders</c>: it owns every generated shader interface, not only <c>sdf-isa.hlsli</c>.
 /// Over a tree whose includes match, the check passes; a drifted package include fails by name; an interface include
 /// no package or engine kernel owns fails by name; a package whose include is missing fails by name; a drifted or missing
 /// SDF engine kernel include fails by name; and on the real tree the overlay, place, film-grain and SDF engine interfaces
 /// are among the files it checks.
 /// </summary>
-public sealed class ShadersGenerateLawTests {
+public sealed class ShaderIncludesLawTests {
     private const string FilmGrainPath = "src/Puck.SdfVm/Assets/Shaders/Sdf/passes/sdf-film-grain.interface.hlsli";
     private const string IsaPath = "src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-isa.hlsli";
     private const string OverlayPath = "src/Puck.Overlays/Assets/Shaders/overlay.interface.hlsli";
@@ -23,7 +23,7 @@ public sealed class ShadersGenerateLawTests {
     // Every include the model owns at a fixed path, each with the text it generates: the SDF engine kernels' interfaces, the
     // instruction set's field and fingerprint files, the renderer's, shading's, sky's and bake's declarations, and the
     // shared headers. They are owned whatever the tree holds, and the instruction set's (IsaPath) is listed apart.
-    private static readonly (string Path, string Text)[] EngineKernels = [.. GenerateCommand.Includes(files: [], packages: RenderGraphPackageCatalog.Engine, problems: [])
+    private static readonly (string Path, string Text)[] EngineKernels = [.. ShaderIncludesCommand.Includes(files: [], packages: RenderGraphPackageCatalog.Engine, problems: [])
         .Where(predicate: static declaration => !string.Equals(a: declaration.Path, b: IsaPath, comparisonType: StringComparison.Ordinal))
         .Select(selector: static declaration => (declaration.Path, declaration.Generate()))];
 
@@ -61,7 +61,7 @@ public sealed class ShadersGenerateLawTests {
             File.WriteAllText(contents: text, path: full);
         }
 
-        var (exitCode, _, error) = ConsoleCapture.RunSplit(run: () => GenerateCommand.Run(
+        var (exitCode, _, error) = ConsoleCapture.RunSplit(run: () => ShaderIncludesCommand.Run(
             check: true,
             files: [.. files.Select(selector: static file => file.Path)],
             packages: RenderGraphPackageCatalog.Engine,
@@ -197,7 +197,7 @@ public sealed class ShadersGenerateLawTests {
             }
 
             (int ExitCode, string Error) Check() {
-                var (exitCode, _, error) = ConsoleCapture.RunSplit(run: () => GenerateCommand.Run(
+                var (exitCode, _, error) = ConsoleCapture.RunSplit(run: () => ShaderIncludesCommand.Run(
                     check: true,
                     files: [.. files.Select(selector: static file => file.Path)],
                     packages: RenderGraphPackageCatalog.Engine,
@@ -233,7 +233,7 @@ public sealed class ShadersGenerateLawTests {
         var listed = CliGit.Run(repositoryRoot, "ls-files", "--", "*.interface.hlsli");
         var tracked = listed.Stdout.Split(separator: '\n').Select(selector: static line => line.TrimEnd(trimChar: '\r')).Where(predicate: static line => (line.Length > 0)).Distinct(comparer: StringComparer.Ordinal).ToList();
         var problems = new List<string>();
-        var includes = GenerateCommand.Includes(
+        var includes = ShaderIncludesCommand.Includes(
             files: tracked,
             packages: RenderGraphPackageCatalog.Engine,
             problems: problems

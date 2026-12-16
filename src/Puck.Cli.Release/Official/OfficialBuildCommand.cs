@@ -2,7 +2,6 @@ using Puck.Abstractions;
 using System.CommandLine;
 
 using Puck.Assets.Documents;
-using Puck.Cli.Registry;
 using Puck.Cli.Schema;
 using Puck.Launcher.Release;
 using Puck.World;
@@ -69,14 +68,10 @@ public static class OfficialBuildCommand {
             );
         }
 
-        Console.Out.WriteLine(value: "official build: checking generated ledgers (puck schema --check, puck registry --check)...");
+        Console.Out.WriteLine(value: "official build: checking the generated schema, model shape and name registry (puck generate schema --check)...");
 
-        if (SchemaCommand.Create().Parse(args: ["--check"]).Invoke() != 0) {
-            return Refuse(why: "'puck schema --check' found drift; regenerate with 'puck schema' first.");
-        }
-
-        if (RegistryCommand.Create().Parse(args: ["--check"]).Invoke() != 0) {
-            return Refuse(why: "'puck registry --check' found drift; regenerate with 'puck registry' first.");
+        if (SchemaCommand.Product(clock: TimeProvider.System).Run(arg: true) != CliExit.Success) {
+            return Refuse(why: "'puck generate schema --check' found drift; regenerate with 'puck generate schema' first.");
         }
 
         // Without --engine the tree ships the engine this checkout publishes, so engine, schema bundle and worlds come from
@@ -352,7 +347,7 @@ public static class OfficialBuildCommand {
         ) { allowDirtyOption, channelOption, engineOption, treeOption, waitOption, worldsOption };
 
         command.Detail(detail: """
-            Refuses unless `puck schema --check` and `puck registry --check` both pass in-process first — a document
+            Refuses unless `puck generate schema --check` passes in-process first — a document
             field added without regenerating its ledger never ships. Refuses by name on a composition failure or an
             asset row whose declared hash does not match its document's recomputed canonical hash.
 

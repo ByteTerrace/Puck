@@ -10,16 +10,16 @@ description: >-
 
 | Task | Start here |
 |---|---|
-| Document schema, validation, registries | `WorldDefinition`, `WorldDefinitionValidator`, `WorldAffordances` (`Puck.World.Schema`, `Puck.World.Vocabulary`), `puck schema`, `puck registry`. |
+| Document schema, validation, registries | `WorldDefinition`, `WorldDefinitionValidator`, `WorldAffordances` (`Puck.World.Schema`, `Puck.World.Vocabulary`), `puck generate schema`, `puck generate schema`. |
 | Tick step, authority, grants, disclosure, federation, replay | `WorldServer`, `WorldTick`, `WorldGrants`, `WorldReplayTape`, `WorldStateFollow`, and [Authority and federation](references/authority.md). |
 | Seats, cameras, scene emitters, stamp pool | `SeatController`, `WorldClient`, `WorldCameraRigCompiler`, `WorldViewInstances`, `WorldSceneEmitter`, `WorldBodyStampCensus` (`Puck.World.Client`, defaults in `worlds/standard/contexts/`). |
 | Frame presentation, HUD, screens, audio, probes | `WorldPresentationCollect`, `WorldPresentationFeed`, `WorldHudBindingResolver`, `WorldScreenBinder`, `WorldAudioDirector`, `WorldProbes` (`Puck.World.Presentation`, `Puck.World`). |
-| Console command modules | `Puck.World.Console` (server verbs), `Puck.World` (client/presentation verbs), `IWorldConsoleAuthority`, `puck verbs`. |
+| Console command modules | `Puck.World.Console` (server verbs), `Puck.World` (client/presentation verbs), `IWorldConsoleAuthority`, `puck generate verbs`. |
 | UI, addons, machines, silo, browser, agents, cloud | `Puck.World.Interface`, `Addons`, `Machines`, `Silo`, `Browser`, `AgentBridge`, `AgentHarness`, `Azure`, and [Hosts and extensions](references/hosts-and-extensions.md). |
 
 ## Architecture contracts that bite
 
-- **Enforced dependency firewalls (`build/Architecture.props`, `puck architecture --check`):** `Puck.World.Schema`, `Protocol`, `Server`, `Addons`, and `Console` must never reference Presentation, GPU backends, or cloud provider SDKs; `Puck.World.Presentation` reads `WorldPresentationFeed` snapshots and must never reference `Server` or backends; `Puck.World.Vocabulary` compiles documents without pulling in `Client` or `Server`. Keep cloud SDKs (`PUCKARCH009`) isolated inside `<PuckProvider>` projects (`Puck.World.Azure`).
+- **Enforced dependency firewalls (`build/Architecture.props`, enforced by the build's `PuckArchitectureGate`):** `Puck.World.Schema`, `Protocol`, `Server`, `Addons`, and `Console` must never reference Presentation, GPU backends, or cloud provider SDKs; `Puck.World.Presentation` reads `WorldPresentationFeed` snapshots and must never reference `Server` or backends; `Puck.World.Vocabulary` compiles documents without pulling in `Client` or `Server`. Keep cloud SDKs (`PUCKARCH009`) isolated inside `<PuckProvider>` projects (`Puck.World.Azure`).
 - **Validated edits & incremental reloads:** Compile via `WorldCompileSession`. Saved reloads run through `WorldSourceWatch` → `WorldReloadDelta.Between` → `WorldDefinitionMembers.MergeReload` → `WorldDocument.TryInstallEdit` (choosing narrow vs. full install via `ReloadInstallKindOf`), folding host/old entries via `WorldPersistence.FoldJournal`. Hold the installed definition and pins on refusal, and name compiler-generated entries via `GeneratedName`.
 - **Client appearance journal parity:** `WorldClient` / `WorldSceneEmitter` reconciles only the bodies named by `IWorldStampSource.AppearanceChanges` (`WorldPoseTable.Left` for departures). Whenever `WorldBodyStampCensus` reads a new snapshot field, emit it into `AppearanceChanges` inside `WorldClient.DeliverSnapshot` or bodies stay visually stale.
 - **Standing cross-world reads vs. activations:** Passive cross-world reads (`WorldStateFollow`, sky views, seam neighbors) go exclusively through `WorldInstanceHost.TryLookUpStandingRead` and start nothing unless the destinations row declares `starts` (which uses `TryResolveSession`). A followed row always tracks its destination row's own leader (`StateAdvance.TryCarry`, `world.counters world.federation`), never the visitor's prior world.
@@ -47,6 +47,6 @@ Full docs: [Project map](../../../docs/project-map.md), [`Puck.World.Schema`](..
 | [state](../state/SKILL.md) | State arenas, rules, transforms, topologies, and generators. |
 | [physics](../physics/SKILL.md) | Body motion kits, fixed-point contact fields, and rigid pairs. |
 | [input](../input/SKILL.md) | Channels, control applications, bindings, and seat modes. |
-| [wasm-addons](../wasm-addons/SKILL.md) | Rust `wasm/` guest crates, `puck-stdlib` ABI, and `puck wasm-stdlib`. |
+| [wasm-addons](../wasm-addons/SKILL.md) | Rust `wasm/` guest crates, `puck-stdlib` ABI, and `puck generate wasm-stdlib`. |
 | [dashboard](../dashboard/SKILL.md) | World Studio web UI (`src/Puck.Dashboard`) consuming `Puck.World.Browser`. |
 | [gaming-bricks](../gaming-bricks/SKILL.md) | Emulated console cores (`HGB`, `AGB`, `HGD`) and native cartridges. |

@@ -6,7 +6,7 @@ using Xunit;
 namespace Puck.World.Schema.Tests;
 
 /// <summary>
-/// <see cref="WorldSchema.ToTypeScript"/>, the TypeScript <c>puck schema</c> writes for the dashboard portal: each
+/// <see cref="WorldSchema.ToTypeScript"/>, the TypeScript <c>puck generate schema</c> writes for the dashboard portal: each
 /// JSON Schema keyword maps to the TypeScript type it means, every bundle definition gets its own named export, and a
 /// schema the emitter cannot map refuses by name rather than widening to <c>unknown</c>.
 /// </summary>

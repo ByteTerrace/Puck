@@ -99,7 +99,7 @@ host.Add(descriptor: new AddonDescriptor(
 | Type | Kind | Role |
 |------|------|------|
 | `AddonAbi` | `static class` | The contract: cell layouts, export names, pinned budgets, the request/observation verb vocabularies, the input-verb packing. |
-| `AddonAbiRustPort` | `static class` | Emits the generated Rust mirror of every closed set and layout constant below, read from the live types by reflection (the `puck wasm-stdlib` verb). |
+| `AddonAbiRustPort` | `static class` | Emits the generated Rust mirror of every closed set and layout constant below, read from the live types by reflection (the `puck generate wasm-stdlib` verb). |
 | `ScriptingEngineOptions` | `readonly record struct` | The pinned deterministic config values (`Deterministic` preset). |
 | `ScriptingEngine` | `sealed class` | Owns the one configured `Wasmtime.Engine`; asserts the pinned version. |
 | `WasmModuleLoader` | `sealed class` | Path → bytes (`IAssetSource`) → `\0asm`/WAT (converted to binary) → hash → declarations read from the binary → LRU of compiled `Module` beside its memory declarations. |
@@ -132,7 +132,7 @@ little-endian; every fixed-point value is `FixedQ4816` raw `i64` bits (`One = 0x
 version, and a guest reporting any other value faults `AbiMismatch` loudly at mount and never ticks,
 naming both. A breaking change to the cell/export shape raises the version and rebuilds the
 source-backed guests. Adding request verbs is prefix growth: existing guests retain their declared
-verb counts and mount unchanged. `puck wasm-stdlib` regenerates the Rust constants after either kind
+verb counts and mount unchanged. `puck generate wasm-stdlib` regenerates the Rust constants after either kind
 of change; `puck wasm build` rebuilds guests when their source or ABI shape changes.
 
 ### Guest exports

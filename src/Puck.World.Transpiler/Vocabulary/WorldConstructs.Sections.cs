@@ -1,7 +1,7 @@
 namespace Puck.World.Transpiler.Vocabulary;
 
 // The document's own sections and the row constructs inside them. A section whose body is nothing but ordinary
-// properties is described by its keyword and its document member only: what its fields mean is `puck schema`'s.
+// properties is described by its keyword and its document member only: what its fields mean is `puck generate schema`'s.
 public static partial class WorldConstructs {
     private static WorldConstructMember Body(string summary, IReadOnlyList<string>? keys = null, string? lowering = null) => new(
         DocumentKeys: (keys ?? []),

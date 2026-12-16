@@ -142,7 +142,7 @@
     </Target>
 
     <!-- An executable that reports the world schema it was built with (a project setting PuckWorldSchemaIdentity, the
-         browser engine) carries the checked-in schema's content identity, which `puck schema` writes beside the schema
+         browser engine) carries the checked-in schema's content identity, which `puck generate schema` writes beside the schema
          (WorldSchema.IdentityFileName) and its check holds to it, as the AppContext value
          Puck.WorldSchemaIdentity (WorldSchema.BuiltIdentityKey), the same way and for the same reason as the source stamp
          above: a schema edit rewrites the runtime configuration and compiles nothing. A consumer compares it with the
@@ -156,7 +156,7 @@
         <ReadLinesFromFile File="$(_PuckWorldSchemaIdentityFile)">
             <Output TaskParameter="Lines" PropertyName="_PuckWorldSchemaIdentity" />
         </ReadLinesFromFile>
-        <Error Condition="'$(_PuckWorldSchemaIdentity)' == ''" Text="The world schema identity '$(_PuckWorldSchemaIdentityFile)' is missing or empty; run `puck schema` to write it." />
+        <Error Condition="'$(_PuckWorldSchemaIdentity)' == ''" Text="The world schema identity '$(_PuckWorldSchemaIdentityFile)' is missing or empty; run `puck generate schema` to write it." />
         <ItemGroup>
             <RuntimeHostConfigurationOption Include="Puck.WorldSchemaIdentity" Value="$(_PuckWorldSchemaIdentity)" />
             <GenerateRuntimeConfigurationFilesInputs Include="$(_PuckWorldSchemaIdentityFile)" />

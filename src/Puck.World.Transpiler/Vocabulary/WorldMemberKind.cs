@@ -2,7 +2,7 @@ namespace Puck.World.Transpiler.Vocabulary;
 
 /// <summary>What a described member's value is written as. The kind decides the completion placeholder, the hover
 /// card's type line, and the literal a generated source writes for the member.</summary>
-/// <remarks>This is the authored spelling's kind, not the document field's JSON type — <c>puck schema</c> owns
+/// <remarks>This is the authored spelling's kind, not the document field's JSON type — <c>puck generate schema</c> owns
 /// that. <c>Rate</c> and <c>Seconds</c> differ from <c>Number</c> because the author writes a unit.</remarks>
 public enum WorldMemberKind {
     /// <summary>A declared name, spelled bare or quoted.</summary>

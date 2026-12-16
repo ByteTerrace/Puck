@@ -43,13 +43,13 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
 |---|---|
 | Core C# library or CLI | `dotnet test --project tests/<Suite>/<Suite>.csproj -c Release` |
 | Documentation, links, or skills | `puck docs links` (verifies links, anchors, C# symbols, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
-| Project layering or references | `puck architecture --check` |
-| World schema or document model | `puck schema --bootstrap`, then `puck schema --check` |
-| HLSL shaders or SDF ISA | `puck shaders generate --check`, `dotnet build src/Puck.SdfVm -c Release -p:PuckShaderSpirvEnabled=true` |
+| Project layering or references | `dotnet build` (its `PuckArchitectureGate` enforces the resolved graph), `puck architecture --check` |
+| World schema or document model | `puck generate schema --bootstrap`, then `puck generate --check` |
+| HLSL shaders or SDF ISA | `puck generate shaders --check`, `dotnet build src/Puck.SdfVm -c Release -p:PuckShaderSpirvEnabled=true` |
 | `.puck` sources or worlds | `puck format <file> --check`, `puck compile <file> --validate`, `puck test <path>` |
 | Live or headless World behavior | Boot via `puck_operator` MCP (`puck_world_start`), or pass `--devices none` on direct `Puck.World` CLI runs |
 | Web dashboard (`src/Puck.Dashboard/`) | From `src/Puck.Dashboard/src`: `npm ci`, `npm run build`, `npm --workspace portal run test` |
-| WASM addons (`wasm/`) | From repo root: `puck wasm-stdlib --check`, `puck wasm build`; from `wasm/`: `cargo test --target <host-triple>` |
+| WASM addons (`wasm/`) | From repo root: `puck generate wasm-stdlib --check`, `puck wasm build`; from `wasm/`: `cargo test --target <host-triple>` |
 | Azure Bicep (`src/Puck.Azure.Resources/`) | `puck azure build-infrastructure`, `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release -p:PublishAot=false` |
 | VS Code extension (`editors/vscode/`) | From `editors/vscode`: `npm ci`, `npm run build`, `npm test` |
 | Managed hot paths / AOT | `dotnet build <proj> -c Release -p:PuckAotAnalysis=true`, `puck bench world` |

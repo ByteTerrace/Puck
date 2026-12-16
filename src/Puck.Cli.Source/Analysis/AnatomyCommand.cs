@@ -173,11 +173,11 @@ public static class AnatomyCommand {
     public static Command Create() {
         var allowPartialOption = new Option<bool>(name: "--allow-partial") { Description = "Answer after a workspace load failure, accepting an incomplete answer." };
         var configurationOption = CliOptions.Configuration(description: "The build configuration the design-time load runs under.");
-        var detailOption = new Option<int>(name: "--detail") { DefaultValueFactory = static _ => 20, Description = "With --output, write groups and every piece of state for types that hold at least this many." };
+        var detailOption = CliOptions.Count(defaultValue: 20, description: "With --output, write groups and every piece of state for types that hold at least this many.", minimum: 0, name: "--detail");
         var namesArgument = new Argument<string[]>(name: "type") { Arity = ArgumentArity.ZeroOrMore, Description = "The types to describe, by simple name, or Outer.Nested for a nested one." };
         var outputOption = new Option<string?>(name: "--output") { Description = "Write every type to this JSON file, one per line." };
         var projectOption = new Option<string?>(name: "--project") { Description = "Read one project instead of everything under src." };
-        var workersOption = new Option<int>(name: "--workers") { DefaultValueFactory = static _ => Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)), Description = "How many projects to read at once." };
+        var workersOption = CliOptions.Count(defaultValue: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)), description: "How many projects to read at once.", minimum: 1, name: "--workers");
         var command = new Command(description: "Describe what a type holds, which members use it, and which of its state works together.", name: "anatomy") {
             namesArgument,
             allowPartialOption,

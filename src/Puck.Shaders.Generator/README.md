@@ -17,5 +17,5 @@ assembly and never ships.
 
 - [Shader manifests, pipelines, and compilation](https://github.com/ByteTerrace/Puck/blob/main/docs/reference/shaders.md#generated-declarations) — the generated declarations and their build order.
 - [Freshness](https://github.com/ByteTerrace/Puck/blob/main/docs/reference/shaders.md#freshness) — the shader build, its cache and its publication rules.
-- [The `puck shaders generate` verb](https://github.com/ByteTerrace/Puck/blob/main/docs/reference/cli.md#puck-shadersshader-compilation) — writing and checking the same list by hand.
+- [The `puck generate shaders` verb](https://github.com/ByteTerrace/Puck/blob/main/docs/reference/cli.md#puck-shadersshader-compilation) — writing and checking the same list by hand.
 - [License](https://github.com/ByteTerrace/Puck/blob/main/LICENSE.md): Apache 2.0.

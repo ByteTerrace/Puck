@@ -18,7 +18,7 @@ server vocabulary hooks and the Gaming Brick machine catalog.
 Quarantined: the laws that boot the island, the game modules, `pipeline.puck`,
 the fixture worlds of `experimental/tests/Puck.World.Fixtures` and the canaries,
 among them `PaddleballContactLawTests` and `ShippedWorldStateBaselineTests` with
-its `ShippedWorldStateBaselines` records (`puck baselines state`), live under
+its `ShippedWorldStateBaselines` records, live under
 [`experimental/tests/Puck.World.Games.Tests`](../../experimental/tests/Puck.World.Games.Tests)
 beside the documents they read.
 

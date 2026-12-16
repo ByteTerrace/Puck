@@ -15,7 +15,6 @@ public static class ShadersCommand {
         command.Subcommands.Add(item: CompareCommand.CreateCollect());
         command.Subcommands.Add(item: CompareCommand.Create());
         command.Subcommands.Add(item: CompileShaderCommand.Create());
-        command.Subcommands.Add(item: GenerateCommand.Create());
         command.Subcommands.Add(item: InterfaceCommand.Create());
         command.Subcommands.Add(item: LoopWeightCommand.Create());
         command.Subcommands.Add(item: PackageCommand.Create());

@@ -32,7 +32,7 @@ compiler: an unknown field, a value out of range, or a missing required field
 is `RENDERGRAPH_PACKAGE_CONFIG`, which the boot reports as a refused definition
 naming the row (`views.post[<i>] '<name>': RENDERGRAPH_PACKAGE_CONFIG: ...`).
 A world that names `views.root` authors its whole render graph, so it may
-author no `views.post`. `puck schema` emits `views.post[].package` as an enum
+author no `views.post`. `puck generate schema` emits `views.post[].package` as an enum
 over the post-process packages with each package's config schema, so a row's
 `config` also validates by package in an editor.
 
@@ -86,7 +86,7 @@ reads `passGroup.intensity`, `frameGroup.tick` and the rest through it,
 sampling `source` with `sourceSampler`. The build compiles the HLSL to SPIR-V
 and, on Windows, DXIL and writes a `.hash` sidecar per bytecode file ([freshness](#freshness)). A package compiles at
 build, so its generated declarations are checked in beside its source:
-`puck shaders generate` writes them, as does
+`puck generate shaders` writes them, as does
 `puck shaders interface <directory> --package sdf.film-grain --write`, and
 `ShaderFrameBlockLawTests` holds the checked-in text to the generator. Film
 grain quantizes `frameGroup.tick` to its flicker period itself, so every frame
@@ -464,7 +464,7 @@ named image and buffer versions. It is the one pass-graph document: its members
 are `name`, `resources`, `passes` and `outputs`, plus `packages`, passes of
 engine work named by package instead of by shader source. A pipeline is a
 graph of shader passes alone that a world names. A graph document's file name
-ends in `.graph.json`. `puck schema` writes the document's schema to
+ends in `.graph.json`. `puck generate schema` writes the document's schema to
 `src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json`.
 
 ```json
@@ -1480,7 +1480,7 @@ canonical JSON writes `pushesIndex` only when it is set, so an interface that
 pushes nothing carries no trace of it in its JSON, hash or include. A graph
 package declares the push with `RenderGraphPackage.PushesIndex`, which
 `ShaderPipelineParameterLayout.ForPackage`, the planner and
-`puck shaders generate` carry into the package's interface.
+`puck generate shaders` carry into the package's interface.
 
 ## Generated declarations
 
@@ -1523,7 +1523,7 @@ one process start per build of `Puck.Shaders.Generator`, which a solution build
 or any one kernel project's build runs once.
 
 
-`puck shaders generate` writes the same list; `--check` holds every file to the
+`puck generate shaders` writes the same list; `--check` holds every file to the
 model. A build may
 already have brought the working tree level with the model, so in a git work
 tree the check also refuses a file whose staged copy differs or is missing.

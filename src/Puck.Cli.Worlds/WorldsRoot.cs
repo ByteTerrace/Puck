@@ -4,7 +4,6 @@ using System.Text;
 using Puck.Cli.Creation;
 using Puck.Cli.Mesh;
 using Puck.Cli.Reach;
-using Puck.Cli.Registry;
 using Puck.Cli.Test;
 using Puck.Cli.Transpiler;
 using Puck.Cli.Vocabulary;
@@ -17,7 +16,7 @@ namespace Puck.Cli;
 /// </summary>
 public static class WorldsRoot {
     /// <summary>Creates this assembly's verbs.</summary>
-    /// <returns>compile, creation, decompile, disclosure, embed, eval, kernel-statistics, library, lint, lsp, mesh, migrate, reach, registry, test, verbs and vocabulary.</returns>
+    /// <returns>compile, creation, decompile, disclosure, embed, eval, kernel-statistics, library, lint, lsp, mesh, migrate, reach and test.</returns>
     public static IEnumerable<Command> Verbs() => [
         CompileCommand.Create(),
         CreationCommand.Create(),
@@ -32,12 +31,12 @@ public static class WorldsRoot {
         EvalCommand.Create(),
         PuckMigrateCommand.Create(),
         ReachCommand.Create(),
-        RegistryCommand.Create(),
         TestCommand.Create(),
-        VerbsCommand.Create(),
-        VocabularyCommand.Create(),
         PlayerDerivedProducts.Create(),
     ];
+    /// <summary>This assembly's generated products, which <c>puck generate</c> holds.</summary>
+    /// <returns>library, verbs and vocabulary.</returns>
+    public static IEnumerable<CliGeneratedProduct> Products() => [Puck.Cli.Library.LibraryCommand.Product, VerbsCommand.Product, VocabularyCommand.Product];
     /// <summary>Prepares the process before any verb runs.</summary>
     public static void Start() {
         // Every verb emits source text — matched lines, comment records, drift reports — so the streams carry

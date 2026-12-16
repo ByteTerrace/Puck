@@ -7,7 +7,7 @@ namespace Puck.SignedDistance;
 /// <summary>
 /// The sky block the sky, composite, views and environment passes read (<c>sdfSky</c>, a World-group structured buffer of
 /// one record): the atmosphere, sky frame, layer count and run structure, quality tier and environment lighting gains.
-/// Its public fields are the record's layout, whose HLSL declaration <c>puck shaders generate</c>
+/// Its public fields are the record's layout, whose HLSL declaration <c>puck generate shaders</c>
 /// writes from this type. <see cref="SdfSky"/> holds the authored values and packs this record (<see cref="SdfSky.Pack"/>):
 /// the fields documented as baked are written there and nowhere else.
 /// </summary>

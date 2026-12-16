@@ -21,7 +21,7 @@ grant and returns unused cores; it makes no blocking follow-up engine request. T
 
 Kernel projects build their declaration generator before compiling shaders.
 The generator reconciles on every build and leaves equal files untouched.
-CI runs `puck shaders generate --check` from the installed candidate CLI in the
+CI runs `puck generate shaders --check` from the installed candidate CLI in the
 verification and formatting workflows, on a checkout no build has touched, so
 the check also refuses a generated file whose committed copy differs from the
 model's. The artifact producer does not run it: a drift reports there and holds

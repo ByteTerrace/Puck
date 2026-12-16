@@ -17,8 +17,8 @@
   ```text
   dotnet build src/Puck.Cli/Puck.Cli.csproj -c Release
   puck docs links               # checks links, anchors, C# symbols, rot, skill lint & AGENTS.md budget
-  puck architecture --check     # checks project layering & docs/project-map.md
-  puck schema --check           # checks world JSON schema & dashboard TS types
+  puck architecture --check     # checks declared layering & docs/project-map.md (the build's gate enforces)
+  puck generate --check         # checks every checked-in generated file (schema, TS types, references)
   ```
 - **Automation & shared hosts:** Put repeatable repository automation in a `puck` verb rather than ad-hoc scripts. On shared machines running concurrent agents, wrap heavy builds or GPU workloads with `puck lease`.
 

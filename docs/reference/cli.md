@@ -94,12 +94,12 @@ The index below links each verb to the section that explains what help cannot
 |---|
 | [`puck affected`](#puck-affectedthe-checks-a-change-needs) |
 | [`puck agents`](#puck-agents-linknative-skill-discovery) |
+| [`puck anatomy`](#puck-anatomytype-anatomy) |
 | [`puck architecture`](../project-map.md) |
 | [`puck artifacts`](#automation-commands) |
-| [`puck baselines`](#puck-baselinestest-baselines) |
+| [`puck azure`](extensions.md#extensions-in-the-cli) |
 | [`puck bench`](#puck-benchthe-puckmaths-microscope) |
 | [`puck benchmark`](#puck-benchmarkthe-route-benchmark) |
-| [`puck branding`](#puck-brandingmaintained-assets) |
 | [`puck bundle`](#automation-commands) |
 | [`puck canary`](#puck-canaryreal-world-behavioral-proofs) |
 | [`puck cartridge-cost`](#puck-cartridge-costcartridge-cost-measurement) |
@@ -118,9 +118,9 @@ The index below links each verb to the section that explains what help cannot
 | [`puck firmware`](#puck-firmwarebundled-boot-images) |
 | [`puck format`](#puck-formatthe-one-formatter) |
 | [`puck gate`](#puck-gatethe-change-scoped-gate) |
+| [`puck generate`](#puck-generatechecked-in-generated-files) |
 | [`puck host`](#puck-host-loadadmission-lines-for-the-machine) |
 | `puck kernel-statistics` |
-| [`puck landing`](#puck-landingthe-leads-landing-checks) |
 | [`puck lanes`](#puck-lanesone-line-per-worktree) |
 | [`puck laws`](#puck-laws-provea-law-against-its-fix) |
 | [`puck lease`](#puck-leaseshared-machine-work) |
@@ -137,34 +137,30 @@ The index below links each verb to the section that explains what help cannot
 | [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) |
 | [`puck nuget`](../contributing.md) |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) |
-| [`puck packages`](#puck-packagespublished-nuget-package-report) |
 | [`puck prewarm`](../../src/Puck.Cli.Worlds/PlayerDerivedProducts.cs) |
 | [`puck publish`](#puck-publishunsigned-release-source-trees) |
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) |
 | [`puck qualify`](#puck-qualifypackage-qualification) |
 | [`puck reach`](#puck-reachspawn-and-walk-reach) |
 | [`puck references`](#puck-referencessemantic-symbol-queries) |
-| [`puck registry`](#puck-registryworld-name-registry) |
 | [`puck scan`](#puck-scansource-sweep) |
-| [`puck schema`](#puck-schemaworlddef-json-schema) |
 | [`puck search`](#puck-searchcontent-search) |
 | [`puck shaders`](#puck-shadersshader-compilation) |
 | [`puck sweep`](#puck-sweepa-worlds-sweep) |
 | [`puck symbol`](#the-puck-dsl-verbs) |
 | [`puck test`](#puck-testtest-worlds) |
-| [`puck verbs`](#puck-verbsconsole-verb-catalog) |
-| [`puck vocabulary`](#puck-vocabularyworld-authoring-vocabulary) |
 | [`puck wasm`](../../wasm/README.md) |
-| [`puck wasm-stdlib`](#puck-wasm-stdlibwasm-standard-library-sources) |
 | [`puck worktree-report`](#puck-worktree-reportremoval-report) |
 | [`puck world`](#automation-commands) |
 
 The index follows the root listing: every verb once, in the same order.
 `CliConventionLawTests` fails when a verb is missing, extra, or out of place.
-An installed provider extension adds its own verbs after `puck artifacts`, which
-the table does not list: the Azure provider (`Puck.Cli.Azure`) adds
-[`puck azure`](../contributing.md), which builds,
-deploys, publishes and verifies Puck's Azure production from anywhere in the checkout.
+`puck azure` is provided by the `Puck.Cli.Azure` extension, which builds,
+deploys, publishes and verifies Puck's Azure production. The root lists it
+whether or not the extension is installed, composes the extension only when the
+verb is invoked, and refuses it with the command that installs it when the
+extension is missing or was built from other sources than the CLI; see
+[extensions in the CLI](extensions.md#extensions-in-the-cli).
 
 This project is a **first-class member of `Puck.slnx`** and joins the full root build regime (warnings-as-errors,
 analyzers, code-metric ceilings, doc generation, committed `packages.lock.json`).
@@ -565,7 +561,8 @@ unfilled boot draws. Bootstrap retries compare exact published bytes, without
 running those draws or comparing them with a newly initialized world.
 Release operations select an installed `WorldReleaseHost` with `--host`, or require
 exactly one installed host when no key is supplied. `Puck.Cli.Azure` contributes
-the `azure` host and its `puck azure` command tree; see [deployment setup](../contributing.md).
+the `azure` host and, separately, the `puck azure` verb; see
+[extensions in the CLI](extensions.md#extensions-in-the-cli).
 `world release status` reads the managed group selected by that host. It reports the active and previous
 releases, admission, rollback eligibility, pending phase, recovery scope, and next
 operator action. Supply a saved group file for offline inspection; add `--json`
@@ -814,7 +811,7 @@ admitted the same way takes `puck lease heavy --kind EnginePublish`.
 Writes, serves, and verifies a `puck.official.manifest.v1` tree: the shipped browser-wasm
 engine (the AppBundle `--engine` names, or without it the one `build` publishes
 from its own checkout first, as `engine` does), the world schema bundle (the same `WorldSchema.Export`/`Bundle` path
-`puck schema --bundle` uses), the authoring workspace (every package the
+`puck generate schema` writes its TypeScript from), the authoring workspace (every package the
 `--worlds` package's worlds read, named relative to the worlds tree that holds
 the packages), the world documents it authors, every world the `--worlds`
 package itself authors fully composed (each resolved through its whole imports
@@ -828,13 +825,13 @@ dry-run and `Puck.Launcher.Release.DirectoryReleaseSource` already read) and
 hash-checked, so `verify` and a client both catch a mismatch
 by name. `build --channel` requires one portable directory name, refusing roots,
 separators, traversal and device names before writing the tree.
-`build` refuses unless `puck schema --check` and `puck registry --check`
-both pass, unless the engine was built with the schema the bundle describes,
+`build` refuses unless `puck generate schema --check`
+passes, unless the engine was built with the schema the bundle describes,
 and unless the worlds tree is clean (or `--allow-dirty` is given); a refusal
 exits 2.
 
 The engine and the schema bundle each carry the world schema's content
-identity ([`puck schema`](#puck-schemaworlddef-json-schema)): the engine's build
+identity ([`puck generate schema`](#puck-generate-schemaworlddef-json-schema)): the engine's build
 reads the checked-in
 `src/Puck.World.Schema/Schemas/puck.world.definition.v1.identity` into its
 runtime configuration (`Puck.WorldSchemaIdentity`), and the generator computes
@@ -938,7 +935,7 @@ puck shaders cache prune --unused-minutes <n> [--cache <directory>]
 puck shaders collect <directory>
 puck shaders compare <expected> [<actual>] [--build [--cache <directory>]]
 puck shaders compile <source> --output <directory> [--name <name>] [--toolchain <directory>] [--stage compute|vertex|fragment] [--entry <name>]
-puck shaders generate [--check]
+puck generate shaders [--check]
 puck shaders interface <source> [--write] [--echo]
 puck shaders loop-weight <file>... [--toolchain <directory>]
 puck shaders package <source> --output <directory> [--root <directory>] [--toolchain <directory>] [--cache <directory>] [--json]
@@ -1050,7 +1047,7 @@ its interface, found by that file name; the SDF kernels' interfaces sit at fixed
 paths. A checked-in interface include that no package owns, and a package whose
 include is missing or named twice, fail by name. `--check` writes nothing,
 regenerates each file in memory and exits 1 naming each file that differs from
-the model and its first differing line; CI runs it beside `puck schema --check`.
+the model and its first differing line; CI runs it beside `puck generate schema --check`.
 
 The model is in `Puck.Shaders.Model` and `Puck.SdfVm.Model`, which compile no
 shader, so the kernel builds generate first: every project whose kernels
@@ -1217,7 +1214,7 @@ canary pipeline-ink
 A `test` line is a `.puck` source run with `puck test`.
 
 Each `baseline <artifact>` line is followed by its exact
-`puck baselines <artifact> --check` command. The gate owns these checks;
+`puck generate <artifact> --check` command. The gate owns these checks;
 `affected --run` does not run them a second time.
 
 `--run` first strictly loads and lists the prose-edited manifests, then builds
@@ -1267,23 +1264,19 @@ could know it. The plan runs serially in this order:
    `--suite-jobs` sets the bound.
 6. `format`: `puck format --check --file-list <file list>` over changed C# and
    `.puck` sources; skipped when no such source changed.
-7. `schema`: `puck schema --check`.
+7. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
+   `ledgers` job runs too.
 8. `architecture`: `puck architecture --check`.
-9. `registry`: `puck registry --check`.
-10. `vocabulary`: `puck vocabulary --check`.
-11. `verbs`: `puck verbs --check --headless-only`, which boots the headless World and fails on a console verb
-    the catalog lacks or records with another bindability or audience.
-12. `shaders generate`: `puck shaders generate --check`.
-13. `wasm-stdlib`: `puck wasm-stdlib --check`.
-14. `branding`: `puck branding --check`.
-15. `baselines browser-parity`: `puck baselines browser-parity --check` when reached.
-16. `affected canaries`: `puck canary --gpu-jobs <n> <canaries>` for the selected canaries, side by side, only with `--gpu`.
-17. `Puck.World.Tests`: device suite, only with `--gpu`.
-18. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
-19. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
-20. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
-21. `docs citations`: `puck docs citations`, only with `--gpu`.
-22. `verbs windowed`: `puck verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
+9. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
+    the catalog lacks, drops or records with another bindability or audience.
+10. `generate browser-parity`: `puck generate browser-parity --check` when reached.
+11. `affected canaries`: `puck canary --gpu-jobs <n> <canaries>` for the selected canaries, side by side, only with `--gpu`.
+12. `Puck.World.Tests`: device suite, only with `--gpu`.
+13. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
+14. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
+15. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
+16. `docs citations`: `puck docs citations`, only with `--gpu`.
+17. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
 
 The device suites run `dotnet test --project <suite> -c Release --no-build` over the
 solution build's binaries, as affected's suites do, since Microsoft.Testing.Platform hands
@@ -1295,7 +1288,8 @@ the trait joins one collection that disables parallelization
 take the complement, `--filter-not-trait Category=Gpu`. One list
 holds that selection (`GatePlan.DeviceSuites`). A law walks the complete
 root command tree: every `--check` command has a step or an explicit reasoned
-exclusion beside the plan. Another law holds this ordered list and help to that
+exclusion beside the plan, every `generate` product that builds nothing is
+covered by the `generate` step, and CI's `ledgers` job runs that same step. Another law holds this ordered list and help to that
 plan.
 
 Each baseline declares its owning test project and the data globs its tests read
@@ -1875,51 +1869,6 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll canary self-update
 
 ---
 
-## `puck landing`—the lead's landing checks
-
-The lead runs two checks before landing a lane. Both read Git state only, build
-nothing and boot no World.
-
-`puck landing loss --against <tip> --base <authoring-base>` refuses a commit that
-drops content its author never worked from — the shape a `git reset --soft
-<tip>` before a squash produces, which re-parents the author's own tree onto
-a newer tip and silently reverts everything that tip added. It compares the
-lines HEAD deletes relative to `<tip>` against the lines it deletes relative
-to `<base>`; anything in the first set and not the second arrived on the tip
-while the author was working and would be lost. `<base>` is required and
-cannot be derived — `merge-base(tip, HEAD)` returns the tip itself for a
-re-parented tree, which would make every deletion look intended — and a
-`<base>` equal to `<tip>`, or one HEAD does not descend from, is refused for
-the same reason.
-
-Preserve the authoring base across integration merges. Merge the integration
-tip and inspect deleted content; reconstruct a re-parented tree from the
-intended change instead of guessing a new base. Exit codes: 0 deletions
-accounted for; 1 unaccounted deletions; 2 invalid input or Git refusal.
-
-`puck landing handback --against <integration tip> [--base <rev>] [--checkout <lane worktree>]`
-checks the commits a lane wrote against the hand-back contract the
-`delegate` skill states. The
-lane's commits are the first-parent chain from the checkout's HEAD back to the
-integration tip and the branch's creation point (its reflog's creation entry,
-or `--base`), less what a fast-forward or reset brought onto that chain. A merge
-of the integration tip keeps the lane as first parent, so what it brings in is
-not judged. It prints one verdict line per leg:
-
-| Leg | Passes when |
-|---|---|
-| `brief` | The final commit (the newest non-merge lane commit) carries `Brief: <id> done` or `Brief: <id> blocked: <question>`, no other lane commit carries a `Brief:` line, and only merges of the integration tip follow it. |
-| `subjects` | Every non-merge lane commit's subject is a lowercase `area: sentence`. |
-| `coauthor` | No lane commit carries a `Co-Authored-By` trailer. |
-| `plumbing` | Every lane commit is the new value of a `commit`, `merge`, `cherry-pick` or `revert` entry in the branch reflog, and none records the empty tree. A branch with no reflog fails the leg as unverifiable. |
-| `docs` | The checkout is clean, so its files are HEAD's, and `puck docs links` passes on the whole corpus there. |
-
-A lane runs it after its final commit and amends that commit to fix a finding.
-Exit codes: 0 every leg passed; 1 a leg failed; 2 invalid input or a Git
-refusal.
-
----
-
 ## `puck test`—test worlds
 
 Use `--filter '<name-or-glob>'` to select generated world names (`<source>~<test-slug>`) or authored test names. `*` and `?` are glob wildcards; repeat the option for alternatives. Selection happens before staging/composing the selected worlds and before deciding whether the run needs the heavy lease. The verb prints selected and skipped world counts; zero matches refuses with exit 2. The same selection applies to `--reproduce`, `--record`, `--compare` and every `--workers` leg. For example:
@@ -2448,7 +2397,7 @@ in the report, so missing rows must not be read as measured zeros.
 
 The report is a `puck.counters.report.v1` document. Its schema,
 `tests/Puck.Counters/puck.counters.report.v1.schema.json`, is generated by
-`puck schema` and checked by `puck schema --check`. The report records the
+`puck generate schema` and checked by `puck generate schema --check`. The report records the
 source revision (the `HEAD` commit and the World build's source-state key) and,
 for each backend, the device identity, the offscreen resolution, the shader
 toolchain identity, the World's GC mode, each render node's pass states, and
@@ -3149,7 +3098,7 @@ puck qualify <package> --profile <file> [--list] [--output <file>]
 
 `puck qualify` holds a producer-built `Puck.World` package, such as CI's
 `artifacts/world`, to the release profile `--profile` names (a
-`puck.release.profile.v1` document whose schema `puck schema` generates); it
+`puck.release.profile.v1` document whose schema `puck generate schema` generates); it
 has no default. The release profile,
 `tests/Puck.Qualification/release.profile.json`, qualifies the official world
 alone, with its functional canaries quarantined. It never builds: it checks
@@ -4196,32 +4145,41 @@ every window completed, 1 keeps incomplete evidence, and 2 refuses arguments
 or build resolution. `puck measure run --repeats N` pairs these reports and
 reports medians and IQR over N independent A/B samples.
 
-## `puck registry`—world name registry
+## `puck generate`—checked-in generated files
 
-Writes `docs/world-name-registry.md` from `Puck.World.WorldNameRegistry`
-(`src/Puck.World.Schema/WorldNameRegistry.cs`): every document field that
-carries a state, zone, rule, table, pattern, topology, generator, field, or
-dynamics name, with the role it carries the name in, the JSON paths derived by
-walking the same source-generated `WorldJsonContext` the loader reads through.
-`WorldModuleNamespace` reads the same registry to prefix an aliased import's
-names at compose time, so the table and the compose path cannot disagree.
+Every checked-in file a generator owns is one product of `puck generate`, the
+one registry of them. `puck generate <product>` writes the product from its
+sources; `puck generate <product> --check` regenerates it in memory, compares it
+with the checked-in files and writes nothing. With no product,
+`puck generate --check` checks every product that builds nothing: the list the
+[gate](#puck-gatethe-change-scoped-gate) runs as its `generate` step and CI's
+`ledgers` job runs as written, so the two cannot disagree. The products that
+build and run a project (`verbs` boots a World, a baseline runs its test
+project) run only by name; the gate runs each as a step of its own.
+
+| Product | Writes | Builds |
+|---|---|---|
+| [`branding`](#puck-generate-brandingmaintained-assets) | every distributed copy of the maintained branding assets | no |
+| [`browser-parity`](#puck-generate-browser-paritytest-baselines) | the browser cost-report parity baseline | yes |
+| [`library`](#puck-librarythe-standard-library) | `docs/reference/standard-library.md` | no |
+| [`packages`](#puck-generate-packagespublished-nuget-package-report) | the package list in `docs/site/index.html` | no |
+| [`project-map`](../project-map.md#layering) | the layering block of `docs/project-map.md` | no |
+| [`schema`](#puck-generate-schemaworlddef-json-schema) | the JSON Schemas, the portal's TypeScript, the model shape and `docs/world-name-registry.md` | no |
+| [`shaders`](#puck-shadersshader-compilation) | the shader includes the C# model owns | no |
+| [`verbs`](#puck-generate-verbsconsole-verb-catalog) | the console verb catalog | yes |
+| [`vocabulary`](#puck-generate-vocabularyworld-authoring-vocabulary) | `docs/reference/world-vocabulary.md` | no |
+| [`wasm-stdlib`](#puck-generate-wasm-stdlibwasm-standard-library-sources) | the generated Rust sources of the WASM standard library | no |
 
 ```text
-puck registry               write docs/world-name-registry.md
-puck registry --check       regenerate in memory and compare against the file on disk;
-                            write nothing, exit 1 naming the first differing line
-puck registry -h / --help   this text
+puck generate --check                check every product that builds nothing
+puck generate <product>              write one product
+puck generate <product> --check      check one product
 ```
 
-Both modes report each unclassified text position, naming the member and the annotation
-that classifies it. A property declares its module name kind and spelling, takes its binding
-from its type, or identifies its literal or local meaning. This verb walks the compiled
-model; after a model edit, `puck schema --bootstrap` writes this file with every other
-generated product from the source model, so there is no rebuild between the edit and the
-regeneration. Exit codes: **0** wrote or matched, **1**
-drift or an uncovered member, **2** usage error or missing repository root.
+Every product runs even after one fails. Exit codes: **0** every product written
+or matched, **1** a check found a product stale, **2** a product could not run.
 
-## `puck verbs`—console verb catalog
+## `puck generate verbs`—console verb catalog
 
 Builds this checkout's `Puck.World` (Release), boots it over
 the official world (`worlds/official`) headless and then windowed (a GPU leg), reads each boot's `world.affordances`
@@ -4236,24 +4194,26 @@ rendered World registers passes a headless boot. Each verb carries its value kin
 whether it takes arguments, so a binding row's or sector's command is checked against
 it too (named, bindable, `text` accepted, value kind). Regenerate after adding,
 renaming or changing the bindability or audience of a console verb.
-`--headless-only` boots headless alone, for a host without a free GPU, and
-keeps every catalogued verb the headless World does not register; only a full
-run drops a verb no shape registers any more. [`puck gate`](#puck-gatethe-change-scoped-gate)
+A verb only the windowed boot registers is marked `"rendered": true` in the
+catalog. `--headless-only` boots headless alone, for a host without a free GPU,
+and carries from the catalog only the verbs so marked, so a headless verb the
+engine dropped, added or changed is still drift; a rendered verb's own change
+waits for a full run. [`puck gate`](#puck-gatethe-change-scoped-gate)
 runs `--check --headless-only` on every run and the full `--check` with `--gpu`, so a verb
 added without regenerating the catalog fails the gate.
 
 ```text
-puck verbs                   boot headless and windowed, then write the catalog
-puck verbs --headless-only   boot headless alone and keep the catalog's other verbs
-puck verbs --check           boot, regenerate in memory and compare against the file on disk;
+puck generate verbs                   boot headless and windowed, then write the catalog
+puck generate verbs --headless-only   boot headless alone and keep the catalog's rendered-only verbs
+puck generate verbs --check           boot, regenerate in memory and compare against the file on disk;
                              write nothing, exit 1 naming the first differing line
-puck verbs -h / --help       this text
+puck generate verbs -h / --help       this text
 ```
 
-Exit codes: **0** wrote or matched, **1** drift or the boot failed, **2** usage
-error or missing repository root.
+Exit codes: **0** wrote or matched, **1** drift, **2** a boot failed, a usage
+error or a missing repository root.
 
-## `puck vocabulary`—world authoring vocabulary
+## `puck generate vocabulary`—world authoring vocabulary
 
 Writes `docs/reference/world-vocabulary.md` from
 `Puck.World.Transpiler.Vocabulary.WorldConstructs.Table`
@@ -4265,15 +4225,15 @@ parser's bare-modifier test, the decompiler's sugar guards, and the language
 server's completion and hover read the same table, so the file cannot describe a
 construct the code spells differently.
 
-What a document *field* means is [`puck schema`](#puck-schemaworlddef-json-schema)'s
-and which fields carry names is [`puck registry`](#puck-registryworld-name-registry)'s;
-this table is the surface and its mapping onto them.
+What a document *field* means, and which fields carry names, is
+[`puck generate schema`](#puck-generate-schemaworlddef-json-schema)'s; this table is the
+surface and its mapping onto them.
 
 ```text
-puck vocabulary               write docs/reference/world-vocabulary.md
-puck vocabulary --check       regenerate in memory and compare against the file on disk;
+puck generate vocabulary               write docs/reference/world-vocabulary.md
+puck generate vocabulary --check       regenerate in memory and compare against the file on disk;
                               write nothing, exit 1 naming the first differing line
-puck vocabulary -h / --help   this text
+puck generate vocabulary -h / --help   this text
 ```
 
 Exit codes: **0** wrote or matched, **1** drift, **2** usage error or missing
@@ -4291,8 +4251,8 @@ puck library search <terms…>            the declarations every term finds in a
                                         best first: kind, signature with defaults, source:line, first sentence
 puck library search <terms…> --in <dir> search another package's sources
 puck library search <terms…> --limit 50 print more than the default 20
-puck library reference                  write docs/reference/standard-library.md
-puck library reference --check          regenerate in memory and compare; exit 1 naming the first differing line
+puck generate library                  write docs/reference/standard-library.md
+puck generate library --check          regenerate in memory and compare; exit 1 naming the first differing line
 ```
 
 The reference lists each source's templates and functions with their
@@ -4313,7 +4273,7 @@ runs the selected analyzers over that one shared corpus, so a full sweep parses
 the tree a single time rather than once per analyzer.
 
 ```text
-puck scan [<root=src>] [--only comments,comment-smells,locks,clones,identity-counters,exact-keys,artifact-paths,duplicates]
+puck scan [<root=src>] [--only comments,comment-smells,locks,clones,identity-counters,exact-keys,duplicates]
           [--against <ref> [--head <ref>]]
           [--output <dir>] [--grouped] [--max-per-chunk N]
           [--min-tokens N] [--min-statements N] [--min-expression-tokens N]
@@ -4328,7 +4288,6 @@ puck scan [<root=src>] [--only comments,comment-smells,locks,clones,identity-cou
 | `clones` | structurally identical code, Type-1/Type-2 fingerprinted, in four passes that each leave what an earlier one holds: whole type bodies (a helper type pasted into several files), callable bodies, nested blocks of at least `--min-statements` statements, and outermost expressions of at least `--min-expression-tokens` tokens (a formula copied into callers whose statements differ; `0` skips the pass). `--min-tokens` gates the first three, and `--no-blocks` drops the block pass. |
 | `identity-counters` | integer fields of the simulation projects (`Puck.State*`, `Puck.World.Server`, `Puck.World.Schema`) incremented to mint an identity (`mint`: the increment's value is used; `bump`: a statement increment of a field named for identity) that no checkpoint, snapshot or codec member of the same type mentions. |
 | `exact-keys` | exact comparisons of continuous inputs where a cache or memo decides: a key type (named as one, or a dictionary's or set's key) comparing float, vector or fixed-point members exactly (`key-type`), a collection keyed directly by a continuous value or a tuple containing one (`collection-key`), an equality of two float bit patterns (`bit-equality`), and an `==` against a remembered continuous field (`cached-compare`). |
-| `artifact-paths` | a path into the repository's `artifacts/` directory spelled as a literal in a `Puck.Cli.*` project: a string beginning `artifacts/` or `@artifacts/` (`literal`, interpolated strings included) or a bare `"artifacts"` argument of `Path.Combine` or `Path.Join` (`combine-arg`). Every such path goes through the `Artifact` door of `build/RepositoryPaths.cs`, which is outside the scanned projects, so no verb writes below the working directory. Unlike the other analyzers its records are defects: a scan that records one exits 1. |
 | `duplicates` | a branch's duplicate techniques, against the rest of the tree; runs only with `--against` ([below](#the-branch-duplicate-check)). |
 
 The [hazards page](../contributing.md) says which recurring defect each
@@ -4336,9 +4295,9 @@ analyzer looks for and how its findings are triaged.
 
 ### The branch duplicate check
 
-`puck scan --only duplicates --against <integration-ref>` is the landing check for
-duplicate code: a lane runs it before it hands back, and the lead runs it before
-it lands a lane. `clones` finds token-identical code over the whole tree, but most
+`puck scan --only duplicates --against <base-ref>` reads a branch for duplicate
+code, for its author to run before asking for a merge; no gate or CI job runs it.
+`clones` finds token-identical code over the whole tree, but most
 duplicates are one technique written again under other names (a reciprocal
 divisor, a Fibonacci-mix comparer), so this analyzer matches on what a technique
 cannot rename.
@@ -4391,9 +4350,10 @@ One record per finding, as JSONL. Where it goes depends on the flags:
 
 The analyzer's own one-line digest, plus its densest-files table, always goes to
 **stderr**, so `puck scan … --only comments > records.jsonl` leaves a readable
-summary on the terminal. Exit codes: **0** ran, **1** a selected check
-(`artifact-paths`) recorded a defect, **2** usage error, unknown analyzer, or
-missing root.
+summary on the terminal. Exit codes: **0** ran, **2** usage error, unknown analyzer, or missing root.
+The analyzers report leads to triage, never defects; a rule that must hold is a
+build analyzer instead (the CLI's paths into `artifacts/` are held by
+[ART001](../../src/Puck.Analyzers/README.md)).
 
 Output is deterministic: files are enumerated in a fixed order, and every
 ordering—records, buckets, chunks, clusters—is fully tie-broken, so two runs
@@ -4753,7 +4713,7 @@ exits 1 if either build has an unlisted hidden member. A successful report
 exits 0, and a usage or inspection error exits 2. The identity is the key a
 saved copy of the store is restored under.
 
-## `puck schema`—world.def JSON Schema
+## `puck generate schema`—world.def JSON Schema
 
 Generates the JSON Schema for `puck.world.definition.v1` from the live C# model—
 `Puck.World.WorldSchema` (`src/Puck.World.Schema/WorldSchema.cs`) walks
@@ -4791,9 +4751,9 @@ introduces it. The schema's content identity, the persisted identity
 (`IdentityKeyBuilder`) of the root and section files in the order the
 generator writes them, is written beside the root as
 `puck.world.definition.v1.identity` and checked like every other generated
-file. Only the `--bundle` output, which nothing checks in, adds
-`x-puck.identity`, that identity, and `x-puck.commit`, the commit the
-generator was built at, as provenance.
+file. Only the single-file bundle an official tree carries, which nothing
+checks in, adds `x-puck.identity`, that identity, and `x-puck.commit`, the
+commit the generator was built at, as provenance.
 
 The output is SPLIT, not one file: a small root plus one file per top-level
 document section (`kits.schema.json`, `screens.schema.json`, …), plus
@@ -4821,43 +4781,51 @@ The same run writes the engine's model shape,
 `WorldDefinition` with its members, `$type` arms and element type, as the
 serializer's resolver describes it. The walks that read the model without
 serializing it read this table, so a process never describes a type at run
-time. It also writes the name registry (`docs/world-name-registry.md`, the page
-[`puck registry`](#puck-registryworld-name-registry) checks) from the same
+time. It also writes the name registry (`docs/world-name-registry.md`) from the same
 reflected table, so one run leaves every generated product of a model edit
-consistent. A text member with no `[DocumentName]` or `[DocumentText]` refuses
+consistent.
+
+Writes `docs/world-name-registry.md` from `Puck.World.WorldNameRegistry`
+(`src/Puck.World.Schema/WorldNameRegistry.cs`): every document field that
+carries a state, zone, rule, table, pattern, topology, generator, field, or
+dynamics name, with the role it carries the name in, the JSON paths derived by
+walking the same source-generated `WorldJsonContext` the loader reads through.
+`WorldModuleNamespace` reads the same registry to prefix an aliased import's
+names at compose time, so the table and the compose path cannot disagree.
+
+The registry's run reports each unclassified text position, naming the member
+and the annotation that classifies it. A property declares its module name kind
+and spelling, takes its binding from its type, or identifies its literal or local
+meaning. A text member with no `[DocumentName]` or `[DocumentText]` refuses
 the whole run before anything is written, naming the member and the annotation.
 A build of `Puck.World.Schema` whose model table lacks a public property fails
-with `PUCKSCHEMA001`, naming `puck schema --bootstrap`.
+with `PUCKSCHEMA001`, naming `puck generate schema --bootstrap`.
 
 ```text
-puck schema                          write the checked-in root, sections, common.schema.json,
+puck generate schema                          write the checked-in root, sections, common.schema.json,
                                      projection, silo, counters-report, release-profile and
                                      frame-graph schemas, the portal's TypeScript, the
                                      engine's model shape, and the world name registry
-puck schema --check                  regenerate in memory and compare EVERY file against
+puck generate schema --check                  regenerate in memory and compare EVERY file against
                                      what's on disk; also catches a stale orphan section no
                                      current model produces; exit 1 on any drift
-puck schema --bundle [--output path] emit the single-file equivalent with every cross-file $ref
-                                     resolved through named $defs (not a checked-in artifact),
-                                     to the --output path if given, else stdout
-puck schema --bootstrap              build a private schema-only CLI from the current model,
+puck generate schema --bootstrap              build a private schema-only CLI from the current model,
                                      then regenerate the same checked-in artifacts
-puck schema -h / --help              this text
+puck generate schema -h / --help              this text
 ```
 
 After any edit to a document-model type, and when a rename leaves
-`WorldModelShape.generated.cs` referring to a removed member, run `schema --bootstrap`
+`WorldModelShape.generated.cs` referring to a removed member, run `generate schema --bootstrap`
 from an existing CLI copy. It builds the current
 source with `PuckSchemaBootstrap=true`, excluding only that generated table,
 into a private artifacts directory for the whole build closure
 (`SchemaBootstrap.ArtifactsDirectory`, under the checkout's `obj`), which it keeps
 so a later bootstrap rebuilds only what changed. The build has no wall budget:
 it is stopped only when it writes nothing for ten minutes. The temporary
-CLI accepts only `schema`; a model-table read refuses explicitly. It runs the
-existing reflection generator, with `--check`, `--bundle` and `--output` forwarded
-when supplied. A failed build or generation keeps its run directory and logs.
+CLI accepts only `generate schema`; a model-table read refuses explicitly. It runs the
+existing reflection generator, with `--check` forwarded when supplied. A failed build or generation keeps its run directory and logs.
 The projects' own `obj` and `bin` outputs are untouched. After regeneration, rebuild normally
-and run `schema --check` from the newly built CLI.
+and run `generate schema --check` from the newly built CLI.
 
 Written to `src/Puck.World.Schema/Schemas/puck.world.definition.v1.schema.json` (root)
 and `src/Puck.World.Schema/Schemas/schema/*.schema.json` (sections + common),
@@ -4870,7 +4838,7 @@ schema of the report `puck counters` writes
 (`tests/Puck.Counters/puck.counters.report.v1.schema.json`), the schema of the
 release profile `puck qualify` reads
 (`tests/Puck.Qualification/puck.release.profile.v1.schema.json`), and the
-frame-graph schema (`src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json`). Running `puck schema` also DELETES any section file the current
+frame-graph schema (`src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json`). Running `puck generate schema` also DELETES any section file the current
 model no longer produces, so the checked-in tree never carries an orphan.
 A missing documentation XML file from that set still produces a schema, with no
 descriptions, and this verb says so on stderr rather than failing. Exit
@@ -5459,6 +5427,24 @@ token from the environment.
 
 ---
 
+## `puck anatomy`—type anatomy
+
+Describes what a type holds, which members use it whole, and which of its state
+works together, reading the whole project graph with the compiler, so a type
+split across many files is measured as one. Name types by simple name or
+`Outer.Nested`; `--output <file>` writes every type in the graph as JSON, one
+per line, with groups and every piece of state for the types holding at least
+`--detail` of them.
+
+```text
+puck anatomy <type>...                 describe the named types
+puck anatomy --output types.json       write every type, one JSON record per line
+puck anatomy --project <csproj>        read one project instead of everything under src
+```
+
+Exit codes: **0** every named type was found, **1** one was not, **2** a usage
+error or a workspace load failure (unless `--allow-partial`).
+
 ## `puck references`—semantic symbol queries
 
 Loads the project graph and asks the compiler what each name means, so the
@@ -5671,11 +5657,11 @@ move; 2 refused or failed.
 ---
 
 
-## `puck baselines`—test baselines
+## `puck generate browser-parity`—test baselines
 
-A committed test baseline is recorded by this verb and only compared by its test. Every run of an owning test
+A committed test baseline is recorded by its `puck generate` product and only compared by its test. Every run of an owning test
 writes the fresh copy of each record it compares against to `records/<artifact>` beside its assembly
-(`TestRecords` in `tests/Shared`), never to the checkout. The verb builds the test project in Release, clears that
+(`TestRecords` in `tests/Shared`), never to the checkout. The product builds the test project in Release, clears that
 directory, runs the owning tests, and promotes the records over the committed files; `--check` writes nothing and
 exits 1 naming each committed file that differs. A failing compare does not stop a recording, since a stale
 baseline is what a recording replaces; a run that does not write its records, or a build that fails, exits 2.
@@ -5690,14 +5676,14 @@ also recorded, are quarantined with the worlds they need, under `experimental/te
 harness (`engine-wasm.test.cjs`) also reads.
 
 ```text
-puck baselines <artifact>           build, run, and promote the fresh records over the committed files
-puck baselines <artifact> --check   build, run, and exit 1 on any committed file that differs
+puck generate <artifact>           build, run, and promote the fresh records over the committed files
+puck generate <artifact> --check   build, run, and exit 1 on any committed file that differs
 ```
 
 An artifact whose `Runs` is above one runs its tests that many times, in separate processes, and refuses when the
 runs wrote different records.
 
-## `puck packages`—published NuGet package report
+## `puck generate packages`—published NuGet package report
 
 Enumerates every csproj under `src/` declaring `<IsPackable>true</IsPackable>`
 (see `build/Packaging.targets`) by the `<PackageId>` `dotnet pack` reads, and
@@ -5706,22 +5692,22 @@ writes the list, in ordinal order, into the GENERATED section of
 pair:
 
 ```html
-<!-- GENERATED: puck packages -->
+<!-- GENERATED: puck generate packages -->
 ...
 <!-- /GENERATED -->
 ```
 
 ```text
-puck packages            regenerate the section; the rest of the page is untouched
-puck packages --check    regenerate it in memory and compare; write nothing, exit 1 on drift
+puck generate packages            regenerate the section; the rest of the page is untouched
+puck generate packages --check    regenerate it in memory and compare; write nothing, exit 1 on drift
 ```
 
-The gate runs `puck packages --check`. Exit codes: **0** wrote or matched,
+The gate runs `puck generate packages --check`. Exit codes: **0** wrote or matched,
 **1** `--check` found drift, **2** a refusal (no repository root, no page or no
 section).
 
 ---
-## `puck wasm-stdlib`—WASM standard library sources
+## `puck generate wasm-stdlib`—WASM standard library sources
 
 Regenerates every GENERATED Rust source registered in
 `Puck.Scripting.WasmStdlibSources.All`—the maintained set of generated sources
@@ -5735,8 +5721,8 @@ and `fixed_vectors.rs` (known-answer vectors, computed by calling the real
 addon ABI's names and values from the live host types.
 
 ```text
-puck wasm-stdlib           regenerate every registered generated Rust source
-puck wasm-stdlib --check   compare each with the file on disk and its staged copy; write nothing
+puck generate wasm-stdlib           regenerate every registered generated Rust source
+puck generate wasm-stdlib --check   compare each with the file on disk and its staged copy; write nothing
   -h / --help   this text
 ```
 
@@ -5885,9 +5871,9 @@ finishing, stalling or resuming, a lease changing, a lane appearing or leaving.
 Run it as the lead's one background monitor. Exit 0; 2 for a bad option or a
 directory that is no git worktree.
 
-## `puck branding`—maintained assets
+## `puck generate branding`—maintained assets
 
-`puck branding` reads `branding/manifest.json`, hashes every canonical file
+`puck generate branding` reads `branding/manifest.json`, hashes every canonical file
 (no hash is recorded) and checks each required source reference, then synchronizes every non-deferred copy.
 The command preflights every source, destination, duplicate output, and wiring
 entry before it writes, and refuses rooted, escaping, or reparse-point paths.
@@ -5895,8 +5881,8 @@ A copy the manifest marks `deferred` still has its destination path checked
 but is never written; no copy in the manifest carries that mark.
 
 ```text
-puck branding             synchronize canonical assets into their consumers
-puck branding --check     check each copy against its canonical file, and wiring, without writing
+puck generate branding             synchronize canonical assets into their consumers
+puck generate branding --check     check each copy against its canonical file, and wiring, without writing
 ```
 
 Exit codes are **0** for a successful synchronization or matching check, **1**

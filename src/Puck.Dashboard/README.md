@@ -92,10 +92,10 @@ deterministically.
 
 The portal types a world document with
 `portal/src/document/worldDefinition.generated.ts`. Nothing in this workspace
-produces that file: `puck schema` writes it from the world document's JSON
-Schema at the same time as the schema files, and `puck schema --check` fails
+produces that file: `puck generate schema` writes it from the world document's JSON
+Schema at the same time as the schema files, and `puck generate schema --check` fails
 when it no longer matches, as it does for the schema itself. After changing
-the document model, run `puck schema` and commit the regenerated file; never
+the document model, run `puck generate schema` and commit the regenerated file; never
 edit it by hand.
 
 In CI, the engine-boot tests serve their official tree with the producer's CLI
@@ -142,7 +142,7 @@ Type follows three roles. Headings and long-form prose use Lora, the brand's
 `--font-body`; interface text uses the system sans; labels, data, and code
 use JetBrains Mono. `theme/global.css` imports the canonical tokens and the
 documentation site's self-hosted font files, so the dashboard loads no fonts
-from a third party. The branding manifest checks that wiring (`puck branding
+from a third party. The branding manifest checks that wiring (`puck generate branding
 --check`).
 
 Mantine's stylesheet loads into the `mantine` cascade layer, and each

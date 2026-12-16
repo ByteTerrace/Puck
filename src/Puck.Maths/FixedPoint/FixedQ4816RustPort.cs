@@ -18,7 +18,7 @@ namespace Puck.Maths;
 /// This lives in <c>Puck.Maths</c> because it is the assembly that owns the tables and methods it reads —
 /// an exporter belongs with the declarations it exports. It is one contributor to
 /// <c>Puck.Scripting.WasmStdlibSources.All</c> — the ordered registry
-/// the thin <c>puck wasm-stdlib</c> verb (<c>src/Puck.Cli</c>) iterates to write every registered artifact
+/// the thin <c>puck generate wasm-stdlib</c> verb (<c>src/Puck.Cli</c>) iterates to write every registered artifact
 /// to disk. The registry itself lives in <c>Puck.Scripting</c>, not here — it also aggregates
 /// <c>Puck.Scripting.AddonAbiRustPort</c>, which reads types <c>Puck.Maths</c> cannot depend on without
 /// inverting the repository's layering — so the emitter is a public surface consumed by that registry.

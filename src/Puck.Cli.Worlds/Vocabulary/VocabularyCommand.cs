@@ -4,10 +4,10 @@ using Puck.World.Transpiler.Vocabulary;
 
 namespace Puck.Cli.Vocabulary;
 
-// The `puck vocabulary` verb: writes docs/reference/world-vocabulary.md from the one construct table the parser's
+// The `puck generate vocabulary` verb: writes docs/reference/world-vocabulary.md from the one construct table the parser's
 // bare-modifier test, the printer's sugar guards, and the language server's completion and hover already read,
-// or under --check regenerates it in memory and compares — the same drift-detection shape `puck schema --check`,
-// `puck registry --check` and `puck architecture --map` establish.
+// or under --check regenerates it in memory and compares — the same drift-detection shape `puck generate schema --check`,
+// `puck generate schema --check` and `puck generate project-map` establish.
 // Exit 0 wrote or matched, 1 check found drift, 2 usage error or missing repository root.
 public static class VocabularyCommand {
     private const string RelativePath = "docs/reference/world-vocabulary.md";
@@ -26,13 +26,16 @@ public static class VocabularyCommand {
             repositoryRoot: repositoryRoot,
             source: "the table",
             text: table.Render(),
-            verb: "vocabulary"
+            verb: "generate vocabulary"
         )
             ? 0
             : 1);
     }
 
-    public static Command Create() => CliOptions.CheckVerb(
+    /// <summary>The <c>puck generate vocabulary</c> product.</summary>
+    public static CliGeneratedProduct Product { get; } = new(Create: Create, Run: Run);
+
+    private static Command Create() => CliOptions.CheckVerb(
         checkDescription: "Regenerate in memory and compare against docs/reference/world-vocabulary.md; write nothing, and exit 1 naming the first differing line.",
         description: "Generate the world authoring vocabulary reference, or check it.",
         detail: """
@@ -43,8 +46,8 @@ public static class VocabularyCommand {
         decompiler's sugar guards, and the language server's completion and hover read the same
         table, so this file cannot describe a construct the code spells differently.
 
-        What a document field means is `puck schema`'s and which fields carry names is
-        `puck registry`'s; this table is the surface and its mapping onto them.
+        What a document field means, and which fields carry names, is `puck generate schema`'s;
+        this table is the surface and its mapping onto them.
 
         Written to: docs/reference/world-vocabulary.md.
         """,

@@ -18,7 +18,7 @@ description: >-
 
 ## Cross-backend invariants
 
-- **Strict backend quarantine (`PUCKARCH002`):** Native COM and Vulkan types stay inside `Puck.DirectX`, `Puck.Vulkan`, and their `*.Presentation` projects; shared callers use `Puck.Abstractions` contracts alone (`puck architecture --check`).
+- **Strict backend quarantine (`PUCKARCH002`):** Native COM and Vulkan types stay inside `Puck.DirectX`, `Puck.Vulkan`, and their `*.Presentation` projects; shared callers use `Puck.Abstractions` contracts alone (enforced by the build's `PuckArchitectureGate`; `puck architecture --check` reports it).
 - **Thread-safe device teardown (`ReleaseGate`):** Every off-pump creation, buffer write, sparse map, or descriptor write must hold the device through `GpuCreationDoor`, `DirectXDeviceContext.HoldDevice()`, or `IVulkanDeviceContext.HoldDevice()` so `Recreate` / `Dispose` drains active workers without access violations.
 - **No frame-thread heap stalls:** Frame-thread resource paths that can retry next frame enter `GpuMemoryProvisioning.Defer()`, defer native `CreateHeap` / `vkAllocateMemory` onto `"puck-gpu-memory"`, and handle `GpuMemoryRefusedException.Deferred`.
 - **Queue doors:** Accessing `DirectXDeviceContext.CommandQueueHandle` or `VulkanLogicalDevice.GraphicsQueue` / `PresentQueue` automatically flushes open submission batches and pending sparse bindings so presents and drains respect submission order.

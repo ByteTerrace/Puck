@@ -6,7 +6,7 @@ namespace Puck.SdfVm;
 /// <summary>
 /// The pass interfaces the SDF engine's kernels are written against for one instruction-set stamp, the one statement of every binding, register and
 /// block offset they read. Each kernel includes the declarations generated from its interface
-/// (<see cref="ShaderInterfaceHlsl"/>, checked in beside the kernels and owned by <c>puck shaders generate</c>), and
+/// (<see cref="ShaderInterfaceHlsl"/>, checked in beside the kernels and owned by <c>puck generate shaders</c>), and
 /// the engine creates each pipeline from its interface's layout and binds by member name, so no binding number or
 /// register is written by hand on either side.
 /// <para>The native pass interface is the <c>sdf.world</c> package's (<see cref="RenderGraphPackageCatalog"/>),
@@ -30,7 +30,7 @@ namespace Puck.SdfVm;
 /// <para><see cref="World"/> and <see cref="ResolveParameters"/> carry an instruction set's stamp
 /// (<see cref="SdfIsaHlsl.StampOf"/>, <see cref="Stamp"/>) in their pass blocks' variable names, so every kernel's bytecode
 /// reflects the instruction set it was compiled against, and a reload holds each kernel to its interface's layout, stamp
-/// included. The interfaces are declared for any stamps: <c>puck shaders generate</c> declares them for the model's own
+/// included. The interfaces are declared for any stamps: <c>puck generate shaders</c> declares them for the model's own
 /// instruction set, and the engine for the one its build recorded (<c>SdfWorldInterfaces</c> in <c>Puck.SdfVm</c>).</para>
 /// <para><see cref="Mesh"/> serves the mesh pass's graphics pipeline: one pass set per
 /// frame slot binding the pass block the world interface lays out and the mesh region, with the view and the draw pushed

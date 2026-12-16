@@ -29,22 +29,16 @@ public static class GatePlan {
         new("copy CLI", GateStepKind.CopyCli, []),
         new("affected", GateStepKind.Puck, ["affected", "--merge-base", "<merge base>", "--run", "--suite-jobs", "<suite-jobs>"], Heavy: true),
         new("format", GateStepKind.Puck, ["format", "--check", "--file-list", "<file list>"], Sources: true),
-        new("schema", GateStepKind.Puck, ["schema", "--check"]),
+        // The generated files that build nothing, the one list CI's ledgers job runs too (`puck generate --check`).
+        new("generate", GateStepKind.Puck, ["generate", "--check"]),
         new("architecture", GateStepKind.Puck, ["architecture", "--check"]),
-        new("registry", GateStepKind.Puck, ["registry", "--check"]),
-        new("vocabulary", GateStepKind.Puck, ["vocabulary", "--check"]),
-        new("library reference", GateStepKind.Puck, ["library", "reference", "--check"]),
-        new("verbs", GateStepKind.Puck, ["verbs", "--check", "--headless-only"], Heavy: true),
-        new("shaders generate", GateStepKind.Puck, ["shaders", "generate", "--check"]),
-        new("wasm-stdlib", GateStepKind.Puck, ["wasm-stdlib", "--check"]),
-        new("branding", GateStepKind.Puck, ["branding", "--check"]),
-        new("packages", GateStepKind.Puck, ["packages", "--check"]),
-        .. BaselinesCommand.Artifacts.OrderBy(keySelector: static artifact => artifact.Name, comparer: StringComparer.Ordinal)
-            .Select(selector: static artifact => new GateStep(("baselines " + artifact.Name), GateStepKind.Baseline, artifact.CheckArguments(), Heavy: true)),
+        new("verbs", GateStepKind.Puck, ["generate", "verbs", "--check", "--headless-only"], Heavy: true),
+        .. BaselineProducts.Artifacts.OrderBy(keySelector: static artifact => artifact.Name, comparer: StringComparer.Ordinal)
+            .Select(selector: static artifact => new GateStep(("generate " + artifact.Name), GateStepKind.Baseline, artifact.CheckArguments(), Heavy: true)),
         new("affected canaries", GateStepKind.Canaries, ["canary", "--gpu-jobs", "<gpu-jobs>", "<canaries>"], Heavy: true, Gpu: true),
         .. DeviceSuites.Select(selector: static device => DeviceSuite(selection: device.Selection, suite: device.Suite)),
         new("docs citations", GateStepKind.Puck, ["docs", "citations"], Heavy: true, Gpu: true),
-        new("verbs windowed", GateStepKind.Puck, ["verbs", "--check"], Heavy: true, Gpu: true),
+        new("verbs windowed", GateStepKind.Puck, ["generate", "verbs", "--check"], Heavy: true, Gpu: true),
     ];
     /// <summary>Every check omitted from the batch needs an explicit decision here.</summary>
     public static readonly IReadOnlyDictionary<string, string> CheckExclusions = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {

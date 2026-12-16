@@ -2,7 +2,7 @@
 // A program is a flat uint4 word stream that map() interprets per sample point: transform opcodes mutate the
 // evaluation point, SHAPE opcodes evaluate a primitive and blend it into the running nearest-surface result.
 // The opcode, shape, blend and packed-layout constants come from sdf-isa.hlsli, generated from Puck.SignedDistance by
-// `puck shaders generate`; the word layout below and every decoder are written against Puck.SignedDistance.SdfProgram.
+// `puck generate shaders`; the word layout below and every decoder are written against Puck.SignedDistance.SdfProgram.
 // The includer declares the resources the interpreter reads (sdfWords, the dynamic transforms, the sampled values, the
 // bake's points, the glyph atlas and the samplers) through its interface: the bake's (isa/sdf-mesh-bake.interface.hlsli)
 // or the world's (isa/sdf-world.interface.hlsli). The interpreter reads nothing of the renderer's vocabulary

@@ -4,7 +4,7 @@ Puck.SdfVm.Model provides the model the SDF engine's kernel declarations are
 generated from: the instruction set's HLSL declaration and fingerprint, the
 visibility record's shared words, and the kernels' pass interfaces. Its
 `ShaderDeclarations` is the one list of every HLSL declaration the C# model
-owns, which `puck shaders generate` writes and checks and the kernel builds
+owns, which `puck generate shaders` writes and checks and the kernel builds
 write before their kernels compile. It compiles no shader.
 
 ## Documentation

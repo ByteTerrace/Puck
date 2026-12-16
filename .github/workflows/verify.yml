@@ -10,14 +10,13 @@ run-name: Runtime verification — ${{ github.ref_name }}
 # (`continue-on-error`) so deploy is not held while ROMs fail. The self-contained stages gate through
 # `Puck.HumbleGamingBrick.Tests`. AGB runs the Advanced GamingBrick battery against its own corpora and fails the job
 # on any failing check; its BIOS-dependent stages skip here. Both batteries
-# are pure-CPU console applications; neither needs a GPU or a display. `ledgers` runs `puck schema --check`,
-# `puck registry --check`, `puck shaders generate --check`,
-# `puck wasm-stdlib --check`, `puck architecture --check` and `puck branding --check`
-# from the installed producer CLI artifact on every change, so a document field added without regenerating the
-# checked-in schema, the dashboard portal's generated world types (which `puck schema` writes and checks with the
-# schema), or the name registry, an SDF instruction-set change without regenerating the kernels' sdf-isa.hlsli, or a
-# project declaration changed without regenerating the layering block in docs/project-map.md, fails the build here
-# rather than only in a manual verb run. The branding check also catches drift in distributed assets and their source wiring.
+# are pure-CPU console applications; neither needs a GPU or a display. `ledgers` runs `puck generate --check`, every
+# generated product that builds nothing (the list the local gate runs too, read from one registry), and
+# `puck architecture --check`, from the installed producer CLI artifact on every change, so a document field added
+# without regenerating the checked-in schema, the dashboard portal's generated world types or the name registry, an SDF
+# instruction-set change without regenerating the kernels' sdf-isa.hlsli, a project declaration changed without
+# regenerating the layering block in docs/project-map.md, or a distributed branding asset that drifted, fails the build
+# here rather than only in a manual verb run.
 # `documents` runs `puck docs links` over the whole hand-written corpus: links, anchors, cited paths and C# symbols, and
 # the rot markers docs/development/documentation.md names. It needs no GPU and no World.
 # `shader-bytecode` is the binding contract's cross-host gate leg: it compiles every shader with the pinned Linux DXC
@@ -186,18 +185,10 @@ jobs:
         uses: ./.github/actions/setup-puck
         with:
           artifact: nuget-packages
-      - name: puck schema --check
-        run: puck schema --check
-      - name: puck registry --check
-        run: puck registry --check
-      - name: puck shaders generate --check
-        run: puck shaders generate --check
-      - name: puck wasm-stdlib --check
-        run: puck wasm-stdlib --check
+      - name: puck generate --check
+        run: puck generate --check
       - name: puck architecture --check
         run: puck architecture --check
-      - name: puck branding --check
-        run: puck branding --check
     timeout-minutes: 10
   shader-bytecode:
     if: ${{ !cancelled() && (needs.artifacts.result == 'success' || (inputs.prebuilt && needs.artifacts.result == 'skipped')) }}

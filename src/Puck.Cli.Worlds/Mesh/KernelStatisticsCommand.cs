@@ -36,7 +36,21 @@ public static class KernelStatisticsCommand {
         return command;
     }
 
+    /// <summary>Refuses a <c>--kernel</c> that names no kernel, so a misspelt stem never reads as zero kernels passing.</summary>
+    /// <param name="only">The stems the caller named.</param>
+    /// <returns><see cref="CliExit.Success"/> when every stem names a kernel; otherwise <see cref="CliExit.Refused"/>,
+    /// naming the unknown stems.</returns>
+    public static int Admit(IReadOnlyList<string> only) {
+        var known = SdfKernelSet.Kernels.Select(selector: SdfKernelSet.StemOf).ToHashSet(comparer: StringComparer.Ordinal);
+        var unknown = only.Where(predicate: stem => !known.Contains(item: stem)).ToArray();
+
+        return ((unknown.Length == 0)
+            ? CliExit.Success
+            : CliExit.Refuse(verb: Verb, what: $"--kernel {string.Join(separator: ", ", values: unknown)}", why: $"names no kernel; the kernels are {string.Join(separator: ", ", values: known.Order(comparer: StringComparer.Ordinal))}."));
+    }
     private static int Run(string? directory, string[] only) {
+        if (Admit(only: only) != CliExit.Success) { return CliExit.Refused; }
+
         SdfKernelSet kernels;
 
         try {

@@ -689,7 +689,7 @@ checked against the same rule and against the calling session's `authorize`
 policy before it is submitted.
 
 The generated console verb catalog (`WorldConsoleVerbCatalog`, written by
-[`puck verbs`](cli.md#puck-verbsconsole-verb-catalog)) holds every verb any
+[`puck generate verbs`](cli.md#puck-generate-verbsconsole-verb-catalog)) holds every verb any
 boot shape registers, headless and rendered. A live registry reads it
 (`CommandRegistry.UseVerbCatalog`): a line naming a verb this boot shape
 lacks but another registers (`world.slice` exists only
@@ -707,7 +707,7 @@ by `puck compile --validate`. Where no World runs (`puck compile --validate`, th
 admission), the catalog stands in for the registry and refuses the same
 things. Names, parameters, defaults and templates are checked everywhere. The
 catalog is generated: after adding, renaming or changing the bindability or
-audience of a verb, run `puck verbs` (it boots a headless and a windowed World
+audience of a verb, run `puck generate verbs` (it boots a headless and a windowed World
 over `worlds/official`, a GPU leg; `--headless-only` refreshes the headless verbs and keeps the rest).
 
 An authored command runs with exactly its caller's authority. `run` is
@@ -1156,7 +1156,7 @@ depends on lockstep; a headless World composes no frames and records none.
 | `write <path>` | Publishes the snapshot atomically as one `puck.presentation.trace.v1` document (`--json` answers the same text). |
 
 The document (schema `src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json`,
-checked by `puck schema --check`) carries the coverage (missing, duplicate and
+checked by `puck generate schema --check`) carries the coverage (missing, duplicate and
 out-of-order ticks), and one sample per observed tick: the signatures, `seconds`
 since arming on the presentation's monotonic clock, `alphaBits` (the
 interpolation fraction as float bits), the optional `mark`, and `camera`. A camera holds `eye`, `forward`, `up` and

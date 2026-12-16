@@ -4,16 +4,16 @@ using Puck.Shaders;
 
 namespace Puck.Cli.Shaders;
 
-/// <summary><c>puck shaders generate</c>: writes every file the C# model owns, each regenerated from the live types, or
-/// under <c>--check</c> regenerates them in memory and compares, the drift shape <c>puck schema --check</c> and
-/// <c>puck registry --check</c> share. The files are the HLSL declarations <see cref="ShaderDeclarations"/> lists, the one
+/// <summary><c>puck generate shaders</c>: writes every file the C# model owns, each regenerated from the live types, or
+/// under <c>--check</c> regenerates them in memory and compares, the drift shape <c>puck generate schema --check</c> and
+/// <c>puck generate schema --check</c> share. The files are the HLSL declarations <see cref="ShaderDeclarations"/> lists, the one
 /// list the kernel builds generate before their kernels compile. A checked-in <c>*.interface.hlsli</c> no generator owns, and a package whose include
 /// cannot be found, fail both modes by name. A check also fails on a file that matches the model only in the working
 /// tree while its staged copy differs or is missing, since a kernel build writes every declaration the model changed: CI runs the check
 /// after its candidate CLI is built, and the commit, not the build, is what it judges. Exit 0 wrote or matched, 1 check
 /// found drift or an include is unowned or missing, 2 missing repository root.</summary>
-public static class GenerateCommand {
-    private const string Verb = "shaders generate";
+public static class ShaderIncludesCommand {
+    private const string Verb = "generate shaders";
 
     /// <summary>Finds every file the model owns among a tree's files, and every problem that keeps one from being
     /// generated.</summary>
@@ -67,11 +67,14 @@ public static class GenerateCommand {
         );
     }
 
-    public static Command Create() {
+    /// <summary>The <c>puck generate shaders</c> product.</summary>
+    public static CliGeneratedProduct Product { get; } = new(Create: Create, Run: Run);
+
+    private static Command Create() {
         var command = CliOptions.CheckVerb(
             checkDescription: "Regenerate every include in memory and compare against the working file and, in a git work tree, its staged copy; write nothing, and exit 1 naming each missing or differing file and each interface include no generator owns.",
-            description: "The files the C# model owns, generated and checked.",
-            name: "generate",
+            description: "Generate the shader includes the C# model owns, or check them.",
+            name: "shaders",
             run: Run
         );
 

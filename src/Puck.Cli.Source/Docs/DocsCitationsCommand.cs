@@ -342,7 +342,7 @@ public static class DocsCitationsCommand {
     }
     // Every world-document field path the generated section schemas declare, spelled `section.member[.member…]`
     // — `storage.userId`, `audio.masterGain`. A document field is family-shaped, cited in XML docs and skills
-    // exactly like a verb, and is a name the document really carries; the generated schema (puck schema) is the
+    // exactly like a verb, and is a name the document really carries; the generated schema (puck generate schema) is the
     // one vocabulary that cannot drift from the shape.
     private static HashSet<string> SweepDocumentFields(string root) {
         var names = new HashSet<string>(comparer: StringComparer.Ordinal);
@@ -387,11 +387,11 @@ public static class DocsCitationsCommand {
 
         return names;
     }
-    // Read the same structured live vocabulary as puck verbs, including the world's authored commands.
+    // Read the same structured live vocabulary as puck generate verbs, including the world's authored commands.
     private static bool TryEnumerateLive(string root, out HashSet<string> enumerated, out string error) {
         using var run = RunDirectory.Create(prefix: ScratchPrefix);
         var passed = WorldConsoleVerbs.TryEnumerate(repositoryRoot: root, runDirectory: run.Path,
-            verb: Verb, verbs: out var verbs, error: out error, includeAuthored: true);
+            verb: Verb, verbs: out var verbs, renderedOnly: out _, error: out error, includeAuthored: true);
         enumerated = new HashSet<string>(collection: verbs.Keys, comparer: StringComparer.Ordinal);
         run.Conclude(passed: passed);
         return passed;

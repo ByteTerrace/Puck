@@ -2,6 +2,7 @@ using System.CommandLine;
 
 using Puck.Cli.Analysis;
 using Puck.Cli.Scan;
+using Puck.Cli.Search;
 
 namespace Puck.Cli.Source.Tests;
 
@@ -9,7 +10,7 @@ namespace Puck.Cli.Source.Tests;
 internal static class SuiteRoot {
     public static RootCommand Create() => CliRoot.Compose(
         description: "The verbs Puck.Cli.Source.Tests invokes.",
-        verbs: [AnatomyCommand.Create(), ReferencesCommand.Create(), ScanCommand.Create()]
+        verbs: [AnatomyCommand.Create(), ReferencesCommand.Create(), ScanCommand.Create(), SearchCommand.Create()]
     );
     public static int Invoke(string[] args) => CliRoot.Invoke(
         args: args,

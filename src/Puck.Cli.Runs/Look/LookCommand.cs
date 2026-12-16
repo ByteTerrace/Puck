@@ -26,8 +26,9 @@ namespace Puck.Cli.Look;
 /// at rest. The view keeps its own exposure throughout, since a pinned exposure adapts nothing locally and so shows
 /// another picture; a meter that travels during a reading leaves the two stills disagreeing, and the reading is taken
 /// again. A light that moves by itself (a day clock) is held by the operator (<c>world.timeline hold</c>).
-/// The World keeps the last camera's view. Exit codes: 0 written, 1 the World or the document could not be read or no
-/// still was taken, 2 a usage error.
+/// The World keeps the last camera's view. Exit codes: 0 every camera's still written and, under a reference, every
+/// reading within tolerance; 1 a camera yielded no still, or a reading is outside tolerance or reached no verdict; 2 the
+/// document could not be read, the World could not be attached, or a usage error.
 /// </summary>
 public static class LookCommand {
     private const int ValueBands = 5;
@@ -59,6 +60,13 @@ public static class LookCommand {
             restoreOption,
         };
 
+        command.Detail(detail: """
+            Exit codes: 0 every camera's still was written and, under --reference or --against, every
+            reading (the settled still and the worst presented frame) is within tolerance; 1 a camera
+            yielded no still, or a reading is outside tolerance or never stood still long enough to
+            judge; 2 the document could not be read, the World could not be attached, or a usage error.
+            """);
+
         command.SetAction(action: parseResult => Run(
             attach: parseResult.GetValue(option: attachOption)!,
             cameras: parseResult.GetValue(option: camerasOption),
@@ -82,8 +90,7 @@ public static class LookCommand {
 
     private static int Run(string worldPath, string attach, string? cameras, bool here, string outPath, (string On, string Off)? reference, int settle, int tile) {
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: worldPath, reason: out var reason)) {
-            Console.Error.WriteLine(value: $"look: '{fullPath}': {reason}");
-            return 1;
+            return CliExit.Refuse(verb: "look", what: fullPath, why: reason);
         }
         var names = (here
             ? [Here]
@@ -100,11 +107,12 @@ public static class LookCommand {
         using var budget = new SuiteBudget(total: TimeSpan.FromSeconds(value: ((names.Length * (((reference is null) ? 1 : (1 + (2 * Attempts))) * (settle + 150))) + 60)));
 
         if (!SweepWorld.TryAttach(budget: budget, error: out var error, session: out var world, world: attach)) {
-            Console.Error.WriteLine(value: $"look: {error}");
-            return 1;
+            return CliExit.Refuse(verb: "look", what: attach, why: error);
         }
         var directory = Directory.CreateDirectory(path: outPath).FullName;
         var stills = new List<(string Name, PngImage Image)>();
+        var missed = new List<string>();
+        var judged = new List<string>();
 
         using (world) {
             var tolerance = ((reference is null) ? LookTolerance.Bound : ToleranceOf(world: world!));
@@ -123,6 +131,7 @@ public static class LookCommand {
 
                 if (png is null) {
                     Console.Error.WriteLine(value: $"look: {name}: no still ({Brief(text: capture)}).");
+                    missed.Add(item: name);
                     if (reference is not null) { _ = world.Run(script: "world.rate resume"); }
                     continue;
                 }
@@ -132,18 +141,32 @@ public static class LookCommand {
                 stills.Add(item: (name, image));
                 Console.WriteLine(value: $"look: {name} tile={Tile(index: (stills.Count - 1), count: names.Length)} {Describe(image: image)} {(framed.Ok ? "bakes settled" : "bakes not settled")}, {stamp}; {Brief(text: capture)}");
                 if (reference is { } scripts) {
-                    Console.WriteLine(value: $"look: {name} {Measure(world: world, directory: directory, file: file, scripts: scripts, still: image, stillStamp: stamp, tolerance: tolerance, wait: wait, settle: settle)}");
+                    var (reading, held) = Measure(world: world, directory: directory, file: file, scripts: scripts, still: image, stillStamp: stamp, tolerance: tolerance, wait: wait, settle: settle);
+
+                    Console.WriteLine(value: $"look: {name} {reading}");
+                    if (!held) { judged.Add(item: name); }
                     _ = world.Run(script: "world.rate resume");
                 }
             }
         }
         if (stills.Count == 0) {
             Console.Error.WriteLine(value: "look: no still was taken.");
-            return 1;
+            return CliExit.Failed;
         }
         WriteSheets(directory: directory, slots: names.Length, stills: stills, tile: tile);
         Console.WriteLine(value: $"look: wrote {stills.Count} still(s), sheet.png and values.png to {directory}");
-        return 0;
+        return Verdict(judged: judged, missed: missed);
+    }
+    /// <summary>The verdict of a look: a camera that yielded no still, or a reading that is outside its tolerance or no
+    /// verdict at all, fails it; every still taken and every reading within passes.</summary>
+    /// <param name="missed">The cameras that yielded no still.</param>
+    /// <param name="judged">The cameras whose reference reading did not hold.</param>
+    /// <returns>0 every still taken and every reading held; 1 otherwise.</returns>
+    public static int Verdict(IReadOnlyList<string> missed, IReadOnlyList<string> judged) {
+        if (missed.Count > 0) { Console.Error.WriteLine(value: $"look: {missed.Count} camera(s) yielded no still: {string.Join(separator: ", ", values: missed)}."); }
+        if (judged.Count > 0) { Console.Error.WriteLine(value: $"look: {judged.Count} reading(s) outside tolerance or without a verdict: {string.Join(separator: ", ", values: judged)}."); }
+
+        return (((missed.Count + judged.Count) == 0) ? CliExit.Success : CliExit.Failed);
     }
 
     // The share of a still's pixels that may differ between its two takes before the reading is taken again: past it the
@@ -189,7 +212,9 @@ public static class LookCommand {
     // configuration waits for the bakes and then the World's own work, and the capture after it is taken and thrown
     // away, so the ones kept are of views that converged under it; the reading names the stamp each was taken under.
     // The frame the display shows is read against the same reference, where the stills agree.
-    private static string Measure(SweepWorld world, string directory, string file, (string On, string Off) scripts, PngImage still, string stillStamp, LookTolerance tolerance, string wait, int settle) {
+    // The reading's text and whether it held: the settled still and the worst presented frame within tolerance, and the
+    // picture stood still long enough to be judged.
+    private static (string Text, bool Held) Measure(SweepWorld world, string directory, string file, (string On, string Off) scripts, PngImage still, string stillStamp, LookTolerance tolerance, string wait, int settle) {
         var shown = new List<(byte[] Png, PngImage Image)>();
 
         // A still holds presentation until its views converge, and a player sees no such frame: the picture judged is a
@@ -220,10 +245,10 @@ public static class LookCommand {
             var againStamp = Settled(clock: clock, settle: settle, world: world);
 
             _ = world.Capture(output: out _, tick: null);
-            if ((reference is null) || (referenceAgain is null)) { return $"error: no reference ({Brief(text: refusal)})."; }
+            if ((reference is null) || (referenceAgain is null)) { return ($"error: no reference ({Brief(text: refusal)}).", false); }
             var again = world.Capture(output: out var second, tick: null);
 
-            if (again is null) { return $"error: no second still ({Brief(text: second)})."; }
+            if (again is null) { return ($"error: no second still ({Brief(text: second)}).", false); }
             var after = PngDecoder.Decode(pngBytes: again);
             var (truth, truthAgain) = (PngDecoder.Decode(pngBytes: reference), PngDecoder.Decode(pngBytes: referenceAgain));
             var error = LookError.Measure(map: out var map, reference: truth, referenceAgain: truthAgain, still: still, stillAgain: after, tolerance: tolerance);
@@ -241,7 +266,7 @@ public static class LookCommand {
             var unsettled = (error.Unstable > (SettledShare * error.Pixels));
             var notes = $"{((attempt > 1) ? $" (reading {attempt}: the scene was still settling)" : "")}{(unsettled ? " (NO VERDICT: the picture never stood still)" : "")}{(restored.Ok ? "" : " (the restoring script was refused)")}";
 
-            if (shown.Count == 0) { return $"settled {error.Describe()}{notes}\nlook:   presented: no frame was read{taken}"; }
+            if (shown.Count == 0) { return ($"settled {error.Describe()}{notes}\nlook:   presented: no frame was read{taken}", (error.Within && !unsettled)); }
             var worst = -1;
             LookError? worstError = null;
             byte[]? worstMap = null;
@@ -254,7 +279,7 @@ public static class LookCommand {
             File.WriteAllBytes(bytes: shown[worst].Png, path: Path.Combine(path1: directory, path2: (file + ".presented.png")));
             PngEncoder.Write(height: still.Height, path: Path.Combine(path1: directory, path2: (file + ".presented.error.png")), rgba: worstMap!, width: still.Width);
 
-            return $"settled {error.Describe()}{notes}\nlook:   presented {worstError!.Describe()} (the worst of {shown.Count} frames){taken}";
+            return ($"settled {error.Describe()}{notes}\nlook:   presented {worstError!.Describe()} (the worst of {shown.Count} frames){taken}", (error.Within && worstError.Within && !unsettled));
         }
     }
 

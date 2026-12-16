@@ -4,7 +4,7 @@ using Puck.Confinement;
 namespace Puck.Cli.Baselines;
 
 /// <summary>
-/// <c>puck baselines &lt;artifact&gt;</c>: records a committed test baseline from a fresh run of the test that holds
+/// <c>puck generate &lt;artifact&gt;</c>: records a committed test baseline from a fresh run of the test that holds
 /// it, and <c>--check</c> compares instead. A test never writes the checkout: every run writes the fresh copy of each
 /// record it compares against under <c>records/&lt;artifact&gt;</c> beside its assembly (<c>TestRecords</c> in
 /// <c>tests/Shared</c>, whose directory and artifact names are the spellings this verb shares with it). This verb
@@ -13,8 +13,8 @@ namespace Puck.Cli.Baselines;
 /// a stale baseline is exactly the failure a recording exists to replace, so the run is refused only when it could
 /// not produce every record.
 /// </summary>
-public static class BaselinesCommand {
-    private const string Verb = "baselines";
+public static class BaselineProducts {
+    private const string Verb = "generate";
 
     private static readonly TimeSpan BuildBudget = TimeSpan.FromMinutes(value: 15);
     private static readonly TimeSpan RunBudget = TimeSpan.FromMinutes(value: 30);
@@ -34,27 +34,13 @@ public static class BaselinesCommand {
         ),
     ];
 
-    public static Command Create() {
-        var command = new Command(
-            description: "Record a committed test baseline from a fresh run of its test, or check it.",
-            name: Verb
-        );
-
-        foreach (var artifact in Artifacts) {
-            command.Subcommands.Add(item: CreateArtifact(artifact: artifact));
-        }
-
-        command.Detail(detail: """
-            Each subcommand builds its test project in Release, runs the tests that hold the
-            baseline, and promotes the records they wrote beside their assembly
-            (records/<artifact>) over the committed files. A test only compares; it never writes
-            the checkout. --check writes nothing and exits 1 naming every committed file that
-            differs from the fresh run. Exit 2 means the build failed or the run did not write
-            every record.
-            """);
-
-        return command;
-    }
+    /// <summary>The <c>puck generate</c> products, one per recorded baseline; each builds and runs a test project, so it
+    /// runs only by name.</summary>
+    public static IEnumerable<CliGeneratedProduct> Products() => Artifacts.Select(selector: static artifact => new CliGeneratedProduct(
+        Builds: true,
+        Create: () => CreateArtifact(artifact: artifact),
+        Run: check => Run(artifact: artifact, check: check)
+    ));
 
     private static Command CreateArtifact(BaselineArtifact artifact) {
         var checkOption = new Option<bool>(name: "--check") { Description = "Compare the fresh run's records with the committed files and write nothing; exit 1 on any difference." };
@@ -62,6 +48,14 @@ public static class BaselinesCommand {
             description: artifact.Description,
             name: artifact.Name
         ) { checkOption };
+
+        command.Detail(detail: """
+            Builds the test project in Release, runs the tests that hold the baseline, and promotes
+            the records they wrote beside their assembly (records/<artifact>) over the committed
+            files. A test only compares; it never writes the checkout. --check writes nothing and
+            exits 1 naming every committed file that differs from the fresh run. Exit 2 means the
+            build failed or the run did not write every record.
+            """);
 
         command.SetAction(action: parseResult => Run(
             artifact: artifact,
@@ -254,7 +248,7 @@ public static class BaselinesCommand {
         return CliExit.Success;
     }
 }
-/// <summary>One committed baseline <c>puck baselines</c> records.</summary>
+/// <summary>One committed baseline <c>puck generate</c> records.</summary>
 /// <param name="CommittedDirectory">The repository-relative directory holding the committed files.</param>
 /// <param name="Description">The subcommand's help text.</param>
 /// <param name="Inputs">Repository-relative globs for data the owning tests read outside their project's reach.</param>
@@ -272,5 +266,5 @@ public sealed record BaselineArtifact(
     int Runs
 ) {
     /// <summary>The check arguments shared by the affected plan and gate execution.</summary>
-    public string[] CheckArguments() => ["baselines", Name, "--check"];
+    public string[] CheckArguments() => ["generate", Name, "--check"];
 }

@@ -5,7 +5,7 @@ Apply these non-negotiable checks whenever editing HLSL in `Puck.SdfVm` or `Puck
 ## Builds, includes, and reloads
 
 - Always include shared headers as `Shared/<name>.hlsli`, never relative `../`.
-- Generate and verify C#-owned HLSL declarations with `puck shaders generate --check` before building.
+- Generate and verify C#-owned HLSL declarations with `puck generate shaders --check` before building.
 - A single-project build (`dotnet build src/Puck.SdfVm -c Release -nodeReuse:false`) builds DXIL only on Windows; pass `-p:PuckShaderSpirvEnabled=true` (or build the solution/tests) to emit SPIR-V for Vulkan.
 - `world.shaders.reload <tree>` compiles a combined copy of `src/Puck.SdfVm/Assets/Shaders` and `src/Puck.Shaders/Assets/Shaders` (`git archive <commit> <both paths> | tar -x -C <root>`). Always check `world.shaders.status` does not read `unchanged`, and wait until `dxc` finishes before timing so views do not run on the interpreted shade fallback.
 - Raster stages (`SdfMeshRasterPass`) are composition-owned and need a rebuilt host rather than shader reload.

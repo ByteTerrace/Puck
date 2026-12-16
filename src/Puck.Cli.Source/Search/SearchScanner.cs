@@ -21,7 +21,7 @@ internal static class SearchScanner {
 
     // Whether a candidate file joins the search set: binary files (a NUL in the first 4 KiB) drop silently, unreadable
     // ones drop with a warning.
-    private static bool Admit(string path) {
+    private static bool Admit(string path, FileFaults faults) {
         try {
             using var fs = File.OpenRead(path: path);
             Span<byte> buf = stackalloc byte[4096];
@@ -37,6 +37,7 @@ internal static class SearchScanner {
         } catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException)) {
             WarnUnreadable(
                 ex: ex,
+                faults: faults,
                 path: path
             );
 
@@ -68,7 +69,7 @@ internal static class SearchScanner {
     }
     // The file as UTF-8 text with a leading byte-order mark removed, so '^' anchors line 1 and span mode's raw text
     // starts at the first real character. Null means unreadable, already warned.
-    private static string? ReadText(string path) {
+    private static string? ReadText(string path, FileFaults faults) {
         byte[] bytes;
 
         try {
@@ -76,6 +77,7 @@ internal static class SearchScanner {
         } catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException)) {
             WarnUnreadable(
                 ex: ex,
+                faults: faults,
                 path: path
             );
 
@@ -88,21 +90,24 @@ internal static class SearchScanner {
             ? span[Utf8Bom.Length..]
             : span));
     }
-    private static void WarnUnreadable(string path, Exception ex) =>
+    private static void WarnUnreadable(string path, Exception ex, FileFaults faults) =>
         FileWalk.WarnUnreadable(
             exception: ex,
+            faults: faults,
             path: path,
             verb: "search"
         );
 
-    // Null when a path argument names nothing on disk; SearchCommand turns that into a usage error.
-    public static List<string>? EnumerateFiles(SearchOptions opt) =>
+    // Null when a path argument names nothing on disk; SearchCommand turns that into a usage error. Every path that
+    // could not be read, a directory or a file, is counted in faults.
+    public static List<string>? EnumerateFiles(SearchOptions opt, FileFaults faults) =>
         FileWalk.Enumerate(
             verb: "search",
             roots: opt.Paths,
             include: opt.Include,
             exclude: opt.Exclude,
-            admit: Admit
+            admit: path => Admit(faults: faults, path: path),
+            faults: faults
         );
     public static Regex MakeRegex(string pattern, bool ignoreCase) {
         var options = ResharpOptions.HighThroughputDefaults;
@@ -114,8 +119,8 @@ internal static class SearchScanner {
             pattern: pattern
         );
     }
-    public static SearchFileResult? ScanLines(string path, Regex regex, SearchOptions opt) {
-        var text = ReadText(path: path);
+    public static SearchFileResult? ScanLines(string path, Regex regex, SearchOptions opt, FileFaults faults) {
+        var text = ReadText(faults: faults, path: path);
 
         if (text is null) {
             return null;
@@ -162,8 +167,8 @@ internal static class SearchScanner {
             )
         );
     }
-    public static SearchFileResult? ScanSpan(string path, Regex regex, SearchOptions opt) {
-        var text = ReadText(path: path);
+    public static SearchFileResult? ScanSpan(string path, Regex regex, SearchOptions opt, FileFaults faults) {
+        var text = ReadText(faults: faults, path: path);
 
         if (text is null) {
             return null;

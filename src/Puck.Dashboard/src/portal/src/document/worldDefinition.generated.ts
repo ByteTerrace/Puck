@@ -1,5 +1,5 @@
 // GENERATED FILE — do not hand-edit.
-// Written by `puck schema` from the puck.world.definition.v1 schema bundle; `puck schema --check` fails when it
+// Written by `puck generate schema` from the puck.world.definition.v1 schema bundle; `puck generate schema --check` fails when it
 // no longer matches the schema.
 // Source bundle: schemaVersion=puck.world.definition.v1 generator=Puck.World.WorldSchema
 

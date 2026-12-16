@@ -231,7 +231,7 @@ public sealed class WorldNameRegistryLawTests {
 
         Assert.True(
             condition: File.Exists(path: path),
-            userMessage: $"{path} is missing; run `puck registry`."
+            userMessage: $"{path} is missing; run `puck generate schema`."
         );
         Assert.Equal(
             expected: WorldNameRegistry.Render(),

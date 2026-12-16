@@ -1,6 +1,6 @@
 # Puck.Cli.Gate.Tests
 
-These laws hold `puck affected`, `puck gate`, `puck host`, `puck baselines` and
+These laws hold `puck affected`, `puck gate`, `puck host`, `puck generate` and
 `puck locks`: selection over memory trees and scratch checkouts, the `.github/`
 readers each declaring that tree, non-executing edits, recording, revision export, suite scheduling, the gate's
 batch and step order, host admission and load lines, and the locked restore

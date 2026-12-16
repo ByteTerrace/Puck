@@ -29,10 +29,10 @@ description: >-
 ## Key verification verbs
 
 ```text
-puck schema --bootstrap    # regenerate schema + TS world types after model changes
-puck schema --check        # verify schema & worldDefinition.generated.ts match
-puck architecture --check  # verify layering + docs/project-map.md
-puck docs links            # verify links, anchors, symbols, rot, skill lint & AGENTS.md budget
+puck generate schema --bootstrap  # regenerate schema + TS world types after model changes
+puck generate --check             # verify every generated product that builds nothing (gate & CI run it)
+puck architecture --check         # verify declared layering + docs/project-map.md (PuckArchitectureGate enforces)
+puck docs links                   # verify links, anchors, symbols, rot, skill lint & AGENTS.md budget
 ```
 
 See [CLI reference](../../../docs/reference/cli.md), [contributing](../../../docs/contributing.md), and [file helpers](references/file-helpers.md).

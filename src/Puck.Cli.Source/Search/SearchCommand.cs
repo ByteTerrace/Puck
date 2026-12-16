@@ -21,7 +21,8 @@ using Resharp;
 namespace Puck.Cli.Search;
 
 // The `puck search` verb: validate the pattern once up front, enumerate the files, scan them in parallel (one engine
-// instance per worker), and emit. Returns the process exit code (0 matched, 1 no match, 2 pattern or path error).
+// instance per worker), and emit. Returns the process exit code: 0 matched, 1 no match, 2 a bad pattern or path, or a
+// file that could not be read or searched (an answer that missed input is no answer), unless -q found a match.
 public static class SearchCommand {
     // The ripgrep short flag a search option mirrors.
     private static TOption Short<TOption>(TOption option, string alias) where TOption : Option {
@@ -52,10 +53,11 @@ public static class SearchCommand {
             }
         }
 
-        var files = SearchScanner.EnumerateFiles(opt: opt);
+        var faults = new FileFaults();
+        var files = SearchScanner.EnumerateFiles(faults: faults, opt: opt);
 
         if (files is null) {
-            return 2;
+            return CliExit.Refused;
         }
 
         if (opt.FilesOnly) {
@@ -66,10 +68,7 @@ public static class SearchCommand {
                 }
             }
 
-            return ((files.Count > 0)
-                ? 0
-                : 1
-            );
+            return Verdict(faults: faults, matched: (files.Count > 0), opt: opt);
         }
 
         // The engine builds its DFA lazily and is NOT safe under concurrent access to one Regex, so each worker gets its
@@ -88,11 +87,13 @@ public static class SearchCommand {
                 try {
                     var result = (opt.Span
                         ? SearchScanner.ScanSpan(
+                            faults: faults,
                             path: files[i],
                             regex: regex,
                             opt: opt
                         )
                         : SearchScanner.ScanLines(
+                            faults: faults,
                             path: files[i],
                             regex: regex,
                             opt: opt
@@ -110,6 +111,7 @@ public static class SearchCommand {
                         state.Stop();
                     }
                 } catch (Exception ex) {
+                    faults.Note();
                     Console.Error.WriteLine(value: $"search: engine fault on {CliPaths.ToDisplay(fullPath: files[i])}: {ex.Message}");
                 }
 
@@ -118,10 +120,24 @@ public static class SearchCommand {
             localFinally: _ => { }
         );
 
-        return SearchEmitter.Emit(
-            opt: opt,
-            results: results
+        return Verdict(
+            faults: faults,
+            matched: (SearchEmitter.Emit(
+                opt: opt,
+                results: results
+            ) == CliExit.Success),
+            opt: opt
         );
+    }
+    // A match stands whatever else went unread under -q, which asks only whether one exists; any other answer that
+    // missed a file is incomplete, so it refuses after printing what it found.
+    private static int Verdict(FileFaults faults, bool matched, SearchOptions opt) {
+        if ((faults.Count == 0) || (matched && opt.Quiet)) {
+            return (matched ? CliExit.Success : CliExit.Failed);
+        }
+        Console.Error.WriteLine(value: $"search: {faults.Count} path(s) could not be read or searched, so the answer is incomplete.");
+
+        return CliExit.Refused;
     }
 
     public static Command Create() {
@@ -191,8 +207,10 @@ public static class SearchCommand {
         };
 
         command.Detail(detail: $"""
-            Exit codes: 0 matched; 1 no match; 2 a bad pattern, or a path that names nothing on
-            disk. An empty result is not a true negative until the exit code says so.
+            Exit codes: 0 matched; 1 no match; 2 a bad pattern, a path that names nothing on disk,
+            or a file or directory that could not be read or searched (named on standard error; -q
+            with a match still exits 0). An empty result is not a true negative until the exit code
+            says so.
 
             Globs are NOT ripgrep's: brace sets and character classes are literal, and '**'
             requires an intermediate directory, so 'src/**/*.cs' misses 'src/foo.cs'. Repeat -g

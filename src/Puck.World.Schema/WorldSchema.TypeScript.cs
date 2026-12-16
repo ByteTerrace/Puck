@@ -62,7 +62,7 @@ public static partial class WorldSchema {
         }
 
         text.Append(value: "// GENERATED FILE — do not hand-edit.\n");
-        text.Append(value: "// Written by `puck schema` from the puck.world.definition.v1 schema bundle; `puck schema --check` fails when it\n");
+        text.Append(value: "// Written by `puck generate schema` from the puck.world.definition.v1 schema bundle; `puck generate schema --check` fails when it\n");
         text.Append(value: "// no longer matches the schema.\n");
         text.Append(value: $"// Source bundle: schemaVersion={(((string?)identity?["schemaVersion"]) ?? "unknown")} generator={(((string?)identity?["generator"]) ?? "unknown")}\n");
         AppendTypeScriptDeclaration(

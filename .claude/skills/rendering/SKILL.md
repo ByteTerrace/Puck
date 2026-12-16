@@ -23,7 +23,7 @@ description: >-
 ## Changing the instruction set
 
 1. Edit `SdfFieldOps` / `SdfFieldShapes` and the shared formula in `SdfFieldFormulas` (`Puck.SignedDistance`).
-2. Regenerate HLSL declarations from `SdfIsaHlsl`, `SdfRenderHlsl`, and `SdfKernelInterfaces` (`ShaderDeclarations`), then verify with `puck shaders generate --check`.
+2. Regenerate HLSL declarations from `SdfIsaHlsl`, `SdfRenderHlsl`, and `SdfKernelInterfaces` (`ShaderDeclarations`), then verify with `puck generate shaders --check`.
 3. Wire every side in lockstep: lane contract (`SdfProgram.LaneContractOf`), fixed-point evaluator (`SdfFieldEvaluator`), conservative bounds (`SdfProgram.AnalyzeLipschitz`, `SdfBoundAlgebra`), and GPU interpreter (`mapCore`).
 4. Preserve conservative step bounds and winning distance/material on every skipped or culled branch. See [Lipschitz and field correctness](../../../docs/rendering/sdf/lipschitz-and-field-correctness.md).
 

@@ -9,15 +9,15 @@ namespace Puck.Analyzers;
 /// <summary>
 /// PUCKSCHEMA001: a public property of a type the generated world model table lists is missing from that table, so
 /// the JSON schemas, the dashboard's TypeScript, the name registry and the table itself were generated before the
-/// property existed. <c>WorldModelShape.generated.cs</c> (<c>puck schema</c>) lists every member of every type
+/// property existed. <c>WorldModelShape.generated.cs</c> (<c>puck generate schema</c>) lists every member of every type
 /// reachable from the world definition; the analyzer reads that file's <c>T(typeof(…), …, members, properties)</c>
 /// rows and compares each listed type's public instance properties, base types included, with the names the row
 /// carries (a constructed generic type, which the generator lists without members, is skipped). A property marked <c>[JsonIgnore]</c> is not a document member, and a table entry whose member no longer
 /// exists already fails the table's own getter at compile time.
 /// <para>
 /// The rule reads only the table, so it holds when the generated schemas, TypeScript and registry were written by the
-/// same <c>puck schema</c> run that wrote the table; one that changes a schema without changing a member (a
-/// documentation comment, an enum value) is caught by <c>puck schema --check</c>.
+/// same <c>puck generate schema</c> run that wrote the table; one that changes a schema without changing a member (a
+/// documentation comment, an enum value) is caught by <c>puck generate schema --check</c>.
 /// </para>
 /// </summary>
 [DiagnosticAnalyzer(LanguageNames.CSharp)]
@@ -33,11 +33,11 @@ public sealed class ModelShapeAnalyzer : DiagnosticAnalyzer {
     public static readonly DiagnosticDescriptor Puckschema001StaleTable = new(
         id: "PUCKSCHEMA001",
         title: "A world document member is missing from the generated model table",
-        messageFormat: "'{0}.{1}' is not in WorldModelShape.generated.cs, so the generated schemas, TypeScript, name registry and model table are stale; run `puck schema --bootstrap`, which regenerates all of them (a text member needs [DocumentName] or [DocumentText] first), then rebuild",
+        messageFormat: "'{0}.{1}' is not in WorldModelShape.generated.cs, so the generated schemas, TypeScript, name registry and model table are stale; run `puck generate schema --bootstrap`, which regenerates all of them (a text member needs [DocumentName] or [DocumentText] first), then rebuild",
         category: "Puck.Schema",
         defaultSeverity: DiagnosticSeverity.Error,
         isEnabledByDefault: true,
-        description: "puck schema --bootstrap rebuilds the model from source without the stale table, so it works while this error stands, and writes every generated product of a model edit in one run."
+        description: "puck generate schema --bootstrap rebuilds the model from source without the stale table, so it works while this error stands, and writes every generated product of a model edit in one run."
     );
 
     /// <inheritdoc/>

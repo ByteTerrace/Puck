@@ -140,7 +140,7 @@ public sealed record RenderGraphPackagePort(
 /// <summary>One engine package a graph can name: an id, its typed ports, what its shaders read from its pass group, its
 /// config schema and, for a post-process package, the stages it draws with. It is the one declaration of a package's
 /// interface: the planner lays a pass of it out from it (<see cref="ShaderPipelineParameterLayout.ForPackage"/>),
-/// <c>puck shaders generate</c> writes its checked-in declarations from it, and its recorder binds by it.</summary>
+/// <c>puck generate shaders</c> writes its checked-in declarations from it, and its recorder binds by it.</summary>
 /// <param name="Id">The id a <c>RenderGraphPackagePass</c> names.</param>
 /// <param name="Inputs">The input ports, in port order: what each version a pass of it reads carries, and the stage that
 /// reads it.</param>

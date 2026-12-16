@@ -25,18 +25,18 @@ public static class SchemaBootstrap {
         false;
 #endif
 
-    internal static int Run(string repositoryRoot, bool bundle, bool check, string? output, TimeProvider clock) {
+    internal static int Run(string repositoryRoot, bool check, TimeProvider clock) {
         using var run = RunDirectory.Create(prefix: "puck-schema-bootstrap-");
 
         return run.Conclude(exitCode: RunInDirectory(
-            repositoryRoot: repositoryRoot, directory: run.Path, bundle: bundle, check: check, output: output, clock: clock
+            repositoryRoot: repositoryRoot, directory: run.Path, check: check, clock: clock
         ));
     }
 
     // Injectable only at the existing process boundary: the build, required artifact and retained logs remain real. An
     // injected runner stands in for both processes; without one the build runs with no wall budget, stopped only when it
     // writes nothing for BuildQuiet.
-    public static int RunInDirectory(string repositoryRoot, string directory, bool bundle, bool check, string? output,
+    public static int RunInDirectory(string repositoryRoot, string directory, bool check,
         TimeProvider clock, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? runner = null) {
         var artifacts = Path.Combine(path1: repositoryRoot, path2: ArtifactsDirectory);
         var binaries = Path.Combine(path1: directory, path2: "cli");
@@ -56,14 +56,12 @@ public static class SchemaBootstrap {
             ],
             runner: runner
         )) {
-            return CliExit.Refuse(verb: "schema", what: "bootstrap build", why: error);
+            return CliExit.Refuse(verb: "generate schema", what: "bootstrap build", why: error);
         }
 
-        List<string> command = [Path.Combine(path1: binaries, path2: Artifact), "schema"];
+        List<string> command = [Path.Combine(path1: binaries, path2: Artifact), GenerateCommand.Verb, "schema"];
 
-        if (bundle) { command.Add(item: "--bundle"); }
         if (check) { command.Add(item: "--check"); }
-        if (output is not null) { command.AddRange(collection: ["--output", Path.GetFullPath(path: output)]); }
         var result = capture(command, SchemaBudget);
         var log = Path.Combine(path1: logs, path2: "schema.bootstrap.log");
 
@@ -71,7 +69,7 @@ public static class SchemaBootstrap {
         Console.Out.Write(value: result.Stdout);
         Console.Error.Write(value: result.Stderr);
         if (result.TimedOut) {
-            return CliExit.Refuse(verb: "schema", what: "bootstrap generator", why: $"exceeded its two-minute budget; output is in {CliPaths.ToDisplay(fullPath: log)}");
+            return CliExit.Refuse(verb: "generate schema", what: "bootstrap generator", why: $"exceeded its two-minute budget; output is in {CliPaths.ToDisplay(fullPath: log)}");
         }
         return result.ExitCode;
     }

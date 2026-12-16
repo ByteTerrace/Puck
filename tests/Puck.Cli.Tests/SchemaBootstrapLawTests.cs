@@ -21,10 +21,8 @@ public sealed class SchemaBootstrapLawTests {
         using var directory = new TemporaryDirectory();
         var calls = new List<string[]>();
         var run = directory.PathOf(name: "run");
-        var output = directory.PathOf(name: "schema.json");
         var exit = SchemaBootstrap.RunInDirectory(
-            repositoryRoot: directory.RootPath, directory: run, bundle: !check, check: check,
-            output: (check ? null : output), clock: TimeProvider.System,
+            repositoryRoot: directory.RootPath, directory: run, check: check, clock: TimeProvider.System,
             runner: (arguments, timeout) => {
                 calls.Add(item: arguments.ToArray());
                 if (arguments[0] == "build") {
@@ -41,9 +39,9 @@ public sealed class SchemaBootstrapLawTests {
                 }
                 Assert.True(condition: (timeout > TimeSpan.Zero));
                 Assert.True(condition: File.Exists(path: arguments[0]));
-                Assert.Equal(expected: "schema", actual: arguments[1]);
+                Assert.Equal(expected: ["generate", "schema"], actual: arguments.Skip(count: 1).Take(count: 2));
                 Assert.DoesNotContain(collection: arguments, expected: "--bootstrap");
-                Assert.Equal(expected: (check ? new[] { "--check" } : new[] { "--bundle", "--output", output }), actual: arguments.Skip(count: 2));
+                Assert.Equal(expected: (check ? new[] { "--check" } : []), actual: arguments.Skip(count: 3));
                 return Result(exitCode: 0, stdout: "same schema generator complete");
             }
         );
@@ -62,8 +60,8 @@ public sealed class SchemaBootstrapLawTests {
         using var directory = new TemporaryDirectory();
         var calls = 0;
         var exit = SchemaBootstrap.RunInDirectory(
-            repositoryRoot: directory.RootPath, directory: directory.PathOf(name: "run"), bundle: false, check: false,
-            output: null, clock: TimeProvider.System,
+            repositoryRoot: directory.RootPath, directory: directory.PathOf(name: "run"), check: false,
+            clock: TimeProvider.System,
             runner: (_, _) => {
                 calls++;
                 return Result(exitCode: buildExit, stdout: "current build diagnostic");
@@ -79,8 +77,8 @@ public sealed class SchemaBootstrapLawTests {
     public void ABootstrapRootCannotInvokeAModelTableConsumer() {
         var root = PuckRootCommand.Create(clock: TimeProvider.System, schemaBootstrap: true);
 
-        Assert.Equal(expected: "schema", actual: Assert.Single(collection: root.Subcommands).Name);
-        Assert.Empty(collection: root.Parse(args: ["schema", "--check"]).Errors);
+        Assert.Equal(expected: "schema", actual: Assert.Single(collection: Assert.Single(collection: root.Subcommands).Subcommands).Name);
+        Assert.Empty(collection: root.Parse(args: ["generate", "schema", "--check"]).Errors);
         Assert.NotEmpty(collection: root.Parse(args: ["compile", "fixture.puck"]).Errors);
         var normal = PuckRootCommand.Create(clock: TimeProvider.System, schemaBootstrap: false);
 

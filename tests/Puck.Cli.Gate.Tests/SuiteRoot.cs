@@ -6,11 +6,11 @@ using Puck.Cli.Host;
 
 namespace Puck.Cli.Gate.Tests;
 
-/// <summary>The verbs this suite's laws invoke, composed the way the <c>puck</c> root composes them: affected, baselines, gate and host.</summary>
+/// <summary>The verbs this suite's laws invoke, composed the way the <c>puck</c> root composes them: affected, the baseline products of generate, gate and host.</summary>
 internal static class SuiteRoot {
     public static RootCommand Create() => CliRoot.Compose(
         description: "The verbs Puck.Cli.Gate.Tests invokes.",
-        verbs: [AffectedCommand.Create(), BaselinesCommand.Create(), GateCommand.Create(clock: TimeProvider.System), HostCommand.Create()]
+        verbs: [AffectedCommand.Create(), GenerateCommand.Create(products: [.. BaselineProducts.Products()]), GateCommand.Create(clock: TimeProvider.System), HostCommand.Create()]
     );
     public static int Invoke(string[] args) => CliRoot.Invoke(
         args: args,

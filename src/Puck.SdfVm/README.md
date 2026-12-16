@@ -502,8 +502,8 @@ This project references
 `Puck.Shaders.Generator` as a build-only reference, so building it writes every
 declaration the model has changed before its kernels compile
 ([generated declarations](../../docs/reference/shaders.md#generated-declarations));
-`puck shaders generate` writes the same files by hand, and
-`puck shaders generate --check` exits 1 naming the file when it has drifted,
+`puck generate shaders` writes the same files by hand, and
+`puck generate shaders --check` exits 1 naming the file when it has drifted,
 and CI runs it. The [`rendering` skill](../../.claude/skills/rendering/SKILL.md)
 carries the C#↔HLSL sync-pair contracts that are still written on both sides
 and must change together.

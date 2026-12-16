@@ -75,7 +75,3 @@ internal interface ISourceAnalyzer {
     // analyzer in one pass.
     (string Jsonl, string Grouped) Analyze(SourceCorpus corpus, ScanOptions options);
 }
-// An analyzer whose records are defects rather than leads: a scan that selects it exits 1 when its last Analyze recorded any.
-internal interface IScanCheck : ISourceAnalyzer {
-    int Violations { get; }
-}

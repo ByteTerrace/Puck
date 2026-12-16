@@ -4,7 +4,7 @@ using Puck.Scripting;
 
 namespace Puck.Cli.WasmStdlib;
 
-// The `puck wasm-stdlib` verb: writes every generated Rust source registered in
+// The `puck generate wasm-stdlib` verb: writes every generated Rust source registered in
 // Puck.Scripting.WasmStdlibSources.All, or under --check compares each against the file on disk. Thin wrapper
 // only: Puck.Scripting.WasmStdlibSources owns the registry — where each artifact lives and how to produce it
 // (the two FixedQ4816 Rust-port files via Puck.Maths.FixedQ4816RustPort.EmitGenerated()/
@@ -27,13 +27,16 @@ public static class WasmStdlibCommand {
             files: [.. WasmStdlibSources.All.Select(selector: static source => new GeneratedFile(RelativePath: source.RelativePath, Text: source.Emit()))],
             repositoryRoot: repositoryRoot,
             source: "the live FixedQ4816 and addon-ABI types",
-            verb: "wasm-stdlib"
+            verb: "generate wasm-stdlib"
         )
             ? 0
             : 1);
     }
 
-    public static Command Create() => CliOptions.CheckVerb(
+    /// <summary>The <c>puck generate wasm-stdlib</c> product.</summary>
+    public static CliGeneratedProduct Product { get; } = new(Create: Create, Run: Run);
+
+    private static Command Create() => CliOptions.CheckVerb(
         checkDescription: "Regenerate every Rust source in memory and compare it, and its staged copy, against the file on disk; write nothing, and exit 1 naming the first differing line of each stale file.",
         description: "Regenerate the generated Rust sources of the WASM standard library, or check them.",
         detail: """

@@ -7,13 +7,18 @@ using Puck.World.Server;
 
 namespace Puck.Cli.Azure;
 
-/// <summary>Installs the Azure release host, its release channel host and its deployment commands without accessing
+/// <summary>Installs the Azure release host, its release channel host and the <c>puck azure</c> verb without accessing
 /// Azure.</summary>
 public sealed class AzureCliExtension : IPuckExtension {
     public string Name => "Puck.Cli.Azure";
     public void Register(IPuckExtensionRegistry registry) {
         registry.Add<WorldReleaseHost>(key: "azure", contribution: new AzureReleaseHost());
         registry.Add<Puck.Cli.Channel.ReleaseChannelHost>(key: "azure", contribution: new AzureChannelHost());
+        registry.Add<CliExtensionVerb>(key: "azure", contribution: new AzureVerb());
+    }
+
+    private sealed class AzureVerb : CliExtensionVerb {
+        public override Command Create(TimeProvider clock) => AzureCommand.Create(clock: clock);
     }
 
     // The deployment's official-content container and key vault, named by the deployment's outputs: the file a deploy job
@@ -26,7 +31,6 @@ public sealed class AzureCliExtension : IPuckExtension {
     }
 
     private sealed class AzureReleaseHost : WorldReleaseHost {
-        public override Command CreateCommand(TimeProvider clock) => AzureCommand.Create(clock: clock);
         public override Task<WorldReleaseGroupSnapshot?> ReadWorldReleaseStatusAsync(CancellationToken cancellationToken) => AzureCommand.ReadWorldReleaseStatusAsync(cancellationToken);
         public override Task<WorldReleaseGroupSnapshot> FinalizeWorldReleaseAsync(TimeProvider clock, CancellationToken cancellationToken) => AzureCommand.FinalizeWorldReleaseAsync(clock, cancellationToken);
         public override Task<WorldReleaseRunResult> ResumeWorldReleaseAsync(TimeProvider clock, CancellationToken cancellationToken) => AzureCommand.ResumeWorldReleaseAsync(clock, cancellationToken);

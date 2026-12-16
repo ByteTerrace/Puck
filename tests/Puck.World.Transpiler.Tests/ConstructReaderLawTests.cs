@@ -40,7 +40,7 @@ public class ConstructReaderLawTests {
 
         Assert.True(
             condition: File.Exists(path: path),
-            userMessage: $"{GeneratedDocument} is missing; run `puck vocabulary` to write it."
+            userMessage: $"{GeneratedDocument} is missing; run `puck generate vocabulary` to write it."
         );
 
         var expected = WorldConstructs.Table.Render().Split(separator: '\n');

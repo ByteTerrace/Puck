@@ -1,15 +1,13 @@
 using System.CommandLine;
-using System.Text;
 
 using Puck.Cli.Qualification;
-using Puck.Cli.Registry;
 using Puck.Shaders;
 using Puck.World;
 using Puck.World.Client;
 
 namespace Puck.Cli.Schema;
 
-// The `puck schema` verb: the report-and-write surface for the checked-in JSON Schema of puck.world.definition.v1 — a
+// The `puck generate schema` verb: the report-and-write surface for the checked-in JSON Schema of puck.world.definition.v1 — a
 // small root (src/Puck.World.Schema/Schemas/puck.world.definition.v1.schema.json) plus one file per top-level document
 // section and a common.schema.json for shapes shared by more than one section, both under
 // src/Puck.World.Schema/Schemas/schema/ — and of the TypeScript the dashboard portal types a world document with
@@ -22,7 +20,7 @@ namespace Puck.Cli.Schema;
 // The schema generation and its dedup/split logic live in Puck.World.WorldSchema (src/Puck.World.Schema) and the
 // model shape's in WorldModelShapeSource, whose reflective walk no engine process runs; this verb only
 // decides where the text goes and, under --check, whether every file agrees with what is on disk — the same
-// drift-detection shape `puck architecture --map` establishes for docs/project-map.md's layering block. The one input
+// drift-detection shape `puck generate project-map` establishes for docs/project-map.md's layering block. The one input
 // the generator takes from outside the type model is the post-process package vocabulary: every post-process package
 // of the engine's render graph catalog, whose id and config schema splice into views.post[] so a row's config validates
 // by package.
@@ -54,25 +52,6 @@ public static class SchemaCommand {
             Package: package.Id
         ))];
 
-    private static int Bundle(string text, string? output) {
-        if (output is null) {
-            Console.Out.Write(value: text);
-
-            return CliExit.Success;
-        }
-
-        var path = Path.GetFullPath(path: output);
-
-        _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: path)!);
-        File.WriteAllText(
-            path: path,
-            contents: text,
-            encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)
-        );
-        Console.Out.WriteLine(value: $"schema: wrote bundle to {CliPaths.ToDisplay(fullPath: path)} ({text.Length} chars).");
-
-        return CliExit.Success;
-    }
     // A section file no current document section produces is an orphan: named under --check, deleted when writing.
     private static List<string> Orphans(string sectionsDirectory, IReadOnlyList<GeneratedFile> sections) {
         var expectedNames = sections
@@ -84,49 +63,20 @@ public static class SchemaCommand {
                 .Where(predicate: existing => !expectedNames.Contains(item: Path.GetFileName(path: existing)))
             : [])];
     }
-    private static int Run(bool bundle, bool check, string? output, bool bootstrap, TimeProvider clock) {
-        if (
-            (output is not null) &&
-            !bundle
-        ) {
-            return CliExit.Refuse(
-                verb: "schema",
-                what: "--output",
-                why: "only --bundle writes to a path of the caller's choosing; the checked-in files have fixed homes"
-            );
-        }
-
-        if (
-            bundle &&
-            check
-        ) {
-            return CliExit.Refuse(
-                verb: "schema",
-                what: "--bundle with --check",
-                why: "the bundle is not a checked-in artifact, so there is nothing to compare it with"
-            );
-        }
-
+    private static int Run(bool check, bool bootstrap, TimeProvider clock) {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
             return CliExit.Refused;
         }
         if (bootstrap && !SchemaBootstrap.IsBootstrap) {
-            return SchemaBootstrap.Run(bundle: bundle, check: check, clock: clock, output: output, repositoryRoot: repositoryRoot);
+            return SchemaBootstrap.Run(check: check, clock: clock, repositoryRoot: repositoryRoot);
         }
         if (!WorldSchema.HasXmlDocumentation) {
-            Console.Error.WriteLine(value: "schema: an XML documentation file is missing beside its assembly — the generated schema will carry no descriptions.");
+            Console.Error.WriteLine(value: "generate schema: an XML documentation file is missing beside its assembly — the generated schema will carry no descriptions.");
         }
 
         var postProcessPackages = PostProcessPackages();
         var split = WorldSchema.Export(postProcessPackages: postProcessPackages);
         var bundled = WorldSchema.Bundle(split: split);
-
-        if (bundle) {
-            return Bundle(
-                output: output,
-                text: WorldSchema.ToCanonicalText(node: bundled)
-            );
-        }
 
         // The reflected table is the single description of the model this run writes from: the shape file renders it and
         // the name registry walks it, so neither waits for a rebuild of the compiled table.
@@ -135,8 +85,8 @@ public static class SchemaCommand {
         var registry = WorldNameRegistry.Over(shapeOf: type => shapeTable.GetValueOrDefault(key: (Nullable.GetUnderlyingType(nullableType: type) ?? type)));
 
         if (registry.DescribeUncovered() is { } uncovered) {
-            Console.Error.WriteLine(value: $"schema: {uncovered}");
-            Console.Error.WriteLine(value: "schema: nothing was written.");
+            Console.Error.WriteLine(value: $"generate schema: {uncovered}");
+            Console.Error.WriteLine(value: "generate schema: nothing was written.");
 
             return CliExit.Failed;
         }
@@ -205,7 +155,7 @@ public static class SchemaCommand {
                 Text: WorldModelShapeSource.Render(shapes: shapes)
             ),
             new GeneratedFile(
-                RelativePath: RegistryCommand.RelativePath,
+                RelativePath: RegistryRelativePath,
                 Text: registry.Render()
             ),
         };
@@ -219,16 +169,16 @@ public static class SchemaCommand {
             files: [.. files, .. sections],
             repositoryRoot: repositoryRoot,
             source: "the generated schema",
-            verb: "schema"
+            verb: "generate schema"
         );
 
         if (check) {
             foreach (var orphan in orphans) {
-                Console.Error.WriteLine(value: $"schema: {CliPaths.ToDisplay(fullPath: orphan)} is an ORPHAN — no current document section produces it.");
+                Console.Error.WriteLine(value: $"generate schema: {CliPaths.ToDisplay(fullPath: orphan)} is an ORPHAN — no current document section produces it.");
             }
 
             if (ok && (orphans.Count == 0)) {
-                Console.Out.WriteLine(value: $"schema: {string.Join(separator: ", ", values: files.Select(selector: static file => file.RelativePath))}, and {sections.Count} schema/ file(s) match the generated schema.");
+                Console.Out.WriteLine(value: $"generate schema: {string.Join(separator: ", ", values: files.Select(selector: static file => file.RelativePath))}, and {sections.Count} schema/ file(s) match the generated schema.");
 
                 return CliExit.Success;
             }
@@ -240,10 +190,10 @@ public static class SchemaCommand {
             File.Delete(path: orphan);
         }
 
-        Console.Out.WriteLine(value: $"schema: wrote {string.Join(separator: " + ", values: files.Select(selector: static file => file.RelativePath))} + {(sections.Count - 1)} section file(s) + common.schema.json.");
+        Console.Out.WriteLine(value: $"generate schema: wrote {string.Join(separator: " + ", values: files.Select(selector: static file => file.RelativePath))} + {(sections.Count - 1)} section file(s) + common.schema.json.");
 
         if (orphans.Count > 0) {
-            Console.Out.WriteLine(value: $"schema: removed {orphans.Count} stale section file(s) no longer produced: {string.Join(
+            Console.Out.WriteLine(value: $"generate schema: removed {orphans.Count} stale section file(s) no longer produced: {string.Join(
                 separator: ", ",
                 values: orphans.Select(selector: static orphan => CliPaths.ToDisplay(fullPath: orphan))
             )}");
@@ -251,19 +201,26 @@ public static class SchemaCommand {
 
         return CliExit.Success;
     }
-    public static Command Create(TimeProvider? clock = null) {
+    /// <summary>The checked-in world name registry, written beside the schemas from the same model.</summary>
+    public const string RegistryRelativePath = "docs/world-name-registry.md";
+
+    /// <summary>The <c>puck generate schema</c> product.</summary>
+    /// <param name="clock">The CLI host's clock, which a bootstrap build's deadlines run on.</param>
+    /// <returns>The product.</returns>
+    public static CliGeneratedProduct Product(TimeProvider clock) => new(
+        Create: () => Create(clock: clock),
+        Run: check => Run(bootstrap: false, check: check, clock: clock)
+    );
+
+    private static Command Create(TimeProvider clock) {
         var bootstrapOption = new Option<bool>(name: "--bootstrap") {
             Description = "Build a schema-only CLI from the current model without stale generated getters, using private artifacts, then run this schema operation.",
         };
-        var bundleOption = new Option<bool>(name: "--bundle") {
-            Description = "Emit the single-file schema, every cross-file $ref resolved through named $defs, instead of writing the checked-in files: to --output when given, else standard output.",
-        };
         var checkOption = CliOptions.Check(description: "Regenerate in memory and compare every checked-in schema file, the portal's TypeScript, the model shape and the name registry with what is on disk; write nothing, exit 1 naming each missing, orphaned or stale file.");
-        var outputOption = CliOptions.Output(description: "Where --bundle writes the single-file schema.");
         var command = new Command(
             description: "Generate the world, silo, counters-report, release-profile and frame-graph JSON Schemas, the dashboard's TypeScript types, the engine's model shape and the world name registry, or check them. After a model edit, run it with --bootstrap.",
             name: "schema"
-        ) { bootstrapOption, bundleOption, checkOption, outputOption };
+        ) { bootstrapOption, checkOption };
 
         command.Detail(detail: """
             Generated from WorldDefinition (src/Puck.World.Schema/WorldDefinition.cs) over the same
@@ -300,10 +257,10 @@ public static class SchemaCommand {
             [DocumentName] or [DocumentText] annotation that classifies it.
 
             One command leaves every generated product of a model edit consistent: run
-            `puck schema --bootstrap`, then rebuild.
+            `puck generate schema --bootstrap`, then rebuild.
 
             --bootstrap first builds the current source model in a private run directory, omitting
-            only WorldModelShape.generated.cs. That temporary CLI accepts only schema; reading
+            only WorldModelShape.generated.cs. That temporary CLI accepts only generate schema; reading
             its absent generated table refuses. The existing generator writes or checks the same
             files. Normal bin/obj outputs are untouched; rebuild normally after regeneration.
             A failed build or generator keeps its run directory and logs.
@@ -312,11 +269,9 @@ public static class SchemaCommand {
             repository root.
             """);
         command.SetAction(action: parseResult => Run(
-            bundle: parseResult.GetValue(option: bundleOption),
             check: parseResult.GetValue(option: checkOption),
-            output: parseResult.GetValue(option: outputOption),
             bootstrap: parseResult.GetValue(option: bootstrapOption),
-            clock: (clock ?? TimeProvider.System)
+            clock: clock
         ));
 
         return command;

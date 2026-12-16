@@ -4,7 +4,7 @@ using Puck.Shaders;
 using Puck.Shaders.Generator;
 
 // The kernel builds' build-time host. With the repository root as its argument it runs the declaration generator:
-// the one list `puck shaders generate` writes and checks (ShaderDeclarations), writing only the files whose text the
+// the one list `puck generate shaders` writes and checks (ShaderDeclarations), writing only the files whose text the
 // model has changed, printing one line for each, and exiting 1 naming every include it cannot own. A second argument
 // names the stamp the build keys the next run on: removed first, and written only on success with every file the run
 // read or owns, one full forward-slashed path per line, so an edited, deleted or restored file reruns it. With

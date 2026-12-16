@@ -13,7 +13,7 @@ description: >-
 | Syntax, lexer/parser, canonical printer, diagnostics | `Puck.Transpiler`: `PuckParser`, `PuckPrinter`, `PuckDiagnosticCodes`, `UnitConversion`. |
 | AST child traversal, scopes, source rewrites | `SyntaxChildrenGenerator`, `SyntaxScopes.Binds`, `SyntaxWalk.PathAt`, `QualifiedName`, `PuckSyntaxRewriter`. |
 | World compilation, staging, source index | `Puck.World.Transpiler`: `WorldCompileSession`, `WorldCompiler`, `WorldSourceIndex`, `WorldStaging`, `WorldDocumentEmitter`. |
-| World vocabulary, linter, semantic validation | `WorldConstructs`, `WorldDocumentMembers`, `PuckLinter`, `WorldSemanticValidator`, `puck vocabulary`. |
+| World vocabulary, linter, semantic validation | `WorldConstructs`, `WorldDocumentMembers`, `PuckLinter`, `WorldSemanticValidator`, `puck generate vocabulary`. |
 | Decompiler & legacy frame/syntax upgrades | `WorldDecompiler`, `CartridgeDecompiler`, `puck decompile`, `puck migrate`. |
 | Editor LSP & VS Code extension | `PuckLanguageServer`, `PuckSymbolResolver`, `LspJson`, `DocumentSymbolUses`; VS Code client lives in `editors/vscode` (`npm ci`, `npm run build`, `npm test`, `npm run package`—not run in CI; see [`editors/vscode/README.md`](../../../editors/vscode/README.md)). |
 | Cartridge vocabulary (`puck.cartridge.v1`) | `Puck.GamingBricks.Transpiler` (`CartridgeDocumentEmitter`, `CartridgeOperand`). |

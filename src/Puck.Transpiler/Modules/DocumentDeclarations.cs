@@ -74,7 +74,9 @@ public static class DocumentDeclarations {
     /// reference, its search and an editor's workspace symbols read.</summary>
     /// <param name="directory">The directory, searched recursively.</param>
     /// <param name="vocabularyFor">The vocabulary a source's text reads with.</param>
-    /// <returns>Every top-level declaration, and the sources that did not parse.</returns>
+    /// <returns>Every top-level declaration, and the sources that did not parse cleanly: a source with a parse error is
+    /// named there even when recovery kept some of its declarations, so a caller that needs every declaration can tell
+    /// its answer is partial.</returns>
     public static (IReadOnlyList<DocumentDeclaration> Declarations, IReadOnlyList<string> Unparsed) Index(string directory, Func<string, IDocumentVocabulary> vocabularyFor) {
         ArgumentNullException.ThrowIfNull(argument: vocabularyFor);
         var declarations = new List<DocumentDeclaration>();
@@ -84,11 +86,14 @@ public static class DocumentDeclarations {
             var source = File.ReadAllText(path: path);
             var slashed = path.Replace(oldChar: '\\', newChar: '/');
 
-            if (Parsing.PuckParser.ParseDocumentWithDiagnostics(source: source, vocabulary: vocabularyFor(arg: source)).Value is not { } document) {
+            var parsed = Parsing.PuckParser.ParseDocumentWithDiagnostics(source: source, vocabulary: vocabularyFor(arg: source));
+
+            if (parsed.Diagnostics.HasErrors) {
                 unparsed.Add(item: slashed);
-                continue;
             }
-            declarations.AddRange(collection: Of(document: document, path: slashed, source: source));
+            if (parsed.Value is { } document) {
+                declarations.AddRange(collection: Of(document: document, path: slashed, source: source));
+            }
         }
         return (declarations, unparsed);
     }

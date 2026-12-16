@@ -452,6 +452,25 @@ public sealed class McpAdversarialTests {
         var request = Assert.Single(collection: asked);
         Assert.Equal(expected: (Path.TrimEndingDirectorySeparator(path: scratch.RootPath), Puck.World.WorldBackendPreference.Vulkan, true, false), actual: (request.Checkout, request.Backend, request.Windowed, request.OwnerPlay));
     }
+    // Law: a puck_library answer that missed a source which did not parse is an error naming the source, so a broken
+    // library file never reads as no match.
+    [Fact]
+    public async Task ALibraryAnswerThatMissedAnUnparsedSourceIsAnError() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        await using var adapter = new InProcessAdapter(
+            createSession: () => new ScriptedSession(entered: null),
+            language: new OperatorLanguage(
+                Check: static (_, _) => throw new InvalidOperationException(message: "not asked"),
+                Search: static (_, _) => new OperatorLibraryAnswer(Matches: [], Searched: 3, Unparsed: ["worlds/standard/broken.puck"]),
+                Test: static _ => throw new InvalidOperationException(message: "not asked")
+            )
+        );
+        using var answer = await adapter.RequestAsync(id: 2, method: "tools/call", parameters: """{"name":"puck_library","arguments":{"query":"lantern"}}""");
+        var result = answer.RootElement.GetProperty(propertyName: "result");
+
+        Assert.True(condition: result.GetProperty(propertyName: "isError").GetBoolean());
+        Assert.Equal(expected: "worlds/standard/broken.puck", actual: result.GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "unparsed")[0].GetString());
+    }
     // Law: a start the launch refuses after holding a lease (the host admission had no headroom, say) records no World,
     // releases what the launch handed back, and reports the launch's wait as the pending start's stage.
     [InlineData(false)]
@@ -592,7 +611,7 @@ public sealed class McpAdversarialTests {
 
         private int m_attachments;
 
-        internal InProcessAdapter(Func<IControlSession> createSession, string? directory = null, OperatorWorldLaunch? launch = null) {
+        internal InProcessAdapter(Func<IControlSession> createSession, string? directory = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null) {
             Host = new LocalControlServer(
                 clock: HostClock,
                 createSession: () => { Interlocked.Increment(location: ref m_attachments); return createSession(); },
@@ -604,7 +623,8 @@ public sealed class McpAdversarialTests {
                 m_output,
                 m_stop.Token,
                 AdapterClock,
-                launch
+                launch,
+                language
             );
         }
 

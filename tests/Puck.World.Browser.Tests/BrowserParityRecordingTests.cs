@@ -13,7 +13,7 @@ namespace Puck.World.Browser.Tests;
 /// The Node harness (<c>src/Puck.Dashboard/src/portal/tests/engine-wasm.test.cjs</c>) reads the same file against the
 /// published engine, which makes the pair a cross-runtime proof: both runtimes price the identical bytes identically.
 /// The test writes the freshly computed baseline beside its assembly (<see cref="TestRecords"/>) before comparing, and
-/// <c>puck baselines browser-parity</c> promotes that copy over the committed one.</summary>
+/// <c>puck generate browser-parity</c> promotes that copy over the committed one.</summary>
 public sealed class BrowserParityRecordingTests {
     private const string PresentationCostEntry = "presentation-cost";
 
@@ -42,13 +42,13 @@ public sealed class BrowserParityRecordingTests {
             bytes: Encoding.UTF8.GetBytes(s: rendered),
             fileName: Path.GetFileName(path: path)
         );
-        Assert.True(condition: File.Exists(path: path), userMessage: $"no recorded baseline at {path}; run `puck baselines browser-parity`.");
+        Assert.True(condition: File.Exists(path: path), userMessage: $"no recorded baseline at {path}; run `puck generate browser-parity`.");
 
         var expected = JsonNode.Parse(json: File.ReadAllText(path: path))!.AsObject();
 
         Assert.True(
             condition: JsonNode.DeepEquals(expected[PresentationCostEntry], computed[PresentationCostEntry]),
-            userMessage: $"the presentation cost moved against {path}; re-record it with `puck baselines browser-parity` if the change was meant."
+            userMessage: $"the presentation cost moved against {path}; re-record it with `puck generate browser-parity` if the change was meant."
         );
     }
 }

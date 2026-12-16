@@ -72,7 +72,7 @@ public sealed record WorldModelType(Type Type, bool Described, JsonTypeInfoKind 
 /// The world document model's shape — every type reachable from <see cref="WorldDefinition"/>, with its members,
 /// polymorphic arms and element types — as a table generated from <see cref="WorldJsonContext"/>'s description of
 /// the model, so a walk over the model (the call-argument forms, the module namespace rewrite) reads it without
-/// describing a type at run time. <c>puck schema</c> writes the table beside this file and <c>puck schema --check</c>
+/// describing a type at run time. <c>puck generate schema</c> writes the table beside this file and <c>puck generate schema --check</c>
 /// fails when it disagrees with the model.
 /// </summary>
 public static partial class WorldModelShape {

@@ -75,6 +75,7 @@ public static class FileWalk {
     }
     private static void WalkDirectory(
         string verb,
+        FileFaults? faults,
         string dir,
         IReadOnlyList<CliGlob> include,
         IReadOnlyList<CliGlob> exclude,
@@ -96,6 +97,7 @@ public static class FileWalk {
             } catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException)) {
                 WarnUnreadable(
                     exception: ex,
+                    faults: faults,
                     path: current,
                     verb: verb
                 );
@@ -174,21 +176,34 @@ public static class FileWalk {
         }
     }
     // Git's view of the files under `dir`, relative to it with forward slashes, or false when the disk walk owns
-    // `dir`: it is outside a work tree, git ignores it (a root named on purpose, such as a scratch or bin
-    // directory), or git cannot run.
-    private static bool TryListGitView(string dir, out string[] relative) {
+    // `dir`: it is outside a work tree or git ignores it (a root named on purpose, such as a scratch or bin
+    // directory). A git that fails inside a work tree hands the walk to the disk too, and says so, since the disk
+    // walk admits files git would have hidden.
+    private static bool TryListGitView(string verb, string dir, out string[] relative) {
         relative = [];
+
+        string reason;
 
         try {
             // check-ignore answers 0 for an ignored path, 1 for a kept one, and 128 outside a work tree.
-            if (CliGit.Run(dir, "check-ignore", "-q", ".").ExitCode != 1) {
+            var ignored = CliGit.Run(dir, "check-ignore", "-q", ".");
+
+            if (ignored.ExitCode is 0 or 128) {
                 return false;
             }
-
-            return CliGit.TryListFiles(paths: out relative, reason: out _, repository: dir);
+            if (ignored.ExitCode == 1) {
+                if (CliGit.TryListFiles(paths: out relative, reason: out reason, repository: dir)) {
+                    return true;
+                }
+            } else {
+                reason = $"git check-ignore exited {ignored.ExitCode}: {ignored.Stderr.Trim()}";
+            }
         } catch (Exception ex) when ((ex is InvalidOperationException or System.ComponentModel.Win32Exception or TimeoutException)) {
-            return false;
+            reason = ex.Message;
         }
+        Console.Error.WriteLine(value: $"{verb}: notice: git could not list {CliPaths.ToDisplay(fullPath: dir)} ({reason.ReplaceLineEndings(replacementText: " ")}); walking the disk instead, which admits files git ignores.");
+
+        return false;
     }
     private static void WalkGitView(
         string dir,
@@ -252,7 +267,8 @@ public static class FileWalk {
         IReadOnlyList<CliGlob> include,
         IReadOnlyList<CliGlob> exclude,
         string? extension = null,
-        Func<string, bool>? admit = null
+        Func<string, bool>? admit = null,
+        FileFaults? faults = null
     ) {
         var acc = new List<string>();
 
@@ -313,7 +329,8 @@ public static class FileWalk {
 
             if (TryListGitView(
                 dir: full,
-                relative: out var relative
+                relative: out var relative,
+                verb: verb
             )) {
                 WalkGitView(
                     acc: acc,
@@ -335,6 +352,7 @@ public static class FileWalk {
                 dir: full,
                 exclude: exclude,
                 extension: extension,
+                faults: faults,
                 include: include,
                 seen: seen,
                 verb: verb
@@ -349,8 +367,23 @@ public static class FileWalk {
 
         return acc;
     }
-    // The per-path failure channel shared by enumeration and by the callers' own file reads: one stderr
-    // line, the walk continues, and the exit code still reports only whether anything was found.
-    public static void WarnUnreadable(string verb, string path, Exception exception) =>
+    // The per-path failure channel shared by enumeration and by the callers' own file reads: one stderr line, the walk
+    // continues, and a caller that passes its faults learns the path went unread, so its exit code can say the answer
+    // is incomplete.
+    public static void WarnUnreadable(string verb, string path, Exception exception, FileFaults? faults = null) {
+        faults?.Note();
         Console.Error.WriteLine(value: $"{verb}: cannot read {CliPaths.ToDisplay(fullPath: path)}: {exception.Message}");
+    }
+}
+
+/// <summary>The paths one run could not read or search, counted across threads, so a verb whose answer missed some of
+/// its input can exit <see cref="CliExit.Refused"/> rather than report a partial answer as whole.</summary>
+public sealed class FileFaults {
+    private int m_count;
+
+    /// <summary>Gets how many paths went unread.</summary>
+    public int Count => Volatile.Read(location: ref m_count);
+
+    /// <summary>Counts one path that went unread.</summary>
+    public void Note() => Interlocked.Increment(location: ref m_count);
 }

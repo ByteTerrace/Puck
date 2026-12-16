@@ -5,7 +5,7 @@ It checks strict-enum usage, unmanaged function-pointer calls, environment
 reads, any-address listeners, the GPU trait on test classes, references read
 after their replacement, dropped rule outcomes, blocking waits outside the
 wait door, CPU work beside the job pool, weak-table caches outside the
-code-derived door, and
+code-derived door, CLI paths into `artifacts/` outside their door, and
 `InternalsVisibleTo` grants. It is a
 compiler extension, not an engine runtime dependency or a published package.
 
@@ -36,6 +36,14 @@ assemblies are exempt. Such a listener raises a firewall prompt on every local
 run. A listener takes its address from configuration and defaults to loopback.
 Only the deployment sites in `AnyAddressBindAllowlist`, each named by assembly,
 file and member with its reason, may name the any-address.
+
+ART001 refuses, in the CLI's assemblies (`Puck.Cli` and every `Puck.Cli.*`),
+a path into the repository's `artifacts/` directory spelled as a literal: a
+string beginning `artifacts/` or `@artifacts/` (interpolated strings included)
+or a bare `"artifacts"` argument of `Path.Combine` or `Path.Join`. Such a path
+resolves against the working directory; every one goes through
+the `Artifact` door of `build/RepositoryPaths.cs` (itself exempt), which
+anchors it at the checkout root. Test assemblies are exempt.
 
 HASH001 reports (as an advisory `Info` diagnostic) a SHA-256 computed outside
 the sites `HashPurposeAllowlist` names (`SHA256.HashData`, `SHA256.Create` and

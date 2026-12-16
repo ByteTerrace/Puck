@@ -4,7 +4,7 @@ namespace Puck.World.Transpiler.Vocabulary;
 /// keyword, members, document member, and printing requirement, read by the parser's bare-modifier test, the
 /// printer's sugar guards, the language server's completion and hover, and the manual's vocabulary tables.</summary>
 /// <remarks>This describes the surface and its mapping onto the document. What a document field means is
-/// <c>puck schema</c>'s, which fields carry names is <c>puck registry</c>'s, and which polymorphic <c>$type</c>
+/// <c>puck generate schema</c>'s, which fields carry names is <c>puck generate schema</c>'s, and which polymorphic <c>$type</c>
 /// arms exist is the arms' own <c>JsonDerivedType</c> attributes; a row here maps onto those rather than
 /// restating them.</remarks>
 public static partial class WorldConstructs {

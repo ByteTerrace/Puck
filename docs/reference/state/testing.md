@@ -78,7 +78,7 @@ syntax, and the [`puck test` reference](../cli.md#puck-testtest-worlds) covers e
 ## Compare shipped worlds against their baselines
 
 While the debug world is the one live world, these baselines, their tests and
-the `puck baselines state` registration are quarantined under `experimental/`;
+their recording product are quarantined under `experimental/`;
 this section describes them as they were.
 
 `experimental/tests/Puck.World.Games.Tests/ShippedWorldStateBaselines` holds one canonical state
@@ -90,9 +90,8 @@ evidence for review: after a change, you re-record them and read what moved.
 dotnet test tests/Puck.World.Games.Tests -c Release --filter-class "*ShippedWorldStateBaselineTests"
 ```
 
-To re-record, run `puck baselines state`, and `puck baselines state --check`
-to compare without writing. The verb runs the baseline tests twice and refuses
-to write if the two runs differ, so a nondeterministic world fails the
+Re-recording them was a baseline product of `puck generate`, quarantined with
+them: it ran the baseline tests twice and refused to write if the two runs differed, so a nondeterministic world failed the
 recording. The [baseline README](../../../experimental/tests/Puck.World.Games.Tests/ShippedWorldStateBaselines/README.md)
 describes each file. The README also
 explains which parts of the authoritative hash the export shows as values and
@@ -115,19 +114,20 @@ the check can fail. These state scripts are quarantined under
 | `edit-state-backed-row` | A live row edit whose position names a state cell, with the world still running after the edit. |
 
 The scripts also describe recording a replay and verifying that it plays back exactly.
-Run `puck canary --list` to see the active proofs; currently only `self-update`
-remains in `tests/Puck.World.Canaries/`.
+Run `puck canary --list` to see the active proofs; only `self-update` remains in
+`tests/Puck.World.Canaries/`, and the quarantined manifests under `experimental/`
+are never selected. Run it by name:
 
 ```bash
 puck canary --list
 puck canary self-update
-puck canary
-puck canary --merge
 ```
 
-With no selection, `puck canary` runs the automatic set, the active canaries that run
-headless with no special hardware. `puck canary --merge` selects the automatic set
-and every active canary requiring `gpu` together. Neither selects quarantined scripts.
+With no selection, `puck canary` runs the automatic set, the active canaries that
+run headless with no special hardware, and `puck canary --merge` adds every active
+canary requiring `gpu`. `self-update` boots the stub shape, so it is in neither:
+today both selections are empty, and the verb says so on standard error and does
+nothing.
 See the [`puck canary` reference](../cli.md#puck-canaryreal-world-behavioral-proofs) for selection options and exit
 codes.
 

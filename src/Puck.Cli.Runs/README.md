@@ -7,6 +7,6 @@ Puck.Cli.Runs holds the verbs that boot a World and judge it: `canary`, `counter
 - [`puck canary`](../../docs/reference/cli.md#puck-canaryreal-world-behavioral-proofs)
 - [`puck counters`](../../docs/reference/cli.md#puck-counterswork-counter-collector)
 - [`puck motion`](../../docs/reference/cli.md#puck-motiontick-pinned-motion-stills-and-contact-sheets)
-- [`puck schema`](../../docs/reference/cli.md#puck-schemaworlddef-json-schema)
+- [`puck generate schema`](../../docs/reference/cli.md#puck-generate-schemaworlddef-json-schema)
 - [Puck.Cli.Runs.Tests](../../tests/Puck.Cli.Runs.Tests/README.md) — the laws that hold this assembly's verbs.
 - [Puck.Cli](../Puck.Cli/README.md) — the `puck` root that composes every verb assembly.

@@ -255,7 +255,7 @@ public static class AffectedSelection {
         }
 
         var reachedProjects = reached.Select(selector: static project => project.Name).ToHashSet(comparer: StringComparer.OrdinalIgnoreCase);
-        var baselines = BaselinesCommand.Artifacts.Where(predicate: artifact => {
+        var baselines = BaselineProducts.Artifacts.Where(predicate: artifact => {
             var inputs = new Matcher(comparisonType: StringComparison.Ordinal);
 
             inputs.AddIncludePatterns(artifact.Inputs);

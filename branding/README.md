@@ -71,15 +71,15 @@ or treatment are intentional. Run the deterministic check from the repository
 root:
 
 ```powershell
-puck branding --check
+puck generate branding --check
 ```
 
-Run `puck branding` after changing a canonical file to update every
+Run `puck generate branding` after changing a canonical file to update every
 non-deferred copy from the manifest, then run the read-only check again:
 
 ```text
-puck branding
-puck branding --check
+puck generate branding
+puck generate branding --check
 ```
 
 The command validates every canonical file and every destination path before it

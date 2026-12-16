@@ -287,7 +287,9 @@ public static partial class CountersCommand {
             workload (tests/Puck.Counters/avatar.puck, run by avatar.script.txt). The report carries both paths. To judge a
             change, collect a report before and after it and compare them with 'puck counters compare'.
 
-            Performance is judged by these counts, never by time; 'puck bench' is the only wall-clock tool.
+            These counts judge whether a change altered the work done, never how long it took. A timing
+            change is judged by 'puck measure', which compares repeated runs of 'puck benchmark' or
+            'puck bench' before and after it.
 
             Exit codes: 0 the backends agree, 1 a deterministic count or pass state differs, 2 a build, leg or
             reading refusal (a missing device or shader tool included).

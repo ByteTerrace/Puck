@@ -74,7 +74,15 @@ public abstract class GateRunLaws {
             return Path.Combine(path1: directory, path2: "Puck.Cli.dll");
         }
         public GateStepResult Puck(string cli, string repositoryRoot, IReadOnlyList<string> arguments, Action<string>? progress = null) {
-            var name = (((arguments[0] == "docs") || (arguments[0] == "shaders") || (arguments[0] == "baselines") || (arguments[0] == "library")) ? string.Join(separator: ' ', values: arguments.Take(count: 2)) : arguments[0]);
+            var name = (((arguments[0] == "docs") || (arguments[0] == "shaders") || (arguments[0] == "library")) ? string.Join(separator: ' ', values: arguments.Take(count: 2)) : arguments[0]);
+
+            // A generate step is named for its product: the products that build nothing run as one step, verbs as its
+            // headless and windowed steps, and each baseline as its own.
+            if (arguments[0] == "generate") {
+                name = (arguments[1].StartsWith(comparisonType: StringComparison.Ordinal, value: "--")
+                    ? "generate"
+                    : ((arguments[1] == "verbs") ? (arguments.Contains(value: "--headless-only") ? "verbs" : "verbs windowed") : $"generate {arguments[1]}"));
+            }
 
             if (arguments[0] == "canary") { name = "affected canaries"; }
 
@@ -105,7 +113,7 @@ public abstract class GateRunLaws {
             Checkout.Write(name: "build/Architecture.props", text: "<Project />");
             // The solution the locked restore reads; it lists no project unless a law adds one.
             Checkout.Write(name: "Puck.slnx", text: "<Solution />\n");
-            foreach (var artifact in BaselinesCommand.Artifacts) {
+            foreach (var artifact in BaselineProducts.Artifacts) {
                 Checkout.Write(name: $"tests/{artifact.Project}/{artifact.Project}.csproj", text: "<Project />");
             }
             Checkout.Write(name: "tests/Puck.World.Canaries/example/world.json", text: "{}");
@@ -220,15 +228,15 @@ public sealed partial class GateRunLawTests : GateRunLaws {
     public void AFailedStepFailsTheGateWhileTheRestStillRun() {
         using var branches = new Branches();
         using var directory = new TemporaryDirectory(prefix: "puck-gate-law-");
-        var runner = new FakeRunner(build: new GateStepResult(ExitCode: 0, Output: string.Empty)) { ExitCode = static arguments => ((arguments[0] == "schema") ? 1 : 0) };
+        var runner = new FakeRunner(build: new GateStepResult(ExitCode: 0, Output: string.Empty)) { ExitCode = static arguments => (arguments.SequenceEqual(second: ["generate", "--check"]) ? 1 : 0) };
 
         var (exitCode, output, _) = Gate(branches: branches, directory: directory, runner: runner);
 
         Assert.Equal(actual: exitCode, expected: CliExit.Failed);
-        Assert.Contains(collection: runner.Steps, filter: static step => (step[0] == "branding"));
-        Assert.Contains(actualString: output, expectedSubstring: "gate: schema FAILED (exit 1, ");
-        Assert.Contains(actualString: output, expectedSubstring: "gate: FAILED: schema; full output in ");
-        Assert.Contains(expectedSubstring: "===== schema (exit 1)\noutput of schema", actualString: File.ReadAllText(path: directory.PathOf(name: "gate.log")).ReplaceLineEndings(replacementText: "\n"));
+        Assert.Contains(collection: runner.Steps, filter: static step => (step[0] == "architecture"));
+        Assert.Contains(actualString: output, expectedSubstring: "gate: generate FAILED (exit 1, ");
+        Assert.Contains(actualString: output, expectedSubstring: "gate: FAILED: generate; full output in ");
+        Assert.Contains(expectedSubstring: "===== generate (exit 1)\noutput of generate", actualString: File.ReadAllText(path: directory.PathOf(name: "gate.log")).ReplaceLineEndings(replacementText: "\n"));
     }
     [Fact]
     public void TheBootstrapFileAppCompilesAsAnOrdinaryStepWithoutABuildServer() {
@@ -247,7 +255,7 @@ public sealed partial class GateRunLawTests : GateRunLaws {
         Assert.Equal(actual: compile[..5], expected: ["build", Bootstrap, "-c", "Release", "--disable-build-servers"]);
         Assert.DoesNotContain(collection: compile, expected: CliOptions.NoNodeReuse);
         // An ordinary step: the checks after it still run.
-        Assert.Contains(collection: runner.Steps, filter: static step => (step[0] == "branding"));
+        Assert.Contains(collection: runner.Steps, filter: static step => (step[0] == "architecture"));
     }
     [Fact]
     public void GpuWorkRunsOnlyWhenAskedFor() {

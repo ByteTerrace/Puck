@@ -11,7 +11,7 @@ namespace Puck.Cli.Architecture;
 // answers the questions a build failure cannot: what does the whole graph look like at once, which projects
 // hold a backend and by what permission, and what about this analysis is configuration-dependent.
 //
-// Exit 0 when everything checks, 1 when a check fails, 2 on a usage error or a missing repository root.
+// Exit 0 when everything checks, 1 when a check fails or the project map drifted, 2 when it cannot run.
 public static class ArchitectureCommand {
     private const string BackendsLayer = "Backends";
     private const string LayeringFenceClose = "```";
@@ -46,19 +46,18 @@ public static class ArchitectureCommand {
         _ = output.AppendLine(value: line.ToString().TrimEnd());
     }
     /// <summary>
-    /// Compares the generated layering block with the first <c>```text</c> fence under the Layering heading of
-    /// docs/project-map.md and returns the exit code: 0 when they match, 1 on drift or a missing block.
+    /// Writes the generated layering block over the first <c>```text</c> fence under the Layering heading of
+    /// docs/project-map.md, or under <paramref name="check"/> compares them, and returns the exit code: 0 written or
+    /// matched, 1 drift, 2 no map or no block.
     /// </summary>
-    private static int CheckProjectMap(string generated, string repositoryRoot) {
+    private static int ProjectMap(string generated, string repositoryRoot, bool check) {
         var path = Path.Combine(
             path1: repositoryRoot,
             path2: ProjectMapRelativePath
         );
 
         if (!File.Exists(path: path)) {
-            Console.Error.WriteLine(value: $"architecture: {ProjectMapRelativePath} is missing.");
-
-            return 1;
+            return CliExit.Refuse(verb: "architecture", what: ProjectMapRelativePath, why: "is missing.");
         }
 
         var text = File.ReadAllText(path: path).ReplaceLineEndings(replacementText: "\n");
@@ -67,9 +66,8 @@ public static class ArchitectureCommand {
             render: _ => generated.ReplaceLineEndings(replacementText: "\n").TrimEnd(trimChar: '\n'), generated: out var expected, startIndex: heading)) {
             return CliExit.Refuse(verb: "architecture", what: ProjectMapRelativePath, why: $"has no text block under {LayeringHeading}.");
         }
-        return CliGeneratedFile.WriteOrCheck(check: true, detail: string.Empty, relativePath: ProjectMapRelativePath, repositoryRoot: repositoryRoot,
-            source: "the project declarations", text: expected, verb: "architecture",
-            rewriteHint: "paste `puck architecture --map` over the Layering block") ? CliExit.Success : CliExit.Failed;
+        return CliGeneratedFile.WriteOrCheck(check: check, detail: string.Empty, relativePath: ProjectMapRelativePath, repositoryRoot: repositoryRoot,
+            source: "the project declarations", text: expected, verb: "generate project-map") ? CliExit.Success : CliExit.Failed;
     }
     private static bool ConditionalReferenceIn(string file) {
         foreach (var line in File.ReadLines(path: file)) {
@@ -156,7 +154,7 @@ public static class ArchitectureCommand {
 
         return output.ToString();
     }
-    private static void ReportBackendQuarantine(List<string> failures, ArchitectureModel model, StringBuilder output) {
+    private static void ReportBackendQuarantine(ArchitectureModel model, StringBuilder output) {
         _ = output.AppendLine(value: "## Backend quarantine").AppendLine();
 
         var backends = model.Projects.Values
@@ -233,7 +231,7 @@ public static class ArchitectureCommand {
         )}.");
         _ = output.AppendLine(value: "  This pass reflects ONE configuration. Those projects' graphs may differ in another.").AppendLine();
     }
-    private static void ReportDeclarations(List<string> failures, ArchitectureModel model, StringBuilder output) {
+    private static void ReportDeclarations(ArchitectureModel model, StringBuilder output) {
         _ = output.AppendLine(value: "## Declarations").AppendLine();
 
         foreach (var project in model.Projects.Values.OrderBy(
@@ -245,15 +243,31 @@ public static class ArchitectureCommand {
 
         _ = output.AppendLine();
     }
-    private static void ReportLayerGraph(List<string> failures, ArchitectureModel model, StringBuilder output) {
+    private static void ReportLayerGraph(ArchitectureModel model, StringBuilder output) {
         _ = output.AppendLine(value: "## Layer graph").AppendLine();
 
         var upward = model.Projects.Values.Sum(project => model.Check(project, model.Closure(project.Name).Select(name => model.Project(name: name)).ToArray(), project.Edges, project.Assemblies).Count(failure => failure.Code == "PUCKARCH001"));
 
         _ = output.AppendLine(value: $"  Upward edges across the transitive closure: {upward}.").AppendLine();
     }
-    private static void ReportProfiles(List<string> failures, ArchitectureModel model, StringBuilder output) {
+    private static void ReportProfiles(ArchitectureModel model, StringBuilder output) {
         _ = output.AppendLine(value: "## Lane profiles (forbidden edges)").AppendLine();
+
+        foreach (var (name, profile) in model.Profiles.Where(predicate: entry => model.Projects.ContainsKey(key: entry.Key))) {
+            var excluded = profile.Excluded(closure: model.Closure(name: name), layerOf: member => (model.Projects.TryGetValue(key: member, value: out var project) ? project.Layer : string.Empty));
+
+            _ = output.AppendLine(value: $"  {name,-30} {((excluded.Count == 0) ? "holds" : "BROKEN")}: {((profile.Allow.Count > 0) ? $"only {string.Join(separator: ", ", values: profile.Allow)}" : $"no {string.Join(separator: ", ", values: profile.Forbid)}")}");
+        }
+
+        _ = output.AppendLine();
+    }
+    // Every declared check: each project's closure against the policy, and each lane profile naming only projects and
+    // layer rows in scope, so a misspelt entry cannot forbid nothing silently.
+    private static List<string> Failures(ArchitectureModel model) {
+        var failures = model.Projects.Values.SelectMany(project => {
+            var closure = model.Closure(project.Name).Select(name => model.Project(name: name)).ToArray();
+            return model.Check(project, closure, project.Edges, project.Assemblies.Concat(closure.SelectMany(target => target.Assemblies))).Select(failure => $"{failure.Code}: {failure.Message}");
+        }).ToList();
 
         foreach (var (name, profile) in model.Profiles) {
             if (!model.Projects.ContainsKey(key: name)) {
@@ -261,61 +275,89 @@ public static class ArchitectureCommand {
 
                 continue;
             }
-
-            // An entry naming neither a project nor a layer row forbids nothing, so a misspelling cannot pass silently.
             foreach (var entry in profile.Forbid.Concat(second: profile.Allow).Where(predicate: entry => !model.Projects.ContainsKey(key: entry) && !model.Layers.Contains(value: entry, comparer: StringComparer.OrdinalIgnoreCase))) {
                 failures.Add(item: $"{name}'s profile names {entry}, which is neither a project in scope nor a layer row.");
             }
-
-            var excluded = profile.Excluded(closure: model.Closure(name: name), layerOf: member => (model.Projects.TryGetValue(key: member, value: out var project) ? project.Layer : string.Empty));
-
-            _ = output.AppendLine(value: $"  {name,-30} {((excluded.Count == 0) ? "holds" : "BROKEN")}: {((profile.Allow.Count > 0) ? $"only {string.Join(separator: ", ", values: profile.Allow)}" : $"no {string.Join(separator: ", ", values: profile.Forbid)}")}");
         }
 
-        _ = output.AppendLine();
-    }    private static int Run(bool check, bool map) {
-        if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
-            return 2;
+        return failures;
+    }
+    private static int ReportFailures(List<string> failures) {
+        Console.Error.WriteLine(value: $"architecture: {failures.Count} failing check(s).");
+
+        foreach (var failure in failures) {
+            Console.Error.WriteLine(value: $"  {failure}");
         }
 
+        return CliExit.Failed;
+    }
+    /// <summary>The <c>puck generate project-map</c> product: the layering block of docs/project-map.md.</summary>
+    public static CliGeneratedProduct Product { get; } = new(
+        Create: static () => CliOptions.CheckVerb(
+            checkDescription: $"Regenerate the layering block in memory and compare it with the one under {LayeringHeading} in {ProjectMapRelativePath}; write nothing, and exit 1 naming the first differing line.",
+            description: $"Write the layering block of {ProjectMapRelativePath} from each project's own <PuckLayer> declaration, or check it.",
+            name: "project-map",
+            run: ProjectMapInCheckout
+        ),
+        Run: ProjectMapInCheckout
+    );
+    private static int ProjectMapInCheckout(bool check) => (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)
+        ? ProjectMap(repositoryRoot: repositoryRoot, check: check)
+        : CliExit.Refused);
+    /// <summary>Writes the project map's layering block from the checkout's declarations, or compares it.</summary>
+    /// <param name="repositoryRoot">The checkout.</param>
+    /// <param name="check">Compare rather than write.</param>
+    /// <returns>0 written or matched; 1 drift; 2 no map or no layering block.</returns>
+    public static int ProjectMap(string repositoryRoot, bool check) => ProjectMap(
+        check: check,
+        generated: RenderLayeringBlock(model: ArchitectureModel.Load(repositoryRoot: repositoryRoot)),
+        repositoryRoot: repositoryRoot
+    );
+    /// <summary>Runs the verb over the checkout at <paramref name="repositoryRoot"/>.</summary>
+    /// <param name="repositoryRoot">The checkout: its build/Architecture.props, its projects and its project map.</param>
+    /// <param name="check">Run every declared check and compare the project map's layering block.</param>
+    /// <returns>0 every check passed; 1 a check failed or the block drifted; 2 the map has no block.</returns>
+    public static int Run(string repositoryRoot, bool check) {
         var model = ArchitectureModel.Load(repositoryRoot: repositoryRoot);
+        var failures = Failures(model: model);
 
-        if (map) {
-            Console.Out.Write(value: RenderLayeringBlock(model: model));
-
-            return 0;
-        }
-
+        // --check is the whole of what this verb can judge: the declared checks and the project map's layering block.
         if (check) {
-            return CheckProjectMap(
+            var mapped = ProjectMap(
+                check: true,
                 generated: RenderLayeringBlock(model: model),
                 repositoryRoot: repositoryRoot
             );
+
+            if (failures.Count > 0) {
+                _ = ReportFailures(failures: failures);
+            }
+            if (mapped == CliExit.Refused) {
+                return CliExit.Refused;
+            }
+            if ((failures.Count > 0) || (mapped != CliExit.Success)) {
+                return CliExit.Failed;
+            }
+            Console.Out.WriteLine(value: $"architecture: {model.Projects.Count} projects, every declared check passed and {ProjectMapRelativePath} matches. {GateNote}");
+
+            return CliExit.Success;
         }
 
-        var failures = model.Projects.Values.SelectMany(project => {
-            var closure = model.Closure(project.Name).Select(name => model.Project(name: name)).ToArray();
-            return model.Check(project, closure, project.Edges, project.Assemblies.Concat(closure.SelectMany(target => target.Assemblies))).Select(failure => $"{failure.Code}: {failure.Message}");
-        }).ToList();
         var output = new StringBuilder();
 
         ReportDeclarations(
-            failures: failures,
             model: model,
             output: output
         );
         ReportLayerGraph(
-            failures: failures,
             model: model,
             output: output
         );
         ReportBackendQuarantine(
-            failures: failures,
             model: model,
             output: output
         );
         ReportProfiles(
-            failures: failures,
             model: model,
             output: output
         );
@@ -326,53 +368,50 @@ public static class ArchitectureCommand {
 
         Console.Out.Write(value: output.ToString());
 
-        if (failures.Count == 0) {
-            // NOT the gate, and the line says so. The enforcement is PuckArchitectureGate, which runs in every
-            // in-scope project's build against the RESOLVED reference set; this verb reads csproj declarations and
-            // closes over @(ProjectReference). The difference is not cosmetic: a Puck assembly arriving by a path no
-            // ProjectReference declares is exactly what PUCKARCH006 exists to catch, and is exactly what this verb
-            // cannot see. A green line here must never be reported as the architecture holding.
-            Console.Out.WriteLine(value: $"architecture: {model.Projects.Count} projects, every declared check passed.");
-            Console.Out.WriteLine(value: "  This is a REPORT over declared references, not the gate. The gate is PuckArchitectureGate,");
-            Console.Out.WriteLine(value: "  which runs in each project's build over the RESOLVED reference set and catches edges that");
-            Console.Out.WriteLine(value: "  arrive by paths no ProjectReference declares. Build the solution to enforce.");
-
-            return 0;
+        if (failures.Count > 0) {
+            return ReportFailures(failures: failures);
         }
 
-        Console.Error.WriteLine(value: $"architecture: {failures.Count} failing check(s).");
+        // NOT the gate, and the line says so. The enforcement is PuckArchitectureGate, which runs in every
+        // in-scope project's build against the RESOLVED reference set; this verb reads csproj declarations and
+        // closes over @(ProjectReference). The difference is not cosmetic: a Puck assembly arriving by a path no
+        // ProjectReference declares is exactly what PUCKARCH006 exists to catch, and is exactly what this verb
+        // cannot see. A green line here must never be reported as the architecture holding.
+        Console.Out.WriteLine(value: $"architecture: {model.Projects.Count} projects, every declared check passed. {GateNote}");
 
-        foreach (var failure in failures) {
-            Console.Error.WriteLine(value: $"  {failure}");
-        }
-
-        return 1;
+        return CliExit.Success;
     }
 
+    // What a green line here does not prove, said wherever one is printed.
+    private const string GateNote = "This reads declared references; the enforcement is PuckArchitectureGate, which runs in each project's build over the RESOLVED reference set and catches edges no ProjectReference declares.";
+
     public static Command Create() {
-        var mapOption = new Option<bool>(name: "--map") {
-            Description = "Print only the layering block, generated from each project's own <PuckLayer> declaration, for docs/project-map.md.",
-        };
         var checkOption = new Option<bool>(name: "--check") {
-            Description = $"Compare the generated layering block with the one checked in under {ProjectMapRelativePath}; exit 1 on drift.",
+            Description = $"Run every declared check and compare the generated layering block with the one in {ProjectMapRelativePath}; exit 1 when either fails.",
         };
         var command = new Command(
-            description: "Report on the repository's project-layering policy.",
+            description: "Report on the repository's project-layering policy, or check it.",
             name: "architecture"
-        ) { mapOption, checkOption };
+        ) { checkOption };
 
-        CliOptions.Exclusive(command, mapOption, checkOption);
         command.Detail(detail: $"""
             The build-time gate is the authority; this verb explains it. Policy lives in
             build/Architecture.props; every project declares its own <PuckKind> and <PuckLayer>.
-            --map prints the layering block for {ProjectMapRelativePath}; --check fails when the
-            checked-in block no longer matches the declarations.
+            --check runs every declared check and fails when one fails or the layering block in
+            {ProjectMapRelativePath} no longer matches the declarations (`puck generate project-map`
+            writes it). Neither replaces the build's PuckArchitectureGate, which judges the RESOLVED
+            reference set.
+
+            Exit codes: 0 every check passed; 1 a check failed or the block drifted; 2 no repository
+            root, or {ProjectMapRelativePath} has no layering block.
             """);
 
-        command.SetAction(action: parseResult => Run(
-            check: parseResult.GetValue(option: checkOption),
-            map: parseResult.GetValue(option: mapOption)
-        ));
+        command.SetAction(action: parseResult => (CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)
+            ? Run(
+                check: parseResult.GetValue(option: checkOption),
+                repositoryRoot: repositoryRoot
+            )
+            : CliExit.Refused));
 
         return command;
     }

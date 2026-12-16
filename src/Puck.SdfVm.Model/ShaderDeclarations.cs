@@ -10,7 +10,7 @@ namespace Puck.SdfVm;
 public sealed record ShaderDeclaration(string Path, Func<string> Generate);
 /// <summary>
 /// The one list of every HLSL declaration the C# model owns, and the generator the kernel builds and
-/// <c>puck shaders generate</c> both run: <c>sdf-isa.hlsli</c> (<see cref="SdfIsaHlsl"/>), the field's dispatch and operand
+/// <c>puck generate shaders</c> both run: <c>sdf-isa.hlsli</c> (<see cref="SdfIsaHlsl"/>), the field's dispatch and operand
 /// includes (<see cref="SdfFieldHlsl"/>) and <c>sdf-render.hlsli</c>
 /// (<see cref="SdfRenderHlsl"/>), the bake's edge-root search (<see cref="SdfEdgeRoot.GenerateHlsl"/>), the sky's kind table
 /// (<c>sdf-sky-kinds.hlsli</c> and <c>sky/sdf-sky-kind-table.hlsli</c>, <see cref="SdfSkyKindsHlsl"/>), the R2 dither's
@@ -24,7 +24,7 @@ public sealed record ShaderDeclaration(string Path, Func<string> Generate);
 /// <para>The model compiles no shader, so a project whose kernels include these files generates them first: it
 /// references <c>Puck.Shaders.Generator</c>, whose build runs <see cref="Reconcile"/> over the tree before any kernel
 /// compiles. A file that already holds its text is left untouched, so an unchanged model recompiles no kernel.
-/// <c>puck shaders generate --check</c> holds the same list to the model, and to what git has staged.</para>
+/// <c>puck generate shaders --check</c> holds the same list to the model, and to what git has staged.</para>
 /// </summary>
 public static class ShaderDeclarations {
     /// <summary>The suffix of a generated interface include's file name.</summary>

@@ -5,11 +5,11 @@ using Puck.Cli.Docs;
 
 namespace Puck.Cli.Packaging;
 
-// The `puck packages` verb: enumerates every csproj under src/ that opts into packing (<IsPackable>true</IsPackable>,
+// The `puck generate packages` verb: enumerates every csproj under src/ that opts into packing (<IsPackable>true</IsPackable>,
 // see build/Packaging.targets) by the <PackageId> `dotnet pack` reads, and writes the site page's GENERATED package
 // section from that list, or checks it, through CliGeneratedFile.
 public static class PackagesCommand {
-    private static readonly string GeneratedBegin = MarkdownSyntax.GeneratedSectionBegin(source: "puck packages");
+    private static readonly string GeneratedBegin = MarkdownSyntax.GeneratedSectionBegin(source: "puck generate packages");
     private const string GeneratedEnd = MarkdownSyntax.GeneratedSectionEnd;
     private const string Page = "docs/site/index.html";
 
@@ -48,7 +48,7 @@ public static class PackagesCommand {
         var fullPath = Path.Combine(path1: repositoryRoot, path2: Page);
 
         if (!File.Exists(path: fullPath)) {
-            return CliExit.Refuse(verb: "packages", what: Page, why: "does not exist.");
+            return CliExit.Refuse(verb: "generate packages", what: Page, why: "does not exist.");
         }
 
         var text = File.ReadAllText(path: fullPath).ReplaceLineEndings(replacementText: "\n");
@@ -57,7 +57,7 @@ public static class PackagesCommand {
 
         if (!CliGeneratedSection.TryReplace(text: text, begin: (GeneratedBegin + "\n"), end: GeneratedEnd,
             render: indent => RenderSection(indent: indent, packages: packages), generated: out var generated)) {
-            return CliExit.Refuse(verb: "packages", what: Page, why: $"carries no '{GeneratedBegin}' … '{GeneratedEnd}' section.");
+            return CliExit.Refuse(verb: "generate packages", what: Page, why: $"carries no '{GeneratedBegin}' … '{GeneratedEnd}' section.");
         }
 
         return (CliGeneratedFile.WriteOrCheck(
@@ -67,11 +67,14 @@ public static class PackagesCommand {
             repositoryRoot: repositoryRoot,
             source: "the packable projects",
             text: generated,
-            verb: "packages"
+            verb: "generate packages"
         ) ? CliExit.Success : CliExit.Failed);
     }
 
-    public static Command Create() => CliOptions.CheckVerb(
+    /// <summary>The <c>puck generate packages</c> product.</summary>
+    public static CliGeneratedProduct Product { get; } = new(Create: Create, Run: Run);
+
+    private static Command Create() => CliOptions.CheckVerb(
         checkDescription: $"Regenerate the GENERATED package section of {Page} in memory and compare it; write nothing, and exit 1 naming the first differing line.",
         description: $"Write the published ByteTerrace.Puck.* NuGet package list into {Page}, or check it.",
         detail: $"""
