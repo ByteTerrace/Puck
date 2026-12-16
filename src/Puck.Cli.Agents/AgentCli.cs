@@ -120,6 +120,9 @@ public abstract class AgentCli {
     protected abstract void Read(JsonObject element, ReadState state);
     /// <summary>Reads a string member, or <see langword="null"/> when it is absent or not a string.</summary>
     protected static string? Text(JsonNode? node, string member) => ((node is JsonObject element) && element.TryGetPropertyValue(propertyName: member, jsonNode: out var value) && (value is JsonValue scalar) && scalar.TryGetValue(value: out string? text)) ? text : null;
+    /// <summary>Reads an id member, or <see langword="null"/> when it is absent, not a string or empty: a CLI that fails
+    /// before it opens a session reports the session's id as an empty string, which names nothing to continue.</summary>
+    protected static string? Id(JsonNode? node, string member) => ((Text(node: node, member: member) is { } id) && !string.IsNullOrWhiteSpace(value: id)) ? id : null;
     /// <summary>Reads a Boolean member, or <see langword="null"/> when it is absent or not a Boolean.</summary>
     protected static bool? Flag(JsonNode? node, string member) => ((node is JsonObject element) && element.TryGetPropertyValue(propertyName: member, jsonNode: out var value) && (value is JsonValue scalar) && scalar.TryGetValue(value: out bool flag)) ? flag : null;
     /// <summary>Clips <paramref name="text"/> to one line of at most <paramref name="length"/> characters.</summary>
@@ -154,7 +157,7 @@ public abstract class AgentCli {
             try { return Flag(node: JsonNode.Parse(json: result.Stdout), member: "loggedIn") ?? false; } catch (JsonException) { return false; }
         }
         protected override void Read(JsonObject element, ReadState state) {
-            state.Session ??= Text(node: element, member: "session_id");
+            state.Session ??= Id(node: element, member: "session_id");
             switch (Text(node: element, member: "type")) {
                 case "assistant":
                     if (element["message"]?["content"] is JsonArray content) {
@@ -213,7 +216,7 @@ public abstract class AgentCli {
         }
         protected override void Read(JsonObject element, ReadState state) {
             switch (Text(node: element, member: "type")) {
-                case "thread.started": state.Session ??= Text(node: element, member: "thread_id"); break;
+                case "thread.started": state.Session ??= Id(node: element, member: "thread_id"); break;
                 case "item.started":
                 case "item.completed":
                     var item = element["item"];
@@ -256,10 +259,11 @@ public abstract class AgentCli {
             .Select(selector: static fields => new AgentModel(DefaultEffort: null, Efforts: [], Name: fields[1].Trim(), Slug: fields[0].Trim()))];
         protected override void Read(JsonObject element, ReadState state) {
             switch (Text(node: element, member: "event")) {
+                case "init": state.Session ??= Id(node: element, member: "conversation_id"); break;
                 case "step_update":
                     var step = (element["step_update"] ?? element);
 
-                    state.Session ??= Text(node: step, member: "conversation_id");
+                    state.Session ??= Id(node: step, member: "conversation_id");
                     if (Text(node: step, member: "state") != "DONE") { break; }
                     switch (Text(node: step, member: "step_type")) {
                         case "tool":
@@ -274,7 +278,7 @@ public abstract class AgentCli {
                 case "result":
                     var result = (element["result"] ?? element);
 
-                    state.Session ??= Text(node: result, member: "conversation_id");
+                    state.Session ??= Id(node: result, member: "conversation_id");
                     state.Finished = true;
                     state.Succeeded = (Text(node: result, member: "status") == "SUCCESS");
                     state.Message = (Text(node: result, member: "response") ?? state.Message);
