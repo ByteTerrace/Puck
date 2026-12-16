@@ -15,7 +15,8 @@ description: >-
 | Architecture gate & closure | `ArchitectureModel`, `ArchitectureGraph`, `PuckArchitectureGate` (`build/Puck.Architecture.targets`, `build/Architecture.props`). Enforce policy over resolved transitive references; report declared edges separately. |
 | Build identity & stamps | `AssemblyReach`, `SourceTreeStamp`, `BuildStamp`, `MeshBuildIdentity` (include shared `build/` task sources in compile/cache inputs). |
 | CLI verbs & generated artifacts | `PuckRootCommand`, `SchemaCommand`, `DepsCommand`, `LockFiles`, `CliGeneratedSection`, `CliGeneratedFile`, `CandidateCliInstall`, `WorldPlayerCommand`, `ReleaseChannelHost`. |
-| Host admission & leases | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission`, `HostAdmission`, `HostIdleness`. |
+| Host admission & leases | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission`, `HostAdmission`, `HostIdleness`, and `LeaseCommand` (`puck lease`; `lease load` reads what admission judges). |
+| Checkout setup | `SetupCommand` (`puck setup`: the `.agents/skills` link and `core.hooksPath`). |
 | Confined I/O, atomic writes, Git/Markdown | `ConfinedDirectory`, `AtomicFile`, `PuckPaths`, `CliGit`, `MarkdownFence`; see [file and process helpers](references/file-helpers.md). |
 
 ## Hazards that bite

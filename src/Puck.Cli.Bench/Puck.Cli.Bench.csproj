@@ -17,7 +17,7 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Cli.Core/Puck.Cli.Core.csproj" />
-        <!-- benchmark idle: the still window's allocation ticks, read through host allocations' trace. -->
+        <!-- benchmark idle: the still window's allocation ticks, read through profile allocations' trace. -->
         <ProjectReference Include="../Puck.Cli.Gate/Puck.Cli.Gate.csproj" />
         <ProjectReference Include="../Puck.Cli.Runs/Puck.Cli.Runs.csproj" />
         <ProjectReference Include="../Puck.Cli.Worlds/Puck.Cli.Worlds.csproj" />

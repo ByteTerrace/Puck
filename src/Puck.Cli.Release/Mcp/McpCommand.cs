@@ -141,7 +141,7 @@ public static class McpCommand {
             reservation?.Dispose();
             build.Dispose();
 
-            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the whole of the start's {world.Wait.TotalSeconds:0}-second timeout, so no World was started. Retry the start when `puck host load` reports CAPACITY.");
+            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the whole of the start's {world.Wait.TotalSeconds:0}-second timeout, so no World was started. Retry the start when `puck lease load` reports CAPACITY.");
         } catch {
             reservation?.Dispose();
             build.Dispose();

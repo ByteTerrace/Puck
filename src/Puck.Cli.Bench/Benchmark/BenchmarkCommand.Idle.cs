@@ -5,7 +5,7 @@ using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
 using Puck.Abstractions;
 using Puck.Abstractions.Counting;
-using Puck.Cli.Host;
+using Puck.Cli.Profile;
 using Puck.Cli.Sweep;
 using Puck.Commands;
 using Puck.Launcher;
@@ -69,7 +69,7 @@ public static partial class BenchmarkCommand {
             The still window holds --ticks ticks with nothing sent but world.wait. Every count that moved is listed with
             its source and rate per iteration and per tick, sorted into work (should be zero), cadence (a count within one of
             the window's iterations or ticks: it counts frames or ticks themselves) and timings (a time unit). Unless
-            --no-trace, `host allocations`' trace (the runtime's allocation samples with stacks) runs from just after the
+            --no-trace, `profile allocations`' trace (the runtime's allocation samples with stacks) runs from just after the
             mark until the tick window closes, and the reading names the top allocating stacks, sites, types and threads,
             or says unreadable when the trace held no samples it could have.
             Each edit window (--state-edit, then --shape-edit) begins a world.iteration loop for its edit (live for the state
@@ -328,7 +328,7 @@ public static partial class BenchmarkCommand {
         return window;
     }
 
-    // Starts host allocations' trace of the World and runs the wait. The window stops the trace as its tick window closes,
+    // Starts profile allocations' trace of the World and runs the wait. The window stops the trace as its tick window closes,
     // so the readings after it stay out of the trace, and reads it last, once the rundown has been written.
     private static IdleTrace TraceWhile(string directory, SweepWorld live, Action wait) {
         var path = Path.Combine(directory, "still.nettrace");

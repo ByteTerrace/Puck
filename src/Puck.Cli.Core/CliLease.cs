@@ -16,6 +16,9 @@ public sealed class CliLease : IDisposable {
     /// queues are several deep, so refusing sooner throws away work that was only waiting its turn. A wait is never part
     /// of what a run's own timeout measures: the lease wait and the work under the lease have separate limits.</summary>
     public static readonly TimeSpan DefaultWait = TimeSpan.FromHours(hours: 2);
+    /// <summary>How long a quiet reservation waits, when its caller names no other, for the holders it drains to finish:
+    /// once queued it holds every other lane's new grants back, so its wait is short where an ordinary wait is long.</summary>
+    public static readonly TimeSpan QuietWait = TimeSpan.FromMinutes(minutes: 10);
 
     /// <summary>How often a wait that has said nothing new repeats where it stands, so a long queue is seen to be alive.</summary>
     private static readonly TimeSpan Heartbeat = TimeSpan.FromMinutes(minutes: 5);
@@ -38,7 +41,7 @@ public sealed class CliLease : IDisposable {
     /// <param name="wait">The maximum wait.</param>
     /// <param name="clock">The deadline and stale-age clock.</param>
     /// <param name="checkout">The checkout the holder works in, recorded beside its holder file and ticket so a reader
-    /// (<c>puck lanes</c>) can tell which worktree holds or waits for the lease whatever the holder is called.</param>
+    /// (<c>puck worktrees status</c>) can tell which worktree holds or waits for the lease whatever the holder is called.</param>
     /// <param name="cancellationToken">Cancels acquisition.</param>
     /// <param name="ancestor">Recognizes a live ancestor holder by PID and start ticks, allowing a serialized child lease.</param>
     /// <param name="lane">The lane the holder works for, which admission rotates between; null takes the holder's first word.</param>

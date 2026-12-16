@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
 using Microsoft.Win32.SafeHandles;
 
-namespace Puck.Cli.Host;
+namespace Puck.Cli.Profile;
 
 // Only the managed runtime knows which ranges are generation 3. Query the page state
 // in those ranges alone. OpenProcess needs query information, never memory read access.

@@ -18,8 +18,6 @@ using Puck.Cli.Firmware;
 using Puck.Cli.Format;
 using Puck.Cli.Gate;
 using Puck.Cli.Host;
-using Puck.Cli.Lanes;
-using Puck.Cli.Laws;
 using Puck.Cli.Locks;
 using Puck.Cli.Look;
 using Puck.Cli.Map;
@@ -28,6 +26,7 @@ using Puck.Cli.Motion;
 using Puck.Cli.NuGet;
 using Puck.Cli.Official;
 using Puck.Cli.Packaging;
+using Puck.Cli.Profile;
 using Puck.Cli.PublishRelease;
 using Puck.Cli.PullRequest;
 using Puck.Cli.Qualification;
@@ -37,7 +36,7 @@ using Puck.Cli.Search;
 using Puck.Cli.Shaders;
 using Puck.Cli.Sweep;
 using Puck.Cli.WasmStdlib;
-using Puck.Cli.WorktreeReport;
+using Puck.Cli.Worktrees;
 
 namespace Puck.Cli;
 
@@ -67,7 +66,7 @@ public static class PuckRootCommand {
         if (CliExtensions.TryCreateVerb(clock: clock, command: out var command, extension: verb.Extension, name: verb.Name, reason: out var reason)) { return command; }
         return new UnavailableVerb(description: verb.Description, name: verb.Name, reason: () => reason);
     }
-    // The bench lanes read the host through the probe `puck host load`, the gate and the leases use, made on first use so
+    // The bench lanes read the host through the probe `puck lease load`, the gate and the leases use, made on first use so
     // a verb that measures nothing never pays its process walk.
     private static BenchHostSample BenchHost() {
         Puck.Cli.Host.HostProbe? probe = null;
@@ -109,7 +108,6 @@ public static class PuckRootCommand {
         shaders.Subcommands.Add(ShadeCompileCommand.Create());
         Command[] verbs = (schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : [
             AffectedCommand.Create(),
-            AgentsCommand.Create(),
             ArchitectureCommand.Create(),
             ArtifactsCommand.Create(),
             .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
@@ -129,10 +127,7 @@ public static class PuckRootCommand {
             FormatCommand.Create(),
             GenerateCommand.Create(products: Products(clock: clock)),
             GateCommand.Create(clock: clock),
-            HostCommand.Create(),
-            LanesCommand.Create(clock: clock),
-            LawsCommand.Create(),
-            LeaseCommand.Create(admit: HostAdmission.For(clock: clock), clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
+            LeaseCommand.Create(clock: clock),
             LocksCommand.Create(),
             LookCommand.Create(),
             MeasureCommand.Create(clock: clock, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
@@ -141,17 +136,19 @@ public static class PuckRootCommand {
             MotionCommand.Create(),
             NuGetCommand.Create(),
             OfficialCommand.Create(),
+            ProfileCommand.Create(),
             PublishCommand.Create(),
             PullRequestCommand.Create(),
             QualifyCommand.Create(),
             ReferencesCommand.Create(),
             ScanCommand.Create(),
             SearchCommand.Create(),
+            SetupCommand.Create(),
             shaders,
             SweepCommand.Create(),
             SymbolCommand.Create(),
             WasmBuildCommand.Create(),
-            WorktreeReportCommand.Create(clock: clock),
+            WorktreesCommand.Create(clock: clock),
             WorldCommand.Create(clock: clock),
             .. WorldsRoot.Verbs(),
         ]);

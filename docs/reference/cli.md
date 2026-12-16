@@ -93,7 +93,6 @@ The index below links each verb to the section that explains what help cannot
 | Verb |
 |---|
 | [`puck affected`](#puck-affectedthe-checks-a-change-needs) |
-| [`puck agents`](#puck-agents-linknative-skill-discovery) |
 | [`puck anatomy`](#puck-anatomytype-anatomy) |
 | [`puck architecture`](../project-map.md) |
 | [`puck artifacts`](#automation-commands) |
@@ -119,10 +118,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck format`](#puck-formatthe-one-formatter) |
 | [`puck gate`](#puck-gatethe-change-scoped-gate) |
 | [`puck generate`](#puck-generatechecked-in-generated-files) |
-| [`puck host`](#puck-host-loadadmission-lines-for-the-machine) |
 | `puck kernel-statistics` |
-| [`puck lanes`](#puck-lanesone-line-per-worktree) |
-| [`puck laws`](#puck-laws-provea-law-against-its-fix) |
 | [`puck lease`](#puck-leaseshared-machine-work) |
 | [`puck library`](#puck-librarythe-standard-library) |
 | [`puck lint`](#the-puck-dsl-verbs) |
@@ -138,6 +134,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck nuget`](../contributing.md) |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) |
 | [`puck prewarm`](../../src/Puck.Cli.Worlds/PlayerDerivedProducts.cs) |
+| [`puck profile`](#puck-profile-heapthe-large-object-heap-of-another-process) |
 | [`puck publish`](#puck-publishunsigned-release-source-trees) |
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) |
 | [`puck qualify`](#puck-qualifypackage-qualification) |
@@ -145,12 +142,13 @@ The index below links each verb to the section that explains what help cannot
 | [`puck references`](#puck-referencessemantic-symbol-queries) |
 | [`puck scan`](#puck-scansource-sweep) |
 | [`puck search`](#puck-searchcontent-search) |
+| [`puck setup`](#puck-setuppreparing-a-checkout) |
 | [`puck shaders`](#puck-shadersshader-compilation) |
 | [`puck sweep`](#puck-sweepa-worlds-sweep) |
 | [`puck symbol`](#the-puck-dsl-verbs) |
 | [`puck test`](#puck-testtest-worlds) |
 | [`puck wasm`](../../wasm/README.md) |
-| [`puck worktree-report`](#puck-worktree-reportremoval-report) |
+| [`puck worktrees`](#puck-worktreesthe-repositorys-worktrees) |
 | [`puck world`](#automation-commands) |
 
 The index follows the root listing: every verb once, in the same order.
@@ -212,7 +210,7 @@ puck --version
 
 A running `puck` holds the installed tool, so close whatever launched one
 first: the editor's language server, an MCP client's server, a lead's
-`puck lanes --watch` monitor. The uninstall
+`puck worktrees status --watch` monitor. The uninstall
 otherwise fails with `The file exists` and leaves the earlier install in place.
 
 An agent reinstalls the global tool this way whenever it finds it stale (a
@@ -1301,8 +1299,8 @@ law requires every baseline check to have a baseline step.
 Before the solution build, affected run, each baseline check, selected canaries,
 each device suite, each counters
 workload and citations, admission uses
-[`puck host load`](#puck-host-loadadmission-lines-for-the-machine)'s default
-thresholds in-process. Disk decides: every heavy step waits while free disk is
+the thresholds [`puck lease load`](#puck-lease-loadthe-load-admission-judges)
+reads, in-process. Disk decides: every heavy step waits while free disk is
 under its pressure threshold (10 GB), since running out of disk is what fails a
 build or a heavy suite. Memory gates no step: a World's own memory account paces
 the memory it uses. CPU load only slows a step, so it is advisory: a step admitted while the
@@ -1340,96 +1338,9 @@ competing GPU work.
 
 Exit codes: 0 every step passed, 1 a step failed, 2 refused (invalid record,
 missing merge base, admission timeout, or a CLI running from the checkout).
-## `puck host load`—admission lines for the machine
+## `puck profile heap`—the large object heap of another process
 
-`puck host load` reports whether the machine an agent runs on has room for more
-work and whether its GPU is in use. It prints lines, each carrying the CPU
-figure, free memory, free disk on the working directory's drive and the
-number of MSBuild nodes left running for reuse:
-
-```text
-GPU idle cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
-GPU busy (<process> <pid>) cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
-PRESSURE <reason> cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
-CAPACITY cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
-```
-
-`--json` writes one JSON object per reading that prints a line instead: `at`,
-`cpuPercent` (the window's mean), `freeRamGb`, `freeDiskGb`, `starts` (each live start's
-`id`, `kind`, `cpuSeconds` and `idleSince`), `reuseNodes`, `gpuHolder`, `deviceTotalGb`,
-`deviceUsedGb`, `heavyTestHolder`, `admission` and `provenance`; a figure the platform did
-not report is `null`. Text readings add a `start` line for each live start after each
-transition: its kind, PID and CPU time, and the time it went idle when it has. Free
-memory is a reading only: no admission judges it, and no start is held back or refused for
-memory. The capacity lines judge CPU and disk pressure, and device admission separately
-checks GPU ownership.
-
-- `GPU busy` or `GPU idle` appears at the first reading and on every change
-  after. GPU work is the World (`Puck.World` or `Puck.World.dll`) when its
-  arguments open a device, or a test host for an assembly in
-  `HostProcesses.DeviceTestAssemblies`, whose
-  device laws open the GPU, when its arguments can select a `Gpu`-trait test.
-  A CLI verb is never GPU work itself: the World it starts holds the device,
-  under the GPU lease its World launch takes. `puck host load --help` prints the
-  device-law list as the code holds it.
-  A run carrying affected's CPU selection, `--filter-not-trait Category=Gpu`,
-  opens no device whatever else it filters, so it counts no GPU work; a run
-  with no such exclusion, or one reading a response file (`@file`), counts.
-  Builds, restores, MSBuild nodes, compilers and
-  shells never count, whatever project they name, and the verb never counts
-  itself. The classifier uses the running executable or managed entry assembly;
-  a `dotnet run` wrapper does not count; its World child counts once it starts.
-  Canary `--list` and `--plan`, `counters compare`, and help count no GPU work.
-- `PRESSURE` appears when free disk falls under `--pressure-disk`, and again when
-  the reasons change.
-- Otherwise `CAPACITY` appears when the CPU mean falls under `--capacity-cpu`, and
-  `LOADED` when that ends without pressure. Both wait for a full CPU window.
-  `PRESSURE` wins over `CAPACITY` within one reading.
-- Each line marks a transition: while a state holds, `--watch` prints nothing
-  more, so a watcher sees each change once.
-
-The default thresholds scale with the machine's logical processors
-(`HostLoadThresholds.For`). Memory gates no start: neither free memory nor the commit
-limit is judged, because the operating system grows its commit limit with the page file
-and a World's own memory account (`Puck.Hosting.Jobs.MemoryAccount`) paces the memory it
-uses. Free memory (Windows `ullAvailPhys`, the sum of the standby, free and zero lists;
-Linux `MemAvailable`) is printed as a reading. Capacity needs idle logical processors for
-the work being admitted: three, but never fewer than 40% of them nor more than half.
-Free disk below 10GB is pressure on every machine, because a build writes the
-same outputs whatever the machine's size. A hypothetical machine with six logical
-processors therefore has capacity with CPU below 50%. Options override these
-defaults, and `puck gate` and `puck affected` admit their heavy steps, `puck lease heavy`
-and `puck lease gpu` their commands, and the MCP server's `puck_world_start` its World
-(a windowed World as a device step, a headless one as an ordinary step) by the
-same machine thresholds, through one admission (`HostAdmission`). A start waits
-without an exclusive resource hold; leased starts retain their ticket while waiting,
-then are granted on a fresh, nonwaiting reading under the lease. The orchestration skill
-documents what an agent does on each line. `reuseNodes` counts MSBuild nodes a build or restore left running because
-it ran without `-nodeReuse:false`.
-
-Without `--watch` the verb takes one reading over one second, judges that
-reading's own CPU figure, and exits. With `--watch` it reads every
-`--interval` seconds (default 10) until cancelled, judges the CPU mean over the
-last `--window` readings (default 6), and prints a line only on a transition,
-so its output works as an event stream for a monitor. The readings are cheap
-operating-system queries: kernel CPU time, the memory status, the process list
-and each process's command line on Windows, and `/proc` on Linux. The verb
-starts no process and is never itself heavy or GPU work.
-
-Thresholds must be finite and nonnegative; `--capacity-cpu` must be at most 100.
-A `NaN` CPU reading cannot produce `CAPACITY`; a failed CPU reading
-stays in the mean until it leaves the window.
-An unreadable process command line cannot identify a managed entry assembly or
-CLI verb; a recognizable World apphost still counts by name. Test hosts run
-under `dotnet`, never their apphost, so a device-test run is recognized only
-from its command line.
-
-Exit codes: 0 done, 2 refused (invalid thresholds or an interval or window below
-1), 130 cancelled.
-
-## `puck host heap`—the large object heap of another process
-
-`puck host heap --pid <pid> [--min-mib <n>] [--depth <n>]` names the large object heap's
+`puck profile heap --pid <pid> [--min-mib <n>] [--depth <n>]` names the large object heap's
 tenants of another .NET process from the runtime's own heap dump, the technique
 `dotnet-gcdump` uses. The CLI opens an EventPipe session on the target's
 diagnostics port with the runtime provider's heap-collect and heap-dump
@@ -1466,9 +1377,9 @@ from `puck_world_start`.
 Exit codes: 0 done, 2 refused (the process exposes no diagnostics port or the
 runtime wrote no dump).
 
-## `puck host allocations`—what another process allocates, by stack
+## `puck profile allocations`—what another process allocates, by stack
 
-`puck host allocations (--pid <pid> [--seconds <n>] [--output <file>] | --trace <file>) [--thread <id>] [--from <s>] [--to <s>] [--focus <text>] [--top <n>]`
+`puck profile allocations (--pid <pid> [--seconds <n>] [--output <file>] | --trace <file>) [--thread <id>] [--from <s>] [--to <s>] [--focus <text>] [--top <n>]`
 attributes another .NET process's managed allocation by the runtime's own
 allocation samples. With `--pid` the CLI records an EventPipe session on the
 target's diagnostics port for `--seconds` (default 20) with the runtime
@@ -1498,9 +1409,9 @@ The target pays only the sampling, so a recording can run beside a
 Exit codes: 0 done, 2 refused (no diagnostics port, or the trace could not be
 read).
 
-## `puck host samples`—where another process's threads spend their time, beneath a frame
+## `puck profile samples`—where another process's threads spend their time, beneath a frame
 
-`puck host samples (--pid <pid> [--seconds <n>] [--output <file>] | --trace <file>) [--thread <id>] [--focus <text>] [--depth <n>] [--leaves <n>] [--from <s>] [--to <s>] [--top <n>]`
+`puck profile samples (--pid <pid> [--seconds <n>] [--output <file>] | --trace <file>) [--thread <id>] [--focus <text>] [--depth <n>] [--leaves <n>] [--from <s>] [--to <s>] [--top <n>]`
 attributes another .NET process's thread time by the runtime's sample
 profiler. With `--pid` the CLI records an EventPipe session on the target's
 diagnostics port for `--seconds` (default 6) with the sample profiler, plus
@@ -1528,136 +1439,6 @@ WorldViewGraphHost.CompleteFootprints --depth 2` on the World's frame thread.
 
 Exit codes: 0 done, 2 refused (no diagnostics port, or the trace could not be
 read).
-
-## `puck laws prove`—a law against its fix
-
-`puck laws prove <law>` shows that a law fails without its fix and passes
-with it, and prints the evidence for the commit that lands them. The law is a
-test name of dotted identifiers, `Class` or `Class.Method`, matched anywhere in
-each test's fully qualified method name (`--filter-method "*<law>*"`); its project is the test project whose sources
-declare that class, or `--project`.
-
-Repeat `--also-law <Class[.Method]>` to prove independent selectors in that same
-project against one withheld fix. Each side builds the project once, then runs
-each selector separately against those binaries with its own report. Every
-selector must execute at least one test and fail without the fix; a failure in
-another selector cannot supply its evidence. The restored side must run the same
-tests for each selector and pass them all. Duplicate or overlapping selections,
-different owning projects, skipped tests and incomplete reports are refused.
-Use separate proofs for different projects or mutations that mask each other.
-
-The fix is one of:
-
-- `--fix <revision>`: the commit's first-parent change, reversed three-way
-  over `HEAD` on every path it changes outside `tests/`, so a law the commit
-  adds stays in place. The commit must be in `HEAD`'s history. `--file-list`
-  narrows the reversal to the listed paths, which the commit must change.
-- `--file-list <json>` alone: the working tree's uncommitted change to the
-  listed paths, each put back to `HEAD` (a path `HEAD` lacks is removed).
-
-The proof never touches the working tree. It keeps one persistent proof clone
-per repository under `law-trees` in the [per-user Puck
-directory](../contributing.md), in a subdirectory
-named by the first 16 hexadecimal digits of the SHA-256 of the repository's common
-Git directory (`git rev-parse --git-common-dir`, case folded on Windows), so every
-worktree of one repository shares one clone. The name is short because the
-clone's own build writes deep paths (the Azure Functions worker extension builds
-under `obj`), and Windows refuses a copy past 260 characters unless long paths
-are enabled. The clone is made from that common Git
-directory and shares its objects through alternates; it is never a worktree
-and never registers in the caller's worktree list. Leasing a clone stamps its lease
-and keeps it and the most recently leased other clone, removing the rest once
-their own leases can be taken, so a clone another proof holds stays and the clone
-of a repository that is gone ages out.
-
-Each proof fetches the caller's `HEAD` by object id, checks it out detached,
-removes untracked files Git does not ignore, and mirrors the caller's
-uncommitted and untracked files. Ignored managed build outputs stay in the clone at
-the paths where MSBuild produced them. Nothing copies or links the caller's
-`obj` or `bin`. The clone's ordinary shader build reaches the same default
-per-user shader cache as the caller. Valid entries with matching closures,
-options, and toolchain publish without DXC; missing or invalid entries compile
-([freshness](shaders.md#freshness)). A cache override passed only to the caller's
-build is not forwarded to the proof. Git rewrites changed
-tracked files; unchanged files retain their timestamps, so MSBuild's ordinary
-incremental checks apply.
-Each native proof build uses one MSBuild node (`-m:1`), disables build servers
-and forbids node reuse. Shader compiles still run on the cores MSBuild grants.
-
-There the proof withholds the fix, builds the law's project in Release and
-runs the law, which must fail. It then restores the fix, builds and runs
-again, and the law must pass. Rewritten inputs are touched newer than the
-tree's outputs before each build, including after restoring the fix. Each
-side builds only the selected project's dependency closure, never the
-solution, once for all tests the law name selects. Outcomes come from the test run's
-TRX report together with the process's completion verdict. A run that selects
-no test, skips a selected test, aborts or executes different tests between legs
-is refused. Both legs execute the same tests, and every selected test must
-finish with a passed or failed outcome; an explicit test the run did not opt into
-was never selected. Caller Git hooks are disabled, and
-projects outside the proof tree and links in it are refused.
-
-An exclusive lock file beside the clone leases it for the whole proof. A
-concurrent proof immediately falls back to a fresh detached scratch worktree
-and reports the cold build on standard error. A missing or corrupt clone,
-or one whose origin names another caller, is recreated cold. If the cache
-cannot be opened or repaired, the proof also uses the scratch fallback.
-
-A failed build naming a corrupt reference assembly with `CS0009` can retain
-an interrupted build's `obj` output. The proof runner and CLI project builds
-keep that first failure in a `reference-recovery.build.log`, remove only the
-diagnosed `obj/.../ref` or `refint` directories inside their build tree, and
-retry once within the original build deadline. Outside paths, links and
-assemblies with readable managed metadata refuse recovery. A retry that fails
-remains a failed build, and no test runs against it. Proof work counts include
-both attempts; a missing or malformed report from either attempt refuses the
-proof even when its retry builds successfully.
-
-Cancellation kills and waits for the active child process before cleanup.
-The persistent clone survives success, refusal, exceptions and cancellation;
-per-proof scratch holds results, build counts, patches and the empty hooks
-directory and is removed on every outcome. A fallback worktree and only its
-own registration are removed too. Git operations enable long-path support
-for that command alone. Cleanup never prunes another worktree's registration.
-A cleanup failure is reported on standard error with the failed operation and
-scratch directory;
-files or the proof's registration may remain. Cleanup never changes the exit
-code, which reports the proof, even if standard error cannot receive the warning.
-
-Each side reports this stable work-count line on standard error (the second
-side says `with the fix restored`):
-
-```text
-laws prove: built with the fix withheld: <n> project(s) compiled, <m> up to date, <t> target(s)
-```
-
-Counts come from MSBuild events across the selected closure, including restore.
-A compiled project executes a C#, F# or Visual Basic compiler task; an
-up-to-date project skips `CoreCompile` because its outputs are current and
-executes no compiler task in any of its target frameworks. Projects are
-counted distinctly, and targets count executions, excluding skipped targets.
-A failed build's partial counts do not establish a proof. A successful build
-without a valid count report is refused.
-
-```text
-Law: BackgroundBuildLawTests (tests/Puck.Hosting.Tests/Puck.Hosting.Tests.csproj)
-Withheld: <commit> hosting: keep a canceled build's source alive until its callbacks finish
-  docs/reference/hosting.md
-  src/Puck.Hosting/BackgroundBuild.cs
-Without the fix: 1 of 3 failed
-  Puck.Hosting.Tests.BackgroundBuildLawTests.CancelKeepsACompletedBuildUntilItsCallbacksFinish: Assert.True() Failure
-With the fix: 3 of 3 passed
-```
-
-A law that passes with the fix withheld cannot fail and exits 1, as does one
-that fails with the fix in place. A build that fails in either phase is
-refused with its errors, never read as the law failing: when the law itself
-calls what the fix added, narrow the withheld paths with `--file-list` to the
-change the law judges.
-
-Exit codes: 0 proven, 1 cannot fail or fails with the fix, 2 refused (a build
-failed, the test run cannot be judged, or the fix cannot be withheld), 130
-cancelled after cleanup.
 
 ## `puck canary`—real-World behavioral proofs
 
@@ -3565,7 +3346,7 @@ puck benchmark idle --headless --no-trace
 - **The still window** holds `--ticks` ticks (default 600). Every count that moved is listed with its source and its rate
   per iteration and per tick, under `work` (should be empty), `cadence` (a count within one of the window's iterations or
   ticks, since the counters are read one console command from each edge) or `timings` (a time unit). Unless
-  `--no-trace`, the [`host allocations`](#puck-host-allocationswhat-another-process-allocates-by-stack) trace runs from
+  `--no-trace`, the [`profile allocations`](#puck-profile-allocationswhat-another-process-allocates-by-stack) trace runs from
   just after the mark until the tick window closes, and `allocations` names the sampler it read and the top `--top`
   allocating stacks (`Paths`: engine frames from the allocating site outward), sites, types and threads. It says
   `unreadable` instead of reading zero when the trace held no allocation events, or sampled nothing while the frame
@@ -3651,7 +3432,7 @@ Before it takes the lease, `run` prints an estimate of the drain: for each reque
 
 ### Reading provenance
 
-Every reading Puck's tools produce carries one stamp (`Puck.Hosting.ReadingProvenance`): the commit the binaries were built from and whether the build inputs were dirty (`BuildStamp`, embedded at build time as `"Puck.SourceRevision"` and `"Puck.SourceTree"` in the executable's runtime configuration by `build/SourceTreeStamp.cs`), where the checkout stands (its head, its tree and its distance behind `origin/<integration branch>`), the machine and device profile, the foreign load (CPU every other process used over the window, read from the operating system's counters, `ForeignLoad`), and whether the subject was settled at the window's opening and close (the settled definition). A timing reading (a frame time, a GPU pass time, a bake's or an edit loop's seconds, a benchmark, a bench lane, a `puck measure` sample) also carries a quiet stamp (`Puck.Hosting.QuietWindow`): it is `quiet` only when the process that took it held, or ran beneath, the machine's [quiet reservation](#puck-lease-quieta-settle-window) from before the window opened to its close, and the foreign load above the reservation's settle baseline stayed under `ForeignLoad.LimitCores` (`ForeignLoad.DisturbedShare` of the machine's logical processors, at least `ForeignLoad.DisturbedFloorCores`). Otherwise it reads `no verdict: shared machine (...)`, naming the other lease holders, the load and the programs that used most. Every way to stamp a reading asks whether it is a timing, so no instrument can stamp one without the test; a count (`world.counters since`) carries no quiet stamp. The reservation is read from the lease directory and the operating system's process tree, never from anything a caller asserts: `puck lease quiet -- <command>`, `puck measure run`, `puck measure experiment run`, and a World started with `puck_world_start`'s `measure: true` hold it, and the World and every process beneath them—including bench and World processes running inside a frozen measurement tree inside the checkout (`LeaseFiles.RootOf`)—read it as theirs, while `puck measure` preserves any non-quiet child verdict so parent and child never disagree. A reading whose timing window was not quiet, whose foreign load passes its limit or is unknown, or which was not settled at both ends is partial: its line starts `PARTIAL, no verdict:` with the reasons, its JSON says `"usable": false`, and no comparison uses it. It is printed by the World's `[sdf.mesh-bake] done` line, `host.frames` (its rolling window opens at `host.frames reset`, at the host's start until one; its tick window at `ticks begin`), `world.counters since`, `world.benchmark`'s run report, `puck benchmark` and its idle mode, every `puck bench` report (`hostLoad.provenance`), `puck host load`, and `puck measure`; `world.gpu-timing`, `world.iteration` and `puck test`'s leg times print the quiet stamp alone.
+Every reading Puck's tools produce carries one stamp (`Puck.Hosting.ReadingProvenance`): the commit the binaries were built from and whether the build inputs were dirty (`BuildStamp`, embedded at build time as `"Puck.SourceRevision"` and `"Puck.SourceTree"` in the executable's runtime configuration by `build/SourceTreeStamp.cs`), where the checkout stands (its head, its tree and its distance behind `origin/<integration branch>`), the machine and device profile, the foreign load (CPU every other process used over the window, read from the operating system's counters, `ForeignLoad`), and whether the subject was settled at the window's opening and close (the settled definition). A timing reading (a frame time, a GPU pass time, a bake's or an edit loop's seconds, a benchmark, a bench lane, a `puck measure` sample) also carries a quiet stamp (`Puck.Hosting.QuietWindow`): it is `quiet` only when the process that took it held, or ran beneath, the machine's [quiet reservation](#puck-lease-quieta-settle-window) from before the window opened to its close, and the foreign load above the reservation's settle baseline stayed under `ForeignLoad.LimitCores` (`ForeignLoad.DisturbedShare` of the machine's logical processors, at least `ForeignLoad.DisturbedFloorCores`). Otherwise it reads `no verdict: shared machine (...)`, naming the other lease holders, the load and the programs that used most. Every way to stamp a reading asks whether it is a timing, so no instrument can stamp one without the test; a count (`world.counters since`) carries no quiet stamp. The reservation is read from the lease directory and the operating system's process tree, never from anything a caller asserts: `puck lease quiet -- <command>`, `puck measure run`, `puck measure experiment run`, and a World started with `puck_world_start`'s `measure: true` hold it, and the World and every process beneath them—including bench and World processes running inside a frozen measurement tree inside the checkout (`LeaseFiles.RootOf`)—read it as theirs, while `puck measure` preserves any non-quiet child verdict so parent and child never disagree. A reading whose timing window was not quiet, whose foreign load passes its limit or is unknown, or which was not settled at both ends is partial: its line starts `PARTIAL, no verdict:` with the reasons, its JSON says `"usable": false`, and no comparison uses it. It is printed by the World's `[sdf.mesh-bake] done` line, `host.frames` (its rolling window opens at `host.frames reset`, at the host's start until one; its tick window at `ticks begin`), `world.counters since`, `world.benchmark`'s run report, `puck benchmark` and its idle mode, every `puck bench` report (`hostLoad.provenance`), `puck lease load`, and `puck measure`; `world.gpu-timing`, `world.iteration` and `puck test`'s leg times print the quiet stamp alone.
 
 The verbs that run Worlds refuse a `--world-artifact` that sits in a checkout and was built from another tree (`binaries built at X, tree at Y`); a build outside any checkout (a frozen measurement side, a player install) is the caller's on purpose. Every test assembly checks the same at startup (`tests/Shared/BuildMatchesTree.cs`) and exits 86 naming both trees, so `dotnet test --no-build` over stale binaries fails at once instead of reporting phantom failures.
 
@@ -5746,33 +5527,84 @@ repository root not found, or a destination directory missing.
 
 ---
 
-## `puck worktree-report`—removal report
+## `puck worktrees`—the repository's worktrees
 
-`puck worktree-report --into <branch>` helps a lead review accumulated local
-branches and worktrees before removing them. `--into` is the required
-integration branch's exact name, local or remote-tracking (`origin/main`), with
-no default. An exact local name takes precedence over a remote-tracking name.
-Tags, bare commits, revision expressions and paths are refused. The command is
-report-only: it never
-deletes, prunes, fetches, pushes, or writes refs, objects, configuration, or
-indexes, and it never contacts a remote. Removal remains a human or lead act.
+`puck worktrees` reads the repository's worktrees and changes nothing. Both
+subcommands measure against one integration branch, `--base`: a local branch or
+a remote-tracking one (`origin/main`), named exactly, a local branch winning
+over a remote-tracking one of the same name. It defaults to the branch the main
+checkout holds, from whichever worktree the verb runs in. A tag, a bare commit,
+a revision expression or a path names no branch and is refused (exit 2).
 
-Stdout contains one indented JSON document with `into`, `entries`, and `errors`.
-Each local branch has an entry; a checked-out branch carries its worktree in
-that entry, and a detached worktree has its own entry with `branch: null`.
-If a branch is checked out in several worktrees, each worktree is retained.
-Entries sort ordinally by branch name, or by the full forward-slashed worktree
-path for a detached tree, then by worktree path. Member order is stable.
+### `puck worktrees status`—one line per worktree
+
+`puck worktrees status` is the lead's roster: one line per worktree (the main
+checkout first, then by name), read in a few seconds however large the
+worktrees are. It walks no build output or source tree: it asks git for each
+worktree's state with read-only calls and stats the git index, the HEAD log, the
+changed files and the worktree's `.claude/scratch/` entries (top level only). It
+changes nothing, the lease queue included.
+
+```text
+active  <name>  <branch>  ahead <n> files <n> commit <age> "<subject>" write <age> lease gpu:queued#<ticket>(<turn>/<lanes>,ahead <n>)
+```
+
+- `ahead` counts commits on the worktree's HEAD that `--base` lacks; `files`
+  counts paths with a staged or unstaged change.
+- `commit` is the last commit's age and subject.
+- `write` is the age of the newest write among the git index, the git log of
+  `HEAD`, the changed files and the scratch entries.
+- `lease` lists the `gpu`, `heavy` and `build` leases the worktree holds
+  (`gpu:holding`) or waits for (`gpu:queued#5(2/3,ahead 4)`: ticket 5, its
+  lane's turn 2 of 3 in the round, four admissions before it). A holder or
+  waiter belongs to the worktree whose path it recorded as its checkout,
+  whatever its holder name; one whose CLI recorded no checkout is matched by its
+  lane name against the worktree name, the branch, or the branch's last segment.
+  A holder counts only while a process holds the lease's guard lock.
+- The first column is `main`, `active`, `missing` (a registered worktree whose
+  directory is gone), or `STALL`: a worktree other than the main checkout that
+  has written nothing for `--stall` minutes (default 30) while it neither holds
+  a lease nor waits for one.
+
+`--json` writes one JSON object per worktree instead: the row's members with
+`base`, `now`, `stallMinutes` and each age in seconds; it does not combine with
+`--watch`. `--watch <minutes>` polls every `--interval` seconds (default 30) for
+that long (0 until cancelled), prints one summary line, then one line per
+change: a worktree stalling or resuming, a lease use changing, a worktree
+appearing or leaving. Run it as the lead's one background monitor. Exit 0; 2
+for a bad option or `--base`, or a directory that is no git worktree.
+
+### `puck worktrees landed`—what is safe to remove
+
+`puck worktrees landed` helps a lead review accumulated local branches and
+worktrees before removing them. It never deletes, prunes, fetches, pushes, or
+writes refs, objects, configuration, or indexes, and it never contacts a remote.
+Removal remains a human or lead act.
+
+It prints a table: a header, one row per local branch (a checked-out branch
+carries its worktree; a branch checked out in several worktrees has a row per
+worktree) and one per detached worktree, sorted ordinally by branch name, or by
+the full forward-slashed worktree path for a detached tree, then by worktree
+path; then one `error:` line per inventory error and a summary line, `<n> of <m>
+removable against <base>.` The columns are `REMOVABLE`, `BRANCH`, `LANDED`,
+`UNLANDED`, `DIRTY` (`<modified>+<untracked>`), `AGE` (whole days), `WORKTREE`
+and `BLOCKERS`.
+
+`--json` writes one JSON object per row instead, then one per error (`base` and
+`error`). A row's object holds `base`, `branch` (null for a detached
+worktree), `worktree`, `head`, `landed`, `unlanded`, `dirty`, `lastCommit`,
+`ageDays`, `upstream`, `locked`, `prunable`, `unreadable`, `removable` and
+`blockers`, in that order.
 
 The `landed` field checks the worktree or branch `head` in this order:
 
-- `ancestor`: the head is an ancestor of the integration branch.
-- `patch-equivalent`: `git cherry <into> <head>` contains no `+` commits and
-  `<into>..<head>` contains no merge commits;
-  individual commits have equivalent patches on the integration branch.
+- `ancestor`: the head is an ancestor of the base.
+- `patch-equivalent`: `git cherry <base> <head>` contains no `+` commits and
+  `<base>..<head>` contains no merge commits;
+  individual commits have equivalent patches on the base.
   Cherry omits merges, so it cannot establish that merge-resolution work lands.
 - `squash-equivalent`: the stable patch id of `git diff <merge-base> <head>`
-  matches the patch id of one commit on `<merge-base>..<into>`. This recognizes
+  matches the patch id of one commit on `<merge-base>..<base>`. This recognizes
   a branch whose multiple commits land together as one squash commit.
 - `no`: none of those checks establishes that the work has landed.
 
@@ -5787,17 +5619,17 @@ strings, or null when none is configured. No fetch refreshes those values.
 `locked` and `prunable` contain Git's reasons when present, including an empty
 string for a flag without a reason. Missing directories and Git read failures
 remain listed with an `unreadable` reason. Unknown history values are null
-and `landed` is `no`. Inventory warnings or a failed worktree inventory appear in
-`errors` and block removal of every branch because its checkout status is unknown.
+and `landed` is `no`. Inventory warnings or a failed worktree inventory are
+errors and block removal of every branch because its checkout status is unknown.
 
 `removable` is true only for landed, clean, readable entries that are unlocked
 and protect neither the main worktree nor its branch nor the integration branch,
-which for a remote-tracking `--into` is its local counterpart: `origin/main`
+which for a remote-tracking base is its local counterpart: `origin/main`
 protects `main`, while a lane that only tracks `origin/main` is not protected.
 The counterpart comes from locally configured fetch mappings, including custom
 destinations and remote names containing slashes. A symbolic remote ref uses its
-target's mapping. Missing or ambiguous counterpart mappings appear in `errors`
-and block every removal because the integration branch's local name is unknown.
+target's mapping. Missing or ambiguous counterpart mappings are errors and block
+every removal because the integration branch's local name is unknown.
 `blockers` uses these stable spellings, in this order when applicable:
 `unlanded`, `dirty`, `locked`, `main-worktree`, `integration-branch`,
 `main-worktree-branch`, `unreadable`. A prunable flag alone does not grant removal.
@@ -5810,66 +5642,9 @@ refuses a partial clone (`extensions.partialClone` or a `remote.<name>.promisor`
 setting).
 
 Exit **0** means the report is produced, even with no removable entries or with
-unreadable worktrees. Missing or unknown `--into`, failure to read the local
-branch inventory, or a partial clone under a git without `--no-lazy-fetch` exits
-**2** with a reason on stderr.
-
-## `puck lanes`—one line per worktree
-
-`puck lanes` is the lead's lane roster: one line per worktree (the main
-checkout first, then by name), read in a few seconds however large the
-worktrees are. It is report-only and changes nothing, the lease queue included.
-It walks no build output or source tree: it asks git for each worktree's state
-with read-only calls and stats the git index, the changed files, the worktree's
-`.claude/scratch/` entries (top level only) and the lane's log.
-
-```text
-active  <name>  <branch>  ahead <n> files <n> commit <age> "<subject>" write <age> log <age> lease gpu:queued#<ticket>(<turn>/<lanes>,ahead <n>) brief <id> done
-```
-
-`--json` writes one JSON object per lane instead: the row's members with
-`base`, `now`, `stallMinutes` and each age in seconds; it does not combine with
-`--watch`.
-
-- `ahead` counts commits on the branch that `--base` (default:
-  the branch the main checkout holds) lacks, and a `--base` that names no commit
-  is refused (exit 2); `files` counts paths with a staged or unstaged change.
-- `commit` is the last commit's age and subject; `brief` is the last `Brief:`
-  trailer between the base and HEAD.
-- `write` is the age of the newest write among the git index, the git log of
-  `HEAD`, the changed files, the scratch entries and the lane's log.
-- `log` is `.claude/scratch/<name>.log` (or `<branch>.log`) in the worktree or
-  the main checkout: its age, and its final `codex exit N` or `agy exit N` line
-  when the log ends with one.
-- `lease` lists the `gpu`, `heavy` and `build` leases the lane holds
-  (`gpu:holding`) or waits for (`gpu:queued#5(2/3,ahead 4)`: ticket 5, the
-  lane's turn 2 of 3 in the round, four admissions before it). A holder or
-  waiter belongs to the worktree whose path it recorded as its checkout,
-  whatever its holder name; one whose CLI recorded no checkout is matched by its
-  lane name against the worktree name, the branch, or the branch's last segment.
-  A holder counts only while a process holds the lease's guard lock.
-- `mode findings-only` marks a lane that delivers a report instead of commits:
-  its `.claude/scratch/<name>.task` file holds `mode: findings-only` (and may
-  name `report: <path>`), or its log's Codex header names a read-only sandbox.
-  Its report is that path, else `.claude/scratch/<name>-findings.md` in the
-  worktree or the main checkout; `report <path>` shows it once it is a
-  non-empty file.
-- The first column is the lane's state, what it delivered before whether its
-  process ended: `done` or `blocked` (the last commit's `Brief:` trailer);
-  `reported` (a findings-only lane's report); `exited` (the log ends with an
-  exit line and nothing was delivered, which `--watch` says); `active`; `main`;
-  or `STALL`, an active lane that shows no progress for `--stall` minutes
-  (default 30) while it neither holds a lease nor waits for one. A writer's
-  progress is its newest write; a findings-only lane writes nothing until it
-  reports, so its progress is its log's growth, and one whose log is still
-  empty is never marked.
-
-`--json` prints the same rows as one JSON document with ages in seconds.
-`--watch <minutes>` polls every `--interval` seconds (default 30) for that long
-(0 until cancelled), prints one summary line, then one line per change: a lane
-finishing, stalling or resuming, a lease changing, a lane appearing or leaving.
-Run it as the lead's one background monitor. Exit 0; 2 for a bad option or a
-directory that is no git worktree.
+unreadable worktrees. A `--base` that names no local or remote-tracking branch,
+failure to read the local branch inventory, or a partial clone under a git
+without `--no-lazy-fetch` exits **2** with a reason on stderr.
 
 ## `puck generate branding`—maintained assets
 
@@ -5902,7 +5677,7 @@ Run `puck lease gpu --holder <lane> [--lane <lane>] [--wait <seconds>] [--exclus
 
 The GPU lease is shared with other admitted device holders unless `--exclusive` (a timing leg) keeps it to itself; the same disk, CPU and device admission applies to every holder. Full CPU-heavy suites still take the heavy lease too. A verb that starts a device World takes this same lease through its World launch, nesting under a `puck lease gpu` it runs beneath.
 
-The main checkout, found through Git's common directory, owns `.claude/leases/<name>/holder` for all its worktrees. The holder records the holder name, UTC acquisition time, process ID and process start ticks on four lines, and the lane on a fifth only when it is not the holder's first word; it is replaced whole, so a reader never sees it half written. The checkout the holder works in is recorded beside it, in `<name>/checkout`, and a ticket's in `<name>.checkouts/<ticket>`, each with its owner's process ID and start ticks, so a file a crashed holder or waiter left is never read for the next one. A persistent sibling `<name>.guard` file is held exclusively for the command's lifetime; it is not removed, because replacing the locked file would let competing processes lock different files. The holder directory is removed on exit, including child failure and Ctrl+C. A taken lease refuses immediately unless `--wait` supplies a nonnegative number of seconds. Waiting uses the CLI clock.
+The main checkout, found through Git's common directory, owns `.claude/leases/<name>/holder` for all its worktrees. The holder records the holder name, UTC acquisition time, process ID and process start ticks on four lines, and the lane on a fifth only when it is not the holder's first word; it is replaced whole, so a reader never sees it half written. The checkout the holder works in is recorded beside it, in `<name>/checkout`, and a ticket's in `<name>.checkouts/<ticket>`, each with its owner's process ID and start ticks, so a file a crashed holder or waiter left is never read for the next one. A persistent sibling `<name>.guard` file is held exclusively for the command's lifetime; it is not removed, because replacing the locked file would let competing processes lock different files. The holder directory is removed on exit, including child failure and Ctrl+C. `--wait` bounds the acquisition: by default `CliLease.DefaultWait` (two hours), the wait every heavy verb takes (`HeavyLease.WaitOption`), and `--wait 0` refuses at once when the lease is taken. Waiting uses the CLI clock.
 
 The `build` lease takes one holder. The `gpu` and `heavy` leases take up to `LeaseFiles.SharedSlots` holders at once each, one per slot directory (`heavy`, then `heavy.2`, `heavy.3` and on; `gpu`, `gpu.2` and on), each with its own guard, holder and sidecars; the queue and rotation stay the lease's, shared by every slot, so lanes rotate through one queue however many holders run. How many run is host admission's decision (below): a start is granted a free slot when the disk has room, the CPU has room beside another heavy hold and, for a device start, the GPU's video memory is not full. `puck lease heavy --exclusive` and `puck lease gpu --exclusive` wait until no slot is held, take the first, and keep every other slot empty while they run; a quiet window drains every slot the same way. A hold taken without an admission (a raw `CliLease` acquisition) is exclusive too, since nothing measured whether a second would fit. Each holder records a hold sidecar beside it, `<slot>/hold` (its process ID and start ticks, whether host admission granted it, whether its work opens a device, and whether it is exclusive), read only for the holder it names. `CliLease.AdmittedHolds` lists those of the gpu and heavy slots for every other process's host admission, and `puck lease list` prints every holder of a lease, with `, exclusive` on an exclusive gpu or heavy one.
 
@@ -5981,11 +5756,11 @@ wait ends.
 
 `puck lease heavy` and `puck lease gpu` also pass the host admission before they hold their lease
 and before the command runs, the one `gate`, `affected` and the MCP server's World start wait on
-([`puck host load`](#puck-host-loadadmission-lines-for-the-machine)'s thresholds): free disk
+(the thresholds [`puck lease load`](#puck-lease-loadthe-load-admission-judges) reads): free disk
 over the pressure threshold, and, for `gpu`, room on the GPU: while another device process or another
 process's device hold is working (an idle one gives its place back), the dedicated video memory in use
 (`HostGpuMeter`: the `GPU Process Memory` counters against the adapter's recorded size) must be under
-`HostLoadThresholds.DeviceFullPercent` (`--device-full`, 95%) of the device's, and a GPU the platform cannot measure
+`HostLoadThresholds.DeviceFullPercent` (95%) of the device's, and a GPU the platform cannot measure
 reads as full. A lone device start is never held back. A `heavy` start beside another process's running heavy hold also waits while the CPU
 is at or over the capacity threshold (`no CPU headroom: cpu=95% with 1 other heavy holder(s) running ...`);
 a lone one runs under any CPU load, which only slows it. Another process's hold counts from the grant, before any
@@ -6007,7 +5782,7 @@ pass marks the start idle for the whole machine (`StartIdleness`, a file named b
 again removes the mark, a device start no longer waits for an idle device process to give up the GPU, and a heavy suite no
 longer waits for the idle run to exit. The ordinary host samplers feed this one observer (`HostIdleness.Session`), including
 during a benchmark; no separate admission or sampling service runs. Admission
-never stops or times out the process; its owner decides that. `puck lease list` and `puck host load` name it
+never stops or times out the process; its owner decides that. `puck lease list` and `puck lease load` name it
 (`idle since`).
 A start inside a process that already stands (a World booted by `WorldAdmission.WaitInProcess`, which `bench` and `determinism` use, or a serving test worker's next batch) passes the same admission before it boots. The wait is the same bounded, heartbeat-printing one, and a start the bound refuses fails with `HostAdmissionRefusedException`, which a verb reports as it reports any process that would not start. Every World joins a job the operating system ends with the CLI on Windows, so a killed verb leaves no World running.
 
@@ -6017,7 +5792,7 @@ Run `puck lease list` to inspect the shared lease directory. It prunes unlocked
 holder metadata for every resource under that resource's exclusive guard; a live
 guard is never removed, and the persistent guard file stays in place. The OS
 releases a dead process's lock, so the next waiter acquires it without waiting
-for metadata cleanup or a stale-age threshold. For each of `build`, `gpu` and `heavy` it prints one line, `idle` or `held by <holder> (lane <lane>) for <time> from <checkout>`, followed by the queued count. If cleanup is refused or a holder releases during inspection, it can still label leftover metadata `stale: no process holds its lock`; that metadata cannot block acquisition. Under it, one line per live waiter in rotation order (parked tickets retain that position but grants skip them until headroom returns): its holder, lane, checkout, how long it has waited, its lane's turn among the queued lanes, and how many admissions come before it. The verb takes no ticket, deletes no dead ticket, and writes no rotation serial, so it can run at any time beside any lease (it reads through `CliLease.Inspect`, the reader `puck lanes` uses). A lease a holder's descendants hold as a child of it (`<name>.child`) is not shown. The lead reads it for lease pressure.
+for metadata cleanup or a stale-age threshold. For each of `build`, `gpu` and `heavy` it prints one line, `idle` or `held by <holder> (lane <lane>) for <time> from <checkout>`, followed by the queued count. If cleanup is refused or a holder releases during inspection, it can still label leftover metadata `stale: no process holds its lock`; that metadata cannot block acquisition. Under it, one line per live waiter in rotation order (parked tickets retain that position but grants skip them until headroom returns): its holder, lane, checkout, how long it has waited, its lane's turn among the queued lanes, and how many admissions come before it. The verb takes no ticket, deletes no dead ticket, and writes no rotation serial, so it can run at any time beside any lease (it reads through `CliLease.Inspect`, the reader `puck worktrees status` uses). A lease a holder's descendants hold as a child of it (`<name>.child`) is not shown. The lead reads it for lease pressure.
 
 ```text
 build: idle
@@ -6037,36 +5812,120 @@ The last line appears for each tracked start (a heavy test run or a World) that 
 `lanes`, plus `admissionBlocked` for a parked ticket), and the `recordedProtocol` and `protocol`.
 An idle start follows as its own object: `idleStart` (its kind), `processId` and `since`.
 
+### `puck lease load`—the load admission judges
+
+`puck lease load` reads the machine the way every admission on it judges it, so
+an agent can see why a lease or a World start waits. It prints lines, each
+carrying the CPU figure, free memory, free disk on the working directory's
+drive and the number of MSBuild nodes left running for reuse:
+
+```text
+GPU idle cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
+GPU busy (<process> <pid>) cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
+PRESSURE <reason> cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
+CAPACITY cpu=<percent> freeRAM=<GB> freeDisk=<GB> reuseNodes=<count>
+```
+
+`--json` writes one JSON object per reading that prints a line instead: `at`,
+`cpuPercent` (the window's mean), `freeRamGb`, `freeDiskGb`, `starts` (each live start's
+`id`, `kind`, `cpuSeconds` and `idleSince`), `reuseNodes`, `gpuHolder`, `deviceTotalGb`,
+`deviceUsedGb`, `heavyTestHolder`, `admission`, `thresholds` (`capacityCpuPercent`,
+`pressureDiskGb` and `deviceFullPercent`) and `provenance`; a figure the platform did
+not report is `null`. Text readings add a `start` line for each live start after each
+transition: its kind, PID and CPU time, and the time it went idle when it has. Free
+memory is a reading only: no admission judges it, and no start is held back or refused for
+memory. The capacity lines judge CPU and disk pressure, and device admission separately
+checks GPU ownership.
+
+- `GPU busy` or `GPU idle` appears at the first reading and on every change
+  after. GPU work is the World (`Puck.World` or `Puck.World.dll`) when its
+  arguments open a device, or a test host for an assembly in
+  `HostProcesses.DeviceTestAssemblies`, whose
+  device laws open the GPU, when its arguments can select a `Gpu`-trait test.
+  A CLI verb is never GPU work itself: the World it starts holds the device,
+  under the GPU lease its World launch takes. `puck lease load --help` prints the
+  device-law list as the code holds it.
+  A run carrying affected's CPU selection, `--filter-not-trait Category=Gpu`,
+  opens no device whatever else it filters, so it counts no GPU work; a run
+  with no such exclusion, or one reading a response file (`@file`), counts.
+  Builds, restores, MSBuild nodes, compilers and
+  shells never count, whatever project they name, and the verb never counts
+  itself. The classifier uses the running executable or managed entry assembly;
+  a `dotnet run` wrapper does not count; its World child counts once it starts.
+  Canary `--list` and `--plan`, `counters compare`, and help count no GPU work.
+- `PRESSURE` appears when free disk falls under the pressure threshold, and
+  again when the reasons change.
+- Otherwise `CAPACITY` appears when the CPU mean falls under the capacity
+  threshold, and `LOADED` when that ends without pressure. Both wait for a full
+  CPU window. `PRESSURE` wins over `CAPACITY` within one reading.
+- Each line marks a transition: while a state holds, `--watch` prints nothing
+  more, so a watcher sees each change once.
+
+The thresholds are the machine's own (`HostLoadThresholds.ThisMachine`), the
+ones `puck gate` and `puck affected` admit their heavy steps by, `puck lease heavy`
+and `puck lease gpu` their commands, and the MCP server's `puck_world_start` its World
+(a windowed World as a device step, a headless one as an ordinary step), through one
+admission (`HostAdmission`). The verb takes no thresholds of its own, so a reading
+says what admission would say; its help and `--json` name them. They scale with the
+machine's logical processors (`HostLoadThresholds.For`). Memory gates no start: neither
+free memory nor the commit limit is judged, because the operating system grows its commit
+limit with the page file and a World's own memory account (`Puck.Hosting.Jobs.MemoryAccount`)
+paces the memory it uses. Free memory (Windows `ullAvailPhys`, the sum of the standby,
+free and zero lists; Linux `MemAvailable`) is printed as a reading. Capacity needs idle
+logical processors for the work being admitted: three, but never fewer than 40% of them
+nor more than half. Free disk below 10GB is pressure on every machine, because a build
+writes the same outputs whatever the machine's size. A hypothetical machine with six
+logical processors therefore has capacity with CPU below 50%. A start waits without an
+exclusive resource hold; leased starts retain their ticket while waiting, then are
+granted on a fresh, nonwaiting reading under the lease. `reuseNodes` counts MSBuild nodes
+a build or restore left running because it ran without `-nodeReuse:false`.
+
+Without `--watch` the verb takes one reading over one second, judges that
+reading's own CPU figure, and exits. With `--watch` it reads every
+`--interval` seconds (default 10) until cancelled, judges the CPU mean over the
+last `--window` readings (default 6), and prints a line only on a transition,
+so its output works as an event stream for a monitor. The readings are cheap
+operating-system queries: kernel CPU time, the memory status, the process list
+and each process's command line on Windows, and `/proc` on Linux. The verb
+starts no process and is never itself heavy or GPU work.
+
+A `NaN` CPU reading cannot produce `CAPACITY`; a failed CPU reading
+stays in the mean until it leaves the window.
+An unreadable process command line cannot identify a managed entry assembly or
+CLI verb; a recognizable World apphost still counts by name. Test hosts run
+under `dotnet`, never their apphost, so a device-test run is recognized only
+from its command line.
+
+Exit codes: 0 done, 2 refused (an interval or window below 1), 130 cancelled.
+
 ### `puck lease quiet`—a settle window
 
 Run `puck lease quiet --holder <lane> [--lane <lane>] [--wait <seconds>] [--settle <seconds>] -- <executable> <arguments...>` to reserve a priority measurement window. Once a quiet ticket is queued, **no root grant is issued**: only the reservation's own drains and acquisitions nested under a live holder (any holder, the quiet owner included) are granted, so a holder's own descendants still finish. `CliLease.TryAcquire` is the single grant door; its short `admission.guard` lock also serializes ticket registration, closing the check/grant race. Current holders finish without being stopped; later root grants wait and say they are waiting for the measurement window. Ordinary work keeps its lane rotation.
 
-The reservation drains and holds `heavy`, `build` and `gpu`, then samples the same readings [`puck host load`](#puck-host-loadadmission-lines-for-the-machine) prints until the machine stays idle for `--settle` seconds (default 30; zero explicitly skips settling). Idle means no GPU work, no other heavy test run and host capacity. `--wait` bounds acquisition in total, including a current holder that does not finish; the settling bound is `--wait` plus `--settle`, starting after the sampler
+The reservation drains and holds `heavy`, `build` and `gpu`, then samples the same readings [`puck lease load`](#puck-lease-loadthe-load-admission-judges) prints until the machine stays idle for `--settle` seconds (default 30; zero explicitly skips settling). Idle means no GPU work, no other heavy test run and host capacity. `--wait` bounds acquisition in total, including a current holder that does not finish, by default `CliLease.QuietWait` (ten minutes, short because a queued reservation holds every other lane's new grants back); the settling bound is `--wait` plus `--settle`, starting after the sampler
 collects its initial CPU window. Thus `--wait` bounds only the extra wait for
 load to clear; the required idle settle always gets its full time, including
-with the defaults `--wait 0 --settle 30`. The foreign load over that idle settle is the machine's background (the desktop, a game client, the agent session), which no lease drains: it is recorded beside the reservation as its baseline (`quiet/baseline`, keyed to the holder's process like every sidecar and gone with the reservation), and every timing taken beneath the reservation is judged by the load above it ([reading provenance](#reading-provenance)). A refusal releases the reservation and all partial holdings. The command's descendants can take serialized nested leases for sweeps, Worlds and builds. Every exit releases resources in reverse before releasing the reservation. Child failure preserves its exit code; cancellation kills the child tree and exits 130. Processes outside the lease protocol remain visible to the idle sampler; quiet never suspends or kills them.
+with `--wait 0`. The foreign load over that idle settle is the machine's background (the desktop, a game client, the agent session), which no lease drains: it is recorded beside the reservation as its baseline (`quiet/baseline`, keyed to the holder's process like every sidecar and gone with the reservation), and every timing taken beneath the reservation is judged by the load above it ([reading provenance](#reading-provenance)). A refusal releases the reservation and all partial holdings. The command's descendants can take serialized nested leases for sweeps, Worlds and builds. Every exit releases resources in reverse before releasing the reservation. Child failure preserves its exit code; cancellation kills the child tree and exits 130. Processes outside the lease protocol remain visible to the idle sampler; quiet never suspends or kills them.
 
 The exclusive guard handle proves ownership; holder metadata is diagnostic. Once the admitted waiter owns the guard, it replaces leftover metadata, including missing or malformed data and an alive adapter PID left when a Windows reader delayed cleanup after a World exited. Disposal always releases the guard even when directory deletion is delayed. Metadata readers permit deletion, and an unreadable queue ticket counts as occupied until it can be read or disappears. A live guard never expires. Never unlink its file or remove an active holder manually. The sandbox must allow writes to the shared lease directory; a refusal to write is an infrastructure error, never permission to run without the lease.
 
-## `puck agents link`—native skill discovery
+## `puck setup`—preparing a checkout
 
-Run `puck agents link` from each checkout or worktree. It creates
-`.agents/skills` pointing to that checkout's `.claude/skills`: a junction on
-Windows, a directory symlink elsewhere. Repeated runs leave a correct link
-alone. `--check` inspects without writing. An ordinary file or directory, a
-link aimed elsewhere, or a missing source is refused without replacement.
-Only the link is ignored; the `.agents/` JSON configurations remain tracked.
-Exit 0 means the link is correct, exit 1 means `--check` found drift, and exit 2
-means creation was refused or failed. The verb never edits home configuration or hook trust.
+Run `puck setup` once in each checkout or worktree. It creates `.agents/skills`
+pointing at that checkout's `.claude/skills`, so OpenAI Codex discovers the
+skills Claude Code and Antigravity read: a junction on Windows, made through the
+file system's own reparse-point call rather than a shell, and a directory
+symbolic link elsewhere. Only the link is ignored; the `.agents/` JSON
+configurations remain tracked. It also sets the repository's local
+`core.hooksPath` to `.githooks`, so the tracked hooks run: they refuse a direct
+push to `main`, a force push and `Co-Authored-By` trailers. Git keeps the setting
+in the repository's configuration, which every worktree shares, and each worktree
+resolves the relative path against itself.
 
-`puck agents provenance [--checkout <dir>] [--project-root <dir>]` checks which
-checkout a session's agent configuration comes from. It reads `.claude/skills`,
-`.claude/settings.json`, `.codex/config.toml`, `.codex/rules`,
-`.agents/skills.json` and `AGENTS.md` in the checkout the session works in
-(`--checkout`, default the current directory's), the harness project root
-(`--project-root`, optional), and the main checkout (the parent of git's common
-directory). Each path's key is computed at run time from git's committed entry
-and the bytes of every changed or untracked file under it, and nothing is
-recorded. It prints each checkout with its branch, and exits 0 when all agree,
-1 with a `MISMATCH` line per differing checkout naming the paths, both
-checkouts and their branches, and 2 when a checkout cannot be read.
+Repeated runs leave a correct link and setting alone. `--check` inspects both
+without writing. An ordinary file or directory at `.agents/skills`, a link aimed
+elsewhere, a local `core.hooksPath` naming another directory, or a checkout with
+no `.claude/skills` or `.githooks` is refused without replacement. The verb never
+edits home configuration, global git configuration or hook trust. Exit 0 means
+both are set up, exit 1 means `--check` found either missing or wrong, and exit 2
+means setting up was refused or git could not be asked.

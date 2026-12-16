@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- What describes and stages a World run for the verbs that boot one: the stored World artifact and its key, the offscreen leg, the canary manifests and their assertions, the refusal census, and the counters batch manifest. -->
+    <!-- What describes and stages a World run for the verbs that boot one: the stored World artifact and its key, the offscreen leg, the canary manifests and their assertions, the refusal census, and the counters batch manifest; and the machine's sharing: host readings, admission and `puck lease`. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Harness</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>

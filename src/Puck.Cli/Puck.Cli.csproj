@@ -36,7 +36,6 @@
         <ProjectReference Include="../Puck.Cli.Format/Puck.Cli.Format.csproj" />
         <ProjectReference Include="../Puck.Cli.Gate/Puck.Cli.Gate.csproj" />
         <ProjectReference Include="../Puck.Cli.Harness/Puck.Cli.Harness.csproj" />
-        <ProjectReference Include="../Puck.Cli.Laws/Puck.Cli.Laws.csproj" />
         <ProjectReference Include="../Puck.Cli.Release/Puck.Cli.Release.csproj" />
         <ProjectReference Include="../Puck.Cli.Runs/Puck.Cli.Runs.csproj" />
         <ProjectReference Include="../Puck.Cli.Shaders/Puck.Cli.Shaders.csproj" />

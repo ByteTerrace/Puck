@@ -11,10 +11,12 @@
         <RootNamespace>Puck.Cli.Harness.Tests</RootNamespace>
     </PropertyGroup>
     <ItemGroup>
-        <!-- What stages and describes a World run: artifacts, canary manifests, the refusal census. -->
+        <!-- What stages and describes a World run: artifacts, canary manifests, the refusal census; and the machine's
+             leases, their admission and its readings. -->
         <ProjectReference Include="../../src/Puck.Cli.Harness/Puck.Cli.Harness.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <Compile Include="../Shared/Cli/ConsoleCapture.cs" Link="ConsoleCapture.cs" />
         <Compile Include="../Shared/Cli/ThreadPoolFloor.cs" Link="ThreadPoolFloor.cs" />
         <Compile Include="../Shared/RefusalDeclaringProjects.cs" Link="RefusalDeclaringProjects.cs" />
     </ItemGroup>

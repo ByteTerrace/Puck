@@ -1,14 +1,12 @@
 using System.CommandLine;
 
-using Puck.Cli.WorktreeReport;
-
 namespace Puck.Cli.Worktrees.Tests;
 
-/// <summary>The verbs this suite's laws invoke, composed the way the <c>puck</c> root composes them: worktree-report.</summary>
+/// <summary>The verbs this suite's laws invoke, composed the way the <c>puck</c> root composes them: worktrees.</summary>
 internal static class SuiteRoot {
     public static RootCommand Create() => CliRoot.Compose(
         description: "The verbs Puck.Cli.Worktrees.Tests invokes.",
-        verbs: [WorktreeReportCommand.Create(clock: TimeProvider.System)]
+        verbs: [WorktreesCommand.Create(clock: TimeProvider.System)]
     );
     public static int Invoke(string[] args) => CliRoot.Invoke(
         args: args,

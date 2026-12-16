@@ -1,4 +1,3 @@
-using System.CommandLine;
 using Puck.Cli.Host;
 using Puck.Hosting;
 using Xunit;
@@ -17,20 +16,6 @@ public sealed class HostAdmissionLawTests {
     private static HostLeaseHold HeavyHold(double cpuSeconds = 0, HostStartKind kind = HostStartKind.HeavySuite, params int[] members) =>
         new(CpuSeconds: cpuSeconds, Device: false, Holder: "other-lane run", Id: 41, Kind: kind, Lease: "heavy", Members: [41, .. members], StartTicks: 41);
 
-    [Fact]
-    public void HostOptionsDefaultToTheAdmissionThresholdsAndStillAllowOverrides() {
-        var load = HostCommand.Create().Subcommands.Single(predicate: command => (command.Name == "load"));
-        var defaults = HostLoadThresholds.ThisMachine;
-        (string Name, double? Value)[] thresholds = [("--capacity-cpu", defaults.CapacityCpuPercent), ("--device-full", defaults.DeviceFullPercent), ("--pressure-disk", defaults.PressureDiskGb)];
-
-        foreach (var (name, value) in thresholds) {
-            var option = ((Option<double?>)load.Options.Single(predicate: option => (option.Name == name)));
-
-            Assert.Equal(value, load.Parse([]).GetValue(option: option));
-            Assert.Equal(1, load.Parse([name, "1"]).GetValue(option: option));
-        }
-        Assert.Contains("Defaults scale with the machine", CliHelp.DetailOf(command: load));
-    }
     // A start that uses CPU is never idle, and the idle mark is the machine's: a run that goes quiet is marked once, and the
     // first CPU it uses again takes the mark away; another observer that reads the mark leaves it standing.
     [Fact]

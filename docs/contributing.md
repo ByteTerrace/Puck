@@ -17,16 +17,17 @@ Puck is a greenfield, general-purpose world and game engine. This guide covers l
 
 ## One-time checkout setup
 
-Run once per clone (and once per linked worktree for Codex skill discovery):
+Run once per clone and once per linked worktree:
 
 ```powershell
-git config core.hooksPath .githooks
 dotnet build src/Puck.Cli/Puck.Cli.csproj -c Release
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll agents link
+dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll setup
 ```
 
-- **`.githooks/`** blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
-- **`puck agents link`** creates the gitignored `.agents/skills` link to `.claude/skills` so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
+[`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does both halves of a checkout's setup:
+
+- **`core.hooksPath`** points at the tracked `.githooks/`, which blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
+- **`.agents/skills`** becomes the gitignored link to `.claude/skills`, so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
 
 ## Repository build invariants
 

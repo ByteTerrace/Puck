@@ -1,145 +1,14 @@
 using System.CommandLine;
 
-namespace Puck.Cli.Host;
+namespace Puck.Cli.Profile;
 
-/// <summary><c>puck host</c> — the verbs about the machine an agent runs on: <c>load</c> reports CPU, disk and
-/// GPU busyness as admission lines (see <see cref="HostLoadMonitor"/>).</summary>
-public static class HostCommand {
-    private const string AllocationsVerb = "host allocations";
-    private const string HeapVerb = "host heap";
-    private const string LoadVerb = "host load";
-    private const string SamplesVerb = "host samples";
-
-    private static int Load(bool watch, int interval, int window, HostLoadThresholds thresholds, bool json, CancellationToken cancellationToken) {
-        using var records = CliJsonLines.Open(json: json);
-        var probe = new HostProbe(checkoutRoot: Environment.CurrentDirectory);
-        var spacing = TimeSpan.FromSeconds(seconds: interval);
-
-        // One reading judges its own CPU figure; a watch judges the mean over the last --window readings.
-        var monitor = new HostLoadMonitor(cpuSamples: (watch ? window : 1), thresholds: thresholds);
-
-        _ = Puck.Hosting.ReadingHistory.Start();
-
-        do {
-            var opened = System.Diagnostics.Stopwatch.GetTimestamp();
-            var sample = probe.Sample(firstInterval: TimeSpan.FromSeconds(seconds: 1));
-            var lines = monitor.Observe(sample: sample);
-            // What other processes used over the reading's own second, so a reading taken beside other work says so.
-            var provenance = Puck.Hosting.ReadingProvenance.Since(from: opened, settled: Puck.Hosting.SettledEnds.NotApplicable, timing: false);
-
-            if (records is null) {
-                foreach (var line in lines) {
-                    Console.Out.WriteLine(value: line);
-                }
-                if (lines.Count > 0) {
-                    foreach (var start in sample.Starts ?? []) {
-                        Console.Out.WriteLine(FormattableString.Invariant($"start {start.Kind} {start.Id}: cpu={start.CpuSeconds:0.0}s{start.IdleNote}"));
-                    }
-                    Console.Out.WriteLine(value: $"provenance: {provenance}");
-                }
-            } else if (lines.Count > 0) {
-                records.Write(record: new System.Text.Json.Nodes.JsonObject {
-                    ["at"] = sample.At,
-                    ["cpuPercent"] = Finite(value: monitor.CpuMean),
-                    ["freeRamGb"] = Finite(value: sample.FreeRamGb),
-                    ["freeDiskGb"] = Finite(value: sample.FreeDiskGb),
-                    ["starts"] = new System.Text.Json.Nodes.JsonArray([.. (sample.Starts ?? []).Select(static start => new System.Text.Json.Nodes.JsonObject {
-                        ["id"] = start.Id,
-                        ["kind"] = start.Kind.ToString(),
-                        ["cpuSeconds"] = Finite(start.CpuSeconds),
-                        ["idleSince"] = start.IdleSince,
-                    })]),
-                    ["reuseNodes"] = sample.ReuseNodes,
-                    ["gpuHolder"] = sample.GpuHolder,
-                    ["deviceTotalGb"] = Finite(sample.DeviceTotalGb),
-                    ["deviceUsedGb"] = Finite(sample.DeviceUsedGb),
-                    ["heavyTestHolder"] = sample.HeavyTestHolder,
-                    ["admission"] = monitor.Admission,
-                    ["provenance"] = provenance.ToJson(),
-                });
-            }
-
-            Console.Out.Flush();
-
-            if (watch && !cancellationToken.WaitHandle.WaitOne(timeout: spacing)) {
-                continue;
-            }
-
-            break;
-        } while (true);
-
-        return (cancellationToken.IsCancellationRequested
-            ? CliExit.Cancelled
-            : CliExit.Success);
-    }
-    private static double? Finite(double value) => (double.IsFinite(d: value) ? Math.Round(value: value, digits: 1) : null);
-    private static Command CreateLoad() {
-        var jsonOption = CliOptions.Json(description: "Write one JSON object per transition reading: at, cpuPercent (window mean), freeRamGb, freeDiskGb, starts (each with its id, kind, cpuSeconds and idleSince), reuseNodes, gpuHolder, deviceTotalGb, deviceUsedGb, heavyTestHolder, admission and provenance; an unreported figure is null.");
-        var watchOption = new Option<bool>(name: "--watch") { Description = "Keep reading every --interval seconds and print a line on each transition, until cancelled." };
-        var intervalOption = CliOptions.Count(defaultValue: 10, description: "Seconds between readings with --watch.", minimum: 1, name: "--interval");
-        var windowOption = CliOptions.Count(defaultValue: 6, description: "Readings the CPU mean covers with --watch; CAPACITY waits until that many exist.", minimum: 1, name: "--window");
-        var capacityCpuOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.CapacityCpuPercent, description: "CAPACITY needs the CPU mean below this percentage.", maximum: 100, minimum: 0, name: "--capacity-cpu");
-        var deviceFullOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.DeviceFullPercent, description: "A further device start finds no GPU headroom beside a working device holder while the dedicated video memory in use is at or over this percentage of the device's.", maximum: 100, minimum: 0, name: "--device-full");
-        var pressureDiskOption = CliOptions.Amount(defaultValue: HostLoadThresholds.ThisMachine.PressureDiskGb, description: "PRESSURE when free disk on the working directory's drive is below this many gigabytes.", minimum: 0, name: "--pressure-disk");
-
-        var command = new Command(
-            description: "Report CPU, disk and GPU busyness as admission lines: GPU busy|idle, PRESSURE, CAPACITY, LOADED.",
-            name: "load"
-        ) { watchOption, intervalOption, windowOption, capacityCpuOption, deviceFullOption, pressureDiskOption, jsonOption };
-
-        command.Detail(detail: $"""
-              Lines (each carries cpu=, freeRAM=, freeDisk= and reuseNodes=; freeRAM is a reading, which no admission judges):
-                GPU busy (<process> <id>) | GPU idle   at the first reading and on every change after
-                PRESSURE <why>                         free disk falls under its pressure threshold, and
-                                                       again when the reasons change
-                CAPACITY                               otherwise, the CPU mean under --capacity-cpu, once
-                                                       --window readings exist
-                LOADED                                 otherwise, once --window readings exist: capacity ended
-              One line per transition: a state that holds prints nothing more.
-              Each transition also lists each live start (a World, a test-batch worker or a heavy test run): its kind,
-              PID and CPU time, and "idle since <time>" when the start has used under HostIdleness.BusyCpuSeconds of CPU for
-              HostIdleness.Plateau (a hung test run): a device start then no longer waits for it to give up the GPU, and a
-              heavy suite no longer waits for it to exit. The mark is shared (puck lease list names it too); the verb never
-              stops the process, which its owner decides.
-              PRESSURE wins over CAPACITY within one reading. Defaults scale with the machine: CAPACITY needs three
-              logical processors idle, but never fewer than 40% of them nor more than half; PRESSURE is free disk below
-              {HostLoadThresholds.DiskPressureGb}GB. Memory gates no start. A device start beside a working device holder
-              also needs the GPU's dedicated video memory in use (read from the system's GPU Process Memory counters and the
-              adapter's recorded size; deviceTotalGb and deviceUsedGb in --json) under
-              {HostLoadThresholds.ThisMachine.DeviceFullPercent:0.##}% of the device's (--device-full): devices share the GPU by measured
-              headroom, an idle holder gives its place back, and a GPU the platform cannot measure reads as full. Here:
-              CPU below {HostLoadThresholds.ThisMachine.CapacityCpuPercent:0.#}%. Options override these defaults; gate, lease and the MCP World start admit by them unchanged.
-
-              GPU work is a World that opens a device (Puck.World or Puck.World.dll), or a test host for {string.Join(separator: ", ", values: HostProcesses.DeviceTestAssemblies)}
-              whose arguments can select a Gpu-trait test: a run carrying --filter-not-trait Category=Gpu is not. Builds,
-              restores, MSBuild nodes, compilers and shells never are, and the verb never counts itself.
-              Canary --list/--plan, counters compare, and help run no GPU work.
-              reuseNodes counts MSBuild nodes left for reuse by a build or restore run without
-              -nodeReuse:false.
-
-              The readings are cheap operating-system queries: the verb starts no process and is never
-              itself heavy or GPU work. Without --watch it takes one reading over one second and exits. Each printed
-              reading ends with its provenance line: the CLI's build, the checkout, the machine and the CPU other
-              processes used over the reading (foreign=), marked PARTIAL past Puck.Hosting.ForeignLoad's limit.
-
-              Thresholds must be finite and nonnegative; --capacity-cpu and --device-full must be at most 100.
-              Exit codes: 0 done; 2 refused (invalid thresholds or an interval or window below 1); 130 cancelled.
-            """);
-        command.SetAction(action: (parseResult, cancellationToken) => Task.Run(function: () => Load(
-            cancellationToken: cancellationToken,
-            interval: parseResult.GetValue(option: intervalOption),
-            json: parseResult.GetValue(option: jsonOption),
-            thresholds: new HostLoadThresholds(
-                CapacityCpuPercent: parseResult.GetValue(option: capacityCpuOption),
-                DeviceFullPercent: parseResult.GetValue(option: deviceFullOption),
-                PressureDiskGb: parseResult.GetValue(option: pressureDiskOption)
-            ),
-            watch: parseResult.GetValue(option: watchOption),
-            window: parseResult.GetValue(option: windowOption)
-        ), cancellationToken: cancellationToken));
-
-        return command;
-    }
+/// <summary><c>puck profile</c>: what another .NET process holds and spends, read through its diagnostics port. <c>heap</c>
+/// names the tenants of its heap from the runtime's own heap dump, <c>allocations</c> attributes its allocation by the
+/// runtime's allocation samples, and <c>samples</c> attributes its threads' time by the runtime's sample profiler.</summary>
+public static class ProfileCommand {
+    private const string AllocationsVerb = "profile allocations";
+    private const string HeapVerb = "profile heap";
+    private const string SamplesVerb = "profile samples";
 
     private static int Heap(int processId, int minimumMebibytes, int depth, string? pathType) {
         var clock = System.Diagnostics.Stopwatch.StartNew();
@@ -155,7 +24,7 @@ public static class HostCommand {
         var loh = walk.LargeHeapBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
         var committed = walk.LargeHeapCommittedBytes?.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "unavailable";
 
-        Console.Out.WriteLine(value: FormattableString.Invariant($"[host heap: pid={processId} collection={walk.Collection} live-objects={walk.Nodes} reused-types={walk.ReusedTypes} unresolved-types={walk.UnresolvedTypes} | large objects (at least {ManagedHeapWalk.LargeObjectBytes} bytes) objects={walk.Objects} bytes={walk.Bytes} loh-after-bytes={loh} loh-committed-bytes={committed} | tenants of at least {minimumMebibytes} MiB: {walk.Tenants.Count} holding {named} bytes | walk-ms={clock.ElapsedMilliseconds}"));
+        Console.Out.WriteLine(value: FormattableString.Invariant($"[profile heap: pid={processId} collection={walk.Collection} live-objects={walk.Nodes} reused-types={walk.ReusedTypes} unresolved-types={walk.UnresolvedTypes} | large objects (at least {ManagedHeapWalk.LargeObjectBytes} bytes) objects={walk.Objects} bytes={walk.Bytes} loh-after-bytes={loh} loh-committed-bytes={committed} | tenants of at least {minimumMebibytes} MiB: {walk.Tenants.Count} holding {named} bytes | walk-ms={clock.ElapsedMilliseconds}"));
         foreach (var tenant in walk.Tenants) {
             Console.Out.WriteLine(value: FormattableString.Invariant($"tenant {System.Text.Json.JsonSerializer.Serialize(tenant.Type)} held-by={System.Text.Json.JsonSerializer.Serialize(tenant.Holder)} objects={tenant.Objects} bytes={tenant.Bytes} largest={tenant.Largest}"));
         }
@@ -267,7 +136,7 @@ public static class HostCommand {
         static string Mib(long bytes) => FormattableString.Invariant($"{bytes / 1048576.0:0.0}MiB");
         var pauses = report.Collections.Where(static collection => collection.PauseMs > 0).ToArray();
 
-        Console.Out.WriteLine(value: FormattableString.Invariant($"[host allocations: trace={Quote(path)} thread={request.ThreadText} sampler={report.Sampler.ToString().ToLowerInvariant()} ticks={report.Ticks} sampled={Mib(report.Bytes)} large={Mib(report.LargeBytes)} seconds={report.Seconds:0.0} | collections gen0={report.Collections.Count(static c => c.Generation == 0)} gen1={report.Collections.Count(static c => c.Generation == 1)} gen2={report.Collections.Count(static c => c.Generation == 2)} pause-ms={pauses.Sum(static c => c.PauseMs):0.0} longest-ms={(pauses.Length == 0 ? 0 : pauses.Max(static c => c.PauseMs)):0.0}"));
+        Console.Out.WriteLine(value: FormattableString.Invariant($"[profile allocations: trace={Quote(path)} thread={request.ThreadText} sampler={report.Sampler.ToString().ToLowerInvariant()} ticks={report.Ticks} sampled={Mib(report.Bytes)} large={Mib(report.LargeBytes)} seconds={report.Seconds:0.0} | collections gen0={report.Collections.Count(static c => c.Generation == 0)} gen1={report.Collections.Count(static c => c.Generation == 1)} gen2={report.Collections.Count(static c => c.Generation == 2)} pause-ms={pauses.Sum(static c => c.PauseMs):0.0} longest-ms={(pauses.Length == 0 ? 0 : pauses.Max(static c => c.PauseMs)):0.0}"));
         if (report.Sampler == AllocationSampler.None) {
             Console.Out.WriteLine(value: "unreadable: the trace holds neither GCAllocationTick nor AllocationSampled events, so it cannot see allocation; its zero bytes are no reading.");
         }
@@ -333,7 +202,7 @@ public static class HostCommand {
 
         static string Share(long part, long whole) => FormattableString.Invariant($"{((whole == 0) ? 0 : ((100.0 * part) / whole)):0.0}%");
 
-        Console.Out.WriteLine(value: FormattableString.Invariant($"[host samples: trace={Quote(path)} focus={Quote(request.Focus ?? "")} thread={request.ThreadText} samples={report.Samples} focused={report.Focused} seconds={report.Seconds:0.0}"));
+        Console.Out.WriteLine(value: FormattableString.Invariant($"[profile samples: trace={Quote(path)} focus={Quote(request.Focus ?? "")} thread={request.ThreadText} samples={report.Samples} focused={report.Focused} seconds={report.Seconds:0.0}"));
         foreach (var (id, samples, root) in report.Threads.Take(count: top)) { Console.Out.WriteLine(value: FormattableString.Invariant($"thread {id} {samples} root={Quote(root)}")); }
         foreach (var (callee, samples) in report.Callees.Take(count: top)) { Console.Out.WriteLine(value: FormattableString.Invariant($"{((leaves == 0) ? "callee" : "leaf")} {samples} {Share(samples, report.Focused)} {Quote(callee)}")); }
         Console.Out.WriteLine(value: "The sample profiler records each managed thread's stack about every millisecond, running or waiting; a share is of the samples beneath the focus frame.]");
@@ -385,11 +254,11 @@ public static class HostCommand {
         return command;
     }
 
-    /// <summary>Creates <c>puck host</c>.</summary>
+    /// <summary>Creates <c>puck profile</c>.</summary>
     /// <returns>The command.</returns>
     public static Command Create() =>
         new(
-            description: "Verbs about the machine an agent runs on.",
-            name: "host"
-        ) { CreateLoad(), CreateHeap(), CreateAllocations(), CreateSamples() };
+            description: "Profile another .NET process through its diagnostics port: its heap's tenants, its allocation, its threads' time.",
+            name: "profile"
+        ) { CreateAllocations(), CreateHeap(), CreateSamples() };
 }

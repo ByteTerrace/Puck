@@ -6,7 +6,7 @@ using Microsoft.Diagnostics.Tracing.Parsers;
 using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using Puck.Abstractions.Counting;
 
-namespace Puck.Cli.Host;
+namespace Puck.Cli.Profile;
 
 /// <summary>
 /// Another .NET process's managed allocation, read by the runtime's allocation samples with their stacks. The runtime

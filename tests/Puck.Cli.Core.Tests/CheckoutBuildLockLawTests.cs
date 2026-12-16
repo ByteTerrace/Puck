@@ -1,7 +1,7 @@
 using Puck.Testing;
 using Xunit;
 
-namespace Puck.Cli.Laws.Tests;
+namespace Puck.Cli.Core.Tests;
 
 /// <summary>Every MSBuild run the CLI starts in one checkout waits for the one before it to finish, so a World store
 /// build never writes a checkout's outputs while another build of that checkout does.</summary>

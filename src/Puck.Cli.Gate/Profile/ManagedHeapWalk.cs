@@ -6,7 +6,7 @@ using Microsoft.Diagnostics.Tracing.Parsers.Clr;
 using Puck.Abstractions;
 using Puck.Hosting;
 
-namespace Puck.Cli.Host;
+namespace Puck.Cli.Profile;
 
 /// <summary>
 /// A suspended walk of another .NET process's managed heap: the runtime's own heap dump, the technique <c>dotnet-gcdump</c>

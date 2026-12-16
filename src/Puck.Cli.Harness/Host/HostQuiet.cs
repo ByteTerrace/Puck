@@ -2,7 +2,7 @@ using Puck.Hosting;
 
 namespace Puck.Cli.Host;
 
-/// <summary>Waits for the machine to be idle and stay idle, by the same readings <c>puck host load</c> prints
+/// <summary>Waits for the machine to be idle and stay idle, by the same readings <c>puck lease load</c> prints
 /// (<see cref="HostProbe"/> judged by <see cref="HostLoadMonitor"/>): nothing is a second sampler.</summary>
 public static class HostQuiet {
     /// <summary>How often a wait takes a reading.</summary>

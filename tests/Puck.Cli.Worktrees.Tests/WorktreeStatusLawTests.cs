@@ -2,15 +2,14 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.Json;
 using Puck.Abstractions;
-using Puck.Cli.Lanes;
 using Xunit;
 
 namespace Puck.Cli.Worktrees.Tests;
 
-/// <summary>CONTRACT UNDER TEST: <c>puck lanes</c> reads each worktree's git state, newest write, log, lease and stall
-/// state, matches leases to lanes by the checkout their holders and waiters recorded, prints changes between polls, and
-/// leaves every file, index and lease as it found them.</summary>
-public sealed class LanesCommandLawTests {
+/// <summary>CONTRACT UNDER TEST: <c>puck worktrees status</c> reads each worktree's git state, newest write, lease use and
+/// stall mark, matches leases to worktrees by the checkout their holders and waiters recorded, measures against one
+/// <c>--base</c> branch, prints changes between polls, and leaves every file, index and lease as it found them.</summary>
+public sealed class WorktreeStatusLawTests {
     private sealed class OffsetClock(TimeSpan offset) : TimeProvider {
         public override DateTimeOffset GetUtcNow() => (DateTimeOffset.UtcNow + offset);
     }
@@ -26,6 +25,12 @@ public sealed class LanesCommandLawTests {
     private static Dictionary<string, (string Text, long Written)> Snapshot(string directory) => (Directory.Exists(path: directory)
         ? Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*").ToDictionary(keySelector: file => Path.GetRelativePath(path: file, relativeTo: directory), elementSelector: file => (((Path.GetExtension(path: file) == ".guard") ? string.Empty : File.ReadAllText(path: file)), File.GetLastWriteTimeUtc(path: file).Ticks), comparer: StringComparer.Ordinal)
         : []);
+    private static async Task<WorktreeBase> BaseAsync(string repository, string? name = "main") {
+        var (resolved, what, why) = await WorktreeBase.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, given: name, repository: repository, warnings: []);
+
+        Assert.True(condition: (resolved is not null), userMessage: $"{what}: {why}");
+        return resolved!;
+    }
 
     private sealed class Layout : IDisposable {
         public GitScratchCheckout Checkout { get; } = new();
@@ -41,11 +46,11 @@ public sealed class LanesCommandLawTests {
                 _ = Checkout.Git("branch", lane);
                 Paths[lane] = Checkout.AddWorktree(name: lane, revision: lane);
             }
-            // lane-a: holds the gpu lease, with one unstaged change. lane-b: waits for it. lane-c: finished by trailer.
-            // lane-d: its log ends with an exit line. lane-e: no lease, no log, nothing to say it is alive.
+            // lane-a: holds the gpu lease, with one unstaged change. lane-b: waits for it. lane-c and lane-d: committed
+            // work and wrote nothing since. lane-e: nothing at all.
             Commit(worktree: Paths["lane-a"], name: "a.txt", message: "lane-a: work");
             File.WriteAllText(path: Path.Combine(path1: Paths["lane-a"], path2: "tracked.txt"), contents: "changed\n");
-            Commit(worktree: Paths["lane-c"], name: "c.txt", message: "lane-c: work\n\nBrief: velocity-c done");
+            Commit(worktree: Paths["lane-c"], name: "c.txt", message: "lane-c: work");
             Commit(worktree: Paths["lane-d"], name: "d.txt", message: "lane-d: work");
             using var self = Process.GetCurrentProcess();
             var ticks = self.StartTime.ToUniversalTime().Ticks;
@@ -61,14 +66,11 @@ public sealed class LanesCommandLawTests {
             File.WriteAllLines(path: Path.Combine(path1: Leases, path2: "gpu.queue", path3: "000000000007"), contents: Metadata(holder: "capture-runner", pid: Environment.ProcessId, ticks: ticks));
             _ = Directory.CreateDirectory(path: Path.Combine(path1: Leases, path2: "gpu.checkouts"));
             File.WriteAllText(path: Path.Combine(path1: Leases, path2: "gpu.checkouts", path3: "000000000007"), contents: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Environment.ProcessId}\n{ticks}\n{Paths["lane-b"]}\n"));
-            _ = Directory.CreateDirectory(path: Path.Combine(path1: Checkout.Root, path2: ".claude", path3: "scratch"));
         }
-
-        public void ExitLog(string lane, string line) => File.WriteAllText(path: Path.Combine(path1: Checkout.Root, path2: ".claude", path3: "scratch", path4: (lane + ".log")), contents: (("working\n" + line) + "\n"));
 
         public FileStream? Guard { get; set; }
 
-        public Task<IReadOnlyList<LanesCommand.LaneRow>> SnapshotAsync(TimeSpan later) => LanesCommand.SnapshotAsync(baseRef: "main", leaseRoot: Leases, now: (DateTimeOffset.UtcNow + later), repository: Checkout.Root, stall: TimeSpan.FromMinutes(minutes: 30));
+        public async Task<IReadOnlyList<WorktreeStatus.Row>> SnapshotAsync(TimeSpan later) => await WorktreeStatus.SnapshotAsync(leaseRoot: Leases, now: (DateTimeOffset.UtcNow + later), repository: Checkout.Root, stall: TimeSpan.FromMinutes(minutes: 30), statusBase: await BaseAsync(repository: Checkout.Root));
         public void Dispose() {
             Guard?.Dispose();
             Checkout.Dispose();
@@ -88,15 +90,13 @@ public sealed class LanesCommandLawTests {
         Assert.False(condition: CliLease.Inspect(name: "gpu", now: DateTimeOffset.UtcNow, root: layout.Leases).HolderAlive);
     }
     [Fact]
-    public async Task EachWorktreeReportsItsGitStateLeaseLogAndStall() {
+    public async Task EachWorktreeReportsItsGitStateLeaseAndStall() {
         using var layout = new Layout();
-
-        layout.ExitLog(lane: "lane-d", line: "codex exit 3");
         var rows = (await layout.SnapshotAsync(later: TimeSpan.FromHours(hours: 2))).ToDictionary(keySelector: static row => row.Name);
 
         Assert.Equal(expected: 6, actual: rows.Count);
         Assert.True(condition: rows.Values.First().Main);
-        Assert.Equal(expected: "main", actual: rows[Path.GetFileName(path: layout.Checkout.Root)].State);
+        Assert.Equal(expected: ("main", false), actual: (rows[Path.GetFileName(path: layout.Checkout.Root)].State, rows[Path.GetFileName(path: layout.Checkout.Root)].Stall));
         var a = rows["lane-a"];
 
         Assert.Equal(expected: 1, actual: a.Ahead);
@@ -109,74 +109,69 @@ public sealed class LanesCommandLawTests {
 
         Assert.Equal(expected: ("queued", "7", 0), actual: (b.State, b.Ticket, b.Ahead));
         Assert.False(condition: rows["lane-b"].Stall);
-        Assert.Equal(expected: "done", actual: rows["lane-c"].State);
-        Assert.Equal(expected: "velocity-c done", actual: rows["lane-c"].Brief);
-        Assert.False(condition: rows["lane-c"].Stall);
-        Assert.Equal(expected: ("exited", "codex exit 3"), actual: (rows["lane-d"].State, rows["lane-d"].LogExit));
-        Assert.False(condition: rows["lane-d"].Stall);
-        Assert.Equal(expected: ("active", true), actual: (rows["lane-e"].State, rows["lane-e"].Stall));
-        Assert.Empty(collection: rows["lane-e"].Leases);
-        Assert.Contains(expectedSubstring: "STALL", actualString: LanesCommand.Line(row: rows["lane-e"], now: DateTimeOffset.UtcNow.AddHours(hours: 2)));
+        // Two hours without a write, holding and awaiting no lease: stalled, whatever their history.
+        Assert.All(collection: (string[])["lane-c", "lane-d", "lane-e"], action: name => Assert.Equal(expected: ("active", true), actual: (rows[name].State, rows[name].Stall)));
+        Assert.Equal(expected: (1, 0), actual: (rows["lane-c"].Ahead, rows["lane-e"].Ahead));
+        Assert.Contains(expectedSubstring: "STALL", actualString: WorktreeStatus.Line(row: rows["lane-e"], now: DateTimeOffset.UtcNow.AddHours(hours: 2)));
         // The same layout read now has written within the interval, so nothing stalls.
         Assert.DoesNotContain(collection: await layout.SnapshotAsync(later: TimeSpan.Zero), filter: static row => row.Stall);
     }
     [Fact]
-    public async Task TheReportChangesNothingAndTheJsonFormListsEveryLane() {
+    public async Task TheReportChangesNothingAndTheJsonFormListsEveryWorktree() {
         using var layout = new Layout();
         var leases = Snapshot(directory: layout.Leases);
         var index = File.ReadAllBytes(path: Path.Combine(path1: layout.Checkout.Root, path2: ".git/worktrees/lane-a/index"));
         var indexWritten = File.GetLastWriteTimeUtc(path: Path.Combine(path1: layout.Checkout.Root, path2: ".git/worktrees/lane-a/index"));
-        var result = await ConsoleCapture.RunSplitAsync(run: () => LanesCommand.ExecuteAsync(baseRef: "main", clock: TimeProvider.System, json: true, leaseRoot: layout.Leases, repository: layout.Paths["lane-a"], stall: TimeSpan.FromMinutes(minutes: 30)));
+        var main = await BaseAsync(repository: layout.Checkout.Root);
+        var result = await ConsoleCapture.RunSplitAsync(run: () => WorktreeStatus.ExecuteAsync(clock: TimeProvider.System, json: true, leaseRoot: layout.Leases, repository: layout.Paths["lane-a"], stall: TimeSpan.FromMinutes(minutes: 30), statusBase: main));
 
         Assert.True(condition: (result.ExitCode == 0), userMessage: result.Error);
-        var lanes = result.Output.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n').Select(selector: static line => JsonDocument.Parse(json: line).RootElement).ToArray();
+        var worktrees = result.Output.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n').Select(selector: static line => JsonDocument.Parse(json: line).RootElement).ToArray();
 
-        Assert.Equal(expected: 6, actual: lanes.Length);
-        Assert.Contains(collection: lanes, filter: static lane => (lane.GetProperty(propertyName: "name").GetString() == "lane-b"));
+        Assert.Equal(expected: 6, actual: worktrees.Length);
+        Assert.Contains(collection: worktrees, filter: static worktree => (worktree.GetProperty(propertyName: "name").GetString() == "lane-b"));
+        Assert.All(collection: worktrees, action: static worktree => Assert.Equal(expected: "main", actual: worktree.GetProperty(propertyName: "base").GetString()));
         Assert.Equal(expected: leases, actual: Snapshot(directory: layout.Leases));
         Assert.Equal(expected: index, actual: File.ReadAllBytes(path: Path.Combine(path1: layout.Checkout.Root, path2: ".git/worktrees/lane-a/index")));
         Assert.Equal(expected: indexWritten, actual: File.GetLastWriteTimeUtc(path: Path.Combine(path1: layout.Checkout.Root, path2: ".git/worktrees/lane-a/index")));
         Assert.True(condition: File.Exists(path: Path.Combine(path1: layout.Leases, path2: "gpu.queue", path3: "000000000003")), userMessage: "a dead ticket is left for its next waiter to drop");
-        var text = await ConsoleCapture.RunSplitAsync(run: () => LanesCommand.ExecuteAsync(baseRef: "main", clock: new OffsetClock(offset: TimeSpan.FromHours(hours: 2)), json: false, leaseRoot: layout.Leases, repository: layout.Checkout.Root, stall: TimeSpan.FromMinutes(minutes: 30)));
+        var text = await ConsoleCapture.RunSplitAsync(run: () => WorktreeStatus.ExecuteAsync(clock: new OffsetClock(offset: TimeSpan.FromHours(hours: 2)), json: false, leaseRoot: layout.Leases, repository: layout.Checkout.Root, stall: TimeSpan.FromMinutes(minutes: 30), statusBase: main));
 
         Assert.Equal(expected: 6, actual: text.Output.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n').Length);
-        // Only the two active lanes with no lease and no log are stalled: the holder, the waiter, the finished lane and the main checkout are not.
-        Assert.Equal(expected: ["lane-d", "lane-e"], actual: text.Output.Split(separator: '\n').Where(predicate: static line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "STALL")).Select(selector: static line => line.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ')[1]));
+        // The holder, the waiter and the main checkout are not stalled; every other quiet worktree is.
+        Assert.Equal(expected: ["lane-c", "lane-d", "lane-e"], actual: text.Output.Split(separator: '\n').Where(predicate: static line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "STALL")).Select(selector: static line => line.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: ' ')[1]));
     }
+    // Law: --base names a branch, local first, by exact name, and defaults to the branch the main checkout holds, from any
+    // worktree; a tag is no branch.
     [Fact]
-    public async Task AFindingsOnlyLaneIsJudgedByItsLogAndReportAndADeliveryOutranksTheExit() {
+    public async Task TheBaseIsABranchDefaultingToTheMainCheckouts() {
         using var layout = new Layout();
-        var scratch = Path.Combine(path1: layout.Checkout.Root, path2: ".claude", path3: "scratch");
-        var later = TimeSpan.FromHours(hours: 2);
+        var fromLane = await BaseAsync(name: null, repository: layout.Paths["lane-c"]);
 
-        // lane-e declares itself findings-only: two hours without a write is no stall while its log is still empty.
-        File.WriteAllText(path: Path.Combine(path1: scratch, path2: "lane-e.task"), contents: "mode: findings-only\n");
-        var e = (await layout.SnapshotAsync(later: later)).Single(predicate: static row => (row.Name == "lane-e"));
+        Assert.Equal(expected: ("main", "refs/heads/main", true), actual: (fromLane.Name, fromLane.Reference, fromLane.Local));
+        _ = layout.Checkout.Git("tag", "only-a-tag");
+        var (tag, what, why) = await WorktreeBase.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, given: "only-a-tag", repository: layout.Checkout.Root, warnings: []);
 
-        Assert.Equal(expected: ("findings-only", "active", false), actual: (e.Mode, e.State, e.Stall));
-        // Once its log has output, two hours without more is a stall, reported as log silence.
-        File.WriteAllText(path: Path.Combine(path1: scratch, path2: "lane-e.log"), contents: "working\n");
-        var before = await layout.SnapshotAsync(later: later);
+        Assert.Null(@object: tag);
+        Assert.Equal(expected: ("only-a-tag", "names no local or remote-tracking branch."), actual: (what, why));
+        _ = layout.Checkout.Git("update-ref", "refs/remotes/origin/lane-c", "lane-c");
+        var remote = await BaseAsync(name: "origin/lane-c", repository: layout.Checkout.Root);
 
-        Assert.True(condition: before.Single(predicate: static row => (row.Name == "lane-e")).Stall);
-        // Its report arrives and then its process exits: the lane reported; it did not merely exit.
-        File.WriteAllText(path: Path.Combine(path1: scratch, path2: "lane-e-findings.md"), contents: "findings\n");
-        layout.ExitLog(lane: "lane-e", line: "agy exit 0");
-        // lane-c committed its Brief trailer and then its process exited: done.
-        layout.ExitLog(lane: "lane-c", line: "codex exit 0");
-        // lane-d ran Codex in a read-only sandbox and exited without a report.
-        File.WriteAllText(path: Path.Combine(path1: scratch, path2: "lane-d.log"), contents: "OpenAI Codex v0.164.0\n--------\nsandbox: read-only\n--------\nworking\ncodex exit 1\n");
-        var after = await layout.SnapshotAsync(later: later);
-        var rows = after.ToDictionary(keySelector: static row => row.Name);
+        Assert.Equal(expected: ("refs/remotes/origin/lane-c", false), actual: (remote.Reference, remote.Local));
+        // Against lane-c's remote-tracking branch, lane-c is ahead by nothing and lane-a by its own commit.
+        var rows = (await WorktreeStatus.SnapshotAsync(leaseRoot: layout.Leases, now: DateTimeOffset.UtcNow, repository: layout.Checkout.Root, stall: TimeSpan.FromMinutes(minutes: 30), statusBase: remote, cancellationToken: TestContext.Current.CancellationToken)).ToDictionary(keySelector: static row => row.Name);
 
-        Assert.Equal(expected: ("reported", false), actual: (rows["lane-e"].State, rows["lane-e"].Stall));
-        Assert.EndsWith(expectedEndString: "lane-e-findings.md", actualString: rows["lane-e"].Report);
-        Assert.Equal(expected: "done", actual: rows["lane-c"].State);
-        Assert.Equal(expected: ("findings-only", "exited", null), actual: (rows["lane-d"].Mode, rows["lane-d"].State, rows["lane-d"].Report));
-        var messages = LanesCommand.Changes(previous: before, current: after, now: DateTimeOffset.UtcNow.Add(timeSpan: later));
+        Assert.Equal(expected: (0, 1), actual: (rows["lane-c"].Ahead, rows["lane-a"].Ahead));
+    }
+    // Law: a worktree is the one at its path. Worktrees elsewhere on the machine often share a directory name (each a
+    // checkout called Puck); the watch compared rows by name, so two of them threw instead of printing what changed.
+    [Fact]
+    public void WorktreesSharingADirectoryNameAreToldApartByTheirPaths() {
+        static WorktreeStatus.Row Row(string path, bool stall) => new(Ahead: 0, Branch: "lane", CommitAt: null, Error: null, Files: 0, Leases: [], Main: false, Name: "Puck", Path: path, Stall: stall, Staged: 0, State: "active", Subject: string.Empty, Unstaged: 0, WriteAt: null);
+        WorktreeStatus.Row[] before = [Row(path: "C:/lanes/a/Puck", stall: false), Row(path: "C:/lanes/b/Puck", stall: false)];
+        WorktreeStatus.Row[] after = [Row(path: "C:/lanes/a/Puck", stall: false), Row(path: "C:/lanes/b/Puck", stall: true), Row(path: "C:/lanes/c/Puck", stall: false)];
 
-        Assert.Contains(collection: messages, filter: static message => (message.StartsWith(comparisonType: StringComparison.Ordinal, value: "lane-e: finished (reported, agy exit 0") && message.Contains(comparisonType: StringComparison.Ordinal, value: "report ")));
-        Assert.Contains(collection: messages, filter: static message => (message == "lane-d: finished (exited, codex exit 1; the process exited without a report)"));
+        Assert.Equal(expected: ["C:/lanes/b/Puck: STALL, no write for -", "C:/lanes/c/Puck: appeared on lane"], actual: WorktreeStatus.Changes(current: after, now: DateTimeOffset.UnixEpoch, previous: before));
     }
     [Fact]
     public async Task WatchingPrintsOnlyWhatChanged() {
@@ -184,15 +179,13 @@ public sealed class LanesCommandLawTests {
         var before = await layout.SnapshotAsync(later: TimeSpan.FromHours(hours: 2));
         var now = DateTimeOffset.UtcNow.AddHours(hours: 2);
 
-        Assert.Empty(collection: LanesCommand.Changes(current: before, now: now, previous: before));
-        layout.ExitLog(lane: "lane-e", line: "agy exit 0");
+        Assert.Empty(collection: WorktreeStatus.Changes(current: before, now: now, previous: before));
         File.Delete(path: Path.Combine(path1: layout.Leases, path2: "gpu", path3: "holder"));
-        var messages = LanesCommand.Changes(previous: before, current: await layout.SnapshotAsync(later: TimeSpan.FromHours(hours: 2)), now: now);
+        var messages = WorktreeStatus.Changes(previous: before, current: await layout.SnapshotAsync(later: TimeSpan.FromHours(hours: 2)), now: now);
 
-        Assert.Contains(collection: messages, filter: static message => message.StartsWith(comparisonType: StringComparison.Ordinal, value: "lane-e: finished (exited, agy exit 0"));
         Assert.Contains(collection: messages, filter: static message => (message == "lane-a: lease gpu:holding -> -"));
-        // Without its lease the lane that held it now reads as stalled; the queued and the already-stalled lanes report nothing.
+        // Without its lease the worktree that held it now reads as stalled; the queued and the already-stalled ones say nothing.
         Assert.Contains(collection: messages, filter: static message => message.StartsWith(comparisonType: StringComparison.Ordinal, value: "lane-a: STALL"));
-        Assert.Equal(expected: 3, actual: messages.Count);
+        Assert.Equal(expected: 2, actual: messages.Count);
     }
 }

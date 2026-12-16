@@ -3,7 +3,7 @@ using Microsoft.Diagnostics.NETCore.Client;
 using Microsoft.Diagnostics.Tracing.Etlx;
 using Microsoft.Diagnostics.Tracing.Parsers;
 
-namespace Puck.Cli.Host;
+namespace Puck.Cli.Profile;
 
 /// <summary>A thread's sampled time beneath one frame, broken down by the callee each sample was in.</summary>
 /// <param name="Samples">The samples the trace held on the threads read, in the window read.</param>
