@@ -1,8 +1,6 @@
 using System.CommandLine;
 using System.Text.Json.Nodes;
 
-using Puck.Abstractions;
-
 namespace Puck.Cli.Agents;
 
 /// <summary><c>puck agents</c>: the coding-agent CLIs this machine has, and runs of them. Any agent (Claude Code, Codex,
@@ -106,7 +104,7 @@ public static class AgentsCommand {
             var worktree = (result.GetValue(option: worktreeOption) ?? checkout);
 
             if (result.GetValue(option: newWorktreeOption) is { } name) {
-                var (created, refusal) = await CreateWorktreeAsync(baseRef: result.GetValue(option: baseOption), cancellationToken: cancellationToken, checkout: checkout, name: name).ConfigureAwait(continueOnCapturedContext: false);
+                var (created, refusal) = await AgentWorktree.CreateAsync(baseRef: result.GetValue(option: baseOption), cancellationToken: cancellationToken, checkout: checkout, name: name).ConfigureAwait(continueOnCapturedContext: false);
 
                 if (created is null) { return CliExit.Refuse(verb: $"{Verb} start", what: $"--new-worktree {name}", why: refusal!); }
                 worktree = created;
@@ -291,19 +289,4 @@ public static class AgentsCommand {
         _ => CliExit.Failed,
     });
     private static void Print(JsonObject status, bool json) => Console.Out.WriteLine(value: (json ? status.ToJsonString(options: AgentRuns.JsonOptions) : AgentRuns.Describe(status: status)));
-
-    // Creates a worktree of the repository under the main checkout's .claude/worktrees on a new branch, and sets it up.
-    private static async Task<(string? Path, string? Refusal)> CreateWorktreeAsync(string checkout, string name, string? baseRef, CancellationToken cancellationToken) {
-        if (!AgentRunStore.IsValidId(id: name)) { return (null, "is no worktree name: letters, digits, '-', '_' and '.', starting with a letter or digit."); }
-        if (!CliGit.TryResolveMainCheckout(mainCheckout: out var main, repository: checkout)) { return (null, "the current directory is in no git repository."); }
-        var path = Path.Combine(path1: main, path2: ".claude", path3: "worktrees", path4: name);
-
-        if (Directory.Exists(path: path)) { return (null, $"{path} already exists; pass it as --worktree to work there."); }
-        var add = await ChildProcess.RunAsync(arguments: ["-C", checkout, "worktree", "add", "-b", name, path, (baseRef ?? "HEAD")], cancellationToken: cancellationToken, fileName: "git", timeout: TimeSpan.FromMinutes(minutes: 5)).ConfigureAwait(continueOnCapturedContext: false);
-
-        if (add.ExitCode != 0) { return (null, $"git worktree add exited {add.ExitCode}: {add.Stderr.Trim()}"); }
-        var setup = await SetupCommand.RunAsync(cancellationToken: cancellationToken, check: false, root: path).ConfigureAwait(continueOnCapturedContext: false);
-
-        return ((setup == CliExit.Success) ? (path, null) : (null, $"puck setup in {path} exited {setup}."));
-    }
 }
