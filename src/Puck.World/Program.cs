@@ -121,8 +121,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         Description = "Arms the world document's schedule section and names where the run writes its state export and submission manifest. Absent, a document carrying a schedule submits no row and writes no export, and the boot says so once: a published world travels, and a section that submits commands runs only where the operator asked for it.",
     };
     // A developer and qualification diagnostic, never world-authored: the validation of whichever backend the run hosts
-    // on. A bare flag is the basic level, which `puck canary --debug-layers` and `puck qualify` (its profile's debugLayers)
-    // pass to the Worlds they start; `full` adds the GPU's own checks.
+    // on. A bare flag is the basic level, which `puck soak` passes (its profile's debugLayers) to the Worlds it starts;
+    // `full` adds the GPU's own checks.
     var debugLayersOption = new Option<GpuValidation>(name: "--debug-layers") {
         Arity = ArgumentArity.ZeroOrOne,
         CustomParser = static result => WorldDiagnosticFlags.ParseValidation(

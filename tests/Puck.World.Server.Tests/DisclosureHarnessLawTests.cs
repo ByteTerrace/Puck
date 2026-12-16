@@ -8,7 +8,7 @@ namespace Puck.World.Server.Tests;
 /// equal compare equal for every recipient, and two that differ in anything a recipient receives (a value, a vector's
 /// components, the order of its events across doors, the tick an answer arrives at, the text of an echoed refusal) are
 /// told apart; a run whose setup or admission failed is invalid rather than judged. The harness's verdicts on real
-/// fixtures come from <c>puck disclosure</c>, which boots them through the real executable.</summary>
+/// fixtures come from <c>puck test</c>, which boots them through the real executable.</summary>
 public sealed class DisclosureHarnessLawTests {
     private static readonly string[] Words = ["hand", "pub", "secret", "nothing", "0", "1", "7"];
     private static readonly Dictionary<string, IReadOnlyList<string>> Slots = new() {

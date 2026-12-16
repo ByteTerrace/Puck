@@ -1,0 +1,85 @@
+{
+  "schema": "puck.release.profile.v1",
+  "publish": {
+    "mode": "ReadyToRun",
+    "entryAssembly": "Puck.World.dll",
+    "compiler": "None"
+  },
+  "backends": [
+    "vulkan",
+    "directx"
+  ],
+  "debugLayers": [
+    "vulkan",
+    "directx"
+  ],
+  "resolutions": [
+    {
+      "width": 1280,
+      "height": 800
+    },
+    {
+      "width": 1920,
+      "height": 1080
+    }
+  ],
+  "workloads": [
+    {
+      "name": "official",
+      "world": "worlds/official/official.world.json",
+      "warmupTicks": 900,
+      "soakTicks": 1800,
+      "worldReloads": 2,
+      "pipeline": null,
+      "timeoutSeconds": 900
+    }
+  ],
+  "thresholds": [
+    {
+      "workload": "official",
+      "backend": "vulkan",
+      "width": 1280,
+      "height": 800,
+      "peakOwnedPipelineBytes": null,
+      "peakDeviceLocalBytes": null,
+      "device": "steamdeck"
+    },
+    {
+      "workload": "official",
+      "backend": "vulkan",
+      "width": 1920,
+      "height": 1080,
+      "peakOwnedPipelineBytes": null,
+      "peakDeviceLocalBytes": null,
+      "device": "rtx2060"
+    },
+    {
+      "workload": "official",
+      "backend": "directx",
+      "width": 1280,
+      "height": 800,
+      "peakOwnedPipelineBytes": null,
+      "peakDeviceLocalBytes": null,
+      "device": "steamdeck"
+    },
+    {
+      "workload": "official",
+      "backend": "directx",
+      "width": 1920,
+      "height": 1080,
+      "peakOwnedPipelineBytes": null,
+      "peakDeviceLocalBytes": null,
+      "device": "rtx2060"
+    }
+  ],
+  "deferred": [
+    {
+      "check": "FrameTime",
+      "reason": "Frame time is judged against each device's frame bar (render.devices' frameBar) on a real-time route in a quiet window (puck benchmark), never in an offscreen cell; the soak sets no frame-time threshold."
+    },
+    {
+      "check": "ReloadStall",
+      "reason": "How long a reload stalls presentation needs wall-clock timing, which is deferred with no date; the soak counts that every reload installs, never how long it took."
+    }
+  ]
+}

@@ -21,15 +21,22 @@ public abstract class GateRunLaws {
         public List<string> Events { get; } = [];
         public List<(string Step, bool Device, bool HeavySuite)> Admissions { get; } = [];
         public List<string[]> Devices { get; } = [];
+        /// <summary>Every CPU suite run the suites step made, in the order they started.</summary>
+        public List<string[]> Suites { get; } = [];
         public GateClock Clock { get; } = new();
         public bool Admitted { get; init; } = true;
 
         public Action<string>? Executing { get; init; }
 
+        private readonly Lock m_gate = new();
+
+        // The suites step runs its suites side by side, so a step's record is taken under one lock.
         private void Execute(string name) {
-            Events.Add(item: ("run " + name));
-            Executing?.Invoke(name);
-            Clock.Advance(duration: TimeSpan.FromMilliseconds(milliseconds: 2700));
+            lock (m_gate) {
+                Events.Add(item: ("run " + name));
+                Executing?.Invoke(name);
+                Clock.Advance(duration: TimeSpan.FromMilliseconds(milliseconds: 2700));
+            }
         }
 
         public bool WaitForCapacity(string repositoryRoot, string step, bool device, bool heavySuite) {
@@ -63,8 +70,18 @@ public abstract class GateRunLaws {
                 Execute(name: "build");
                 return build;
             }
+            var suite = Path.GetFileNameWithoutExtension(path: arguments[(arguments.ToList().IndexOf(item: "--project") + 1)]);
+
+            // A CPU run is one suite of the suites step; any other test run is a device suite's own step.
+            if (arguments.Contains(value: CliTestRun.CpuSelection[0])) {
+                lock (m_gate) {
+                    Suites.Add(item: [.. arguments]);
+                }
+
+                return new GateStepResult(ExitCode: ExitCode([.. arguments]), Output: "Test run summary: Passed!\n  total: 1\n  failed: 0");
+            }
             Devices.Add(item: [.. arguments]);
-            Execute(name: Path.GetFileNameWithoutExtension(path: arguments[(arguments.ToList().IndexOf(item: "--project") + 1)]));
+            Execute(name: suite);
             return new GateStepResult(ExitCode: ExitCode([.. arguments]), Output: "device output");
         }
         public string CopyCli(string repositoryRoot, string directory) {
@@ -84,7 +101,10 @@ public abstract class GateRunLaws {
                     : ((arguments[1] == "verbs") ? (arguments.Contains(value: "--headless-only") ? "verbs" : "verbs windowed") : $"generate {arguments[1]}"));
             }
 
-            if (arguments[0] == "canary") { name = "affected canaries"; }
+            // A test step is named for what it runs: the strict manifest check, the canaries, or the test paths.
+            if (arguments[0] == "test") {
+                name = ((arguments[1] == "--plan") ? "canary manifests" : ((arguments[1] == "--gpu-jobs") ? "canaries" : "tests"));
+            }
 
             Execute(name: name);
             Steps.Add(item: [.. arguments]);
@@ -94,8 +114,8 @@ public abstract class GateRunLaws {
             }
 
             // A canary run reports each canary's verdict as it lands; the progress sink sees each line as written.
-            string[] lines = ((arguments[0] == "canary")
-                ? [.. arguments.Skip(count: 1).Select(selector: static id => $"PASS: canary {id} held")]
+            string[] lines = ((name == "canaries")
+                ? [.. arguments.Skip(count: 3).Select(selector: static directory => $"PASS: canary {Path.GetFileName(path: directory)} held")]
                 : [$"output of {arguments[0]}"]);
 
             foreach (var line in lines) { progress?.Invoke(obj: line); }
@@ -135,8 +155,8 @@ public abstract class GateRunLaws {
                   }
                 }
                 """);
-            Assert.True(condition: Puck.Cli.Canary.CanaryManifestLoader.TryLoadAll(repositoryRoot: Checkout.Root, strict: true,
-                manifests: out _, refused: out _, error: out var manifestError), userMessage: manifestError);
+            Assert.True(condition: Puck.Cli.Canary.CanaryManifestLoader.TryLoadAll(repositoryRoot: Checkout.Root,
+                manifests: out _, error: out var manifestError), userMessage: manifestError);
             Checkout.Write(name: "src/Shared.cs", text: "shared\n");
             Checkout.Write(name: "docs/guide.md", text: "# Guide\n");
             Base = Checkout.Commit(message: "a");
@@ -220,7 +240,9 @@ public sealed partial class GateRunLawTests : GateRunLaws {
         var (exitCode, output, _) = Gate(branches: branches, directory: directory, runner: runner);
 
         Assert.Equal(actual: exitCode, expected: CliExit.Success);
-        Assert.Equal(actual: runner.Steps[0], expected: ["affected", "--merge-base", branches.Base, "--run", "--suite-jobs", "2"]);
+        // The change is planned once, here: no step plans it again, and the plan's own items are the steps' arguments.
+        Assert.DoesNotContain(collection: runner.Steps, filter: static step => (step[0] == "affected"));
+        Assert.Equal(actual: runner.Steps[0], expected: ["docs", "links"]);
         Assert.Equal(actual: runner.FormatSources, expected: ["src/Branch.cs", "src/Branch.puck"]);
         Assert.Contains(expectedSubstring: $"gate: 3 changed file(s) against {branches.Base[..12]}, the merge base of HEAD and main;", actualString: output);
     }
@@ -271,16 +293,18 @@ public sealed partial class GateRunLawTests : GateRunLaws {
 
             _ = Execute(branches: branches, change: change, directory: directory, gpu: gpu, runner: runner);
 
+            static bool Canaries(string[] step) => ((step[0] == "test") && (step[1] == "--gpu-jobs"));
+
             Assert.DoesNotContain(collection: runner.Steps[0], expected: "--gpu");
-            Assert.Equal(actual: runner.Steps.Count(predicate: static step => (step[0] == "canary")), expected: (gpu ? 1 : 0));
-            // Each bound travels with the step it bounds.
-            Assert.Equal(actual: runner.Steps[0][^2..], expected: ["--suite-jobs", "2"]);
+            Assert.Equal(actual: runner.Steps.Count(predicate: Canaries), expected: (gpu ? 1 : 0));
+            // Each bound travels with the step it bounds, and the canaries are puck test paths.
             if (gpu) {
-                Assert.Equal(actual: runner.Steps.Single(predicate: static step => (step[0] == "canary"))[1..3], expected: ["--gpu-jobs", "3"]);
+                Assert.Equal(actual: runner.Steps.Single(predicate: Canaries)[1..], expected: ["--gpu-jobs", "3", "tests/Puck.World.Canaries/example"]);
             }
         }
 
-        Assert.Equal(actual: ConsoleCapture.RunSplit(run: static () => SuiteRoot.Invoke(args: ["affected", "--gpu"])).ExitCode, expected: CliExit.Refused);
+        // affected only plans: it takes no option that would run anything.
+        Assert.DoesNotContain(collection: AffectedCommand.Create().Options, filter: static option => (option.Name is "--run" or "--gpu" or "--gpu-jobs" or "--suite-jobs"));
     }
     [Fact]
     public void ATargetWithNoMergeBaseIsRefusedBeforeTheBuild() {
@@ -294,5 +318,47 @@ public sealed partial class GateRunLawTests : GateRunLaws {
         Assert.Contains(actualString: error, expectedSubstring: "no-such-branch");
         Assert.False(condition: runner.Copied);
         Assert.Empty(collection: runner.Steps);
+    }
+    [Fact]
+    public void TheSuitesStepRunsThePlannedSuitesOnTheSolutionBuildWithoutASecondBuild() {
+        using var branches = new Branches();
+
+        branches.Checkout.Write(name: "src/Puck.World/Puck.World.csproj", text: "<Project />");
+        branches.Checkout.Write(name: "tests/Puck.World.Tests/Puck.World.Tests.csproj", text: "<Project><ItemGroup><ProjectReference Include=\"../../src/Puck.World/Puck.World.csproj\" /></ItemGroup></Project>");
+        branches.Checkout.Write(name: "src/Puck.World/Door.cs", text: "class Door {}\n");
+        using var directory = new TemporaryDirectory(prefix: "puck-gate-law-");
+        var runner = new FakeRunner(build: new GateStepResult(ExitCode: 0, Output: string.Empty));
+
+        var (exitCode, output, _) = Gate(branches: branches, directory: directory, runner: runner);
+
+        Assert.Equal(actual: exitCode, expected: CliExit.Success);
+        // One build, the solution's; each suite runs its CPU tests on it, from the gate itself.
+        Assert.Single(collection: runner.Builds, predicate: static build => (build[1] == "Puck.slnx"));
+        Assert.Equal(expected: [[.. GatePlan.SuiteArguments(suite: "Puck.World.Tests"), .. CliTestRun.CpuSelection]], actual: runner.Suites);
+        Assert.Contains(collection: GatePlan.SuiteArguments(suite: "Puck.World.Tests"), expected: "--no-build");
+        Assert.Contains(actualString: output, expectedSubstring: "gate:   Puck.World.Tests passed — total 1, failed 0 in ");
+        Assert.Contains(actualString: output, expectedSubstring: "gate: suites passed (");
+    }
+    // The gate checks the changed sources pull-request format would format, under one rule: a source in any letter case,
+    // never a generated one (by name or by its header), never a deleted one, and never one in an opted-out subtree. A
+    // tracked generated source once failed the gate's format step while CI's formatter skipped it.
+    [Fact]
+    public void TheFormatStepChecksExactlyTheSourcesPullRequestFormatWould() {
+        using var checkout = new TemporaryDirectory(prefix: "puck-gate-format-law-");
+
+        checkout.WriteText(name: "Puck.slnx", text: "<Solution />\n");
+        checkout.WriteText(name: "src/Upper.CS", text: "class Upper {}\n");
+        checkout.WriteText(name: "src/World.puck", text: "schema: \"puck.world.definition.v1\"\n");
+        checkout.WriteText(name: "src/Generated.cs", text: "// <auto-generated/>\nclass Generated {}\n");
+        checkout.WriteText(name: "src/Named.g.cs", text: "class Named {}\n");
+        checkout.WriteText(name: "src/fixtures/.noformat", text: string.Empty);
+        checkout.WriteText(name: "src/fixtures/Spelled.cs", text: "class Spelled {}\n");
+        checkout.WriteText(name: "experimental/Old.cs", text: "class Old {}\n");
+        checkout.WriteText(name: "docs/page.md", text: "# Page\n");
+
+        Assert.Equal(
+            expected: ["src/Upper.CS", "src/World.puck"],
+            actual: GateRun.FormatSourcesOf(changed: ["docs/page.md", "experimental/Old.cs", "src/Deleted.cs", "src/Generated.cs", "src/Named.g.cs", "src/Upper.CS", "src/World.puck", "src/fixtures/Spelled.cs"], repositoryRoot: checkout.RootPath)
+        );
     }
 }

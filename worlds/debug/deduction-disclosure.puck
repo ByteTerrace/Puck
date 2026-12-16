@@ -1,4 +1,4 @@
-// The deduction table (deduction.puck) as a fixture of the noninterference harness: `puck disclosure
+// The deduction table (deduction.puck) as a fixture of the noninterference harness: `puck test
 // worlds/debug/deduction-disclosure.puck` boots one world per variant of deduction-disclosure.disclosure.json beside it.
 // A game starts at tick 2 in every world and the seeded draw makes seats 1 and 3 the moles, as in deduction-tests.puck;
 // the variants then change what seat 2, crew in every world, may not read (who the moles are, a whisper between two

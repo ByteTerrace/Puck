@@ -74,9 +74,7 @@ public sealed class CanaryRelationLawTests : IDisposable {
             condition: CanaryManifestLoader.TryLoadAll(
                 error: out var error,
                 manifests: out var manifests,
-                refused: out _,
-                repositoryRoot: m_directory.RootPath,
-                strict: true
+                repositoryRoot: m_directory.RootPath
             ),
             userMessage: error
         );
@@ -86,7 +84,7 @@ public sealed class CanaryRelationLawTests : IDisposable {
     private bool Holds(string before, string after) =>
         CanaryAssertions.Evaluate(
             leg: m_leg,
-            primaryTranscript: new CanaryTranscript(
+            transcript: new CanaryTranscript(
                 RunDirectory: m_directory.RootPath,
                 Stderr: [],
                 Stdout: [$"[probe: work submission={before} revision=1]", $"[probe: work submission={after} revision=1]"]

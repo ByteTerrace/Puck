@@ -8,7 +8,7 @@ namespace Puck.Cli.Mcp;
 // complete pair reaches RunAsync, so the branch there reads a non-null path without re-checking its partner.
 public static class McpCommand {
     // Starts one World through the CLI's one World launch (WorldLaunch). The build comes from the same content-keyed
-    // store `puck test` and `puck canary` use: an unchanged source state reuses its build, a changed one is built once (into
+    // store `puck test` uses: an unchanged source state reuses its build, a changed one is built once (into
     // the store, never over the checkout's bin/Release, which a running World may hold open), and a concurrent build of one
     // state is shared; a World that opens a device on Vulkan or a backend its document picks builds with SPIR-V, and one started with direct3dAgility carries the Agility SDK's D3D12 folder (a publish drops it otherwise). The build
     // blocks, so it runs on its own thread; a cancelled start abandons it and releases whatever it finishes with. The build

@@ -1,14 +1,15 @@
 using System.Text;
 using System.Text.Json;
 using Puck.Cli.Affected;
+using Puck.Cli.Format;
 using Puck.Cli.Host;
 using Puck.Cli.Locks;
 
 namespace Puck.Cli.Gate;
 
 /// <summary>What a gate run qualifies: the branch it lands on, the merge base the change is read against, the changed
-/// and deleted paths, and what <c>puck affected</c> chooses for them.</summary>
-public sealed record GateChange(string Target, string MergeBase, IReadOnlyList<string> Changed, IReadOnlySet<string> Deleted, AffectedPlan Affected);
+/// paths, and what <c>puck affected</c> chooses for them.</summary>
+public sealed record GateChange(string Target, string MergeBase, IReadOnlyList<string> Changed, AffectedPlan Affected);
 /// <summary>One step's outcome: its exit code and everything it wrote, both streams together.</summary>
 public sealed record GateStepResult(int ExitCode, string Output) {
     /// <summary>Preserves both streams' observed order and annotates a captured process timeout.</summary>
@@ -41,19 +42,12 @@ public static class GateRun {
         log.Flush();
     }
 
-    /// <summary>Returns the changed sources <c>puck format --check</c> is limited to: every C# and <c>.puck</c> file
-    /// changed since the base and still present, outside <c>experimental/</c> and generated C#.</summary>
+    /// <summary>Returns the changed sources <c>puck format --check</c> is limited to: the ones
+    /// <see cref="FormatSources.SelectChanged"/> admits, as <c>pull-request format</c> selects them.</summary>
     /// <param name="repositoryRoot">The repository root.</param>
     /// <param name="changed">Every changed path.</param>
-    /// <param name="deleted">The changed paths deleted since the base.</param>
     /// <returns>The sources, repository-relative, in ordinal order.</returns>
-    public static IReadOnlyList<string> FormatSources(string repositoryRoot, IReadOnlyList<string> changed, IReadOnlySet<string> deleted) => [.. changed
-        .Where(predicate: path => !deleted.Contains(item: path))
-        .Where(predicate: static path => (path.EndsWith(comparisonType: StringComparison.Ordinal, value: ".cs") || path.EndsWith(comparisonType: StringComparison.Ordinal, value: ".puck")))
-        .Where(predicate: static path => !path.StartsWith(comparisonType: StringComparison.Ordinal, value: "experimental/"))
-        .Where(predicate: static path => !(path.EndsWith(comparisonType: StringComparison.Ordinal, value: ".g.cs") || path.EndsWith(comparisonType: StringComparison.Ordinal, value: ".generated.cs")))
-        .Where(predicate: path => File.Exists(path: Path.Combine(path1: repositoryRoot, path2: path)))
-        .Order(comparer: StringComparer.Ordinal)];
+    public static IReadOnlyList<string> FormatSourcesOf(string repositoryRoot, IReadOnlyList<string> changed) => FormatSources.SelectChanged(paths: changed, root: repositoryRoot);
     /// <summary>Runs the selected plan using the CLI host's clock and a substitutable process/admission boundary.</summary>
     /// <param name="repositoryRoot">The checkout the gate qualifies.</param>
     /// <param name="target">The branch the change lands on; the change is read against its merge base with HEAD.</param>
@@ -71,8 +65,8 @@ public static class GateRun {
 
         return Execute(change: change, clock: clock, directory: directory, gpu: gpu, gpuJobs: gpuJobs, repositoryRoot: repositoryRoot, runner: runner, suiteJobs: suiteJobs);
     }
-    /// <summary>Reads what a run qualifies: the change against the merge base of HEAD and <paramref name="target"/>, and
-    /// what <c>puck affected</c> chooses for it.</summary>
+    /// <summary>Reads what a run qualifies, once: the change against the merge base of HEAD and <paramref name="target"/>,
+    /// and what <c>puck affected</c> chooses for it. Every step runs from this one plan.</summary>
     /// <param name="repositoryRoot">The checkout the gate qualifies.</param>
     /// <param name="target">The branch the change lands on.</param>
     /// <param name="change">The change, when read.</param>
@@ -86,13 +80,10 @@ public static class GateRun {
             return false;
         }
         refused = mergeBase;
-        if (!AffectedCommand.TryReadChanged(changed: out var changed, deleted: out var deleted, error: out error, repositoryRoot: repositoryRoot, since: mergeBase)) {
+        if (!AffectedCommand.TryPlan(changed: out var changed, error: out error, plan: out var affected, repositoryRoot: repositoryRoot, since: mergeBase)) {
             return false;
         }
-        if (!AffectedCommand.TryPlan(changed: out _, error: out error, plan: out var affected, repositoryRoot: repositoryRoot, since: mergeBase)) {
-            return false;
-        }
-        change = new GateChange(Affected: affected!, Changed: changed, Deleted: deleted, MergeBase: mergeBase, Target: target);
+        change = new GateChange(Affected: affected!, Changed: changed, MergeBase: mergeBase, Target: target);
         return true;
     }
     /// <summary>Runs the steps a planned change needs, serially, recording each.</summary>
@@ -106,7 +97,7 @@ public static class GateRun {
     /// <param name="gpuJobs">The most canary legs on the GPU at once.</param>
     /// <returns>The gate's exit code.</returns>
     public static int Execute(GateChange change, string repositoryRoot, bool gpu, IGateRunner runner, string directory, TimeProvider clock, int suiteJobs, int gpuJobs) {
-        var (target, mergeBase, changed, deleted, affected) = (change.Target, change.MergeBase, change.Changed, change.Deleted, change.Affected);
+        var (target, mergeBase, changed, affected) = (change.Target, change.MergeBase, change.Changed, change.Affected);
         var logPath = Path.Combine(path1: directory, path2: "gate.log");
         var stepsPath = Path.Combine(path1: directory, path2: "gate.steps");
         var shownLog = CliPaths.ToDisplay(fullPath: logPath);
@@ -115,7 +106,7 @@ public static class GateRun {
         using var summary = new StreamWriter(stepsPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
         var cliDirectory = Path.Combine(path1: directory, path2: "cli");
         var fileList = Path.Combine(path1: directory, path2: "format-sources.json");
-        var sources = FormatSources(changed: changed, deleted: deleted, repositoryRoot: repositoryRoot);
+        var sources = FormatSourcesOf(changed: changed, repositoryRoot: repositoryRoot);
 
         using (var stream = File.Create(path: fileList)) {
             using var writer = new Utf8JsonWriter(stream);
@@ -130,7 +121,7 @@ public static class GateRun {
 
         Console.Out.WriteLine(value: $"gate: {changed.Count} changed file(s) against {mergeBase[..12]}, the merge base of HEAD and {target}; full output in {shownLog}; steps in {shownSteps}.");
         try {
-            foreach (var step in GatePlan.Expand(repositoryRoot, mergeBase, fileList, (sources.Count > 0), gpu, affected, suiteJobs, gpuJobs)) {
+            foreach (var step in GatePlan.Expand(affected: affected, fileList: fileList, gpu: gpu, gpuJobs: gpuJobs, sources: (sources.Count > 0))) {
                 // The process runner acquires a heavy suite's lease before sampling its capacity.
                 var leasedSuite = ((step.Kind == GateStepKind.DeviceSuite) && HostProcesses.IsHeavyTestAssembly(assembly: step.Name));
 
@@ -160,13 +151,17 @@ public static class GateRun {
                         case GateStepKind.DeviceSuite:
                             result = runner.Dotnet(repositoryRoot, step.Arguments);
                             break;
+                        case GateStepKind.Suites:
+                            // The plan's suites run side by side on the build step's output, from this process.
+                            result = GateSuites.Run(jobs: suiteJobs, repositoryRoot: repositoryRoot, runner: runner, suites: step.Arguments);
+                            break;
                         case GateStepKind.CopyCli:
                             Directory.CreateDirectory(path: cliDirectory);
                             cli = runner.CopyCli(directory: cliDirectory, repositoryRoot: repositoryRoot);
                             result = new GateStepResult(ExitCode: 0, Output: CliPaths.ToDisplay(fullPath: cli));
                             break;
                         case GateStepKind.Canaries:
-                            // Each canary's verdict is echoed as it lands, so a long GPU leg shows its progress.
+                            // Each canary's verdict is echoed as it lands, so a long leg shows its progress.
                             result = runner.Puck(cli, repositoryRoot, step.Arguments, progress: static line => {
                                 if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "PASS: canary ") || line.StartsWith(comparisonType: StringComparison.Ordinal, value: "FAIL: canary ")) {
                                     Console.Out.WriteLine(value: $"gate:   {line}");

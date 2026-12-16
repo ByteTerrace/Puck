@@ -7,7 +7,6 @@ using Puck.Cli.Automation;
 using Puck.Cli.Baselines;
 using Puck.Cli.Branding;
 using Puck.Cli.Bench;
-using Puck.Cli.Canary;
 using Puck.Cli.CartridgeCost;
 using Puck.Cli.Cartridges;
 using Puck.Cli.Channel;
@@ -30,12 +29,13 @@ using Puck.Cli.Official;
 using Puck.Cli.Packaging;
 using Puck.Cli.PublishRelease;
 using Puck.Cli.PullRequest;
-using Puck.Cli.Qualification;
 using Puck.Cli.Scan;
 using Puck.Cli.Schema;
 using Puck.Cli.Search;
 using Puck.Cli.Shaders;
+using Puck.Cli.Soak;
 using Puck.Cli.Sweep;
+using Puck.Cli.Test;
 using Puck.Cli.WasmStdlib;
 using Puck.Cli.WorktreeReport;
 
@@ -117,7 +117,6 @@ public static class PuckRootCommand {
             BenchRunner.Create(sampleHost: BenchHost()),
             BenchmarkCommand.Create(sampleHost: BenchHost()),
             BundleCommand.Create(),
-            CanaryCommand.Create(),
             CartridgeCostCommand.Create(),
             CartridgesCommand.Create(),
             ChannelCommand.Create(),
@@ -143,13 +142,14 @@ public static class PuckRootCommand {
             OfficialCommand.Create(),
             PublishCommand.Create(),
             PullRequestCommand.Create(),
-            QualifyCommand.Create(),
             ReferencesCommand.Create(),
             ScanCommand.Create(),
             SearchCommand.Create(),
             shaders,
+            SoakCommand.Create(),
             SweepCommand.Create(),
             SymbolCommand.Create(),
+            TestCommand.Create(),
             WasmBuildCommand.Create(),
             WorktreeReportCommand.Create(clock: clock),
             WorldCommand.Create(clock: clock),

@@ -303,11 +303,12 @@ end: triggering an identity's babble fires four DISTINCT syllable triggers
 (never collapsing to one) and the mix produces measurable signal
 (`audio.state`'s `peak`); the discriminating leg (no trigger) proves neither
 ever happens on its own.
-It is not selected by `puck canary`. It declares the `audio-output` capability, so on a machine with no default
+Nothing runs it: it declares the `audio-output` requirement, which the canary
+harness (`puck test`) no longer reads, since it runs no audio observation. As
+prior art it records the rule such a proof needs: on a machine with no default
 render endpoint (`audio.state` reports `device=silent` with an endpoint fault, or
-`device=unsupported` where no platform backend exists) the leg is reported
-unsupported rather than failed; a device that opens but produces no signal still
-fails.
+`device=unsupported` where no platform backend exists) the leg is unsupported
+rather than failed, and a device that opens but produces no signal fails.
 A region crossing fires one segment transition, and the transition fires the
 `music.transition` cue token (the listener's own director, stepped from each
 delivered tick by `WorldAudioDirector.PresentLocalCues`)—the crossing a

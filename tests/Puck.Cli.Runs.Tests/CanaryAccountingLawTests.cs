@@ -6,7 +6,7 @@ using Xunit;
 namespace Puck.Cli.Runs.Tests;
 
 /// <summary>
-/// Proves <c>CanaryCommand</c>'s per-verb response accounting against synthetic transcripts — no real
+/// Proves <c>CanaryRun</c>'s per-verb response accounting against synthetic transcripts — no real
 /// <c>Puck.World</c> boot. Each fact pins one shape the runner must read correctly. A transcript is written the way the
 /// World writes it: every result and narration is one <see cref="ConsoleRecord"/>, whose lines after the first are
 /// indented, so a record opens on an unindented line and the runner pairs the verb's i-th record with its i-th
@@ -38,11 +38,11 @@ public sealed class CanaryAccountingLawTests {
         Verb: verb
     );
 
-    [Theory]
     [InlineData("world.row.set")]
     [InlineData("world.state.cell.set")]
     [InlineData("world.generate")]
     [InlineData("world.state.cell.remove")]
+    [Theory]
     public void ARegisteredVerbsAcceptedClaimDefaultsToStdout(string verb) {
         var commands = new[] { Accepted(
             occurrence: 1,
@@ -53,7 +53,7 @@ public sealed class CanaryAccountingLawTests {
             stream: CliProcessOutputStream.Stdout,
             text: $"[{verb}: applied]"
         ) };
-        var results = CanaryCommand.EvaluateCommandAccounting(
+        var results = CanaryRun.EvaluateCommandAccounting(
             commands: commands,
             outputLines: lines
         );
@@ -99,7 +99,7 @@ public sealed class CanaryAccountingLawTests {
             sequence: 5
         ),
         };
-        var results = CanaryCommand.EvaluateCommandAccounting(
+        var results = CanaryRun.EvaluateCommandAccounting(
             commands: [Accepted(
                 occurrence: 1,
                 verb: "world.state"
@@ -144,7 +144,7 @@ public sealed class CanaryAccountingLawTests {
             }
         }
 
-        var results = CanaryCommand.EvaluateCommandAccounting(
+        var results = CanaryRun.EvaluateCommandAccounting(
             commands: [.. Enumerable.Range(count: 4, start: 1).Select(selector: static occurrence => Accepted(
                 occurrence: occurrence,
                 verb: "world.state"
@@ -165,7 +165,7 @@ public sealed class CanaryAccountingLawTests {
                 text: text
             ))
             .ToArray();
-        var events = CanaryCommand.ResponseEvents(
+        var events = CanaryRun.ResponseEvents(
             outputLines: lines,
             verb: "world.rule.trace"
         );
@@ -180,7 +180,7 @@ public sealed class CanaryAccountingLawTests {
                 text: text
             ))
             .ToArray();
-        var events = CanaryCommand.ResponseEvents(
+        var events = CanaryRun.ResponseEvents(
             outputLines: lines,
             verb: "world.state"
         );
@@ -193,7 +193,7 @@ public sealed class CanaryAccountingLawTests {
             text: "[world.status: kits 2]",
             sequence: 1
         ) };
-        var events = CanaryCommand.ResponseEvents(
+        var events = CanaryRun.ResponseEvents(
             outputLines: lines,
             verb: "world.status"
         );
@@ -212,7 +212,7 @@ public sealed class CanaryAccountingLawTests {
             sequence: 2
         ),
         };
-        var records = CanaryCommand.ResponseRecords(
+        var records = CanaryRun.ResponseRecords(
             outputLines: lines,
             verbs: ["world.state", "world.state.hash"]
         );
@@ -233,7 +233,7 @@ public sealed class CanaryAccountingLawTests {
             sequence: 2
         ),
         };
-        var results = CanaryCommand.EvaluateCommandAccounting(
+        var results = CanaryRun.EvaluateCommandAccounting(
             commands: [
                 Accepted(
                     occurrence: 1,
@@ -261,7 +261,7 @@ public sealed class CanaryAccountingLawTests {
                 text: text
             ))
             .ToArray();
-        var events = CanaryCommand.ResponseEvents(
+        var events = CanaryRun.ResponseEvents(
             outputLines: lines,
             verb: "world.rule.trace"
         );
@@ -280,7 +280,7 @@ public sealed class CanaryAccountingLawTests {
                 text: text
             ))
             .ToArray();
-        var events = CanaryCommand.ResponseEvents(
+        var events = CanaryRun.ResponseEvents(
             outputLines: lines,
             verb: "world.state"
         );
@@ -302,7 +302,7 @@ public sealed class CanaryAccountingLawTests {
             sequence: 2
         ),
         };
-        var events = CanaryCommand.ResponseEvents(
+        var events = CanaryRun.ResponseEvents(
             outputLines: lines,
             verb: "world.symmetry"
         );
@@ -320,7 +320,7 @@ public sealed class CanaryAccountingLawTests {
                 text: text
             ))
             .ToArray();
-        var events = CanaryCommand.ResponseEvents(
+        var events = CanaryRun.ResponseEvents(
             outputLines: lines,
             verb: "world.symmetry"
         );

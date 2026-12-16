@@ -73,7 +73,7 @@ puck test tests/Puck.World.Verdicts/sources/seat-writes-a-cell.puck
 
 Add `--reproduce` to run each world twice and compare the two exports byte for
 byte. Test a world teaches the block
-syntax, and the [`puck test` reference](../cli.md#puck-testtest-worlds) covers every option.
+syntax, and the [`puck test` reference](../cli.md#puck-testproofs-on-the-real-world) covers every option.
 
 ## Compare shipped worlds against their baselines
 
@@ -102,8 +102,9 @@ which it shows only as digests.
 A canary launches the real `Puck.World` executable, drives it through its
 console, and checks what it prints. Every canary has two legs: a positive leg
 that must show the behavior and a discriminating leg that must not, which proves
-the check can fail. These state scripts are quarantined under
-`experimental/tests/Puck.World.Canaries/` and are not selected by `puck canary`:
+the check can fail. A canary is a `puck test` path: its directory, which holds
+its `canary.json`. These state scripts are quarantined under
+`experimental/tests/Puck.World.Canaries/`, so nothing runs them:
 
 | Canary | What it covers |
 |---|---|
@@ -114,31 +115,26 @@ the check can fail. These state scripts are quarantined under
 | `edit-state-backed-row` | A live row edit whose position names a state cell, with the world still running after the edit. |
 
 The scripts also describe recording a replay and verifying that it plays back exactly.
-Run `puck canary --list` to see the active proofs; only `self-update` remains in
-`tests/Puck.World.Canaries/`, and the quarantined manifests under `experimental/`
-are never selected. Run it by name:
+Only `self-update` remains in `tests/Puck.World.Canaries/`. Plan it, which loads
+its manifest strictly and boots nothing, or run it:
 
 ```bash
-puck canary --list
-puck canary self-update
+puck test --plan tests/Puck.World.Canaries/self-update
+puck test tests/Puck.World.Canaries/self-update
 ```
 
-With no selection, `puck canary` runs the automatic set, the active canaries that
-run headless with no special hardware, and `puck canary --merge` adds every active
-canary requiring `gpu`. `self-update` boots the stub shape, so it is in neither:
-today both selections are empty, and the verb says so on standard error and does
-nothing.
-See the [`puck canary` reference](../cli.md#puck-canaryreal-world-behavioral-proofs) for selection options and exit
-codes.
+Which canaries a change reaches is `puck affected`'s answer, and `puck gate --gpu`
+runs them. See the [`puck test` reference](../cli.md#canary-proofs) for the
+manifest, the run and exit codes.
 
 A canary's script states its timing in ticks with `world.wait`. The World runs
 the lines before the first wait before its first tick, and the line after a
 wait runs before the next tick, so a busy machine doesn't change what a canary
 observes.
-Canaries run several World processes at once, and several legs on the GPU at
+A run boots several World processes at once, and several legs on the GPU at
 once. On a machine too busy to finish a leg before its manifest's
 `timeoutSeconds`, the leg is killed and reported as a failure. Use
-`puck canary --jobs 1` to run the legs one at a time, or `--gpu-jobs 1` to
+`puck test --jobs 1` to run one World process at a time, or `--gpu-jobs 1` to
 keep one leg on the GPU at a time.
 
 ## Know what isn't covered

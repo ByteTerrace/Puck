@@ -42,10 +42,10 @@ public sealed class GateBaselineLawTests : GateRunLaws {
             previous = (admit + 1);
         }
         Assert.DoesNotContain(collection: runner.Steps[0], expected: "--gpu");
-        Assert.True(condition: (runner.Events.IndexOf(item: "run affected canaries") > previous));
+        Assert.True(condition: (runner.Events.IndexOf(item: "run canaries") > previous));
         // Each canary's verdict reaches the console as it lands, and every step reports its wall time.
         Assert.Contains(actualString: gate.Output, expectedSubstring: "gate:   PASS: canary example held");
-        Assert.Contains(actualString: gate.Output, expectedSubstring: "gate: affected canaries passed (");
+        Assert.Contains(actualString: gate.Output, expectedSubstring: "gate: canaries passed (");
         Assert.Contains(actualString: gate.Output, expectedSubstring: "gate: generate passed (");
     }
     [Fact]

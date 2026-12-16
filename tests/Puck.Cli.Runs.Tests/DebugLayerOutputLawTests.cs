@@ -9,7 +9,7 @@ namespace Puck.Cli.Runs.Tests;
 /// and fails when its World never said its backend's layer is live; the loader's general notices and the layer's own
 /// liveness line pass; a leg booted without the layer has no such invariant; and the one message the layer raises by
 /// design is left out in one place, the Direct3D 12 drain,
-/// so the rule keeps no allowlist of its own. <c>puck canary</c> and <c>puck qualify</c> boot a leg under the layer with
+/// so the rule keeps no allowlist of its own. <c>puck soak</c> boots a leg under the layer with
 /// the same arguments.
 /// </summary>
 public sealed class DebugLayerOutputLawTests {

@@ -1,4 +1,4 @@
-// Hearts (../standard/games/cards/hearts.puck) as a fixture of the noninterference harness: `puck disclosure
+// Hearts (../standard/games/cards/hearts.puck) as a fixture of the noninterference harness: `puck test
 // worlds/debug/hearts-disclosure.puck` boots one world per variant of hearts-disclosure.disclosure.json beside it.
 // Seat 1 asks for a hand at tick 5 and the table deals the same seeded hand in every world by tick 25, every seat a
 // player's; the variants then change what only seats 1 and 3 and the world know (which cards seats 1 and 3 hold, and

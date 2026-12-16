@@ -17,6 +17,8 @@
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Cli.Core/Puck.Cli.Core.csproj" />
+        <!-- gate: the changed sources it formats are the ones pull-request format selects (FormatSources). -->
+        <ProjectReference Include="../Puck.Cli.Format/Puck.Cli.Format.csproj" />
         <ProjectReference Include="../Puck.Cli.Harness/Puck.Cli.Harness.csproj" />
         <ProjectReference Include="../Puck.Shaders/Puck.Shaders.csproj" />
         <ProjectReference Include="../Puck.World.Transpiler/Puck.World.Transpiler.csproj" />

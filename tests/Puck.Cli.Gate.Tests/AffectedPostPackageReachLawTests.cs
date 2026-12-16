@@ -62,7 +62,7 @@ public sealed class AffectedPostPackageReachLawTests {
                 : new HashSet<string>()),
             changed: [changed],
             consumersOf: static _ => [],
-            declaresTests: static _ => false,
+            testPaths: static _ => [],
             projects: [Engine],
             worldClosure: new HashSet<string>(collection: ["Engine"], comparer: StringComparer.OrdinalIgnoreCase),
             worldInput: static _ => false
@@ -74,7 +74,7 @@ public sealed class AffectedPostPackageReachLawTests {
         foreach (var path in ((string[])["grain.frag.hlsl", "grain.interface.hlsli"])) {
             var plan = Select(changed: $"src/Engine/Assets/{path}");
 
-            Assert.Equal(actual: plan.Canaries, expected: ["grain"]);
+            Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/grain"]);
         }
     }
     [Fact]
@@ -82,7 +82,7 @@ public sealed class AffectedPostPackageReachLawTests {
         foreach (var path in ((string[])["haze.frag.hlsl", "haze.interface.hlsli"])) {
             var plan = Select(changed: $"src/Engine/Assets/{path}");
 
-            Assert.Equal(actual: plan.Canaries, expected: ["grain", "post"]);
+            Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/grain", "tests/Canaries/post"]);
         }
     }
 }

@@ -3,7 +3,6 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Puck.Abstractions;
 using Puck.Abstractions.Documents;
-using Puck.Cli.Canary;
 using Puck.Cli.Sweep;
 using Puck.World;
 using Puck.World.Protocol;
@@ -87,7 +86,7 @@ public static partial class BenchmarkCommand {
 
             var identity = FederationIdentity.Generate();
             var clientIdentity = FederationIdentity.Generate();
-            var endpoint = (listen ?? string.Create(provider: CultureInfo.InvariantCulture, handler: $"127.0.0.1:{CanaryCommand.GetFreeLoopbackPort()}"));
+            var endpoint = (listen ?? string.Create(provider: CultureInfo.InvariantCulture, handler: $"127.0.0.1:{LoopbackPorts.Free()}"));
             var key = Path.Combine(path1: directory, path2: "federation.key");
             var clientKey = Path.Combine(path1: directory, path2: "client.key");
             var basis = WorldDocumentName.OfCarrierFile(path: Path.GetFileName(path: full));

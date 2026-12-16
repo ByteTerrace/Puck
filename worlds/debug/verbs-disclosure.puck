@@ -1,5 +1,5 @@
 // Which console verbs a seat may run tell it anything about rows it cannot read whole: the console-surface fixture
-// of the noninterference harness. `puck disclosure worlds/debug/verbs-disclosure.puck` boots one world per variant of
+// of the noninterference harness. `puck test worlds/debug/verbs-disclosure.puck` boots one world per variant of
 // verbs-disclosure.disclosure.json beside it. Every variant's operator steps install `vault`, a row only seat1 reads,
 // at the same ticks: empty in one world, holding many large cells in another, so every byte count, keyframe and hash
 // that folds the authority's whole state differs while everything seat2 may read stays the same. seat2 then runs the

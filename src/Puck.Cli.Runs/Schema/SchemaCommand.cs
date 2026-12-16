@@ -1,6 +1,6 @@
 using System.CommandLine;
 
-using Puck.Cli.Qualification;
+using Puck.Cli.Soak;
 using Puck.Shaders;
 using Puck.World;
 using Puck.World.Client;
@@ -16,7 +16,7 @@ namespace Puck.Cli.Schema;
 // (src/Puck.World.Schema/WorldModelShape.generated.cs, WorldModelShapeSource), and of the name registry
 // (docs/world-name-registry.md, WorldNameRegistry.Over the same reflected model). It also writes the unsplit schemas of
 // the silo document, of the puck.counters.report.v1 report `puck counters` writes, of the puck.release.profile.v1
-// profile `puck qualify` reads, and of the puck.render.graph.v1 frame-graph document.
+// profile `puck soak` reads, and of the puck.render.graph.v1 frame-graph document.
 // The schema generation and its dedup/split logic live in Puck.World.WorldSchema (src/Puck.World.Schema) and the
 // model shape's in WorldModelShapeSource, whose reflective walk no engine process runs; this verb only
 // decides where the text goes and, under --check, whether every file agrees with what is on disk — the same
@@ -29,7 +29,7 @@ public static class SchemaCommand {
     private const string CountersReportRelativePath = "tests/Puck.Counters/puck.counters.report.v1.schema.json";
     private const string PresentationTraceRelativePath = "src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json";
     private const string ProjectionRelativePath = "src/Puck.World.Schema/Schemas/puck.world.projection.v1.schema.json";
-    private const string ReleaseProfileRelativePath = "tests/Puck.Qualification/puck.release.profile.v1.schema.json";
+    private const string ReleaseProfileRelativePath = "tests/Puck.Soak/puck.release.profile.v1.schema.json";
     private const string RenderGraphRelativePath = "src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json";
     // The directory the world schema's files (WorldSchema.SplitSchema.Files) and their content identity
     // (WorldSchema.IdentityFileName) are written under; the browser engine's build reads the identity from there
@@ -140,7 +140,7 @@ public static class SchemaCommand {
             new GeneratedFile(
                 RelativePath: ReleaseProfileRelativePath,
                 Text: WorldSchema.ToCanonicalText(node: WorldSchema.ExportDocument(
-                    options: QualificationJsonContext.Default.Options,
+                    options: SoakJsonContext.Default.Options,
                     schemaId: ReleaseProfile.SchemaVersion,
                     title: $"Puck release profile ({ReleaseProfile.SchemaVersion})",
                     type: typeof(ReleaseProfile)
@@ -243,7 +243,7 @@ public static class SchemaCommand {
               src/Puck.World.Schema/Schemas/puck.presentation.trace.v1.schema.json (the document
                 world.view.trace writes: ticks observed with the seat's composed camera)
               tests/Puck.Counters/puck.counters.report.v1.schema.json (the report puck counters writes)
-              tests/Puck.Qualification/puck.release.profile.v1.schema.json (the profile puck qualify reads)
+              tests/Puck.Soak/puck.release.profile.v1.schema.json (the profile puck soak reads)
               src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json (the frame-graph document)
               src/Puck.Dashboard/src/portal/src/document/worldDefinition.generated.ts (the portal's
                 WorldDefinition types, emitted from the single-file schema)

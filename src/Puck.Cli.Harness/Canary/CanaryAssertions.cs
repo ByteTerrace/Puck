@@ -1,5 +1,4 @@
 using System.Globalization;
-using Puck.Assets;
 using Puck.Commands;
 
 namespace Puck.Cli.Canary;
@@ -9,26 +8,8 @@ public sealed record CanaryAssertionResult(string Detail, bool Passed);
 public sealed record CanaryEvaluation(IReadOnlyList<CanaryAssertionResult> Results) {
     public bool Passed => Results.All(predicate: static result => result.Passed);
 }
-
-/// <summary>The live-capture noise floor a <c>framesAgree</c> assertion measures against.</summary>
-/// <remarks>
-/// <para>Two windowed captures of identical simulation state are never bit-equal: composed silhouette shading
-/// carries ±1-LSB variance across a boot-time transition, so a byte comparison of two live frames reports a
-/// difference on roughly one run in three.</para>
-/// <para>A whole-frame mean difference does not prove a frame change, which is one object's worth of pixels: a body
-/// relocation covering 0.06% of the frame measures ~0.03 LSB mean, though every changed pixel moved by up to 209 LSB.</para>
-/// <para>Measured against the real World: the ±1-LSB shading yields 0 pixels at or above
-/// <see cref="RgbaFrameDifference.MinChangedDelta"/>; the weakest true body relocation in the travel canaries yields 551.</para>
-/// </remarks>
-internal static class CanaryFrameNoise {
-    /// <summary>The largest changed-pixel count two captures may carry and still count as the same frame.</summary>
-    public const long MaxChangedPixels = 64;
-}
-
-public static partial class CanaryAssertions {
-    /// <summary>The token a manifest writes where the runner's per-leg companion-authority endpoint belongs.</summary>
-    public const string AuthorityToken = "{authority}";
-
+/// <summary>Judges a leg's transcript and run directory against its manifest's assertions.</summary>
+public static class CanaryAssertions {
     private static CanaryAssertionResult EvaluateFileDifference(CanaryFileDifferenceAssertion assertion, CanaryTranscript transcript) {
         var beforePath = Path.Combine(
             path1: transcript.RunDirectory,
@@ -67,75 +48,8 @@ public static partial class CanaryAssertions {
             Passed: passed
         );
     }
-    private static CanaryAssertionResult EvaluateFrameAgreement(CanaryFrameAgreementAssertion assertion, CanaryTranscript transcript) {
-        var beforePath = Path.Combine(
-            path1: transcript.RunDirectory,
-            path2: assertion.Before
-        );
-        var afterPath = Path.Combine(
-            path1: transcript.RunDirectory,
-            path2: assertion.After
-        );
-
-        if (
-            !File.Exists(path: beforePath) ||
-            !File.Exists(path: afterPath)
-        ) {
-            var missing = new[] { beforePath, afterPath }.Where(predicate: static path => !File.Exists(path: path)).Select(selector: Path.GetFileName);
-
-            return new CanaryAssertionResult(
-                Detail: $"{assertion.Name}: missing capture(s) {string.Join(
-                    separator: ", ",
-                    values: missing
-                )}",
-                Passed: false
-            );
-        }
-
-        PngImage before;
-        PngImage after;
-
-        try {
-            before = PngDecoder.Decode(pngBytes: File.ReadAllBytes(path: beforePath));
-            after = PngDecoder.Decode(pngBytes: File.ReadAllBytes(path: afterPath));
-        } catch (Exception exception) when ((exception is IOException or InvalidDataException or UnauthorizedAccessException)) {
-            return new CanaryAssertionResult(
-                Detail: $"{assertion.Name}: a capture could not be decoded ({exception.Message.ReplaceLineEndings(replacementText: " ")})",
-                Passed: false
-            );
-        }
-
-        // Mismatched extents are a broken capture pair, not a measurable divergence — neither direction can be
-        // honestly decided from them, so both fail here rather than one of them passing by accident.
-        if (
-            (before.Width != after.Width) ||
-            (before.Height != after.Height)
-        ) {
-            return new CanaryAssertionResult(
-                Detail: $"{assertion.Name}: capture extents disagree ({before.Width}x{before.Height} vs {after.Width}x{after.Height})",
-                Passed: false
-            );
-        }
-
-        var (changedPixels, maxDelta) = RgbaFrameDifference.Measure(
-            after: after.RgbaPixels,
-            before: before.RgbaPixels
-        );
-        var agree = (changedPixels <= CanaryFrameNoise.MaxChangedPixels);
-
-        return new CanaryAssertionResult(
-            Detail: $"{assertion.Name}: {changedPixels} pixel(s) changed by >= {RgbaFrameDifference.MinChangedDelta} LSB (max {maxDelta}), budget {CanaryFrameNoise.MaxChangedPixels} — the frames {(agree
-            ? "agree"
-            : "diverge")}",
-            Passed: (agree == assertion.Agree)
-        );
-    }
-    private static CanaryAssertionResult EvaluateLine(CanaryLineAssertion assertion, CanaryTranscript transcript, string authorityEndpoint) {
-        var text = assertion.Text.Replace(
-            comparisonType: StringComparison.Ordinal,
-            newValue: authorityEndpoint,
-            oldValue: AuthorityToken
-        );
+    private static CanaryAssertionResult EvaluateLine(CanaryLineAssertion assertion, CanaryTranscript transcript) {
+        var text = assertion.Text;
         var matched = Lines(
             transcript: transcript,
             stream: assertion.Stream
@@ -748,91 +662,35 @@ public static partial class CanaryAssertions {
             )
         );
 
-    // authorityTranscripts resolves an assertion's optional authority id to that authority's own transcript; a null
-    // authority (the ordinary, non-federated shape) always reads primaryTranscript. filesDiffer, framesAgree, imageRegion
-    // and imageDifference always read primaryTranscript.RunDirectory regardless of authority, since capture paths are
-    // leg-scoped, not per-process.
-    // authorityEndpoint substitutes {authority} in a line assertion's text: the runner binds a companion authority to
-    // a free loopback port per leg, so a manifest names the endpoint by token rather than pinning a port the runner
-    // owns. An empty value leaves the token unsubstituted, which fails a "present" check rather than matching.
-    public static CanaryEvaluation Evaluate(CanaryLeg leg, CanaryTranscript primaryTranscript, IReadOnlyDictionary<string, CanaryTranscript>? authorityTranscripts = null, string authorityEndpoint = "") {
+    /// <summary>Evaluates every assertion of <paramref name="leg"/> against <paramref name="transcript"/>: the response
+    /// extractions first, since a relation reads the values they name, then every other assertion in authored order.</summary>
+    /// <param name="leg">The leg whose assertions are judged.</param>
+    /// <param name="transcript">The streams and run directory the assertions read.</param>
+    /// <returns>One result per assertion.</returns>
+    public static CanaryEvaluation Evaluate(CanaryLeg leg, CanaryTranscript transcript) {
         var results = new List<CanaryAssertionResult>(capacity: leg.Assertions.Count);
         var values = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
-        // An authority id absent from the map (replaying a federated positive leg's assertions against a
-        // non-federated or differently-shaped discriminating leg) resolves to an empty transcript rather than
-        // throwing — the observation is simply absent, which fails "present" checks the same way a genuine miss does.
-        CanaryTranscript Resolve(string? authority) => ((authority is null)
-            ? primaryTranscript
-            : (authorityTranscripts?.GetValueOrDefault(key: authority) ?? new CanaryTranscript(
-                RunDirectory: primaryTranscript.RunDirectory,
-                Stderr: [],
-                Stdout: []
-            ))
-        );
-
-        foreach (var assertion in leg.Assertions) {
-            if (assertion is CanaryResponseAssertion response) {
-                results.Add(item: EvaluateResponse(
-                    assertion: response,
-                    transcript: Resolve(authority: response.Authority),
-                    values: values
-                ));
-            }
+        foreach (var response in leg.Assertions.OfType<CanaryResponseAssertion>()) {
+            results.Add(item: EvaluateResponse(assertion: response, transcript: transcript, values: values));
         }
 
         foreach (var assertion in leg.Assertions) {
             switch (assertion) {
-                case CanaryResponseAssertion:
-                    break;
                 case CanaryLineAssertion line:
-                    results.Add(item: EvaluateLine(
-                        assertion: line,
-                        authorityEndpoint: authorityEndpoint,
-                        transcript: Resolve(authority: line.Authority)
-                    ));
+                    results.Add(item: EvaluateLine(assertion: line, transcript: transcript));
                     break;
                 case CanaryLineOrderAssertion order:
-                    results.Add(item: EvaluateLineOrder(
-                        assertion: order,
-                        transcript: Resolve(authority: order.Authority)
-                    ));
+                    results.Add(item: EvaluateLineOrder(assertion: order, transcript: transcript));
                     break;
                 case CanarySequenceAssertion sequence:
-                    results.Add(item: EvaluateSequence(
-                        assertion: sequence,
-                        transcript: Resolve(authority: sequence.Authority)
-                    ));
+                    results.Add(item: EvaluateSequence(assertion: sequence, transcript: transcript));
                     break;
                 case CanaryRelationAssertion relation:
-                    results.Add(item: EvaluateRelation(
-                        assertion: relation,
-                        values: values
-                    ));
+                    results.Add(item: EvaluateRelation(assertion: relation, values: values));
                     break;
                 case CanaryFileDifferenceAssertion files:
-                    results.Add(item: EvaluateFileDifference(
-                        assertion: files,
-                        transcript: primaryTranscript
-                    ));
-                    break;
-                case CanaryFrameAgreementAssertion frames:
-                    results.Add(item: EvaluateFrameAgreement(
-                        assertion: frames,
-                        transcript: primaryTranscript
-                    ));
-                    break;
-                case CanaryImageRegionAssertion region:
-                    results.Add(item: EvaluateImageRegion(
-                        assertion: region,
-                        transcript: primaryTranscript
-                    ));
-                    break;
-                case CanaryImageDifferenceAssertion difference:
-                    results.Add(item: EvaluateImageDifference(
-                        assertion: difference,
-                        transcript: primaryTranscript
-                    ));
+                    results.Add(item: EvaluateFileDifference(assertion: files, transcript: transcript));
                     break;
             }
         }

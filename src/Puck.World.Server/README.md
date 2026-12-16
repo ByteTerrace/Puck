@@ -3238,14 +3238,14 @@ A change that moves simulation math is expected to change replay hashes;
 re-record any persisted tape it invalidates in the same change (`AGENTS.md`
 rule 4).
 
-Adjacency/federation changes additionally run
-`puck canary four-corners-sharded`. It starts five separate `Puck.World`
-processes (four ground worlds plus the floating island), crosses one traveler
-from `nw` onto `ne`'s own process, and records a tape on each of those two
-authorities. The onward hops are not asserted there, because a rigid arrival
-cannot transfer again; `puck canary seamless-four-corners-circuit` proves the
-four-hop ring colocated in one process. The automatic smaller proof of
-generation-addressed forwarding is `puck canary seamless-adjacency`.
+The quarantined canaries under `experimental/tests/Puck.World.Canaries` record
+the adjacency and federation proofs as prior art: `four-corners-sharded` starts
+five separate `Puck.World` processes (four ground worlds plus the floating
+island), crosses one traveler from `nw` onto `ne`'s own process, and records a
+tape on each of those two authorities; `seamless-four-corners-circuit` covers
+the four-hop ring colocated in one process; and `seamless-adjacency` covers
+generation-addressed forwarding. `puck test` runs no federated canary, so an
+adjacency or federation change proves itself in this suite's laws.
 
 Verify a network-transport change by running two `Puck.World` processes: a
 headless host (`--headless --listen <ip:port> --state-dir <tmp>`) and a

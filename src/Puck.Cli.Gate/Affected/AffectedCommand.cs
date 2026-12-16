@@ -5,8 +5,9 @@ using Puck.Cli.Canary;
 namespace Puck.Cli.Affected;
 
 /// <summary>
-/// <c>puck affected</c> — names the test suites and canaries a change needs, and with <c>--run</c> runs exactly those:
-/// the project graph chooses the suites, and the manifests, the documents they reach and the World's own sources choose the canaries.
+/// <c>puck affected</c> — names what a change reaches, and runs nothing: the project graph chooses the suites, a changed
+/// test source or disclosure fixture chooses its <c>puck test</c> path, and the manifests, the documents they reach and
+/// the World's own sources choose the canaries. <c>puck gate</c> runs the plan.
 /// </summary>
 public static class AffectedCommand {
     /// <summary>The tree of the repository's world asset packages, repository-relative.</summary>
@@ -22,6 +23,10 @@ public static class AffectedCommand {
     ];
 
     private const string Verb = "affected";
+
+    /// <summary>The suffix of a disclosure fixture beside its <c>.puck</c> world, as the World's own reader spells it
+    /// (<c>WorldDisclosureFixture.Suffix</c>, held equal by a law): the planner reads no World runtime.</summary>
+    public const string DisclosureFixtureSuffix = ".disclosure.json";
 
     /// <summary>Reads the working tree's changes against <paramref name="since"/>: tracked files that differ from it,
     /// staged or not, plus untracked files git does not ignore; and of those, the ones deleted since it.</summary>
@@ -68,11 +73,11 @@ public static class AffectedCommand {
 
     // The projects the seeds are built from, the seeds included.
     private static HashSet<string> Closure(ArchitectureModel model, IEnumerable<string> seeds) {
-        return ArchitectureGraph.Reach(seeds: seeds, references: name => model.Projects.TryGetValue(key: name, value: out var project) ? project.References : []);
+        return ArchitectureGraph.Reach(seeds: seeds, references: name => (model.Projects.TryGetValue(key: name, value: out var project) ? project.References : []));
     }
 
     /// <summary>Reads every canary as selection sees it: its directory, and the worlds, scripts and fixtures its legs
-    /// name.</summary>
+    /// name. Every manifest is loaded strictly, so one that does not load refuses the plan by name.</summary>
     /// <param name="repositoryRoot">The repository root.</param>
     /// <param name="canaries">The canaries, on success.</param>
     /// <param name="error">Why the manifests could not be read, or empty.</param>
@@ -80,20 +85,14 @@ public static class AffectedCommand {
     public static bool TryCanaries(string repositoryRoot, out AffectedCanary[] canaries, out string error) {
         canaries = [];
 
-        if (!CanaryManifestLoader.TryLoadAll(
-            error: out error,
-            manifests: out var manifests,
-            refused: out _,
-            repositoryRoot: repositoryRoot,
-            strict: false
-        )) {
+        if (!CanaryManifestLoader.TryLoadAll(error: out error, manifests: out var manifests, repositoryRoot: repositoryRoot)) {
             return false;
         }
 
         canaries = [.. manifests.Select(selector: manifest => new AffectedCanary(
             Directory: Puck.Abstractions.PuckPaths.Relative(path: manifest.DirectoryPath, relativeTo: repositoryRoot),
             Files: [.. new[] { manifest.Positive, manifest.Discriminating }
-                .SelectMany(selector: static leg => new[] { leg.WorldPath, leg.ScriptPath, leg.AuthorityWorldPath })
+                .SelectMany(selector: static leg => new[] { leg.WorldPath, leg.ScriptPath, leg.Relaunch?.ScriptPath, leg.Relaunch?.WorldSourcePath })
                 .Concat(second: manifest.Fixtures)
                 .OfType<string>()
                 .Select(selector: path => Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: repositoryRoot))],
@@ -101,6 +100,26 @@ public static class AffectedCommand {
         ))];
 
         return true;
+    }
+    /// <summary>Returns the <c>puck test</c> paths a changed, present file selects: a <c>.puck</c> source that declares
+    /// <c>test</c> blocks, a disclosure fixture, and the fixture beside a changed <c>.puck</c> world.</summary>
+    /// <param name="repositoryRoot">The repository root.</param>
+    /// <param name="path">The changed file, repository-relative with forward slashes.</param>
+    /// <returns>The test paths, repository-relative.</returns>
+    public static IReadOnlyList<string> TestPaths(string repositoryRoot, string path) {
+        if (path.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: DisclosureFixtureSuffix)) {
+            return [path];
+        }
+        if (!path.EndsWith(comparisonType: StringComparison.Ordinal, value: ".puck")) {
+            return [];
+        }
+
+        var fixture = (path[..^".puck".Length] + DisclosureFixtureSuffix);
+
+        return [
+            .. (File.ReadLines(path: Path.Combine(path1: repositoryRoot, path2: path)).Any(predicate: static line => line.TrimStart().StartsWith(comparisonType: StringComparison.Ordinal, value: "test \"")) ? [path] : Array.Empty<string>()),
+            .. (File.Exists(path: Path.Combine(path1: repositoryRoot, path2: fixture)) ? [fixture] : Array.Empty<string>()),
+        ];
     }
 
     // The kinds of file a canary's documents can reach: worlds, graph documents and other JSON fixtures, .puck
@@ -124,7 +143,7 @@ public static class AffectedCommand {
             References: project.References
         );
     })];
-    /// <summary>Plans what the working tree's changes against <paramref name="since"/> need.</summary>
+    /// <summary>Plans what the working tree's changes against <paramref name="since"/> need, reading the changes once.</summary>
     /// <param name="repositoryRoot">The repository root.</param>
     /// <param name="since">The base revision.</param>
     /// <param name="changed">The changed files the plan was made from.</param>
@@ -182,7 +201,7 @@ public static class AffectedCommand {
                 changed: changed,
                 consumersOf: AffectedConsumers.Search(projects: projects, repositoryRoot: repositoryRoot),
                 linkedBy: AffectedConsumers.Linking(projects: projects, repositoryRoot: repositoryRoot),
-                declaresTests: path => File.ReadLines(path: Path.Combine(path1: repositoryRoot, path2: path)).Any(predicate: static line => line.TrimStart().StartsWith(comparisonType: StringComparison.Ordinal, value: "test \"")),
+                testPaths: path => TestPaths(path: path, repositoryRoot: repositoryRoot),
                 projects: projects,
                 canariesReaching: path => ((Reachable(path: path) && reachedBy.Value.TryGetValue(key: path, value: out var reaching))
                     ? reaching
@@ -211,11 +230,11 @@ public static class AffectedCommand {
     /// break a citation in any page.</summary>
     public static readonly string[] DocsLinksArguments = ["docs", "links"];
 
-    /// <summary>The strict manifest check's shared printed and executed arguments.</summary>
-    public static string[] CanaryCheckArguments(IReadOnlyList<string> ids) => ["canary", "--list", .. ids];
-    /// <summary>Strictly loads and lists every prose-edited manifest through the root command, without a World.</summary>
-    public static int CheckCanaries(IReadOnlyList<string> ids, RootCommand root) => ((ids.Count == 0) ? CliExit.Success :
-        CliRoot.Invoke(args: CanaryCheckArguments(ids: ids), root: root));
+    /// <summary>The strict manifest check's printed and executed arguments: <c>puck test --plan</c> loads every named
+    /// canary strictly and boots nothing.</summary>
+    /// <param name="directories">The canary directories, repository-relative.</param>
+    /// <returns>The arguments.</returns>
+    public static string[] CanaryCheckArguments(IReadOnlyList<string> directories) => ["test", "--plan", .. directories];
     /// <summary>Resolves the base a plan compares against: <paramref name="since"/> as given, or with
     /// <paramref name="mergeBase"/> the merge base of <c>HEAD</c> and that revision, so commits the target gained after
     /// the branch left it never count as the branch's change.</summary>
@@ -247,74 +266,9 @@ public static class AffectedCommand {
 
         return true;
     }
-
-    // A plan line is repository-relative and runs from the root, so --run runs its in-process commands from the root
-    // whatever directory the verb starts in.
-    private static int Execute(string repositoryRoot, AffectedPlan plan, bool gpu, int gpuJobs, int suiteJobs, RootCommand root) {
-        var caller = Environment.CurrentDirectory;
-
-        Environment.CurrentDirectory = repositoryRoot;
-
-        try {
-            return ExecuteAtRoot(gpu: gpu, gpuJobs: gpuJobs, plan: plan, repositoryRoot: repositoryRoot, root: root, suiteJobs: suiteJobs);
-        } finally {
-            Environment.CurrentDirectory = caller;
-        }
-    }
-
-    /// <summary>The shared Release suite build, which leaves no MSBuild node behind (<see cref="CliOptions.NoNodeReuse"/>).</summary>
-    public static string[] BuildArguments(string suite) => ["build", $"tests/{suite}/{suite}.csproj", "-c", "Release", CliOptions.NoNodeReuse, "-v", "q", "-nologo"];
-    /// <summary>The shared Release suite run over the binaries a build already wrote. Microsoft.Testing.Platform hands
-    /// every option it does not own to the test application, which refuses MSBuild switches, so the run builds nothing
-    /// and takes none.</summary>
-    public static string[] TestArguments(string suite) => ["test", "--project", $"tests/{suite}/{suite}.csproj", "-c", "Release", "--no-build"];
-
-    // Every other verb a run takes runs through the root that invoked this one.
-    private static int ExecuteAtRoot(string repositoryRoot, AffectedPlan plan, bool gpu, int gpuJobs, int suiteJobs, RootCommand root) {
-        var failed = new List<string>();
-
-        if (CheckCanaries(ids: plan.CanaryChecks, root: root) != 0) {
-            failed.Add(item: "canary manifests");
-        }
-
-        if (plan.DocsLinks && (CliRoot.Invoke(args: DocsLinksArguments, root: root) != 0)) {
-            failed.Add(item: "docs links");
-        }
-
-        // The suites build once and run their CPU tests side by side (AffectedSuites).
-        failed.AddRange(collection: AffectedSuites.Run(
-            jobs: suiteJobs,
-            repositoryRoot: repositoryRoot,
-            suites: plan.Suites
-        ));
-
-        foreach (var world in plan.Worlds) {
-            if (CliRoot.Invoke(args: ["test", world], root: root) != 0) {
-                failed.Add(item: world);
-            }
-        }
-
-        // The canaries boot real Worlds, so they run only when asked for, after every CPU check, their legs side by side
-        // up to --gpu-jobs on the GPU.
-        if (
-            gpu &&
-            (plan.Canaries.Count > 0) &&
-            (CliRoot.Invoke(args: ["canary", "--gpu-jobs", gpuJobs.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), .. plan.Canaries], root: root) != 0)
-        ) {
-            failed.Add(item: "canaries");
-        }
-
-        if (failed.Count > 0) {
-            Console.Error.WriteLine(value: $"affected: failed: {string.Join(separator: ", ", values: failed)}");
-
-            return CliExit.Failed;
-        }
-
-        return CliExit.Success;
-    }
-
-    /// <summary>Writes a plan as the verb prints it: one line per chosen suite (<c>suite</c>), world (<c>test</c>, run with
-    /// <c>puck test</c>) and canary (<c>canary</c>), then the manifest and documentation checks and baselines.</summary>
+    /// <summary>Writes a plan as the verb prints it: one line per chosen suite (<c>suite</c>), test path (<c>test</c>,
+    /// run with <c>puck test</c>) and canary (<c>canary</c>, its directory), then the manifest and documentation checks
+    /// and baselines, each check followed by the command the gate runs for it.</summary>
     /// <param name="plan">The plan.</param>
     /// <param name="into">The writer.</param>
     /// <exception cref="ArgumentNullException"><paramref name="plan"/> or <paramref name="into"/> is <see langword="null"/>.</exception>
@@ -325,34 +279,27 @@ public static class AffectedCommand {
         foreach (var suite in plan.Suites) {
             into.WriteLine(value: $"suite {suite}");
         }
-
-        foreach (var world in plan.Worlds) {
-            into.WriteLine(value: $"test {world}");
+        foreach (var test in plan.Tests) {
+            into.WriteLine(value: $"test {test}");
         }
-
         foreach (var canary in plan.Canaries) {
             into.WriteLine(value: $"canary {canary}");
         }
-
         foreach (var canary in plan.CanaryChecks) {
             into.WriteLine(value: $"canary-check {canary}");
         }
         if (plan.CanaryChecks.Count > 0) {
-            into.WriteLine(value: $"puck {string.Join(separator: ' ', value: CanaryCheckArguments(ids: plan.CanaryChecks))}");
+            into.WriteLine(value: $"puck {string.Join(separator: ' ', value: CanaryCheckArguments(directories: plan.CanaryChecks))}");
         }
-
         if (plan.DocsLinks) {
             into.WriteLine(value: "docs-links");
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: DocsLinksArguments)}");
         }
-
         foreach (var baseline in plan.Baselines) {
             into.WriteLine(value: $"baseline {baseline.Name}");
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: baseline.CheckArguments())}");
         }
-
     }
-
     /// <summary>Writes a plan as <c>puck affected --json</c> does: one record of what was compared, then one per chosen item
     /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-links,
     /// baseline), its <c>name</c> and, where the gate runs a command for it, that <c>command</c>.</summary>
@@ -369,29 +316,20 @@ public static class AffectedCommand {
 
         output.Write(record: new System.Text.Json.Nodes.JsonObject { ["changed"] = changed, ["against"] = against, ["everything"] = plan.Everything });
         foreach (var suite in plan.Suites) { output.Write(record: Item(kind: "suite", name: suite)); }
-        foreach (var world in plan.Worlds) { output.Write(record: Item(kind: "test", name: world, command: ["test", world])); }
-        foreach (var canary in plan.Canaries) { output.Write(record: Item(kind: "canary", name: canary)); }
-        foreach (var canary in plan.CanaryChecks) { output.Write(record: Item(kind: "canary-check", name: canary, command: CanaryCheckArguments(ids: plan.CanaryChecks))); }
-        if (plan.DocsLinks) { output.Write(record: Item(kind: "docs-links", name: null, command: DocsLinksArguments)); }
+        foreach (var test in plan.Tests) { output.Write(record: Item(command: ["test", test], kind: "test", name: test)); }
+        foreach (var canary in plan.Canaries) { output.Write(record: Item(command: ["test", canary], kind: "canary", name: canary)); }
+        foreach (var canary in plan.CanaryChecks) { output.Write(record: Item(kind: "canary-check", name: canary, command: CanaryCheckArguments(directories: plan.CanaryChecks))); }
+        if (plan.DocsLinks) { output.Write(record: Item(command: DocsLinksArguments, kind: "docs-links", name: null)); }
         foreach (var baseline in plan.Baselines) { output.Write(record: Item(kind: "baseline", name: baseline.Name, command: baseline.CheckArguments())); }
     }
-    private static int Run(string? since, string? mergeBase, bool run, bool gpu, int gpuJobs, int suiteJobs, bool json, RootCommand root) {
+
+    private static int Run(string? since, string? mergeBase, bool json) {
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot)) {
             return CliExit.Refuse(verb: Verb, what: Environment.CurrentDirectory, why: "is not inside the Puck repository.");
         }
-
-        if (
-            gpu &&
-            !run
-        ) {
-            return CliExit.Refuse(verb: Verb, what: "--gpu", why: "adds the canaries to what --run runs, so it needs --run.");
-        }
-
-
         if (!TryResolveBase(error: out var baseError, mergeBase: mergeBase, repositoryRoot: repositoryRoot, resolved: out var resolved, since: since)) {
             return CliExit.Refuse(verb: Verb, what: (mergeBase ?? (since ?? "HEAD")), why: baseError);
         }
-
         if (!TryPlan(changed: out var changed, error: out var error, plan: out var plan, repositoryRoot: repositoryRoot, since: resolved)) {
             return CliExit.Refuse(verb: Verb, what: resolved, why: error);
         }
@@ -401,24 +339,16 @@ public static class AffectedCommand {
         Console.Out.WriteLine(value: ((mergeBase is null)
             ? $"affected: {changed.Count} changed file(s) against {resolved}."
             : $"affected: {changed.Count} changed file(s) against {resolved[..12]}, the merge base of HEAD and {mergeBase}."));
-
         if (plan!.Everything) {
             Console.Out.WriteLine(value: "affected: build infrastructure changed, which reaches every suite.");
         }
-
         if (records is null) {
-            Describe(
-                into: Console.Out,
-                plan: plan
-            );
+            Describe(into: Console.Out, plan: plan);
         } else {
             WriteRecords(against: resolved, changed: changed.Count, output: records, plan: plan);
         }
 
-        return (run
-            ? Execute(gpu: gpu, gpuJobs: gpuJobs, plan: plan, repositoryRoot: repositoryRoot, root: root, suiteJobs: suiteJobs)
-            : CliExit.Success
-        );
+        return CliExit.Success;
     }
 
     /// <summary>Creates <c>--merge-base</c>, the revision whose merge base with <c>HEAD</c> a change is read against;
@@ -426,86 +356,46 @@ public static class AffectedCommand {
     /// <param name="description">What the verb compares against the merge base.</param>
     /// <returns>The option.</returns>
     internal static Option<string> MergeBase(string description) => new(name: "--merge-base") { Description = description };
-    /// <summary>Creates <c>--gpu</c>, which adds the chosen canaries to a run; <c>puck affected</c> and
-    /// <c>puck gate</c> share it.</summary>
-    /// <returns>The option.</returns>
-    internal static Option<bool> Gpu() => new(name: "--gpu") { Description = "Also run the chosen canaries, up to --gpu-jobs legs on the GPU at once, after the CPU checks: real-World and GPU work, so run it on a machine with no competing build or GPU load." };
 
     /// <summary>Creates <c>puck affected</c>.</summary>
     /// <returns>The command.</returns>
     public static Command Create() {
         var sinceOption = new Option<string>(name: "--since") { Description = "The base revision the working tree is compared against (default: HEAD, so only uncommitted changes)." };
         var mergeBaseOption = MergeBase(description: "Compare the working tree against the merge base of HEAD and this revision, so what the target gained after the branch left it is not the branch's change. Excludes --since.");
-        var runOption = new Option<bool>(name: "--run") { Description = "Build the chosen suites once and run their CPU tests side by side, then puck test on the chosen worlds." };
-        var gpuOption = Gpu();
-        var gpuJobsOption = CanaryGpuJobs.Create();
-        var suiteJobsOption = AffectedSuites.Jobs();
-        var jsonOption = CliOptions.Json(description: "Write the plan as one JSON object per line: what was compared (changed, against, everything), then each chosen item's kind, name and gate command; every text line, a run's included, goes to standard error.");
+        var jsonOption = CliOptions.Json(description: "Write the plan as one JSON object per line: what was compared (changed, against, everything), then each chosen item's kind, name and gate command; every text line goes to standard error.");
         var command = new Command(
-            description: "Name the test suites and canaries a change needs, and with --run run exactly those.",
+            description: "Say what a change reaches (suites, test paths, canaries, baselines, docs check), as text or --json; plan only.",
             name: Verb
-        ) { sinceOption, mergeBaseOption, runOption, gpuOption, gpuJobsOption, suiteJobsOption, jsonOption };
+        ) { sinceOption, mergeBaseOption, jsonOption };
 
         CliOptions.Exclusive(command, sinceOption, mergeBaseOption);
+        command.Detail(detail: """
+              Changed files are the working tree against --since (or against the merge base of HEAD and
+              --merge-base), staged or not, plus untracked files. The plan names, one line each:
 
-        command.Detail(detail: $"""
-              Changed files are the working tree against --since (or against the merge base of HEAD
-              and --merge-base), staged or not, plus untracked files.
-              A suite is chosen when its project, or any project it references (build-order-only
-              references included), owns a changed file; a file in a directory no project owns chooses
-              the projects whose sources name that directory. A canary is chosen when a changed file is
-              one its manifest names, lies in its directory, or is a file the manifest's documents reach:
-              the layers, neighbour worlds and graph documents a world names, and the pass shaders a
-              graph document declares with their includes. A file deleted since --since is reached by
-              the canaries whose documents named it in the base's tree. Every canary is chosen when a
-              changed file belongs to a project the World executable is built from, since each canary
-              boots that build.
-              A restore lock reaches its own project's suite alone, and every canary
-              only when its project is one the World is built from. Build infrastructure (build/,
-              Directory.Build.*, Directory.Packages.props, global.json, Puck.slnx, NuGet.config)
-              reaches every suite, and every canary only when the file is an input of the World build.
-              A changed .puck or .world.json under {ShippedTree} reaches no canary when its stem's
-              document compiles to the same value at the base and in the working tree: object member
-              order and number spelling do not matter; array order does. Both paths of a JSON-to-source
-              replacement are judged. Its owner's suites and changed test blocks still
-              run. Libraries, compositions,
-              missing documents and failed compilations keep ordinary selection.
-              A C# edit with equivalent syntax after stripping trivia reaches no suite or canary.
-              Comments, XML documentation, whitespace and regions are ignored; other directive tokens
-              must match. Files with conditional directives, parse errors, additions and deletions are
-              not judged. A manifest edit confined to root title and binding selects a canary-check
-              line and puck canary --list <id...>, which --run strictly loads without booting a World.
-              A changed page of the documentation corpus, a non-trivia C# change under src/ or tests/,
-              or any deleted file selects a docs-links line and puck docs links, which --run runs over
-              the whole corpus. Gate repository checks remain: format, with docs citations in the GPU
-              gate.
-              Changing build infrastructure (build/, Directory.Build.*, global.json, Puck.slnx) chooses
-              every suite. A changed .puck source that declares test blocks is run with puck test, and
-              prints as a test line. A change under .github/ chooses only the suites whose project files
-              declare it (PuckAffectedInput). Prose, .claude/, editors/ and experimental/ choose no suite
-              or canary.
+                suite <name>         a test suite whose project, or a project it references, owns a changed file
+                test <path>          a changed .puck source declaring test blocks, a changed disclosure fixture,
+                                     or the fixture beside a changed .puck world, run with puck test <path>
+                canary <directory>   a canary whose manifest, directory or documents reach a changed file, or
+                                     every canary when a project the World is built from changed
+                canary-check <dir>   a manifest edit confined to its title and binding, checked by
+                                     puck test --plan <dir...>, which loads it strictly and boots nothing
+                docs-links           a changed documentation page, non-trivia C# under src/ or tests/, or a
+                                     deleted file, checked by puck docs links
+                baseline <artifact>  a baseline whose owning suite or declared inputs a change reaches, checked by
+                                     puck generate <artifact> --check
 
-              A baseline is chosen when its owning test project is reached or a changed or deleted
-              file matches its declared data inputs. Each baseline line names its artifact and is
-              followed by the exact puck generate <artifact> --check command the gate runs.
+              Build infrastructure reaches every suite; trivia-only C# edits and shipped worlds that compile to
+              the same document reach nothing they would execute. docs/reference/cli.md#puck-affectedthe-checks-a-change-needs
+              states every selection rule. puck gate runs the plan; affected runs nothing.
 
-              --run runs manifest checks, then builds the chosen suites in one build and runs the CPU
-              tests of up to --suite-jobs of them at once; a heavy suite starts first and waits on the
-              machine-wide heavy-suite admission before its run. Each suite prints its verdict and wall
-              time as it ends. It then runs the worlds. --run --gpu then runs the chosen canaries, up to
-              --gpu-jobs legs on the GPU at once. Baseline checks run only through puck gate.
-
-              Exit codes: 0 planned or every chosen check passed, 1 a chosen check failed, 2 refused.
+              Exit codes: 0 planned, 2 refused (no repository, a base that does not resolve, git or a manifest
+              that cannot be read).
             """);
         command.SetAction(action: parseResult => Run(
-            gpu: parseResult.GetValue(option: gpuOption),
-            gpuJobs: parseResult.GetValue(option: gpuJobsOption),
             json: parseResult.GetValue(option: jsonOption),
             mergeBase: parseResult.GetValue(option: mergeBaseOption),
-            run: parseResult.GetValue(option: runOption),
-            since: parseResult.GetValue(option: sinceOption),
-            suiteJobs: parseResult.GetValue(option: suiteJobsOption),
-            root: ((RootCommand)parseResult.RootCommandResult.Command)
+            since: parseResult.GetValue(option: sinceOption)
         ));
 
         return command;

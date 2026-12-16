@@ -353,18 +353,18 @@ public static class OperatorMcpServer {
 
     /// <summary>The arguments <c>puck_test</c> takes.</summary>
     internal static readonly McpInput TestArguments = new(
-        McpParameter.Text(name: "source", description: "The test world (a .puck source with test blocks) or the directory holding test worlds, relative to the adapter's checkout or a full path inside it.", required: true),
+        McpParameter.Text(name: "source", description: "What puck test proves: a .puck source with test blocks, a canary directory, a <stem>.disclosure.json fixture, or a directory holding them, relative to the adapter's checkout or a full path inside it.", required: true),
         McpParameter.Shaped(name: "filter", admits: static value => (StringsOf(value: value) is not null),
-            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Globs over test world names, as puck test --filter takes them; a world runs when any matches."}"""),
+            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Globs over test world names, canary ids and fixture names, as puck test --filter takes them; a proof runs when any matches."}"""),
         McpParameter.Flag(name: "reproduce", description: "Also replay each authority's recorded input from its checkpoint and require the same hashes, as puck test --reproduce does."),
-        McpParameter.Integer(name: "jobs", description: "The most workers run at once.", maximum: 8, minimum: 1, @default: 1)
+        McpParameter.Integer(name: "jobs", description: "The most World processes run at once (puck test --jobs).", maximum: 8, minimum: 1, @default: 1)
     );
     private static readonly SemaphoreSlim TestGate = new(initialCount: 1, maxCount: 1);
     private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"exitCode":{"type":"integer","description":"0 pass, 1 fail, 2 refused."},"verdict":{"type":"string","enum":["pass","fail","refused"]},"elapsedMilliseconds":{"type":"number"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]}},"required":["exitCode","verdict","elapsedMilliseconds","transcript"],"additionalProperties":false}""");
 
     internal static Tool TestTool() => new() {
         Name = "puck_test",
-        Description = "Run a world's test blocks (given/when/expect) as puck test does, on fresh test workers for each run, without a puck process of its own. Answers the verdict and the verb's transcript. One test run at a time; it builds the checkout's World first when its sources changed. A directory runs the test worlds under it inside this checkout, never inside a nested worktree.",
+        Description = "Run a world's test blocks (given/when/expect), a canary proof or a disclosure fixture as puck test does, on fresh workers for each run, without a puck process of its own. Answers the verdict and the verb's transcript. One test run at a time; it builds the checkout's World first when its sources changed. A directory runs the test worlds under it inside this checkout, never inside a nested worktree.",
         InputSchema = TestArguments.Schema,
         OutputSchema = TestOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },

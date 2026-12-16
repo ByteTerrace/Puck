@@ -65,7 +65,7 @@ half of these rules on every command, with no exemptions.
     (`Microsoft.CodeAnalysis*`), no MSBuild, no BenchmarkDotNet, and no GPU
     assembly; the law counts the assemblies help loads.
 11. **A run directory outlives only a failure.** A verb that needs scratch space
-    for one run (canary legs and packages, counters, test, qualify,
+    for one run (test and its canary legs, counters, soak,
     docs citations, firmware, `compile --check`, the
     formatter's closure evaluation, the NuGet smoke install) creates a uniquely
     named `puck-<verb>-…-<process id>-<token>` directory under the temporary
@@ -101,7 +101,6 @@ The index below links each verb to the section that explains what help cannot
 | [`puck bench`](#puck-benchthe-puckmaths-microscope) |
 | [`puck benchmark`](#puck-benchmarkthe-route-benchmark) |
 | [`puck bundle`](#automation-commands) |
-| [`puck canary`](#puck-canaryreal-world-behavioral-proofs) |
 | [`puck cartridge-cost`](#puck-cartridge-costcartridge-cost-measurement) |
 | [`puck cartridges`](#puck-cartridgestool-built-cartridges) |
 | [`puck channel`](#automation-commands) |
@@ -111,7 +110,6 @@ The index below links each verb to the section that explains what help cannot
 | [`puck declarations`](#puck-declarationsdeclaration-inventory) |
 | [`puck decompile`](#the-puck-dsl-verbs) |
 | [`puck deps`](#puck-depsupdate-external-dependencies) |
-| [`puck disclosure`](#puck-disclosurethe-noninterference-harness) |
 | [`puck docs`](#puck-docsthe-documentation-family) |
 | [`puck embed`](#the-puck-dsl-verbs) |
 | [`puck eval`](#the-puck-dsl-verbs) |
@@ -140,15 +138,15 @@ The index below links each verb to the section that explains what help cannot
 | [`puck prewarm`](../../src/Puck.Cli.Worlds/PlayerDerivedProducts.cs) |
 | [`puck publish`](#puck-publishunsigned-release-source-trees) |
 | [`puck pull-request`](#puck-pull-requestautomatic-pr-formatting) |
-| [`puck qualify`](#puck-qualifypackage-qualification) |
 | [`puck reach`](#puck-reachspawn-and-walk-reach) |
 | [`puck references`](#puck-referencessemantic-symbol-queries) |
 | [`puck scan`](#puck-scansource-sweep) |
 | [`puck search`](#puck-searchcontent-search) |
 | [`puck shaders`](#puck-shadersshader-compilation) |
+| [`puck soak`](#puck-soakpackage-soak) |
 | [`puck sweep`](#puck-sweepa-worlds-sweep) |
 | [`puck symbol`](#the-puck-dsl-verbs) |
-| [`puck test`](#puck-testtest-worlds) |
+| [`puck test`](#puck-testproofs-on-the-real-world) |
 | [`puck wasm`](../../wasm/README.md) |
 | [`puck worktree-report`](#puck-worktree-reportremoval-report) |
 | [`puck world`](#automation-commands) |
@@ -373,8 +371,7 @@ line per world, headless with `--devices none`, `--listen` and
 `--federation-key-file`; boot each, on the machine whose address its endpoint names
 (copy that world's directory there). The keys are private: write `--output` to a
 scratch directory outside the repository and delete it afterward. The same key,
-pinned-row and delta staging serves `benchmark --remote` and the canary's
-federated legs (`FederationStaging`).
+pinned-row and delta staging serves `benchmark --remote` (`FederationStaging`).
 
 `world prepare` uses the engine's composer and validator to package a primary
 world (its `.puck` source or `.world.json` document) and the neighbours it
@@ -1096,7 +1093,8 @@ owns the source-language, resource and toolchain contracts.
 
 `puck affected` reads the working tree's changes against a base (`--since`,
 `HEAD` by default, so only uncommitted work) and names what those changes can
-break, and nothing wider. `--merge-base <revision>` takes the base as the merge
+break, and nothing wider. It only plans: [`puck gate`](#puck-gatethe-change-scoped-gate)
+runs the plan. `--merge-base <revision>` takes the base as the merge
 base of `HEAD` and that revision instead, so the commits a target branch gained
 after the branch left it are never read as the branch's change; diffing against
 the target's tip would count them. `--since` and `--merge-base` each name the
@@ -1126,11 +1124,12 @@ baseline), `name` and the `command` the gate runs for it.
   repository-relative data globs declared beside its artifact. The plan lists
   them in ordinal name order; `puck gate` runs their checks. A docs-only change
   selects none.
-- **Worlds**: a changed `.puck` source that declares `test` blocks is run with
-  [`puck test`](#puck-testtest-worlds).
+- **Tests**: a changed `.puck` source that declares `test` blocks, a changed
+  disclosure fixture (`<stem>.disclosure.json`), and the fixture beside a changed
+  `.puck` world are each a [`puck test`](#puck-testproofs-on-the-real-world) path.
 - **Documentation**: a changed page of the documentation corpus, a C# change
   under `src/` or `tests/` that is not trivia alone, or any deleted file
-  prints a `docs-links` line and `puck docs links`, which `--run` runs over the
+  prints a `docs-links` line and `puck docs links`, which the gate runs over the
   whole corpus ([`docs links`](#docs-linksthe-documentation-rot-check)).
 - **Canaries** follow what they exercise. A canary is chosen when a changed
   file lies in its directory, or is a world, script or fixture its manifest
@@ -1167,11 +1166,11 @@ baseline), `name` and the `command` the gate runs for it.
   comparison does not infer project preprocessor symbols. Added or deleted
   files and parse errors keep ordinary selection.
 - A canary manifest edit confined to root `title` and `binding` chooses only
-  that canary's strict load/list check. Every other JSON field remains in the
+  that canary's strict load. Every other JSON field remains in the
   comparison, including nested assertion names and text. The plan prints
-  `canary-check <id>` and the shared `puck canary --list <id...>` command;
-  `--run` executes it without building or booting a World. Invalid prose still
-  fails strict loading. An execution or verdict field change chooses the run.
+  `canary-check <directory>` and the shared `puck test --plan <directory...>`
+  command, which the gate runs without building or booting a World. Invalid
+  prose still fails strict loading. An execution or verdict field change chooses the run.
   These rules leave the gate's repository checks intact: format
   for changed C# sources, and docs citations in the GPU gate. JSON manifests are not formatter inputs.
 - A restore lock (`packages.lock.json`) reaches its own project's
@@ -1207,41 +1206,31 @@ The plan names each choice:
 
 ```text
 suite Puck.World.Tests
-test worlds/debug/debug.puck
-canary pipeline-ink
+test worlds/debug/chess-tests.puck
+test worlds/debug/hearts-disclosure.disclosure.json
+canary tests/Puck.World.Canaries/self-update
 ```
 
-A `test` line is a `.puck` source run with `puck test`.
+A `test` line and a `canary` line each name a `puck test` path. Every manifest
+under `tests/Puck.World.Canaries` is loaded strictly, so one that does not load
+refuses the plan by name.
 
 Each `baseline <artifact>` line is followed by its exact
-`puck generate <artifact> --check` command. The gate owns these checks;
-`affected --run` does not run them a second time.
+`puck generate <artifact> --check` command, which the gate runs.
 
-`--run` first strictly loads and lists the prose-edited manifests, then builds
-the chosen suites once, in one build over a solution filter of exactly those
-projects, then runs their CPU tests (`--filter-not-trait Category=Gpu`) side by
-side on that build, then `puck test` on the chosen worlds,
-and exits 1 when any of them fails. At most `--suite-jobs` suites run at
-once (default: a quarter of the logical processors). A heavy suite
-(an assembly in `HostProcesses.HeavyTestAssemblies`) starts first and holds
-the shared `heavy` lease through host admission and its whole run. Admission
-also samples unleased heavy processes and memory/disk headroom
-(see [`puck gate`](#puck-gatethe-change-scoped-gate)). Each suite prints one verdict line with its wall time
-as it ends; a failed one follows it with its whole report, each failed test
-with its message and stack, and a failed build prints its errors and runs no
-suite, so the log `puck gate` keeps names every failure. `--gpu`, which needs
-`--run`, then runs the chosen canaries, up to `--gpu-jobs` legs on the GPU at
-once: they boot real Worlds, so they run only when asked for, on a machine with
-no competing build or GPU work.
-[`puck gate`](#puck-gatethe-change-scoped-gate) runs this step on the
-candidate's own CLI.
+Exit codes: 0 planned; 2 refused (no repository, a base that does not resolve,
+git or a manifest that cannot be read).
 
 ## `puck gate`—the change-scoped gate
 
 `puck gate` is the batch qualification for a branch. It reads the change
 against the merge base of `HEAD` and `--merge-base`, which is required:
 the branch the change lands on is the caller's to name, since no default
-could know it. The plan runs serially in this order:
+could know it. It reads and plans the change once, as
+[`puck affected`](#puck-affectedthe-checks-a-change-needs) plans it, before the
+first step; every plan-driven step takes the plan's own items as its arguments
+and is skipped when the plan chose none, so nothing plans the change again. The
+steps run serially in this order:
 
 1. `locks`: `puck locks --check`, run by the gate's own CLI before anything
    builds: `dotnet restore Puck.slnx --locked-mode --force`, reporting by name
@@ -1258,33 +1247,47 @@ could know it. The plan runs serially in this order:
    SDK's switch instead, which leaves no build server behind.
 4. `copy CLI`: copy the freshly built CLI into the run's own directory.
    Subsequent puck steps use this candidate copy.
-5. `affected`: `puck affected --merge-base <merge base> --run --suite-jobs <n>`
-   for the selected suites, side by side, and worlds, and `puck docs links`
-   when the change reaches the documentation corpus. The gate's
-   `--suite-jobs` sets the bound.
-6. `format`: `puck format --check --file-list <file list>` over changed C# and
-   `.puck` sources; skipped when no such source changed.
-7. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
+5. `suites`: the CPU tests (`--filter-not-trait Category=Gpu`) of every suite
+   the plan chose, run by the gate itself side by side on the solution build's
+   binaries (`dotnet test --project <suite> -c Release --no-build`, no second
+   build), at most `--suite-jobs` at once (default: a quarter of the logical
+   processors). A heavy suite (an assembly in `HostProcesses.HeavyTestAssemblies`)
+   starts first and holds the shared `heavy` lease through admission and its
+   whole run. Each suite echoes one verdict line with its wall time as it ends;
+   a failed one's whole report, each failed test with its message and stack,
+   lands in `gate.log`.
+6. `tests`: `puck test <test-paths>`, every test path the plan chose in one run
+   ([`puck test`](#puck-testproofs-on-the-real-world)).
+7. `canary manifests`: `puck test --plan <canaries>`, the strict load of each
+   manifest whose prose alone changed.
+8. `docs links`: `puck docs links` when the change reaches the documentation
+   corpus.
+9. `format`: `puck format --check --file-list <file list>` over the changed
+   sources `pull-request format` would format (`FormatSources.SelectChanged`:
+   C# other than generated sources, and `.puck`, in either case, outside
+   `experimental/` and `.noformat` subtrees, without an `<auto-generated` header);
+   skipped when no such source changed.
+10. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
    `ledgers` job runs too.
-8. `architecture`: `puck architecture --check`.
-9. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
+11. `architecture`: `puck architecture --check`.
+12. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
     the catalog lacks, drops or records with another bindability or audience.
-10. `generate browser-parity`: `puck generate browser-parity --check` when reached.
-11. `affected canaries`: `puck canary --gpu-jobs <n> <canaries>` for the selected canaries, side by side, only with `--gpu`.
-12. `Puck.World.Tests`: device suite, only with `--gpu`.
-13. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
-14. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
-15. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
-16. `docs citations`: `puck docs citations`, only with `--gpu`.
-17. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
+13. `generate browser-parity`: `puck generate browser-parity --check` when reached.
+14. `canaries`: `puck test --gpu-jobs <n> <canaries>` for the canaries the plan chose, side by side, only with `--gpu`.
+15. `Puck.World.Tests`: device suite, only with `--gpu`.
+16. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
+17. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
+18. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
+19. `docs citations`: `puck docs citations`, only with `--gpu`.
+20. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
 
 The device suites run `dotnet test --project <suite> -c Release --no-build` over the
-solution build's binaries, as affected's suites do, since Microsoft.Testing.Platform hands
+solution build's binaries, as the suites step does, since Microsoft.Testing.Platform hands
 MSBuild switches to the test application, which refuses them. Each selects its device laws
 with `--filter-trait Category=Gpu`, the trait GPU001 holds every class that opens a device to.
 Each test application already runs its device laws one at a time: every class carrying
 the trait joins one collection that disables parallelization
-([Contributing](../contributing.md)). Affected's CPU runs
+([Contributing](../contributing.md)). The suites step's CPU runs
 take the complement, `--filter-not-trait Category=Gpu`. One list
 holds that selection (`GatePlan.DeviceSuites`). A law walks the complete
 root command tree: every `--check` command has a step or an explicit reasoned
@@ -1298,7 +1301,7 @@ same merge base as the suites. The gate runs each reached baseline once, after
 the repository checks and before the selected GPU commands. The completeness
 law requires every baseline check to have a baseline step.
 
-Before the solution build, affected run, each baseline check, selected canaries,
+Before the solution build, the suites and tests steps, each baseline check, the canaries,
 each device suite, each counters
 workload and citations, admission uses
 [`puck host load`](#puck-host-loadadmission-lines-for-the-machine)'s default
@@ -1309,7 +1312,7 @@ the memory it uses. CPU load only slows a step, so it is advisory: a step admitt
 CPU is over the capacity threshold (50%) runs, and the gate prints the load it
 ran under; the gate never waits or refuses for CPU alone. A step that opens a
 device (the canaries, each device suite, counters and citations, the steps that run only with `--gpu`) also waits while the GPU's video memory is full beside another working device holder; the
-build, affected run and baseline checks run no `Gpu`-trait test and never wait
+build, the suites and tests steps and the baseline checks run no `Gpu`-trait test and never wait
 on a GPU holder. A heavy suite (an assembly in `HostProcesses.HeavyTestAssemblies`, whatever its filter) also
 waits for admission before taking the same `heavy` lease as `puck lease heavy`
 for execution. It is granted on a fresh, nonwaiting reading under that lease;
@@ -1659,217 +1662,60 @@ Exit codes: 0 proven, 1 cannot fail or fails with the fix, 2 refused (a build
 failed, the test run cannot be judged, or the fix cannot be withheld), 130
 cancelled after cleanup.
 
-## `puck canary`—real-World behavioral proofs
+## `puck test`—proofs on the real World
 
-While the debug world is the one live world, the canary fixtures are quarantined under
-`experimental/` apart from `tests/Puck.World.Canaries/self-update`, and the verb is
-not run; each quarantined gate is judged on its merits.
+`puck test` is the one verb that proves behaviour by booting the real
+`Puck.World` executable. Its paths name proofs of three kinds, and every path's
+proofs run as one set: one World build (or `--world-artifact`), one compile
+session, and one scheduler that starts every World process the run needs.
 
-`puck canary` is deliberately narrow: it runs deterministic stdin-driven
-behavioral proofs that fit a strict transcript vocabulary. Every manifest owns
-a positive leg and an executable discriminating leg; both start from fresh
-state, and the positive observation must turn red under the discriminator while
-the declared opposite observation holds. The runner resolves one `Puck.World`
-build for the checkout's current sources and runs every leg against that exact
-artifact (see [where the World artifact is built](#where-the-world-artifact-is-built));
-`--world-artifact <dll>` runs every leg on the named entry assembly instead and
-builds nothing. `--debug-layers` boots every leg that names a backend with its
-backend's validation layer and fails a leg whose stderr holds a validation
-message or never says the layer is live. The runner keeps stdout and stderr
-separate, closes stdin after the script, adds `wire.errors` and `quit` after it,
-enforces per-leg and whole-suite budgets, and kills the process tree on timeout.
-A leg that cannot exercise its environment (no usable device, a missing shader
-tool) is **unsupported**, not failed, and a selection with an unsupported proof
-exits 2. A script whose timing matters states it with `world.wait`.
+- **Test worlds**: a `.puck` source's `test` blocks, an authored world carrying a
+  `schedule` and verdict rows, or a test-world document ([test worlds](#test-worlds)).
+- **Canary proofs**: a directory holding a `canary.json`, or the file
+  ([canary proofs](#canary-proofs)).
+- **Disclosure fixtures**: a `<stem>.disclosure.json` fixture, or the `.puck`
+  world it sits beside ([disclosure fixtures](#disclosure-fixtures)).
 
-The manifest format (boot shapes, relaunch, packages, federated authorities,
-assertions and their vocabulary) is owned by the loader in
-`src/Puck.Cli.Harness/Canary`, which `puck canary --list` runs strictly over any
-manifest without building or booting. Read the loader and its laws, not a copy
-of them here.
+A directory holding a `canary.json` is that canary. Any other directory is swept
+for all three kinds through the [file walk](#puck-searchcontent-search) (git's
+view of the tree, so ignored scratch never answers as a proof), skipping worlds
+that carry neither tests nor a schedule. `--filter` selects test worlds by
+generated or authored test name, canaries by id and fixtures by name. A world
+option applies only where it means something: `--reproduce`, `--workers`,
+`--record` and `--compare` judge test worlds, and `--seed`, `--lines` and
+`--actions` redraw a fixture's fuzz; each refuses a selection without its kind.
 
-Legs run concurrently under two bounds. `--jobs` bounds the World processes
-running at once; the default is the logical processor count. `--gpu-jobs`
-bounds the legs on the GPU at once, a windowed or offscreen leg or one that
-requires `gpu`; the default is 4. Every leg runs in its own run directory,
-state directory and loopback endpoints, so legs side by side share nothing they
-write. A manifest that declares `"exclusive": true` runs each of its legs alone,
-before every other leg. The first Ctrl+C kills every World process the runner
-started, starts no further leg, and exits with code 2.
+The scheduler (`TestScheduler`) holds at most `--jobs` World processes at once
+(default: at most two, since a test worker boots its worlds unpaced and each
+holds a whole World's memory), of which at most `--gpu-jobs` (default 4) are
+canary legs on the GPU: a windowed leg or one requiring `gpu`. A test-world
+batch worker, a fixture's worker and each canary leg each hold one process; a
+canary declaring `"exclusive": true` runs each leg alone; and each `--workers`
+count is a phase that starts only once the count before it has ended, so a
+count's wall time is its own. Canary proofs report whole, in authored order, as
+their legs land; test worlds and fixtures report once every process has ended.
+The first Ctrl+C stops the run and every World process it started (exit 2).
 
-```text
-puck canary                         run the automatic set (headless, no environmental requirements)
-puck canary <id> ...                explicitly run named proofs
-puck canary --all                   explicitly run every proof; does not change automatic eligibility
-puck canary --list [id ...]         strictly load and list named manifests, or all when unnamed, without building or running
-puck canary --capability <class>    filter automatic/headless/windowed/offscreen or an environmental requirement
-puck canary --merge                 run the merge gate: the automatic set plus every proof requiring gpu
-puck canary --backend <name> ...    run every backend-declaring proof on vulkan or directx only
-puck canary --jobs <n>              run at most n World processes at once (n ≥ 1)
-puck canary --gpu-jobs <n>          run at most n legs on the GPU at once (n ≥ 1)
-puck canary --plan                  print a selection's counts without building or running
-puck canary --plan|--list --json    the plan or the listing as one JSON object per line
-```
+`--plan` prints what the selection would run, counted from its documents and
+manifests alone: each test world, each canary's legs, World boots, process
+spawns, ceiling and placement, each fixture's variants and window, then the
+builds the run may make. It builds and boots nothing, but still strictly loads
+every canary manifest, which is the check
+[`puck affected`](#puck-affectedthe-checks-a-change-needs) prints for a
+prose-only manifest edit. With `--json`, a run writes one record per proof
+(`kind` world, canary or disclosure; its name, path, verdict and artifacts, and
+each kind's own counts) and one of totals; a plan writes one record per planned
+proof and one of totals.
 
-Each leg runs in its own run directory under the temporary directory, which
-the leg's `canary <id> <leg>: transcripts <path>` line names. A proof that
-holds deletes both legs' directories once its report prints; a proof that fails
-keeps both and names each with a `run directory kept:` line, as does a run that
-stops before every proof reported (see [Conventions](#conventions)). The run's
-shader packages follow the run's verdict the same way. A selection, or the
-plan of a named selection, that names no proof is refused before anything is
-built; the plan of an empty automatic set is a notice.
+Exit codes: 0 every proof passed; 1 a proof failed (a failing verdict, a
+reproduction, worker count or recording that disagreed, a canary that did not
+hold, a disclosure leak); 2 refused (usage, a selection of nothing, a source
+that does not compile, a manifest or fixture that does not load, a build or
+boot refusal, a leg that did not finish, a disclosure run that set up something
+other than its fixture or whose control disagreed, an environment that could
+not run a canary, or a missing recording).
 
-`puck canary --merge` is the merge gate. The automatic set alone skips every
-offscreen GPU proof, because each requires `gpu`; `--merge` runs the union of
-the automatic set and `--capability gpu`, each proof once, in authored order.
-Like the automatic set and `--all`, a merge run fails when a manifest was
-skipped as unreadable.
-
-`--plan` counts a selection from its manifests alone and prints it without
-building or running anything: one line per proof, then the legs (alone, on
-the GPU, and headless), the World boots, the processes the run would start for its legs,
-the builds, and the summed per-leg timeouts. Every value is a count of the
-manifests, so the output is the same on every machine, and a GPU selection can
-be costed on a machine without a GPU.
-
-The selection forms are mutually exclusive and every execution selection must
-be nonempty. `--jobs` and `--gpu-jobs` combine with any of them, `--plan` with
-any but `--list`, and `--backend` with any but `--merge` and `--list`.
-`--backend vulkan` or `--backend directx` runs every backend-declaring proof on
-that backend alone; omitted, both run. A selection with an offscreen or windowed
-proof first warms the engine's pipeline cache once per backend
-(`CanaryCommand.WarmSeconds`), so no leg builds the engine's pipelines on a cold
-driver inside its own timeout; a warm boot that fails fails the selection with
-exit 2.
-
-Exit codes are 0 for all proofs held, 1 for an observed proof failure, and 2 for
-usage, manifest, build, or infrastructure refusal, including an unsupported
-environment.
-
-
-### Where the World artifact is built
-
-`puck benchmark`, `puck canary`, `puck counters`, `puck test`,
-`puck docs citations` and the MCP adapter's `puck_world_start` boot the Release build of `src/Puck.World`. They share one store of these builds, one
-per source state, and build only when the store has no complete build for the
-checkout's current sources. `puck test --world-artifact <dll>` and `puck canary --world-artifact
-<dll>` bypass the store and launch the named entry assembly as given, which is
-how `puck qualify` runs canaries on a published package, or how a run boots a
-build made some other way.
-
-A build the store lacks takes the machine's `build` lease first
-(`puck lease build`), so runs over different source states build one at a
-time rather than all at once; a run that finds its build in the store takes no
-lease, and a run that finds another building the same source state waits for
-that build instead. The `build` lease is separate from `heavy`, which a gate holds for a whole
-suite.
-
-Waiting and building have separate limits. A run waits for other runs'
-builds of its source state and for the `build` lease for at most two hours
-(`CliLease.DefaultWait`, the one wait every machine-wide lease takes unless its
-caller names another: the heavy lease, the build lease and the GPU lease a World
-launch takes). While it waits, the lease prints
-`lease: <holder> waiting for build lease held by <holder>; N queued ahead, ...` to standard
-error when its place changes, and again every five minutes. The build itself
-then gets its own thirty minutes (`WorldArtifactBuild.BuildTimeout`), counted from
-the moment it starts. No verb's own run budget (`puck sweep --timeout-seconds`, a
-suite's leg time) counts either wait or the build: a deep queue never shortens
-the build, and never fails a run whose build was fine. `puck lease <name>
---wait <seconds>` is the one place a caller sets the wait, and its default is
-zero. A start with `puck_world_start`'s `backend: vulkan` builds with
-`-p:PuckShaderSpirvEnabled=true`, a different source state in the store from the
-Direct3D 12 build, because a Windows build of one project otherwise ships no
-SPIR-V and a Vulkan boot refuses.
-
-The store is the `world-builds` subdirectory of the
-[per-user Puck directory](../contributing.md):
-`%LOCALAPPDATA%/Puck/world-builds` on Windows and
-`~/.local/share/Puck/world-builds` on Linux. It is never inside the checkout.
-
-A build is keyed by the sources it is made from. The key covers the World
-project, every project it references (including `Puck.Cli.Worlds`, the world
-compiler, and `Puck.Analyzers`, which carry no assembly into it), and every file those
-project files import or link from elsewhere in the checkout, read as MSBuild
-reads them, with a backslash as a directory separator on every platform. It also
-covers every file directly in the repository root. For these paths, the key hashes
-git's object ids in `HEAD` together with the content of every uncommitted,
-staged, or untracked change that `git status` reports.
-Changed outputs owned by `ShaderDeclarations` are excluded: the build regenerates
-them from model inputs already in the closure. The source key is checked after
-build admission and again after compilation, so real source edits still discard
-the build while generator reconciliation does not. The machine's runtime
-identifier and the build command line are part of the key too. Edits to
-documentation, tests, or projects the World does not reference leave the key
-unchanged. Worktrees whose World sources are identical share a build. Outside a git
-checkout, no key can be computed, so the run builds under a name that no later
-run can reuse.
-
-On a miss, the run publishes the World into a new directory in the store.
-The store checks for `Puck.World.dll` and, when SPIR-V is requested, the Vulkan
-mesh stage `Assets/Shaders/Sdf/passes/sdf-mesh.frag.spv` before publishing or
-reusing a build. A missing file in the cache triggers a rebuild. A publish
-that omits either required file fails without changing the entry. A successful publish
-atomically updates the entry for that key. Any earlier directory stays in place
-until its leases are released. The closure builds into
-the checkout's own `bin` and `obj` directories, exactly as `dotnet build
-src/Puck.World -c Release` does, so sources an earlier run or a developer
-already compiled compile nothing; only the published files go into the store,
-and the Worlds run from there. The publish is ReadyToRun-precompiled for the
-machine's runtime, one image per assembly (each made again only when its
-assembly changed), so a boot runs precompiled code rather than compiling every
-method it calls. Every MSBuild run the CLI starts in a checkout (`dotnet build`,
-`publish`, `pack`, `restore` or `msbuild`, whichever verb starts it) first takes
-that checkout's `obj/puck-build.lock` (`CliCheckoutBuildLock`) and holds it
-until the run exits. A run that waits says so on standard error. Follow the
-[checkout build rules](../contributing.md#repository-build-invariants)
-for a hand build. A World started from the checkout's
-`bin` (`dotnet run`) holds those assemblies open, so a store build of the same
-checkout fails while it runs. A run that finds another run building the same key waits for that build
-and uses it. The progress line
-(`<verb>: building and publishing Puck.World once (Release, ReadyToRun) for source state <key>.` or
-`<verb>: reusing the Puck.World build of source state <key>.`) goes to standard
-error, so standard output carries only results. Each build is several hundred
-megabytes. The store keeps the four most recently used builds, plus any build a
-run still holds, and prunes the rest, under the per-user caches' one
-[retention policy](../contributing.md). A build directory left by a killed run is
-deleted after six hours.
-
-Every build restores first. NuGet's no-op check compares each closure
-project's restore inputs with the ones its last restore recorded. An unchanged
-closure therefore restores without another process, a written file, or a
-network request, while a closure that has gained a project or a package since
-its last restore is restored before it builds. A run that builds keeps the
-build's standard output and error in `Puck.World.build.log` in its own scratch
-run directory. A failed build's refusal quotes the output's first error lines,
-or its last lines when none is an error, and names that log. `puck test` keeps
-its run directory when the build fails and the directory holds that log;
-otherwise it removes the directory unless `--keep` is supplied. Canary names
-its World build-log directory without creating it: reusing a stored build or
-naming `--world-artifact` leaves that directory absent.
-
-When a selected canary needs `Puck.Launcher.Stub`, the same helper builds it
-with restore and `--output` into the canary run's own directory. Its log,
-`Puck.Launcher.Stub.build.log`, stays beside the output directory, so copying
-the stub output into a leg's install carries only the build artifacts. This
-run directory is also created only when the build writes output or its log.
-Build log names come from the project name, so projects can share a log
-directory without overwriting each other's output.
-
-None of these verbs builds in place. `Puck.World` has a build-time reference to
-`Puck.Cli.Worlds`, the world-authoring verbs' own executable, whose build compiles
-the shipped `.puck` worlds; no other verb assembly is in the World's closure, so a
-change to another verb neither rebuilds the World nor changes its key. Because the
-build goes to the store, a branch can run these verbs from its own build output:
-
-```text
-dotnet build src/Puck.Cli -c Release
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll canary self-update
-```
-
----
-
-## `puck test`—test worlds
+### Test worlds
 
 Use `--filter '<name-or-glob>'` to select generated world names (`<source>~<test-slug>`) or authored test names. `*` and `?` are glob wildcards; repeat the option for alternatives. Selection happens before staging/composing the selected worlds and before deciding whether the run needs the heavy lease. The verb prints selected and skipped world counts; zero matches refuses with exit 2. The same selection applies to `--reproduce`, `--record`, `--compare` and every `--workers` leg. For example:
 
@@ -2016,27 +1862,36 @@ travels and any boot can be asked to load one:
   measured.
 
 ```text
-puck test <path>                       a .puck source, a *.world.json document, or a
-                                       directory of either
-puck test <path> <path> ...            every path's worlds as one set: one build, one
-                                       compile session and one pool of workers
+puck test <path>                       a .puck source, a *.world.json document, a canary
+                                       directory or canary.json, a <stem>.disclosure.json
+                                       fixture, or a directory swept for all of them
+puck test <path> <path> ...            every path's proofs as one set: one build, one
+                                       compile session and one scheduler
+puck test <path> --plan                print what would run, building and booting nothing
 puck test <path> --world-artifact <p>  boot this already-built Puck.World.dll instead of
                                        the stored build of the checkout's sources
 puck test <path> --keep <dir>          run in <dir> and keep it: every generated test world
                                        in its own directory under <dir>/generated, beside
-                                       the documents it reaches, plus transcripts, exports
-                                       and manifests
-puck test <path> --jobs <n>            run at most n worker processes concurrently (default: 2,
-                                     or 1 on a machine with fewer than four logical CPUs)
-puck test <path> --reproduce           restore each authority's checkpoint and replay its recorded input
-puck test <path> --workers 1,2,0       run every scenario at each Puck.World --workers count and
-                                       require their hashes, snapshots, exports and crossing logs to match
-puck test <path> --record <dir>        keep each world's hashes, snapshots, exports and crossing log
-                                       under <dir>/<world> (lane scratch, never committed)
-puck test <path> --compare <dir>       require each world to match its recording under <dir>
+                                       the documents it reaches, every canary leg under
+                                       <dir>/canaries, every fixture under <dir>/disclosure,
+                                       plus transcripts, exports and manifests
+puck test <path> --jobs <n>            run at most n World processes at once (default: at most 2)
+puck test <path> --gpu-jobs <n>        run at most n canary legs on the GPU at once (default 4)
+puck test <path> --reproduce           test worlds: restore each authority's checkpoint and
+                                       replay its recorded input
+puck test <path> --workers 1,2,0       test worlds: run every scenario at each Puck.World --workers
+                                       count and require their hashes, snapshots, exports and
+                                       crossing logs to match
+puck test <path> --record <dir>        test worlds: keep each world's hashes, snapshots, exports
+                                       and crossing log under <dir>/<world> (lane scratch, never
+                                       committed)
+puck test <path> --compare <dir>       test worlds: require each world to match its recording
+puck test <path> --seed|--lines|--actions <n>
+                                       disclosure fixtures: redraw the fuzzer's inputs
 puck test <path> --cache-dir <dir>     share this device-cache root across workers and runs
-puck test <path> --measure             report compile work and allocation for preparation and kept publication at exit
-puck test <path> --json                one JSON object per world, then one of totals, on standard
+puck test <path> --compile-work        report compile work and allocation for preparation and
+                                       kept publication at exit
+puck test <path> --json                one JSON object per proof, then one of totals, on standard
                                        output; every text line goes to standard error
 puck test -h / --help                  this text
 ```
@@ -2104,14 +1959,15 @@ input producer or schedule carries from one scenario to the next. Reproduction
 requires a capturable starting checkpoint. Native dependency validation,
 singleton identity in child scopes and caller ownership of supplied singleton
 instances are preserved, because every scenario builds the native container.
-`--jobs` bounds concurrent workers. For 96 scenarios, `--reproduce --jobs 2`
-uses two workers, 96 native container boots and 96 authored scenario runs. The
-default of at most two concurrent workers leaves memory headroom on a
+`--jobs` bounds the World processes the run holds at once, so the test worlds split
+into at most that many batches, one worker each. For 96 scenarios,
+`--reproduce --jobs 2` uses two workers, 96 native container boots and 96
+authored scenario runs. The default of at most two leaves memory headroom on a
 development machine; use `--jobs 1` alongside other heavy work.
 
 A run of more than one world (a directory, or a source with several `test`
-blocks) takes the machine's `heavy` lease, the one `puck lease heavy`, `puck gate`
-and `puck affected` use, in a slot of its own beside other admitted heavy holders. `WorldLaunch` admits before acquiring it for a worker;
+blocks) takes the machine's `heavy` lease, the one `puck lease heavy` and
+`puck gate` use, in a slot of its own beside other admitted heavy holders. `WorldLaunch` admits before acquiring it for a worker;
 parallel workers of the run share the execution hold, which ends with the last
 live worker. Between worker-count legs, the next start waits for admission without
 retaining the previous hold. The lane is the checkout's directory and the holder
@@ -2196,36 +2052,60 @@ it saw, and the firing tick. Refusals the run recorded (a scheduled command the
 world refused, which a test world often schedules on purpose) print beside the
 verdicts, read from the run's own `test-run.json` manifest.
 
-Exit codes: 0 every verdict passed and every row answered what it declared, 1 a
-verdict failed or a row's recorded outcome was not the one it declared, 2 usage —
-a world declaring no `schedule` section or no verdict row, a build or boot
-refusal, a leg that did not reach its authored export tick or account for every
-declared row, a row whose outcome the host rather than the world answered, or a
-world whose `--reproduce` runs disagreed.
+A test world passes when every verdict passed and every row answered what it
+declared; it fails (exit 1) when a verdict failed or a row's recorded outcome was
+not the one it declared; and it refuses the run (exit 2) when it declares no
+`schedule` section or no verdict row, when its leg did not reach its authored
+export tick or account for every declared row, or when a row's outcome was the
+host's rather than the world's.
 
 The worlds are under [`experimental/tests/Puck.World.Verdicts`](../../experimental/tests/Puck.World.Verdicts/README.md);
 the pairs reproducing each repaired hole are in
 [`proofs/`](../../experimental/tests/Puck.World.Verdicts/proofs/README.md) beside them, run by
 law rather than by a directory sweep.
 
----
+### Canary proofs
 
-## `puck disclosure`—the noninterference harness
+A canary is a deterministic, stdin-driven behavioral proof that fits a strict
+transcript vocabulary; `tests/Puck.World.Canaries/self-update` is the live one,
+and the rest are quarantined under `experimental/`. Every manifest owns a
+positive leg and an executable discriminating leg; both start from fresh state,
+and the positive observation must turn red under the discriminator while the
+declared opposite observation holds. Each leg boots the World headless or
+windowed, or, for a `stub` proof, installs a private `Puck.Launcher.Stub` (built
+once per run) and observes its launches. The runner keeps stdout and stderr
+separate, closes stdin after the script, adds `wire.errors` and `quit` after it,
+and kills the process tree at the manifest's `timeoutSeconds`. A leg that cannot
+exercise its environment (no usable device, a missing shader tool) is
+**unsupported**, not failed, and refuses the run. A script whose timing matters
+states it with `world.wait`.
 
-```text
-puck disclosure <world.puck | world.disclosure.json> [--keep <dir>] [--seed <n>] [--lines <n>] [--actions <n>]
-    [--world-artifact <dll>] [--cache-dir <dir>]
-```
+The manifest format (boot shapes, relaunch, schedules, fixtures, assertions and
+their vocabulary) is owned by the loader in `src/Puck.Cli.Harness/Canary`, which
+`puck test --plan` runs strictly over any manifest without building or booting.
+Read the loader and its laws, not a copy of them here. A manifest is refused by
+name when it names a member the loader does not read, a file outside the
+repository, a file in its directory no leg names, or an id other than its
+directory's name.
+
+Each leg works in `canaries/<id>/<leg>` under the run directory, which its
+`canary <id> <leg>: transcripts <path>` line names; `{run}` in a script names
+that directory and `{fixtures}` the manifest's own. Which canaries a change
+reaches is [`puck affected`](#puck-affectedthe-checks-a-change-needs)'s
+question, and [`puck gate --gpu`](#puck-gatethe-change-scoped-gate) runs them.
+
+### Disclosure fixtures
 
 A world hides cells from some readers; the guarantee is that a reader the policy
-excludes cannot tell the world from the same world without them. This verb checks it the only way that
+excludes cannot tell the world from the same world without them. A disclosure
+fixture checks it the only way that
 covers every door at once: it boots worlds identical but for hidden state,
 drives the same non-operator principals with the same inputs in each, and
 compares what each principal received, byte for byte.
 
 The fixture is `<stem>.disclosure.json` beside the world
 (`puck.disclosure.fixture.v1`, its contract [below](#the-disclosure-fixture)). The
-verb compiles and stages the world as `puck test` does, then runs one worker
+run compiles and stages the world as it does a test world, then runs one worker
 process holding the heavy lease, booting one headless world per variant plus the
 first variant again as the control, each through the real `Puck.World`
 executable. In each world the variant's operator steps author the hidden state;
@@ -2258,9 +2138,9 @@ Operation ids are seeded per principal (`WorldOperationIds`, through the
 console's `LoopbackTransport` and the sessions' envelopes alike), so the paired
 worlds receive identical envelopes on every ingress.
 
-Exit codes are 0 when no principal can tell any variant from the first, 1 for
-a leak, and 2 for usage, a fixture or world that does not load, a world that did
-not finish, a run that is INVALID (a variant step refused, answered after the
+A fixture passes when no principal can tell any variant from the first; it fails
+(exit 1) for a leak; and it refuses the run (exit 2) for a fixture or world that
+does not load, a world that did not finish, a run that is INVALID (a variant step refused, answered after the
 fuzz window began when it was armed before it, or never answered; an operator
 act refused; a step or script line at or after the export tick; a fixture
 session the world did not admit; a variant whose steps left the authority's
@@ -2269,7 +2149,9 @@ refuse for a reason hidden state decided), or a control that differs from the fi
 variant: such a recipient is told something with no hidden difference at all,
 so the run judges nothing. `--seed`, `--lines` and `--actions` override the
 fixture's draws; `--keep` keeps the staged world, every world's transcripts and
-exports.
+exports under `disclosure/<name>`. A changed fixture, or a changed world with one
+beside it, is a `puck test` path [`puck affected`](#puck-affectedthe-checks-a-change-needs)
+chooses, so the gate runs it.
 
 The worlds themselves are quick: most of a run is the first boot's one-time
 start-up, and each later world takes well under a second. The waits are the build lease and the heavy
@@ -2351,6 +2233,124 @@ revoked and regranted mid-run.
 Each is added as a principal of the same transcript, so a fixture written now
 gains those doors without changing.
 
+### Where the World artifact is built
+
+`puck benchmark`, `puck counters`, `puck test`,
+`puck docs citations` and the MCP adapter's `puck_world_start` boot the Release build of `src/Puck.World`. They share one store of these builds, one
+per source state, and build only when the store has no complete build for the
+checkout's current sources. `puck test --world-artifact <dll>` bypasses the store
+and launches the named entry assembly as given, which is how a run proves a
+published package's World, or boots a build made some other way.
+
+A build the store lacks takes the machine's `build` lease first
+(`puck lease build`), so runs over different source states build one at a
+time rather than all at once; a run that finds its build in the store takes no
+lease, and a run that finds another building the same source state waits for
+that build instead. The `build` lease is separate from `heavy`, which a gate holds for a whole
+suite.
+
+Waiting and building have separate limits. A run waits for other runs'
+builds of its source state and for the `build` lease for at most two hours
+(`CliLease.DefaultWait`, the one wait every machine-wide lease takes unless its
+caller names another: the heavy lease, the build lease and the GPU lease a World
+launch takes). While it waits, the lease prints
+`lease: <holder> waiting for build lease held by <holder>; N queued ahead, ...` to standard
+error when its place changes, and again every five minutes. The build itself
+then gets its own thirty minutes (`WorldArtifactBuild.BuildTimeout`), counted from
+the moment it starts. No verb's own run budget (`puck sweep --timeout-seconds`, a
+suite's leg time) counts either wait or the build: a deep queue never shortens
+the build, and never fails a run whose build was fine. `puck lease <name>
+--wait <seconds>` is the one place a caller sets the wait, and its default is
+zero. A start with `puck_world_start`'s `backend: vulkan` builds with
+`-p:PuckShaderSpirvEnabled=true`, a different source state in the store from the
+Direct3D 12 build, because a Windows build of one project otherwise ships no
+SPIR-V and a Vulkan boot refuses.
+
+The store is the `world-builds` subdirectory of the
+[per-user Puck directory](../contributing.md):
+`%LOCALAPPDATA%/Puck/world-builds` on Windows and
+`~/.local/share/Puck/world-builds` on Linux. It is never inside the checkout.
+
+A build is keyed by the sources it is made from. The key covers the World
+project, every project it references (including `Puck.Cli.Worlds`, the world
+compiler, and `Puck.Analyzers`, which carry no assembly into it), and every file those
+project files import or link from elsewhere in the checkout, read as MSBuild
+reads them, with a backslash as a directory separator on every platform. It also
+covers every file directly in the repository root. For these paths, the key hashes
+git's object ids in `HEAD` together with the content of every uncommitted,
+staged, or untracked change that `git status` reports.
+Changed outputs owned by `ShaderDeclarations` are excluded: the build regenerates
+them from model inputs already in the closure. The source key is checked after
+build admission and again after compilation, so real source edits still discard
+the build while generator reconciliation does not. The machine's runtime
+identifier and the build command line are part of the key too. Edits to
+documentation, tests, or projects the World does not reference leave the key
+unchanged. Worktrees whose World sources are identical share a build. Outside a git
+checkout, no key can be computed, so the run builds under a name that no later
+run can reuse.
+
+On a miss, the run publishes the World into a new directory in the store.
+The store checks for `Puck.World.dll` and, when SPIR-V is requested, the Vulkan
+mesh stage `Assets/Shaders/Sdf/passes/sdf-mesh.frag.spv` before publishing or
+reusing a build. A missing file in the cache triggers a rebuild. A publish
+that omits either required file fails without changing the entry. A successful publish
+atomically updates the entry for that key. Any earlier directory stays in place
+until its leases are released. The closure builds into
+the checkout's own `bin` and `obj` directories, exactly as `dotnet build
+src/Puck.World -c Release` does, so sources an earlier run or a developer
+already compiled compile nothing; only the published files go into the store,
+and the Worlds run from there. The publish is ReadyToRun-precompiled for the
+machine's runtime, one image per assembly (each made again only when its
+assembly changed), so a boot runs precompiled code rather than compiling every
+method it calls. Every MSBuild run the CLI starts in a checkout (`dotnet build`,
+`publish`, `pack`, `restore` or `msbuild`, whichever verb starts it) first takes
+that checkout's `obj/puck-build.lock` (`CliCheckoutBuildLock`) and holds it
+until the run exits. A run that waits says so on standard error. Follow the
+[checkout build rules](../contributing.md#repository-build-invariants)
+for a hand build. A World started from the checkout's
+`bin` (`dotnet run`) holds those assemblies open, so a store build of the same
+checkout fails while it runs. A run that finds another run building the same key waits for that build
+and uses it. The progress line
+(`<verb>: building and publishing Puck.World once (Release, ReadyToRun) for source state <key>.` or
+`<verb>: reusing the Puck.World build of source state <key>.`) goes to standard
+error, so standard output carries only results. Each build is several hundred
+megabytes. The store keeps the four most recently used builds, plus any build a
+run still holds, and prunes the rest, under the per-user caches' one
+[retention policy](../contributing.md). A build directory left by a killed run is
+deleted after six hours.
+
+Every build restores first. NuGet's no-op check compares each closure
+project's restore inputs with the ones its last restore recorded. An unchanged
+closure therefore restores without another process, a written file, or a
+network request, while a closure that has gained a project or a package since
+its last restore is restored before it builds. A run that builds keeps the
+build's standard output and error in `Puck.World.build.log` in its own scratch
+run directory. A failed build's refusal quotes the output's first error lines,
+or its last lines when none is an error, and names that log. `puck test` keeps
+its run directory when the build fails and the directory holds that log;
+otherwise it removes the directory unless `--keep` is supplied. Reusing a
+stored build or naming `--world-artifact` writes no build log.
+
+When a selected canary needs `Puck.Launcher.Stub`, the same helper builds it
+with restore and `--output` into the run directory's `stub`. Its log,
+`Puck.Launcher.Stub.build.log`, stays beside the output directory, so copying
+the stub output into a leg's install carries only the build artifacts. This
+run directory is also created only when the build writes output or its log.
+Build log names come from the project name, so projects can share a log
+directory without overwriting each other's output.
+
+None of these verbs builds in place. `Puck.World` has a build-time reference to
+`Puck.Cli.Worlds`, the world-authoring verbs' own executable, whose build compiles
+the shipped `.puck` worlds; no other verb assembly is in the World's closure, so a
+change to another verb, `puck test`'s runner (`Puck.Cli.Runs`) included, neither
+rebuilds the World nor changes its key. Because the
+build goes to the store, a branch can run these verbs from its own build output:
+
+```text
+dotnet build src/Puck.Cli -c Release
+dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll test tests/Puck.World.Canaries/self-update
+```
+
 ---
 
 ## `puck counters`—work-counter collector
@@ -2366,7 +2366,7 @@ puck counters compare <left> <right>       compare two reports
 
 The run boots `--world` once per backend
 (Vulkan, then Direct3D 12) with `host.presentation: offscreen`, so no window is
-shown. It uses the same World build as `puck canary` (see
+shown. It uses the same World build as `puck test` (see
 [where the World artifact is built](#where-the-world-artifact-is-built)). Each
 leg runs `--script` on the World's console. Both are required, since a workload
 is a world that fixes its camera and resolution together with the script written for it; no
@@ -3090,34 +3090,36 @@ folder, a build or a World that did not boot), 130 an interrupt.
 
 ---
 
-## `puck qualify`—package qualification
+## `puck soak`—package soak
 
 ```text
-puck qualify <package> --profile <file> [--list] [--output <file>]
+puck soak <package> --profile <file> [--list] [--output <file>]
 ```
 
-`puck qualify` holds a producer-built `Puck.World` package, such as CI's
+`puck soak` holds a producer-built `Puck.World` package, such as CI's
 `artifacts/world`, to the release profile `--profile` names (a
 `puck.release.profile.v1` document whose schema `puck generate schema` generates); it
-has no default. The release profile,
-`tests/Puck.Qualification/release.profile.json`, qualifies the official world
-alone, with its functional canaries quarantined. It never builds: it checks
-that the package's entry assembly is in the profile's publish mode, installs a
-clean copy, runs the profile's functional canaries on the copy's World with
-`puck canary --world-artifact`, then runs the stability matrix offscreen
-through the same leg machinery as `puck counters`. Each cell is a workload at
-one resolution on one backend, booted from a fresh state root. `--list` checks
-the package and prints the matrix and every cell's script without booting
-anything. The run writes a `puck.qualification.report.v1` report to `--output`
-or its run directory, which a run without `--output` keeps and names (see
-[Conventions](#conventions)).
+has no default. The release profile, `tests/Puck.Soak/release.profile.json`,
+soaks the official world alone. It never builds: it checks that the package's
+entry assembly is in the profile's publish mode, installs a clean copy, then
+runs the stability matrix on that copy's World offscreen through the same leg
+machinery as `puck counters`. Each cell is a workload at one resolution on one
+backend, booted from a fresh state root. `--list` checks the package and prints
+the matrix and every cell's script without booting anything. The run writes a
+`puck.soak.report.v1` report to `--output` or its run directory, which a run
+without `--output` keeps and names (see [Conventions](#conventions)); every
+report, script and overlay is replaced atomically. It is a manual check: no
+workflow runs it, so run it on a machine with the GPUs the profile names
+before a release. A behaviour proof against a package's World is a
+`puck test --world-artifact` run, not a profile member.
 
-[Qualifying a package](../contributing.md) owns what the profile
+The profile's model (`ReleaseProfile`, read strictly by `ReleaseProfileLoader`),
+the cell plan (`SoakPlan`) and the judge (`SoakJudge`) own what the profile
 records, what each cell checks, what each verdict means, and which thresholds
-are set or deferred.
+are set or deferred; their laws hold each.
 
-Exit codes: 0 everything passed, 1 a canary or a cell failed, and 2 for a
-refused profile, package or plan, or for a blocked check when nothing failed.
+Exit codes: 0 every cell passed, 1 a cell failed, and 2 for a refused profile,
+package or plan, or for a blocked check when nothing failed.
 
 ---
 
@@ -4836,8 +4838,8 @@ describes. The same run writes the projection schema beside the root
 (`src/Puck.World.Silo/Assets/puck.silo.configuration.v1.schema.json`), and the
 schema of the report `puck counters` writes
 (`tests/Puck.Counters/puck.counters.report.v1.schema.json`), the schema of the
-release profile `puck qualify` reads
-(`tests/Puck.Qualification/puck.release.profile.v1.schema.json`), and the
+release profile `puck soak` reads
+(`tests/Puck.Soak/puck.release.profile.v1.schema.json`), and the
 frame-graph schema (`src/Puck.Shaders/Assets/puck.render.graph.v1.schema.json`). Running `puck generate schema` also DELETES any section file the current
 model no longer produces, so the checked-in tree never carries an orphan.
 A missing documentation XML file from that set still produces a schema, with no
@@ -5998,7 +6000,7 @@ refusal names the last blocker even before a heartbeat is due. Memory is not amo
 back or refused for free memory, the commit limit or a learned peak. `lease build` and `lease quiet` take no admission of their own: a World build
 holds its own limits, and a quiet window settles on the same readings.
 
-Every `Puck.World` process the CLI starts goes through one launch, `WorldLaunch` (`Puck.Cli.Harness`): `puck test` for each worker process, `canary`, `sweep` (its budget stands still while it waits), `motion`, `counters`, `qualify`, `docs citations`, `verbs`, `bench startup` and the MCP adapter's `puck_world_start` (whose `measure` start holds the quiet reservation and so takes no lease of its own, `WorldLaunchRequest.Reserved`). It resolves the build (with Vulkan SPIR-V when a World that opens a device boots on Vulkan or on a backend its document picks), parses `--backend` through the World's own spelling (`WorldBackendTokens`), builds the shared arguments (`--devices none`, the backend, state directory and exit backstop), and admits the start. A headless World takes no GPU lease; heavy workers take `heavy`, and device Worlds take `gpu`, through `LeasedAdmission` and `CliLease`'s single grant door. A ticket waiting for headroom is marked under its queue's `.blocked` sibling directory and skipped by grants. It retains its sequence and its lane's service history. After a preflight that holds no resource, the grant door takes the resource guard and judges a fresh reading with a zero wait. If headroom changed, it releases the guard and parks the same ticket again; only a successful grant serves the lane. Among eligible tickets, the oldest ticket of the least recently served lane wins. Both the resource guard and `admission.guard` are free during the capacity wait.
+Every `Puck.World` process the CLI starts goes through one launch, `WorldLaunch` (`Puck.Cli.Harness`): `puck test` for each worker process and canary leg, `sweep` (its budget stands still while it waits), `motion`, `counters`, `soak`, `docs citations`, `verbs`, `bench startup` and the MCP adapter's `puck_world_start` (whose `measure` start holds the quiet reservation and so takes no lease of its own, `WorldLaunchRequest.Reserved`). It resolves the build (with Vulkan SPIR-V when a World that opens a device boots on Vulkan or on a backend its document picks), parses `--backend` through the World's own spelling (`WorldBackendTokens`), builds the shared arguments (`--devices none`, the backend, state directory and exit backstop), and admits the start. A headless World takes no GPU lease; heavy workers take `heavy`, and device Worlds take `gpu`, through `LeasedAdmission` and `CliLease`'s single grant door. A ticket waiting for headroom is marked under its queue's `.blocked` sibling directory and skipped by grants. It retains its sequence and its lane's service history. After a preflight that holds no resource, the grant door takes the resource guard and judges a fresh reading with a zero wait. If headroom changed, it releases the guard and parks the same ticket again; only a successful grant serves the lane. Among eligible tickets, the oldest ticket of the least recently served lane wins. Both the resource guard and `admission.guard` are free during the capacity wait.
 
 `WorldWorkHold` shares an execution hold among live Worlds of the same resource, holder and lane, including parallel test workers. Each joining start waits for headroom on its own readings without giving up a sibling's hold. A start beneath an already executing lease (this process holding it for another lane, or an ancestor, including an outer `puck lease`) waits like any other: only the grant made under a lease's own guard is a single reading. A start's own bound (`puck_world_start`'s `timeoutSeconds`) spans the lease queue and the headroom wait. Device admission also needs room on the GPU (above), apart from the waiting process's own Worlds. A start that has gone idle stops holding other work back: one that used under `HostIdleness.BusyCpuSeconds` of CPU over a
 `HostIdleness.Plateau` (a hung test run) is not running the work it holds the machine for. The observer that sees the window

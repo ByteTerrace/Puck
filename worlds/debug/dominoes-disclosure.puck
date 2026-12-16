@@ -1,5 +1,5 @@
 // Draw dominoes on a game station (../standard/games/dominoes/station.puck) as a fixture of the noninterference
-// harness: `puck disclosure worlds/debug/dominoes-disclosure.puck` boots one world per variant of
+// harness: `puck test worlds/debug/dominoes-disclosure.puck` boots one world per variant of
 // dominoes-disclosure.disclosure.json beside it. Seat 1 sits at the near chair (SOUTH) and taps PLAY, seat 2 sits at
 // the far chair (NORTH), and the station deals the seeded hand before the variants vary what only SOUTH's holder and
 // the world know (which tiles SOUTH holds, their order in the hand, what the boneyard holds face down, and SOUTH's

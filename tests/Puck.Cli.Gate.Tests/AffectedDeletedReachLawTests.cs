@@ -55,7 +55,7 @@ public sealed class AffectedDeletedReachLawTests {
             canariesReaching: static _ => throw new InvalidOperationException(message: "A deleted file is reached through the base's documents, never the working tree's."),
             changed: [deleted],
             consumersOf: static _ => [],
-            declaresTests: static _ => throw new InvalidOperationException(message: "A deleted file is never read."),
+            testPaths: static _ => throw new InvalidOperationException(message: "A deleted file is never read."),
             deleted: new HashSet<string>(collection: [deleted], comparer: StringComparer.Ordinal),
             projects: [Shaders],
             recordedCanariesReaching: path => (reachedBy.TryGetValue(key: path, value: out var reaching)
@@ -70,20 +70,20 @@ public sealed class AffectedDeletedReachLawTests {
     public void ADeletedPassSourceABaseGraphDocumentDeclaredChoosesThatGraphsCanary() {
         var plan = Select(deleted: Resample);
 
-        Assert.Equal(actual: plan.Canaries, expected: ["resample"]);
+        Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/resample"]);
     }
     [Fact]
     public void ADeletedGraphDocumentABaseWorldNamedChoosesThatWorldsCanary() {
         var plan = Select(deleted: InkGraph);
 
-        Assert.Equal(actual: plan.Canaries, expected: ["ink"]);
-        Assert.Equal(actual: Select(deleted: InkSource).Canaries, expected: ["ink"]);
+        Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/ink"]);
+        Assert.Equal(actual: Select(deleted: InkSource).Canaries, expected: ["tests/Canaries/ink"]);
     }
     [Fact]
     public void AFileNoBaseDocumentReachedIsAnInputOfEveryCanaryWorld() {
         var plan = Select(deleted: Orphan);
 
-        Assert.Equal(actual: plan.Canaries, expected: ["ink", "resample"]);
+        Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/ink", "tests/Canaries/resample"]);
     }
     /// <summary>Reach in the base's tree reads nothing from disk: the tree is rooted where no file exists, so every
     /// document and source it reaches came from the tree.</summary>
