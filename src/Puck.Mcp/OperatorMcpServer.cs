@@ -14,7 +14,7 @@ namespace Puck.Mcp;
 
 /// <summary>Official-SDK stdio adapter for an explicitly trusted local Operator; the session owns Worlds it starts.</summary>
 public static class OperatorMcpServer {
-    internal const string Instructions = "Trusted local Operator. Activated builds take effect on the next call; started Worlds and pending starts stay owned by this session across updates. Name your World in every call and inspect state after an unknown outcome before retrying. Check a .puck edit with puck_compile, whose compile session stays warm, rather than a puck compile process; run a world's test blocks with puck_test, and find a standard-library template or function with puck_library. A World's own log is the console verb host.log (filter with match, last, category, ticks); world.reload answers with its stage costs and work counters; puck_worlds names the adapter build serving the session and its event log.";
+    internal const string Instructions = "Trusted local Operator. Activated builds take effect on the next call; started Worlds and pending starts stay owned by this session across updates. Name your World in every call and inspect state after an unknown outcome before retrying. Check a .puck edit with puck_compile, whose compile session stays warm, rather than a puck compile process; run a world's test blocks with puck_test, and find a standard-library template or function with puck_library. A World's own log is the console verb host.log (filter with match, last, category, ticks); world.reload answers with its stage costs and work counters; puck_worlds names the adapter build serving the session and its event log. " + OperatorAgents.Lifetime;
     internal const string StatusMeanings = "status is completed (returned output or data), submitted (accepted with no output; not an authoritative mutation receipt), refused (error), or unknown (attachment closed or deadline expired after dispatch; inspect state before retrying). truncated marks output cut at the 1048576-character limit or at the maxBytes of a puck_exec filter. Native JSON returns in data instead of output. A script's commands carry each line by its one-based source line number (the command text is not echoed), and the result names the World (world) only when the call named none.";
     // The deadline every console-backed tool takes.
     internal static readonly McpParameter Timeout = McpParameter.Integer(name: "timeoutMs", description: "Deadline in milliseconds; expiry closes the attachment and reports status unknown.", minimum: 1, maximum: ControlLimits.TimeoutMilliseconds, @default: 30_000);
@@ -441,7 +441,7 @@ public static class OperatorMcpServer {
     };
     // A call a tool with its own output schema could not run: the reason alone, with no structured content to break that
     // schema.
-    private static CallToolResult Refused(string message) => new() { Content = [new TextContentBlock { Text = message }], IsError = true };
+    internal static CallToolResult Refused(string message) => new() { Content = [new TextContentBlock { Text = message }], IsError = true };
     internal static CallToolResult Error(string message, bool unknown = true, OperatorMcpWorldRef? world = null) => Result(
         clearTranscript: false,
         isError: true,
@@ -613,7 +613,8 @@ public static class OperatorMcpServer {
     /// started is stopped when it shuts down.</param>
     /// <param name="language">The checkout's language services <c>puck_compile</c> and <c>puck_library</c> run, or
     /// <see langword="null"/> for an adapter that offers neither tool.</param>
-    public static async Task RunAsync(string target, Stream input, Stream output, CancellationToken cancellationToken = default, TimeProvider? clock = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null) {
+    /// <param name="agents">Shared coding-agent operations, omitted outside a checkout.</param>
+    public static async Task RunAsync(string target, Stream input, Stream output, CancellationToken cancellationToken = default, TimeProvider? clock = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null, OperatorAgents? agents = null) {
         ArgumentException.ThrowIfNullOrEmpty(target);
         clock ??= TimeProvider.System;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
@@ -654,8 +655,11 @@ public static class OperatorMcpServer {
                     },
                 },
                 Handlers = new() {
-                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [WorldsTool(), StartTool(), StartWaitTool(), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((language is null) ? (Tool[])[] : [CompileTool(), LibraryTool(), TestTool()])] }),
+                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [WorldsTool(), StartTool(), StartWaitTool(), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((language is null) ? (Tool[])[] : [CompileTool(), LibraryTool(), TestTool()]), .. ((agents is null) ? [] : OperatorAgents.Tools())] }),
                     CallToolHandler = async (context, token) => {
+                        if ((agents is not null) && (context.Params?.Name.StartsWith(value: "puck_agent", comparisonType: StringComparison.Ordinal) == true)) {
+                            return await agents.CallAsync(parameters: context.Params, token: token).ConfigureAwait(continueOnCapturedContext: false);
+                        }
                         if ((context.Params?.Name == "puck_compile") && (language is not null)) {
                             return await CompileAsync(arguments: context.Params.Arguments, cancellationToken: token, language: language).ConfigureAwait(continueOnCapturedContext: false);
                         }
