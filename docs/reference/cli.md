@@ -6221,10 +6221,10 @@ parsed event stream, git commits since `baseCommit` (`git log --reverse
 <baseCommit>..HEAD`), uncommitted file count (`git status --porcelain
 --untracked-files=normal`), and turn log paths.
 
-`--json` writes one JSON object holding `id`, `cli`, `state`, `worktree`,
-`model`, `effort`, `session`, `turn`, `createdUtc`, `machine`, `startedUtc`,
-`endedUtc`, `exitCode`, `peakCommitGb`, `detached`, `events`, `activity`,
-`error`, `usage`, `message`, `commits` (`commit` and `subject`),
+`--json` writes one JSON object holding `id`, the CLI name (`"cli"`), `state`,
+`worktree`, `model`, `effort`, `session`, `turn`, `createdUtc`, `machine`,
+`startedUtc`, `endedUtc`, `exitCode`, `peakCommitGb`, `detached`, `events`,
+`activity`, `error`, `usage`, `message`, `commits` (`commit` and `subject`),
 `uncommittedFiles`, and `files` (`prompt`, `events`, `stderr`, `supervisor`).
 
 Exit codes: **0** printed; **2** refused (outside a git repository or unknown
