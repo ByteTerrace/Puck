@@ -87,7 +87,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     /// <inheritdoc />
     public GamepadInputCapabilities InputCapabilities => (
         (m_map.HasAnalogTriggers ? GamepadInputCapabilities.AnalogTriggers : GamepadInputCapabilities.None) |
-        ((m_motion is null) ? GamepadInputCapabilities.None : GamepadInputCapabilities.Gyro)
+        ((m_motion is null) ? GamepadInputCapabilities.None : (GamepadInputCapabilities.Gyro | GamepadInputCapabilities.SharedMotion))
     );
     /// <inheritdoc />
     public bool IsFaulted => m_faulted;

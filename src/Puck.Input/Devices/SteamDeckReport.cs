@@ -40,6 +40,8 @@ internal static class SteamDeckReport {
     private const int LeftTriggerOffset = 44;
     private const int MinimumBytes = 60;
     private const int MotionBytes = 12;
+    /// <summary>Only the six signed sensor words, in wire order, for checking the axis conversion on hardware.</summary>
+    public static ReadOnlySpan<byte> Sensors(ReadOnlySpan<byte> state) => state.Slice(start: AccelerometerOffset, length: MotionBytes);
     private const int PacketNumberOffset = 4;
     private const int RightPadOffset = 20;
     private const int RightPressureOffset = 58;
@@ -109,7 +111,7 @@ internal static class SteamDeckReport {
     public static uint PacketNumber(ReadOnlySpan<byte> state) => BinaryPrimitives.ReadUInt32LittleEndian(source: state[PacketNumberOffset..]);
     /// <summary>Whether the motion sensors are off: all six axes read exactly zero, which a live accelerometer, always
     /// under gravity, never does.</summary>
-    public static bool IsMotionOff(ReadOnlySpan<byte> state) => !state.Slice(start: AccelerometerOffset, length: MotionBytes).ContainsAnyExcept(value: ((byte)0));
+    public static bool IsMotionOff(ReadOnlySpan<byte> state) => !Sensors(state: state).ContainsAnyExcept(value: ((byte)0));
     /// <summary>Whether the Steam or quick-access button is down, either of which opens a Steam menu.</summary>
     public static bool HoldsMenuButton(ReadOnlySpan<byte> state) => ((ReadButtons(state: state) & (ButtonSteam | ButtonQuickAccess)) != 0UL);
     /// <summary>The accelerometer, in g, in the fusion frame.</summary>

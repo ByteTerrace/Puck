@@ -154,7 +154,7 @@ internal sealed class LinuxGamepadDirectory {
                 return null;
             }
 
-            return ((Open(pad: motion) is { } device) ? new SteamDeckMotionLink(device: device) : null);
+            return ((Open(pad: motion) is { } device) ? new SteamDeckMotionLink(device: device, diagnostics: m_diagnostics) : null);
         }
     }
     /// <summary>The path that names a controller's collection to the gamepad manager: <c>/dev/hidrawN</c>, or

@@ -1,3 +1,4 @@
+using Puck.Commands;
 using Puck.Input.Devices;
 
 namespace Puck.Input;
@@ -34,16 +35,19 @@ public sealed class InputArbiter : IInputArbiter {
     private readonly Lock m_gate = new();
 
     private readonly GamepadManager m_manager;
+    private readonly Func<InputDeviceId, bool>? m_acceptSharedMotion;
 
     private ulong? m_drainedFrame;
 
     /// <summary>Initializes a new instance of the <see cref="InputArbiter"/> class.</summary>
     /// <param name="manager">The manager this arbiter is the sole drainer of.</param>
+    /// <param name="acceptSharedMotion">Whether the device's seat opted in to motion outside system focus.</param>
     /// <exception cref="ArgumentNullException"><paramref name="manager"/> is <see langword="null"/>.</exception>
-    public InputArbiter(GamepadManager manager) {
+    public InputArbiter(GamepadManager manager, Func<InputDeviceId, bool>? acceptSharedMotion = null) {
         ArgumentNullException.ThrowIfNull(manager);
 
         m_manager = manager;
+        m_acceptSharedMotion = acceptSharedMotion;
     }
 
     /// <inheritdoc/>
@@ -65,7 +69,7 @@ public sealed class InputArbiter : IInputArbiter {
             }
 
             m_drainedFrame = frameKey;
-            m_manager.Drain(buffer: m_drainBuffer);
+            m_manager.Drain(acceptSharedMotion: m_acceptSharedMotion, buffer: m_drainBuffer);
         }
     }
 }

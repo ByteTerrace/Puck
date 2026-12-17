@@ -1854,7 +1854,15 @@ public static class WorldBootComposition {
                 ));
             }
 
-            services.AddSingleton<IInputArbiter>(implementationFactory: static sp => new InputArbiter(manager: sp.GetRequiredService<GamepadManager>()));
+            services.AddSingleton<IInputArbiter>(implementationFactory: static sp => {
+                var roster = sp.GetRequiredService<PlayerRoster>();
+                var focus = sp.GetRequiredService<IInputFocus>();
+
+                return new InputArbiter(
+                    acceptSharedMotion: device => (focus.IsActiveFor(device) && (roster.Seat(slot: roster.MappedSlot(device))?.MotionControlsActive == true)),
+                    manager: sp.GetRequiredService<GamepadManager>()
+                );
+            });
             services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => {
                 var roster = sp.GetRequiredService<PlayerRoster>();
                 var bindings = sp.GetRequiredService<WorldSeatBindings>();

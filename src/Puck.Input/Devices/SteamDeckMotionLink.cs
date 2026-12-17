@@ -13,7 +13,7 @@ namespace Puck.Input.Devices;
 /// player's layout. The link reads two of them for itself. A press of the Steam or quick-access button may open a menu, so
 /// it holds motion back until the player is seen playing again, which is the first press or push on Steam's virtual pad
 /// after that pad has been at rest. A menu opened another way, such as a swipe on the touchscreen, leaves no mark in
-/// either stream.</para>
+/// either stream. The manager therefore withholds shared motion until the seat opts in.</para>
 /// <para>The transport lets the link write only what <see cref="SteamSharedWrites"/> names.</para>
 /// </remarks>
 public sealed class SteamDeckMotionLink : IDisposable {
@@ -33,8 +33,9 @@ public sealed class SteamDeckMotionLink : IDisposable {
 
     /// <summary>Initializes a new instance of the <see cref="SteamDeckMotionLink"/> class.</summary>
     /// <param name="device">The opened vendor input collection of the Deck's controller; the link owns it.</param>
+    /// <param name="diagnostics">The host log for the first sensor observations.</param>
     /// <exception cref="ArgumentNullException"><paramref name="device"/> is <see langword="null"/>.</exception>
-    public SteamDeckMotionLink(IHidDevice device) {
+    public SteamDeckMotionLink(IHidDevice device, Action<string>? diagnostics = null) {
         ArgumentNullException.ThrowIfNull(device);
 
         m_device = device;
@@ -44,7 +45,7 @@ public sealed class SteamDeckMotionLink : IDisposable {
             minimumBytes: FeatureReportBytes,
             reportId: 0
         );
-        m_motion = new SteamDeckMotion(feature: m_feature);
+        m_motion = new SteamDeckMotion(diagnostics: diagnostics, feature: m_feature);
     }
 
     /// <summary>The path of the node the link reads.</summary>

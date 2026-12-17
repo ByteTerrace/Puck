@@ -29,7 +29,7 @@ description: >-
 ## Controller hazards
 
 - **One controller, one path:** Linux shows a controller as `hidraw`, evdev and Steam's virtual pad at once. Decide only in `LinuxGamepadRule`; a source that judges for itself makes two pads of one.
-- **Steam's controller is Steam's:** The raw Deck stream goes on behind a Steam menu and ignores the player's layout, so take motion from it and no control. `HidWriteScope` stops every other write at the transport, the parser's `Dispose` included.
+- **Steam's controller is Steam's:** The raw Deck stream goes on behind a Steam menu and ignores the player's layout, so take no controls from it. `GamepadManager.Drain` withholds `SharedMotion` until a focused seat opts in. A touch-opened menu can be invisible. The host log holds bounded signed IMU observations. `HidWriteScope` stops every other write at the transport, the parser's `Dispose` included.
 - **Steam's variables do not say whether Steam Input is on:** They are the same either way and list controllers that are not plugged in. Trust the virtual pads, Steam's listing and `localconfig.vdf`.
 - **Deck ownership is Linux-only:** `Win32HidDeviceSource` leaves the built-in Deck alone. Windows has no Steam ownership rule for that controller and gives its HID parsers unrestricted writes.
 

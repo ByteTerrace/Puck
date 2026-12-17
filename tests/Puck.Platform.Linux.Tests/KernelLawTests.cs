@@ -44,8 +44,8 @@ public sealed class KernelLawTests {
             File.Delete(path: m_listing);
         }
         /// <summary>The state of the one pad with a name, at rest while there is none.</summary>
-        public GamepadState State(string name) {
-            Manager.Drain(buffer: m_drained);
+        public GamepadState State(string name, bool motionEnabled = false) {
+            Manager.Drain(acceptSharedMotion: _ => motionEnabled, buffer: m_drained);
 
             foreach (var drain in m_drained) {
                 if (Manager.TryGetName(deviceId: drain.DeviceId, name: out var found) && (found == name)) {
@@ -198,11 +198,12 @@ public sealed class KernelLawTests {
             condition: () => {
                 deck.Send(report: DeckReports.State(buttons: 0xFFUL, gyro: (16384, 0, 0), packet: ++packet).AsSpan(start: 1));
 
-                return (machine.State(name: "SteamDeck").Accelerometer.Y > 0.9f);
+                return (machine.State(motionEnabled: true, name: "SteamDeck").Accelerometer.Y > 0.9f);
             },
             what: "motion"
         );
-        Assert.Equal(expected: GamepadButtons.None, actual: machine.State(name: "SteamDeck").Buttons);
+        var gated = machine.State(name: "SteamDeck");
+        Assert.Equal(expected: (GamepadButtons.None, Vector3.Zero, Vector3.Zero), actual: (gated.Buttons, gated.Accelerometer, gated.Gyro));
         Assert.True(condition: machine.Manager.TryGetOutput(deviceId: machine.Find(name: "SteamDeck")!.Value, output: out var output));
         Assert.True(condition: output.PlayTrackpadHaptic(effect: TrackpadHapticEffect.Pulse(offMicroseconds: 1, onMicroseconds: 1, repeat: 1, side: TrackpadSide.Both)));
         await machine.UntilAsync(
