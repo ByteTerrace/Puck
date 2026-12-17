@@ -6454,6 +6454,8 @@ asked for, else `default`, and under its asked effort or `default`. Each
 running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
 `converged`, `sharedWorktree`, `createdUtc` and optional `followedBy`.
 
+- A lost turn has no recorded end. Stats use its last heartbeat, or its
+  launch if it never sent one, to estimate duration, overlap and succession.
 - Tokens are each CLI's own counts: Claude Code's per turn, summed, with cache
   creation and reads as input; Codex's and Antigravity's latest session totals,
   with reasoning or thinking tokens as output and Antigravity's cache reads as

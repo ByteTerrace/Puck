@@ -8,11 +8,12 @@ namespace Puck.Cli.Agents;
 /// <param name="End">How the turn ended, or <see langword="null"/> while it has not.</param>
 /// <param name="State">The turn's state.</param>
 /// <param name="Reading">What its event stream says.</param>
+/// <param name="BeatUtc">When the supervisor last reported in, if it did.</param>
 /// <param name="LastEventUtc">When its supervisor saw the stream's latest line, or <see langword="null"/> before the first.</param>
 /// <param name="Error">Why the turn did not succeed, as far as its records tell, or <see langword="null"/>.</param>
 /// <param name="Refusal">What the provider said when it refused the turn for its account, for an exhausted turn.</param>
 internal sealed record AgentTurnView(AgentRunRecord Run, int Number, AgentTurnRecord? Launch, AgentSupervisorRecord? Supervisor, AgentEndRecord? End,
-    AgentRunState State, AgentTurnReading Reading, DateTimeOffset? LastEventUtc, string? Error, string? Refusal);
+    AgentRunState State, AgentTurnReading Reading, DateTimeOffset? BeatUtc, DateTimeOffset? LastEventUtc, string? Error, string? Refusal);
 
 /// <summary>
 /// Derives the state of a run's turns from the store and the processes it names, on one clock. A turn with no end record is
@@ -72,6 +73,7 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         };
 
         return new AgentTurnView(
+            BeatUtc: summary?.BeatUtc,
             End: end,
             Error: error,
             LastEventUtc: summary?.LastEventUtc,

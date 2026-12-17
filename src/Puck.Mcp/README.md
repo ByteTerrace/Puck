@@ -541,6 +541,8 @@ that succeeded with zero commits. Check `uncommittedFiles` separately.
 
 The supervisor's 30-second heartbeat keeps a running turn visible for up to
 90 seconds after each beat even if the reader cannot see the process.
+For a lost turn, stats use the last heartbeat or, without one, the launch
+as the estimated end for timing, overlap and succession.
 After an end event the CLI has 60 seconds to exit before the supervisor ends
 its tree and evaluates the event. On Windows the turn job allows explicit
 breakaway, so a nested supervisor can outlive it when enclosing jobs permit.

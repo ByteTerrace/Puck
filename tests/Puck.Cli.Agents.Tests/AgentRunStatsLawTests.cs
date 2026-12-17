@@ -1,3 +1,4 @@
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.Cli.Agents.Tests;
@@ -13,6 +14,58 @@ public sealed class AgentRunStatsLawTests {
 
     private static AgentStatsRun Row(AgentStatsReport report, string id) => report.Runs.Single(row => (row.Id == id));
     private static AgentStatsGroup Group(AgentStatsReport report, string cli) => report.Groups.Single(group => (group.Cli.Name == cli));
+
+    [Fact]
+    public async Task A_lost_turn_counts_only_until_its_last_beat_and_does_not_overlap_later_work() {
+        using var scratch = new ScratchStore();
+        var start = DateTimeOffset.UnixEpoch;
+        var clock = new VirtualClock(start: start.AddDays(days: 1));
+        var runs = new AgentRuns(clock: clock, store: scratch.Store);
+
+        scratch.Claim(at: start, id: "lost", turn: 1);
+        scratch.Beat(at: start.AddMinutes(minutes: 10), id: "lost", turn: 1);
+        scratch.Claim(at: start.AddHours(hours: 1), id: "later", turn: 1);
+        scratch.End(at: start.AddHours(hours: 2), id: "later", reason: AgentEndReason.Stopped, turn: 1);
+
+        foreach (var days in new[] { 1, 30 }) {
+            clock.Advance(by: TimeSpan.FromDays(days: days));
+            var report = await runs.StatsAsync(cancellationToken: Token);
+            var lost = Row(id: "lost", report: report);
+
+            Assert.Equal(AgentRunState.Lost, lost.State);
+            Assert.Equal(10, lost.Minutes);
+            Assert.Equal("later", lost.FollowedBy?.Id);
+            Assert.Equal(0, Assert.Single(report.Groups).SharedWorktreeRuns);
+        }
+    }
+
+    [Fact]
+    public async Task Overlaps_follow_the_longest_active_run_and_successors_follow_end_order() {
+        using var scratch = new ScratchStore();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+
+        foreach (var (id, start, end) in new[] { ("outer", 0, 10), ("a", 1, 2), ("b", 3, 4), ("c", 4, 5), ("next", 10, 12) }) {
+            scratch.Claim(at: DateTimeOffset.UnixEpoch.AddMinutes(minutes: start), id: id, turn: 1);
+            scratch.End(at: DateTimeOffset.UnixEpoch.AddMinutes(minutes: end), id: id, reason: AgentEndReason.Stopped, turn: 1);
+        }
+        var report = await runs.StatsAsync(cancellationToken: Token);
+
+        Assert.Equal(["next", "b", "c", "next", null], report.Runs.Select(static row => row.FollowedBy?.Id));
+        Assert.Equal([true, true, true, true, false], report.Runs.Select(static row => row.SharedWorktree));
+    }
+
+    [Fact]
+    public async Task An_unavailable_token_count_leaves_the_other_counts_readable() {
+        using var scratch = new ScratchStore();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+
+        scratch.Claim(cli: "codex", id: "one", turn: 1);
+        scratch.Events(id: "one", lines: ["""{"type":"turn.completed","usage":{"input_tokens":null,"output_tokens":42}}"""], turn: 1);
+        scratch.End(id: "one", reason: AgentEndReason.Exited, turn: 1);
+        var row = Assert.Single((await runs.StatsAsync(cancellationToken: Token)).Runs);
+
+        Assert.Equal((0L, 42L), (row.InputTokens, row.OutputTokens));
+    }
 
     [Fact]
     public async Task The_first_report_after_worktree_removal_counts_the_recorded_range_in_the_shared_repository() {

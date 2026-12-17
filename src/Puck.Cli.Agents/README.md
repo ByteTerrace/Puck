@@ -84,8 +84,10 @@ and an unknown count as `unknown-commits`. Full status shows the ordered
 
 ## Stats and pruning
 
-`AgentStatistics` reads every run once, judges each run's successor and whether
-it shared its worktree among the runs of that worktree alone, and asks
+`AgentStatistics` reads each turn once. It visits runs in start order per
+worktree and tracks the latest end for overlap and a queue of ends for
+succession. A lost turn counts through its last heartbeat or, without one,
+its launch. The report asks
 `AgentChanges` for each run's commits and lines; a range between two commits is
 read from Git once and kept in `.claude/agents/<id>/change.json`. If the worktree
 is gone, Git can still count both recorded commits in the shared repository.

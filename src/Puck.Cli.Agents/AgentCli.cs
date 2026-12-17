@@ -182,7 +182,8 @@ public abstract partial class AgentCli {
         );
 
         static long Count(JsonElement? usage, IReadOnlyList<string> members) => members.Sum(selector: member =>
-            (((usage is { ValueKind: JsonValueKind.Object } report) && report.TryGetProperty(propertyName: member, value: out var count) && count.TryGetInt64(value: out var tokens)) ? tokens : 0));
+            (((usage is { ValueKind: JsonValueKind.Object } report) && report.TryGetProperty(propertyName: member, value: out var count) &&
+                (count.ValueKind == JsonValueKind.Number) && count.TryGetInt64(value: out var tokens)) ? tokens : 0));
     }
 
     /// <summary>Folds one event into a reading.</summary>

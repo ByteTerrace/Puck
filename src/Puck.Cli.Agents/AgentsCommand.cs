@@ -428,6 +428,7 @@ public static class AgentsCommand {
             included. Changes run from the starting commit to the recorded end commit, falling back to the
             next run's start in that worktree or HEAD; a range between two commits is counted once and kept.
             Recorded commit ranges remain readable from the shared repository after worktree removal.
+            Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.
             Group totals exclude overlapping runs. The count of lines changed after a run excludes pairs where
             either run shared its worktree. A converged leg is a relay leg that succeeded without a commit.
             Exit codes: 0 printed; 2 refused (not in a git repository).

@@ -18,23 +18,29 @@ internal sealed class AgentStatuses(AgentRunStore store, AgentTurns turns, Agent
     /// <summary>A run's full status: the commits its worktree gained since it started and the files it holds uncommitted,
     /// the relay it is a leg of, and its latest turn's logs.</summary>
     public async Task<AgentStatus> FullAsync(AgentRunRecord run, CancellationToken cancellationToken) {
-        var status = Compose(view: turns.Latest(run: run));
-        var (commits, uncommitted) = ((run.BaseCommit is { } from)
-            ? (await AgentGit.LogAsync(cancellationToken: cancellationToken, from: from, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false),
-               await AgentGit.UncommittedFilesAsync(cancellationToken: cancellationToken, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false))
-            : (null, null));
+        var view = turns.Latest(run: run);
+        var status = Compose(view: view);
+
+        if (run.BaseCommit is { } from) {
+            var commits = AgentGit.LogAsync(cancellationToken: cancellationToken, from: from, worktree: run.Worktree);
+            var uncommitted = AgentGit.UncommittedFilesAsync(cancellationToken: cancellationToken, worktree: run.Worktree);
+
+            await Task.WhenAll(tasks: new Task[] { commits, uncommitted }).ConfigureAwait(continueOnCapturedContext: false);
+            status = status with {
+                Commits = await commits.ConfigureAwait(continueOnCapturedContext: false),
+                UncommittedFiles = await uncommitted.ConfigureAwait(continueOnCapturedContext: false),
+            };
+        }
         var turn = status.Turn;
 
         return status with {
-            Commits = commits,
             Files = new AgentStatusFiles(
                 Events: store.EventsOf(id: run.Id, turn: turn),
                 Prompt: store.PromptOf(id: run.Id, turn: turn),
                 Stderr: store.ErrorsOf(id: run.Id, turn: turn),
                 Supervisor: store.SupervisorLogOf(id: run.Id, turn: turn)
             ),
-            Relay = await relays.StatusAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false),
-            UncommittedFiles = uncommitted,
+            Relay = await relays.StatusAsync(cancellationToken: cancellationToken, view: view).ConfigureAwait(continueOnCapturedContext: false),
         };
     }
 

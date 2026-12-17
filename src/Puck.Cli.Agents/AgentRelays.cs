@@ -138,14 +138,15 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
     }
     /// <summary>The relay a run is a leg of: each leg with its CLI, state and the commits it made, and whether the relay
     /// converged; <see langword="null"/> for a run that is no leg of one.</summary>
-    public async Task<AgentRelayStatus?> StatusAsync(AgentRunRecord run, CancellationToken cancellationToken) {
+    public async Task<AgentRelayStatus?> StatusAsync(AgentTurnView view, CancellationToken cancellationToken) {
+        var run = view.Run;
         var legs = Legs(id: run.Id);
 
         if ((legs.Count < 2) && (store.Relay(id: run.Id) is null)) { return null; }
         List<AgentRelayLeg> entries = [];
 
         for (var index = 0; index < legs.Count; index++) {
-            var leg = turns.Latest(run: legs[index]);
+            var leg = ((legs[index].Id == run.Id) ? view : turns.Latest(run: legs[index]));
             var commits = await CommitsAsync(cancellationToken: cancellationToken, leg: leg, next: legs.ElementAtOrDefault(index: (index + 1))).ConfigureAwait(continueOnCapturedContext: false);
 
             entries.Add(item: new AgentRelayLeg(Cli: leg.Run.Cli, Commits: commits, Id: leg.Run.Id, State: leg.State));

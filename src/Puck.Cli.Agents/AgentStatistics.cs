@@ -1,5 +1,7 @@
+using System.Text.Json;
 using System.Text.Json.Serialization;
 
+using Puck.Abstractions;
 using Puck.Maths;
 
 namespace Puck.Cli.Agents;
@@ -19,7 +21,7 @@ public sealed record AgentStatsReport(string Store, IReadOnlyList<AgentStatsRun>
 /// <param name="RelayOf">The run it took the work over from.</param>
 /// <param name="State">Its latest turn's state.</param>
 /// <param name="Turns">How many turns it launched.</param>
-/// <param name="Minutes">Its turns' time, each from launch to end, or to now while running.</param>
+/// <param name="Minutes">Its turns' time, from launch to end, to now while running or to the last heartbeat if lost.</param>
 /// <param name="InputTokens">Its input tokens, by its CLI's own count.</param>
 /// <param name="OutputTokens">Its output tokens, by its CLI's own count.</param>
 /// <param name="Commits">The commits it made, or <see langword="null"/> when Git cannot say.</param>
@@ -84,19 +86,13 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
         var after = new Dictionary<string, Facts>(comparer: StringComparer.Ordinal);
         var shared = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-        foreach (var worktree in facts.GroupBy(comparer: StringComparer.OrdinalIgnoreCase, keySelector: static fact => fact.Run.Worktree)) {
-            foreach (var fact in worktree) {
-                var others = worktree.Where(predicate: other => (other.Run.Id != fact.Run.Id));
-
-                var next = ((fact.EndedUtc is { } ended) ? others.Where(predicate: other => (other.Run.CreatedUtc >= ended)).MinBy(keySelector: static other => other.Run.CreatedUtc) : null);
-
-                if (next is not null) { after[fact.Run.Id] = next; }
-                if (others.Any(predicate: other => (fact.Run.CreatedUtc < other.SpanEnd) && (other.Run.CreatedUtc < fact.SpanEnd))) { shared.Add(item: fact.Run.Id); }
-            }
+        foreach (var worktree in facts.GroupBy(comparer: PuckPaths.Comparer, keySelector: static fact => Path.TrimEndingDirectorySeparator(path: fact.Run.Worktree))) {
+            Relate(after: after, shared: shared, worktree: worktree);
         }
         var change = new Dictionary<string, AgentChangeRecord?>(comparer: StringComparer.Ordinal);
 
         foreach (var fact in facts) {
+            cancellationToken.ThrowIfCancellationRequested();
             var until = (fact.EndCommit ?? after.GetValueOrDefault(key: fact.Run.Id)?.Run.BaseCommit ?? "HEAD");
 
             change[fact.Run.Id] = await changes.OfAsync(cancellationToken: cancellationToken, run: fact.Run, until: until).ConfigureAwait(continueOnCapturedContext: false);
@@ -117,6 +113,27 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
         );
     }
 
+    // The store supplies starts in order. Each ended run waits in end order until the first start at or after
+    // its end. For overlap, only the furthest end so far matters. Any other run still active already overlaps it.
+    private static void Relate(IEnumerable<Facts> worktree, Dictionary<string, Facts> after, HashSet<string> shared) {
+        var waiting = new PriorityQueue<string, DateTimeOffset>();
+        Facts? furthest = null;
+
+        foreach (var fact in worktree) {
+            var start = fact.Run.CreatedUtc;
+
+            while (waiting.TryPeek(element: out var previous, priority: out var end) && (end <= start)) {
+                after.Add(key: previous, value: fact);
+                waiting.Dequeue();
+            }
+            if (fact.State != AgentRunState.Running) { waiting.Enqueue(element: fact.Run.Id, priority: fact.SpanEnd); }
+            if ((furthest is not null) && (start < furthest.SpanEnd) && (furthest.Run.CreatedUtc < fact.SpanEnd)) {
+                shared.Add(item: furthest.Run.Id);
+                shared.Add(item: fact.Run.Id);
+            }
+            if ((furthest is null) || (fact.SpanEnd > furthest.SpanEnd)) { furthest = fact; }
+        }
+    }
     private static AgentStatsRun Row(Facts fact, Facts? after, IReadOnlyDictionary<string, AgentChangeRecord?> change, bool shared) {
         var own = change[fact.Run.Id];
         var theirs = ((after is null) ? null : change[after.Run.Id]);
@@ -143,29 +160,35 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
     }
     // One run's own figures, from its records alone.
     private Facts Read(AgentRunRecord run, DateTimeOffset now) {
-        var count = store.LastTurn(id: run.Id);
-        List<AgentTurnReading> readings = [];
+        var latest = turns.Latest(run: run);
+        var usages = new JsonElement?[latest.Number];
+        string? observed = null;
         var minutes = 0.0;
 
-        for (var turn = 1; turn <= count; turn++) {
-            readings.Add(item: turns.Reading(number: turn, run: run));
-            if (store.Turn(id: run.Id, turn: turn) is { } launch) {
-                minutes += Math.Max(val1: 0, val2: ((store.End(id: run.Id, turn: turn)?.EndedUtc ?? now) - launch.CreatedUtc).TotalMinutes);
+        for (var turn = 1; turn <= latest.Number; turn++) {
+            var view = ((turn == latest.Number) ? latest : turns.View(number: turn, run: run));
+
+            usages[turn - 1] = view.Reading.Usage;
+            observed = (view.Reading.Model ?? observed);
+            if (view.Launch is { } launch) {
+                minutes += Math.Max(val1: 0, val2: (Through(view: view) - launch.CreatedUtc).TotalMinutes);
             }
         }
-        var end = ((count > 0) ? store.End(id: run.Id, turn: count) : null);
 
         return new Facts(
-            EndCommit: end?.EndCommit,
-            EndedUtc: end?.EndedUtc,
+            EndCommit: latest.End?.EndCommit,
             Minutes: minutes,
-            Observed: readings.Select(selector: static reading => reading.Model).LastOrDefault(predicate: static model => (model is not null)),
+            Observed: observed,
             Run: run,
-            SpanEnd: (end?.EndedUtc ?? now),
-            State: turns.View(number: count, run: run).State,
-            Tokens: run.Cli.Tokens(usages: [.. readings.Select(selector: static reading => reading.Usage)]),
-            Turns: count
+            SpanEnd: Through(view: latest),
+            State: latest.State,
+            Tokens: run.Cli.Tokens(usages: usages),
+            Turns: latest.Number
         );
+
+        // A lost supervisor cannot accrue time forever or make every future run in its directory look shared.
+        DateTimeOffset Through(AgentTurnView view) => (view.End?.EndedUtc ??
+            ((view.State == AgentRunState.Running) ? now : (view.BeatUtc ?? view.Launch?.CreatedUtc ?? run.CreatedUtc)));
     }
     private static AgentStatsGroup Sum(IReadOnlyList<AgentStatsRun> group, IReadOnlySet<string> shared) {
         var alone = group.Where(predicate: static row => !row.SharedWorktree).ToList();
@@ -198,6 +221,5 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
     }
 
     // What a run's own records say of it. Its span runs from its start to its last turn's end, or to now while it runs.
-    private sealed record Facts(AgentRunRecord Run, int Turns, AgentRunState State, double Minutes, AgentTokens Tokens, string? Observed, string? EndCommit,
-        DateTimeOffset? EndedUtc, DateTimeOffset SpanEnd);
+    private sealed record Facts(AgentRunRecord Run, int Turns, AgentRunState State, double Minutes, AgentTokens Tokens, string? Observed, string? EndCommit, DateTimeOffset SpanEnd);
 }

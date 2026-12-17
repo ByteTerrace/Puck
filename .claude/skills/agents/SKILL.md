@@ -66,6 +66,7 @@ committed, what the run after them changed and how many relay legs converged.
 Runs that shared a worktree at once are left out of change totals. Stats and
 relay status can count a recorded commit range in the shared repository even
 after its worktree is removed. A missing worktree cannot supply `HEAD`.
+Stats estimate a lost turn's end from its last heartbeat or its launch.
 
 Turns have no time limit by default. A long quiet can mean a stuck agent or
 a slow build. `quietMinutes` in full and brief status measures the time since
