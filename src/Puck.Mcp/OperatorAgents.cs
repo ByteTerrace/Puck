@@ -55,6 +55,7 @@ public sealed record OperatorAgents(
     Func<string, CancellationToken, Task<OperatorAgentAnswer>> Status,
     Func<CancellationToken, Task<OperatorAgentAnswer>> Stats,
     Func<string, TimeSpan, CancellationToken, Task<OperatorAgentAnswer>> Wait,
+    Func<string, CancellationToken, Task<OperatorAgentAnswer>> WaitRelay,
     Func<string, string, int?, CancellationToken, Task<OperatorAgentAnswer>> Send,
     Func<string, CancellationToken, Task<OperatorAgentAnswer>> Stop
 ) {
@@ -128,7 +129,7 @@ public sealed record OperatorAgents(
             "Hand the work to one successor in the same worktree. A queued relay holds when the turn fails, times out, is stopped or " +
             "is lost. An exhausted turn hands off only to a different CLI. A new request after the turn ends fires immediately " +
             "regardless of outcome and can replace a held request. Returns the source run's status and relay chain. If the outcome is " +
-            "unknown, check puck_agent_status before retrying.",
+            "unknown, check puck_agent_status before retrying. Follow the whole chain with puck_wait and relay set to this run id.",
             new(
             Id, Cli, Model, Effort,
             McpParameter.Text(name: "name", description: "Unique next run id. Defaults to a name derived from this run and the next CLI."),
@@ -153,7 +154,7 @@ public sealed record OperatorAgents(
             "are left out of change totals. It recommends nothing.",
             new(), true, false, static schemas => schemas.Stats,
             static (agents, _, token) => agents.Stats(token)),
-        new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end, answering the moment it does: by default for just under as long as this client waits for a tool call. If state is still running, call again with the same id; the turn never depends on the wait.", new(
+        new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end, answering the moment it does. For a whole relay use puck_wait with relay set to any leg id.", new(
             Id, OperatorMcpServer.Wait
         ), true, false, StatusSchema, static (agents, read, token) => agents.Wait(
             read.Text(name: "id")!,

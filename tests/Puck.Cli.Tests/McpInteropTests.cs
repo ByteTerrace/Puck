@@ -127,8 +127,18 @@ public sealed class McpInteropTests {
             Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
 
             using var successor = Process.GetProcessById(store.Supervisor(id: "successor", turn: 1)!.ProcessId);
+            var following = await next.Client.CallToolAsync("puck_wait", new Dictionary<string, object?> {
+                ["relay"] = "fixture", ["waitMs"] = 0,
+            }, cancellationToken: Token);
+            Assert.Equal("pending", following.StructuredContent!.Value.GetProperty("status").GetString());
+            var operationId = following.StructuredContent.Value.GetProperty("operationId").GetString();
 
             releaseSuccessor.Set();
+            var result = await next.Client.CallToolAsync("puck_wait", new Dictionary<string, object?> { ["operationId"] = operationId }, cancellationToken: Token);
+            var followed = result.StructuredContent!.Value.GetProperty("relay");
+            Assert.Equal("converged", followed.GetProperty("reason").GetString());
+            Assert.Equal(0, followed.GetProperty("exitCode").GetInt32());
+            Assert.Equal(["fixture", "successor"], followed.GetProperty("legs").EnumerateArray().Select(leg => leg.GetString()));
             await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             Assert.Equal(baseline, store.End(id: "successor", turn: 1)!.EndCommit);
             var status = await next.Client.CallToolAsync("puck_agent_status", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);

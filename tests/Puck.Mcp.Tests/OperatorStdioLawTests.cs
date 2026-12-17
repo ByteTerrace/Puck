@@ -383,7 +383,7 @@ public sealed class OperatorStdioLawTests {
         }
     }
 
-    private static OperatorAgents Operations(string worker) {
+    internal static OperatorAgents Operations(string worker) {
         static JsonElement Status() => JsonElement.Parse("""{"id":"r","cli":"codex","worktree":".","machine":"host","state":"failed","turn":1,"events":2,"createdUtc":"now","message":null,"files":{"prompt":"p","events":"e","stderr":"s","supervisor":"l"}}""");
         static JsonElement Schema(string title) => JsonElement.Parse("""{"title":"TITLE","type":"object","additionalProperties":false,"properties":{"inner":{"type":"object","additionalProperties":false}}}""".Replace("TITLE", title, StringComparison.Ordinal));
         Task<OperatorAgentAnswer> Answer(string text, JsonElement? data = null) => Task.FromResult(new OperatorAgentAnswer(Data: (data ?? Status()), Text: $"{worker} {text}"));
@@ -408,6 +408,7 @@ public sealed class OperatorStdioLawTests {
             Stats: _ => Answer("stats", JsonElement.Parse("""{"store":".","runs":[],"groups":[{"cli":"codex","model":"default","effort":"default","runs":1,"states":{}}]}""")),
             Status: (id, _) => ((id == "missing") ? Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "no run")) : Answer($"status {id}")),
             Wait: (id, timeout, _) => Answer($"wait {id} {timeout.TotalMilliseconds}"),
+            WaitRelay: (id, _) => Answer($"relay {id}", JsonElement.Parse("""{"legs":["r","s"],"reason":"converged","exitCode":0}""")),
             Send: (id, prompt, minutes, _) => Answer($"send {id} {prompt} {minutes}"),
             Stop: (id, _) => Answer($"stop {id}")
         );

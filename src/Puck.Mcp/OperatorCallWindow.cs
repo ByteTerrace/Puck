@@ -26,10 +26,10 @@ internal static class OperatorCallWindow {
     // The tool-call wait each client waits by default when its configuration names none, by the name it gives at
     // initialize (src/Puck.Mcp/README.md, "Waiting for an operation", cites each): Claude Code's MCP_TOOL_TIMEOUT
     // default of 100,000,000 ms, whose 30-minute idle limit the progress notifications reset; Codex's tool_timeout_sec
-    // default of 300 s, a wall clock no progress extends; Antigravity's timeoutSeconds default of 180 s.
+    // documented default of 60 s (some builds allow 300 s), a wall clock no progress extends; Antigravity's timeoutSeconds default of 180 s.
     private static readonly (string Name, int Seconds)[] KnownDefaults = [
         ("claude-code", 100_000),
-        ("codex-mcp-client", 300),
+        ("codex-mcp-client", 60),
         ("antigravity", 180),
     ];
 

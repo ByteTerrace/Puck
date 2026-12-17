@@ -42,6 +42,17 @@ reader failed after 30 seconds. Verified `wait` with a 40-second fixture.
 The CLI and Operator share `.claude/agents/<id>/` under the main checkout
 across sessions and worktrees.
 
+From outside the relay, Claude Code, Codex and Antigravity can all run
+`puck agents wait <id> --relay --json` once in a shell for any leg id.
+Claude Code can also background a long `puck_wait` call in an interactive
+session. Its event subscriptions require an interactive session and are
+unavailable to the relay's `--print` turns. In Codex and Antigravity, use
+`puck_wait` with `relay` set to the id for a wait that outlives the call.
+If any client gets `pending`, run `puck mcp wait "<record>"` once with the
+returned path or resume by `operationId`. The answer gives the chain and
+reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
+2 means no relay, and 3 means a bounded wait expired. Repeating is safe.
+
 | In `puck agents` | Operator | Effect |
 |---|---|---|
 | `probe --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
@@ -50,6 +61,7 @@ across sessions and worktrees.
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
+| `wait <id> --relay` | `puck_wait` with `relay` | Follows every hand-off. A lost leg or a successor overdue by two minutes ends the wait even when the request is still queued. |
 | `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session once the turn ends and its relay is idle. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
 | `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |

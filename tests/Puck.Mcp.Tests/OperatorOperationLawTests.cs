@@ -105,12 +105,80 @@ public sealed class OperatorOperationLawTests {
         Assert.Equal("refused", Text(missing, "status"));
         Assert.Contains("no operation has id", Text(missing, "output"));
     }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AStartOutlastsFifteenMinutesUnlessItsCallerSetsADeadline(bool bounded) {
+        using var directory = new TemporaryDirectory(prefix: "puck-admission-");
+        Directory.CreateDirectory(Path.Combine(directory.RootPath, "worlds", "fixture"));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var launch = new OperatorWorldLaunch(Checkout: directory.RootPath, Start: async (_, stage, token) => {
+            stage("gpu-lease");
+            entered.SetResult();
+            await release.Task.WaitAsync(token);
+            return new OperatorWorldStart(null, null, null, "admitted");
+        });
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath, launch: launch);
+        var args = new JsonObject { ["document"] = "worlds/fixture", ["waitMs"] = 0 };
+        if (bounded) { args["timeoutMs"] = 900000; }
+        var start = await adapter.CallAsync("puck_world_start", args);
+        await entered.Task.WaitAsync(Guard, Token);
+        adapter.Clock.Advance(TimeSpan.FromMinutes(16));
+        var id = Text(start, "operationId");
+        if (!bounded) {
+            var pending = await adapter.CallAsync("puck_wait", new() { ["operationId"] = id, ["waitMs"] = 0 });
+            Assert.Equal("gpu-lease", Text(pending, "stage"));
+            release.SetResult();
+        }
+        var answer = await adapter.CallAsync("puck_wait", new() { ["operationId"] = id });
+        Assert.Contains(bounded ? "deadline" : "admitted", Text(answer, "output"));
+    }
+
+    [Fact]
+    public async Task OneRelayWaitOutlivesItsCallAndWakesAnotherSessionWithoutPolling() {
+        using var directory = new TemporaryDirectory(prefix: "puck-follow-");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var calls = 0;
+        var agents = OperatorStdioLawTests.Operations(worker: "first");
+        var held = agents with {
+            WaitRelay = async (id, token) => {
+                Interlocked.Increment(ref calls);
+                await release.Task.WaitAsync(Guard, token);
+                return await agents.WaitRelay(id, token);
+            },
+        };
+        await using var owner = await Adapter.StartAsync(directory: directory.RootPath, agents: held);
+        await using var other = await Adapter.StartAsync(directory: directory.RootPath);
+        var pending = await owner.CallAsync("puck_wait", new() { ["relay"] = "r", ["waitMs"] = 200 }, TimeSpan.FromMilliseconds(200));
+        var id = Text(pending, "operationId");
+        Assert.Equal(("pending", "relay"), (Text(pending, "status"), Text(pending, "kind")));
+        var joined = await owner.CallAsync("puck_wait", new() { ["relay"] = "r", ["waitMs"] = 0 });
+        Assert.Equal(id, Text(joined, "operationId"));
+        var refused = await owner.CallAsync("puck_wait", new() { ["relay"] = "r", ["operationId"] = id });
+        Assert.Equal("refused", Text(refused, "status"));
+        var waiting = other.CallAsync("puck_wait", new() { ["operationId"] = id });
+        var shell = OperatorMcpServer.WaitForRecordAsync(record: Text(pending, "record")!, cancellationToken: Token);
+        Assert.False(shell.IsCompleted);
+        await other.Clock.WhenArmedAsync(TimeSpan.FromSeconds(30), 1, Token).WaitAsync(Guard, Token);
+        release.SetResult();
+        var recalled = await waiting;
+        Assert.Equal(1, calls);
+        Assert.Equal("converged", Text(recalled.GetProperty("relay"), "reason"));
+        Assert.True(JsonElement.DeepEquals(recalled, (await shell.WaitAsync(Guard, Token))!.Value));
+        Assert.Contains("earlier or other session", Text(recalled, "recalled"));
+        Assert.Equal(TimeSpan.Zero, other.Clock.Elapsed);
+        var ended = await owner.CallAsync("puck_wait", new() { ["operationId"] = id });
+        Assert.True(JsonElement.DeepEquals(ended.GetProperty("relay"), recalled.GetProperty("relay")));
+    }
+
     // Law: a call that waits answers just before the client's own tool-call limit: the one its configuration names
     // (--tool-timeout), else the known default of the client it says it is, else the unknown client's 55 seconds, each
     // less a tenth (between five and thirty seconds) for the answer to travel.
     [Theory]
-    [InlineData(60, "codex-mcp-client", 54)]
-    [InlineData(0, "codex-mcp-client", 270)]
+    [InlineData(300, "codex-mcp-client", 270)]
+    [InlineData(0, "codex-mcp-client", 54)]
+    [InlineData(0, "antigravity", 162)]
     [InlineData(0, "claude-code", 3570)]
     [InlineData(0, "someone-else", 49.5)]
     public async Task AWaitingCallAnswersJustBeforeTheClientsOwnLimit(int configured, string client, double window) {
@@ -195,10 +263,10 @@ public sealed class OperatorOperationLawTests {
 
         public VirtualClock Clock { get; } = new();
 
-        public static async Task<Adapter> StartAsync(string directory, string client = "operation-law", TimeSpan? toolTimeout = null) {
+        public static async Task<Adapter> StartAsync(string directory, string client = "operation-law", TimeSpan? toolTimeout = null, OperatorAgents? agents = null, OperatorWorldLaunch? launch = null) {
             var adapter = new Adapter(client);
 
-            adapter.m_run = OperatorMcpServer.RunAsync(directory, adapter.m_input.Reader.AsStream(), adapter.m_output.Writer.AsStream(), adapter.m_stop.Token, adapter.Clock, toolTimeout: toolTimeout);
+            adapter.m_run = OperatorMcpServer.RunAsync(directory, adapter.m_input.Reader.AsStream(), adapter.m_output.Writer.AsStream(), adapter.m_stop.Token, adapter.Clock, toolTimeout: toolTimeout, agents: agents, launch: launch);
             _ = await adapter.RequestAsync(method: "server/discover", parameters: []);
             return adapter;
         }

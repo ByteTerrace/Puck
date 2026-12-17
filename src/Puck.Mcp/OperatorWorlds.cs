@@ -39,7 +39,7 @@ public sealed record OperatorWorldLaunch(
 /// <param name="Paused">Whether the World boots paused.</param>
 /// <param name="Lockstep">Whether the World boots in lockstep.</param>
 /// <param name="StateDirectory">The World's own state directory.</param>
-/// <param name="Wait">How long the start waits for its turn (the GPU lease queue and the host's headroom) before it is refused, the start's own timeout.</param>
+/// <param name="Wait">The start's explicit deadline, or null for the host's normal admission limits.</param>
 /// <param name="TemporaryDirectory">The temporary directory the World publishes its attachment in, the one the adapter
 /// follows.</param>
 /// <param name="Listen">The endpoint the World listens on for peers, or <see langword="null"/> for the document's.</param>
@@ -70,7 +70,7 @@ public sealed record OperatorWorldLaunch(
 /// (<c>-p:PuckDirect3DAgility=true</c>), so its Direct3D 12 devices come from that runtime; the build without it uses the
 /// operating system's.</param>
 public sealed record OperatorWorldRequest(string Checkout, string Document, Puck.World.WorldBackendPreference? Backend, string? CacheDirectory, string? CaptureTool, string Holder, string? Lane,
-    bool Windowed, bool OwnerPlay, bool Paused, bool Lockstep, string StateDirectory, string TemporaryDirectory, TimeSpan Wait,
+    bool Windowed, bool OwnerPlay, bool Paused, bool Lockstep, string StateDirectory, string TemporaryDirectory, TimeSpan? Wait,
     string? Listen = null, string? Connect = null, string? AuthorityNamespace = null, string? FederationKeyFile = null, string? FederationSubject = null, string? ConnectKey = null, int? Width = null, int? Height = null, string? FrameBar = null,
     IReadOnlyList<string>? WithheldGpu = null, Puck.Abstractions.Gpu.GpuValidation DebugLayers = Puck.Abstractions.Gpu.GpuValidation.Off,
     IReadOnlyDictionary<string, string>? Environment = null, bool Measure = false, bool Direct3DAgility = false, bool Unbounded = false);
@@ -93,8 +93,6 @@ public sealed record OperatorWorldStart(Process? Process, string? Build, IDispos
 internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider clock, OperatorOperations operations) : IDisposable {
     // Admission includes the fair GPU queue: six twenty-minute verification lanes can exceed a thirty-minute cap.
     internal const int MaxStartMilliseconds = 7_200_000;
-    // How long a start that names no deadline may take, build, lease and admission waits included.
-    private const int DefaultStartMilliseconds = 900_000;
     // The world a start boots when it names none: the gallery, the composition every change is proven on (AGENTS.md,
     // "Puck's purpose").
     internal const string DefaultDocument = "worlds/gallery/gallery.puck";
@@ -149,7 +147,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             admits: static text => (Puck.Abstractions.ContentDigest.IsHex(text: text) && (text.ToLowerInvariant() == text)), pattern: "^[0-9a-f]{64}$"),
         McpParameter.Shaped(name: "environment", admits: static value => (value.ValueKind == JsonValueKind.Object),
             schema: $$$"""{"type":"object","additionalProperties":{"type":"string"},"propertyNames":{"pattern":"^({{{string.Join(separator: '|', value: EnvironmentPrefixes)}}})[A-Z0-9_]+$"},"description":"Driver and profiler environment variables the World runs with, such as RADV_THREAD_TRACE=1 or RADV_THREAD_TRACE_TRIGGER for a RADV thread trace, MESA_*/RADV_*/ACO_* debug switches, VK_* loader and layer settings, or AMD_* profiling; any other name is refused, so a start cannot redirect the World's files or runtime."}"""),
-        McpParameter.Integer(name: "timeoutMs", description: "The start's own deadline in milliseconds, including its build, lease and admission waits, through the booted World accepting an attachment; no call's wait shortens it.", maximum: MaxStartMilliseconds, minimum: 1, @default: DefaultStartMilliseconds),
+        McpParameter.Integer(name: "timeoutMs", description: "The start's own deadline in milliseconds, including its build, lease and admission waits, through the booted World accepting an attachment; omit for no overall deadline. Host admission limits still apply.", maximum: MaxStartMilliseconds, minimum: 1),
         OperatorMcpServer.Wait
     );
     /// <summary>The arguments <c>puck_world_stop</c> takes.</summary>
@@ -232,7 +230,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         var measure = read.Flag(name: "measure");
         var unbounded = read.Flag(name: "unbounded");
         var pins = read.Flag(name: "pins");
-        var budget = TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultStartMilliseconds));
+        TimeSpan? budget = ((read.Integer(name: "timeoutMs") is { } milliseconds) ? TimeSpan.FromMilliseconds(milliseconds: milliseconds) : null);
         var windowed = read.Flag(name: "windowed");
         var listen = read.Text(name: "listen");
         var connect = read.Text(name: "connect");
@@ -306,14 +304,15 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         var start = operations.Admit(kind: "start", stage: "building", summary: $"start {document}", run: async (operation, stop) => {
             using var deadline = new OperationDeadline(
                 caller: stop,
-                timeout: budget,
+                timeout: (budget ?? Timeout.InfiniteTimeSpan),
                 timeProvider: clock
             );
 
             try {
                 return await StartWorldAsync(checkout, path, backend, cacheDirectory, captureTool, holder, lane, windowed, ownerPlay, paused, lockstep, measure, unbounded, listen, connect, authorityNamespace, federationKeyFile, federationSubject, connectKey, width, height, frameBar, withheldGpu, debugLayers, direct3dAgility, environment, pins, budget, attachment, operation, deadline.Token).ConfigureAwait(continueOnCapturedContext: false);
             } catch (OperationCanceledException) {
-                return Refuse($"Start {operation.Id} was cancelled or reached its {Seconds(budget: budget)}-second deadline; any World it launched was stopped.");
+                var reason = ((budget is { } limit) && deadline.IsExpired) ? $"reached its {limit.TotalSeconds:0.###}-second deadline" : "was cancelled";
+                return Refuse($"Start {operation.Id} {reason}. Any World it launched was stopped.");
             }
         });
 
@@ -321,7 +320,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     }
     private async Task<CallToolResult> StartWorldAsync(string checkout, string path, Puck.World.WorldBackendPreference? backend, string? cacheDirectory, string? captureTool, string holder, string? lane,
         bool windowed, bool ownerPlay, bool paused, bool lockstep, bool measure, bool unbounded, string? listen, string? connect, string? authorityNamespace, string? federationKeyFile, string? federationSubject, string? connectKey, int? width, int? height, string? frameBar,
-        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, bool direct3dAgility, IReadOnlyDictionary<string, string>? environment, bool pins, TimeSpan budget, OperatorAttachment attachment, OperatorOperation progress, CancellationToken cancellationToken) {
+        string[]? withheldGpu, Puck.Abstractions.Gpu.GpuValidation debugLayers, bool direct3dAgility, IReadOnlyDictionary<string, string>? environment, bool pins, TimeSpan? budget, OperatorAttachment attachment, OperatorOperation progress, CancellationToken cancellationToken) {
         var runDirectory = Path.Combine(
             path1: attachment.Target,
             path2: "puck-mcp-worlds",
@@ -356,7 +355,6 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             return Refuse(output: (start.Refusal ?? "Refused: no World was started."));
         }
 
-        var begun = clock.GetTimestamp();
         var started = new Started(build: start.Build!, checkout: checkout, document: path, lease: start.Lease, leased: windowed, process: process, runDirectory: runDirectory);
 
         started.Exited = WatchAsync(clock: clock, started: started);
@@ -391,11 +389,6 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
                     var restored = (pins ? await PinsAsync(attachment: attachment, cancellationToken: cancellationToken, started: started, verb: "restore").ConfigureAwait(continueOnCapturedContext: false) : null);
 
                     return Result(metadata: Metadata(output: restored, started: started, status: "started", world: reached));
-                }
-                if (clock.GetElapsedTime(startingTimestamp: begun) >= budget) {
-                    _ = Stop(grace: TimeSpan.Zero, started: started);
-
-                    return Refuse(output: $"Refused: World process {started.Process.Id} did not accept an attachment within {Seconds(budget: budget)} s and was stopped.{Tail(path: started.StderrLog)}", started: started);
                 }
 
                 await Task.Delay(cancellationToken: cancellationToken, delay: AttachPoll, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
@@ -509,8 +502,6 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
             return $"{command}: not run ({error.Message.TrimEnd('.')})";
         }
     }
-    // A deadline's whole seconds, as a refusal names it.
-    private static string Seconds(TimeSpan budget) => ((long)budget.TotalSeconds).ToString(provider: CultureInfo.InvariantCulture);
     private static string Normalize(string path) => Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: path));
     private static CallToolResult Refuse(string output, Started? started = null) => Result(metadata: Metadata(output: output, started: started, status: "refused"));
     private static OperatorMcpWorldRun Metadata(string? output, Started? started, string status, OperatorMcpWorld? world = null, (int? ExitCode, bool Killed, bool LeaseReleased)? stop = null, string? operationId = null) {

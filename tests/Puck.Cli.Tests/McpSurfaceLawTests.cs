@@ -17,7 +17,9 @@ public sealed class McpSurfaceLawTests {
         var root = PuckRootCommand.Create(clock: TimeProvider.System);
         var mcp = root.Subcommands.Single(predicate: static verb => (verb.Name == "mcp"));
 
-        Assert.Equal(expected: ["install", "operator", "worker"], actual: mcp.Subcommands.Select(selector: static mode => mode.Name).Order(comparer: StringComparer.Ordinal));
+        Assert.Equal(expected: ["install", "operator", "wait", "worker"], actual: mcp.Subcommands.Select(selector: static mode => mode.Name).Order(comparer: StringComparer.Ordinal));
+        Assert.Equal(expected: 2, actual: Invoke("mcp", "wait").ExitCode);
+        Assert.Equal(expected: 2, actual: Invoke("mcp", "operator", "--tool-timeout", "0").ExitCode);
         Assert.True(condition: mcp.Subcommands.Single(predicate: static mode => (mode.Name == "worker")).Hidden);
         Assert.All(collection: mcp.Subcommands.Single(predicate: static mode => (mode.Name == "operator")).Options.Where(predicate: static option => option.Name is "--install-root" or "--build-source"), action: static option => Assert.True(condition: option.Hidden));
         Assert.Equal(expected: 2, actual: Invoke("mcp", "install").ExitCode);
@@ -29,5 +31,18 @@ public sealed class McpSurfaceLawTests {
         Assert.Equal(expected: 0, actual: helpExit);
         Assert.Contains(expectedSubstring: "--attach", actualString: help);
         Assert.DoesNotContain(expectedSubstring: "--install-root", actualString: help);
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(1)]
+    public void The_shell_wait_reads_a_record_outside_its_own_temp_directory_and_reports_attention(int exit) {
+        using var directory = new Puck.Testing.TemporaryDirectory(prefix: "puck-recall-");
+        var id = Guid.NewGuid().ToString("N");
+        var path = directory.PathOf(name: $"{id}.json");
+        File.WriteAllText(path, $$$"""{"kind":"relay","answer":{"structuredContent":{"status":"completed","relay":{"exitCode":{{{exit}}} } } } }""");
+        var (code, output, _) = Invoke("mcp", "wait", path);
+        Assert.Equal(exit, code);
+        Assert.Equal(id, System.Text.Json.JsonElement.Parse(output).GetProperty("operationId").GetString());
     }
 }

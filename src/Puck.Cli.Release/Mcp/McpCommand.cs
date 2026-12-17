@@ -71,10 +71,10 @@ public static class McpCommand {
                     lane: world.Lane,
                     progress: stage,
                     root: await CliLease.RootAsync(cancellationToken: cancellationToken, checkout: world.Checkout).ConfigureAwait(continueOnCapturedContext: false),
-                    wait: world.Wait
+                    wait: (world.Wait ?? CliLease.QuietWait)
                 ).ConfigureAwait(continueOnCapturedContext: false);
 
-                var settled = await Puck.Cli.Host.HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: TimeProvider.System, progress: Console.Error, settle: MeasureSettle, timeout: (world.Wait + MeasureSettle)).ConfigureAwait(continueOnCapturedContext: false);
+                var settled = await Puck.Cli.Host.HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: TimeProvider.System, progress: Console.Error, settle: MeasureSettle, timeout: ((world.Wait ?? CliLease.QuietWait) + MeasureSettle)).ConfigureAwait(continueOnCapturedContext: false);
 
                 unsettled = settled.Refusal;
                 if (unsettled is null) { reservation.RecordBaseline(baseline: settled.Baseline); }
@@ -97,10 +97,9 @@ public static class McpCommand {
         WorldLaunch launch;
 
         try {
-            // A start waits its turn for the GPU lease and the host's headroom until its own timeout: the deadline token
-            // ends the wait, and the bound only keeps a wait from ending before it.
+            // The host's ordinary queue limit applies unless the caller sets its own overall deadline.
             launch = await WorldLaunch.AdmitAsync(cancellationToken: cancellationToken, request: new WorldLaunchRequest(Artifact: build.Path, Step: "puck_world_start") {
-                AdmissionWait = world.Wait,
+                AdmissionWait = (world.Wait ?? CliLease.DefaultWait),
                 Arguments = [
                     "--control",
                     .. (world.Paused ? ["--paused"] : Array.Empty<string>()),
@@ -143,7 +142,7 @@ public static class McpCommand {
             reservation?.Dispose();
             build.Dispose();
 
-            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the whole of the start's {world.Wait.TotalSeconds:0}-second timeout, so no World was started. Retry the start when `puck lease load` reports CAPACITY.");
+            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the {(world.Wait ?? CliLease.DefaultWait).TotalSeconds:0}-second admission wait, so no World was started. Retry the start when `puck lease load` reports CAPACITY.");
         } catch {
             reservation?.Dispose();
             build.Dispose();
@@ -358,6 +357,10 @@ public static class McpCommand {
                 ? Answer(answer: AgentAnswer.Of(status: status))
                 : Refused(why: AgentRefusals.NoRun(id: id)))),
             Stop: (id, token) => With(act: async runs => Answer(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
+            WaitRelay: (id, token) => With(act: async runs => {
+                var relay = await runs.WaitRelayAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
+                return new OperatorAgentAnswer(Data: AgentJson.Element(relay: relay), Text: AgentText.Describe(relay: relay));
+            }),
             Wait: (id, timeout, token) => With(act: async runs => Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false)))
         );
     }
@@ -433,9 +436,10 @@ public static class McpCommand {
     private static Option<string> BuildSourceOption(bool hidden) => new(name: "--build-source") { Description = "The completed local CLI build the development channel tracks.", Hidden = hidden, Required = !hidden };
 
     // The seconds the launching client waits for one tool call, which its own configuration names beside its timeout.
-    private static Option<int?> ToolTimeoutOption() => new(name: "--tool-timeout") {
-        Description = "The seconds the MCP client waits for one tool call (its own timeout, as its configuration sets it). A call that waits for an operation answers pending with the operation's id just before it; omitted, the client's known default by the name it gives.",
-    };
+    private static Option<int?> ToolTimeoutOption() => CliOptions.OptionalCount<int>(
+        name: "--tool-timeout", minimum: 1, maximum: int.MaxValue,
+        description: "Seconds the client waits for a tool call. The Operator answers pending with the operation id just before this limit. Omit to use the client's default."
+    );
 
     private static Command OperatorCommand() {
         var attach = AttachOption();
@@ -457,9 +461,6 @@ public static class McpCommand {
         command.Validators.Add(item: result => {
             if ((result.GetResult(option: installRoot) is { Implicit: false }) != (result.GetResult(option: buildSource) is { Implicit: false })) {
                 result.AddError(errorMessage: "--install-root and --build-source are paired.");
-            }
-            if (result.GetValue(option: toolTimeout) is <= 0) {
-                result.AddError(errorMessage: "--tool-timeout is a positive number of seconds.");
             }
         });
         command.SetAction(action: (parse, cancellationToken) => HostAsync(cancellationToken: cancellationToken, serve: token => {
@@ -499,6 +500,27 @@ public static class McpCommand {
         }));
         return command;
     }
+    private static Command WaitCommand() {
+        var record = new Argument<string>(name: "record") { Description = "The record path from a pending answer, or its operationId when sharing the Operator's temporary directory." };
+        var command = new Command(name: "wait", description: "Wait for a local Operator operation to end and print its JSON answer.") { record };
+
+        command.Detail(detail: """
+            Use: puck mcp wait <record>
+            Waits without a tool-call deadline. Interrupting this reader leaves the operation running.
+            For a capture, imagePath names the recorded PNG. The owning Operator must stay open while the work runs.
+            Exit codes: 0 completed, 1 the operation failed or needs attention, 2 no record.
+            """);
+        command.SetAction(action: async (parse, cancellationToken) => {
+            var name = parse.GetRequiredValue(argument: record);
+            if (await OperatorMcpServer.WaitForRecordAsync(record: name, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false) is not { } data) {
+                return CliExit.Refuse(verb: "mcp wait", what: name, why: "no operation record found. Use the absolute record path from the pending answer.");
+            }
+            Console.Out.WriteLine(value: data.GetRawText());
+            if (data.TryGetProperty(propertyName: "relay", value: out var relay)) { return relay.GetProperty(propertyName: "exitCode").GetInt32(); }
+            return (data.TryGetProperty(propertyName: "isError", value: out var error) && error.GetBoolean()) ? CliExit.Failed : CliExit.Success;
+        });
+        return command;
+    }
     private static Command WorkerCommand() {
         var attach = AttachOption();
         var checkout = CheckoutOption();
@@ -525,6 +547,7 @@ public static class McpCommand {
     ) {
         InstallCommand(),
         OperatorCommand(),
+        WaitCommand(),
         WorkerCommand(),
     };
 }

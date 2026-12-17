@@ -6,10 +6,11 @@ using System.Text.Json.Nodes;
 using ModelContextProtocol.Protocol;
 
 using Puck.Confinement;
+using Puck.Hosting;
 
 namespace Puck.Mcp;
 
-/// <summary>One unit of work the Operator adapter dispatched: a World start, a console script or a capture. Its id is
+/// <summary>One unit of work the Operator adapter dispatched: a World start, console script, capture or relay wait. Its id is
 /// the answer's <c>operationId</c>; the work runs on its own, never bounded by any call that waits for it, and its outcome
 /// stays answerable by id after the call that dispatched it has returned, from a later call or another session.</summary>
 internal sealed class OperatorOperation {
@@ -23,7 +24,7 @@ internal sealed class OperatorOperation {
 
     /// <summary>Gets the operation's id, which every answer about it carries as <c>operationId</c>.</summary>
     public string Id { get; }
-    /// <summary>Gets what the operation is: <c>start</c>, <c>exec</c> or <c>capture</c>.</summary>
+    /// <summary>Gets what the operation is: <c>start</c>, <c>exec</c>, <c>capture</c> or <c>relay</c>.</summary>
     public string Kind { get; }
     /// <summary>Gets what the operation does, in one line: its script's first line, or the document it starts.</summary>
     public string Summary { get; }
@@ -59,7 +60,7 @@ internal sealed class OperatorOperations : IDisposable {
     private const int RecordedOperations = 512;
     // The most recently ended operations puck_worlds lists beside the pending ones.
     private const int ListedEnded = 8;
-    private static readonly TimeSpan RecordPoll = TimeSpan.FromSeconds(seconds: 1);
+    private static readonly TimeSpan AdapterCheck = TimeSpan.FromSeconds(seconds: 30);
 
     private readonly TimeProvider m_clock;
     private readonly string m_directory;
@@ -79,6 +80,15 @@ internal sealed class OperatorOperations : IDisposable {
 
     /// <summary>Gets the directory the operation records live in.</summary>
     public string Directory => m_directory;
+
+    // A client can lose even the pending answer. Repeating the original leg id joins its
+    // outstanding wait. After an end, a fresh request observes any continuation of the relay.
+    internal OperatorOperation Follow(string id, Func<OperatorOperation, CancellationToken, Task<CallToolResult>> run) {
+        lock (m_admission) {
+            return Running.FirstOrDefault(predicate: entry => ((entry.Kind == "relay") && (entry.Summary == id)))
+                ?? Admit(kind: "relay", summary: id, stage: $"following {id}", run: run);
+        }
+    }
 
     /// <summary>Admits an operation and starts its work at once. The work's cancellation token is the operation's own
     /// (an explicit cancel or the session's end), never a call's; its answer is stamped with the operation's id and
@@ -117,7 +127,9 @@ internal sealed class OperatorOperations : IDisposable {
             try {
                 result = await run(arg1: operation, arg2: operation.Stop.Token).ConfigureAwait(continueOnCapturedContext: false);
             } catch (OperationCanceledException) when (operation.Stop.IsCancellationRequested) {
-                result = Ended(operation: operation, output: (m_shutdown.IsCancellationRequested
+                result = Ended(operation: operation, output: ((operation.Kind == "relay")
+                    ? $"Wait cancelled. The relay is unaffected. Follow it again with puck_wait relay={operation.Summary}."
+                    : m_shutdown.IsCancellationRequested
                     ? $"Operation {operation.Id} was cancelled when its session ended; work it had already dispatched may have applied, so inspect state before retrying."
                     : $"Operation {operation.Id} was cancelled; work it had already dispatched may have applied, so inspect state before retrying."));
             } catch (Exception error) {
@@ -142,7 +154,7 @@ internal sealed class OperatorOperations : IDisposable {
         }
     }
     /// <summary>Waits for an operation by id: one this session holds, else the record another session (or an earlier
-    /// one) left, which is read again every second while it says the operation still runs under a live adapter.</summary>
+    /// one) left. A record change wakes the wait and a timer checks the adapter's liveness.</summary>
     /// <param name="id">The operation's id.</param>
     /// <param name="window">How long this call waits.</param>
     /// <param name="cancellationToken">Ends this call's wait.</param>
@@ -152,14 +164,21 @@ internal sealed class OperatorOperations : IDisposable {
             return await AwaitAsync(cancellationToken: cancellationToken, operation: held, window: window).ConfigureAwait(continueOnCapturedContext: false);
         }
         var begun = m_clock.GetTimestamp();
+        if ((id.Length != 32) || !id.All(predicate: char.IsAsciiHexDigitLower)) { return null; }
+        using var signal = new DirectoryChangeSignal(filter: $"{id}.json");
 
         while (true) {
             if (Recall(id: id) is not { } recalled) { return null; }
-            if (!recalled.Pending || (m_clock.GetElapsedTime(startingTimestamp: begun) >= window)) { return recalled.Answer; }
-            await Task.Delay(cancellationToken: cancellationToken, delay: Min(a: RecordPoll, b: (window - m_clock.GetElapsedTime(startingTimestamp: begun))), timeProvider: m_clock).ConfigureAwait(continueOnCapturedContext: false);
+            var left = (window - m_clock.GetElapsedTime(startingTimestamp: begun));
+            if (!recalled.Pending || (left <= TimeSpan.Zero)) { return recalled.Answer; }
+            signal.Watch(directories: [m_directory]);
+            if (signal.TakeChanged()) { continue; }
+            var check = (signal.Blind ? TimeSpan.FromSeconds(seconds: 1) : AdapterCheck);
+            try {
+                await signal.WhenChanged().WaitAsync(cancellationToken: cancellationToken, timeout: ((left < check) ? left : check), timeProvider: m_clock).ConfigureAwait(continueOnCapturedContext: false);
+            } catch (TimeoutException) { }
+            signal.TakeChanged();
         }
-
-        static TimeSpan Min(TimeSpan a, TimeSpan b) => ((a < b) ? a : ((b > TimeSpan.Zero) ? b : TimeSpan.Zero));
     }
     /// <summary>Gets an operation this session holds.</summary>
     /// <param name="id">The operation's id.</param>
@@ -198,6 +217,7 @@ internal sealed class OperatorOperations : IDisposable {
         var data = new JsonObject {
             ["status"] = "pending",
             ["operationId"] = operation.Id,
+            ["record"] = RecordPath(id: operation.Id),
             ["kind"] = operation.Kind,
             ["stage"] = operation.Stage,
             ["elapsedSeconds"] = elapsed,
@@ -206,7 +226,7 @@ internal sealed class OperatorOperations : IDisposable {
         if (detail is not null) { data["output"] = detail; }
         if (operation.World is { } world) { data["world"] = World(world: world); }
         return new CallToolResult {
-            Content = [new TextContentBlock { Text = $"pending {operation.Id} {operation.Kind} {operation.Stage} {elapsed}s: puck_wait with operationId {operation.Id} answers the moment it ends" }],
+            Content = [new TextContentBlock { Text = $"pending {operation.Id} {operation.Kind} {operation.Stage} {elapsed}s: puck_wait with operationId {operation.Id}, or puck mcp wait with the record path for an unbounded shell wait" }],
             IsError = false,
             StructuredContent = JsonElement.Parse(json: data.ToJsonString()),
         };
@@ -221,7 +241,7 @@ internal sealed class OperatorOperations : IDisposable {
     }
     // An operation the work could not answer itself, refused with a reason, in its kind's shape.
     private static CallToolResult Ended(OperatorOperation operation, string output) {
-        var data = new JsonObject { ["status"] = ((operation.Kind == "start") ? "refused" : "unknown"), ["output"] = output, ["isError"] = true };
+        var data = new JsonObject { ["status"] = ((operation.Kind is "start" or "relay") ? "refused" : "unknown"), ["output"] = output, ["isError"] = true };
 
         return new CallToolResult { Content = [new TextContentBlock { Text = output }], IsError = true, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) };
     }
@@ -294,11 +314,10 @@ internal sealed class OperatorOperations : IDisposable {
     // Reads a record this session does not hold: the answer it ended with, or, for one still running, a pending answer
     // while the adapter that runs it still runs and an unknown outcome once it does not.
     private Recalled? Recall(string id) {
-        if ((id.Length != 32) || !id.All(predicate: char.IsAsciiHexDigitLower)) { return null; }
         JsonObject? record;
 
         try {
-            record = (JsonNode.Parse(json: File.ReadAllText(path: RecordPath(id: id))) as JsonObject);
+            record = (JsonNode.Parse(utf8Json: AtomicFile.ReadAllBytes(path: RecordPath(id: id))) as JsonObject);
         } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or JsonException)) {
             return null;
         }
@@ -326,7 +345,7 @@ internal sealed class OperatorOperations : IDisposable {
             return new Recalled(Answer: new CallToolResult { Content = content, IsError = (answer["isError"]?.GetValue<bool>() ?? false), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: false);
         }
         if (IsRunning(processId: adapter, startedUtc: adapterStarted)) {
-            var data = new JsonObject { ["status"] = "pending", ["operationId"] = id, ["kind"] = kind, ["stage"] = "running in another session", ["recalled"] = $"{note} That adapter still runs it; this wait reads its record." };
+            var data = new JsonObject { ["status"] = "pending", ["operationId"] = id, ["record"] = RecordPath(id: id), ["kind"] = kind, ["stage"] = "running in another session", ["recalled"] = $"{note} That adapter still runs it; this wait reads its record." };
 
             return new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true);
         }
@@ -359,9 +378,12 @@ internal sealed class OperatorOperations : IDisposable {
                 var id = Path.GetFileNameWithoutExtension(path: stale.Name);
 
                 if (m_operations.ContainsKey(key: id)) { continue; }
+                // A long wait in a different session can be older than hundreds of completed commands.
+                // Only completed records are eligible for eviction.
+                if ((JsonNode.Parse(utf8Json: AtomicFile.ReadAllBytes(path: stale.FullName)) as JsonObject)?["answer"] is null) { continue; }
                 _ = FileRemoval.TryDelete(path: stale.FullName);
                 _ = FileRemoval.TryDelete(path: ImagePath(id: id));
             }
-        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) { }
+        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or JsonException)) { }
     }
 }
