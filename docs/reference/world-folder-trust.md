@@ -73,7 +73,9 @@ checkout, so the CLI records the checkout it came from, and names the checkout's
 
 One engine at a time writes an account. A second opens it read-only and keeps
 none of what happens to its characters. `WorldHostNotices` holds that statement,
-and it is in the window's title for as long as the window is open, in a toast
+and it leads the window's title for as long as the window is open. A read-only
+session starts windowed even if the world asks for fullscreen, so the title
+is visible before the person chooses fullscreen. The warning is also in a toast
 once the world is on screen where the world's theme draws toasts (the gallery's
 does not), in the console, in `world.status`, and in the Operator's
 `puck_worlds` and `puck_world_start` answers as `notice`.

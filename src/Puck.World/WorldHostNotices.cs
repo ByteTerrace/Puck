@@ -41,5 +41,5 @@ public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings
     /// passes, and the title is there for as long as the window is.</summary>
     /// <param name="title">The world's own title.</param>
     /// <returns>The title the window shows.</returns>
-    public string TitleOf(string title) => ((Account is null) ? title : $"{title} ({ReadOnlyTitle})");
+    public string TitleOf(string title) => ((Account is null) ? title : $"{ReadOnlyTitle} — {title}");
 }

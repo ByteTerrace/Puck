@@ -167,6 +167,11 @@ dotnet run --project src/Puck.World -c Release -- --world worlds/debug --exit-af
 
 `--exit-after-seconds 0` (or omitting the flag) runs until the window closes.
 
+If another engine holds the account, the window opens with a read-only warning
+first in its title, even for a world that asks for fullscreen. The person can
+still toggle fullscreen with Alt+Enter on Windows. To keep character progress,
+close the other engine and restart this session.
+
 For repeated launches, publish once for the target desktop and run that artifact:
 
 ```powershell

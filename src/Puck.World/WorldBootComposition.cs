@@ -1761,7 +1761,8 @@ public static class WorldBootComposition {
                 documentPath: source.SourcePath
             );
             options.Mode = NativeWindowMode.PlatformWindow;
-            options.StartFullscreen = hostSettings.Fullscreen;
+            // A document may draw no toasts. Keep the title visible at launch until the person chooses fullscreen.
+            options.StartFullscreen = (hostSettings.Fullscreen && (notices.Account is null));
             options.Title = notices.TitleOf(title: (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle));
             options.Width = ((uint)hostSettings.Width);
         });
