@@ -30,11 +30,11 @@ public sealed partial class RunLog : IDisposable {
 
     private readonly Lock m_gate = new();
     private readonly string? m_stem;
-    private FileStream? m_file;
+    private Stream? m_file;
     private long m_written;
     private int m_part;
 
-    private RunLog(string? stem, FileStream? file) {
+    private RunLog(string? stem, Stream? file) {
         m_stem = stem;
         m_file = file;
     }
@@ -64,6 +64,10 @@ public sealed partial class RunLog : IDisposable {
             return new RunLog(file: null, stem: null);
         }
     }
+    /// <summary>Starts a log over a stream the caller opened, which the log owns. It keeps one part, however long.</summary>
+    /// <param name="stream">The stream.</param>
+    /// <returns>The log.</returns>
+    public static RunLog Over(Stream stream) => new(file: stream, stem: null);
     /// <summary>Returns text with every secret it names removed and the home folder spelled <c>~</c>.</summary>
     /// <param name="text">One line.</param>
     /// <returns>The line as the log keeps it.</returns>
@@ -87,7 +91,7 @@ public sealed partial class RunLog : IDisposable {
         lock (m_gate) {
             if (m_file is null) { return; }
             try {
-                if ((m_written + bytes.Length) > SegmentBytes) { NextPart(); }
+                if (((m_written + bytes.Length) > SegmentBytes) && (m_stem is not null)) { NextPart(); }
                 m_file.Write(buffer: bytes);
                 m_written += bytes.Length;
             } catch (Exception error) when (IsIo(error: error)) {

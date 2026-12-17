@@ -188,6 +188,45 @@ public sealed class ContentAddressedUpdateStagerTests : IDisposable {
         Assert.Equal(expected: content, actual: File.ReadAllBytes(path: Path.Combine(path1: repaired.StagedPath!, path2: "app.dll")));
     }
 
+    // A packed file travels compressed and installs as itself, and one packed from other bytes than the signed ones does not.
+    [InlineData(true)]
+    [InlineData(false)]
+    [Theory]
+    public async Task APackedFileInstallsOnlyAsTheBytesTheManifestNames(bool honest) {
+        byte[] content = [.. Enumerable.Repeat(count: 200_000, element: (byte)7)];
+        var packed = ReleasePacking.Pack(content: (honest ? content : [.. Enumerable.Repeat(count: 200_000, element: (byte)8)]));
+        var source = new RecordingReleaseSource(files: new Dictionary<string, byte[]> { [ContentPin.Compute(content: packed).ToString()] = packed });
+        var last = default(UpdateProgress);
+        var stager = new ContentAddressedUpdateStager(cache: new ContentAddressedStore(root: Path.Combine(path1: m_root.RootPath, path2: "objects")), cacheRoot: m_root.RootPath, progress: new Watcher(seen: value => { if (value.Stage == "downloading") { last = value; } }), source: source);
+        var result = await stager.StageAsync(cancellationToken: TestContext.Current.CancellationToken, manifest: ManifestFor(version: "1.0.0", file: new ReleasePayloadFile(Executable: false, Hash: ContentPin.Compute(content: content).ToString(),
+            Packed: new ReleasePackedObject(Hash: ContentPin.Compute(content: packed).ToString(), Size: packed.Length), Path: "app.dll", Size: content.Length)), rid: "win-x64");
+
+        Assert.Equal(actual: result.Staged, expected: honest);
+        // The download a person waits for is the packed one.
+        Assert.Equal(actual: last, expected: new UpdateProgress(Done: packed.Length, Stage: "downloading", Total: packed.Length));
+        if (honest) { Assert.Equal(actual: File.ReadAllBytes(path: Path.Combine(path1: result.StagedPath!, path2: "app.dll")), expected: content); }
+    }
+    [Fact]
+    public void PublishingPacksWhatShrinksAndNeverTheLauncher() {
+        var input = Directory.CreateDirectory(path: Path.Combine(path1: m_root.RootPath, path2: "build")).FullName;
+        byte[] repetitive = new byte[100_000];
+        var noise = new byte[100_000];
+
+        new Random(Seed: 1).NextBytes(buffer: noise);
+        Directory.CreateDirectory(path: Path.Combine(path1: input, path2: PlayerBuildLayout.LauncherDirectoryName));
+        File.WriteAllBytes(bytes: repetitive, path: Path.Combine(path1: input, path2: "engine.dll"));
+        File.WriteAllBytes(bytes: noise, path: Path.Combine(path1: input, path2: "rock.mesh"));
+        File.WriteAllBytes(bytes: repetitive, path: Path.Combine(path1: input, path2: PlayerBuildLayout.LauncherDirectoryName, path3: "setup"));
+        var files = new DirectoryReleaseSource(root: Path.Combine(path1: m_root.RootPath, path2: "tree")).Publish(inputs: [("win-x64", input)], manifest: ManifestFor(file: null!, version: "1.0.0"), pack: true).Payloads.Single().Files.ToDictionary(keySelector: static file => file.Path);
+
+        Assert.True(condition: (files["engine.dll"].Packed!.Size < 1000));
+        Assert.Null(@object: files["rock.mesh"].Packed);
+        Assert.Null(@object: files["launcher/setup"].Packed);
+    }
+
+    private sealed class Watcher(Action<UpdateProgress> seen) : IProgress<UpdateProgress> {
+        public void Report(UpdateProgress value) => seen(obj: value);
+    }
     private sealed class RecordingReleaseSource(IReadOnlyDictionary<string, byte[]> files) : IReleaseSource {
         public readonly List<string> Requested = [];
 
