@@ -92,7 +92,8 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
+            ["puck_agent_send", "puck_agent_start", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
+             "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );
         Assert.All(
@@ -100,9 +101,18 @@ public sealed class McpInteropTests {
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
         Assert.All(
-            tools.Where(predicate: tool => (tool.Name is not ("puck_compile" or "puck_library" or "puck_test" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
-            tool => Assert.True(condition: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
+            tools,
+            tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
         );
+        var missing = await client.CallToolAsync(
+            "puck_agent_status",
+            new Dictionary<string, object?> { ["id"] = "invalid/id" },
+            cancellationToken: Token
+        );
+
+        Assert.True(condition: missing.IsError);
+        Assert.Null(missing.StructuredContent);
+        Assert.Contains("no run is named invalid/id", Assert.IsType<TextContentBlock>(Assert.Single(missing.Content)).Text);
         // A source with a parse error answers located, structured findings and the warm session's held bytes; its open
         // output schema admits members a later build adds.
         var broken = Path.Combine(path1: directory.RootPath, path2: "broken.puck");
