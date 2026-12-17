@@ -68,6 +68,12 @@ public sealed class McpInteropTests {
         Assert.Contains($"HEAD={head}", version, StringComparison.Ordinal);
         Assert.Contains("fallback=no", version, StringComparison.Ordinal);
 
+        // The client comes from the tools lock file, but the out-of-process Roslyn build host is supplied
+        // by Puck.Cli.Source. Only the published image exercises the two ends of that protocol together.
+        var references = await Run(peer, TimeSpan.FromMinutes(2), "references", "CliLeaseSpeaker", "--project", "src/Puck.Cli.Core/Puck.Cli.Core.csproj");
+
+        Assert.Contains("CliLease.cs:", references, StringComparison.Ordinal);
+
         // Keep a published stand-in without fallback capability alive and named by the lease record.
         // Executing it would fail. The installed resolver must serve the recorded tool failure instead.
         var store = sources.Store;
