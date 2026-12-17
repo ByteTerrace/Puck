@@ -7,6 +7,9 @@ namespace Puck.Cli;
 /// <param name="recorded">The protocol the directory records.</param>
 /// <param name="spoken">The protocol this CLI speaks.</param>
 public sealed class LeaseProtocolException(string root, int recorded, int spoken) : InvalidOperationException(message: $"the shared lease directory {CliPaths.ToDisplay(fullPath: root)} records lease protocol {recorded}, and this CLI speaks lease protocol {spoken}: no ticket remains queued. {CliLease.ProtocolAdvice(root: root, recorded: recorded)}") {
+    /// <summary>Gets the shared lease directory.</summary>
+    public string Root { get; } = root;
+
     /// <summary>Gets the protocol the shared lease directory records.</summary>
     public int Recorded { get; } = recorded;
 

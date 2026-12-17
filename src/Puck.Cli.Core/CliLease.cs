@@ -264,14 +264,32 @@ public sealed class CliLease : IDisposable {
         var recorded = ((lines is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var number)) ? number : 0;
 
         if (recorded > Protocol) { throw new LeaseProtocolException(recorded: recorded, root: root, spoken: Protocol); }
-        var build = (CliRevision.ResolvedKey is null) ? null : Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory);
+        var build = (CliRevision.LeaseSpeaker is { } speaker) ? Path.TrimEndingDirectorySeparator(path: speaker) : null;
 
         // Backfill a legacy record even if the protocol itself did not change.
-        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) || ((build is not null) && (lines is not [_, _, _, var named, ..] || !Directory.Exists(path: named)))) {
+        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) || ((build is not null) && ((lines is not [_, _, _, var named, ..]) || !IsLivePublishedBuild(named: named, currentBuild: build)))) {
             var stamp = BuildStamp.Running;
 
             WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n{((build is null) ? "" : (build + "\n"))}", path: path);
         }
+    }
+    // Line 4 must name a live, non-evicted build in the same checkout store as currentBuild (never a launcher's
+    // installed helper store or a build whose <key>.entry was evicted).
+    private static bool IsLivePublishedBuild(string named, string currentBuild) {
+        if (!Path.IsPathFullyQualified(path: named)) { return false; }
+        var store = Path.GetDirectoryName(path: currentBuild);
+        var trimmed = Path.TrimEndingDirectorySeparator(path: named);
+
+        if ((store is null) || !PuckPaths.Comparer.Equals(x: store, y: Path.GetDirectoryName(path: trimmed)) || !Directory.Exists(path: trimmed)) { return false; }
+        var name = Path.GetFileName(path: trimmed);
+        var dot = name.IndexOf(value: '.');
+
+        if (dot <= 0) { return false; }
+        var key = name[..dot];
+
+        return File.Exists(path: Path.Combine(path1: store, path2: $"{key}.lease")) &&
+            (ReadLines(path: Path.Combine(path1: store, path2: $"{key}.entry")) is [var entry]) &&
+            string.Equals(a: entry, b: name, comparisonType: StringComparison.Ordinal);
     }
     /// <summary>Where a caller can run a CLI known to speak the newer lease protocol.</summary>
     public static string ProtocolAdvice(string root, int recorded) =>

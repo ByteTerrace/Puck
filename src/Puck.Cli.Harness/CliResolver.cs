@@ -20,13 +20,21 @@ public static class CliResolver {
 
     // An agent supervisor or MCP worker can outlive its launcher. Keep this copy pinned independently
     // for the process lifetime, including when the working directory belongs to a different worktree.
-    public static BuildArtifact? PinRunningBuild() {
+    public static BuildArtifact? PinRunningBuild() => PinRunningBuild(isHelper: out _);
+
+    /// <summary>Pins the running store build for the process lifetime and reports whether it lives in a launcher's
+    /// installed helper store rather than a checkout's <c>puck-cli</c> store.</summary>
+    public static BuildArtifact? PinRunningBuild(out bool isHelper) {
+        isHelper = false;
         var directory = new DirectoryInfo(path: AppContext.BaseDirectory);
 
         if ((directory.Parent is not { Name: StoreName } root) || !directory.Name.Contains(value: ".build-", comparisonType: StringComparison.Ordinal)) { return null; }
         var held = new BuildArtifactStore(root: root.FullName).OpenPublished(artifactName: Entry, key: BuildArtifactStore.KeyOf(name: directory.Name));
 
-        if ((held is not null) && CliPaths.Same(left: held.Path, right: CliPaths.Tool)) { return held; }
+        if ((held is not null) && CliPaths.Same(left: held.Path, right: CliPaths.Tool)) {
+            isHelper = (root.Parent is { } container) && File.Exists(path: Path.Combine(path1: container.FullName, path2: CliSources.HelperPointer));
+            return held;
+        }
         held?.Dispose();
         throw new IOException(message: $"The CLI build at {directory.FullName} is no longer published. Run puck again.");
     }
@@ -38,7 +46,7 @@ public static class CliResolver {
         var launcher = ((directory is not null) && File.Exists(path: Path.Combine(path1: directory, path2: CliSources.HelperPointer))) ? $"\"{directory}\"" : "<the launcher's directory>";
 
         return $"puck: this checkout's CLI must be built, but the build helper speaks lease protocol {error.Spoken} and the shared lease directory records {error.Recorded}, " +
-            $"and no published CLI speaking it remains. Refresh the helper from a checkout at that protocol or later: dotnet run --project src/Puck.Cli -c Release -- setup --launcher {launcher}. " +
+            $"and no published CLI speaking it remains. {CliLease.ProtocolAdvice(root: error.Root, recorded: error.Recorded)} Refresh the helper from a checkout at that protocol or later: dotnet run --project src/Puck.Cli -c Release -- setup --launcher {launcher}. " +
             "Checkouts whose CLI is already published keep running it.";
     }
 

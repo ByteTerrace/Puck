@@ -1,9 +1,11 @@
 using Puck.Cli;
 using Puck.Confinement;
 
-// A published build pins itself first, so a helper building a miss names itself in the lease root's protocol record.
-using var pin = CliResolver.PinRunningBuild();
+// A published build pins itself first, so a helper building a miss names itself in the lease root's protocol record
+// when it lives in a checkout store (never when it is a launcher's installed helper).
+using var pin = CliResolver.PinRunningBuild(isHelper: out var isHelper);
 CliRevision.ResolvedKey = pin?.Key;
+CliRevision.LeaseSpeaker = ((pin is not null) && !isHelper) ? Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory) : null;
 // Only the native PATH launcher delegates misses here. A package verification must execute the
 // installed candidate, even when it runs inside a checkout containing different sources.
 if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } checkout)) {
