@@ -90,6 +90,69 @@ public sealed class AgentSupervisorLawTests {
         }
     }
 
+    [Fact]
+    public async Task A_normal_exit_records_events_errors_summary_and_zero_exit_code() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var clock = new VirtualClock();
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var run = scratch.Run(created: clock.GetUtcNow(), id: "lane") with { Extra = ["normal"] };
+
+        Assert.True(store.TryCreate(run: run));
+        Assert.True(store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
+        Assert.True(store.TryWritePrompt(id: run.Id, prompt: "go", turn: 1));
+
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        Task<int>? turn = null;
+
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: (scratch.Worktree + Path.PathSeparator + path));
+            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
+            var exit = await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
+
+            Assert.Equal(0, exit);
+            var end = Assert.IsType<AgentEndRecord>(store.End(id: run.Id, turn: 1));
+
+            Assert.Equal(AgentEndReason.Exited, end.Reason);
+            Assert.Equal(0, end.ExitCode);
+            if (OperatingSystem.IsWindows()) {
+                Assert.NotNull(end.PeakCommitGb);
+                Assert.True(end.PeakCommitGb > 0);
+            }
+            Assert.Contains("warning on stderr", File.ReadAllText(path: store.ErrorsOf(id: run.Id, turn: 1)));
+            var summary = store.Summary(id: run.Id, turn: 1);
+
+            Assert.NotNull(summary);
+            Assert.True(summary!.Reading.Succeeded);
+            Assert.Equal("done", summary.Reading.Message);
+            Assert.Equal(new FileInfo(fileName: store.EventsOf(id: run.Id, turn: 1)).Length, summary.Through);
+        } finally {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+            Kill(store: store, id: run.Id, turn: turn);
+        }
+    }
+
+    [Fact]
+    public async Task An_already_ended_or_missing_prompt_turn_returns_failed_without_starting_a_CLI() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var clock = new VirtualClock();
+
+        scratch.Claim(id: "ended", turn: 1, at: clock.GetUtcNow());
+        scratch.End(id: "ended", turn: 1, reason: AgentEndReason.Stopped, at: clock.GetUtcNow());
+        Assert.Equal(CliExit.Failed, await AgentSupervisor.RunAsync(clock: clock, id: "ended", store: store, turn: 1));
+        Assert.Null(store.Process(id: "ended", turn: 1));
+
+        var missing = scratch.Run(created: clock.GetUtcNow(), id: "missing-prompt");
+
+        Assert.True(store.TryCreate(run: missing));
+        Assert.True(store.TryClaimTurn(id: missing.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
+        Assert.Equal(CliExit.Failed, await AgentSupervisor.RunAsync(clock: clock, id: missing.Id, store: store, turn: 1));
+        Assert.Equal(AgentEndReason.NotStarted, store.End(id: missing.Id, turn: 1)?.Reason);
+        Assert.Null(store.Process(id: missing.Id, turn: 1));
+    }
+
     // Ends a fixture the supervisor left running when a law failed.
     private static void Kill(AgentRunStore store, string id, Task<int>? turn) {
         if ((turn is { IsCompleted: false }) && (store.Process(id: id, turn: 1) is { } started)) {
@@ -109,6 +172,7 @@ public sealed class AgentSupervisorLawTests {
                 for arg do
                     if [ "$arg" = finish ]; then echo '{"type":"result","subtype":"success","is_error":false}'; fi
                     if [ "$arg" = echo ]; then echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$(od -An -v -tx1 | tr -d ' \n' | tr a-f A-F)\"}"; fi
+                    if [ "$arg" = normal ]; then echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'; echo 'warning on stderr' >&2; exit 0; fi
                 done
                 exec sleep 60
                 """);
@@ -125,6 +189,11 @@ public sealed class AgentSupervisorLawTests {
             syntaxTrees: [CSharpSyntaxTree.ParseText(text: """
                 class Program {
                     static void Main(string[] args) {
+                        if (args[args.Length - 1] == "normal") {
+                            System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\"}");
+                            System.Console.Error.WriteLine("warning on stderr");
+                            return;
+                        }
                         if (args[args.Length - 1] == "finish") {
                             System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}");
                         }
