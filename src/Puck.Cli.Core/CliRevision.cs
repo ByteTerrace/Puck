@@ -21,7 +21,7 @@ public static class CliRevision {
 
     /// <summary>The running executable's published checkout-store directory, when launched from a repository's
     /// <c>puck-cli</c> store (never a launcher's installed helper store).</summary>
-    public static string? LeaseSpeaker { get; set; }
+    public static CliLeaseSpeaker? LeaseSpeaker { get; set; }
 
     /// <summary>Indicates whether a refusal's reason is a strict reader refusing a member it does not know: System.Text.Json's
     /// unmapped member, or a strict CLI reader's unknown member. A CLI built before the document's schema gained that member

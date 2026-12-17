@@ -5,7 +5,9 @@ using Puck.Confinement;
 // when it lives in a checkout store (never when it is a launcher's installed helper).
 using var pin = CliResolver.PinRunningBuild(isHelper: out var isHelper);
 CliRevision.ResolvedKey = pin?.Key;
-CliRevision.LeaseSpeaker = ((pin is not null) && !isHelper) ? Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory) : null;
+CliRevision.LeaseSpeaker = ((pin is not null) && !isHelper)
+    ? new CliLeaseSpeaker(Directory: Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory), LauncherProtocol: CliSources.Protocol)
+    : null;
 // Only the native PATH launcher delegates misses here. A package verification must execute the
 // installed candidate, even when it runs inside a checkout containing different sources.
 if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } checkout)) {

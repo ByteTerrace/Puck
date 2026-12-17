@@ -187,7 +187,7 @@ public sealed class CliLeaseTests : IDisposable {
         File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{gone}\n");
         using (var unpublishedOrHelper = await Take(holder: "unpublished")) { }
         Assert.Equal(gone, File.ReadAllLines(path: record)[3]);
-        CliRevision.LeaseSpeaker = current;
+        CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 1);
         try {
             // A gone directory is replaced.
             using (var published = await Take(holder: "published")) {
@@ -207,6 +207,15 @@ public sealed class CliLeaseTests : IDisposable {
             // A live, non-evicted build in the same checkout store is left untouched.
             File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n");
             using (var again = await Take(holder: "again")) {
+                Assert.Equal(live, File.ReadAllLines(path: record)[3]);
+            }
+            // A newer launcher must be able to bootstrap even when a live older reader speaks the same lease protocol.
+            CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 2);
+            using (var upgraded = await Take(holder: "upgraded")) {
+                Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(path: record)));
+            }
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n3\n");
+            using (var older = await Take(holder: "older")) {
                 Assert.Equal(live, File.ReadAllLines(path: record)[3]);
             }
         } finally {

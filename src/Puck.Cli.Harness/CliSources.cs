@@ -9,7 +9,7 @@ namespace Puck.Cli;
 
 /// <summary>One worktree's CLI inputs. Line one of build/cli.inputs is the minimum resolver protocol.
 /// The remaining lines name the roots the CLI's build reads, as <c>puck generate cli-inputs</c> walks them.</summary>
-public sealed record CliSources(string Checkout, string CommonDirectory, string Key) {
+public sealed record CliSources(string Checkout, string CommonDirectory, string Key, int RequiredProtocol) {
     public const string StoreName = "puck-cli";
     public const string Entry = "Puck.Cli.dll";
     public BuildArtifactStore Store => new(root: Path.Combine(path1: CommonDirectory, path2: StoreName), capacity: 16);
@@ -23,14 +23,11 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
     /// CLI that took a lease there, which speaks the recorded lease protocol and so can take the build lease a cache miss
     /// needs when an installed helper is older. Only a build this checkout's store publishes is run. Null otherwise.</summary>
     public BuildArtifact? OpenLeaseSpeaker() {
-        if (Puck.Hosting.LiveFiles.ReadLines(path: Path.Combine(path1: LeaseRoot, path2: "protocol")) is not [_, _, _, var build, ..] ||
-            !Path.IsPathFullyQualified(path: build) || !string.Equals(a: Path.GetDirectoryName(path: build), b: Store.Root, comparisonType: StringComparison.OrdinalIgnoreCase)) {
-            return null;
-        }
-        var name = Path.GetFileName(path: build);
-        var key = name[..Math.Max(0, name.IndexOf(value: '.'))];
+        var named = CliLeaseSpeaker.Read(lines: Puck.Hosting.LiveFiles.ReadLines(path: Path.Combine(path1: LeaseRoot, path2: "protocol")));
+        if (named is null || named.LauncherProtocol < RequiredProtocol) { return null; }
+        var key = named.PublishedKey(store: Store.Root);
 
-        return IsKey(text: key) ? Store.OpenPublished(artifactName: Entry, key: key) : null;
+        return IsKey(text: key) ? Store.OpenPublished(artifactName: Entry, key: key!) : null;
     }
 
     /// <summary>The file in the launcher's directory naming its installed helper's key (<c>CliLauncher</c>).</summary>
@@ -82,7 +79,7 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
         }
         ApplyUnstaged(checkout: checkout, unstaged: unstaged, files: files);
 
-        return new CliSources(Checkout: checkout, CommonDirectory: commonDirectory, Key: ComputeKey(files: files));
+        return new CliSources(Checkout: checkout, CommonDirectory: commonDirectory, Key: ComputeKey(files: files, protocol: required), RequiredProtocol: required);
     }
 
     private static Task<string> QueryGitAsync(string checkout, string[] arguments, CancellationToken cancellationToken) => Task.Run(function: () =>
@@ -186,10 +183,10 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
         return Convert.ToHexStringLower(bytes: hash);
     }
 
-    private static string ComputeKey(Dictionary<string, string> files) {
+    private static string ComputeKey(Dictionary<string, string> files, int protocol) {
         var listing = new StringBuilder(capacity: files.Count * 80);
 
-        _ = listing.Append(value: $"puck.cli.{Protocol} {RuntimeInformation.RuntimeIdentifier} CI={Environment.GetEnvironmentVariable(variable: "CI")}").Append(value: '\0');
+        _ = listing.Append(value: $"puck.cli.{protocol} {RuntimeInformation.RuntimeIdentifier} CI={Environment.GetEnvironmentVariable(variable: "CI")}").Append(value: '\0');
         foreach (var path in files.Keys.Order(comparer: StringComparer.Ordinal)) {
             if (!SourceTreeStamp.IsBuildInput(path: path)) { continue; }
             _ = listing.Append(value: path).Append(value: '\0').Append(value: files[path]).Append(value: '\0');

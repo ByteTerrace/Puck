@@ -137,9 +137,16 @@ public sealed class CliResolverLawTests {
         File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n");
         Assert.Null(sources.OpenLeaseSpeaker());
         File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n");
+        Assert.Null((sources with { RequiredProtocol = 2 }).OpenLeaseSpeaker());
+        using (var legacy = (sources with { RequiredProtocol = 1 }).OpenLeaseSpeaker()) {
+            Assert.NotNull(legacy);
+        }
+        File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n{CliSources.Protocol}\n");
         using (var held = sources.OpenLeaseSpeaker()) {
             Assert.Equal(new string(c: 'b', count: 32), File.ReadAllText(path: held!.Path));
         }
+        File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}-wrong\n{CliSources.Protocol}\n");
+        Assert.Null(sources.OpenLeaseSpeaker());
         var launcher = Path.Combine(path1: tree.Root, path2: "launcher");
         var helper = Publish(store: new BuildArtifactStore(root: Path.Combine(path1: launcher, path2: CliSources.StoreName)), key: new string(c: 'c', count: 32));
 

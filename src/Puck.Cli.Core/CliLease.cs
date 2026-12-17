@@ -254,42 +254,24 @@ public sealed class CliLease : IDisposable {
     /// <summary>Refuses a lease root a newer CLI has stamped, and raises an older stamp to this CLI's protocol. Called only under
     /// <see cref="AdmissionGuard"/>, so a raise and every grant under the old protocol are ordered.
     /// <para>The record's lines are the protocol, the revision and checkout of a CLI speaking it, and, when that CLI runs
-    /// from a published build, the build's directory. Older readers consult only line one. A published CLI names itself
-    /// when it raises the protocol or the record names no build that still exists, so the record names a published build
-    /// speaking the recorded protocol: the PATH launcher builds a cache miss with that build, never with a helper older
-    /// than the root. Waiters of different builds leave a live name alone rather than rewriting it on every pass.</para></summary>
+    /// from a published build, its directory and launcher protocol. For the same lease protocol keep the live build
+    /// with the newest resolver. An old resolver cannot build a checkout requiring a newer launcher.</para></summary>
     private static void AgreeOnProtocol(string root, string checkout) {
         var path = Path.Combine(path1: root, path2: ProtocolFile);
         var lines = ReadLines(path: path);
         var recorded = ((lines is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var number)) ? number : 0;
 
         if (recorded > Protocol) { throw new LeaseProtocolException(recorded: recorded, root: root, spoken: Protocol); }
-        var build = (CliRevision.LeaseSpeaker is { } speaker) ? Path.TrimEndingDirectorySeparator(path: speaker) : null;
+        var build = CliRevision.LeaseSpeaker;
 
         // Backfill a legacy record even if the protocol itself did not change.
-        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) || ((build is not null) && ((lines is not [_, _, _, var named, ..]) || !IsLivePublishedBuild(named: named, currentBuild: build)))) {
+        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) ||
+            ((build is not null) && (CliLeaseSpeaker.Read(lines: lines) is not { } named || named.LauncherProtocol < build.LauncherProtocol ||
+                named.PublishedKey(store: Path.GetDirectoryName(path: build.Directory)!) is null))) {
             var stamp = BuildStamp.Running;
 
-            WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n{((build is null) ? "" : (build + "\n"))}", path: path);
+            WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n{build?.Lines}", path: path);
         }
-    }
-    // Line 4 must name a live, non-evicted build in the same checkout store as currentBuild (never a launcher's
-    // installed helper store or a build whose <key>.entry was evicted).
-    private static bool IsLivePublishedBuild(string named, string currentBuild) {
-        if (!Path.IsPathFullyQualified(path: named)) { return false; }
-        var store = Path.GetDirectoryName(path: currentBuild);
-        var trimmed = Path.TrimEndingDirectorySeparator(path: named);
-
-        if ((store is null) || !PuckPaths.Comparer.Equals(x: store, y: Path.GetDirectoryName(path: trimmed)) || !Directory.Exists(path: trimmed)) { return false; }
-        var name = Path.GetFileName(path: trimmed);
-        var dot = name.IndexOf(value: '.');
-
-        if (dot <= 0) { return false; }
-        var key = name[..dot];
-
-        return File.Exists(path: Path.Combine(path1: store, path2: $"{key}.lease")) &&
-            (ReadLines(path: Path.Combine(path1: store, path2: $"{key}.entry")) is [var entry]) &&
-            string.Equals(a: entry, b: name, comparisonType: StringComparison.Ordinal);
     }
     /// <summary>Where a caller can run a CLI known to speak the newer lease protocol.</summary>
     public static string ProtocolAdvice(string root, int recorded) =>

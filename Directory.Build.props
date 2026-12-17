@@ -155,6 +155,7 @@
         <Compile Include="$(MSBuildThisFileDirectory)build/SourceTreeStamp.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Abstractions/FileLock.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Hosting/LiveFiles.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Core/CliLeaseSpeaker.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Harness/CliSources.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Harness/PublishedBuild.cs" />
     </ItemGroup>
