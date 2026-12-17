@@ -33,7 +33,9 @@ public sealed record AgentModel(string Slug, string? Name, IReadOnlyList<string>
 /// <see langword="null"/>.</param>
 /// <param name="Model">The model the CLI says the turn ran on, where its stream says (Claude Code's and Antigravity's
 /// start events do; Codex's do not); <see langword="null"/> otherwise.</param>
-public sealed record AgentTurnReading(string? Session, bool Finished, bool Succeeded, string? Message, string? Error, JsonNode? Usage, int Events, string? Activity, string? Model = null);
+/// <param name="Exhausted">What the provider said when it refused the turn for its account (a usage, rate or quota limit,
+/// or no capacity), read from the CLI's own failure events after the fact; <see langword="null"/> when it did not.</param>
+public sealed record AgentTurnReading(string? Session, bool Finished, bool Succeeded, string? Message, string? Error, JsonNode? Usage, int Events, string? Activity, string? Model = null, string? Exhausted = null);
 
 /// <summary>
 /// One coding-agent CLI <c>puck agents</c> drives: how a turn is launched and continued without a terminal, how the
@@ -93,7 +95,7 @@ public abstract class AgentCli {
             state.Events++;
             Read(element: element, state: state);
         }
-        return new AgentTurnReading(Activity: state.Activity, Error: state.Error, Events: state.Events, Finished: state.Finished, Message: state.Message, Model: state.Model, Session: state.Session, Succeeded: (state.Finished && state.Succeeded), Usage: state.Usage);
+        return new AgentTurnReading(Activity: state.Activity, Error: state.Error, Events: state.Events, Finished: state.Finished, Exhausted: (state.Exhausted ?? (((state.Finished && state.Succeeded) || (state.Error is null)) ? null : ExhaustionIn(text: state.Error))), Message: state.Message, Model: state.Model, Session: state.Session, Succeeded: (state.Finished && state.Succeeded), Usage: state.Usage);
     }
     /// <summary>Whether a sign-in report says the CLI is signed in.</summary>
     /// <param name="result">The report's process result.</param>
@@ -134,6 +136,7 @@ public abstract class AgentCli {
         public int Events;
         public bool Finished;
         public string? Message;
+        public string? Exhausted;
         public string? Model;
         public string? Session;
         public bool Succeeded;
@@ -144,6 +147,11 @@ public abstract class AgentCli {
     /// <param name="element">The event.</param>
     /// <param name="state">The read so far.</param>
     protected abstract void Read(JsonObject element, ReadState state);
+    /// <summary>The words a provider uses when it refuses a turn for its account rather than for anything the agent did.</summary>
+    private static readonly System.Text.RegularExpressions.Regex Refusal = new(options: (System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant), pattern: @"usage limit|rate[ _-]?limit|quota|resource[ _]exhausted|\b429\b|at capacity|credit balance|insufficient credits|out of credits|limit reached|limit exceeded");
+    /// <summary>The refusal a failure's text names, clipped, or <see langword="null"/> when it names none. Only ever applied to
+    /// what a CLI reports as a failure or an error, never to what the agent says, which may well discuss rate limits.</summary>
+    public static string? ExhaustionIn(string? text) => (((text is not null) && Refusal.IsMatch(input: text)) ? Clip(text: text, length: 240) : null);
     /// <summary>Reads a string member, or <see langword="null"/> when it is absent or not a string.</summary>
     protected static string? Text(JsonNode? node, string member) => ((node is JsonObject element) && element.TryGetPropertyValue(propertyName: member, jsonNode: out var value) && (value is JsonValue scalar) && scalar.TryGetValue(value: out string? text)) ? text : null;
     /// <summary>Reads an id member, or <see langword="null"/> when it is absent, not a string or empty: a CLI that fails
@@ -190,6 +198,9 @@ public abstract class AgentCli {
             state.Session ??= Id(node: element, member: "session_id");
             switch (Text(node: element, member: "type")) {
                 case "system" when (Text(node: element, member: "subtype") == "init"): state.Model ??= Text(node: element, member: "model"); break;
+                case "rate_limit_event" when (Text(node: element["rate_limit_info"], member: "status") is { } limit) && (limit != "allowed") && (limit != "allowed_warning"):
+                    state.Exhausted ??= $"rate limit {limit} ({Text(node: element["rate_limit_info"], member: "rateLimitType") ?? "unknown window"})";
+                    break;
                 case "assistant":
                     if (element["message"]?["content"] is JsonArray content) {
                         foreach (var block in content) {
@@ -212,6 +223,8 @@ public abstract class AgentCli {
                         var kind = ((Text(node: element, member: "subtype") is { } subtype && (subtype != "success")) ? subtype : (Text(node: element, member: "terminal_reason") ?? "error"));
 
                         state.Error = $"{kind}: {Clip(text: Text(node: element, member: "result"), length: 400)}";
+                        // A 429 from the API is the provider refusing the account, whatever the text says.
+                        if ((element["api_error_status"] is JsonValue status) && (status.ToString() == "429")) { state.Exhausted ??= $"HTTP 429: {Clip(text: Text(node: element, member: "result"), length: 200)}"; }
                     }
                     break;
             }

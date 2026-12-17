@@ -48,7 +48,7 @@ public sealed record OperatorAgents(
     // A brief status omits files, and message while running. Usage is native CLI JSON.
     private const string StatusProperties = """
         "id":{"type":"string"},"cli":{"type":"string"},"worktree":{"type":"string"},"machine":{"type":"string"},
-        "state":{"type":"string","enum":["running","succeeded","failed","stopped","timed-out","lost"]},
+        "state":{"type":"string","enum":["running","succeeded","failed","exhausted","stopped","timed-out","lost"]},
         "model":{"type":["string","null"]},"effort":{"type":["string","null"]},"session":{"type":["string","null"]},
         "turn":{"type":"integer"},"events":{"type":"integer"},"createdUtc":{"type":"string"},
         "quietMinutes":{"type":["number","null"],"description":"Minutes since the running turn last wrote an event, or since launch before the event stream exists. Null when unavailable or ended."},
@@ -72,7 +72,7 @@ public sealed record OperatorAgents(
               "id":{"type":"string"},"cli":{"type":"string"},"waiting":{"type":"boolean"},"onlyIfChanged":{"type":"boolean"},
               "then":{"type":"array","items":{"type":"string"}},"cycle":{"type":"boolean"},"maxLegs":{"type":["integer","null"]}
             },"required":["id","cli","waiting"]},
-            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","unknown-commits","max-legs",null]},
+            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","exhausted","unknown-commits","max-legs",null]},
             "converged":{"type":"boolean"}
           },"required":["legs","next","converged"]},
           "files":{"type":"object","properties":{"prompt":{"type":"string"},"events":{"type":"string"},"stderr":{"type":"string"},"supervisor":{"type":"string"}},"required":["prompt","events","stderr","supervisor"]}

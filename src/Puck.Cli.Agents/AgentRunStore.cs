@@ -38,9 +38,10 @@ public sealed record AgentRunRecord(string Id, string Cli, string Worktree, stri
 /// runs until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
 /// <param name="MaxLegs">The most legs the relay runs, the first included; <see langword="null"/> for no bound but
 /// convergence.</param>
-/// <param name="WhenChanged">Whether the relay fires only if the run's leg made a commit: true for the legs of a plan, false
-/// for a relay asked directly, which always fires.</param>
-public sealed record AgentRelayRecord(string Next, string Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false);
+/// <param name="WhenChanged">Whether a successful leg needs a commit to advance the plan.</param>
+/// <param name="AfterEnd">Whether the caller asked once the turn had ended and could see the outcome. Such a request
+/// fires regardless of that outcome.</param>
+public sealed record AgentRelayRecord(string Next, string Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false, bool AfterEnd = false);
 
 /// <summary>One leg of a relay plan: the CLI that takes the work over, and the model and effort it is asked for.</summary>
 /// <param name="Cli">The CLI's name.</param>
@@ -61,10 +62,9 @@ public sealed record AgentLegSpec(string Cli, string? Model = null, string? Effo
     public override string ToString() => ((Effort is not null) ? $"{Cli}:{Model}:{Effort}" : ((Model is not null) ? $"{Cli}:{Model}" : Cli));
 }
 
-/// <summary>Why a run's relay did not fire: the run's leg changed nothing (the relay converged, when the leg succeeded), or
-/// the relay ran its most legs. Written once, by whoever held it.</summary>
-/// <param name="Reason"><c>converged</c>; <c>failed</c> or <c>timed-out</c> for a leg that changed nothing without
-/// succeeding; <c>unknown-commits</c> when Git cannot establish the count; or <c>max-legs</c>.</param>
+/// <summary>Why a run's relay did not fire. Written once, by whoever held it.</summary>
+/// <param name="Reason"><c>converged</c>, <c>failed</c>, <c>timed-out</c>, <c>exhausted</c>,
+/// <c>unknown-commits</c> when Git cannot establish the count, or <c>max-legs</c>.</param>
 /// <param name="HeldUtc">When it was held.</param>
 public sealed record AgentRelayHold(string Reason, DateTimeOffset HeldUtc);
 
@@ -181,6 +181,15 @@ public sealed class AgentRunStore {
     public AgentRelayRecord? Relay(string id) => Read<AgentRelayRecord>(path: FileOf(id: id, name: "relay.json"));
     /// <summary>Reads why a run's relay was held, or <see langword="null"/> when it was not.</summary>
     public AgentRelayHold? RelayHold(string id) => Read<AgentRelayHold>(path: FileOf(id: id, name: "relay.held.json"));
+    /// <summary>Moves a held relay's records aside (to <c>relay.&lt;n&gt;.json</c> and <c>relay.&lt;n&gt;.held.json</c>), so
+    /// the run can be relayed again; the earlier ones are kept for the record.</summary>
+    public void ArchiveRelay(string id) {
+        var index = 1;
+
+        while (File.Exists(path: FileOf(id: id, name: $"relay.{index}.json"))) { index++; }
+        File.Move(destFileName: FileOf(id: id, name: $"relay.{index}.json"), sourceFileName: FileOf(id: id, name: "relay.json"));
+        if (File.Exists(path: FileOf(id: id, name: "relay.held.json"))) { File.Move(destFileName: FileOf(id: id, name: $"relay.{index}.held.json"), sourceFileName: FileOf(id: id, name: "relay.held.json")); }
+    }
     /// <summary>Records once why a run's relay was held.</summary>
     public bool TryWriteRelayHold(string id, AgentRelayHold hold) => TryWriteOnce(path: FileOf(id: id, name: "relay.held.json"), value: hold);
     /// <summary>Writes the relay asked of a run, once.</summary>
