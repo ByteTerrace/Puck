@@ -91,7 +91,7 @@ internal sealed record LinuxEventNode(
 
     /// <summary>Whether the node reports the layout every Linux gamepad driver shares (<c>BTN_GAMEPAD</c>), which names
     /// each control; a gamepad's motion sensors and touchpad are nodes of their own without it.</summary>
-    public bool IsGamepad => (HasStick && Keys.Contains(code: EvdevCodes.ButtonSouth));
+    public bool IsGamepad => Keys.Contains(code: EvdevCodes.ButtonSouth);
     /// <summary>Whether the node is a joystick whose buttons only have numbers.</summary>
     public bool IsJoystick => (!IsGamepad && HasStick && Keys.ContainsAny(first: EvdevCodes.ButtonJoystick, last: EvdevCodes.ButtonDead));
     /// <summary>Whether this is a pad Steam made, which carries what a player's layout maps from a real controller.</summary>
@@ -112,11 +112,9 @@ internal sealed record LinuxPowerNode(string Path, LinuxDeviceKey Device);
 /// <summary>Every node a gamepad can appear as, at one moment.</summary>
 /// <param name="Hid">The <c>hidraw</c> nodes.</param>
 /// <param name="Events">The evdev nodes.</param>
-/// <param name="Power">The device batteries.</param>
 internal sealed record LinuxGamepadScan(
     IReadOnlyList<LinuxHidNode> Hid,
-    IReadOnlyList<LinuxEventNode> Events,
-    IReadOnlyList<LinuxPowerNode> Power
+    IReadOnlyList<LinuxEventNode> Events
 );
 /// <summary>
 /// One controller's place in the device tree, read from the resolved sysfs path of any of its nodes, so its

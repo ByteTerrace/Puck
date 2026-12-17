@@ -58,6 +58,35 @@ public sealed class EvdevGamepadMapLawTests {
         actual: Held(key: ((ushort)key), node: (pad switch { "steam" => Nodes.SteamPad(slot: 0), "wired" => Nodes.XboxWired(), _ => Nodes.XboxBluetooth() }))
     );
     [Fact]
+    public void A_digital_pad_without_sticks_plays_through_its_D_pad_and_face_buttons() {
+        var node = Nodes.XboxWired() with {
+            Axes = EvdevCodeSet.Empty,
+            Keys = EvdevCodeSet.Of(EvdevCodes.ButtonSouth, EvdevCodes.ButtonEast, EvdevCodes.ButtonDpadUp),
+        };
+        var plan = LinuxGamepadRule.Decide(
+            listing: SteamPadListing.Parse(text: null),
+            scan: new LinuxGamepadScan(Events: [node], Hid: []),
+            steam: Nodes.FromATerminal()
+        );
+
+        Assert.Same(expected: node, actual: Assert.Single(collection: plan.Events).Node);
+        Assert.Equal(expected: GamepadButtons.DpadUp, actual: Held(node: node, key: EvdevCodes.ButtonDpadUp));
+        Assert.Equal(expected: GamepadButtons.ButtonEast, actual: Held(node: node, key: EvdevCodes.ButtonEast));
+    }
+    [Fact]
+    public void The_kernel_gamepad_spec_places_analog_shoulders_on_hat_one_and_triggers_on_hat_two() {
+        var node = Nodes.XboxWired() with {
+            Axes = EvdevCodeSet.Of(0x00, 0x01, 0x02, 0x03, 0x04, 0x05, 0x12, 0x13, 0x14, 0x15),
+            Keys = EvdevCodeSet.Of(EvdevCodes.ButtonSouth, EvdevCodes.ButtonEast),
+        };
+        var state = After(node, (EvdevCodes.TypeAbsolute, ((ushort)0x13), 32767), (EvdevCodes.TypeAbsolute, ((ushort)0x14), 32767));
+
+        Assert.Equal(expected: (GamepadButtons.LeftShoulder, 0f, 1f), actual: (state.Buttons, state.LeftTrigger, state.RightTrigger));
+        state = After(node, (EvdevCodes.TypeAbsolute, ((ushort)0x12), 32767), (EvdevCodes.TypeAbsolute, ((ushort)0x15), 32767));
+        Assert.Equal(expected: (GamepadButtons.RightShoulder, 1f, 0f), actual: (state.Buttons, state.LeftTrigger, state.RightTrigger));
+        Assert.Equal(expected: GamepadButtons.None, actual: After(Nodes.DeckKernelPad(), (EvdevCodes.TypeAbsolute, ((ushort)0x13), 32767)).Buttons);
+    }
+    [Fact]
     public void Sonys_and_Nintendos_drivers_name_the_face_buttons_by_place() {
         foreach (var node in (LinuxEventNode[])[Nodes.DualSensePad(transport: HidTransport.Usb), Nodes.SwitchProPad()]) {
             Assert.Equal(expected: GamepadButtons.ButtonNorth, actual: Held(key: 0x133, node: node));

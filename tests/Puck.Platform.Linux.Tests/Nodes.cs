@@ -146,6 +146,7 @@ internal static class Nodes {
 
             yield return (axis, (axis switch {
                 EvdevCodes.AxisHat0X or EvdevCodes.AxisHat0Y when (node.ProductId != 0x1205) => new EvdevAxis(Flat: 0, Fuzz: 0, Maximum: 1, Minimum: -1, Resolution: 0, Value: 0),
+                EvdevCodes.AxisHat1X or EvdevCodes.AxisHat1Y when (node.ProductId != 0x1205) => new EvdevAxis(Flat: 0, Fuzz: 0, Maximum: 32767, Minimum: 0, Resolution: 0, Value: 0),
                 EvdevCodes.AxisGas or EvdevCodes.AxisBrake => new EvdevAxis(Flat: 0, Fuzz: 0, Maximum: 1023, Minimum: 0, Resolution: 0, Value: 0),
                 // A pad on the generic HID driver has reported nothing yet, so every axis still holds zero.
                 _ when isBluetoothHid => new EvdevAxis(Flat: 4095, Fuzz: 255, Maximum: 65535, Minimum: 0, Resolution: 0, Value: 0),

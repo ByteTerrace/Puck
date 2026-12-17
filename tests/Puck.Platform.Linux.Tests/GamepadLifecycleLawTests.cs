@@ -271,7 +271,7 @@ public sealed class GamepadLifecycleLawTests {
     public async Task What_is_held_when_a_pad_arrives_is_no_press_even_after_its_battery() {
         var node = Nodes.XboxWired();
         var device = new FakeEvdevDevice(canRumble: false, node: node);
-        var pad = new EventGamepad(Battery: "/battery", Family: GamepadType.XboxSeries, IdentityKey: "law", MayWrite: true, Motion: null, Name: "XboxSeries", Node: node, SendsFaceButtonsByLabel: false);
+        var pad = new EventGamepad(PowerDevice: node.Device, Family: GamepadType.XboxSeries, IdentityKey: "law", MayWrite: true, Motion: null, Name: "XboxSeries", Node: node, SendsFaceButtonsByLabel: false);
 
         using var connection = new EvdevGamepadConnection(clock: new ManualInputClock { NowTicks = 1UL }, device: device, diagnostics: null, motion: null, pad: pad, playerIndex: 0, time: new VirtualClock());
 
@@ -517,6 +517,28 @@ public sealed class GamepadLifecycleLawTests {
             what: "the stop"
         );
         Assert.Equal(expected: (((ushort)0), ((ushort)0), ((ushort)0)), actual: pad.Rumbles[1]);
+    }
+    [Fact]
+    public async Task A_battery_that_appears_after_the_input_node_reports_without_reopening_the_pad() {
+        var linux = new FakeLinux();
+        var node = Nodes.XboxBluetooth();
+        var expected = new GamepadPower(Percent: 34, State: GamepadPowerState.OnBattery);
+
+        linux.Events.Add(item: node);
+        linux.Batteries["/battery"] = expected;
+
+        using var machine = new Machine(linux: linux, steam: Nodes.FromATerminal());
+
+        await machine.UntilAsync(condition: () => (machine.Names() == "XboxSeries"), what: "the pad");
+        var pad = linux.Event(path: node.Path);
+
+        await pad.SendAsync((EvdevCodes.TypeKey, EvdevCodes.ButtonSouth, 1));
+        linux.Change(change: () => linux.Power.Add(item: new LinuxPowerNode(Device: node.Device, Path: "/battery")));
+        await machine.UntilAsync(condition: () => (machine.State().Power == expected), what: "the new battery");
+        Assert.Equal(expected: GamepadButtons.ButtonSouth, actual: machine.State().Buttons);
+        linux.Change(change: linux.Power.Clear);
+        await machine.UntilAsync(condition: () => (machine.State().Power == GamepadPower.Unknown), what: "the removed battery");
+        Assert.Single(collection: linux.OpenedEvents);
     }
     [Fact]
     public async Task A_battery_the_kernel_offers_reaches_the_pads_report() {

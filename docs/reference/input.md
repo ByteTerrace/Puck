@@ -219,8 +219,11 @@ reports, `/dev/input/eventN` with what the kernel's driver makes of them, and,
 when Steam manages it, the `Microsoft X-Box 360 pad N` that Steam makes in
 software. One rule, `LinuxGamepadRule`, gives each controller one of them, and
 both Linux sources read what it decides through one `LinuxGamepadDirectory`. The
-directory looks at the device tree again only after inotify reports a change, or
-Steam's own files change.
+directory watches device changes through inotify and checks Steam's own files.
+The kernel identifies a gamepad by `BTN_GAMEPAD` even on a digital pad with no
+sticks. Where shoulders report only pressure, half travel presses the button.
+While evdev pads are connected the engine looks up their batteries about every
+30 seconds, since the battery can appear or disappear independently.
 
 1. **Steam's virtual pad** is a controller when Steam started the game and allows
    it (`SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`) and the file

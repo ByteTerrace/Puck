@@ -79,6 +79,11 @@ internal sealed class FakeLinux : ILinuxGamepadSystem {
             return new LeasedHidDevice(device: device, lease: lease);
         }
     }
+    IReadOnlyList<LinuxPowerNode> ILinuxGamepadSystem.Batteries() {
+        lock (m_gate) {
+            return [.. Power];
+        }
+    }
     public GamepadPower ReadBattery(string path) => Batteries.GetValueOrDefault(key: path);
     public string? ReadText(string path) {
         lock (m_gate) {
@@ -89,7 +94,7 @@ internal sealed class FakeLinux : ILinuxGamepadSystem {
         lock (m_gate) {
             ++Scans;
 
-            return new LinuxGamepadScan(Events: [.. Events], Hid: [.. Hid], Power: [.. Power]);
+            return new LinuxGamepadScan(Events: [.. Events], Hid: [.. Hid]);
         }
     }
     public long StampOf(string path) {

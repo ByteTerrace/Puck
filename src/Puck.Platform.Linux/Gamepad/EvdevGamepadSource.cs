@@ -103,14 +103,19 @@ internal sealed class EvdevGamepadSource : IGamepadAcquisitionSource {
         connection.Start();
     }
     private void ReadBatteries() {
-        if ((m_rescans++ % BatteryRescans) != 0) {
+        if ((m_connections.Count == 0) || ((m_rescans++ % BatteryRescans) != 0)) {
             return;
         }
 
+        // A power supply has a lifetime of its own. Match the current plan each time, including a physical controller
+        // that reappeared behind a virtual pad on a different port.
+        var batteries = m_system.Batteries();
+
         foreach (var connection in m_connections) {
-            if (connection.Pad.Battery is { } battery) {
-                connection.ApplyPower(power: m_system.ReadBattery(path: battery));
-            }
+            var pad = m_plan.Events.First(predicate: current => IsSame(left: current, right: connection.Pad));
+            var battery = batteries.FirstOrDefault(predicate: node => (node.Device == pad.PowerDevice));
+
+            connection.ApplyPower(power: ((battery is null) ? GamepadPower.Unknown : m_system.ReadBattery(path: battery.Path)));
         }
     }
     private void Reconcile(IGamepadConnectionRegistry registry) {

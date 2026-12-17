@@ -13,6 +13,8 @@ namespace Puck.Platform.Linux.Gamepad;
 /// other codes.
 /// </summary>
 internal sealed class EvdevGamepadMap {
+    private readonly Axis m_leftShoulder;
+    private readonly Axis m_rightShoulder;
     private readonly Axis m_leftTrigger;
     private readonly Axis m_leftX;
     private readonly Axis m_leftY;
@@ -39,18 +41,18 @@ internal sealed class EvdevGamepadMap {
         // A Bluetooth Xbox pad in the kernel's generic HID driver: the right stick on Z and RZ, the triggers on the two
         // pedals. A pad with RX and RY has its triggers on Z and RZ, or as hid-steam does on the second hat.
         var hasRightAxes = (node.Axes.Contains(code: EvdevCodes.AxisRightX) && node.Axes.Contains(code: EvdevCodes.AxisRightY));
-        var hasPedals = (node.Axes.Contains(code: EvdevCodes.AxisGas) && node.Axes.Contains(code: EvdevCodes.AxisBrake));
-        var hasTriggerAxes = (hasRightAxes && node.Axes.Contains(code: EvdevCodes.AxisZ) && node.Axes.Contains(code: EvdevCodes.AxisRightZ));
 
         m_leftX = Find(code: EvdevCodes.AxisX);
         m_leftY = Find(code: EvdevCodes.AxisY);
         m_rightX = Find(code: (hasRightAxes ? EvdevCodes.AxisRightX : EvdevCodes.AxisZ));
         m_rightY = Find(code: (hasRightAxes ? EvdevCodes.AxisRightY : EvdevCodes.AxisRightZ));
-        m_leftTrigger = Find(code: (hasPedals ? EvdevCodes.AxisBrake : (hasTriggerAxes ? EvdevCodes.AxisZ : EvdevCodes.AxisHat2Y)));
-        m_rightTrigger = Find(code: (hasPedals ? EvdevCodes.AxisGas : (hasTriggerAxes ? EvdevCodes.AxisRightZ : EvdevCodes.AxisHat2X)));
+        m_leftTrigger = Trigger(hat: EvdevCodes.AxisHat2Y, pedal: EvdevCodes.AxisBrake, legacy: EvdevCodes.AxisZ);
+        m_rightTrigger = Trigger(hat: EvdevCodes.AxisHat2X, pedal: EvdevCodes.AxisGas, legacy: EvdevCodes.AxisRightZ);
+        m_leftShoulder = Shoulder(hat: EvdevCodes.AxisHat1Y, key: EvdevCodes.ButtonLeftShoulder);
+        m_rightShoulder = Shoulder(hat: EvdevCodes.AxisHat1X, key: EvdevCodes.ButtonRightShoulder);
         m_hatX = Find(code: EvdevCodes.AxisHat0X);
         m_hatY = Find(code: EvdevCodes.AxisHat0Y);
-        m_axes = [m_leftX, m_leftY, m_rightX, m_rightY, m_leftTrigger, m_rightTrigger, m_hatX, m_hatY];
+        m_axes = [m_leftX, m_leftY, m_rightX, m_rightY, m_leftTrigger, m_rightTrigger, m_leftShoulder, m_rightShoulder, m_hatX, m_hatY];
 
         // hid-steam puts the left trackpad's position on the first hat; a D-pad only has three places on each axis.
         if (m_hatX.IsPresent && (m_hatX.Maximum > 1)) {
@@ -112,6 +114,24 @@ internal sealed class EvdevGamepadMap {
         }
 
         Axis Find(ushort code) => new(code: code, info: (node.Axes.Contains(code: code) ? axis(arg: code) : default), isPresent: node.Axes.Contains(code: code));
+        Axis Trigger(ushort hat, ushort pedal, ushort legacy) {
+            // Linux gamepad spec first, then Android, then legacy Z/RZ unless those are the right stick.
+            if (node.Axes.Contains(code: hat)) {
+                return Find(code: hat);
+            }
+
+            return Find(code: ((!hasRightAxes || node.Axes.Contains(code: pedal)) ? pedal : legacy));
+        }
+        Axis Shoulder(ushort hat, ushort key) {
+            var pressure = Find(code: hat);
+
+            // Prefer a digital switch. hid-steam puts a signed trackpad coordinate on this hat.
+            if (node.Keys.Contains(code: key) || (pressure.Minimum < 0)) {
+                pressure.IsPresent = false;
+            }
+
+            return pressure;
+        }
     }
 
     /// <summary>Whether the pad has triggers with travel.</summary>
@@ -186,6 +206,14 @@ internal sealed class EvdevGamepadMap {
     /// <summary>Reads the state.</summary>
     public GamepadState Read() {
         var buttons = m_buttons;
+
+        if (m_leftShoulder.IsPresent && (m_leftShoulder.ReadTravel() >= 0.5f)) {
+            buttons |= GamepadButtons.LeftShoulder;
+        }
+
+        if (m_rightShoulder.IsPresent && (m_rightShoulder.ReadTravel() >= 0.5f)) {
+            buttons |= GamepadButtons.RightShoulder;
+        }
 
         if (m_hatX.IsPresent) {
             buttons |= ((m_hatX.Value < 0) ? GamepadButtons.DpadLeft : ((m_hatX.Value > 0) ? GamepadButtons.DpadRight : GamepadButtons.None));

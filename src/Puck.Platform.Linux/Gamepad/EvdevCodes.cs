@@ -61,6 +61,8 @@ internal static class EvdevCodes {
     public const ushort AxisBrake = 0x0A;
     public const ushort AxisHat0X = 0x10;
     public const ushort AxisHat0Y = 0x11;
+    public const ushort AxisHat1X = 0x12;          // the right shoulder
+    public const ushort AxisHat1Y = 0x13;          // the left shoulder
     public const ushort AxisHat2X = 0x14;          // the right trigger
     public const ushort AxisHat2Y = 0x15;          // the left trigger
     public const int AxisCount = 0x40;

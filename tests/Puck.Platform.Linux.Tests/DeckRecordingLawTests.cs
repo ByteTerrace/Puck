@@ -102,8 +102,7 @@ public sealed class DeckRecordingLawTests {
             listing: SteamPadListing.Parse(text: Text(line: before.First(predicate: static line => (line.Kind == "listing")), property: "text")),
             scan: new LinuxGamepadScan(
                 Events: [.. before.Where(predicate: static line => (line.Kind == "event")).Select(selector: EventNode)],
-                Hid: [.. before.Where(predicate: static line => (line.Kind == "hidraw")).Select(selector: HidNode)],
-                Power: []
+                Hid: [.. before.Where(predicate: static line => (line.Kind == "hidraw")).Select(selector: HidNode)]
             ),
             steam: Nodes.Environment(variables: variables).TurnedOffBy(settings: ((session.GetProperty(propertyName: "steam_input_setting").GetString() is { } setting)
                 ? $"\"UserLocalConfigStore\" {{ \"apps\" {{ \"{variables["SteamAppId"]}\" {{ \"UseSteamControllerConfig\" \"{setting}\" }} }} }}"

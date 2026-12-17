@@ -6,9 +6,9 @@ namespace Puck.Platform.Linux.Tests;
 
 /// <summary>One physical controller is one pad, on the path the one rule gives it.</summary>
 public sealed class GamepadPathLawTests {
-    private static LinuxGamepadPlan Plan(SteamInputEnvironment steam, string? listing, IEnumerable<LinuxHidNode> hid, IEnumerable<LinuxEventNode> events, IEnumerable<LinuxPowerNode>? power = null) => LinuxGamepadRule.Decide(
+    private static LinuxGamepadPlan Plan(SteamInputEnvironment steam, string? listing, IEnumerable<LinuxHidNode> hid, IEnumerable<LinuxEventNode> events) => LinuxGamepadRule.Decide(
         listing: SteamPadListing.Parse(text: listing),
-        scan: new LinuxGamepadScan(Events: [.. events], Hid: [.. hid], Power: [.. (power ?? [])]),
+        scan: new LinuxGamepadScan(Events: [.. events], Hid: [.. hid]),
         steam: steam
     );
     private static string Describe(LinuxGamepadPlan plan) => string.Join(separator: " | ", values: plan.Native
@@ -224,11 +224,10 @@ public sealed class GamepadPathLawTests {
             events: [Nodes.SteamPad(slot: 0), Nodes.SteamPad(slot: 1), Nodes.DualSensePad(transport: HidTransport.Bluetooth)],
             hid: [Nodes.Deck()],
             listing: Nodes.Listing(Nodes.ListedDualSense, Nodes.ListedDeck),
-            power: [battery],
             steam: Nodes.LaunchedBySteam()
         );
 
-        Assert.Equal(expected: ["/battery", null], actual: plan.Events.Select(selector: static pad => pad.Battery));
+        Assert.Equal(expected: [battery.Device, null], actual: plan.Events.Select(selector: static pad => pad.PowerDevice));
     }
     [InlineData("/sys/devices/pci0000:00/0000:00:08.1/0000:04:00.4/usb3/3-3/3-3:1.2/0003:28DE:1205.0003/hidraw/hidraw3", "/sys/devices/pci0000:00/0000:00:08.1/0000:04:00.4/usb3/3-3/3-3:1.2", 2)]
     [InlineData("/sys/devices/pci0000:00/0000:00:08.1/0000:04:00.3/usb1/1-1/1-1.4/1-1.4:1.0/input/input20/event20", "/sys/devices/pci0000:00/0000:00:08.1/0000:04:00.3/usb1/1-1/1-1.4/1-1.4:1.0", 0)]

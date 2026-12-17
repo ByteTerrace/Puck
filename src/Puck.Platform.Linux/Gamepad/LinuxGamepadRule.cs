@@ -16,7 +16,7 @@ internal sealed record NativeGamepad(LinuxHidNode Node, int Collection, HidWrite
 /// <param name="MayWrite">Whether the engine may send it rumble.</param>
 /// <param name="SendsFaceButtonsByLabel">Whether the face buttons arrive by a Nintendo label rather than place.</param>
 /// <param name="IdentityKey">The key that names the controller across reconnects.</param>
-/// <param name="Battery">The kernel's battery for the real controller, or <see langword="null"/>.</param>
+/// <param name="PowerDevice">Where a battery can appear, or <see langword="null"/> for an unidentified physical controller.</param>
 /// <param name="Motion">The Steam Deck node whose motion sensors are read beside Steam's virtual pad, or
 /// <see langword="null"/>.</param>
 internal sealed record EventGamepad(
@@ -26,7 +26,7 @@ internal sealed record EventGamepad(
     bool MayWrite,
     bool SendsFaceButtonsByLabel,
     string IdentityKey,
-    string? Battery,
+    LinuxDeviceKey? PowerDevice,
     NativeGamepad? Motion
 );
 /// <summary>Which node each controller is read from, and what is said about the rest.</summary>
@@ -192,7 +192,7 @@ internal static class LinuxGamepadRule {
             var real = FindController(pad: pad);
 
             m_events.Add(item: new EventGamepad(
-                Battery: ((real is { } device) ? FindBattery(device: device) : null),
+                PowerDevice: real,
                 Family: family,
                 IdentityKey: ((pad is { Handle: > 0UL }) ? $"steam:{pad.Handle:x16}" : $"steam:slot{node.SteamSlot}"),
                 MayWrite: true,
@@ -292,7 +292,7 @@ internal static class LinuxGamepadRule {
             }
 
             m_events.Add(item: new EventGamepad(
-                Battery: FindBattery(device: device),
+                PowerDevice: device,
                 Family: family,
                 IdentityKey: identity,
                 MayWrite: !isManaged,
@@ -340,7 +340,6 @@ internal static class LinuxGamepadRule {
                 )
             )
         ));
-        private string? FindBattery(LinuxDeviceKey device) => scan.Power.FirstOrDefault(predicate: node => (node.Device == device))?.Path;
         // The one device that can be behind a listed pad: two identical controllers cannot be told apart, so neither is.
         private LinuxDeviceKey? FindController(SteamPad? pad) {
             if (pad is null) {

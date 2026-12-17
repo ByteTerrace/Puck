@@ -32,6 +32,8 @@ internal interface ILinuxGamepadSystem {
     /// <param name="pad">The controller.</param>
     /// <returns>The device, or <see langword="null"/> if it cannot be opened now.</returns>
     IEvdevDevice? OpenEvent(EventGamepad pad);
+    /// <summary>Lists the battery nodes, which can appear after the input nodes without a change in /dev.</summary>
+    IReadOnlyList<LinuxPowerNode> Batteries();
     /// <summary>Reads a kernel battery.</summary>
     /// <param name="path">Its <c>/sys/class/power_supply</c> directory.</param>
     /// <returns>The battery's report.</returns>

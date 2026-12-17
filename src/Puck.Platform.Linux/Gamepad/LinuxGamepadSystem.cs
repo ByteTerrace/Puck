@@ -51,6 +51,9 @@ internal sealed class LinuxGamepadSystem(TimeProvider timeProvider) : ILinuxGame
         timeProvider: timeProvider
     );
     /// <inheritdoc />
+    public IReadOnlyList<LinuxPowerNode> Batteries() => [.. Entries(directory: PowerClass)
+        .Select(selector: static path => new LinuxPowerNode(Device: LinuxDeviceKey.FromSysfsPath(sysfsPath: path), Path: path))];
+    /// <inheritdoc />
     public GamepadPower ReadBattery(string path) => DecodeBattery(
         capacity: ReadAttribute(path: $"{path}/capacity"),
         level: ReadAttribute(path: $"{path}/capacity_level"),
@@ -68,7 +71,6 @@ internal sealed class LinuxGamepadSystem(TimeProvider timeProvider) : ILinuxGame
     public LinuxGamepadScan Scan() {
         var hid = new List<LinuxHidNode>();
         var events = new List<LinuxEventNode>();
-        var power = new List<LinuxPowerNode>();
 
         foreach (var path in Entries(directory: HidClass)) {
             if (DescribeHid(sysfsPath: path) is { } node) {
@@ -85,11 +87,7 @@ internal sealed class LinuxGamepadSystem(TimeProvider timeProvider) : ILinuxGame
             }
         }
 
-        foreach (var path in Entries(directory: PowerClass)) {
-            power.Add(item: new LinuxPowerNode(Device: LinuxDeviceKey.FromSysfsPath(sysfsPath: path), Path: path));
-        }
-
-        return new LinuxGamepadScan(Events: events, Hid: hid, Power: power);
+        return new LinuxGamepadScan(Events: events, Hid: hid);
     }
     /// <inheritdoc />
     public long StampOf(string path) {
