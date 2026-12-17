@@ -54,6 +54,9 @@ public sealed class AgentDefaultsLawTests {
     [Theory]
     [InlineData("{ \"defaults\": ")]
     [InlineData("{ \"defaults\": { \"claude\": { \"family\": 4 } } }")]
+    [InlineData("[]")]
+    [InlineData("{ \"defaults\": \"bad\" }")]
+    [InlineData("{ \"defaults\": { \"claude\": \"opus\" } }")]
     public async Task An_unreadable_defaults_file_refuses_a_run_that_would_use_it(string json) {
         var checkout = Checkout(json: json);
 

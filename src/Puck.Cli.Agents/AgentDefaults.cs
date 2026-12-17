@@ -40,11 +40,20 @@ public static class AgentDefaults {
         if (Find(worktree: worktree) is not { } file) { return null; }
         try {
             using var document = JsonDocument.Parse(utf8Json: File.ReadAllBytes(path: file));
+            var root = document.RootElement;
 
-            return ((document.RootElement.ValueKind == JsonValueKind.Object) && document.RootElement.TryGetProperty(propertyName: "defaults", value: out var defaults) &&
-                (defaults.ValueKind == JsonValueKind.Object) && defaults.TryGetProperty(propertyName: cli.Name, value: out var entry) && (entry.ValueKind == JsonValueKind.Object))
-                ? new AgentDefault(Effort: Text(entry: entry, member: "effort"), Family: Text(entry: entry, member: "family"))
-                : null;
+            if (root.ValueKind != JsonValueKind.Object) {
+                throw new InvalidOperationException(message: $"its root is {root.ValueKind}, not an object");
+            }
+            if (!root.TryGetProperty(propertyName: "defaults", value: out var defaults) || (defaults.ValueKind == JsonValueKind.Null)) { return null; }
+            if (defaults.ValueKind != JsonValueKind.Object) {
+                throw new InvalidOperationException(message: $"its defaults is {defaults.ValueKind}, not an object");
+            }
+            if (!defaults.TryGetProperty(propertyName: cli.Name, value: out var entry) || (entry.ValueKind == JsonValueKind.Null)) { return null; }
+            if (entry.ValueKind != JsonValueKind.Object) {
+                throw new InvalidOperationException(message: $"its {cli.Name} entry is {entry.ValueKind}, not an object");
+            }
+            return new AgentDefault(Effort: Text(entry: entry, member: "effort"), Family: Text(entry: entry, member: "family"));
         } catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException or InvalidOperationException) {
             throw new InvalidDataException(innerException: exception, message: $"the repository's defaults ({file}) cannot be read: {exception.Message}");
         }

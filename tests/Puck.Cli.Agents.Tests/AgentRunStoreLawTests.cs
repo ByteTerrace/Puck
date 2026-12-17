@@ -282,6 +282,15 @@ public sealed class AgentRunStoreLawTests {
         Assert.Null(@object: store.Run(id: "no-such-run"));
     }
 
+    [Fact]
+    public void Tail_drops_a_partial_first_line_when_seeking_into_a_long_log() {
+        using var scratch = new ScratchStore();
+        var path = Path.Combine(path1: scratch.Worktree, path2: "long.log");
+
+        File.WriteAllText(path: path, contents: $"{new string(c: 'a', count: 80_000)}\nlast complaint\n");
+        Assert.Equal(expected: "last complaint", actual: AgentEventStream.Tail(path: path));
+    }
+
     // A reading with its usage as text, so two readings compare by value.
     private static (string? Session, bool Finished, bool Succeeded, string? Message, string? Error, string? Usage, int Events, string? Activity, string? Model, string? Exhausted) Shape(AgentTurnReading reading) =>
         (reading.Session, reading.Finished, reading.Succeeded, reading.Message, reading.Error, reading.Usage?.GetRawText(), reading.Events, reading.Activity, reading.Model, reading.Exhausted);

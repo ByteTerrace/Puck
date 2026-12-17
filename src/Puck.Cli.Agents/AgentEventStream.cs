@@ -65,18 +65,32 @@ public static class AgentEventStream {
     /// <returns>The lines, joined by <c> | </c>.</returns>
     public static string? Tail(string path, int lines = 3, int length = 400) {
         byte[] bytes;
+        long start;
+        var total = 0;
 
         try {
             using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: (FileShare.ReadWrite | FileShare.Delete));
-            var start = Math.Max(val1: 0, val2: (stream.Length - ChunkBytes));
+            var streamLength = stream.Length;
 
+            start = Math.Max(val1: 0L, val2: (streamLength - ChunkBytes));
+            var count = (int)(streamLength - start);
+
+            if (count == 0) { return null; }
             stream.Position = start;
-            bytes = new byte[stream.Length - start];
-            stream.ReadExactly(buffer: bytes);
+            bytes = new byte[count];
+            while (total < count) {
+                var read = stream.Read(buffer: bytes, offset: total, count: (count - total));
+
+                if (read == 0) { break; }
+                total += read;
+            }
         } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
             return null;
         }
-        var kept = Encoding.UTF8.GetString(bytes: bytes)
+        ReadOnlySpan<byte> slice = bytes.AsSpan(start: 0, length: total);
+
+        if ((start > 0) && (slice.IndexOf(value: (byte)'\n') is var newline and >= 0)) { slice = slice[(newline + 1)..]; }
+        var kept = Encoding.UTF8.GetString(bytes: slice)
             .Split(separator: '\n', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
             .TakeLast(count: lines)
             .ToArray();

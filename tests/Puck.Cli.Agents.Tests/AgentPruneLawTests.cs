@@ -137,6 +137,28 @@ public sealed class AgentPruneLawTests {
         Assert.Equal(expected: ["b1", "b2"], actual: scratch.Store.Runs().Select(selector: static run => run.Id));
     }
 
+    [Fact]
+    public void A_lost_run_ages_from_its_last_heartbeat_before_its_launch() {
+        using var scratch = new ScratchStore();
+        var clock = new VirtualClock(start: DateTimeOffset.UtcNow);
+        var runs = new AgentRuns(clock: clock, store: scratch.Store);
+        var start = clock.GetUtcNow();
+
+        scratch.Claim(at: start, id: "lost-with-beat", supervisor: (int.MaxValue, 0), turn: 1);
+        clock.Advance(by: TimeSpan.FromDays(days: 6));
+        scratch.Beat(at: clock.GetUtcNow(), id: "lost-with-beat", turn: 1);
+        clock.Advance(by: TimeSpan.FromDays(days: 2));
+        // Launched 8 days ago, but its last heartbeat was 2 days ago: kept at --days 7.
+        var kept = runs.Prune(age: TimeSpan.FromDays(days: 7), cancellationToken: Token, dryRun: false);
+
+        Assert.Empty(collection: kept.Removed);
+        Assert.Empty(collection: kept.Running);
+        clock.Advance(by: TimeSpan.FromDays(days: 5));
+        var pruned = runs.Prune(age: TimeSpan.FromDays(days: 7), cancellationToken: Token, dryRun: false);
+
+        Assert.Equal(expected: ["lost-with-beat"], actual: pruned.Removed);
+    }
+
     private static void Ended(ScratchStore scratch, string id, DateTimeOffset at, string? relayOf = null) {
         Assert.True(condition: scratch.Store.TryCreate(run: (scratch.Run(created: at, id: id) with { RelayOf = relayOf })));
         scratch.Claim(at: at, id: id, supervisor: (int.MaxValue, 0), turn: 1);

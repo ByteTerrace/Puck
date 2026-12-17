@@ -37,7 +37,10 @@ internal sealed class AgentPruning(AgentRunStore store, AgentTurns turns) {
                 running.Add(item: run.Id);
                 continue;
             }
-            var ended = (end?.EndedUtc ?? store.Turn(id: run.Id, turn: turn)?.CreatedUtc ?? run.CreatedUtc);
+            var ended = (end?.EndedUtc
+                ?? ((turn > 0) ? store.Summary(id: run.Id, turn: turn)?.BeatUtc : null)
+                ?? ((turn > 0) ? store.Turn(id: run.Id, turn: turn)?.CreatedUtc : null)
+                ?? run.CreatedUtc);
 
             if ((now - ended) >= age) { eligible.Add(item: run.Id); }
         }

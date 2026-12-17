@@ -475,7 +475,7 @@ public static class AgentsCommand {
         command.Detail(detail: """
             Use: puck agents prune --days <n> [--dry-run] [--json]
             A chain with a leg still running or one that ended more recently is kept whole. A lost
-            run's age counts from its latest turn's launch. Worktrees, branches and commits are left alone.
+            run's age counts from its last heartbeat or, without one, its latest turn's launch. Worktrees, branches and commits are left alone.
             Pruning needs exclusive access. If the store is busy, retry after the operation finishes.
             Exit codes: 0 pruned (or nothing to prune); 1 busy or a run could not be removed; 2 refused (not in a git
             repository).

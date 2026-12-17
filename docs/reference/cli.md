@@ -6508,7 +6508,7 @@ repository, unknown `<id>` or no turn launched).
 `puck agents prune --days <n> [--dry-run] [--json]` removes from the run store
 every record and log of the runs whose latest turn ended at least `<n>` days
 ago (`0` through `10675199` days, measured on the CLI's clock). A lost run's age counts
-from its latest turn's claim. A run whose latest turn is `running` is never
+from its last heartbeat or, without one, its latest turn's claim. A run whose latest turn is `running` is never
 removed. A relay's legs (runs linked by `relayOf`) qualify together. A chain
 with a leg still running or one that ended more recently is kept whole.
 Deletion needs exclusive access to `.prune.lock` while selecting and removing
