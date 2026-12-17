@@ -105,21 +105,19 @@ public abstract partial class AgentCli {
         // Each turn reports the session's running total.
         protected override bool UsageIsCumulative => true;
 
-        // input_tokens counts the whole prompt, the cache's reads among it: every recorded report's cached_input_tokens is
-        // below its input_tokens, and Codex's own non-cached count subtracts them. Codex reads cache_write_input_tokens from
-        // the same breakdown of the input (the Responses API's input_tokens_details) as its reads, so writes are taken to be
-        // among the input too; no recorded report has written any, so no count confirms it. A report without the write
-        // member leaves writes unknown and fresh input as Codex counts it, the input not read from the cache.
+        // Codex counts non-cached input as input minus reads. It exposes writes separately
+        // but does not say whether those tokens overlap the non-cached count. Preserve a
+        // nonzero write count without guessing how much of the remainder is fresh.
         protected override AgentTokens Tokens(JsonElement usage) {
             var reads = Count(member: "cached_input_tokens", node: usage);
             var writes = Count(member: "cache_write_input_tokens", node: usage);
-            var fresh = (Count(member: "input_tokens", node: usage) - reads - (writes ?? 0));
+            var fresh = (Count(member: "input_tokens", node: usage) - reads);
 
             // A report that counts more cache than input says nothing reliable of its fresh input.
             return new AgentTokens(
                 CacheReads: reads,
                 CacheWrites: writes,
-                FreshInput: ((fresh >= 0) ? fresh : null),
+                FreshInput: (((fresh >= 0) && (writes is null or 0)) ? fresh : null),
                 Output: Count(member: "output_tokens", node: usage)
             );
         }

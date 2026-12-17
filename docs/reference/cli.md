@@ -6547,10 +6547,11 @@ running), `tokens`, `commits` and `linesChanged`, `converged`,
   for Codex and Antigravity. A turn without usage leaves the previous counts
   intact.
 - Claude Code reports `input_tokens` (fresh), `cache_creation_input_tokens`
-  and `cache_read_input_tokens` apart. Codex's `input_tokens` includes
-  `cached_input_tokens` (reads) and `cache_write_input_tokens` (writes), so
-  fresh input is what remains; a report without the write member leaves writes
-  null. Antigravity's `input_tokens` excludes `cache_read_tokens`, and it
+  and `cache_read_input_tokens` apart. Codex's non-cached input is
+  `input_tokens` less `cached_input_tokens` (reads). A missing
+  `cache_write_input_tokens` leaves writes null. A nonzero write count
+  leaves fresh input null because the report does not establish how many
+  writes overlap non-cached input. Antigravity's `input_tokens` excludes `cache_read_tokens`, and it
   reports no cache writes.
 - A run's changes run from its `baseCommit` to its last turn's `endCommit`,
   else to the start of the next run created in its worktree after it ended,

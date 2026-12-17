@@ -113,8 +113,8 @@ its launch. The report asks
 read from Git once and kept in `.claude/agents/<id>/own-change.json`.
 The leg owns non-merge commits on the first-parent path, excluding jumps
 that its HEAD reflog records as fast-forwards. Lines are the net additions
-and deletions in each stretch between imports. Older `change.json` figures
-included merged history and are ignored.
+and deletions in each stretch between imports. The store ignores older
+figures that included merged history.
 `AgentRuns.SettleAsync`, which follows every recorded end (the supervisor's,
 `stop`'s and a failed launch's), keeps the range to the turn's `endCommit` while
 the worktree and branch still answer, so removing either, or collecting the

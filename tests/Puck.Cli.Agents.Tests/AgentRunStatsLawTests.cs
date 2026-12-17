@@ -138,7 +138,7 @@ public sealed class AgentRunStatsLawTests {
     [Theory]
     [InlineData("claude", """{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"input_tokens":202,"cache_creation_input_tokens":252699,"cache_read_input_tokens":17728368,"output_tokens":76142,"output_tokens_details":{"thinking_tokens":34638}}}""", 202L, 252699L, 17728368L, 76142L)]
     [InlineData("agy", """{"event":"result","result":{"status":"SUCCESS","response":"done","usage":{"input_tokens":435168,"output_tokens":49665,"thinking_tokens":22899,"cache_read_tokens":6278528,"total_tokens":484833}}}""", 435168L, null, 6278528L, 49665L)]
-    [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":100,"output_tokens":50,"reasoning_output_tokens":10}}""", 300L, 100L, 600L, 50L)]
+    [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":100,"output_tokens":50,"reasoning_output_tokens":10}}""", null, 100L, 600L, 50L)]
     [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"output_tokens":50,"reasoning_output_tokens":10}}""", 400L, null, 600L, 50L)]
     [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":null,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":42}}""", null, 0L, 600L, 42L)]
     [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":20,"cache_write_input_tokens":0,"output_tokens":42}}""", null, 0L, 20L, 42L)]
