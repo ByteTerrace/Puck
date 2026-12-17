@@ -482,6 +482,9 @@ scripted driver depends on them:
      narrower (`world.spawn` → `world.population.spawn`);
   6. the same words under another namespace (`host.window` → `world.window`).
 
+  When nothing in the written namespace fits, every namespace is searched
+  (`world.teleport` → `body.pose`, which teleports a body).
+
   Only the nearest and what stands one step behind it are named, at most four. A
   clause many verbs take (`[instance:<name>]`) or a word many purposes hold is
   no evidence for any of them. When nothing is near, the line says that no verb

@@ -1510,7 +1510,7 @@ public sealed partial class CommandRegistry {
     // (CommandNearestVerbs).
     private string AnswerGuess(string written, int slot, Func<CommandMetadata, bool>? authorize) =>
         ((m_verbCatalog?.Invoke(arg: written) is { } absent) && ((authorize is null) || authorize(absent)))
-            ? $"this host does not register it; another boot shape (a rendered World) does{((absent.Forms is { Count: > 0 } forms) ? $", as {absent.Name} {string.Join(separator: " | ", values: forms)}" : string.Empty)}"
+            ? $"this host does not register it; another boot shape (a rendered World, started windowed) does{((absent.Forms is { Count: > 0 } forms) ? $", as {absent.Name} {string.Join(separator: " | ", values: forms)}" : string.Empty)}"
             : CommandNearestVerbs.Answer(candidates: SuggestedVerbs(authorize: authorize, slot: slot), written: written);
     // The verbs a refusal may suggest: every one help lists for the slot, the registered verbs with their forms and the
     // slot's authored commands with their usage, each with the purpose its description opens with, less any the session

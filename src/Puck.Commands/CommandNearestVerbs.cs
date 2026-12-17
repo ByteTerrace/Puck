@@ -15,8 +15,8 @@ namespace Puck.Commands;
 /// as a namespace is words alone. How near a verb is to it, nearest first, is a <see cref="Nearness"/>.</para>
 /// <para>Only the nearest and what stands one step behind it are answered, at most <see cref="MaxSuggestions"/>, so one
 /// good answer is not buried under passing matches. Within a step a verb that only reads comes before one that changes
-/// something, then one whose purpose speaks the word sooner, then ordinal order, so the same registry answers the same
-/// line the same way. Evidence many verbs share (a clause a dozen take, such as <c>[instance:&lt;name&gt;]</c>, or a word
+/// something, then one whose purpose speaks the word sooner, then one whose purpose is shorter and so more about it, then
+/// ordinal order, so the same registry answers the same line the same way. Evidence many verbs share (a clause a dozen take, such as <c>[instance:&lt;name&gt;]</c>, or a word
 /// dozens of purposes hold) says nothing of any one of them and is not evidence. Each suggestion carries its verb's
 /// purpose, so a guess several verbs could answer is left to the caller to settle instead of being settled
 /// wrongly.</para>
@@ -65,7 +65,7 @@ internal static class CommandNearestVerbs {
     /// <param name="Purpose">What it does, in a clause (<see cref="PurposeOf"/>).</param>
     internal readonly record struct Candidate(string Name, string? Grammar, CommandForms? Forms, string Purpose);
 
-    private readonly record struct Suggestion(string Text, string Key, Nearness Nearness, bool Reads, int Spoken);
+    private readonly record struct Suggestion(string Text, string Key, Nearness Nearness, bool Reads, int Spoken, int PurposeWords);
 
     // A guess read against the registry: its segments, the namespace it names (null when no verb uses it), and its words.
     private readonly record struct Guess(string[] Segments, string? Space, string[] Words);
@@ -99,8 +99,12 @@ internal static class CommandNearestVerbs {
         if (segments.Length == 0) { return []; }
 
         var space = (((segments.Length > 1) && verbs.Any(predicate: verb => IsIn(space: segments[0], verb: verb.Name))) ? segments[0] : null);
-        var found = Find(guess: new Guess(Segments: segments, Space: space, Words: WordsOf(segments: ((segments.Length > 1) ? segments[1..] : segments))), verbs: verbs);
+        var guess = new Guess(Segments: segments, Space: space, Words: WordsOf(segments: ((segments.Length > 1) ? segments[1..] : segments)));
+        var found = Find(guess: guess, verbs: verbs);
 
+        // The namespace was the wrong part of the guess when nothing in it fits: world.teleport is after body.pose, which
+        // teleports a body.
+        if ((found.Count == 0) && (space is not null)) { found = Find(guess: (guess with { Space = null }), verbs: verbs); }
         // A first segment no verb uses as a namespace may name what the guess is about (channel.logical, body.channels); a
         // verb that only speaks of it does not answer the rest.
         if ((found.Count == 0) && (segments.Length > 1) && (space is null)) {
@@ -114,6 +118,7 @@ internal static class CommandNearestVerbs {
             .OrderBy(keySelector: static suggestion => suggestion.Nearness)
             .ThenByDescending(keySelector: static suggestion => suggestion.Reads)
             .ThenBy(keySelector: static suggestion => suggestion.Spoken)
+            .ThenBy(keySelector: static suggestion => suggestion.PurposeWords)
             .ThenBy(keySelector: static suggestion => suggestion.Key, comparer: StringComparer.Ordinal)
             .Take(count: MaxSuggestions)
             .Select(selector: static suggestion => suggestion.Text)];
@@ -154,6 +159,7 @@ internal static class CommandNearestVerbs {
         void Offer(Candidate verb, Nearness nearness, string? grammar = null) => found.Add(item: new Suggestion(
             Key: verb.Name,
             Nearness: nearness,
+            PurposeWords: WordsIn(text: verb.Purpose).Length,
             Reads: Reads(purpose: verb.Purpose),
             Spoken: spoken.GetValueOrDefault(defaultValue: int.MaxValue, key: verb.Name),
             Text: Describe(grammar: (grammar ?? verb.Grammar), purpose: verb.Purpose, verb: verb.Name)
@@ -249,6 +255,7 @@ internal static class CommandNearestVerbs {
     private static Suggestion Family(string prefix, int count, Nearness nearness) => new(
         Key: prefix,
         Nearness: nearness,
+        PurposeWords: 0,
         Reads: true,
         Spoken: 0,
         Text: $"{prefix}.* ({count} verbs, `help {prefix}.`)"

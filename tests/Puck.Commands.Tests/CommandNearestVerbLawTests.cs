@@ -38,7 +38,7 @@ public sealed class CommandNearestVerbLawTests {
     // The verbs of that name, the one that lists them first; never the many that take the word in a clause.
     [InlineData("world.instances", "world.instance.status world.instance.seats world.rate")]
     [InlineData("world.seats", "world.instance.seats")]
-    [InlineData("seat", "world.instance.seats")]
+    [InlineData("seat", "world.instance.seats player.calibrate")]
     // A keyword that leads another verb's form is answered as that form.
     [InlineData("world.residency", "world.wait")]
     [InlineData("world.bake", "world.wait")]
@@ -52,6 +52,11 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.journal", "world.status")]
     [InlineData("day", "gallery.time")]
     [InlineData("body.teleport", "body.pose")]
+    // Nothing in the guessed namespace does it, and a verb of another says it does.
+    [InlineData("world.teleport", "body.pose")]
+    [InlineData("world.day", "gallery.time")]
+    // Of two purposes that speak the word as soon, the shorter is more about it.
+    [InlineData("input", "body.rig player.signal player.calibrate")]
     // A first segment that is no namespace was a word too.
     [InlineData("channel.logical", "body.channels")]
     // The same name in another number or with a slip of the finger.
@@ -62,7 +67,7 @@ public sealed class CommandNearestVerbLawTests {
     // A clause only one verb takes.
     [InlineData("host.match", "host.log")]
     [InlineData("help host.category", "host.log")]
-    [InlineData("help seats", "world.instance.seats")]
+    [InlineData("help seats", "world.instance.seats player.calibrate")]
     public void AnUnknownVerbNamesTheVerbsThatDoWhatWasAsked(string typed, string verbs) {
         Assert.Equal(actual: string.Join(separator: ' ', value: Ask(typed: typed).Verbs), expected: verbs);
     }
@@ -114,9 +119,9 @@ public sealed class CommandNearestVerbLawTests {
             : null));
         Assert.Equal(
             actual: registry.Submit(line: "world.detail 2").Output,
-            expected: "[wire.reject: unknown command 'world.detail' — this host does not register it; another boot shape (a rendered World) does, as world.detail [auto|<level>|status]]"
+            expected: "[wire.reject: unknown command 'world.detail' — this host does not register it; another boot shape (a rendered World, started windowed) does, as world.detail [auto|<level>|status]]"
         );
-        Assert.Contains(actualString: registry.Submit(line: "help world.detail").Output, expectedSubstring: "another boot shape (a rendered World) does");
+        Assert.Contains(actualString: registry.Submit(line: "help world.detail").Output, expectedSubstring: "another boot shape (a rendered World, started windowed) does");
         Assert.Contains(actualString: registry.Submit(line: "world.pause").Output, expectedSubstring: "nearest: world.rate pause");
     }
 
@@ -225,6 +230,8 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb("go.pass", "Passes for a side on its turn at a game station's Go");
             yield return Verb("go.resign", "Resigns a game station's Go for a side, whoever's turn it is");
             yield return Verb("host.log", "Reads the recent lines this World wrote to stdout and stderr", [.. LogForms.Forms]);
+            yield return Verb("player.calibrate", "Sets a seat's input latency calibration", "<seconds> [seat]");
+            yield return Verb("player.signal", "Synthesizes one raw input signal", "<source> <press|release|value>");
             foreach (var game in (string[])["domino", "hearts", "klondike", "poker"]) { yield return Verb($"{game}.match", $"Starts a new match of {game} at a game station"); }
             yield return Verb("pipeline.step", "Pauses and advances exactly one pipeline frame by 1/60 second", "<name>");
             foreach (var accepting in (string[])["world.adjacencies", "world.attachments", "world.destinations", "world.grants", "world.placements", "world.portals"]) {
