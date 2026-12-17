@@ -51,6 +51,27 @@ public sealed class AgentContractLawTests {
 
         Valid(schema: AgentJson.ProbeSchema, value: AgentJson.Element(report: report));
     }
+    // The Operator's probe holds every run's brief status; its text names each run on a line of its own and leaves what the
+    // run said to the report, so the text grows by a line a run however long the runs' messages are.
+    [Fact]
+    public void A_probe_text_names_each_run_on_one_line_and_leaves_what_it_said_to_the_report() {
+        AgentStatus Run(string id, AgentRunState state) => new(Activity: "step", Cli: AgentCli.Codex, CreatedUtc: DateTimeOffset.UnixEpoch, Detached: null,
+            Effort: null, EndedUtc: null, Error: null, Events: 3, ExitCode: null, Id: id, Machine: "m", Message: $"{id} said\nmuch more", Model: null,
+            PeakCommitGb: null, QuietMinutes: null, RelayOf: null, Session: null, StartedUtc: null, State: state, Turn: 1, Usage: null, Worktree: "w");
+        AgentStatus[] all = [Run(id: "one", state: AgentRunState.Succeeded), Run(id: "two", state: AgentRunState.Running)];
+        var report = new AgentProbeReport(
+            Clis: [new AgentCliReport(Default: null, Installed: false, Models: null, Name: "agy", Product: "Antigravity", Path: null, SignedIn: null, Version: null)],
+            Machine: new AgentMachineReport(Cores: 8, CpuPercent: 1, FreeDiskGb: 1, FreeMemoryGb: 1, GpuHolder: null, GpuMemoryGb: null, GpuMemoryUsedGb: null,
+                Leases: [], MemoryGb: 16, Name: "m", Os: "os"),
+            Runs: new AgentProbeRuns(All: all, Running: [], Store: "s")
+        );
+        var lines = AgentText.Describe(report: report).Split(separator: '\n');
+
+        Assert.Equal(expected: [.. all.Select(selector: AgentText.Line)], actual: lines[^2..]);
+        Assert.Equal(expected: 4, actual: lines.Length);
+        Assert.DoesNotContain(collection: lines, filter: static line => line.Contains(value: "said", comparisonType: StringComparison.Ordinal));
+        Assert.Equal(expected: "one said\nmuch more", actual: AgentJson.Element(report: report).GetProperty(propertyName: "runs").GetProperty(propertyName: "all")[0].GetProperty(propertyName: "message").GetString());
+    }
     // The schemas name what a caller branches on: every state, every hold reason and every CLI by name, and the members a
     // full status adds.
     [Fact]

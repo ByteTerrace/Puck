@@ -77,7 +77,9 @@ public static class AgentText {
         }
         return text.ToString();
     }
-    /// <summary>Describes a probe report: one line for the machine, one per CLI, then the runs.</summary>
+    /// <summary>Describes a probe report: one line for the machine, one per CLI, then one per run (every run's when the report
+    /// holds them all, else each running one's). What each run said is left to the report itself, so the text grows by a
+    /// line a run however much the runs said.</summary>
     /// <param name="report">The report.</param>
     /// <returns>The text.</returns>
     public static string Describe(AgentProbeReport report) {
@@ -104,7 +106,7 @@ public static class AgentText {
             if (cli.Models is { } models) { text.Append(handler: $"; models {string.Join(separator: ", ", values: models.Select(selector: static model => model.Slug))}"); }
         }
         if (report.Runs?.All is { } all) {
-            foreach (var status in all) { text.Append(value: '\n').Append(value: Describe(status: status)); }
+            foreach (var status in all) { text.Append(value: '\n').Append(value: Line(status: status)); }
         } else if (report.Runs is { } runs) {
             text.Append(handler: $"\nruns running: {runs.Running.Count}");
             foreach (var run in runs.Running) { text.Append(handler: $"\n  {run.Id} ({run.Cli.Name}) in {run.Worktree}"); }
