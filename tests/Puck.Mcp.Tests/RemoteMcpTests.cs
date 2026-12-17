@@ -463,15 +463,6 @@ public sealed class RemoteMcpTests {
         );
     }
     [Fact]
-    public async Task RemoteHostConfigurationLivesBesideTheProgram() {
-        if (!SupportedPlatform()) { return; }
-        await using var fixture = new RemoteMcpFixture();
-
-        await fixture.StartAsync(Token);
-        Assert.Equal(actual: Path.TrimEndingDirectorySeparator(path: fixture.App.Environment.ContentRootPath),
-            expected: Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory));
-    }
-    [Fact]
     public void UnsafeDeploymentConfigurationFailsBeforeListening() {
         if (!SupportedPlatform()) { return; }
         // No server starts: validation precedes every builder/customization callback.

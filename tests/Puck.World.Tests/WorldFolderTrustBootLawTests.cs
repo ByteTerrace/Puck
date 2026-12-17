@@ -5,6 +5,7 @@ using Puck.Abstractions;
 using Puck.Abstractions.Windowing;
 using Puck.Commands;
 using Puck.Overlays;
+using Puck.Platform;
 using Puck.Testing;
 using Puck.World.Machines;
 using Puck.World.Server;
@@ -67,8 +68,12 @@ public sealed class WorldFolderTrustBootLawTests {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-config-");
         _ = files.WriteText(name: "appsettings.json", text: "invalid host configuration");
         File.WriteAllBytes(bytes: Fixtures.DefaultWorldBytes(), path: files.PathOf(name: "entry.world.json"));
+        // The test output shares Hosting with the silo via the ASP.NET Core framework. Use that same framework
+        // selection for the desktop entry point in this output.
+        var runtime = Path.ChangeExtension(path: typeof(WorldFolderTrustBootLawTests).Assembly.Location, extension: "runtimeconfig.json");
         var run = await ChildProcess.RunAsync(
-            arguments: [typeof(WorldBootComposition).Assembly.Location, "--world", "entry.world.json", "--headless", "--devices", "none", "--state-dir", "state", "--workers", "1", "--exit-after-seconds", "3"],
+            arguments: ["exec", "--runtimeconfig", runtime, typeof(WorldBootComposition).Assembly.Location, "--world", "entry.world.json",
+                "--headless", "--devices", "none", "--state-dir", "state", "--cache-dir", "cache", "--workers", "1", "--exit-after-seconds", "3"],
             cancellationToken: TestContext.Current.CancellationToken,
             fileName: "dotnet",
             input: "world.status\nquit\n",
@@ -78,6 +83,14 @@ public sealed class WorldFolderTrustBootLawTests {
 
         Assert.True(condition: (run.ExitCode == 0), userMessage: run.Stderr);
         Assert.Contains(actualString: run.Stdout, expectedSubstring: " account saved ");
+    }
+    [Fact]
+    public void AnOrdinaryBootHasNoCameraOrDesktopCaptureService() {
+        // Check the selected backends without enumerating or opening any devices.
+        WorldBootCompositionLawTests.WithHeadlessHost(definition: Document(listen: null), inspect: static services => {
+            Assert.IsType<NullCameraCaptureService>(@object: services.GetRequiredService<ICameraCaptureService>());
+            Assert.IsType<NullNativeImageCaptureService>(@object: services.GetRequiredService<INativeImageCaptureService>());
+        });
     }
     [Theory]
     [InlineData(true)]
