@@ -254,9 +254,6 @@ pads and its file exactly as they were and only stops feeding the pads. The
 directory therefore also reads the per-game setting from the player's
 `localconfig.vdf` and then reads the controllers directly. Steam writes that
 file in its own time, so a change can take until Steam's next restart to show.
-The launch options
-`SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=0 SDL_GAMECONTROLLER_IGNORE_DEVICES= %command%`
-have the same effect at once.
 
 **What is written.** The transport decides it, not the parser
 (`HidWriteScope`). A controller the engine owns takes everything. One that Steam
@@ -300,24 +297,10 @@ little-endian sensor words and the converted acceleration in g and angular
 velocity in rad/s. This lets a player or developer compare signs with a known
 movement during ordinary play. No button history or controller serial is recorded.
 
-`src/Puck.Platform.Linux/SteamInput/controller_neptune_puck.vdf` is the layout for the
-standard world. It keeps the pad controls as they are and adds what the standard
-world otherwise needs a keyboard or a mouse for:
-
-| On the Deck | Sends | Does |
-|---|---|---|
-| L4, L5 | Mouse wheel | Zoom in, zoom out |
-| R4 | Middle mouse button | Reset the camera |
-| R5 | `` ` `` | Open the console, or a terminal's command line |
-| Right trackpad, and its click | Mouse, and the left button | Point, and tap |
-| Left trackpad menu | `H` `-` `=` `C` `R` `F` `V` `B` `T` `Tab` `Y` `K` `L` | The editor's actions without a pad button, each labelled with its key |
-
-To use it, copy the file to `~/.steam/steam/controller_base/templates/` in Desktop
-Mode, restart Steam, and pick **Puck** under Templates in the game's controller
-settings. Steam's keyboard (Steam + X) types text. A player who changes the layout
-keeps every other part of this. Native play without Steam has no layout, so there the
-keyboard-only actions in the table need a world that binds the back buttons
-(`gamepad.leftUpperGrip` and its kin) or the trackpads.
+The [standard controls](../../worlds/standard/README.md#playing-with-a-pad)
+use the virtual pad alone, including the editor and the pointer. Steam may
+send additional keys or mouse events from the trackpads or rear buttons.
+Puck requires no template or per-game setup.
 
 ### Motion fusion
 

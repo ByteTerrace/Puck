@@ -53,6 +53,7 @@ let barSlots = [
   "gamepad.rightShoulder"
   "gamepad.rightStickPress"
   "gamepad.back"
+  "gamepad.start"
 ]
 
 // The play wheel's one ring: the sectors the neutral controls need. A sector's id names its label and icon

@@ -2,6 +2,8 @@
 // prototype cycling, placement/removal/take, nudging, rotation, scaling, and undo/redo synced with `world.undo`.
 // Included automatically via `standard.puck`; worlds can override individual channels, icons, or bindings by id.
 
+import "pad-kit"
+
 let toggleSources = ["gamepad.back"]
 
 // How many seats' tools a world holds at once: one cell per row for each body that has built.
@@ -14,6 +16,7 @@ let mono = "jetbrains-mono-regular"
 
 // What each build-page plate shows under its control's cap: a mark for the tool the control works.
 icons [
+  { name: "edit.scrub", label: "SC" }
   { name: "edit.grid", label: "#" }
   { name: "edit.gridMode", label: "GM" }
   { name: "edit.finer", label: "#-" }
@@ -53,6 +56,7 @@ state {
   world {
     // The mark each build-page plate shows, by its binding entry's id: rows of the bar's icon table.
     table barIcons {
+      editHistoryDrag = "edit.scrub"
       editGrid = "edit.grid"
       editGridMode = "edit.gridMode"
       editGridFiner = "edit.finer"
@@ -439,7 +443,7 @@ bindingOverlays [
     id: "editor"
     document {
       version: "puck.input.bindings.v1"
-      modifiers []
+      modifiers: padModifiers
       contexts [
         { family: "state:building", state: "1", group: "build" }
       ]
@@ -457,9 +461,11 @@ bindingOverlays [
           group: "build"
           page {
             id: "build"
-            label: "Build {state.buildHeld.$body} | grid {state.buildPitch.$body} | snap {state.buildSnapWord.$body} | {state.buildSelected.$body}"
+            label: "Build {state.buildHeld.$body} | grid {state.buildPitch.$body} | snap {state.buildSnapWord.$body} | {state.buildSelected.$body} | LT Grid   RT Pieces   View Play"
             entries [
-              { id: "build", channel: "build", label: "Play", scale: 1, sources: toggleSources }
+              { id: "play", channel: "build", label: "Play", scale: 1, sources: toggleSources }
+              { id: "move", command: "player.move", label: "Move", sources ["gamepad.leftStick"] }
+              { id: "look", command: "player.look", label: "Aim", sources ["gamepad.rightStick"] }
               {
                 id: "editGrid"
                 channel: "editGrid"
@@ -534,9 +540,10 @@ bindingOverlays [
                 id: "editUndo"
                 command: "world.undo"
                 label: "Undo"
+                activateOn: Started
                 sources ["keyboard.z", "gamepad.rightStickPress"]
               }
-              { id: "editRedo", command: "world.redo", label: "Redo", sources ["keyboard.y"] }
+              { id: "editRedo", command: "world.redo", label: "Redo", activateOn: Started, sources ["keyboard.y"] }
               {
                 id: "editNudgeLeft"
                 channel: "editNudgeLeft"
@@ -582,6 +589,46 @@ bindingOverlays [
               { id: "editScaleDown", channel: "editScaleDown", label: "Smaller", scale: 1, sources ["keyboard.k"] }
               { id: "editScaleUp", channel: "editScaleUp", label: "Larger", scale: 1, sources ["keyboard.l"] }
               { id: "editHistoryDrag", command: "world.history.drag", label: "Scrub", sources ["mouse.button1"] }
+            ]
+          }
+        }
+        {
+          chord ["lt"]
+          group: "build"
+          page {
+            id: "build-grid"
+            inherits: "build"
+            label: "Grid   Y Mode   X Align   Left/Right Pitch   Up/Down Height   LB/RB Size   Menu Console"
+            entries [
+              { id: "editGridMode", channel: "editGridMode", label: "Grid mode", scale: 1, sources: padNorth }
+              { id: "editSnapReference", channel: "editSnapReference", label: "Align", scale: 1, sources: padWest }
+              { id: "editGridFiner", channel: "editGridFiner", label: "Finer", scale: 1, sources: padLeft }
+              { id: "editGridCoarser", channel: "editGridCoarser", label: "Coarser", scale: 1, sources: padRight }
+              { id: "editNudgeUp", channel: "editNudgeUp", label: "Up", scale: 1, sources: padUp }
+              { id: "editNudgeDown", channel: "editNudgeDown", label: "Down", scale: 1, sources: padDown }
+              { id: "editScaleDown", channel: "editScaleDown", label: "Smaller", scale: 1, sources: padLeftShoulder }
+              { id: "editScaleUp", channel: "editScaleUp", label: "Larger", scale: 1, sources: padRightShoulder }
+              { id: "console", label: "Console", command: "console", activateOn: Started, sources ["gamepad.start"] }
+            ]
+          }
+        }
+        {
+          chord ["rt"]
+          group: "build"
+          page {
+            id: "build-pieces"
+            inherits: "build"
+            label: "Pieces   LB/RB Cycle   A Select   X Pick   Y Take   R3 Redo   LS + B Scrub"
+            entries [
+              { id: "editHoldPrevious", channel: "editHoldPrevious", label: "Previous", scale: 1, sources: padLeftShoulder }
+              { id: "editHoldNext", channel: "editHoldNext", label: "Next", scale: 1, sources: padRightShoulder }
+              { id: "editSelect", channel: "editSelect", label: "Select", scale: 1, sources: padSouth }
+              { id: "editPick", channel: "editPick", label: "Pick", scale: 1, sources: padWest }
+              { id: "editTake", channel: "editTake", label: "Take", scale: 1, sources: padNorth }
+              { id: "editRedo", command: "world.redo", label: "Redo", activateOn: Started, sources: padRightStick }
+              { id: "point", command: "player.pointer.move", label: "Point", sources ["gamepad.leftStick"] }
+              { id: "editHistoryDrag", command: "world.history.drag", label: "Scrub", sources: padEast }
+              { id: "press", command: "player.pointer.press", sources: padEast }
             ]
           }
         }

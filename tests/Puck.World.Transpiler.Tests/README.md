@@ -1,6 +1,6 @@
 # Puck.World.Transpiler.Tests
 
-This xUnit v3 suite targets `net11.0` and checks the `.puck` world vocabulary pipeline. Parser, lowering, emitter, formatter, decompiler, linter, diagnostics, LSP, lambda, machine, shape, sugar, source-position, and round-trip tests cover canonical source fidelity and compiled world output. No law here reads a world package under `worlds/`: those worlds prove themselves with their own `test` blocks.
+This xUnit v3 suite targets `net11.0` and checks the `.puck` world vocabulary pipeline. Parser, lowering, emitter, formatter, decompiler, linter, diagnostics, LSP, lambda, machine, shape, sugar, source-position, and round-trip tests cover canonical source fidelity and compiled world output. `StandardControlsReachLawTests` compiles `worlds/standard/standard.puck`, lifts shared bindings, composes the pages and drives each group with plain pad signals. It checks the original actions, including held chords, signed zoom and wheel steps, against those live resolutions.
 
 `ModuleExpansionTests` covers typed source modules, aliased and nested `use` expansion, export requirements,
 recursive namespace rewriting, collision refusals, bounded recursion, source origins, and formatter preservation.

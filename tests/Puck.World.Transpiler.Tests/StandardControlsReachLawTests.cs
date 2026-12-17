@@ -1,32 +1,18 @@
-using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
+using System.Numerics;
+using System.Text.Json;
+using Puck.Commands;
 using Xunit;
 
 namespace Puck.World.Transpiler.Tests;
 
-/// <summary>
-/// CONTRACT UNDER TEST: a Steam Deck reaches every action the standard world's controls and editor bind, with no keyboard or
-/// mouse. Each action either has a pad control on its own page, or a key or mouse input that the Deck's Steam Input layout
-/// (<c>src/Puck.Platform.Linux/SteamInput/controller_neptune_puck.vdf</c>) puts on a back button or a trackpad.
-/// </summary>
-public sealed partial class StandardControlsReachLawTests {
-    // Steam's names for keys Puck spells another way; a letter is the same in both.
-    private static readonly Dictionary<string, string> SourceByBinding = new(comparer: StringComparer.Ordinal) {
-        ["key_press BACK_TICK"] = "keyboard.backtick",
-        ["key_press DASH"] = "keyboard.minus",
-        ["key_press EQUALS"] = "keyboard.equals",
-        ["key_press TAB"] = "keyboard.tab",
-        ["mouse_button LEFT"] = "mouse.button1",
-        ["mouse_button MIDDLE"] = "mouse.button3",
-        ["mouse_wheel SCROLL_DOWN"] = "mouse.wheel",
-        ["mouse_wheel SCROLL_UP"] = "mouse.wheel",
-    };
-
-    // The right button's drag turns the camera and the body with it, which the right stick does.
-    private static readonly HashSet<string> ReachedAnotherWay = ["player.steer"];
-
-    [GeneratedRegex("\"binding\"\\s+\"(?<input>[a-z_]+ [A-Za-z0-9_]+)")]
-    private static partial Regex LayoutBinding { get; }
+/// <summary>Drive the composed pages with only the controls Steam's ordinary virtual pad can send.
+/// Check the duties before composition so a shadowed binding cannot disappear from the test.</summary>
+public sealed class StandardControlsReachLawTests {
+    private static readonly string[] Buttons = [
+        "buttonSouth", "buttonEast", "buttonWest", "buttonNorth", "leftShoulder", "rightShoulder",
+        "leftStickPress", "rightStickPress", "dpadLeft", "dpadRight", "dpadUp", "dpadDown", "back", "start",
+        "leftStick", "rightStick", "leftTrigger", "rightTrigger",
+    ];
 
     private static string RepositoryRoot {
         get {
@@ -40,66 +26,112 @@ public sealed partial class StandardControlsReachLawTests {
         }
     }
 
-    private static HashSet<string> LayoutSources() {
-        var layout = File.ReadAllText(path: Path.Combine(RepositoryRoot, "src", "Puck.Platform.Linux", "SteamInput", "controller_neptune_puck.vdf"));
-        var sources = new HashSet<string>(comparer: StringComparer.Ordinal);
+    private static IReadOnlyList<CommandBinding> Signal(PagedInputBindings pad, string control, bool down = true) {
+        var value = control switch {
+            "leftStick" or "rightStick" => CommandValue.Axis(value: (down ? Vector2.UnitX : Vector2.Zero)),
+            "leftTrigger" or "rightTrigger" => CommandValue.Axis(value: (down ? 1f : 0f)),
+            _ => CommandValue.Digital(active: down),
+        };
+        var signal = new InputSignal(
+            DeviceId: default,
+            Phase: (down ? ((value.Kind == CommandValueKind.Digital) ? CommandPhase.Started : CommandPhase.Active) : CommandPhase.Completed),
+            Source: $"gamepad.{control}",
+            Value: value
+        );
 
-        foreach (Match match in LayoutBinding.Matches(input: layout)) {
-            var input = match.Groups["input"].Value;
+        return pad.Resolve(pressesWithheld: false, signal: in signal, slot: 0) ?? [];
+    }
 
-            if (SourceByBinding.TryGetValue(key: input, value: out var source)) {
-                _ = sources.Add(item: source);
-            } else if (input.StartsWith(comparisonType: StringComparison.Ordinal, value: "key_press ") && (input.Length == 11)) {
-                _ = sources.Add(item: $"keyboard.{char.ToLowerInvariant(c: input[10])}");
-            } else {
-                Assert.StartsWith(actualString: input, expectedStartString: "xinput_button ");
-            }
+    private static PagedInputBindings Open(CompiledBindingProfile profile, string group, string? modifier) {
+        var pad = new PagedInputBindings(profile: profile);
+
+        _ = pad.SetActiveGroup(group: group, slot: 0);
+        if (modifier is not null) {
+            _ = Signal(control: modifier, pad: pad);
         }
 
-        return sources;
+        return pad;
     }
-    private static string ActionOf(JsonNode entry) => $"{(entry["channel"] ?? entry["command"])} {entry["scale"]} {entry["text"]}";
-    private static string[] SourcesOf(JsonNode entry) => [.. (entry["sources"]?.AsArray() ?? []).Select(selector: static source => source!.GetValue<string>())];
 
-    [InlineData("controls.puck", 40)]
-    [InlineData("editor.puck", 25)]
-    [Theory]
-    public void Every_action_has_a_pad_control_or_a_place_on_the_Decks_layout(string module, int atLeast) {
-        var document = WorldCompileSession.Shared.CompileFile(
+    [Fact]
+    public void Every_action_survives_composition_on_a_plain_pad() {
+        var json = WorldCompileSession.Shared.CompileFile(
             cancellationToken: TestContext.Current.CancellationToken,
-            path: Path.Combine(RepositoryRoot, "worlds", "standard", module)
+            path: Path.Combine(RepositoryRoot, "worlds", "standard", "standard.puck")
         ).RequireJson();
-        var layout = LayoutSources();
-        var entries = 0;
-        var unreached = new List<string>();
+        var documents = json["bindingOverlays"]!.AsArray().Select(selector: static row =>
+            JsonSerializer.Deserialize(json: row!["document"]!.ToJsonString(), jsonTypeInfo: WorldJsonContext.Default.BindingProfileDocument)!
+        ).ToArray();
+        BindingProfileDocument?[] layers = [null, .. documents];
+        layers[0] = WorldBindingEveryGroup.Lift(layers: layers.AsSpan(start: 1));
+        var profile = BindingProfile.Compile(document: WorldBindingComposer.Compose(layers));
+        var rows = documents.SelectMany(selector: static document => document.Chords).ToArray();
+        var missing = new List<string>();
 
-        foreach (var overlay in document["bindingOverlays"]!.AsArray()) {
-            foreach (var chord in (overlay!["document"]?["chords"]?.AsArray() ?? [])) {
-                if (chord!["page"] is not { } page) {
+        foreach (var group in new[] { "play", "build", "pilot", "tabletop" }) {
+            var reached = new HashSet<CommandBinding>();
+            var pages = new HashSet<string>(comparer: StringComparer.Ordinal);
+
+            foreach (var modifier in new string?[] { null, "leftTrigger", "rightTrigger", "leftShoulder" }) {
+                foreach (var control in Buttons) {
+                    var pad = Open(group: group, modifier: modifier, profile: profile);
+
+                    _ = pages.Add(item: pad.ViewFor(slot: 0).PageId);
+                    reached.UnionWith(other: Signal(control: control, pad: pad));
+                    reached.UnionWith(other: Signal(control: control, down: false, pad: pad));
+                }
+            }
+
+            void Require(CommandBinding action) {
+                if (reached.Contains(item: action)) {
+                    return;
+                }
+                // A continuous wheel is a pair of single-notch presses. Both directions must work.
+                if ((action.Command is "player.camera.boom" or "player.wheel.scroll") && (action.Value is null) &&
+                    new[] { -1f, 1f }.All(predicate: y => reached.Contains(item: action with {
+                        ActivateOn = CommandPhase.Started,
+                        Value = CommandValue.Axis(value: new Vector2(x: 0f, y: y)),
+                    }))) {
+                    return;
+                }
+                missing.Add(item: $"{group}: {action}");
+            }
+
+            foreach (var row in rows.Where(predicate: row => ((row.Group.Value == group) || (row.Group.Value == "*")))) {
+                if (row.Command is { } chord) {
+                    Require(action: new CommandBinding(
+                        Command: ((chord.Channel is { } channel) ? BindingProfile.ChannelCommandName(channel: channel) : chord.Command!),
+                        ChannelScale: chord.Scale, Mode: chord.Mode, Text: chord.Text, Value: chord.Value
+                    ));
                     continue;
                 }
 
-                var rows = (page["entries"]?.AsArray() ?? []);
-                var onPad = rows
-                    .Where(predicate: static entry => SourcesOf(entry: entry!).Any(predicate: static source => source.StartsWith(comparisonType: StringComparison.Ordinal, value: "gamepad.")))
-                    .Select(selector: static entry => ActionOf(entry: entry!))
-                    .ToHashSet();
-
-                foreach (var entry in rows) {
-                    ++entries;
-
-                    if (
-                        !onPad.Contains(item: ActionOf(entry: entry!)) &&
-                        !SourcesOf(entry: entry!).Any(predicate: layout.Contains) &&
-                        !ReachedAnotherWay.Contains(item: $"{entry!["command"]}")
-                    ) {
-                        unreached.Add(item: $"{page["id"]}: {ActionOf(entry: entry!)} [{string.Join(separator: ", ", value: SourcesOf(entry: entry!))}]");
-                    }
+                if (row.Group.Value != "*") {
+                    Assert.Contains(expected: row.Page!.Id, collection: pages);
+                }
+                foreach (var entry in row.Page!.Entries) {
+                    Require(action: new CommandBinding(
+                        Command: ((entry.Channel is { } target) ? BindingProfile.ChannelCommandName(channel: target) : entry.Command!),
+                        ActivateOn: entry.ActivateOn, ChannelScale: entry.Scale, Mode: entry.Mode, Text: entry.Text, Value: entry.Value,
+                        Component: ((entry.Sources?.Contains(value: "gamepad.leftStick.x") == true) ? AxisComponent.X : null)
+                    ));
                 }
             }
         }
 
-        Assert.True(condition: (entries >= atLeast), userMessage: $"{module} has only {entries} bindings to check");
-        Assert.Empty(collection: unreached);
+        Assert.Empty(collection: missing);
+        foreach (var group in new[] { "play", "build" }) {
+            var pad = Open(group: group, modifier: null, profile: profile);
+            Assert.Equal(expected: "channel.name.build", actual: Assert.Single(collection: Signal(control: "back", pad: pad)).Command);
+            pad = Open(group: group, modifier: "leftTrigger", profile: profile);
+            Assert.Equal(expected: "console", actual: Assert.Single(collection: Signal(control: "start", pad: pad)).Command);
+        }
+
+        var wheel = Open(group: "play", modifier: "leftShoulder", profile: profile);
+        Assert.Equal(expected: "player.wheel.select", actual: Assert.Single(collection: Signal(control: "rightStick", pad: wheel)).Command);
+        Assert.Contains(collection: Assert.Single(collection: wheel.WheelFor(slot: 0)!.Rings).Sectors, filter: static sector => (sector.Command == "console"));
+        var commit = Assert.Single(collection: Signal(control: "leftShoulder", down: false, pad: wheel));
+        Assert.Equal(expected: ("player.wheel.commit", CommandPhase.Completed), actual: (commit.Command, commit.ActivateOn));
+        Assert.Equal(expected: "base", actual: wheel.ViewFor(slot: 0).PageId);
     }
 }
