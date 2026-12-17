@@ -5,7 +5,7 @@ using System.Text;
 namespace Puck.Cli;
 
 /// <summary>One worktree's CLI inputs. Line one of build/cli.inputs is the minimum resolver protocol.
-/// The remaining lines name the roots this checkout builds from, including shared build machinery.</summary>
+/// The remaining lines name the roots the CLI's build reads, as <c>puck generate cli-inputs</c> walks them.</summary>
 public sealed record CliSources(string Checkout, string CommonDirectory, string Key) {
     public const string StoreName = "puck-cli";
     public const string Entry = "Puck.Cli.dll";
@@ -44,15 +44,16 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
     /// <summary>Whether text spells a key of a CLI store: 32 lowercase hexadecimal digits.</summary>
     public static bool IsKey(string? text) => (text is { Length: 32 }) && text.All(predicate: char.IsAsciiHexDigitLower);
 
+    // A worktree from before the launcher contract builds under every root its CLI could read.
+    private const string LegacyInputs = "1\nbuild\nsrc\nlib\nbranding\n.editorconfig\n.gitattributes\n.gitignore\nCodeMetricsConfig.txt\n" +
+        "Directory.Build.props\nDirectory.Build.targets\nDirectory.Build.rsp\nPuck.slnx\nglobal.json\nnuget.config\n";
+
     // Query the index and the worktree concurrently. The index already names every unchanged file by content.
     // Overlay the changed files with the same on-disk blob ids the build stamp uses, irrespective of whether
     // they are staged. A commit, a branch change and a different worktree can all leave these inputs identical.
     public static async Task<CliSources> ReadAsync(string checkout, CancellationToken cancellationToken = default) {
         var manifest = Path.Combine(path1: checkout, path2: Inputs);
-        // A worktree from before the launcher contract still builds under the original input roots.
-        using var reader = File.Exists(path: manifest) ? File.OpenText(path: manifest) :
-            new StreamReader(stream: typeof(CliSources).Assembly.GetManifestResourceStream(name: "cli.inputs")!);
-        var inputs = reader.ReadToEnd().ReplaceLineEndings(replacementText: "\n").TrimEnd().Split(separator: '\n');
+        var inputs = (File.Exists(path: manifest) ? File.ReadAllText(path: manifest) : LegacyInputs).ReplaceLineEndings(replacementText: "\n").TrimEnd().Split(separator: '\n');
 
         if ((inputs.Length < 2) || !int.TryParse(s: inputs[0], out var required) || (required < 1)) {
             throw new InvalidDataException(message: $"{checkout}/{Inputs} must name a launcher protocol and its build inputs.");

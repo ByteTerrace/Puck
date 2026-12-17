@@ -211,9 +211,12 @@ A running command can finish from its existing image and helper while setup
 refreshes them.
 
 The first line of `build/cli.inputs` names the minimum launcher protocol.
-The remaining lines cover the CLI's source and build inputs. The launcher
-reads Git's index and overlays unstaged changes, deletions and untracked
-files. Markdown and ignored outputs have no effect. The key includes the
+The remaining lines are the roots the CLI's build reads, which
+`puck generate cli-inputs` walks from its project graph and
+`puck generate --check` verifies. An edit outside them, such as to the World
+runtime or the dashboard, never rebuilds `puck`. A publication warns when the
+file no longer matches the graph. The launcher reads Git's index under those
+roots and overlays unstaged changes, deletions and untracked files. Markdown and ignored outputs have no effect. The key includes the
 runtime identifier and CI setting. Worktrees with the same inputs share
 a Release build in `puck-cli` under the common Git directory, including
 across commits. `puck --version` reports the version and commit that produced
@@ -1317,7 +1320,7 @@ baseline), `name` and the `command` the gate runs for it.
   suite alone, never the projects that reference it, and every canary only when
   its project is one the World is built from. Build infrastructure reaches every
   suite, and every canary only when the file is an input of the World build: one
-  of the paths the World build key hashes (`WorldArtifactClosure`), which
+  of the paths the World build key hashes (`ProjectClosure`), which
   include every file at the repository root. A shader source or include of a
   project the World is built from chooses the canaries whose documents reach it
   (a post-process package's stage sources with their includes, and the frame
@@ -4136,6 +4139,7 @@ project) run only by name; the gate runs each as a step of its own.
 |---|---|---|
 | [`branding`](#puck-generate-brandingmaintained-assets) | every distributed copy of the maintained branding assets | no |
 | [`browser-parity`](#puck-generate-browser-paritytest-baselines) | the browser cost-report parity baseline | yes |
+| [`cli-inputs`](#installing-the-checkouts-cli-on-path) | `build/cli.inputs`, the roots that key the launcher's CLI build | no |
 | [`library`](#puck-librarythe-standard-library) | `docs/reference/standard-library.md` | no |
 | [`packages`](#puck-generate-packagespublished-nuget-package-report) | the package list in `docs/site/index.html` | no |
 | [`project-map`](../project-map.md#layering) | the layering block of `docs/project-map.md` | no |

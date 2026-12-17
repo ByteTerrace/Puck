@@ -59,7 +59,7 @@ public static class WorldArtifactBuild {
     /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK.</param>
     /// <returns>The arguments.</returns>
     public static string[] Command(bool spirv, bool agility = false) =>
-        [.. CliProjectBuild.Arguments(nodes: Nodes, project: WorldArtifactClosure.WorldProject, publish: true), .. BuildProperties(agility: agility, spirv: spirv)];
+        [.. CliProjectBuild.Arguments(nodes: Nodes, project: ProjectClosure.WorldProject, publish: true), .. BuildProperties(agility: agility, spirv: spirv)];
 
     // The nodes a World build runs projects on. The machine-wide build lease runs one World build at a time, and an edit
     // to a project low in the graph recompiles every project above it, so the build takes half the machine's
@@ -238,7 +238,7 @@ public static class WorldArtifactBuild {
 
         artifact = null;
 
-        var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot);
+        var (roots, _) = ProjectClosure.Walk(repositoryRoot: repositoryRoot);
 
         var keyed = WorldArtifactKey.TryCompute(
             buildArguments: Command(agility: agility, spirv: spirv),
@@ -338,7 +338,7 @@ public static class WorldArtifactBuild {
                     logDirectory: logDirectory,
                     nodes: Nodes,
                     outputDirectory: staging,
-                    project: WorldArtifactClosure.WorldProject,
+                    project: ProjectClosure.WorldProject,
                     properties: properties,
                     publish: true,
                     repositoryRoot: repositoryRoot,
@@ -400,7 +400,7 @@ public static class WorldArtifactBuild {
 
         bool SourcesChanged() {
             if (!keyed) { return false; }
-            var (currentRoots, _) = WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot);
+            var (currentRoots, _) = ProjectClosure.Walk(repositoryRoot: repositoryRoot);
             return (!WorldArtifactKey.TryCompute(
                 buildArguments: Command(agility: agility, spirv: spirv),
                 key: out var currentKey, reason: out _, repositoryRoot: repositoryRoot, roots: currentRoots

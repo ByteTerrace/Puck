@@ -43,7 +43,7 @@ public sealed class WorldArtifactBuildLawTests {
                 text: "<Project />\n"
             );
             Write(
-                name: WorldArtifactClosure.WorldProject,
+                name: ProjectClosure.WorldProject,
                 text: """
                 <Project Sdk="Microsoft.NET.Sdk">
                   <ItemGroup>
@@ -111,7 +111,7 @@ public sealed class WorldArtifactBuildLawTests {
             );
         }
         public string Key() {
-            var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: Root);
+            var (roots, _) = ProjectClosure.Walk(repositoryRoot: Root);
 
             Assert.True(
                 condition: WorldArtifactKey.TryCompute(
@@ -254,7 +254,7 @@ public sealed class WorldArtifactBuildLawTests {
         using var checkout = new Checkout();
         var store = checkout.Store;
 
-        var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: checkout.Root);
+        var (roots, _) = ProjectClosure.Walk(repositoryRoot: checkout.Root);
         Assert.True(condition: WorldArtifactKey.TryCompute(
             buildArguments: WorldArtifactBuild.Command(spirv: false),
             key: out var key, reason: out var reason, repositoryRoot: checkout.Root, roots: roots), userMessage: reason);
@@ -277,7 +277,7 @@ public sealed class WorldArtifactBuildLawTests {
         var generated = Puck.SdfVm.ShaderDeclarations.Of(files: [], packages: Puck.Shaders.RenderGraphPackageCatalog.Engine, problems: []);
 
         checkout.Write(name: "src/Puck.SdfVm/Puck.SdfVm.csproj", text: "<Project />");
-        checkout.Write(name: WorldArtifactClosure.WorldProject, text: "<Project><ItemGroup><ProjectReference Include=\"../Puck.SdfVm/Puck.SdfVm.csproj\" /></ItemGroup></Project>");
+        checkout.Write(name: ProjectClosure.WorldProject, text: "<Project><ItemGroup><ProjectReference Include=\"../Puck.SdfVm/Puck.SdfVm.csproj\" /></ItemGroup></Project>");
         foreach (var declaration in generated) { checkout.Write(name: declaration.Path, text: "old generated text"); }
         checkout.Git("add", "--all");
         checkout.Commit(message: "generated outputs");
@@ -550,7 +550,7 @@ public sealed class WorldArtifactBuildLawTests {
         foreach (var (tree, library) in new[] { ("archive-a", "namespace Library;\n"), ("archive-b", "namespace Librarz;\n") }) {
             checkout.Write(name: $"{tree}/Directory.Build.props", text: "<Project />\n");
             checkout.Write(
-                name: $"{tree}/{WorldArtifactClosure.WorldProject}",
+                name: $"{tree}/{ProjectClosure.WorldProject}",
                 text: "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../Puck.Library/Puck.Library.csproj\" /></ItemGroup></Project>\n"
             );
             checkout.Write(name: $"{tree}/src/Puck.World/Program.cs", text: "return 0;\n");
@@ -561,7 +561,7 @@ public sealed class WorldArtifactBuildLawTests {
         string KeyOf(string tree) {
             var root = Path.Combine(path1: checkout.Root, path2: tree);
 
-            var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: root);
+            var (roots, _) = ProjectClosure.Walk(repositoryRoot: root);
 
             Assert.True(
                 condition: WorldArtifactKey.TryCompute(buildArguments: ["build"], key: out var key, reason: out var reason, repositoryRoot: root, roots: roots),
@@ -882,11 +882,11 @@ public sealed class WorldArtifactBuildLawTests {
     public void TheRepositoryKeyIsStableAcrossResolutions() {
         var root = RepositoryPaths.RequireRoot();
 
-        var (roots, projects) = WorldArtifactClosure.Walk(repositoryRoot: root);
+        var (roots, projects) = ProjectClosure.Walk(repositoryRoot: root);
 
         Assert.Contains(
             collection: projects,
-            expected: WorldArtifactClosure.WorldProject
+            expected: ProjectClosure.WorldProject
         );
         // The engine's build compiles no world, so no verb assembly is in its closure.
         Assert.DoesNotContain(
@@ -946,7 +946,7 @@ public sealed class WorldArtifactBuildLawTests {
 
         var log = Path.Combine(
             path1: checkout.LogDirectory,
-            path2: CliProjectBuild.LogName(project: WorldArtifactClosure.WorldProject)
+            path2: CliProjectBuild.LogName(project: ProjectClosure.WorldProject)
         );
 
         Assert.StartsWith(
@@ -1022,7 +1022,7 @@ public sealed class WorldArtifactBuildLawTests {
             verb: "law"
         ));
 
-        var log = Path.Combine(path1: checkout.LogDirectory, path2: CliProjectBuild.LogName(project: WorldArtifactClosure.WorldProject));
+        var log = Path.Combine(path1: checkout.LogDirectory, path2: CliProjectBuild.LogName(project: ProjectClosure.WorldProject));
 
         Assert.Equal(
             actual: refusal,

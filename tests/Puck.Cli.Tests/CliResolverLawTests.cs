@@ -149,4 +149,36 @@ public sealed class CliResolverLawTests {
         File.WriteAllText(Path.Combine(path1: launcher, path2: CliSources.HelperPointer), "../escape");
         Assert.Null(CliSources.OpenHelper(directory: launcher));
     }
+
+    // Law: build/cli.inputs names the CLI's project closure and the files git lists at the root, so every checkout of the
+    // same sources generates the same text: a linked worktree's .git file and ignored leftovers never enter it, and an
+    // edit outside the closure leaves the key alone.
+    [Fact]
+    public async Task TheInputsAreTheClosureAndEveryCheckoutGeneratesTheSameText() {
+        using var tree = new GitScratchCheckout();
+
+        tree.Write(".gitignore", "bin/\nobj/\njunk.txt\n");
+        tree.Write("global.json", "{}\n");
+        tree.Write("README.md", "readme\n");
+        tree.Write("src/Puck.Cli/Puck.Cli.csproj", "<Project><ItemGroup><ProjectReference Include=\"../Puck.Lib/Puck.Lib.csproj\" /></ItemGroup></Project>\n");
+        tree.Write("src/Puck.Lib/Puck.Lib.csproj", "<Project />\n");
+        tree.Write("src/Puck.World/Puck.World.csproj", "<Project />\n");
+        tree.Write("src/Puck.World/World.cs", "world\n");
+        _ = tree.Commit(message: "graph");
+        tree.Write("junk.txt", "ignored\n");
+        var text = CliInputs.Text(repositoryRoot: tree.Root);
+
+        Assert.Equal($"{CliSources.Protocol}\n.gitignore\nglobal.json\nsrc/Puck.Cli\nsrc/Puck.Lib\n", text);
+        Assert.Equal(text, CliInputs.Text(repositoryRoot: tree.AddWorktree(name: "peer", revision: "HEAD", detached: true)));
+        tree.Write(CliSources.Inputs, text);
+        Assert.Null(CliInputs.Drift(repositoryRoot: tree.Root));
+        var before = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+
+        tree.Write("src/Puck.World/World.cs", "edited\n");
+        Assert.Equal(before.Key, (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
+        tree.Write("src/Puck.Lib/Lib.cs", "edited\n");
+        Assert.NotEqual(before.Key, (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
+        tree.Write("src/Puck.Cli/Puck.Cli.csproj", "<Project><ItemGroup><ProjectReference Include=\"../Puck.World/Puck.World.csproj\" /></ItemGroup></Project>\n");
+        Assert.Contains("puck generate cli-inputs", CliInputs.Drift(repositoryRoot: tree.Root), StringComparison.Ordinal);
+    }
 }

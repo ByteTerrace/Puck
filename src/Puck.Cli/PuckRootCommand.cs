@@ -90,6 +90,7 @@ public static class PuckRootCommand {
         ArchitectureCommand.Product,
         .. BaselineProducts.Products(),
         BrandingCommand.Product,
+        CliInputs.Product,
         PackagesCommand.Product,
         SchemaCommand.Product(clock: clock),
         ShaderIncludesCommand.Product,

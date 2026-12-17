@@ -4,11 +4,12 @@ using System.Xml.Linq;
 namespace Puck.Cli;
 
 /// <summary>
-/// The paths a Release build of <c>src/Puck.World</c> reads from the checkout, found by reading the project files
-/// themselves rather than by asking MSBuild, so that computing them costs no evaluation.
+/// The paths a Release build of one project reads from the checkout, found by reading the project files themselves
+/// rather than by asking MSBuild, so that computing them costs no evaluation. The World build key walks
+/// <c>src/Puck.World</c> on every run; <c>build/cli.inputs</c> records the CLI's walk (<see cref="CliInputs"/>).
 /// <para>
-/// The walk starts at <c>src/Puck.World/Puck.World.csproj</c> and follows every <c>ProjectReference</c>, including
-/// the ones that carry no assembly (the analyzers). For each project it
+/// The walk starts at the project and follows every <c>ProjectReference</c>, including the ones that carry no assembly
+/// (the analyzers). For each project it
 /// reads the project file, the nearest <c>Directory.Build.props</c> and <c>Directory.Build.targets</c> above it, and
 /// every file those import from inside the checkout. A project contributes its whole directory. Any other path a
 /// walked file names through <c>$(MSBuildThisFileDirectory)</c> or <c>$(MSBuildProjectDirectory)</c>, or through a
@@ -18,11 +19,10 @@ namespace Puck.Cli;
 /// </para>
 /// <para>
 /// Conditions are ignored, so the set can only be wider than what one build reads. A path spelled through any
-/// other property is not followed; <c>WorldArtifactClosureLawTests</c> evaluates the World's whole project graph with
-/// MSBuild and fails when an input falls outside these roots, which is how a new kind of reference gets noticed.
+/// other property is not followed, so a new kind of reference must extend the walk.
 /// </para>
 /// </summary>
-public static partial class WorldArtifactClosure {
+public static partial class ProjectClosure {
     /// <summary>The project whose build the closure describes, relative to the repository root.</summary>
     public const string WorldProject = "src/Puck.World/Puck.World.csproj";
 
@@ -159,11 +159,12 @@ public static partial class WorldArtifactClosure {
         }
     }
 
-    /// <summary>Walks the World's project graph and returns every path its build reads.</summary>
+    /// <summary>Walks a project's graph and returns every path its build reads.</summary>
     /// <param name="repositoryRoot">The checkout the walk reads.</param>
+    /// <param name="start">The project the walk starts at, relative to the repository root.</param>
     /// <returns>The roots, as repository-relative paths with forward slashes, sorted ordinally, none inside
     /// another; and the project files the walk reached.</returns>
-    public static (IReadOnlyList<string> Roots, IReadOnlyList<string> Projects) Walk(string repositoryRoot) {
+    public static (IReadOnlyList<string> Roots, IReadOnlyList<string> Projects) Walk(string repositoryRoot, string start = WorldProject) {
         repositoryRoot = Path.GetFullPath(path: repositoryRoot);
 
         var found = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
@@ -173,7 +174,7 @@ public static partial class WorldArtifactClosure {
 
         pending.Enqueue(item: Path.GetFullPath(path: Path.Combine(
             path1: repositoryRoot,
-            path2: WorldProject
+            path2: start
         )));
 
         while (pending.TryDequeue(result: out var project)) {
