@@ -93,6 +93,7 @@ The index below links each verb to the section that explains what help cannot
 | Verb |
 |---|
 | [`puck affected`](#puck-affectedthe-checks-a-change-needs) |
+| [`puck agents`](#puck-agentscoding-agent-clis-and-runs) |
 | [`puck anatomy`](#puck-anatomytype-anatomy) |
 | [`puck architecture`](../project-map.md) |
 | [`puck artifacts`](#puck-artifactsthe-build-once-archive) |
@@ -6064,3 +6065,255 @@ no `.claude/skills` or `.githooks` is refused without replacement. The verb neve
 edits home configuration, global git configuration or hook trust. Exit 0 means
 both are set up, exit 1 means `--check` found either missing or wrong, and exit 2
 means setting up was refused or git could not be asked.
+
+## `puck agents`—coding-agent CLIs and runs
+
+`puck agents` inspects the coding-agent CLIs available on the machine and drives
+multi-turn runs of them—Claude Code (`claude`, alias `claude-code`), Codex
+(`codex`, alias `openai-codex`), and Antigravity (`agy`, alias `antigravity`).
+CLI names and aliases match case-insensitively (`AgentCli.Named`). Nothing in
+`puck agents` chooses a CLI, model, effort, or permission mode: unset or empty
+`--model` and `--effort` values are omitted so each CLI uses its own configured
+default, and each CLI runs under its configuration for the target worktree.
+
+A run is one coding agent working in one directory, turn by turn in one CLI
+session, recorded under the main checkout's `.claude/agents/<id>/`
+(`AgentRunStore.DirectoryUnderCheckout`, resolved from any worktree via
+`CliGit.TryResolveMainCheckout`). Because the store is shared across worktrees
+and sessions, any agent or human in any worktree—through `puck agents` or
+through the Operator MCP tools (`puck_agents`, `puck_agent_start`,
+`puck_agent_status`, `puck_agent_wait`, `puck_agent_send`, `puck_agent_stop`),
+which share `AgentRuns`—reads and drives the same runs.
+
+Every run name must be 1–80 ASCII letters, digits, `-`, `_`, or `.`, starting
+with an ASCII letter or digit (`AgentRunStore.IsValidId`). A run directory holds
+`.claude/agents/<id>/run.json` plus, for each 1-based turn `<n>`,
+`turn-<n>.prompt.md`, `turn-<n>.json` (launch record), `turn-<n>.process.json`,
+`turn-<n>.end.json`, `turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and
+`turn-<n>.supervisor.log`. The JSON records omit null members and are written
+once via staged atomic publication (`AtomicFile`, no overwrite): the launcher
+writes `run.json`, `turn-<n>.json`, and (if spawning the supervisor throws)
+`turn-<n>.end.json` (`not-started`); the supervisor writes
+`turn-<n>.process.json` and `turn-<n>.end.json` (`exited`, `timed-out`, or
+`not-started`); `stop` writes `turn-<n>.end.json` (`stopped`) if none exists
+yet. Prompts are created directly with `FileMode.CreateNew` (preventing
+concurrent double-launch of the same turn), and event, stderr, and supervisor
+logs are appended streams (each stdout line flushed as it arrives; readers parse
+only complete newline-terminated lines). Prompts, extra arguments, and full
+supervisor command lines are retained in the shared store.
+
+The supervisor always delivers the prompt to the peer CLI on standard input
+(using `--brief <file>` or `--brief -` avoids the caller's shell command-line
+limit too, whereas `--prompt <text>` still travels on the launcher's command
+line). Malformed lines and lines not starting with `{` are skipped when parsing
+each CLI's event stream:
+
+- **`claude` (`Claude Code`):** `--print --output-format stream-json --verbose
+  --input-format text --permission-prompts none`, `--resume <session>` on
+  continuations, raw prompt text on stdin. Extracts `session_id`; succeeds on
+  `type: "result"` with `is_error: false` and `subtype: "success"`.
+- **`codex` (`Codex`):** `exec --cd <worktree> --json` (or `exec resume
+  <session> --json` on continuations, which keeps turn 1's working directory and
+  sandbox), effort as `--config model_reasoning_effort="<effort>"`, extra
+  arguments before the trailing `-` that reads raw prompt text from stdin.
+  Extracts `thread_id` from `thread.started`, ignores warning-severity error
+  items, does not finish on standalone `error` events, and finishes on
+  `turn.completed` (succeeds and clears prior transient errors) or
+  `turn.failed`.
+- **`agy` (`Antigravity`):** `--input-format stream-json --output-format
+  stream-json`, `--conversation <session>` on continuations, one JSON user event
+  line (`{"event":"user","message":{"content":"..."}}`) on stdin followed by
+  EOF. Extracts `conversation_id` from `step_update` or `result` (nested or flat
+  payload); succeeds on `event: "result"` with `status: "SUCCESS"`.
+
+Each turn runs inside a supervisor process (`AgentSupervisor`), launched via the
+hidden internal command `puck agents supervise <id> --turn <n> --store <root>
+[--session <id>] [--timeout <minutes>]` (not for direct use). To avoid locking
+build outputs or global-tool installations during long detached turns,
+`AgentRuns` stages and atomically renames a private copy of the CLI build once
+per build identity (entry assembly last-write ticks and byte length) under
+`.claude/agents/.cli/` and launches supervisors from that copy; a waiting
+launcher (`--wait` or `wait`) still runs from its own binary until it exits. On
+Windows, `DetachedProcess` starts the supervisor with `CreateProcessW`, no
+inherited handles, no window, and `CREATE_BREAKAWAY_FROM_JOB`; if the caller's
+job forbids breaking away (`ERROR_ACCESS_DENIED`), it retries inside the job and
+records `detached: false` (other launch errors fail). Inside the supervisor on
+Windows, the CLI starts and is then assigned to a measured job object
+(`ChildProcessJob.Measured`, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`); an
+assignment failure is logged to the supervisor log and execution continues. When
+assigned, closing the job on turn end, timeout, or `stop` ends every descendant
+including orphaned background tasks whose launcher exited, and records
+`peakCommitGb` when available (null on non-Windows, when assignment/query fails,
+or when `stop` writes the end record first). Elsewhere, `DetachedProcess`
+launches under `/usr/bin/setsid` or `/bin/setsid` when present (`detached:
+true`) or directly (`detached: false`) with standard streams closed, and
+ordinary exit performs no explicit descendant kill. `detached: false` means the
+supervisor stayed in the caller's job or session; inside a sandbox that ends a
+command's processes on return, use the Operator MCP `puck_agent_*` tools (whose
+server runs outside the command sandbox) or pass `--wait` (which keeps the
+launcher alive without changing `detached`).
+
+A run's latest turn is in one of six states (`AgentRuns.States`):
+
+- **`running`:** a launched turn (`turn >= 1`) has no end record yet and either
+  its supervisor (PID + UTC start ticks) is alive or its launch record is
+  missing or unreadable.
+- **`succeeded`:** the turn has an `exited` end record **and** the CLI's own
+  end-of-turn event reported success. Exit code 0 alone is not success, and a
+  succeeding end-of-turn event yields `succeeded` even on a nonzero exit code.
+- **`failed`:** the turn has a `not-started` end record (written by the
+  supervisor after `turn-<n>.json` existed), or an `exited` end record without a
+  succeeding end-of-turn event.
+- **`stopped`:** the turn has a `stopped` end record written by `stop` (or
+  `puck_agent_stop`).
+- **`timed-out`:** the turn has a `timed-out` end record written by the
+  supervisor after `--timeout <minutes>`.
+- **`lost`:** no launch record exists (`turn == 0`, including when `start`
+  failed to spawn the supervisor before writing `turn-1.json`), or no end record
+  exists and the supervisor is gone (machine restart, external kill, or a
+  non-detached launch ended by the caller's sandbox). If `send` fails to spawn
+  the supervisor, `LastTurn` still sees the prior turn while the already-created
+  `turn-<n>.prompt.md` refuses another launch for that turn number.
+
+### `puck agents probe`—live machine and CLI report
+
+`puck agents probe [--cli <name>]... [--json]` reads everything live and decides
+nothing. `--cli` is repeatable (multiple values per token allowed; every CLI by
+default). Each CLI is queried with a 30-second per-call timeout for `--version`,
+sign-in (`claude auth status` checking JSON `loggedIn`, `codex login status`,
+`agy login --status`), models where supported (`codex debug models` filtered to
+`visibility` null or `"list"`, `agy models` tab-separated slugs and names with
+no effort catalogue; Claude Code lists no models and accepts aliases such as
+`opus` or `sonnet` or full names), and quota where supported (`agy usage
+--json`). Individual CLI probe timeouts or errors do not fail the command; text
+output renders a null or false `signedIn` as `NOT signed in`.
+
+Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
+(`memoryGb`) with a 250 ms `HostProbe` sample (`freeMemoryGb`, `freeDiskGb`,
+`cpuPercent`, nullable `gpuMemoryGb`/`gpuMemoryUsedGb` populated when a GPU
+holder is detected, `gpuHolder`, and live admitted GPU/heavy `leases`). When run
+inside a git repository, `runs` reports `store` and `running` summaries (`id`,
+`"cli"`, `worktree`, `machine`); outside a repository `runs` is omitted.
+
+In `--json` output, an absent CLI has `{name, product, installed: false}`; an
+installed CLI adds `path`, optional `version`, nullable `signedIn`, optional
+`models` (`slug`, `name`, `efforts`, `defaultEffort`), and optional `quota`.
+Exit codes: **0** printed; **2** refused (an unknown `--cli`).
+
+### `puck agents start`—start a run
+
+`puck agents start --cli <claude|codex|agy> [--worktree <dir> | --new-worktree
+<name> [--base <ref>]] (--brief <file> | --prompt <text>) [--model <m>]
+[--effort <e>] [--name <id>] [--timeout <minutes>] [--arg <value>]... [--wait]
+[--json]` launches turn 1 and prints status immediately, or after turn 1 ends
+with `--wait`.
+
+- `--worktree` accepts any existing directory (current directory by default) and
+  is mutually exclusive with `--new-worktree`. If `git rev-parse HEAD` succeeds
+  there, it becomes `baseCommit`; otherwise `baseCommit` is null.
+- `--new-worktree <name>` (valid `AgentRunStore.IsValidId`) creates a worktree
+  under the main checkout's `.claude/worktrees/<name>` on a new branch `<name>`
+  from `--base` (default `HEAD`; `--base` is ignored without `--new-worktree`),
+  refuses an existing directory, gives `git worktree add` 5 minutes, and runs
+  `puck setup` before `StartAsync` validates `--cli`, executable presence, blank
+  prompt, or `--name`; failures after `git worktree add` do not roll back the
+  created worktree or branch. Because `SetupCommand.RunAsync` writes two setup
+  lines to stdout, `--new-worktree --json` emits those lines before the JSON
+  object.
+- `--brief` (`-` for stdin) and `--prompt` are mutually exclusive (one required;
+  whitespace-only prompts are refused). `--name` defaults to
+  `<canonical-cli>-yyyyMMdd-HHmmss` in UTC (suffixed `-2`, `-3`, … on collision;
+  an explicit duplicate is refused). `StartAsync` checks executable presence on
+  `PATH` (not sign-in).
+- `--timeout` (minimum `1` minute; unlimited when unset) starts after the
+  supervisor writes and closes the CLI's stdin.
+- `--arg` (repeatable, one value per `--arg`) forwards values to the CLI on
+  every turn (before Codex's trailing `-`). Because `CliRoot` rejects
+  option-shaped tokens starting with `-` as ordinary option values, `--arg`
+  cannot generally pass hyphen-prefixed flags.
+
+Exit codes: **0** started (with `--wait`: turn `succeeded`); **1** with
+`--wait`, turn ended without succeeding (`failed`, `stopped`, `timed-out`, or
+`lost`); **3** (`AgentsCommand.StillRunning`) if `--wait` is cancelled while the
+turn still runs (uncaught cancellation elsewhere exits **130**); **2** refused
+(outside a git repository, unknown or uninstalled CLI, missing worktree, empty
+or unreadable prompt, invalid or taken `--name`, `--new-worktree` failure, or
+supervisor failed to start).
+
+### `puck agents send`—continue a run
+
+`puck agents send <id> (--brief <file> | --prompt <text>) [--timeout <minutes>]
+[--wait] [--json]` launches the next turn in the first session id recorded
+across prior turns once the latest turn is no longer `running`. It inherits
+`model`, `effort`, and `extra` from `run.json`, while `--timeout` (minimum `1`
+minute) is per-turn and defaults to unlimited when omitted.
+
+Exit codes: **0** sent (with `--wait`: turn `succeeded`); **1** with `--wait`,
+turn ended without succeeding; **3** if `--wait` is cancelled while still
+running; **2** refused (outside a git repository, unknown `<id>`, empty or
+unreadable prompt, latest turn still `running`, no recorded session, concurrent
+launch on the same turn, or supervisor failed to start).
+
+### `puck agents status`—inspect a run
+
+`puck agents status <id> [--json]` reads the run record, latest turn state,
+parsed event stream, git changes when `baseCommit` is set and the worktree
+directory still exists (`git log --reverse --format=%h%x09%s <baseCommit>..HEAD`
+and `git status --porcelain --untracked-files=normal`), and turn file paths.
+
+- `events` counts parsed JSON object lines; `usage` preserves the CLI's native
+  JSON shape; `peakCommitGb` rounds to two decimals; commit hashes are
+  abbreviated; `uncommittedFiles` counts nonempty porcelain lines (so an
+  untracked directory counts as one) and `commits` / `uncommittedFiles` are each
+  omitted when absent or when their git call fails.
+- When a turn exits without a terminal event and no error was parsed, `error`
+  includes up to the last three nonempty stderr lines clipped to 400 characters.
+- Text output prints a compact summary (`id`, CLI, `state`, `turn`, `events`,
+  optional `session`, commit/uncommitted counts, `worktree`, `last step`,
+  `error`, commits, and full `message`) and omits `files`, `usage`, `detached`,
+  `exitCode`, and timestamps.
+- `--json` writes one JSON object holding `id`, the CLI name (`"cli"`), `state`,
+  `worktree`, `model`, `effort`, `session`, `turn`, `createdUtc`, `machine`,
+  `startedUtc`, `endedUtc`, `exitCode`, `peakCommitGb`, `detached`, `events`,
+  `activity`, `error`, `usage`, `message`, optional `commits` (`commit`,
+  `subject`) and `uncommittedFiles`, and `files` (`prompt`, `events`, `stderr`,
+  `supervisor`).
+
+Exit codes: **0** printed; **2** refused (outside a git repository or unknown
+`<id>`).
+
+### `puck agents list`—list every run
+
+`puck agents list [--running] [--json]` lists runs across every worktree of the
+repository, oldest first (by run directory `CreationTimeUtc`). `--running`
+filters to runs whose latest turn is `running`. `--json` writes one JSON object
+per line using brief status (omits `files`, omits `message` while `running`, and
+clips `message` to 400 characters otherwise).
+
+Exit codes: **0** printed (an empty store prints nothing); **2** refused
+(outside a git repository).
+
+### `puck agents wait`—wait for a turn to end
+
+`puck agents wait <id> [--seconds <n>] [--json]` polls every 2 seconds,
+following `LastTurn` on each poll, until the latest turn leaves `running`,
+`--seconds` (minimum `1`; unbounded when unset) elapses, or cancellation fires,
+then prints full status.
+
+Exit codes: **0** the turn `succeeded`; **1** the turn ended without succeeding
+(`failed`, `stopped`, `timed-out`, or `lost`); **3**
+(`AgentsCommand.StillRunning`) the turn still runs when `--seconds` elapsed or
+waiting was cancelled; **2** refused (outside a git repository or unknown
+`<id>`).
+
+### `puck agents stop`—stop a running turn
+
+`puck agents stop <id> [--json]` writes the `stopped` end record (without
+`peakCommitGb`) if the latest turn is `running`, then attempts best-effort
+process-tree kills of the supervisor (closing its Windows job object when
+assigned so descendants including orphaned background tasks terminate) and the
+recorded agent process (matched by PID and start ticks). A run whose latest turn
+has already ended is left untouched. Worktree, commits, and logs are kept.
+
+Exit codes: **0** stopped (or already ended); **2** refused (outside a git
+repository or unknown `<id>`).
