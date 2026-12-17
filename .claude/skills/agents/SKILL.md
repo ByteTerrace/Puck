@@ -12,62 +12,61 @@ description: >-
 
 Every coding agent on a machine — Claude Code (`claude`), Codex (`codex`), and Antigravity (`agy`) — can start, wait on, continue, and stop runs of its peers. All runs share one store under the main checkout's `.claude/agents/<id>/`, readable from every worktree and later session.
 
-Inspect what this machine currently has before launching work:
+`puck agents probe` (or `--json`, and Operator MCP `puck_agents`) reports live what this machine currently offers:
 
-```text
-puck agents probe          # human-readable machine load, CLIs, models, active runs
-puck agents probe --json   # same live report with full model efforts, quota, leases
-```
+- each CLI's install status, path, version, sign-in state, models where listed (`codex debug models` with efforts/default; `agy models` with slugs and names, no effort list; Claude Code lists no models and accepts aliases such as `opus` or `sonnet` or full names), and quota where reported (`agy usage --json`);
+- host readings: cores, available/free memory, free disk, CPU %, GPU memory and holder (populated when a GPU holder is detected), and live admitted GPU/heavy holds from `HostProbe`;
+- active runs whose latest turn is `running`.
 
-The Operator MCP tool `puck_agents` reads the same live probe and active runs. `puck agents probe` queries each CLI directly (`--version`, sign-in status, `codex debug models`, `agy models`, `agy usage --json`; Claude Code lists no models and accepts aliases such as `opus` or `sonnet` or full names), samples host CPU, memory, disk, GPU memory, and leases, and lists running runs. Neither the verb nor the tools pick a CLI, model, effort, permission mode, or concurrency; unset `--model` or `--effort` keeps the CLI's configured default, and the caller decides from the probe and the work.
+Neither `puck agents` nor the MCP tools choose a CLI, model, effort, permission mode, or concurrency; unset `--model` or `--effort` keeps each CLI's own configured default, and the caller decides from the probe and the work.
 
 ## Two doors to the same runs
 
-The `puck agents` CLI and the Operator MCP `puck_agent_*` tools operate on the same `AgentRuns` store and can drive each other's runs interchangeably.
+The `puck agents` CLI and the Operator MCP `puck_agent_*` tools operate on the same `AgentRuns` store and can read or drive each other's runs interchangeably.
 
 | Operation | `puck agents` CLI | Operator MCP |
 |---|---|---|
 | Probe machine, CLIs, quota & running runs | `puck agents probe [--cli <name>]... [--json]` | `puck_agents` |
 | List runs (oldest first) | `puck agents list [--running] [--json]` | `puck_agents` |
-| Start a run (turn 1) | `puck agents start --cli <claude\|codex\|agy> [--worktree <dir> \| --new-worktree <name> [--base <ref>]] (--brief <file> \| --prompt <text>) [--model <m>] [--effort <e>] [--name <id>] [--timeout <minutes>] [--arg <value>]... [--wait] [--json]` | `puck_agent_start` |
+| Start a run (turn 1) | `puck agents start --cli <cli> (--brief <file> \| --prompt <text>) ...` | `puck_agent_start` |
 | Read status, activity, commits & logs | `puck agents status <id> [--json]` | `puck_agent_status` |
 | Wait for the latest turn to end | `puck agents wait <id> [--seconds <n>] [--json]` | `puck_agent_wait` |
-| Continue in the same CLI session | `puck agents send <id> (--brief <file> \| --prompt <text>) [--timeout <minutes>] [--wait] [--json]` | `puck_agent_send` |
+| Continue in the same CLI session | `puck agents send <id> (--brief <file> \| --prompt <text>) ...` | `puck_agent_send` |
 | Stop a running turn and process tree | `puck agents stop <id> [--json]` | `puck_agent_stop` |
 
-Prompts always travel on the CLI's standard input (`--brief <file>`, `--brief -` for stdin, or `--prompt <text>`), so long briefs hit no command-line length limit. `--new-worktree <name>` creates a worktree under the main checkout's `.claude/worktrees/<name>` on branch `<name>` and runs `puck setup` before launching.
+See [`puck agents`](../../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs) and `puck agents <subcommand> --help` for full options (`--worktree`, `--new-worktree`, `--base`, `--model`, `--effort`, `--name`, `--timeout`, `--arg`, `--wait`). The supervisor always delivers the prompt to the peer CLI on standard input; passing `--brief <file>` or `--brief -` (stdin) avoids the caller's shell command-line limit as well, while `--prompt <text>` still travels on the launcher's command line.
 
-**When MCP tools are the only detached door:** Inside a sandbox that places every shell command in a job that terminates all child processes when the command returns (such as Codex's Windows sandbox), `DetachedProcess` cannot break away (`detached: false`) and a detached `puck agents start` or `send` loses its supervisor as soon as the command exits. In that environment, use the Operator MCP `puck_agent_*` tools (the MCP server runs outside the command sandbox), or pass `--wait` to keep the command alive for the whole turn.
+**When MCP tools are the only detached door:** Inside a sandbox that places every shell command in a job that terminates its processes when the command returns (such as Codex's Windows sandbox, or other non-breakaway job hosts), `DetachedProcess` cannot break away (`detached: false`) and a non-waiting `puck agents start` or `send` loses its supervisor when the command returns. In that environment, the Operator MCP `puck_agent_*` tools (whose server runs outside the command sandbox) are the door for detached runs; alternatively, `--wait` keeps the launcher command alive for the whole turn without changing `detached`.
 
 ## Run states and judging completion
 
 | State | Meaning |
 |---|---|
-| `running` | No end record yet and the turn's supervisor process (PID + start ticks) is alive. |
-| `succeeded` | The turn exited **and** the CLI's own end-of-turn event reported success (`result` with `is_error: false` and `subtype: "success"` for `claude`; `turn.completed` for `codex`; `result` with `status: "SUCCESS"` for `agy`). Exit code `0` alone is not success. |
-| `failed` | The CLI exited without a succeeding end-of-turn event, emitted a failure event, or failed to start (`not-started`). |
+| `running` | A launched turn (`turn >= 1`) has no end record yet and either its supervisor (PID + start ticks) is alive or its launch record is missing/unreadable. |
+| `succeeded` | The turn exited **and** the CLI's own end-of-turn event reported success (`result` with `is_error: false` and `subtype: "success"` for `claude`; `turn.completed` for `codex`; `result` with `status: "SUCCESS"` for `agy`). Exit code `0` alone is not success, and a succeeding end-of-turn event still yields `succeeded` even on a nonzero exit code. |
+| `failed` | The supervisor recorded `not-started` after `turn-<n>.json` existed, the CLI exited without a succeeding end-of-turn event, or it emitted a failure event. |
 | `stopped` | Ended via `puck agents stop` or `puck_agent_stop`; worktree, commits, and logs remain intact. |
 | `timed-out` | Stopped by the supervisor after `--timeout <minutes>`. |
-| `lost` | The supervisor vanished with no end record (machine restart, external kill, or a non-detached launch ended by the caller's command sandbox). |
+| `lost` | No launch record exists yet (`turn == 0`, including when `start` failed to spawn the supervisor), or no end record exists and the supervisor is gone (machine restart, external kill, or a non-detached launch ended by the caller's sandbox). |
 
-Do not judge a run on `state: "succeeded"` alone. Inspect `commits`, `uncommittedFiles`, and the full `message` returned by `status` (or `wait`), and inspect the turn's log files (`prompt`, `events`, `stderr`, `supervisor`) when anything looks incomplete: a peer can report a clean end-of-turn while leaving uncommitted edits, declining a task, or ending early after backgrounding a command.
+`state: "succeeded"` only proves the CLI emitted a succeeding end-of-turn event: a peer can report a clean turn while leaving uncommitted edits, declining a task, or ending early after backgrounding a command. `status` and `wait` surface `commits` (when the worktree had a `HEAD` baseline), `uncommittedFiles`, the full `message`, and paths to the turn's files (`prompt`, `events`, `stderr`, `supervisor`) so the caller can verify the actual outcome.
 
 ## Hazards from real runs
 
-- **Claude Code (`claude`) background tasks & non-interactive permissions:** Claude Code can push long shell commands into the background and emit an early `result` (`subtype: "success"`) while work is still running. On Windows, `AgentSupervisor` places each turn in a `ChildProcessJob` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`), so ending, timing out, or stopping the turn terminates every descendant including orphaned background tasks whose intermediate launcher already exited; on platforms without jobs only the process tree is killed. Tell the peer in its brief to run commands in the foreground and wait for them so it does not finish its turn with work still in flight. `claude` also launches with `--permission-prompts none`, so any tool call needing interactive approval is denied immediately rather than hanging.
-- **Codex (`codex`) sandbox & linked worktrees:** Under Codex's Windows sandbox, shell commands run in a non-breakaway job (`detached: false`), so detached CLI runs require `puck_agent_*` MCP tools or `--wait`. In linked worktrees, git writes and `puck agents` need write access to the main checkout's common `.git` directory, `.claude/leases`, and `.claude/agents`; without those paths configured in `~/.codex/config.toml`, `git` hits `index.lock: Permission denied` until auto-review escalates. Resumed turns (`codex exec resume`) keep the working directory and sandbox of turn 1.
-- **Antigravity (`agy`) command sandbox:** Antigravity's default command sandbox blocks writes outside the worktree (including the main checkout's common `.git` directory, `.claude/leases`, and `.claude/agents`) and blocks network access. When a brief expects `agy` to run `git`, builds, or `puck` verbs, state explicitly that those commands need `BypassSandbox: true`.
-- **Supervisor binary locking:** A turn's supervisor can run for hours. `AgentRuns` copies the CLI build once per build identity into `.claude/agents/.cli/` via atomic staging and rename and launches supervisors from that private copy, so live turns never lock build outputs or block `dotnet build` and global tool reinstalls.
-- **Shared-machine resources:** Peer runs share CPU, disk, and GPU with the caller; heavy builds and GPU work still serialize through `puck lease` and host admission.
+- **Claude Code (`claude`) background tasks & non-interactive permissions:** Claude Code can push long shell commands into the background and emit an early `result` (`subtype: "success"`) while work is still running. On Windows, `AgentSupervisor` assigns the started CLI to a `ChildProcessJob` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) when job assignment succeeds, so ending, timing out, or stopping the turn terminates descendants including orphaned background tasks whose launcher already exited; on platforms without jobs, ordinary exit performs no descendant kill and timeout/stop kills the process tree best-effort. Note in a brief if commands should stay in the foreground so the peer does not end its turn with work still in flight. `claude` also launches with `--permission-prompts none`, so any tool call requiring interactive approval is denied immediately rather than hanging.
+- **Codex (`codex`) sandbox & linked worktrees:** Under Codex's Windows sandbox, shell commands run in a non-breakaway job (`detached: false`), so detached runs need `puck_agent_*` MCP tools or `--wait`. In linked worktrees, git commits need write access to the main checkout's common `.git` directory, leases need `.claude/leases`, and creating/updating runs writes `.claude/agents` (reading `status`/`list`/`probe` does not); without those absolute paths under `[permissions.puck.filesystem]` (and top-level `default_permissions = ":workspace"`) in `~/.codex/config.toml`, `git` hits `index.lock: Permission denied` until auto-review escalates. Resumed turns (`codex exec resume`) keep turn 1's working directory and sandbox.
+- **Antigravity (`agy`) command sandbox:** In observed runs, Antigravity's default command sandbox blocks writes outside the worktree (including the main checkout's common `.git`, `.claude/leases`, and `.claude/agents`) and network access, so briefs expecting `git`, builds, or `puck` verbs often specify `BypassSandbox: true` for those commands.
+- **Supervisor binary locking:** A turn's supervisor can run for hours. `AgentRuns` copies the CLI once per build into `.claude/agents/.cli/` via atomic staging and rename and launches detached supervisors from that copy so they do not lock build outputs or global-tool reinstalls; a waiting launcher (`--wait` or `wait`) still holds its own binary open until it exits, and commands the peer runs can hold build outputs.
+- **Shared-machine resources:** `puck agents` acquires no lease on a peer's behalf; peer runs share CPU, disk, and GPU with the caller, and any heavy or GPU commands the peer invokes go through `puck lease` and host admission (which allow shared admission slots unless `--exclusive` or `quiet` is held).
 
 ## Briefs and hand-backs
 
-Put long briefs in a file under `.claude/scratch/` and pass `--brief <file>`. A brief the peer can act on without guessing states:
+Any readable file (`--brief <file>`), stdin (`--brief -`), or inline `--prompt <text>` works; placing long briefs in a scratch file avoids shell escaping and length limits. Context that lets a peer act without guessing includes:
 
-- the goal, exact scope (paths or commit range such as `git diff <base>..HEAD`), and whether the peer is read-only or expected to edit and commit;
-- the verification commands or gates it must run before finishing;
-- any execution constraints for that CLI (foreground commands, `BypassSandbox: true` for `agy`, no pushing, files not to edit);
-- what the hand-back should report: what changed (or findings only for a review), what was verified with exact commands and results, what was not verified, and any blockers or surprises.
+- the goal, exact scope (paths or diff range such as `git diff <base>..HEAD`), and whether the peer is read-only or expected to edit and commit;
+- verification commands or gates expected before finishing;
+- relevant CLI constraints (for example foreground execution, sandbox bypass for out-of-worktree git/build/puck commands, no pushing, or off-limits files);
+- what the caller wants in the hand-back (what changed or review findings, exact verification commands and outcomes, what was not verified, and blockers or surprises).
 
 ## References and routing
 

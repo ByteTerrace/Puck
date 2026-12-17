@@ -31,7 +31,7 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll setup
 
 ### Coding-agent CLIs
 
-Machines that run peer coding agents through [`puck agents`](reference/cli.md#puck-agentscoding-agent-clis-and-runs) need each CLI they intend to drive (`claude`, `codex`, `agy`) installed on `PATH` and signed in; run `puck agents probe` to verify what the machine offers. Any sandboxed CLI running from a linked worktree needs write access to the main checkout's `.claude/agents` (the shared run store) in addition to `.claude/leases` and the common `.git` directory—for Codex, add the main checkout's `.claude/agents` path alongside `.claude/leases` in `~/.codex/config.toml`.
+Machines that run peer coding agents through [`puck agents`](reference/cli.md#puck-agentscoding-agent-clis-and-runs) need each CLI they intend to drive (`claude`, `codex`, `agy`) installed on `PATH` (as an `.exe` on Windows, since `ChildProcess.FindExecutable` resolves bare names to `.exe` rather than `.cmd`/`.ps1` shims) and signed in; run `puck agents probe` to verify what the machine offers. A sandboxed CLI that starts, continues, or stops runs needs write access to the main checkout's `.claude/agents` (the shared run store) in addition to `.claude/leases` and the common `.git` directory (`--new-worktree` also writes `.claude/worktrees`; read-only `probe`, `list`, `status`, and `wait` need no run-store writes). For Codex in linked worktrees, grant those absolute main-checkout paths under `[permissions.puck.filesystem]` in `~/.codex/config.toml` alongside a top-level `default_permissions = ":workspace"` (matching [`.codex/config.toml`](../.codex/config.toml)).
 
 ## Repository build invariants
 
