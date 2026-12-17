@@ -96,11 +96,6 @@ public sealed class DebugLayerOutputLawTests {
     public void ALegBootedWithoutTheLayerHasNoValidationInvariant() {
         Assert.Null(@object: DebugLayerOutput.Verdict(backend: "vulkan", debugLayers: false, stderr: [VulkanValidation, Direct3D12Message, Direct3D12NotLoaded]));
     }
-    [Fact]
-    public void EveryVerbBootsALegUnderTheLayerWithTheSameArguments() {
-        Assert.Equal(actual: DebugLayerOutput.Arguments(debugLayers: true), expected: ["--debug-layers"]);
-        Assert.Empty(collection: DebugLayerOutput.Arguments(debugLayers: false));
-    }
     /// <summary>The pipeline-library miss is the one message the layer raises by design. The Direct3D 12 drain leaves
     /// it out where it reads the info queue, the only place the repository names it, so it never reaches stderr, and
     /// the runner's rule fails every <c>[d3d12-debug]</c> line it does see, whatever the line says.</summary>

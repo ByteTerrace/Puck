@@ -84,6 +84,9 @@ public sealed class FrontDoorRuleOrdersLawTests {
     public void ADeploymentWritesInAnyOrderOnceTheMovesAreMade() {
         var live = Before.ToList();
 
+        // Without the moves some write collides, so the writes below prove the moves.
+        Assert.False(condition: Writes(set: Before.ToList(), write: After[1]));
+
         foreach (var move in FrontDoorRuleOrders.Park(
             declared: After,
             live: Before
@@ -97,15 +100,6 @@ public sealed class FrontDoorRuleOrdersLawTests {
                 expected: After
             );
         }
-    }
-    [Fact]
-    public void WithoutTheMovesSomeWriteOrderCollides() {
-        var live = Before.ToList();
-
-        Assert.False(condition: Writes(
-            set: live,
-            write: After[1]
-        ));
     }
     [Fact]
     public void ASetAlreadyAtItsDeclaredOrdersMovesNothing() =>

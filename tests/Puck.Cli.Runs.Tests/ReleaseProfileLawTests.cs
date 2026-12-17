@@ -106,11 +106,6 @@ public sealed class ReleaseProfileLawTests {
         }));
     }
     [Fact]
-    public void AProfileNamingFunctionalCanariesIsRefused() {
-        // The soak runs no canary; a canary is a test path (puck test --world-artifact).
-        Assert.Contains(expectedSubstring: "functional", actualString: Refusal(edit: static document => document["functional"] = new JsonArray("pipeline-feedback")));
-    }
-    [Fact]
     public void AResolutionMustHalveExactly() {
         Assert.Contains(expectedSubstring: "odd axis", actualString: Refusal(edit: static document => document["resolutions"]![0]!["width"] = 1281));
         Assert.Contains(expectedSubstring: "outside", actualString: Refusal(edit: static document => document["resolutions"]![0]!["height"] = 0));

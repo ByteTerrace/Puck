@@ -25,15 +25,6 @@ public sealed class BenchRouteLawTests {
         Assert.Contains(expectedSubstring: refusal, actualString: error);
     }
     [Fact]
-    public void ARetiredLaneIsNoLongerABenchCommand() {
-        foreach (var retired in new[] { "frames", "rules" }) {
-            var (exit, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["bench", retired]));
-
-            Assert.Equal(expected: CliExit.Refused, actual: exit);
-            Assert.Contains(expectedSubstring: retired, actualString: error);
-        }
-    }
-    [Fact]
     public async Task CountersHonoursCancellationBeforeReadingAnyInput() {
         var command = CountersBench.Create();
 

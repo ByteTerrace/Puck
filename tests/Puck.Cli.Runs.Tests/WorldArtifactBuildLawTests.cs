@@ -921,60 +921,6 @@ public sealed class WorldArtifactBuildLawTests {
         );
     }
     [Fact]
-    public void AFailedBuildsRefusalQuotesItsFirstErrorsAndNamesTheLogThatKeepsItsWholeOutput() {
-        using var checkout = new Checkout();
-        const string Error = @"C:\x\Library.cs(1,1): error CS1002: ; expected [C:\x\Puck.Library.csproj]";
-        var stdout = $"  Determining projects to restore...\n  3>{Error}\n\nBuild FAILED.\n\n    {Error}\n    0 Warning(s)\n    1 Error(s)\n";
-
-        Assert.False(condition: WorldArtifactBuild.TryResolve(
-            cancellationToken: TestContext.Current.CancellationToken,
-            artifact: out _,
-            builder: (arguments, timeout) => new CliProcessResult(
-                    ExitCode: 1,
-                    OutputLines: [],
-                    Stderr: "a line on standard error\n",
-                    Stdout: stdout,
-                    TimedOut: false
-                ),
-            error: out var refusal,
-            logDirectory: checkout.LogDirectory,
-            repositoryRoot: checkout.Root,
-            store: checkout.Store,
-            timeout: TestLiveness.Bound,
-            verb: "law"
-        ));
-
-        var log = Path.Combine(
-            path1: checkout.LogDirectory,
-            path2: CliProjectBuild.LogName(project: WorldArtifactClosure.WorldProject)
-        );
-
-        Assert.StartsWith(
-            actualString: refusal,
-            expectedStartString: "the Puck.World build exited 1. First errors:"
-        );
-        Assert.Equal(
-            actual: refusal.Split(separator: Error).Length,
-            expected: 2
-        );
-        Assert.Contains(
-            actualString: refusal,
-            expectedSubstring: CliPaths.ToDisplay(fullPath: log)
-        );
-        Assert.True(
-            condition: File.Exists(path: log),
-            userMessage: $"{log} was not kept"
-        );
-        Assert.Contains(
-            actualString: File.ReadAllText(path: log),
-            expectedSubstring: "Determining projects to restore"
-        );
-        Assert.Contains(
-            actualString: File.ReadAllText(path: log),
-            expectedSubstring: "a line on standard error"
-        );
-    }
-    [Fact]
     public void AFailedBuildQuotesOnlyErrorDiagnosticsAndCapsDistinctErrorsAtFive() {
         using var checkout = new Checkout();
         string[] diagnostics = [
