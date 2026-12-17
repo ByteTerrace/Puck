@@ -100,11 +100,13 @@ public sealed class AgentRunStore {
     }
     /// <summary>Reads a run's record.</summary>
     public AgentRunRecord? Run(string id) => Read<AgentRunRecord>(path: FileOf(id: id, name: "run.json"));
-    /// <summary>The highest turn launched so far, or 0.</summary>
+    /// <summary>The highest turn launched so far, or 0. A turn is launched once its prompt is written, the first thing its
+    /// launcher writes and the one it writes exclusively, so a turn being launched, or one whose supervisor never started,
+    /// is the run's latest turn before its launch record is written.</summary>
     public int LastTurn(string id) {
         var turn = 0;
 
-        while (File.Exists(path: FileOf(id: id, name: $"turn-{turn + 1}.json"))) { turn++; }
+        while (File.Exists(path: PromptOf(id: id, turn: (turn + 1)))) { turn++; }
         return turn;
     }
     /// <summary>Reads a turn's launch record.</summary>

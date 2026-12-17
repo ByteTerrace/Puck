@@ -34,6 +34,9 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// <summary>A run's states, as <see cref="StatusAsync"/> reports them.</summary>
     public static readonly IReadOnlyList<string> States = ["running", "succeeded", "failed", "stopped", "timed-out", "lost"];
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
+    // How long a launch, from its prompt written to its supervisor recorded, can take: a first launch of a build copies
+    // the CLI into the store before the supervisor starts.
+    private static readonly TimeSpan LaunchGrace = TimeSpan.FromMinutes(minutes: 2);
 
     /// <summary>Gets the store.</summary>
     public AgentRunStore Store => store;
@@ -141,7 +144,11 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
             error = $"{cli.Name} exited {end.ExitCode} without ending its turn{((tail is null) ? "." : $": {tail}")}";
         }
         if ((state == "failed") && (error is null) && (end?.Reason == "not-started")) { error = end.Detail; }
-        if (state == "lost") { error = "the turn's supervisor is gone and recorded no end: the machine restarted, or its process was ended from outside."; }
+        if (state == "lost") {
+            error = ((launch is null)
+                ? "the turn's launch never recorded a supervisor: whoever launched it was ended mid-launch."
+                : "the turn's supervisor is gone and recorded no end: the machine restarted, or its process was ended from outside.");
+        }
         var status = new JsonObject {
             ["id"] = run.Id,
             ["cli"] = run.Cli,
@@ -220,10 +227,12 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         var end = store.End(id: id, turn: turn);
 
         if (end is null) {
-            var launch = store.Turn(id: id, turn: turn);
+            if (store.Turn(id: id, turn: turn) is { } launch) { return (Alive(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks) ? "running" : "lost", null); }
+            // A turn whose prompt is written and whose launch is not is being launched now, unless its launcher has had
+            // longer than any launch takes.
+            var prompted = File.GetLastWriteTimeUtc(path: store.PromptOf(id: id, turn: turn));
 
-            // A turn whose launch record is not written yet is being launched now.
-            return (((launch is null) || Alive(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks)) ? "running" : "lost", null);
+            return (((clock.GetUtcNow().UtcDateTime - prompted) < LaunchGrace) ? "running" : "lost", null);
         }
         return (end.Reason switch {
             "stopped" => "stopped",
