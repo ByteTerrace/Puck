@@ -228,9 +228,13 @@ Steam's own files change.
    makes a pad first and names its controller afterwards, and leaves a pad it no
    longer feeds in place without a name. The file also gives the pad its family,
    so prompts match the real controller, and a handle that keeps its player
-   across a Steam restart or a reorder.
+   across a Steam restart or a reorder. A controller listed behind a live pad
+   stays with Steam even if its launch-time ignore list missed that model.
+   Without a listing, allowed virtual pads still play with Xbox prompts.
 2. **A controller Steam withholds** (`SDL_GAMECONTROLLER_IGNORE_DEVICES`, or
-   `_IGNORE_DEVICES_EXCEPT`, as SDL reads them) is not read. Steam lists every
+   `_IGNORE_DEVICES_EXCEPT`, as SDL reads them) is not read. SDL matches exact
+   pairs of `0x` numbers, including zero. A nonempty exception list takes
+   precedence. Steam lists every
    controller it supports there, plugged in or not, and makes a virtual pad for
    one when it first speaks in that game. Until then `world.devices` says so.
 3. **Any other controller** is read by the engine's own parser, if it has one and

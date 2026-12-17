@@ -52,6 +52,7 @@ public sealed class SteamEnvironmentLawTests {
         Assert.False(condition: steam.IsLaunched);
     }
     [InlineData("0", false)]
+    [InlineData("00", false)]
     [InlineData("false", false)]
     [InlineData("", false)]
     [InlineData("1", true)]
@@ -88,22 +89,24 @@ public sealed class SteamEnvironmentLawTests {
         Assert.False(condition: fromGameId.AllowsVirtualPads);
         Assert.False(condition: fromGameId.Withholds(productId: 0x1205, vendorId: 0x28DE));
     }
+    [InlineData("0x28de")]
+    [InlineData("0x28de/0x0000")]
+    [InlineData("0x0000/0x0000")]
+    [InlineData("28de/1205")]
+    [Theory]
+    public void SDL_matches_only_complete_exact_prefixed_pairs(string list) {
+        var ignored = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES", list));
+        var only = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", list));
+
+        Assert.False(condition: ignored.Withholds(productId: 0x1205, vendorId: 0x28DE));
+        Assert.True(condition: only.Withholds(productId: 0x1205, vendorId: 0x28DE));
+    }
     [Fact]
-    public void Vendor_and_zero_product_wildcards_in_ignore_lists_match_as_SDL_does() {
-        var vendorOnly = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x28de"));
+    public void SDL_pairs_successive_hex_values_regardless_of_the_separator() {
+        var steam = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x28de:0x1205 0x054c, 0x0CE6\n0x045e"));
 
-        Assert.True(condition: vendorOnly.Withholds(productId: 0x1205, vendorId: 0x28DE));
-        Assert.True(condition: vendorOnly.Withholds(productId: 0x1302, vendorId: 0x28DE));
-        Assert.False(condition: vendorOnly.Withholds(productId: 0x0CE6, vendorId: 0x054C));
-
-        var zeroProduct = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x28de/0x0000"));
-
-        Assert.True(condition: zeroProduct.Withholds(productId: 0x1205, vendorId: 0x28DE));
-        Assert.False(condition: zeroProduct.Withholds(productId: 0x0CE6, vendorId: 0x054C));
-
-        var exceptZeroProduct = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", "0x054c/0x0000"));
-
-        Assert.False(condition: exceptZeroProduct.Withholds(productId: 0x0CE6, vendorId: 0x054C));
-        Assert.True(condition: exceptZeroProduct.Withholds(productId: 0x1205, vendorId: 0x28DE));
+        Assert.True(condition: steam.Withholds(productId: 0x1205, vendorId: 0x28DE));
+        Assert.True(condition: steam.Withholds(productId: 0x0CE6, vendorId: 0x054C));
+        Assert.False(condition: steam.Withholds(productId: 0x0B12, vendorId: 0x045E));
     }
 }

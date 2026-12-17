@@ -1,6 +1,6 @@
 // The rules for what Steam asks a game to ignore, and the file that names the controller behind each of Steam's virtual
-// pads, follow SDL's SDL_gamepad.c (SDL_ShouldIgnoreGamepad) and SDL_steam_virtual_gamepad.c, which is used under the
-// zlib license:
+// pads, follow SDL's SDL_gamepad.c (SDL_ShouldIgnoreGamepad), SDL_joystick.c, SDL_hints.c and SDL_steam_virtual_gamepad.c
+// under the zlib license:
 //
 //   Simple DirectMedia Layer
 //   Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
@@ -198,18 +198,12 @@ internal sealed record SteamInputEnvironment(
     /// <returns><see langword="true"/> when the list of exceptions is set and leaves it out, or when the list of ignored
     /// controllers names it.</returns>
     public bool Withholds(ushort vendorId, ushort productId) => ((Only.Count > 0)
-        ? !Matches(list: Only, productId: productId, vendorId: vendorId)
-        : Matches(list: Ignored, productId: productId, vendorId: vendorId)
+        ? !Only.Contains(item: (vendorId, productId))
+        : Ignored.Contains(item: (vendorId, productId))
     );
 
     private static bool IsTurnedOff(string appId, string settings) =>
         (SteamKeyValues.Find(settings, "UserLocalConfigStore", "apps", appId, "UseSteamControllerConfig") == "0");
-    // SDL_VIDPIDInList: exact match, vendor wildcard (pid == 0), or global wildcard (0/0).
-    private static bool Matches(IReadOnlySet<(ushort VendorId, ushort ProductId)> list, ushort vendorId, ushort productId) => (
-        list.Contains(item: (vendorId, productId)) ||
-        list.Contains(item: (vendorId, ((ushort)0))) ||
-        list.Contains(item: (((ushort)0), ((ushort)0)))
-    );
     private static string? ResolveAppId(string? steamAppId, string? steamGameId) {
         if ((steamAppId is { Length: > 0 }) && (steamAppId != "0")) {
             return steamAppId;
@@ -221,13 +215,13 @@ internal sealed record SteamInputEnvironment(
 
         return (((steamGameId is { Length: > 0 }) && (steamGameId != "0")) ? steamGameId : null);
     }
-    // SDL_GetStringBoolean: anything set but "0" and "false" is true.
+    // SDL_GetStringBoolean tests the first character for zero.
     private static bool ReadBoolean(string? text) => (
         !string.IsNullOrEmpty(value: text) &&
-        (text != "0") &&
+        (text[0] != '0') &&
         !text.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "false")
     );
-    // A comma-separated list of 0xVVVV/0xPPPP pairs (or vendor-only 0xVVVV), or @file naming a file that holds one.
+    // SDL_LoadVIDPIDListFromHint pairs successive 0x numbers. SDL_VIDPIDInList compares the whole pair, zeros included.
     private static HashSet<(ushort VendorId, ushort ProductId)> ReadIdentities(string? text, Func<string, string?> file) {
         var identities = new HashSet<(ushort VendorId, ushort ProductId)>();
 
@@ -235,29 +229,39 @@ internal sealed record SteamInputEnvironment(
             text = file(arg: path);
         }
 
-        foreach (var entry in (text ?? string.Empty).Split(options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), separator: [',', '\n', '\r'])) {
-            var fields = entry.Split(separator: '/');
+        var remaining = text.AsSpan();
 
-            if (
-                (fields.Length == 2) &&
-                TryReadId(id: out var vendorId, text: fields[0]) &&
-                TryReadId(id: out var productId, text: fields[1])
-            ) {
-                _ = identities.Add(item: (vendorId, productId));
-            } else if (
-                (fields.Length == 1) &&
-                TryReadId(id: out var vendorOnly, text: fields[0])
-            ) {
-                _ = identities.Add(item: (vendorOnly, ((ushort)0)));
-            }
+        while (TryReadId(text: ref remaining, id: out var vendorId) && TryReadId(text: ref remaining, id: out var productId)) {
+            _ = identities.Add(item: (vendorId, productId));
         }
 
         return identities;
     }
-    private static bool TryReadId(string text, out ushort id) => ushort.TryParse(
-        provider: CultureInfo.InvariantCulture,
-        result: out id,
-        s: (text.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "0x") ? text.AsSpan(start: 2) : text),
-        style: NumberStyles.HexNumber
-    );
+    private static bool TryReadId(ref ReadOnlySpan<char> text, out ushort id) {
+        var prefix = text.IndexOf(value: "0x", comparisonType: StringComparison.Ordinal);
+
+        id = 0;
+
+        if (prefix < 0) {
+            return false;
+        }
+
+        text = text[(prefix + 2)..];
+
+        var length = 0;
+
+        while ((length < text.Length) && char.IsAsciiHexDigit(c: text[length])) {
+            ++length;
+        }
+
+        _ = ushort.TryParse(
+            provider: CultureInfo.InvariantCulture,
+            result: out id,
+            s: text[Math.Max(val1: 0, val2: (length - 4))..length],
+            style: NumberStyles.HexNumber
+        );
+        text = text[length..];
+
+        return true;
+    }
 }

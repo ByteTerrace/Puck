@@ -89,5 +89,5 @@ carries the full zlib notice and marks itself as an altered version:
   from SDL's `SDL_hidapi_steamdeck.c` and `controller_structs.h` (© 2023 Max Maisel, © 1997-2026
   Sam Lantinga).
 - [`src/Puck.Platform.Linux/Gamepad/SteamInputEnvironment.cs`](src/Puck.Platform.Linux/Gamepad/SteamInputEnvironment.cs) —
-  Steam device-ignore and virtual-gamepad rules adapted from SDL's `SDL_gamepad.c` and
+  Steam device-ignore and virtual-gamepad rules adapted from SDL's `SDL_gamepad.c`, `SDL_joystick.c`, `SDL_hints.c` and
   `SDL_steam_virtual_gamepad.c` (© 1997-2026 Sam Lantinga).

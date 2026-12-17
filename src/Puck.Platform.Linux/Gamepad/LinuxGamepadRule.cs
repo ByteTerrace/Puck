@@ -56,8 +56,8 @@ internal sealed record LinuxGamepadPlan(
 /// (<c>SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD</c>) and Steam's file says which real controller is behind it. Steam
 /// leaves a pad it no longer feeds in place, and that one is not in the file. Otherwise it is nothing, since the
 /// controller behind it is read directly.</description></item>
-/// <item><description>A real controller Steam asks the game to leave alone (<c>SDL_GAMECONTROLLER_IGNORE_DEVICES</c> and
-/// <c>_EXCEPT</c>) is not read, except a Steam Deck's motion sensors. When the player turned Steam Input off for the game,
+/// <item><description>A real controller behind an active virtual pad or withheld by <c>SDL_GAMECONTROLLER_IGNORE_DEVICES</c>
+/// and <c>_EXCEPT</c> is not read, except a Steam Deck's motion sensors. When the player turned Steam Input off for the game,
 /// Steam still asks and no longer passes anything on, so neither this nor the first rule applies.</description></item>
 /// <item><description>Any other real controller is read by the engine's own parser when it has one and may open the node,
 /// and through the kernel's driver when not.</description></item>
@@ -149,31 +149,37 @@ internal static class LinuxGamepadRule {
                 }
             }
         }
-        // Only what goes through evdev: two native connections to one controller settle it between themselves, by which of
-        // them streams (GamepadManager).
+        // Two native connections settle it by which streams (GamepadManager). When either is evdev only the directory
+        // can see the address on both links.
         public void DropBluetoothTwins() {
-            m_events.RemoveAll(match: pad => {
-                if (
-                    (pad.Node.Transport != HidTransport.Bluetooth) ||
-                    !IsAddress(unique: pad.Node.Unique) ||
-                    !(
-                        m_events.Exists(match: other => IsTwin(transport: other.Node.Transport, unique: other.Node.Unique, vendorId: other.Node.VendorId)) ||
-                        m_native.Exists(match: other => IsTwin(transport: other.Node.Transport, unique: other.Node.Unique, vendorId: other.Node.VendorId))
-                    )
-                ) {
+            var cables = new HashSet<(ushort Vendor, string Address)>();
+
+            foreach (var pad in m_events) {
+                AddCable(pad.Node.Transport, pad.Node.VendorId, pad.Node.Unique);
+            }
+
+            m_native.RemoveAll(match: pad => IsTwin(pad.Node.Transport, pad.Node.VendorId, pad.Node.Unique, pad.Node.Name));
+
+            foreach (var pad in m_native) {
+                AddCable(pad.Node.Transport, pad.Node.VendorId, pad.Node.Unique);
+            }
+
+            m_events.RemoveAll(match: pad => IsTwin(pad.Node.Transport, pad.Node.VendorId, pad.Node.Unique, pad.Name));
+
+            void AddCable(HidTransport transport, ushort vendor, string address) {
+                if ((transport == HidTransport.Usb) && IsAddress(unique: address)) {
+                    _ = cables.Add(item: (vendor, address.ToLowerInvariant()));
+                }
+            }
+            bool IsTwin(HidTransport transport, ushort vendor, string address, string name) {
+                if ((transport != HidTransport.Bluetooth) || !cables.Contains(item: (vendor, address.ToLowerInvariant()))) {
                     return false;
                 }
 
-                m_withheld.Add(item: new GamepadNotice(Controller: pad.Name, Reason: "is held back over Bluetooth while its cable is plugged in"));
+                m_withheld.Add(item: new GamepadNotice(Controller: name, Reason: "is held back over Bluetooth while its cable is plugged in"));
 
                 return true;
-
-                bool IsTwin(HidTransport transport, string unique, ushort vendorId) => (
-                    (transport == HidTransport.Usb) &&
-                    (vendorId == pad.Node.VendorId) &&
-                    string.Equals(a: unique, b: pad.Node.Unique, comparisonType: StringComparison.OrdinalIgnoreCase)
-                );
-            });
+            }
         }
 
         private void AddVirtualPad(LinuxEventNode node, SteamPad? pad) {
@@ -226,13 +232,17 @@ internal static class LinuxGamepadRule {
             var family = GamepadFamilyCatalog.Classify(productId: productId, vendorId: vendorId);
             var name = ((family != GamepadType.Unknown) ? family.ToString() : (gamepad?.Name ?? hid!.Name));
 
-            if (steam.Withholds(productId: productId, vendorId: vendorId)) {
-                Withhold(name: name, productId: productId, vendorId: vendorId);
+            // A live listing can be newer than the launch-time filter. Never acquire its controller a second time
+            // (or grant a native parser full write access to the motion link).
+            var behindPad = IsBehindVirtualPad(productId: productId, vendorId: vendorId);
+
+            if ((steam.AllowsVirtualPads && behindPad) || steam.Withholds(productId: productId, vendorId: vendorId)) {
+                Withhold(behindPad: behindPad, name: name, productId: productId, vendorId: vendorId);
 
                 return;
             }
 
-            var isManaged = (!steam.IsLaunched && IsBehindVirtualPad(productId: productId, vendorId: vendorId));
+            var isManaged = (!steam.IsLaunched && behindPad);
             var identity = IdentityOf(
                 device: device,
                 physical: ((hid?.Physical is { Length: > 0 } port) ? port : (gamepad?.Physical ?? string.Empty)),
@@ -302,10 +312,10 @@ internal static class LinuxGamepadRule {
                 m_notices.Add(item: new GamepadNotice(Controller: name, Reason: $"has no motion, touch or lights, only what the kernel's driver reports: {NoAccess}"));
             }
         }
-        private void Withhold(string name, ushort vendorId, ushort productId) {
+        private void Withhold(bool behindPad, string name, ushort vendorId, ushort productId) {
             if (!steam.AllowsVirtualPads) {
                 m_notices.Add(item: new GamepadNotice(Controller: name, Reason: $"is not read: SDL_GAMECONTROLLER_IGNORE_DEVICES or _EXCEPT withholds {vendorId:x4}:{productId:x4}, and SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD allows no Steam pad in its place"));
-            } else if (IsBehindVirtualPad(productId: productId, vendorId: vendorId)) {
+            } else if (behindPad) {
                 m_withheld.Add(item: new GamepadNotice(Controller: name, Reason: "is read by Steam, which passes it on through its virtual pad"));
             } else {
                 // Steam withholds every controller it supports and gives one a pad when it first speaks.
@@ -324,7 +334,7 @@ internal static class LinuxGamepadRule {
                     listing.TryGetValue(key: node.SteamSlot, value: out var pad) &&
                     (pad.VendorId == vendorId) &&
                     ((pad.ProductId == productId) || (
-                        (vendorId == GamepadFamilyCatalog.VendorValve) &&
+                        (vendorId == GamepadFamilyCatalog.VendorValve) && (pad.Family != GamepadType.Unknown) &&
                         (pad.Family == GamepadFamilyCatalog.Classify(productId: productId, vendorId: vendorId))
                     ))
                 )

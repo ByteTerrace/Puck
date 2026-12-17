@@ -25,6 +25,29 @@ public sealed class GamepadPathLawTests {
         Assert.Contains(collection: plan.Withheld, filter: static notice => ((notice.Controller == "SteamDeck") && notice.Reason.Contains(value: "passes it on")));
     }
     [Fact]
+    public void An_active_Steam_mapping_prevents_a_second_reader_even_if_the_ignore_list_misses_it() {
+        var plan = Plan(
+            events: [Nodes.SteamPad(slot: 0), Nodes.SteamPad(slot: 1), Nodes.XboxWired(), Nodes.EightBitDo()],
+            hid: [Nodes.Deck()],
+            listing: Nodes.Listing(Nodes.ListedDeck, Nodes.ListedXbox),
+            steam: Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES", ""))
+        );
+
+        Assert.Equal(expected: "evdev SteamDeck motion:SteamShared | evdev XboxSeries | evdev 8BitDo Ultimate 2 Wireless", actual: Describe(plan: plan));
+        Assert.True(condition: plan.Events[1].Node.IsSteamVirtualPad);
+    }
+    [Fact]
+    public void A_cable_read_through_evdev_also_supersedes_a_native_Bluetooth_twin() {
+        var plan = Plan(
+            events: [Nodes.DualSensePad(transport: HidTransport.Usb)],
+            hid: [Nodes.DualSenseHid(transport: HidTransport.Bluetooth), Nodes.DualSenseHid(access: NodeAccess.None, transport: HidTransport.Usb)],
+            listing: null,
+            steam: Nodes.FromATerminal()
+        );
+
+        Assert.Equal(expected: "evdev PlayStation5", actual: Describe(plan: plan));
+    }
+    [Fact]
     public void Deck_without_Steam_is_read_natively_and_whole() {
         // hid-steam's own gamepad node and the raw node are one controller.
         var plan = Plan(events: [.. Nodes.DeckDesktop(), Nodes.DeckKernelPad()], hid: [Nodes.Deck()], listing: null, steam: Nodes.FromATerminal());
