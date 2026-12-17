@@ -8,7 +8,8 @@ namespace Puck.Cli.Agents.Tests;
 /// reads <c>exhausted</c>, from the CLI's own failure events or its standard error and never from what the agent says; a
 /// relay fired as its turn ends goes on only from a leg that succeeded, an exhausted leg failing over to another CLI and
 /// holding for its own, any other end holding the relay with that end as its reason (so a failed leg is never taken for a
-/// converged one); and a held relay can be asked again, which fires whatever the leg's end. The exhaustion streams here
+/// converged one), a stopped, lost or never-started leg and a next leg refused before it starts included, so every request
+/// ends fired or held; and a held relay can be asked again, which fires whatever the leg's end. The exhaustion streams here
 /// are SYNTHETIC, written in each CLI's failure shape: no real refusal has been recorded. These laws start no CLI.</summary>
 public sealed class AgentRelayEndLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
@@ -143,4 +144,94 @@ public sealed class AgentRelayEndLawTests {
 
         Assert.Contains(expectedSubstring: "already relayed", actualString: again.Refusal);
     }
+
+    // Every queued request ends fired or held: one that nothing would ever fire must be one a caller can ask again.
+    [Fact]
+    public async Task A_stopped_leg_holds_its_queued_relay_and_a_new_request_fires_at_once() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new StandInLauncher(store: store));
+
+        StandInLauncher.Status(await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "leg", Prompt: "the goal", Worktree: scratch.Worktree)));
+        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Then: [new AgentLegSpec(Cli: "agy")])));
+        // The caller judged a long quiet a stuck agent and stopped it.
+        var stopped = StandInLauncher.Status(await runs.StopAsync(id: "leg"));
+        var relay = stopped["relay"]!;
+
+        Assert.Equal("stopped", stopped["state"]!.GetValue<string>());
+        Assert.Equal("stopped", store.RelayHold(id: "leg")?.Reason);
+        Assert.Null(relay["next"]);
+        Assert.Equal("stopped", relay["held"]!.GetValue<string>());
+        Assert.False(relay["converged"]!.GetValue<bool>());
+        Assert.Null(store.Run(id: "leg-codex"));
+        var source = StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy", Note: "The last leg stalled in the build.")));
+
+        Assert.Equal("leg-agy", source["relay"]!["legs"]![1]!["id"]!.GetValue<string>());
+        Assert.Equal("leg", store.Run(id: "leg-agy")?.RelayOf);
+        Assert.Contains("The last leg stalled in the build.", File.ReadAllText(path: store.PromptOf(id: "leg-agy", turn: 1)));
+        Assert.Equal("stopped", ArchivedHold(store: store, id: "leg"));
+    }
+    [Fact]
+    public async Task A_lost_leg_holds_its_queued_relay_when_asked_again() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new StandInLauncher(store: store));
+
+        // The machine restarted mid-turn: a launch record, no supervisor alive, no heartbeat and no end.
+        Assert.True(store.TryCreate(run: scratch.Run(id: "leg")));
+        File.WriteAllText(path: store.PromptOf(id: "leg", turn: 1), contents: "the goal");
+        Assert.True(store.TryWriteTurn(id: "leg", turn: new AgentTurnRecord(CreatedUtc: DateTimeOffset.UtcNow, Detached: true, Session: null, SupervisorId: int.MaxValue, SupervisorStartTicks: 1, TimeoutMinutes: null, Turn: 1)));
+        Relay(cli: "codex", id: "leg", store: store);
+        Assert.Equal("lost", await StateAsync(runs: runs, id: "leg"));
+        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy")));
+
+        Assert.Equal("lost", ArchivedHold(store: store, id: "leg"));
+        Assert.NotNull(store.Turn(id: "leg-agy", turn: 1));
+        Assert.Null(store.Run(id: "leg-codex"));
+    }
+    [Fact]
+    public async Task A_next_leg_refused_before_it_starts_holds_the_relay_as_not_started() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new StandInLauncher(store: store));
+        var gone = Path.Combine(path1: scratch.Worktree, path2: "removed");
+
+        // The worktree the next leg would work in was removed after the leg ended.
+        Assert.True(store.TryCreate(run: scratch.Run(id: "moved") with { Worktree = gone }));
+        File.WriteAllText(path: store.PromptOf(id: "moved", turn: 1), contents: "the goal");
+        StandInLauncher.End(store: store, id: "moved");
+        var refused = await runs.RelayAsync(cancellationToken: Token, id: "moved", request: new AgentRelayRequest(Cli: "codex"));
+
+        Assert.Contains("does not exist", refused.Refusal);
+        Assert.Equal("not-started", store.RelayHold(id: "moved")?.Reason);
+        Directory.CreateDirectory(path: gone);
+        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "moved", request: new AgentRelayRequest(Cli: "codex")));
+        Assert.Equal("moved", store.Run(id: "moved-codex")?.RelayOf);
+    }
+    [Fact]
+    public async Task A_next_leg_whose_supervisor_never_started_holds_its_own_plan_as_failed() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new StandInLauncher(store: store));
+        var failing = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new FailingLauncher());
+
+        StandInLauncher.Status(await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "leg", Prompt: "the goal", Worktree: scratch.Worktree)));
+        StandInLauncher.End(store: store, id: "leg");
+        var source = StandInLauncher.Status(await failing.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Then: [new AgentLegSpec(Cli: "agy")])));
+        var relay = source["relay"]!;
+
+        Assert.Equal("failed", relay["legs"]![1]!["state"]!.GetValue<string>());
+        Assert.Equal("failed", relay["held"]!.GetValue<string>());
+        Assert.Null(relay["next"]);
+        // Another CLI can take the work over from the leg that never ran.
+        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg-codex", request: new AgentRelayRequest(Cli: "agy")));
+        Assert.NotNull(store.Turn(id: "leg-codex-agy", turn: 1));
+    }
+
+    private sealed class FailingLauncher : IAgentLauncher {
+        public bool Installed(AgentCli cli) => true;
+        public Task LaunchAsync(AgentRunRecord run, int turn, string? session, int? timeoutMinutes) => throw new IOException(message: "no supervisor for this law");
+    }
+    // The reason of the first hold a replacement request archived.
+    private static string? ArchivedHold(AgentRunStore store, string id) => JsonNode.Parse(json: File.ReadAllText(path: store.FileOf(id: id, name: "relay.1.held.json")))?["reason"]?.GetValue<string>();
 }

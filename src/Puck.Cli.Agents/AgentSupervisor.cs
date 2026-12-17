@@ -75,16 +75,15 @@ public static class AgentSupervisor {
             await beating.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
             await heartbeat.ConfigureAwait(continueOnCapturedContext: false);
         }
-        // A turn that ran to its end, and whose job has ended what it left running, hands the worktree to the next leg of
-        // its relay, if one was asked. A stopped turn, or one that never started, hands nothing over.
-        if (store.End(id: id, turn: turn) is { Reason: "exited" or "timed-out" }) {
-            try {
-                if (await new AgentRuns(clock: clock, store: store).FireRelayAsync(id: id).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
-                    Note(text: ((relayed.Refusal is { } refusal) ? $"the relay could not start: {refusal}" : $"relayed to {relayed.Status?["id"]}."));
-                }
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) {
-                Note(text: $"the relay could not start: {exception.Message}");
+        // Once the turn's job has ended what it left running, the relay asked of the run, if any, is settled: the next
+        // leg takes the worktree over, or the request is held with why (a stopped turn, or one that never started,
+        // hands nothing over).
+        try {
+            if (await new AgentRuns(clock: clock, store: store).FireRelayAsync(id: id).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
+                Note(text: ((relayed.Refusal is { } refusal) ? $"the relay could not start: {refusal}" : $"relayed to {relayed.Status?["id"]}."));
             }
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+            Note(text: $"the relay could not start: {exception.Message}");
         }
         return exitCode;
     }

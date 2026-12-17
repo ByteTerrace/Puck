@@ -69,7 +69,9 @@ Turns have no time limit by default. A long quiet can mean a stuck agent or
 a slow build. `quietMinutes` in full and brief status measures the time since
 the running turn's last event. The heartbeat only says the supervisor lives.
 The caller can compare activity and logs with the work in progress before
-deciding whether to stop it. A bounded wait leaves the turn alone.
+deciding whether to stop it. A bounded wait leaves the turn alone. Stopping
+a leg holds its queued relay as `stopped`, so a fresh `relay` can pass the
+work on.
 
 For large work, Codex's `gpt-6.3-astra` offers `--effort persistent` as an
 explicit choice. It costs more tokens and can spend up to 24 hours in one
@@ -85,7 +87,8 @@ delivers the prompt on stdin. `--brief -` reads stdin at the launcher too.
 
 A request during a turn appears as `relay.next` with `waiting: true`. The
 supervisor decides whether to start the successor after turn cleanup.
-A stopped turn or a launch that never starts leaves the request unfired.
+Once the turn has ended, every request either fires or holds with a reason,
+even when the supervisor was stopped or lost first.
 A request made after the turn ends fires immediately regardless of outcome.
 Each source has at most one successor. If the result is uncertain, `status`
 shows what happened.
@@ -94,8 +97,8 @@ A caller outside the run can use `relay --wait` to wait through the next
 leg's first turn. A leg waiting for its own successor would block the hand-off.
 
 A successful turn passes the work to the requested successor. In a plan,
-advancing to a later leg also requires a commit. A failed or timed-out
-turn holds a queued relay even if it committed. A provider refusal can
+advancing to a later leg also requires a commit. A failed, timed-out,
+stopped or lost turn holds a queued relay even if it committed. A provider refusal can
 leave a leg `exhausted`. Its unfinished work passes to the next CLI even
 without a commit if that CLI differs. The baton flags the interruption.
 The same CLI would use the same account, so the relay holds instead.
@@ -117,9 +120,11 @@ convergence. The message, `uncommittedFiles` and
 verification results distinguish a genuine finish from a blocked or dirty
 turn that happened to report success.
 
-`relay.held` distinguishes `converged` from `failed`, `timed-out` and
-`exhausted`. `unknown-commits` means Git could not establish whether the leg
-made a commit. `max-legs` means the bound was reached. A fresh `relay`
+`relay.held` distinguishes `converged` from `failed`, `timed-out`,
+`exhausted`, `stopped` and `lost`. `unknown-commits` means Git could not
+establish whether the leg made a commit. `max-legs` means the bound was
+reached. `not-started` means the next leg was refused before it existed,
+for example because its worktree is gone. A fresh `relay`
 request can replace a held request, for example with a clarified note.
 The store keeps the previous request and reason in numbered files.
 A pending request or an existing successor rules out another relay.

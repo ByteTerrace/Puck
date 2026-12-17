@@ -477,7 +477,7 @@ The session owns no agent runs. Closing it leaves them running.
 | `puck_agent_stats` | None. | `puck agents stats --json`: every run's `runs` entry and the `groups` summed by CLI, model and effort. Text is one line per group. Read-only. |
 | `puck_agent_wait` | Required `id`. Optional `timeoutMs` (1–120000, default 20000). | Full status when the turn ends or the wait expires. If `state` is `running`, wait again with the same id. |
 | `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Starts another turn in the same CLI session after the last turn ends and returns its status immediately. |
-| `puck_agent_stop` | Required `id`. | Stops the running turn and its process tree and returns the status. Completed turns, worktrees and logs are kept. |
+| `puck_agent_stop` | Required `id`. | Stops the running turn and its process tree and returns the status. A relay queued on the turn holds as `stopped`. Completed turns, worktrees and logs are kept. |
 
 Turns have no time limit by default. An explicit `timeoutMinutes` bounds
 the requested turn, or the first turn of each leg a plan launches. A later
@@ -504,12 +504,14 @@ Omit the separator and supply one string per argument, for example
 
 Each run accepts one successor. A new request on an ended turn fires
 immediately regardless of outcome. It can replace a held request, whose
-records are archived. A queued request is evaluated after turn cleanup.
-A failed exit or timeout holds it even if the turn committed. A provider
+records are archived. A queued request is evaluated after turn cleanup and
+ends fired or held. A failed, timed-out, stopped or lost turn holds it even
+if the turn committed. A provider
 refusal in failure events or stderr on an unsuccessful exit reads `exhausted`.
 That turn passes unfinished work to a different CLI even without a commit,
-and holds for the same CLI. A stopped turn or one that never starts leaves
-a queued request unfired. The next session gets the first prompt of the first
+and holds for the same CLI. A next leg refused before it starts holds the
+request as `not-started`; one whose supervisor never starts reads `failed`
+and holds its own plan leg. The next session gets the first prompt of the first
 leg, the previous leg's message and state, commits so far and the optional note,
 with its own run id and what its CLI's environment needs.
 After an uncertain outcome, check `puck_agent_status` on the source id.
@@ -524,8 +526,8 @@ the next leg. An unknown CLI in `then` is refused.
 with the pending id, CLI, `waiting: true`, `onlyIfChanged` and the plan's
 remaining `then`, `cycle` and `maxLegs`, or null. Use the next id to wait for
 that leg once it starts. `relay.held` says why a relay stopped: `converged`,
-`failed`, `timed-out`, `exhausted`, `unknown-commits`
-when Git cannot establish the count, or `max-legs`. The count ends at the
+`failed`, `timed-out`, `exhausted`, `stopped`, `lost`, `unknown-commits`
+when Git cannot establish the count, `max-legs`, or `not-started`. The count ends at the
 leg's recorded `endCommit` when available.
 `relay.converged` requires multiple legs, no pending successor and a final leg
 that succeeded with zero commits. Check `uncommittedFiles` separately.

@@ -17,12 +17,16 @@ and `relay`, arguments after `--` reach the new run verbatim on every turn.
 worktree and branch. `AgentRuns.RelayAsync` records one successor in
 `.claude/agents/<id>/relay.json` and returns the source run's status. It calls `FireRelayAsync`
 immediately if the turn has ended, regardless of outcome. Otherwise
-`AgentSupervisor` evaluates the request after an exit or timeout and disposal
-of the turn job. A failed exit or timeout holds a queued relay even after a
-commit. A provider refusal in the CLI's failure events or stderr on an
+`AgentSupervisor` evaluates the request once the turn ends and its job is
+disposed; `stop` and a launch whose supervisor never starts evaluate it in
+the supervisor's place, and a fresh `RelayAsync` settles a request no
+supervisor reached. Every queued request ends fired or held. A failed,
+timed-out, stopped or lost turn holds it even after a commit. A provider
+refusal in the CLI's failure events or stderr on an
 unsuccessful exit reads `exhausted`. The baton flags the unfinished work
 and passes it to a different CLI even without a commit. A request for the
-same CLI holds. A stop or failure to start leaves a queued request unfired.
+same CLI holds. A next leg refused before it is created holds the request as
+`not-started`.
 
 The next run's prompt is the baton. It names the leg's own run id and carries
 the original goal, the last leg's final message and state, commits since the
@@ -40,8 +44,8 @@ caller. Before launching a leg's supervisor, `AgentRuns` writes that leg's own
 relay requires a successful leg to have made a commit. A cycling plan appends
 each fired leg to its end. A hold records `AgentRelayHold` in
 `.claude/agents/<id>/relay.held.json`. Reasons include `converged`, the leg's
-`failed`, `timed-out` or `exhausted` state, `unknown-commits` when Git cannot
-establish the count, and `max-legs`. A new request can replace a held one.
+`failed`, `timed-out`, `exhausted`, `stopped` or `lost` state, `unknown-commits`
+when Git cannot establish the count, `max-legs`, and `not-started`. A new request can replace a held one.
 `AgentRunStore.TryWriteRelay` keeps the earlier pair as `relay.<n>.json` and
 `relay.<n>.held.json`. Plan legs carry the note and timeout. Only the next
 leg receives forwarded arguments.

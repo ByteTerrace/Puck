@@ -62,8 +62,9 @@ public sealed record AgentLegSpec(string Cli, string? Model = null, string? Effo
 }
 
 /// <summary>Why a run's relay did not fire. Written once, by whoever held it.</summary>
-/// <param name="Reason"><c>converged</c>, <c>failed</c>, <c>timed-out</c>, <c>exhausted</c>,
-/// <c>unknown-commits</c> when Git cannot establish the count, or <c>max-legs</c>.</param>
+/// <param name="Reason"><c>converged</c>; the leg's own end, <c>failed</c>, <c>timed-out</c>, <c>exhausted</c>,
+/// <c>stopped</c> or <c>lost</c>; <c>unknown-commits</c> when Git cannot establish the count; <c>max-legs</c>; or
+/// <c>not-started</c> when the next leg was refused before it was created.</param>
 /// <param name="HeldUtc">When it was held.</param>
 public sealed record AgentRelayHold(string Reason, DateTimeOffset HeldUtc);
 

@@ -72,7 +72,7 @@ public sealed record OperatorAgents(
               "id":{"type":"string"},"cli":{"type":"string"},"waiting":{"type":"boolean"},"onlyIfChanged":{"type":"boolean"},
               "then":{"type":"array","items":{"type":"string"}},"cycle":{"type":"boolean"},"maxLegs":{"type":["integer","null"]}
             },"required":["id","cli","waiting"]},
-            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","exhausted","unknown-commits","max-legs",null]},
+            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","exhausted","stopped","lost","unknown-commits","max-legs","not-started",null]},
             "converged":{"type":"boolean"}
           },"required":["legs","next","converged"]},
           "files":{"type":"object","properties":{"prompt":{"type":"string"},"events":{"type":"string"},"stderr":{"type":"string"},"supervisor":{"type":"string"}},"required":["prompt","events","stderr","supervisor"]}
@@ -144,7 +144,7 @@ public sealed record OperatorAgents(
             Effort: read.Text(name: "effort"), Name: read.Text(name: "name"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
             Args: Strings(read: read, name: "args")
         ), token)),
-        new("puck_agent_relay", "Relay an agent run", "Hand the work to one successor in the same worktree. A queued relay holds on failure or timeout. An exhausted turn hands off only to a different CLI. A new request after the turn ends fires immediately regardless of outcome and can replace a held request. Returns the source run's status and relay chain. If the outcome is unknown, check puck_agent_status before retrying.", new(
+        new("puck_agent_relay", "Relay an agent run", "Hand the work to one successor in the same worktree. A queued relay holds when the turn fails, times out, is stopped or is lost. An exhausted turn hands off only to a different CLI. A new request after the turn ends fires immediately regardless of outcome and can replace a held request. Returns the source run's status and relay chain. If the outcome is unknown, check puck_agent_status before retrying.", new(
             Id, Cli, Model, Effort,
             McpParameter.Text(name: "name", description: "Unique next run id. Defaults to a name derived from this run and the next CLI."),
             McpParameter.Text(name: "note", description: "Add a note to the goal, previous hand-off and commits in each plan leg's prompt."),
@@ -167,7 +167,7 @@ public sealed record OperatorAgents(
         ), true, static (agents, read, token) => agents.Wait(read.Text(name: "id")!, TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultWaitMilliseconds)), token)),
         new("puck_agent_send", "Continue an agent run", "Continue an ended turn's CLI session with another prompt and return at once. If the outcome is unknown, check puck_agent_status before retrying.", new(Id, Prompt, TimeoutMinutes), false,
             static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
-        new("puck_agent_stop", "Stop an agent turn", "Stop the current turn and its process tree. Keeps the worktree, commits and logs.", new(Id), false,
+        new("puck_agent_stop", "Stop an agent turn", "Stop the current turn and its process tree. A relay queued on it holds as stopped and can be asked again. Keeps the worktree, commits and logs.", new(Id), false,
             static (agents, read, _) => agents.Stop(read.Text(name: "id")!)),
     ];
 

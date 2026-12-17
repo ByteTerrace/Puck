@@ -6279,15 +6279,21 @@ the baton.
 `AgentRuns.RelayAsync` accepts a single successor. A new request for an
 already ended turn fires immediately regardless of the outcome. During a
 turn the supervisor evaluates the queued request through `FireRelayAsync`
-after the turn exits or times out and the turn job closes.
+after the turn ends and the turn job closes. `stop`, and a launch whose
+supervisor never starts, evaluate it in the supervisor's place; a new
+request first settles one that no supervisor reached. Every queued request
+ends fired or held.
 
 - A successful turn starts the requested successor. Further plan legs
   also require a commit from the successful turn.
-- A failed exit or timeout holds the request even if the turn committed.
+- A failed, timed-out, stopped or lost turn holds the request even if it
+  committed.
 - An `exhausted` turn holds for the same CLI. If the next CLI differs,
   the supervisor hands it the unfinished work even without a commit.
   The baton flags the interruption.
-- A stopped turn or one that never starts leaves a queued relay unfired.
+- A next leg refused before it is created (its worktree gone, its default
+  unresolvable) holds the request as `not-started`. A next leg whose
+  supervisor never starts reads `failed` and holds its own plan leg.
 
 The next leg starts a fresh session. Its first prompt (the baton) names the
 leg's number and its own run id and gives it ownership of the work. It holds
@@ -6307,8 +6313,8 @@ plan leg receives the note and timeout and resolves its model and effort
 (defaulting from `.agents/puck-agents.json` when unset); arguments after `--`
 reach only the next leg. A hold records its reason in `relay.held.json`.
 The reasons are `converged` (the leg made no commit and succeeded),
-`failed`, `timed-out`, `exhausted`, `unknown-commits` (Git cannot establish
-the count), or `max-legs`. A new relay can replace a held request. A pending
+`failed`, `timed-out`, `exhausted`, `stopped`, `lost`, `unknown-commits`
+(Git cannot establish the count), `max-legs`, or `not-started`. A new relay can replace a held request. A pending
 request or an existing successor rules out a second request.
 
 The command prints the source status and exits **0** on acceptance. With
@@ -6443,8 +6449,9 @@ Exit codes: **0** printed; **2** refused (outside a git repository).
 `peakCommitGb`) if the latest turn is `running`, then attempts best-effort
 process-tree kills of the supervisor (closing its Windows job object when
 assigned so remaining job members terminate) and the
-recorded agent process (matched by PID and start ticks). A run whose latest turn
-has already ended is left untouched. Worktree, commits, and logs are kept.
+recorded agent process (matched by PID and start ticks), and holds a relay
+queued on the turn as `stopped`, so a new `relay` request can replace it. A
+run whose latest turn has already ended is left untouched. Worktree, commits, and logs are kept.
 
 Exit codes: **0** stopped (or already ended); **2** refused (outside a git
 repository, unknown `<id>` or no turn launched).

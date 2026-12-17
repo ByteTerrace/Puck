@@ -320,8 +320,8 @@ public static class AgentsCommand {
             relay.converged. Asked while the run's turn is running, the relay waits for that turn to end (its
             supervisor starts the next leg), so two agents never work in the worktree at once; asked after,
             the next leg starts at once regardless of the outcome. A run takes one successor. A held request
-            can be replaced. A stopped turn leaves a queued request unfired.
-            A failed or timed-out turn holds a queued relay even if it committed. An exhausted turn (the
+            can be replaced. A failed, timed-out, stopped or lost turn holds a queued relay even if it
+            committed, as does a next leg refused before it starts (not-started). An exhausted turn (the
             provider refused the account) passes unfinished work to a different CLI and holds for the same CLI.
             Each --then follows a successful leg only if it committed. A zero count holds the plan as converged,
             an unavailable count as unknown-commits. --cycle repeats the legs up to --max-legs. Every plan leg

@@ -107,6 +107,12 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
         if (!m_launcher.Installed(cli: cli)) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
         var asked = store.Relay(id: id);
+
+        // Settle a request already asked before judging this one: once the turn has ended it fires, or holds if it never
+        // can (its leg was lost, or the supervisor that would have settled it was gone first).
+        if ((asked is not null) && (store.RelayHold(id: id) is null) && (store.Run(id: asked.Next) is null)) {
+            await FireRelayAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
+        }
         var held = ((asked is null) ? null : store.RelayHold(id: id));
 
         if ((asked is not null) && ((held is null) || (store.Run(id: asked.Next) is not null))) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
@@ -128,8 +134,10 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         }
         return await AnswerAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
     }
-    /// <summary>Starts the next leg a run's relay asked for, if one was asked and it has not started: called by the run's
-    /// supervisor when its turn ends, and by <see cref="RelayAsync"/>.</summary>
+    /// <summary>Settles the relay asked of a run once its latest turn has ended: starts the next leg if the request and
+    /// the turn's end allow it, and otherwise holds the request with why, so a caller can ask again. While the turn runs,
+    /// the request waits. Called by the run's supervisor when its turn ends, by <see cref="StopAsync"/>, by a launch that
+    /// failed, and by <see cref="RelayAsync"/>.</summary>
     /// <param name="id">The run whose relay to fire.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The next leg's answer, or <see langword="null"/> when no leg is due to start.</returns>
@@ -139,24 +147,24 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
 
         if (state == "running") { return null; }
         // A caller asking after the end knows the outcome. An automatic hand-off requires success, except when
-        // the provider refused the account and a different CLI can take over the unfinished work.
+        // the provider refused the account and a different CLI can take over the unfinished work. A turn that was
+        // stopped, never started or was lost holds its request as well: nothing else would ever fire it.
         if (!relay.AfterEnd) {
-            if (end is not { Reason: "exited" or "timed-out" }) { return null; }
             if ((state != "succeeded") && !((state == "exhausted") && (relay.Cli != run.Cli))) {
-                store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: state), id: id);
+                Hold(id: id, reason: state);
                 return null;
             }
             if ((state == "succeeded") && relay.WhenChanged) {
-                var commits = await LegCommitsAsync(cancellationToken: cancellationToken, run: run, until: (end.EndCommit ?? "HEAD")).ConfigureAwait(continueOnCapturedContext: false);
+                var commits = await LegCommitsAsync(cancellationToken: cancellationToken, run: run, until: (end?.EndCommit ?? "HEAD")).ConfigureAwait(continueOnCapturedContext: false);
 
                 if (commits is null or 0) {
-                    store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: ((commits is null) ? "unknown-commits" : "converged")), id: id);
+                    Hold(id: id, reason: ((commits is null) ? "unknown-commits" : "converged"));
                     return null;
                 }
             }
         }
         if ((relay.MaxLegs is { } most) && (Legs(id: id).Count >= most)) {
-            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "max-legs"), id: id);
+            Hold(id: id, reason: "max-legs");
             return null;
         }
         var answer = await StartAsync(cancellationToken: cancellationToken, relay: relay, request: new AgentStartRequest(
@@ -171,9 +179,14 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
             Worktree: run.Worktree
         )).ConfigureAwait(continueOnCapturedContext: false);
 
-        // Another firing that won the name is no failure.
-        return (((answer.Refusal is not null) && (store.Run(id: relay.Next) is not null)) ? null : answer);
+        if (answer.Refusal is null) { return answer; }
+        // Another firing that won the name is no failure. A next leg refused before it was created (its CLI gone, its
+        // default unresolvable, its worktree removed) holds the request, which a caller can ask again.
+        if (store.Run(id: relay.Next) is not null) { return null; }
+        Hold(id: id, reason: "not-started");
+        return answer;
     }
+    private void Hold(string id, string reason) => store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: reason), id: id);
     // A cycling plan puts the leg about to start back at the end.
     private void QueueFollowingLeg(AgentRelayRecord relay) {
         List<AgentLegSpec> plan = [.. (relay.Then ?? []), .. (relay.Cycle ? (AgentLegSpec[])[new AgentLegSpec(Cli: relay.Cli, Effort: relay.Effort, Model: relay.Model)] : [])];
@@ -318,6 +331,8 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         // task included; the agent's own tree is ended too where there is no job.
         if (store.Turn(id: id, turn: turn) is { } launch) { Kill(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks); }
         if (store.Process(id: id, turn: turn) is { } agent) { Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
+        // The supervisor that would have settled a queued relay is gone: hold it here, so the caller can ask again.
+        await FireRelayAsync(id: id).ConfigureAwait(continueOnCapturedContext: false);
         return await AnswerAsync(id: id).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Waits for a run's latest turn to end, or for <paramref name="timeout"/>.</summary>
@@ -453,6 +468,8 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
             await m_launcher.LaunchAsync(run: run, session: session, timeoutMinutes: timeoutMinutes, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
         } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) {
             store.TryWriteEnd(end: new AgentEndRecord(Detail: $"the supervisor did not start: {exception.Message}", EndedUtc: clock.GetUtcNow(), ExitCode: null, Reason: "not-started"), id: run.Id, turn: turn);
+            // No supervisor will settle the plan leg queued on this run: hold it as failed.
+            await FireRelayAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
             return Refused(why: $"the supervisor did not start: {exception.Message}");
         }
         return await AnswerAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
