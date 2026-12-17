@@ -56,6 +56,23 @@ public sealed partial class CodeServiceLawTests {
         Assert.Null(@object: await client.StatusAsync(cancellationToken: Token, stop: false));
     }
     [Fact]
+    public async Task LookingAtAServiceDoesNotKeepItBusy() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+        using var stop = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+        var running = await StartAsync(scratch: scratch, stop: stop.Token);
+        var client = new CodeServiceClient(target: scratch.Target);
+
+        _ = await client.AskAsync(cancellationToken: Token, query: scratch.References(name: "Counter"));
+        // Asked for its status without a pause, it grows idle all the same, gives back what the question took, and says so.
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+
+        while ((await client.StatusAsync(cancellationToken: Token, stop: false) is { } status) && !((status.IdleSeconds >= 3) && (status.HeldMb > 0) && !status.CompilingAhead)) {
+            Assert.True(condition: (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started) < TestLiveness.Bound), userMessage: status.ToString());
+        }
+        await stop.CancelAsync();
+        Assert.Equal(actual: await running, expected: 0);
+    }
+    [Fact]
     public async Task AServiceHoldsNothingOfItsCheckoutAndEndsWhenTheCheckoutGoes() {
         using var scratch = await CodeScratchSolution.CreateAsync();
         var running = await StartAsync(scratch: scratch, stop: Token);

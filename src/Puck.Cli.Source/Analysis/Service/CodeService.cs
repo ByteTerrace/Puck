@@ -80,27 +80,38 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     }
 
     private async Task ServeAsync(NamedPipeServerStream pipe) {
-        lock (m_lock) { m_busy++; }
         await using (pipe.ConfigureAwait(continueOnCapturedContext: false)) {
             try {
-                var request = await CodeServiceWire.ReceiveAsync<CodeServiceRequest>(cancellationToken: m_stop.Token, stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
+                var request = await CodeServiceWire.ReceiveAsync<CodeServiceRequest>(
+                    cancellationToken: m_stop.Token,
+                    stream: pipe
+                ).ConfigureAwait(continueOnCapturedContext: false);
 
                 if (request.Ask is { } query) {
-                    await AnswerAsync(pipe: pipe, query: query).ConfigureAwait(continueOnCapturedContext: false);
-                } else if (request.Status) {
-                    await CodeServiceWire.SendAsync(cancellationToken: m_stop.Token, message: new CodeServiceReply { Status = Describe() }, stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
-                } else if (request.Stop && PipeTrust.MayBuild(pipe: pipe)) {
-                    await CodeServiceWire.SendAsync(cancellationToken: m_stop.Token, message: new CodeServiceReply { Status = Describe() }, stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
-                    await m_stop.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
+                    // Only a question is something to stay for: looking at the service does not keep it.
+                    lock (m_lock) { m_busy++; }
+                    try {
+                        await AnswerAsync(
+                            pipe: pipe,
+                            query: query
+                        ).ConfigureAwait(continueOnCapturedContext: false);
+                    } finally {
+                        lock (m_lock) {
+                            m_busy--;
+                            m_quietSince = clock.GetTimestamp();
+                            m_settled = false;
+                        }
+                    }
+                } else if (request.Status || (request.Stop && PipeTrust.MayBuild(pipe: pipe))) {
+                    await CodeServiceWire.SendAsync(
+                        cancellationToken: m_stop.Token,
+                        message: new CodeServiceReply { Status = Describe() },
+                        stream: pipe
+                    ).ConfigureAwait(continueOnCapturedContext: false);
+                    if (request.Stop) { await m_stop.CancelAsync().ConfigureAwait(continueOnCapturedContext: false); }
                 }
             } catch (Exception exception) when ((exception is IOException or InvalidDataException or OperationCanceledException or ObjectDisposedException)) {
                 // The client went away, sent something else, or the service is ending: the client answers for itself.
-            } finally {
-                lock (m_lock) {
-                    m_busy--;
-                    m_quietSince = clock.GetTimestamp();
-                    m_settled = false;
-                }
             }
         }
     }
@@ -148,6 +159,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
             return new CodeServiceStatus(
                 Answered: m_answered,
                 Build: m_build,
+                CompilingAhead: !m_warming.IsCompleted,
                 HeldMb: (m_held >> 20),
                 Holding: m_holding,
                 IdleSeconds: ((int)clock.GetElapsedTime(startingTimestamp: m_quietSince).TotalSeconds),
