@@ -11,7 +11,7 @@ public sealed class CliGitLawTests {
     private const string OpenInput = "parent keeps standard input open";
 
     [Fact]
-    public void TheDiffReportsAddedLinesAcrossHunksAndOmitsPureDeletions() {
+    public void TheDiffReportsOnlyAddedLinesAndRefusesUnrelatedHistory() {
         using var checkout = new GitScratchCheckout();
 
         checkout.Write(name: "code.cs", text: "start\nunchanged\nend\n");
@@ -28,6 +28,16 @@ public sealed class CliGitLawTests {
         Assert.DoesNotContain(expected: "shorter.cs", collection: added.Keys);
         Assert.Equal(expected: [new CliGitDiff.LineRange(2, 2)], actual: added["single.cs"]);
         Assert.Equal(expected: [new CliGitDiff.LineRange(2, 2), new CliGitDiff.LineRange(4, 5)], actual: added["code.cs"]);
+
+        // Even identical trees need a common ancestor. An empty diff would incorrectly clear the branch.
+        var independent = checkout.Git("-c", "user.name=law", "-c", "user.email=law@example.invalid",
+            "commit-tree", "HEAD^{tree}", "-m", "independent root").Trim();
+
+        Assert.False(CliGitDiff.TryReadAdded(repository: checkout.Root, baseRevision: basis,
+            head: independent, pathspec: "*.cs", added: out var unrelated, reason: out var refusal));
+        Assert.Empty(unrelated);
+        Assert.Contains(basis, refusal);
+        Assert.Contains(independent, refusal);
     }
 
     // The child is a real caller of CliGit whose operating-system stdin stays open throughout the verdict. An

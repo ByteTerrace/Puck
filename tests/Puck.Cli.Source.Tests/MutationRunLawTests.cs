@@ -36,6 +36,14 @@ public sealed class MutationRunLawTests {
         File.WriteAllText(path: copy.PathOf(name: "tracked"), contents: "changed");
         Assert.Equal(before, checkout.Read(name: ".git/config"));
         Assert.Equal("unstaged", File.ReadAllText(path: path));
+
+        // A failed clone must not adopt a repository that already occupies the destination.
+        Assert.Equal(0, CliGit.Run(copy.RootPath, "remote", "add", "origin", "occupied").ExitCode);
+        var occupied = File.ReadAllText(path: copy.PathOf(name: ".git/config"));
+
+        await Assert.ThrowsAsync<IOException>(() => MutationCheckout.CreateAsync(root: linked, scratch: copy.RootPath, cancellationToken: token));
+        Assert.Equal(occupied, File.ReadAllText(path: copy.PathOf(name: ".git/config")));
+        Assert.Equal("changed", File.ReadAllText(path: copy.PathOf(name: "tracked")));
     }
 
     private static MutationRun Run(int exit = 0, string outcome = "Passed", int failed = 0, string name = "a") =>
