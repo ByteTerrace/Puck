@@ -46,15 +46,17 @@ public sealed class MutationRunLawTests {
         Assert.Equal("changed", File.ReadAllText(path: copy.PathOf(name: "tracked")));
     }
 
-    private static MutationRun Run(int exit = 0, string outcome = "Passed", int failed = 0, string name = "a") =>
+    // The extra case is one the control skipped, as a law whose environment check the edit changed.
+    private static MutationRun Run(int exit = 0, string outcome = "Passed", int failed = 0, string name = "a", string extra = "NotExecuted") =>
         MutationRun.Read(exit: exit, milliseconds: 10, report: XDocument.Parse(text: $$"""
             <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
               <Results>
                 <UnitTestResult testName="b" outcome="Passed" />
                 <UnitTestResult testName="{{name}}" outcome="{{outcome}}" />
                 <UnitTestResult testName="explicit" outcome="NotRunnable" />
+                <UnitTestResult testName="extra" outcome="{{extra}}" />
               </Results>
-              <ResultSummary><Counters total="3" executed="2" failed="{{failed}}" /></ResultSummary>
+              <ResultSummary><Counters total="4" executed="{{((extra == "NotExecuted") ? 2 : 3)}}" failed="{{failed}}" /></ResultSummary>
             </TestRun>
             """));
 
@@ -70,5 +72,14 @@ public sealed class MutationRunLawTests {
         Assert.Throws<InvalidDataException>(testCode: () => Run(outcome: "Failed", failed: 1));
         Assert.Throws<InvalidDataException>(testCode: () => Run(exit: CliTestRun.TestsFailed, outcome: "Failed"));
         Assert.Throws<InvalidDataException>(testCode: () => Run(outcome: "NotExecuted"));
+    }
+    [Fact]
+    public void AFailedCaseTheControlPassedDetectsTheEditAndOnlyTheControlsCasesProveSurvival() {
+        var control = Run();
+
+        Assert.Equal(expected: ["a"], actual: Run(exit: CliTestRun.TestsFailed, extra: "Passed", failed: 1, outcome: "Failed").Detections(control: control));
+        Assert.Empty(collection: Run().Detections(control: control));
+        Assert.Throws<InvalidDataException>(testCode: () => Run(extra: "Passed").Detections(control: control));
+        Assert.Throws<InvalidDataException>(testCode: () => Run(exit: CliTestRun.TestsFailed, extra: "Failed", failed: 1).Detections(control: control));
     }
 }

@@ -254,6 +254,7 @@ public static class MutateCommand {
         var failed = new List<string>();
         var selected = 0;
         var milliseconds = 0L;
+        string? unjudged = null;
 
         foreach (var host in hosts) {
             var reach = host.Reach!;
@@ -277,10 +278,9 @@ public static class MutateCommand {
                     timeout: (timeout ?? TimeSpan.FromMilliseconds(milliseconds: ((4 * host.Slowest) + 60_000)))
                 );
 
-                run.RequireSameTests(control: host.Control!, methods: methods);
                 selected += run.Executed.Length;
                 milliseconds += run.Milliseconds;
-                failed.AddRange(collection: run.FailedMethods);
+                failed.AddRange(collection: run.Detections(control: host.Control!, methods: methods));
             } catch (MutationMemoryLimitException exception) {
                 return new MutationOutcome(Error: exception.Message, Failed: [.. failed, .. exception.Failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "oom");
             } catch (MutationTimeoutException exception) {
@@ -288,10 +288,11 @@ public static class MutateCommand {
             } catch (MutationCrashException exception) {
                 return new MutationOutcome(Error: exception.Message, Failed: [.. failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "crashed");
             } catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or System.Xml.XmlException) {
-                return new MutationOutcome(Error: exception.Message, Failed: [.. failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "error");
+                // This suite says nothing about the edit, but another's named failure still detects it.
+                unjudged ??= exception.Message;
             }
         }
-        return new MutationOutcome(Error: null, Failed: [.. failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: ((failed.Count > 0) ? "killed" : "survived"));
+        return new MutationOutcome(Error: unjudged, Failed: [.. failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: ((failed.Count > 0) ? "killed" : ((unjudged is null) ? "survived" : "error")));
     }
     private static string Output(string root, string suite) => Path.Combine(paths: [root, "tests", suite, "bin", "Release", "net11.0"]);
     // Each test method: how many compiled edits it reaches, how many sampled edits it ran against, and how many of those

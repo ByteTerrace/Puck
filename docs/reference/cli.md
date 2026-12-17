@@ -2456,13 +2456,18 @@ which can fail a test that shares a machine-wide resource and credit the failure
 act on with `--jobs 1`.
 
 Use `--suite` once per suite that carries the source assembly (default `<project>.Tests`), `--file` once per
-source file or directory, and `--line` with a single `--file` to revisit one line. Each control must pass and each
-scored run must execute the same cases as the control did for its tests. A reach recorded by a test the control
+source file or directory, and `--line` with a single `--file` to revisit one line. Reach and score describe only the
+suites named. Other suites exercise much of a shared project, so name every suite that carries the assembly before
+calling its code untested. Each control must pass. A failure of a case the control passed detects the edit whatever
+else ran. Without one, a run survives only if it executed the same cases as the control did for its tests, and any
+other run is a host error. A reach recorded by a test the control
 never ran (a helper another test starts in a child process) also runs the whole suite. Each test host and its child
 processes are bounded by `--memory-limit-mb` (default 2048 MiB, enforced through `DOTNET_GCHeapHardLimit` and, on
 Windows, a job-wide commit limit). A run that exceeds its deadline (default four times the slowest control plus a
 minute, or `--timeout-seconds`), exceeds its memory limit, or whose host the operating system ends (a stack overflow)
-counts as detected: the change stopped the suite. A hung run is laid at the tests xUnit names as still running. Only
+counts as detected: the change stopped the suite. A hung run is laid at the tests xUnit names as still running. An
+edit that makes a test start a build can reach the memory limit before any test fails, so repeat an `oom` that names
+no test with a higher limit before acting on it. Only
 the selected assembly is recompiled, so a constant copied into another assembly or a separate executable started from
 its usual build location never sees the edit.
 

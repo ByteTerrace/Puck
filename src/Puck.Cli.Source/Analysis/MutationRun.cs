@@ -16,8 +16,17 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
     /// <summary>The peak commit memory of the test host's job in MiB, when measured.</summary>
     public double? PeakCommitMb { get; init; }
 
-    /// <summary>The test methods with at least one failed case.</summary>
-    public string[] FailedMethods => [.. Failed.Select(selector: name => Methods.GetValueOrDefault(key: name, defaultValue: name)).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)];
+    /// <summary>The test methods that detect the edit: those that failed a case the <paramref name="control"/> passed.
+    /// Such a failure stands whatever else the host ran. A run without one shows the edit survived only when it ran the
+    /// control's cases for the same <paramref name="methods"/> and no others, so any other run is refused.</summary>
+    /// <exception cref="InvalidDataException">No case the control passed failed, and the cases differ.</exception>
+    public string[] Detections(MutationRun control, IReadOnlySet<string>? methods = null) {
+        string[] detected = [.. Failed.Intersect(second: control.Executed, comparer: StringComparer.Ordinal).Select(selector: name => Methods.GetValueOrDefault(key: name, defaultValue: name))
+            .Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)];
+
+        if (detected.Length == 0) { RequireSameTests(control: control, methods: methods); }
+        return detected;
+    }
 
     /// <summary>Runs one test host and reads its TRX report under optional timeout and job memory bounds.</summary>
     public static async Task<MutationRun> ReadAsync(string directory, string suite, TimeSpan timeout, IReadOnlyCollection<string>? methods,
