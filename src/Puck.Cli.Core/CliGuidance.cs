@@ -11,7 +11,9 @@ namespace Puck.Cli;
 /// <param name="Replacement">The replacement command path tokens after <c>puck</c>, or <see langword="null"/> when the
 /// verb was removed without a direct replacement.</param>
 /// <param name="Note">Optional short guidance printed after the replacement or removal sentence.</param>
-public sealed record CliRetiredVerb(string[] Retired, string[]? Replacement, string? Note = null);
+/// <param name="StandaloneFlags">For an old subcommand which is now a valid query term, reserve only the
+/// standalone invocation and its listed flags. Separate a literal term with <c>--</c>.</param>
+public sealed record CliRetiredVerb(string[] Retired, string[]? Replacement, string? Note = null, string[]? StandaloneFlags = null);
 /// <summary>
 /// First-guess guidance for <c>puck</c> invocations: retired-verb refusals pointing to their replacements, and hints
 /// for misspelled or foreign options and subcommands.
@@ -87,37 +89,12 @@ public static class CliGuidance {
             return false;
         }
 
-        var leading = new List<string>();
-
-        foreach (var arg in args) {
-            if (arg.StartsWith(value: '-')) {
-                break;
-            }
-
-            leading.Add(item: arg);
-        }
-
-        if (leading.Count == 0) {
-            return false;
-        }
-
         CliRetiredVerb? best = null;
 
         foreach (var entry in retired) {
-            if ((entry.Retired.Length > leading.Count) || ((best is not null) && (entry.Retired.Length <= best.Retired.Length))) {
-                continue;
-            }
-
-            var matches = true;
-
-            for (var i = 0; (i < entry.Retired.Length); i++) {
-                if (!string.Equals(a: leading[i], b: entry.Retired[i], comparisonType: StringComparison.Ordinal)) {
-                    matches = false;
-                    break;
-                }
-            }
-
-            if (matches && IsRetiredPath(root: root, tokens: entry.Retired)) {
+            if ((entry.Retired.Length > (best?.Retired.Length ?? 0)) &&
+                args.AsSpan().StartsWith(value: entry.Retired) &&
+                IsRetiredPath(args: args, entry: entry, root: root)) {
                 best = entry;
             }
         }
@@ -129,7 +106,24 @@ public static class CliGuidance {
         var oldCommand = $"{CliHelp.ToolName} {string.Join(separator: ' ', values: best.Retired)}";
 
         if (best.Replacement is { } replacement) {
+            // A renamed group can keep its children (world release status -> deployment status).
+            // Extend the answer only along visible, registered subcommands, never through an operand.
+            Command? target = root;
+
+            foreach (var name in replacement) {
+                target = target?.Subcommands.FirstOrDefault(predicate: sub => (sub.Name == name));
+            }
+
             var newCommand = $"{CliHelp.ToolName} {string.Join(separator: ' ', values: replacement)}";
+
+            for (var i = best.Retired.Length; ((i < args.Length) && (target is not null)); i++) {
+                var token = args[i];
+
+                target = target.Subcommands.FirstOrDefault(predicate: sub => (!sub.Hidden && (sub.Name == token)));
+                if (target is not null) {
+                    newCommand += $" {target.Name}";
+                }
+            }
             var note = (string.IsNullOrWhiteSpace(value: best.Note) ? string.Empty : $" {best.Note}");
 
             message = $"{oldCommand} was replaced by '{newCommand}'.{note}\nRun '{newCommand} --help' for usage.";
@@ -142,16 +136,48 @@ public static class CliGuidance {
         return true;
     }
 
-    // Ensures a retired-verb entry only matches when it is genuinely absent from the active tree and cannot shadow a
-    // positional argument of an active leaf verb.
-    private static bool IsRetiredPath(RootCommand root, string[] tokens) {
+    // System.CommandLine can skip a bad command name, bind a later operand as the verb and diagnose the
+    // earlier tokens against that unrelated verb. Stop at the first unknown name in a command-only path.
+    internal static bool TryUnknownCommand(RootCommand root, string[] args, out string message) {
         Command current = root;
 
-        foreach (var token in tokens) {
+        message = string.Empty;
+
+        for (var i = 0; (i < args.Length); i++) {
+            var token = args[i];
+
+            if ((current.Subcommands.Count == 0) || (current.Arguments.Count != 0) || token.StartsWith(value: '-') || token.StartsWith(value: '[')) {
+                break;
+            }
+            if (current.Subcommands.FirstOrDefault(predicate: sub => ((sub.Name == token) || sub.Aliases.Contains(item: token))) is { } child) {
+                current = child;
+                continue;
+            }
+
+            var prefix = string.Join(separator: ' ', values: new[] { CliHelp.ToolName }.Concat(second: args.Take(count: i)));
+            var hint = SubcommandHint(command: current, commandPrefix: prefix, token: token);
+
+            message = $"Unrecognized command '{token}'.";
+            if (hint.Length > 0) {
+                message += $" {hint}";
+            }
+            message += $"\nRun '{prefix} --help' for usage.";
+            return true;
+        }
+        return false;
+    }
+
+    // Ensures a retired-verb entry only matches when it is genuinely absent from the active tree and cannot shadow a
+    // positional argument of an active leaf verb.
+    private static bool IsRetiredPath(RootCommand root, CliRetiredVerb entry, string[] args) {
+        Command current = root;
+
+        foreach (var token in entry.Retired) {
             var next = current.Subcommands.FirstOrDefault(predicate: sub => string.Equals(a: sub.Name, b: token, comparisonType: StringComparison.Ordinal));
 
             if (next is null) {
-                return (current.Subcommands.Count > 0);
+                return ((current.Subcommands.Count > 0) ||
+                    ((entry.StandaloneFlags is { } flags) && args.Skip(count: entry.Retired.Length).All(predicate: flags.Contains)));
             }
 
             current = next;

@@ -63,19 +63,27 @@ public sealed class FirstGuessLawTests {
 
             Assert.True(condition: seen.Add(item: key), userMessage: $"Duplicate retired entry: '{key}'.");
             Assert.Null(@object: Resolve(path: entry.Retired, root: root));
+            Assert.True(condition: CliGuidance.TryMatchRetired(args: entry.Retired, root: root, message: out var refusal), userMessage: key);
+            Assert.StartsWith(actualString: refusal, comparisonType: StringComparison.Ordinal, expectedStartString: $"puck {key} was ");
 
             if (entry.Replacement is { } replacement) {
                 var target = Resolve(path: replacement, root: root);
 
                 Assert.NotNull(@object: target);
+                Assert.Contains(expectedSubstring: $"'puck {string.Join(separator: ' ', values: replacement)}'", actualString: refusal);
                 Assert.False(condition: target.Hidden, userMessage: $"Replacement 'puck {string.Join(separator: ' ', values: replacement)}' is hidden.");
             }
         }
     }
     [InlineData(new[] { "docs", "links" }, "puck docs links was replaced by 'puck docs check'.")]
+    [InlineData(new[] { "library", "reference", "--check" }, "puck generate library --check")]
     [InlineData(new[] { "docs", "links", "--help" }, "puck docs links was replaced by 'puck docs check'.")]
     [InlineData(new[] { "schema", "--check" }, "puck schema was replaced by 'puck generate schema'.")]
     [InlineData(new[] { "host", "load" }, "puck host load was replaced by 'puck lease load'.")]
+    [InlineData(new[] { "world", "release", "status" }, "puck world release was replaced by 'puck deployment status'.")]
+    [InlineData(new[] { "world", "probe" }, "puck world probe was replaced by 'puck silo probe'.")]
+    [InlineData(new[] { "evals", "run" }, "puck evals was removed.")]
+    [InlineData(new[] { "shaders", "function-memory" }, "puck shaders function-memory was removed.")]
     [InlineData(new[] { "lanes" }, "puck lanes was replaced by 'puck worktrees status'.")]
     [InlineData(new[] { "benchmark" }, "puck benchmark was replaced by 'puck bench route'.")]
     [InlineData(new[] { "laws" }, "puck laws was removed.")]
@@ -102,6 +110,26 @@ public sealed class FirstGuessLawTests {
 
         Assert.Equal(actual: exit, expected: CliExit.Refused);
         Assert.Contains(actualString: error, expectedSubstring: expected);
+    }
+    [Fact]
+    public void AFormerLibrarySubcommandCanStillBeQueriedAsATerm() {
+        var root = PuckRootCommand.Create(clock: TimeProvider.System);
+
+        foreach (var args in new[] { new[] { "library", "--", "reference" }, ["library", "reference", "portal"], ["library", "reference", "--limit", "1"] }) {
+            Assert.NotNull(@object: CliRoot.Parse(args: args, root: root));
+        }
+    }
+    [Fact]
+    public void OnlyTheFirstBadCommandIsDiagnosedEvenIfAnOperandIsARealVerb() {
+        var root = PuckRootCommand.Create(clock: TimeProvider.System);
+
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => CliRoot.Invoke(args: ["serach", "format", "foo", "-M", "0"], root: root));
+
+        Assert.Equal(actual: exit, expected: CliExit.Refused);
+        Assert.Contains(actualString: error, expectedSubstring: "Did you mean 'puck search'?");
+        Assert.DoesNotContain(actualString: error, expectedSubstring: "'foo'");
+        Assert.DoesNotContain(actualString: error, expectedSubstring: "'-M'");
+        Assert.DoesNotContain(actualString: error, expectedSubstring: "format --help");
     }
     [Fact]
     public void EveryRegisteredHelpExampleParsesCleanly() {

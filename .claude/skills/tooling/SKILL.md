@@ -34,6 +34,10 @@ exercise it from the checkout, including `puck test <path> --plan` for a test
 selection. `puck compile <source> -o <path>` (also `--out` or `--output`) writes
 one source's results. Use `puck lint <paths>...` for validation without writes.
 
+Record renamed and removed commands in `PuckRetiredVerbs.All`.
+`FirstGuessLawTests` checks that the old command reaches its refusal and
+that the replacement resolves in the live command tree.
+
 ```text
 puck generate schema --bootstrap  # regenerate schema + TS world types after model changes
 puck generate --check             # verify every generated product that builds nothing (gate & CI run it)

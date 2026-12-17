@@ -143,6 +143,9 @@ public static class LibraryCommand {
 
         _ = command.HintOption(hint: "To check the generated standard library reference, run 'puck generate library --check'.", foreignOptions: "--check");
         command.Detail(detail: """
+            Run 'puck generate library' to write the reference. To query the word 'reference' on its own,
+            use 'puck library -- reference'.
+
             A term matches a declaration's name, its comment or its source's path, ignoring case; a name match ranks
             above a comment match. Matches print on standard output; how many matched, and every source that did not
             parse, print on standard error.

@@ -160,7 +160,11 @@ analyzers, code-metric ceilings, doc generation, committed `packages.lock.json`)
 
 **One parser, one grammar.** `-h`/`--help` answers on the root and on every verb
 and sub-verb; option spellings are exact. A retired verb or sub-verb
-(`PuckRetiredVerbs`) is refused with the replacement command that superseded it.
+(`PuckRetiredVerbs`) is refused with its current command, or a removal notice
+when there is no replacement. For example, `puck docs links` points to
+`puck docs check`. A renamed group keeps a subcommand that still exists, so
+`puck world release status` points to `puck deployment status`. An unknown
+command gets one diagnosis at the first bad name, before parsing its operands.
 A usage error—no verb, an unknown verb or option, a missing required option, an
 option-looking token where a value belongs—prints the parse errors (including
 nearest-match or foreign-option guidance from `CliGuidance` when applicable) and
@@ -4243,6 +4247,7 @@ puck library <terms…>                   the declarations every term finds in a
 puck library <terms…> --in <dir>        search another package's sources (walked as `puck search` walks)
 puck library <terms…> --limit 50        print more than the default 20
 puck library <terms…> --json            one object per match: kind, name, signature, path, line, summary
+puck library -- reference               query the word "reference" (library reference was the generator)
 puck generate library                   write docs/reference/standard-library.md
 puck generate library --check           regenerate in memory and compare; exit 1 naming the first differing line
 ```

@@ -247,8 +247,9 @@ public static class CliRoot {
     /// <param name="root">The root command.</param>
     /// <returns>The parse result, or <see langword="null"/> when the arguments are a usage error.</returns>
     public static ParseResult? Parse(string[] args, RootCommand root) {
-        if (CliGuidance.TryMatchRetired(args: args, message: out var retiredMessage, root: root)) {
-            Console.Error.WriteLine(value: retiredMessage);
+        if (CliGuidance.TryMatchRetired(args: args, message: out var message, root: root) ||
+            CliGuidance.TryUnknownCommand(args: args, message: out message, root: root)) {
+            Console.Error.WriteLine(value: message);
 
             return null;
         }
