@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Puck.Abstractions;
 using Puck.Confinement;
 using Puck.Hosting;
@@ -65,7 +67,27 @@ public static class CliLauncher {
             }
         }
         _ = AtomicFile.CopyIfChanged(destination: destination, source: Path.Combine(path1: staging.Path, path2: executable));
+        AdmitReaders(directory: target);
         Console.Out.WriteLine(value: $"setup: installed {destination}. Put {target} first on PATH.");
         return CliExit.Success;
+    }
+
+    /// <summary>Lets every local user read and run what a directory holds, as they may the .NET host. A directory in a user's
+    /// profile admits that user alone, and a sandboxed agent runs with a token that passes only where a group is admitted, so
+    /// without this it cannot start <c>puck</c> at all. Elsewhere than Windows nothing changes.</summary>
+    /// <param name="directory">The launcher's directory.</param>
+    public static void AdmitReaders(string directory) {
+        if (!OperatingSystem.IsWindows()) { return; }
+        var info = new DirectoryInfo(path: directory);
+        var security = info.GetAccessControl(includeSections: AccessControlSections.Access);
+
+        security.AddAccessRule(rule: new FileSystemAccessRule(
+            fileSystemRights: FileSystemRights.ReadAndExecute,
+            identity: new SecurityIdentifier(domainSid: null, sidType: WellKnownSidType.BuiltinUsersSid),
+            inheritanceFlags: (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit),
+            propagationFlags: PropagationFlags.None,
+            type: AccessControlType.Allow
+        ));
+        info.SetAccessControl(directorySecurity: security);
     }
 }
