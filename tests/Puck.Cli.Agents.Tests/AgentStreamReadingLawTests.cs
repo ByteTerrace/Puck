@@ -7,6 +7,11 @@ namespace Puck.Cli.Agents.Tests;
 /// event, the agent's final message and the usage it reports, an unfinished stream as unfinished, a failed turn with the
 /// CLI's own error, and a line that is not a JSON object, or a last line cut short, as no event at all.</summary>
 public sealed class AgentStreamReadingLawTests {
+    public static TheoryData<string, string> Streams => new() {
+        { "claude", "first" }, { "claude", "resumed" }, { "claude", "stopped" }, { "claude", "failed" },
+        { "codex", "first" }, { "codex", "resumed" }, { "codex", "failed" },
+        { "agy", "first" }, { "agy", "resumed" }, { "agy", "failed" },
+    };
     public static TheoryData<string, string, string, string, int> Succeeded => new() {
         { "claude", "first", AgentStreams.ClaudeSession, "06993b575423c543fb783d2128837acc2a73166c", 486 },
         { "claude", "resumed", AgentStreams.ClaudeSession, "RESUMED 06993b575423c543fb783d2128837acc2a73166c", 29 },
@@ -15,19 +20,14 @@ public sealed class AgentStreamReadingLawTests {
         { "agy", "first", AgentStreams.AntigravitySession, "61a2f3c0c15a124f32c28fdc40842e30ee4e915f\n", 487 },
         { "agy", "resumed", AgentStreams.AntigravitySession, "RESUMED 61a2f3c0c15a124f32c28fdc40842e30ee4e915f\n", 647 },
     };
-    public static TheoryData<string, string> Streams => new() {
-        { "claude", "first" }, { "claude", "resumed" }, { "claude", "stopped" }, { "claude", "failed" },
-        { "codex", "first" }, { "codex", "resumed" }, { "codex", "failed" },
-        { "agy", "first" }, { "agy", "resumed" }, { "agy", "failed" },
-    };
 
     // A reading with its usage as text, so two readings compare by value.
     private static (string? Session, bool Finished, bool Succeeded, string? Message, string? Error, string? Usage, int Events, string? Activity) Shape(AgentTurnReading reading) => (reading.Session, reading.Finished, reading.Succeeded, reading.Message, reading.Error, reading.Usage?.GetRawText(), reading.Events, reading.Activity);
 
-    [Theory]
     [InlineData("claude", "first", "claude-haiku-5-5")]
     [InlineData("codex", "first", null)]
     [InlineData("agy", "first", null)]
+    [Theory]
     public void A_turn_reads_the_model_its_start_event_names(string cli, string name, string? model) => Assert.Equal(expected: model, actual: AgentStreams.Cli(cli: cli).Read(lines: AgentStreams.Lines(cli: cli, name: name)).Model);
     [Fact]
     public void Antigravity_reads_the_session_and_model_before_the_first_step() {
@@ -35,8 +35,8 @@ public sealed class AgentStreamReadingLawTests {
 
         Assert.Equal(expected: ("12777cc3-d856-4b94-8e9a-6a453e52a08a", "gemini-4-neon-high"), actual: (reading.Session, reading.Model));
     }
-    [Theory]
     [MemberData(memberName: nameof(Succeeded))]
+    [Theory]
     public void A_finished_turn_reads_its_session_success_final_message_and_usage(string cli, string name, string session, string message, int outputTokens) {
         var lines = AgentStreams.Lines(cli: cli, name: name);
         var reading = AgentStreams.Cli(cli: cli).Read(lines: lines);
@@ -58,7 +58,7 @@ public sealed class AgentStreamReadingLawTests {
         var lines = AgentStreams.Lines(cli: cli, name: name);
         var reader = AgentStreams.Cli(cli: cli);
 
-        for (var count = 0; count < lines.Length; count++) {
+        for (var count = 0; (count < lines.Length); count++) {
             var reading = reader.Read(lines: lines[..count]);
 
             Assert.False(condition: reading.Finished, userMessage: $"{count} of {lines.Length} lines");
@@ -76,7 +76,7 @@ public sealed class AgentStreamReadingLawTests {
     [InlineData("agy", "first", "\"step_index\":8,\"state\":\"DONE\"", "run_command {\"CommandLine\":\"git rev-parse HEAD\"}")]
     public void A_running_turn_names_its_latest_step(string cli, string name, string through, string activity) {
         var lines = AgentStreams.Lines(cli: cli, name: name);
-        var last = Array.FindLastIndex(array: lines, match: line => line.Contains(value: through, comparisonType: StringComparison.Ordinal));
+        var last = Array.FindLastIndex(array: lines, match: line => line.Contains(comparisonType: StringComparison.Ordinal, value: through));
 
         Assert.True(condition: (last >= 0), userMessage: $"no line of {cli}/{name} holds {through}");
         var reading = AgentStreams.Cli(cli: cli).Read(lines: lines[..(last + 1)]);
@@ -88,7 +88,7 @@ public sealed class AgentStreamReadingLawTests {
     // message whole.
     [Fact]
     public void A_long_message_is_clipped_in_the_activity_and_whole_in_the_message() {
-        var said = string.Join(separator: "\n", values: Enumerable.Range(start: 0, count: 40).Select(selector: static line => $"line {line} of the answer"));
+        var said = string.Join(separator: "\n", values: Enumerable.Range(count: 40, start: 0).Select(selector: static line => $"line {line} of the answer"));
         var reading = AgentCli.Codex.Read(lines: [$"{{\"type\":\"item.completed\",\"item\":{{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":{System.Text.Json.JsonSerializer.Serialize(value: said)}}}}}"]);
 
         Assert.Equal(expected: said, actual: reading.Message);
@@ -115,7 +115,7 @@ public sealed class AgentStreamReadingLawTests {
     // The real Codex failure repeats its message in an error event before turn.failed; turn.failed alone says why too.
     [Fact]
     public void Codex_turn_failed_alone_says_why() {
-        var lines = AgentStreams.Lines(cli: "codex", name: "failed").Where(predicate: static line => !line.StartsWith(value: "{\"type\":\"error\"", comparisonType: StringComparison.Ordinal)).ToArray();
+        var lines = AgentStreams.Lines(cli: "codex", name: "failed").Where(predicate: static line => !line.StartsWith(comparisonType: StringComparison.Ordinal, value: "{\"type\":\"error\"")).ToArray();
         var reading = AgentCli.Codex.Read(lines: lines);
 
         Assert.Equal(expected: 5, actual: reading.Events);
@@ -136,10 +136,10 @@ public sealed class AgentStreamReadingLawTests {
         Assert.False(condition: reading.Succeeded);
         Assert.Equal(expected: error, actual: reading.Error);
     }
-    [Theory]
     [InlineData("claude", "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"\"}", "{\"type\":\"assistant\",\"session_id\":\"s-2\"}")]
     [InlineData("codex", "{\"type\":\"thread.started\",\"thread_id\":\" \"}", "{\"type\":\"thread.started\",\"thread_id\":\"s-2\"}")]
     [InlineData("agy", "{\"event\":\"init\",\"conversation_id\":\"\"}", "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"s-2\",\"state\":\"ACTIVE\"}}")]
+    [Theory]
     public void An_empty_session_id_is_no_session_and_a_later_one_is_read(string cli, string empty, string named) {
         var reader = AgentStreams.Cli(cli: cli);
 
@@ -162,7 +162,7 @@ public sealed class AgentStreamReadingLawTests {
     public void A_codex_warning_is_no_error() {
         var lines = AgentStreams.Lines(cli: "codex", name: "first");
 
-        Assert.Contains(collection: lines, filter: static line => line.Contains(value: "\"severity\":\"warning\"", comparisonType: StringComparison.Ordinal));
+        Assert.Contains(collection: lines, filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "\"severity\":\"warning\""));
         Assert.Null(@object: AgentStreams.Cli(cli: "codex").Read(lines: lines[..3]).Error);
     }
     // Success is read only from the reading CLI's own end-of-turn event: another CLI's successful stream ends no turn.
@@ -186,7 +186,7 @@ public sealed class AgentStreamReadingLawTests {
         var lines = AgentStreams.Lines(cli: cli, name: name);
         var reader = AgentStreams.Cli(cli: cli);
         var noise = new[] { "", "not json", "{not json", "[1,2,3]", "\"text\"", "null", "{\"type\":" };
-        var mixed = lines.SelectMany(selector: (line, index) => (IEnumerable<string>)[noise[index % noise.Length], line]).Append(element: "warning: the CLI printed this").ToArray();
+        var mixed = lines.SelectMany(selector: (line, index) => ((IEnumerable<string>)[noise[(index % noise.Length)], line])).Append(element: "warning: the CLI printed this").ToArray();
 
         Assert.Equal(expected: Shape(reading: reader.Read(lines: lines)), actual: Shape(reading: reader.Read(lines: mixed)));
     }

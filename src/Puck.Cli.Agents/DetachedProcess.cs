@@ -10,7 +10,6 @@ namespace Puck.Cli.Agents;
 /// <param name="StartTicks">Its start time in UTC ticks.</param>
 /// <param name="Detached">Whether ending the launcher, or closing a job the launcher runs in, cannot end it.</param>
 public readonly record struct DetachedStart(int ProcessId, long StartTicks, bool Detached);
-
 /// <summary>
 /// Starts a process that outlives the one starting it and holds none of its handles. A coding agent's shell often runs
 /// inside a job that ends every process in it when the command returns (Codex's Windows sandbox does), and a caller that
@@ -83,9 +82,9 @@ public static partial class DetachedProcess {
         if (OperatingSystem.IsWindows()) {
             var commandLine = string.Join(separator: ' ', values: [Quote(argument: fileName), .. arguments.Select(selector: Quote)]);
 
-            const uint Detaching = (CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment);
+            const uint Detaching = CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment;
 
-            var flags = (Detaching | CreateBreakawayFromJob);
+            var flags = Detaching | CreateBreakawayFromJob;
 
             if (TryCreate(commandLine: commandLine, error: out var error, fileName: fileName, flags: flags, started: out var started, workingDirectory: workingDirectory)) {
                 return started with { Detached = true };
@@ -113,7 +112,7 @@ public static partial class DetachedProcess {
         process.StandardInput.Close();
         process.StandardOutput.Close();
         process.StandardError.Close();
-        return new DetachedStart(Detached: (setsid is not null), ProcessId: process.Id, StartTicks: process.StartTime.ToUniversalTime().Ticks);
+        return new DetachedStart(Detached: (setsid is not null), ProcessId: process.Id, StartTicks: AgentProcesses.StartTicksOf(process: process));
     }
 
     private static unsafe bool TryCreate(string fileName, string commandLine, uint flags, string workingDirectory, out DetachedStart started, out int error) {
@@ -145,7 +144,7 @@ public static partial class DetachedProcess {
         try {
             using var process = System.Diagnostics.Process.GetProcessById(processId: information.ProcessId);
 
-            started = new DetachedStart(Detached: true, ProcessId: information.ProcessId, StartTicks: process.StartTime.ToUniversalTime().Ticks);
+            started = new DetachedStart(Detached: true, ProcessId: information.ProcessId, StartTicks: AgentProcesses.StartTicksOf(process: process));
         } finally {
             CloseHandle(handle: information.Thread);
             CloseHandle(handle: information.Process);
@@ -160,7 +159,7 @@ public static partial class DetachedProcess {
     /// <param name="argument">The argument.</param>
     /// <returns>Its spelling.</returns>
     public static string Quote(string argument) {
-        if ((argument.Length > 0) && !argument.Any(predicate: static c => (char.IsWhiteSpace(c: c) || c == '"'))) { return argument; }
+        if ((argument.Length > 0) && !argument.Any(predicate: static c => (char.IsWhiteSpace(c: c) || (c == '"')))) { return argument; }
         var quoted = new StringBuilder(value: "\"");
         var slashes = 0;
 

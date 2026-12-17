@@ -37,18 +37,20 @@ public sealed class AgentTurnLaunchLawTests {
 
         foreach (var configured in new[] { false, true }) {
             string[] extra = (configured ? ["--add-dir", @"D:\shared files", "--add-dir", @"D:\second"] : []);
-            var launch = (configured ? Launch(session: session, model: "opus", effort: "high", extra: extra) : Launch(session: session));
+            var launch = (configured ? Launch(effort: "high", extra: extra, model: "opus", session: session) : Launch(session: session));
             var words = reader.TurnArguments(launch: launch).ToList();
 
             void Require(string name, string? value = null) {
                 var index = words.IndexOf(item: name);
+
                 Assert.True(condition: (index >= 0), userMessage: $"Missing {name} in {cli} launch");
-                if (value is not null) { Assert.Equal(expected: value, actual: words[index + 1]); }
-                words.RemoveRange(index: index, count: ((value is null) ? 1 : 2));
+                if (value is not null) { Assert.Equal(expected: value, actual: words[(index + 1)]); }
+                words.RemoveRange(count: ((value is null) ? 1 : 2), index: index);
             }
 
             if (cli == "codex") {
                 string[] prefix = ((session is null) ? ["exec"] : ["exec", "resume", session]);
+
                 Assert.Equal(expected: prefix, actual: words.Take(count: prefix.Length));
                 words.RemoveRange(index: 0, count: prefix.Length);
                 Assert.Equal(expected: "-", actual: words[^1]);
@@ -58,21 +60,20 @@ public sealed class AgentTurnLaunchLawTests {
             words.RemoveRange(index: (words.Count - extra.Length), count: extra.Length);
             if (cli == "codex") {
                 Require("--json");
-                if (session is null) { Require("--cd", Worktree); }
+                if (session is null) { Require(name: "--cd", value: Worktree); }
             } else {
-                Require("--output-format", "stream-json");
-                Require("--input-format", ((cli == "agy") ? "stream-json" : "text"));
+                Require(name: "--output-format", value: "stream-json");
+                Require(name: "--input-format", value: ((cli == "agy") ? "stream-json" : "text"));
                 if (cli == "claude") {
                     Require("--print");
                     Require("--verbose");
-                    Require("--permission-prompts", "none");
+                    Require(name: "--permission-prompts", value: "none");
                 }
-                if (session is not null) { Require(((cli == "agy") ? "--conversation" : "--resume"), session); }
+                if (session is not null) { Require(name: ((cli == "agy") ? "--conversation" : "--resume"), value: session); }
             }
             if (configured) {
-                Require("--model", "opus");
-                if (cli == "codex") { Require("--config", "model_reasoning_effort=\"high\""); }
-                else { Require("--effort", "high"); }
+                Require(name: "--model", value: "opus");
+                if (cli == "codex") { Require(name: "--config", value: "model_reasoning_effort=\"high\""); } else { Require(name: "--effort", value: "high"); }
             }
             Assert.Empty(collection: words);
         }
@@ -96,7 +97,7 @@ public sealed class AgentTurnLaunchLawTests {
         Assert.Equal(expected: prompt, actual: AgentCli.Codex.TurnInput(prompt: prompt));
         var input = AgentCli.Antigravity.TurnInput(prompt: prompt);
 
-        Assert.EndsWith(expectedEndString: "\n", actualString: input, comparisonType: StringComparison.Ordinal);
+        Assert.EndsWith(actualString: input, comparisonType: StringComparison.Ordinal, expectedEndString: "\n");
         Assert.DoesNotContain(expectedSubstring: "\n", actualString: input[..^1], comparisonType: StringComparison.Ordinal);
         var @event = JsonNode.Parse(json: input)!.AsObject();
 
@@ -139,7 +140,6 @@ public sealed class AgentTurnLaunchLawTests {
     [InlineData("agy", 1, "", false)]
     public void A_sign_in_report_is_read_the_CLIs_way(string cli, int exitCode, string stdout, bool signedIn) =>
         Assert.Equal(expected: signedIn, actual: AgentStreams.Cli(cli: cli).SignedIn(result: new Puck.Abstractions.ChildProcessResult(ExitCode: exitCode, Stderr: string.Empty, Stdout: stdout)));
-    [Theory]
     [InlineData("claude", "claude")]
     [InlineData("Claude-Code", "claude")]
     [InlineData("codex", "codex")]
@@ -148,5 +148,6 @@ public sealed class AgentTurnLaunchLawTests {
     [InlineData("antigravity", "agy")]
     [InlineData("gemini", null)]
     [InlineData("", null)]
+    [Theory]
     public void A_CLI_is_named_by_its_name_or_an_alias_in_any_case(string name, string? cli) => Assert.Equal(expected: cli, actual: AgentCli.Named(name: name)?.Name);
 }

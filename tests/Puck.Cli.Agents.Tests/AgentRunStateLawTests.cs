@@ -21,46 +21,50 @@ public sealed class AgentRunStateLawTests {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
         var (self, ticks) = Self();
         scratch.Claim(id: "lane", turn: 1);
         scratch.Events(cli: "claude", id: "lane", stream: "first", turn: 1);
-        Assert.True(store.TryWriteProcess(id: "lane", process: new AgentProcessRecord(Executable: "fixture", ProcessId: self, StartTicks: ticks), turn: 1));
+        Assert.True(condition: store.TryWriteProcess(id: "lane", process: new AgentProcessRecord(Executable: "fixture", ProcessId: self, StartTicks: ticks), turn: 1));
         scratch.End(id: "lane", reason: AgentEndReason.Stopped, turn: 1);
 
-        Assert.Equal(AgentRunState.Stopped, (await StatusAsync(runs: runs, id: "lane")).State);
+        Assert.Equal(AgentRunState.Stopped, (await StatusAsync(id: "lane", runs: runs)).State);
         Assert.Contains("stopping", (await runs.SendAsync(cancellationToken: Token, id: "lane", prompt: "Continue.")).Refusal);
         Assert.Contains("stopping", (await runs.RelayAsync(cancellationToken: Token, id: "lane", request: new AgentRelayRequest(Cli: "codex"))).Refusal);
-        Assert.Null(store.Relay(id: "lane"));
+        Assert.Null(@object: store.Relay(id: "lane"));
         Assert.Equal(["lane"], runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false).Running);
-        Assert.NotNull(store.Process(id: "lane", turn: 1));
+        Assert.NotNull(@object: store.Process(id: "lane", turn: 1));
     }
-
     [Fact]
     public void A_live_agent_keeps_its_run_even_after_its_supervisor_is_gone() {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+
         var (self, ticks) = Self();
         scratch.Claim(at: DateTimeOffset.UnixEpoch, id: "lane", supervisor: (int.MaxValue, 0), turn: 1);
-        Assert.True(scratch.Store.TryWriteProcess(id: "lane", process: new AgentProcessRecord(Executable: "claude", ProcessId: self, StartTicks: ticks), turn: 1));
+        Assert.True(condition: scratch.Store.TryWriteProcess(id: "lane", process: new AgentProcessRecord(Executable: "claude", ProcessId: self, StartTicks: ticks), turn: 1));
 
         Assert.Equal(["lane"], runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false).Running);
-        Assert.Equal("lane", Assert.Single(runs.List(cancellationToken: Token, running: true)).Id);
+        Assert.Equal("lane", Assert.Single(collection: runs.List(cancellationToken: Token, running: true)).Id);
     }
+
     private static (int Id, long Ticks) Self() {
         using var self = Process.GetCurrentProcess();
 
-        return (self.Id, self.StartTime.ToUniversalTime().Ticks);
+        return (self.Id, Puck.Hosting.ProcessInspection.StartTicks(process: self));
     }
     // A process that has exited: its id and start time as its launcher recorded them.
     private static (int Id, long Ticks) Exited() {
-        using var process = Process.Start(startInfo: new ProcessStartInfo(fileName: "git", arguments: "--version") { RedirectStandardOutput = true, UseShellExecute = false })!;
-        var recorded = (process.Id, process.StartTime.ToUniversalTime().Ticks);
+        // The process waits on its input until the law has read its start, which cannot be read once it has exited.
+        using var process = Process.Start(startInfo: new ProcessStartInfo(arguments: "hash-object --stdin", fileName: "git") { RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false })!;
+        var recorded = (process.Id, Puck.Hosting.ProcessInspection.StartTicks(process: process));
 
+        process.StandardInput.Close();
         _ = process.StandardOutput.ReadToEnd();
         process.WaitForExit();
         return recorded;
     }
-    private static async Task<AgentStatus> StatusAsync(AgentRuns runs, string id) => Assert.IsType<AgentStatus>(await runs.StatusAsync(cancellationToken: Token, id: id));
+    private static async Task<AgentStatus> StatusAsync(AgentRuns runs, string id) => Assert.IsType<AgentStatus>(@object: await runs.StatusAsync(cancellationToken: Token, id: id));
 
     [Fact]
     public async Task A_turn_whose_supervisor_lives_is_running() {
@@ -69,7 +73,7 @@ public sealed class AgentRunStateLawTests {
 
         scratch.Claim(id: "lane", supervisor: Self(), turn: 1);
         scratch.Events(id: "lane", lines: AgentStreams.Lines(cli: "claude", name: "first")[..5], turn: 1);
-        var status = await StatusAsync(runs: runs, id: "lane");
+        var status = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(expected: AgentRunState.Running, actual: status.State);
         Assert.Equal(expected: AgentStreams.ClaudeSession, actual: status.Session);
@@ -84,11 +88,11 @@ public sealed class AgentRunStateLawTests {
 
         scratch.Claim(at: clock.GetUtcNow(), id: "lane", supervisor: Exited(), turn: 1);
         scratch.Beat(at: clock.GetUtcNow(), id: "lane", turn: 1);
-        Assert.Equal(AgentRunState.Running, (await StatusAsync(runs: runs, id: "lane")).State);
-        Assert.Single(runs.List(cancellationToken: Token, running: true));
+        Assert.Equal(AgentRunState.Running, (await StatusAsync(id: "lane", runs: runs)).State);
+        Assert.Single(collection: runs.List(cancellationToken: Token, running: true));
         clock.Advance(by: AgentRuns.HeartbeatFresh);
-        Assert.Equal(AgentRunState.Lost, (await StatusAsync(runs: runs, id: "lane")).State);
-        Assert.Empty(runs.List(cancellationToken: Token, running: true));
+        Assert.Equal(AgentRunState.Lost, (await StatusAsync(id: "lane", runs: runs)).State);
+        Assert.Empty(collection: runs.List(cancellationToken: Token, running: true));
     }
     // Quiet time is the supervisor's own account of when the stream's latest line arrived, measured on the runs' clock: no
     // file time enters it, and it never ends a turn.
@@ -99,21 +103,21 @@ public sealed class AgentRunStateLawTests {
         var runs = new AgentRuns(clock: clock, store: scratch.Store);
 
         scratch.Claim(at: clock.GetUtcNow(), id: "lane", supervisor: (int.MaxValue, 0), turn: 1);
-        Assert.Null(scratch.Store.Turn(id: "lane", turn: 1)!.TimeoutMinutes);
+        Assert.Null(value: scratch.Store.Turn(id: "lane", turn: 1)!.TimeoutMinutes);
         clock.Advance(by: TimeSpan.FromHours(hours: 24));
         scratch.Beat(at: clock.GetUtcNow(), id: "lane", turn: 1);
-        var quiet = Assert.Single(runs.List(cancellationToken: Token, running: true));
+        var quiet = Assert.Single(collection: runs.List(cancellationToken: Token, running: true));
 
         Assert.Equal(1440, quiet.QuietMinutes);
         Assert.Contains("quiet 1440 min", AgentText.Describe(status: quiet));
         scratch.Events(cli: "claude", id: "lane", stream: "first", turn: 1);
         scratch.Beat(at: clock.GetUtcNow(), id: "lane", lastEvent: clock.GetUtcNow().AddSeconds(seconds: -19), turn: 1);
-        var recent = await StatusAsync(runs: runs, id: "lane");
+        var recent = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(0.3, recent.QuietMinutes);
         Assert.DoesNotContain("quiet ", AgentText.Describe(status: recent));
         scratch.End(exitCode: 0, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        Assert.Null((await StatusAsync(runs: runs, id: "lane")).QuietMinutes);
+        Assert.Null(value: (await StatusAsync(id: "lane", runs: runs)).QuietMinutes);
     }
     [Fact]
     public async Task A_turn_whose_supervisor_is_gone_with_no_end_is_lost() {
@@ -121,7 +125,7 @@ public sealed class AgentRunStateLawTests {
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
 
         scratch.Claim(id: "lane", supervisor: Exited(), turn: 1);
-        var status = await StatusAsync(runs: runs, id: "lane");
+        var status = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(expected: AgentRunState.Lost, actual: status.State);
         Assert.Contains(expectedSubstring: "supervisor is gone", actualString: status.Error, comparisonType: StringComparison.Ordinal);
@@ -132,15 +136,16 @@ public sealed class AgentRunStateLawTests {
     public async Task A_process_reusing_the_supervisors_id_does_not_keep_the_turn_running() {
         using var scratch = new ScratchStore();
         var clock = new VirtualClock(start: DateTimeOffset.UtcNow);
+
         var (self, ticks) = Self();
 
         scratch.Claim(at: clock.GetUtcNow(), id: "lane", supervisor: (self, (ticks - TimeSpan.TicksPerSecond)), turn: 1);
         Assert.Equal(expected: AgentRunState.Lost, actual: (await StatusAsync(runs: new AgentRuns(clock: clock, store: scratch.Store), id: "lane")).State);
     }
-    [Theory]
     [InlineData("claude")]
     [InlineData("codex")]
     [InlineData("agy")]
+    [Theory]
     public async Task A_turn_that_exited_after_its_CLI_reported_success_succeeded(string cli) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
@@ -149,7 +154,7 @@ public sealed class AgentRunStateLawTests {
         scratch.Claim(cli: cli, id: "lane", supervisor: Exited(), turn: 1);
         scratch.Events(cli: cli, id: "lane", stream: "first", turn: 1);
         scratch.End(exitCode: 0, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        var status = await StatusAsync(runs: runs, id: "lane");
+        var status = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(expected: AgentRunState.Succeeded, actual: status.State);
         Assert.Equal(expected: reading.Session, actual: status.Session);
@@ -172,7 +177,7 @@ public sealed class AgentRunStateLawTests {
         scratch.Events(id: "lane", lines: AgentStreams.Lines(cli: "claude", name: "first")[..^1], turn: 1);
         File.WriteAllText(path: scratch.Store.ErrorsOf(id: "lane", turn: 1), contents: "starting\nfirst complaint\r\n\nsecond complaint\nthird complaint\n");
         scratch.End(exitCode: exitCode, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        var status = await StatusAsync(runs: runs, id: "lane");
+        var status = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(expected: AgentRunState.Failed, actual: status.State);
         Assert.Equal(expected: $"claude exited {exitCode} without ending its turn: first complaint | second complaint | third complaint", actual: status.Error);
@@ -184,7 +189,7 @@ public sealed class AgentRunStateLawTests {
 
         scratch.Claim(id: "lane", supervisor: Exited(), turn: 1);
         scratch.End(exitCode: 3, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        Assert.Equal(expected: "claude exited 3 without ending its turn.", actual: (await StatusAsync(runs: runs, id: "lane")).Error);
+        Assert.Equal(expected: "claude exited 3 without ending its turn.", actual: (await StatusAsync(id: "lane", runs: runs)).Error);
     }
     // A long standard error costs no more than a short one: only its end is read.
     [Fact]
@@ -195,12 +200,12 @@ public sealed class AgentRunStateLawTests {
         scratch.Claim(id: "lane", supervisor: Exited(), turn: 1);
         File.WriteAllText(path: scratch.Store.ErrorsOf(id: "lane", turn: 1), contents: (string.Concat(values: Enumerable.Repeat(count: 200_000, element: "noise noise noise\n")) + "the last complaint\n"));
         scratch.End(exitCode: 1, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        Assert.EndsWith(expectedEndString: "noise noise noise | noise noise noise | the last complaint", actualString: (await StatusAsync(runs: runs, id: "lane")).Error, comparisonType: StringComparison.Ordinal);
+        Assert.EndsWith(expectedEndString: "noise noise noise | noise noise noise | the last complaint", actualString: (await StatusAsync(id: "lane", runs: runs)).Error, comparisonType: StringComparison.Ordinal);
     }
-    [Theory]
     [InlineData("claude", "api_error: ")]
     [InlineData("codex", "The 'no-such-model-puck' model")]
     [InlineData("agy", "ERROR: ")]
+    [Theory]
     public async Task A_turn_whose_CLI_reported_failure_failed_with_the_CLIs_error(string cli, string error) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
@@ -209,7 +214,7 @@ public sealed class AgentRunStateLawTests {
         scratch.Events(cli: cli, id: "lane", stream: "failed", turn: 1);
         File.WriteAllText(path: scratch.Store.ErrorsOf(id: "lane", turn: 1), contents: "the stderr is not the error when the stream has one\n");
         scratch.End(exitCode: 1, id: "lane", reason: AgentEndReason.Exited, turn: 1);
-        var status = await StatusAsync(runs: runs, id: "lane");
+        var status = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(expected: AgentRunState.Failed, actual: status.State);
         Assert.StartsWith(expectedStartString: error, actualString: status.Error, comparisonType: StringComparison.Ordinal);
@@ -225,7 +230,7 @@ public sealed class AgentRunStateLawTests {
         scratch.Claim(id: "lane", supervisor: Exited(), turn: 1);
         scratch.Events(cli: "claude", id: "lane", stream: "stopped", turn: 1);
         scratch.End(detail: "stopped by puck agents stop", id: "lane", reason: AgentEndReason.Stopped, turn: 1);
-        Assert.Equal(expected: AgentRunState.Stopped, actual: (await StatusAsync(runs: runs, id: "lane")).State);
+        Assert.Equal(expected: AgentRunState.Stopped, actual: (await StatusAsync(id: "lane", runs: runs)).State);
     }
     [Fact]
     public async Task A_timed_out_turn_is_timed_out() {
@@ -235,7 +240,7 @@ public sealed class AgentRunStateLawTests {
         scratch.Claim(id: "lane", supervisor: Exited(), turn: 1);
         scratch.Events(cli: "claude", id: "lane", stream: "stopped", turn: 1);
         scratch.End(detail: "stopped after 1 minutes", exitCode: -1, id: "lane", reason: AgentEndReason.TimedOut, turn: 1);
-        Assert.Equal(expected: AgentRunState.TimedOut, actual: (await StatusAsync(runs: runs, id: "lane")).State);
+        Assert.Equal(expected: AgentRunState.TimedOut, actual: (await StatusAsync(id: "lane", runs: runs)).State);
     }
     // A supervisor that never started leaves the turn's claim, its prompt and an end record but no supervisor record: the
     // turn is the run's latest, failed, and says why.
@@ -246,17 +251,17 @@ public sealed class AgentRunStateLawTests {
 
         scratch.Claim(id: "lane", turn: 1);
         scratch.End(detail: "the supervisor did not start: access is denied", id: "lane", reason: AgentEndReason.NotStarted, turn: 1);
-        var status = await StatusAsync(runs: runs, id: "lane");
+        var status = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(expected: 1, actual: status.Turn);
         Assert.Equal(expected: AgentRunState.Failed, actual: status.State);
         Assert.Equal(expected: "the supervisor did not start: access is denied", actual: status.Error);
-        var brief = Assert.Single(runs.List(cancellationToken: Token, running: false));
+        var brief = Assert.Single(collection: runs.List(cancellationToken: Token, running: false));
 
         Assert.Equal(AgentRunState.Failed, brief.State);
         Assert.Equal(status.Error, brief.Error);
         Assert.Equal(1, brief.Turn);
-        Assert.Null(brief.Files);
+        Assert.Null(@object: brief.Files);
     }
     // Between the claim and the supervisor record a turn is being launched: running, so no second launcher takes the turn
     // and no waiter gives up on it; a launcher that never finished leaves it lost once no launch could still be going,
@@ -268,9 +273,9 @@ public sealed class AgentRunStateLawTests {
         var runs = new AgentRuns(clock: clock, store: scratch.Store);
 
         scratch.Claim(at: clock.GetUtcNow(), id: "lane", turn: 1);
-        Assert.Equal(expected: AgentRunState.Running, actual: (await StatusAsync(runs: runs, id: "lane")).State);
+        Assert.Equal(expected: AgentRunState.Running, actual: (await StatusAsync(id: "lane", runs: runs)).State);
         clock.Advance(by: AgentRuns.LaunchGrace);
-        var later = await StatusAsync(runs: runs, id: "lane");
+        var later = await StatusAsync(id: "lane", runs: runs);
 
         Assert.Equal(expected: AgentRunState.Lost, actual: later.State);
         Assert.Contains(expectedSubstring: "never recorded a supervisor", actualString: later.Error, comparisonType: StringComparison.Ordinal);
@@ -326,10 +331,10 @@ public sealed class AgentRunStateLawTests {
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
 
         scratch.Claim(id: "other", supervisor: Exited(), turn: 1);
-        File.WriteAllText(path: scratch.Store.FileOf(id: "other", name: "run.json"), contents: File.ReadAllText(path: scratch.Store.FileOf(id: "other", name: "run.json")).Replace(newValue: "\"unknown\"", oldValue: "\"claude\"", comparisonType: StringComparison.Ordinal));
-        Assert.Empty(runs.List(cancellationToken: Token, running: false));
-        Assert.NotNull((await runs.WaitAsync(id: "other", timeout: TimeSpan.Zero, cancellationToken: Token)).Refusal);
-        Assert.NotNull((await runs.StopAsync(cancellationToken: Token, id: "other")).Refusal);
+        File.WriteAllText(path: scratch.Store.FileOf(id: "other", name: "run.json"), contents: File.ReadAllText(path: scratch.Store.FileOf(id: "other", name: "run.json")).Replace(comparisonType: StringComparison.Ordinal, newValue: "\"unknown\"", oldValue: "\"claude\""));
+        Assert.Empty(collection: runs.List(cancellationToken: Token, running: false));
+        Assert.NotNull(@object: (await runs.WaitAsync(id: "other", timeout: TimeSpan.Zero, cancellationToken: Token)).Refusal);
+        Assert.NotNull(@object: (await runs.StopAsync(cancellationToken: Token, id: "other")).Refusal);
     }
     // A run record with no turn is a first launch writing its claim, or one that never did.
     [Fact]
@@ -339,14 +344,14 @@ public sealed class AgentRunStateLawTests {
         var runs = new AgentRuns(clock: clock, store: scratch.Store);
 
         Assert.True(condition: scratch.Store.TryCreate(run: scratch.Run(created: clock.GetUtcNow(), id: "lane")));
-        var status = Assert.Single(runs.List(cancellationToken: Token, running: true));
+        var status = Assert.Single(collection: runs.List(cancellationToken: Token, running: true));
 
         Assert.Equal(expected: 0, actual: status.Turn);
         Assert.Equal(expected: AgentRunState.Running, actual: status.State);
-        Assert.NotNull((await runs.WaitAsync(id: "lane", timeout: TimeSpan.Zero, cancellationToken: Token)).Refusal);
-        Assert.NotNull((await runs.StopAsync(cancellationToken: Token, id: "lane")).Refusal);
+        Assert.NotNull(@object: (await runs.WaitAsync(id: "lane", timeout: TimeSpan.Zero, cancellationToken: Token)).Refusal);
+        Assert.NotNull(@object: (await runs.StopAsync(cancellationToken: Token, id: "lane")).Refusal);
         clock.Advance(by: AgentRuns.LaunchGrace);
-        Assert.Equal(expected: AgentRunState.Lost, actual: (await StatusAsync(runs: runs, id: "lane")).State);
+        Assert.Equal(expected: AgentRunState.Lost, actual: (await StatusAsync(id: "lane", runs: runs)).State);
     }
     // A launcher ended after starting the supervisor records no supervisor, but the supervisor recorded the agent it
     // started: the turn runs while that agent lives, however long after the claim.
@@ -355,6 +360,7 @@ public sealed class AgentRunStateLawTests {
         using var scratch = new ScratchStore();
         var clock = new VirtualClock(start: DateTimeOffset.UtcNow);
         var runs = new AgentRuns(clock: clock, store: scratch.Store);
+
         var (self, ticks) = Self();
         var (gone, goneTicks) = Exited();
 
@@ -363,8 +369,8 @@ public sealed class AgentRunStateLawTests {
         scratch.Claim(at: clock.GetUtcNow(), id: "gone", turn: 1);
         Assert.True(condition: scratch.Store.TryWriteProcess(id: "gone", process: new AgentProcessRecord(Executable: "claude", ProcessId: gone, StartTicks: goneTicks), turn: 1));
         clock.Advance(by: TimeSpan.FromMinutes(minutes: 10));
-        Assert.Equal(expected: AgentRunState.Running, actual: (await StatusAsync(runs: runs, id: "live")).State);
-        var status = await StatusAsync(runs: runs, id: "gone");
+        Assert.Equal(expected: AgentRunState.Running, actual: (await StatusAsync(id: "live", runs: runs)).State);
+        var status = await StatusAsync(id: "gone", runs: runs);
 
         Assert.Equal(expected: AgentRunState.Lost, actual: status.State);
         Assert.Contains(expectedSubstring: "supervisor is gone", actualString: status.Error, comparisonType: StringComparison.Ordinal);
@@ -391,7 +397,7 @@ public sealed class AgentRunStateLawTests {
         scratch.End(detail: "stopped by puck agents stop", id: "lane", reason: AgentEndReason.Stopped, turn: 1);
         var exitCode = await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: "lane", store: store, turn: 1);
 
-        Assert.NotEqual(expected: 0, actual: exitCode);
+        Assert.NotEqual(actual: exitCode, expected: 0);
         Assert.Null(@object: store.Process(id: "lane", turn: 1));
         Assert.Null(@object: store.Summary(id: "lane", turn: 1));
         Assert.Equal(expected: AgentEndReason.Stopped, actual: store.End(id: "lane", turn: 1)?.Reason);
@@ -415,10 +421,11 @@ public sealed class AgentRunStateLawTests {
     [Fact]
     public void ValidateStart_checks_CLI_installation_prompt_and_run_name() {
         using var scratch = new ScratchStore();
+
         scratch.Claim(id: "taken", turn: 1);
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: scratch.Store), store: scratch.Store);
 
-        Assert.Null(runs.ValidateStart(cli: "codex", id: "fresh", prompt: "Work."));
+        Assert.Null(@object: runs.ValidateStart(cli: "codex", id: "fresh", prompt: "Work."));
         Assert.Contains("names no CLI", runs.ValidateStart(cli: "gemini", prompt: "Work."));
         Assert.Equal(AgentRefusals.EmptyPrompt, runs.ValidateStart(cli: "codex", prompt: "  "));
         Assert.Equal(AgentRefusals.InvalidId(id: "-bad"), runs.ValidateStart(cli: "codex", id: "-bad", prompt: "Work."));
@@ -433,6 +440,7 @@ public sealed class AgentRunStateLawTests {
         public bool Installed(AgentCli cli) => false;
         public Task LaunchAsync(AgentRunRecord run, int turn) => Task.CompletedTask;
     }
+
     [Fact]
     public async Task Send_refuses_an_empty_prompt() {
         using var scratch = new ScratchStore();
@@ -462,8 +470,8 @@ public sealed class AgentRunStateLawTests {
         Assert.All(collection: listed, action: static status => Assert.Null(@object: status.Files));
         Assert.Equal(expected: "06993b575423c543fb783d2128837acc2a73166c", actual: listed[0].Message);
         Assert.Equal(expected: 400, actual: listed[1].Message?.Length);
-        Assert.Equal(expected: said, actual: (await StatusAsync(runs: runs, id: "running")).Message);
-        Assert.NotNull(@object: (await StatusAsync(runs: runs, id: "running")).Files);
+        Assert.Equal(expected: said, actual: (await StatusAsync(id: "running", runs: runs)).Message);
+        Assert.NotNull(@object: (await StatusAsync(id: "running", runs: runs)).Files);
     }
     // A wait with no bound returns once the turn ends, with its final state.
     [Fact]
@@ -505,11 +513,12 @@ public sealed class AgentRunStateLawTests {
         Assert.Equal(expected: AgentRunState.Running, actual: StandInLauncher.Status(answer: answer).State);
         Assert.NotEmpty(collection: told);
         var previous = TimeSpan.Zero;
+
         foreach (var (at, text) in told) {
             Assert.True(condition: ((at - previous) >= interval));
-            Assert.Contains(expectedSubstring: "lane", actualString: text);
-            Assert.Contains(expectedSubstring: "turn 1", actualString: text);
-            Assert.Contains(expectedSubstring: "5 events", actualString: text);
+            Assert.Contains(actualString: text, expectedSubstring: "lane");
+            Assert.Contains(actualString: text, expectedSubstring: "turn 1");
+            Assert.Contains(actualString: text, expectedSubstring: "5 events");
             previous = at;
         }
     }
