@@ -90,6 +90,17 @@ public sealed class CanaryManifestLoaderLawTests : IDisposable {
         Assert.True(condition: (valid == loaded), userMessage: error);
         if (!valid) { Assert.Contains(expectedSubstring: "lines", actualString: error); }
     }
+    // A member of another JSON type is refused by name like a missing one, never left to fail inside the reader.
+    [InlineData("\"requirements\": []", "\"requirements\": \"none\"")]
+    [InlineData("\"requirements\": [],", "")]
+    [Theory]
+    public void ARequiredArrayIsRefusedWhenItIsMissingOrAnotherType(string original, string replacement) {
+        Write(manifest: ReplaceFirst(original: original, replacement: replacement, text: LegManifest()));
+        var (loaded, _, error) = Load();
+
+        Assert.False(condition: loaded);
+        Assert.Contains(actualString: error, expectedSubstring: "requirements is required and must be an array");
+    }
     [InlineData("title")]
     [InlineData("binding")]
     [Theory]

@@ -196,7 +196,11 @@ public sealed class LeaseCommandLawTests : IDisposable {
             var gpu = records[2];
 
             Assert.Equal(expected: "active-holder", actual: gpu.GetProperty(propertyName: "holder").GetString());
-            Assert.Equal(expected: "queued-waiter", actual: gpu.GetProperty(propertyName: "queue")[0].GetProperty(propertyName: "holder").GetString());
+            var waiter = gpu.GetProperty(propertyName: "queue")[0];
+
+            Assert.Equal(expected: "queued-waiter", actual: waiter.GetProperty(propertyName: "holder").GetString());
+            // The only waiter is next: no ticket ahead of it, and its lane first of one.
+            Assert.Equal(expected: (0, 1, 1), actual: (waiter.GetProperty(propertyName: "ahead").GetInt32(), waiter.GetProperty(propertyName: "position").GetInt32(), waiter.GetProperty(propertyName: "lanes").GetInt32()));
         } finally {
             await cancel.CancelAsync();
             try { using var abandoned = await queued; } catch (OperationCanceledException) { }
