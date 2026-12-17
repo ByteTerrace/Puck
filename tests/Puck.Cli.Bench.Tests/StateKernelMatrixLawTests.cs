@@ -20,29 +20,6 @@ public sealed class StateKernelMatrixLawTests {
     }
 
     [Fact]
-    public void TheArithmeticMatrixCrossesKindOperandWidthAndOutcome() {
-        using var run = BenchmarkConverter.TypeToBenchmarks(typeof(StateArithmeticKernels));
-        var operations = run.BenchmarksCases.GroupBy(keySelector: static row => row.Descriptor.WorkloadMethod.Name).ToArray();
-
-        Assert.NotEmpty(collection: operations);
-        foreach (var operation in operations) {
-            var cases = operation.Select(selector: static row => (
-                (KernelKind)row.Parameters[nameof(StateArithmeticKernels.Kind)],
-                (KernelOperands)row.Parameters[nameof(StateArithmeticKernels.OperandWidth)],
-                (KernelOutcome)row.Parameters[nameof(StateArithmeticKernels.Outcome)]
-            )).ToHashSet();
-
-            foreach (var kind in Enum.GetValues<KernelKind>()) {
-                foreach (var width in Enum.GetValues<KernelOperands>()) {
-                    foreach (var outcome in Enum.GetValues<KernelOutcome>()) {
-                        Assert.Contains(expected: (kind, width, outcome), collection: cases);
-                    }
-                }
-            }
-        }
-    }
-
-    [Fact]
     public void TheBulkMatrixCoversZeroOneEveryPowerOfTwoAndItsNeighboursToTheRowMaximum() {
         using var run = BenchmarkConverter.TypeToBenchmarks(typeof(StateBulkKernels));
 

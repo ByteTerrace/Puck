@@ -1,4 +1,5 @@
 using Puck.Cli.Host;
+using Puck.Hosting;
 using Xunit;
 
 namespace Puck.Cli.Gate.Tests;
@@ -29,8 +30,10 @@ public sealed class HostLoadLawTests {
         Assert.Equal(actual: thresholds, expected: new HostLoadThresholds(CapacityCpuPercent: cpu, DeviceFullPercent: HostLoadThresholds.DefaultDeviceFullPercent, PressureDiskGb: HostLoadThresholds.DiskPressureGb));
     }
     [Fact]
-    public void ThresholdsRefuseAMachineWithNoProcessors() =>
+    public void ThresholdsRefuseAMachineWithNoProcessors() {
         _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => HostLoadThresholds.For(logicalProcessors: 0));
+        Assert.Equal(expected: 50, actual: HostLoadThresholds.For(logicalProcessors: 1).CapacityCpuPercent);
+    }
     [Fact]
     public void TheGpuStateIsReportedOnceAtTheStartAndOnEveryChangeAfter() {
         var monitor = new HostLoadMonitor(cpuSamples: 6, thresholds: new HostLoadThresholds(CapacityCpuPercent: null, PressureDiskGb: null));
@@ -161,15 +164,14 @@ public sealed class HostLoadLawTests {
         Assert.True(condition: double.IsNaN(d: cpu));
         Assert.Equal(expected: ["GPU idle", "LOADED"], actual: Kinds(lines: monitor.Observe(sample: Reading(seconds: 0, cpu: cpu))));
     }
-    [InlineData("/mnt/checkout/worlds")]
-    [InlineData("//server/share/checkout")]
-    [Theory]
-    public void DiskSpaceIsQueriedAtTheWorkingDirectoryIncludingMountsAndShares(string directory) {
-        var free = HostProbe.FreeDiskGb(directory: directory, availableBytes: path => {
-            Assert.Equal(actual: path, expected: directory);
-            return (3UL * 1073741824);
-        });
+    [Fact]
+    public void DiskSpaceIsQueriedAtTheWorkingDirectoryThroughHostVolume() {
+        var reading = HostVolume.Read(directory: Environment.CurrentDirectory);
 
-        Assert.Equal(actual: free, expected: 3);
+        Assert.NotNull(@object: reading);
+        Assert.True(condition: (reading.Value.AvailableBytes > 0));
+        Assert.True(condition: (reading.Value.AvailableBytes <= reading.Value.TotalBytes));
+        Assert.True(condition: (HostProbe.FreeDiskGb(directory: Environment.CurrentDirectory, availableBytes: static path => (ulong)(HostVolume.Read(directory: path)?.AvailableBytes ?? 0)) > 0));
+        Assert.NotNull(@object: HostVolume.Read(directory: Path.Combine(path1: Environment.CurrentDirectory, path2: $"missing-{Guid.NewGuid():N}")));
     }
 }

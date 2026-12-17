@@ -45,30 +45,24 @@ public sealed class FormatSelectionTests : IDisposable {
 
     [Fact]
     public void AnEmptyDirectoryArgumentStillReturnsAUsageError() {
-        Assert.Equal(
-            expected: 2,
-            actual: SuiteRoot.Invoke(args: ["format", ""])
-        );
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["format", ""]));
+
+        Assert.Equal(expected: 2, actual: exit);
+        Assert.DoesNotContain(expectedSubstring: "holds no C# or .puck source", actualString: error);
     }
     [InlineData("../One.cs")]
     [InlineData("./One.cs")]
     [InlineData("missing.cs")]
     [InlineData("files.json")]
     [Theory]
-    public void AnInvalidSelectionFailsBeforeAnyRewriting(string path) {
+    public void AnInvalidSelectionFailsWithTheOffendingEntry(string path) {
         var manifest = WriteManifest(paths: ["One.cs", path]);
-
-        Assert.Throws<ArgumentException>(testCode: () => FormatSelection.Read(
+        var refused = Assert.Throws<ArgumentException>(testCode: () => FormatSelection.Read(
             manifest: manifest,
             root: m_directory.RootPath
         ));
-        Assert.Equal(
-            expected: "class One {}\n",
-            actual: File.ReadAllText(path: Path.Combine(
-                path1: m_directory.RootPath,
-                path2: "One.cs"
-            ))
-        );
+
+        Assert.Contains(expectedSubstring: path, actualString: refused.Message);
     }
     [Fact]
     public void BothSemanticPhasesRejectAnUnbuiltOwningProject() {
@@ -136,10 +130,15 @@ public sealed class FormatSelectionTests : IDisposable {
     }
     [Fact]
     public void EmptySelectionIsEmptyRatherThanTheDefaultSourceTree() {
-        Assert.Empty(collection: FormatSelection.Read(
-            root: m_directory.RootPath,
-            manifest: WriteManifest(paths: [])
-        ));
+        var manifest = WriteManifest(paths: []);
+        var one = Path.Combine(path1: m_directory.RootPath, path2: "One.cs");
+
+        File.WriteAllText(path: one, contents: "class   One{}\n");
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["format", "--file-list", manifest]));
+
+        Assert.Equal(expected: 2, actual: exit);
+        Assert.Contains(expectedSubstring: "lists no source", actualString: error);
+        Assert.Equal(expected: "class   One{}\n", actual: File.ReadAllText(path: one));
     }
     [Fact]
     public void ExplicitSelectionDoesNotIncludeSiblingsAndDeduplicatesTargets() {

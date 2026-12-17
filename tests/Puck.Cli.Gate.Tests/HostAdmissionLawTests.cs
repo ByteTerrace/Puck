@@ -443,9 +443,10 @@ public sealed class HostAdmissionLawTests {
     public void TheDeviceMemoryInUseIsTheBusiestAdaptersInstancesAddedUp() {
         const long Gb = 1073741824;
 
-        Assert.Equal(expected: 4.0, actual: HostGpuMeter.Used([
+        Assert.Equal(expected: 5.0, actual: HostGpuMeter.Used([
             ("pid_100_luid_0x00000000_0x0000AAAA_phys_0", (3 * Gb)),
             ("pid_200_luid_0x00000000_0x0000AAAA_phys_0", (1 * Gb)),
+            ("pid_300_luid_0x00000000_0x0000AAAA_phys_1", (1 * Gb)),
             ("pid_100_luid_0x00000000_0x0000BBBB_phys_0", (2 * Gb)),
             ("pid_300_luid_0x00000000_0x0000BBBB_phys_0", (1 * Gb)),
         ]));
