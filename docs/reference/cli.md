@@ -260,8 +260,9 @@ checkout's own files, the store records them as `<key>.failed`. Later
 commands for the same sources quote the first error without the lease or a
 build. A locked file or another environmental failure is retried. An MCP
 front keeps serving its worker, and a new session starts on the last build.
-A worktree that has no last tools build runs the launcher's helper instead,
-which says so. An engine command there reports the errors and stops. The next
+In a worktree with no last tools build, both the command line and a new
+Operator session can use the launcher's helper. The helper reports the fallback
+and leaves the worktree's last-build record empty. An engine command there reports the errors and stops. The next
 edit is built again.
 
 `puck lease` wraps the builds that make edits current. On a miss it runs

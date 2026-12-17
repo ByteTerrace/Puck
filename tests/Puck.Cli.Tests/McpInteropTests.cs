@@ -103,9 +103,9 @@ public sealed class McpInteropTests {
             File.Delete(edit);
         }
 
-        Task<OperatorAdapter> Session(bool owner) => ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: start => {
+        Task<OperatorAdapter> Session(bool owner, string? checkoutPath = null) => ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: start => {
             start.FileName = launcher;
-            start.WorkingDirectory = peer;
+            start.WorkingDirectory = checkoutPath ?? peer;
             start.ArgumentList.Clear();
             if (owner) {
                 foreach (var arg in new[] { "lease", "build", "--holder", "other-builder", "--", launcher }) { start.ArgumentList.Add(arg); }
@@ -116,6 +116,16 @@ public sealed class McpInteropTests {
 
         await using var holder = await Session(owner: true);
         Assert.Contains("other-builder", await Run(peer, HangGuard, "lease", "list"), StringComparison.Ordinal);
+        // Only the peer has run puck. With the same recorded failure and no last build, the launcher
+        // answers from the published helper. The first tools/list must be able to start its worker too.
+        tree.Write("src/Puck.Cli.Tools/Incomplete.cs", "#error incomplete\n");
+        await using (var fresh = await Session(owner: false, checkoutPath: tree.Root)) {
+            var listed = await fresh.Client.ListToolsAsync(cancellationToken: Token).AsTask().WaitAsync(HangGuard, Token);
+
+            Assert.Contains(listed, tool => tool.Name == "puck_worlds");
+            Assert.False(File.Exists(Path.Combine(tree.Root, ".git", "puck-tools.last")));
+        }
+        File.Delete(Path.Combine(tree.Root, "src/Puck.Cli.Tools/Incomplete.cs"));
         File.AppendAllText(broken, "#error different renderer failure\n");
         Assert.Contains($"source={sources.Key}", await Run(tree.Root, HangGuard, "--version"), StringComparison.Ordinal);
         Assert.Contains("fallback=no", await Run(peer, HangGuard, "--version"), StringComparison.Ordinal);

@@ -307,7 +307,7 @@ public static class McpCommand {
         return CliExit.Success;
     }
     /// <summary>Selects and pins the active CLI build across tool calls in one MCP front session. Sources that do not
-    /// build keep the serving build; a session with none yet starts on the worktree's last build, as puck on PATH does.
+    /// build keep the serving build. A new session starts on the worktree's last build or the pinned launcher helper.
     /// The store records a failure its own sources caused, so a later call fails without building again.</summary>
     public sealed class FrontActivation(string checkout, Func<CliSources, CancellationToken, Task<BuildArtifact>>? resolve = null) : IDisposable {
         private BuildArtifact? m_selected;
@@ -315,7 +315,16 @@ public static class McpCommand {
         /// <summary>Resolves the current build for <see cref="OperatorMcpFront"/>, returning its entry assembly path.</summary>
         public async Task<string> ActivateAsync(CancellationToken cancellationToken) {
             var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            var next = await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, resolve: resolve, sources: sources, stale: ((m_selected is null) ? Stale(sources: sources) : null)).ConfigureAwait(continueOnCapturedContext: false);
+            BuildArtifact next;
+
+            try {
+                next = await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, resolve: resolve, sources: sources, stale: ((m_selected is null) ? Stale(sources: sources) : null)).ConfigureAwait(continueOnCapturedContext: false);
+            } catch (CliBuildFailedException error) when ((error.Key is not null) && (m_selected is null) && (CliResolver.PinRunningBuild() is { } helper)) {
+                // No build of these tools has ever run here. The helper that accepted the session can also
+                // serve its worker. Never remember that foreign key as a successful build of this worktree.
+                Stale(sources: sources)(error, helper);
+                next = helper;
+            }
 
             m_selected?.Dispose();
             m_selected = next;
@@ -336,7 +345,7 @@ public static class McpCommand {
         return await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, sources: sources, stale: Stale(sources: sources)).ConfigureAwait(continueOnCapturedContext: false);
     }
     private static Action<CliBuildFailedException, BuildArtifact> Stale(CliSources sources) => (error, last) =>
-        Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {sources.Checkout} does not build {sources.ProjectFile} ({error.FirstError}); serving its last build {last.Key}.");
+        Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {sources.Checkout} does not build {sources.ProjectFile} ({error.FirstError}); serving fallback {last.Key}.");
 
     // The front gives one activation at a time its turn, connection included. Hold the selected build until its worker
     // has pinned itself, including the gap between choosing a version and starting the process.
