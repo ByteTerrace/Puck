@@ -34,9 +34,11 @@ public sealed class ShadersPipelineLawTests {
         var (written, _, diagnostic) = await RunAsync([.. args, "--write"]);
 
         Assert.True(condition: (written == CliExit.Success), userMessage: diagnostic);
-        var text = File.ReadAllText(path: scratch.PathOf(name: "overlay.interface.hlsli"));
+        var path = Assert.Single(collection: Directory.EnumerateFiles(path: scratch.RootPath, searchPattern: "*.interface.hlsli"));
+        var text = File.ReadAllText(path: path);
 
         Assert.NotEmpty(collection: text);
+        Assert.Contains(expectedSubstring: Path.GetFileName(path: path), actualString: output);
         Assert.Contains(expectedSubstring: text, actualString: output);
     }
 
