@@ -208,14 +208,13 @@ public sealed class HostWaitScreenLawTests {
         builder.Services.AddSingleton<ISurfacePresenter>(implementationInstance: presenter);
         builder.Services.AddSingleton<INativeWindowFactory>(implementationInstance: new OpenWindowFactory(polls: 12));
         builder.Services.AddSingleton<IRenderRoot>(implementationInstance: root);
-        builder.Services.AddSingleton(implementationInstance: new HostCapabilityContribution(CapabilityType: typeof(IGpuDeviceContext), Instance: new WindowedHostFixture.NeverInitializedDeviceContext(), IsHeld: false));
+        builder.Services.AddSingleton(implementationInstance: new HostCapabilityContribution(CapabilityType: typeof(IGpuDeviceContext), Instance: new WindowedHostFixture.NeverInitializedDeviceContext(services: new Puck.Testing.RefusingGpuDevice().Services), IsHeld: false));
         builder.Services.AddLauncherTerminal();
 
         using var host = builder.Build();
+        var screen = host.Services.GetRequiredService<HostWaitScreen>();
 
         await WindowedHostFixture.RunAsync(host: host);
-
-        var screen = host.Services.GetRequiredService<HostWaitScreen>();
 
         Assert.Equal(expected: "present:pixels", actual: events[0]);
         Assert.True(condition: presenter.FirstReplaced);
