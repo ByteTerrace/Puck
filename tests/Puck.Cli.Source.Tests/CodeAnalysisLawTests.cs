@@ -45,6 +45,7 @@ public sealed class CodeAnalysisLawTests {
             ("the first state", static () => Task.CompletedTask),
             ("a body", () => { scratch.Replace(from: "++m_value", name: "src/Lib/Counter.cs", to: "(m_value += 1)"); return Task.CompletedTask; }),
             ("a signature", () => { scratch.Replace(from: "public int Next()", name: "src/Lib/Counter.cs", to: "public long Extra() => 0;\n    public int Next()"); return Task.CompletedTask; }),
+            ("a private member", () => { scratch.Replace(from: "private int m_value;", name: "src/Lib/Counter.cs", to: "private int m_value;\n    private static int Hidden() => Zero;"); return Task.CompletedTask; }),
             ("a file added", () => { scratch.Write(name: "src/App/Added.cs", text: "public sealed class Added : Lib.Counter { public override int Peek() => Next(); }\n"); return Task.CompletedTask; }),
             ("a file added where another project's wildcard reaches", () => { scratch.Write(name: "src/Lib/Shared/Extra.cs", text: "namespace Lib.Shared;\npublic static class Extra { public static int Of() => Common.One(); }\n"); return Task.CompletedTask; }),
             ("a file renamed", () => { File.Move(destFileName: scratch.PathOf(name: "src/App/Renamed.cs"), sourceFileName: scratch.PathOf(name: "src/App/Added.cs")); return Task.CompletedTask; }),
@@ -83,9 +84,9 @@ public sealed class CodeAnalysisLawTests {
 
         Assert.Equal(actual: answer.ExitCode, expected: 0);
         Assert.Empty(collection: Directory.EnumerateFiles(path: scratch.PathOf(name: "src"), searchOption: SearchOption.AllDirectories, searchPattern: "*.dll"));
-        Assert.Contains(collection: answer.Output, filter: static line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "src/App/generated/Stamp.g.cs:1:"));
+        Assert.Contains(collection: answer.Output, filter: static line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "src/App/obj/generated/StampGenerator/Stamp.g.cs:1:"));
         // So is a name that only generated code declares.
-        Assert.Equal(actual: (await AnswerAsync(query: scratch.References(name: "Made"), scratch: scratch)).Output, expected: ["src/App/generated/Stamp.g.cs:1:47 decl method Stamp.Made()", "src/App/Use.cs:9:35 ref method Stamp.Made()"]);
+        Assert.Equal(actual: (await AnswerAsync(query: scratch.References(name: "Made"), scratch: scratch)).Output, expected: ["src/App/obj/generated/StampGenerator/Stamp.g.cs:1:47 decl method Stamp.Made()", "src/App/Use.cs:9:35 ref method Stamp.Made()"]);
 
         scratch.Replace(from: "context.RegisterPost", name: "src/Gen/StampGenerator.cs", to: "broken context.RegisterPost");
         var broken = await AnswerAsync(query: scratch.References(name: "Zero"), scratch: scratch);
@@ -224,5 +225,45 @@ public sealed class CodeAnalysisLawTests {
         bytes[(bytes.Length / 2)] ^= 1;
         File.WriteAllBytes(bytes: bytes, path: kept);
         Assert.Null(@object: ProjectFactsSet.Open(path: kept, target: scratch.Target));
+    }
+
+    public static TheoryData<string, string, bool> Changes => new() {
+        // What is changed from, what to, and whether a project that references it can tell.
+        { "public int A() => 1;", "public int A() => 2;", false },
+        { "public int A() { return 1; }", "public int A() { var b = 2; return b; }", false },
+        { "public int A => 1;", "public int A => 2;", false },
+        { "public int A => 1;", "public int A { get { return 3; } }", true },
+        { "private int m_a;", "private long m_b; private void C() { }", false },
+        { "int m_a;", "", false },
+        { "internal void A() { }", "", false },
+        { "private protected void A() { }", "", true },
+        { "/// <summary>One.</summary>\npublic int A() => 1;", "public   int A()  =>  1;", false },
+        { "public int A() => 1;", "public long A() => 1;", true },
+        { "public int A(int b = 1) => 1;", "public int A(int b = 2) => 1;", true },
+        { "public const int A = 1;", "public const int A = 2;", true },
+        { "[System.Obsolete(\"a\")] public int A;", "[System.Obsolete(\"b\")] public int A;", true },
+        { "public interface IA { void B(); }", "public interface IA { void C(); }", true },
+        { "public struct A { private int m_b; }", "public struct A { private long m_b; }", true },
+        { "partial class A { }", "partial class A { public int B; }", true },
+        { "#nullable disable\npublic string A;", "#nullable enable\npublic string A;", true },
+    };
+
+    [Theory]
+    [MemberData(memberName: nameof(Changes))]
+    public void AReferencingProjectsGeneratorsSeeWhatItsReferenceAssemblyShows(string from, string to, bool seen) {
+        static string? Shape(string member, bool hasFriends = false, bool values = true, string type = "public class T") => SourceGeneration.ShapeOf(
+            hasFriends: hasFriends,
+            root: Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(text: $"using System;\nnamespace N;\n{type} {{\n{member}\n}}\n").GetRoot(cancellationToken: TestContext.Current.CancellationToken),
+            values: values
+        );
+
+        Assert.NotNull(@object: Shape(member: from));
+        Assert.Equal(actual: (Shape(member: from) != Shape(member: to)), expected: seen);
+        // Inside a type nobody else can name, nothing is seen; a friend sees what is internal.
+        Assert.Null(@object: Shape(member: from, type: "internal class T"));
+        Assert.Null(@object: Shape(member: to, type: "class T"));
+        Assert.NotEqual(actual: Shape(hasFriends: true, member: "internal void A() { }"), expected: Shape(hasFriends: true, member: ""));
+        // Generated code's values name nothing.
+        Assert.Equal(actual: Shape(member: "public const ulong Key = 0x1UL;", values: false), expected: Shape(member: "public const ulong Key = 0x2UL;", values: false));
     }
 }

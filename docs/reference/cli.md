@@ -5495,9 +5495,11 @@ projects a change can reach: a project file or its restore output reaches that
 project, a file added or removed reaches the projects whose directory or
 wildcards cover it, and a shared `.props` or `.targets` file reaches all of them.
 The run writes its own files to `obj/puck-analysis` in each project, so it neither
-waits for a build nor disturbs one. It needs the tree restored, not built. A
-source generator that a project here builds is compiled from the same state, so
-generated code never comes from an older build.
+waits for a build nor disturbs one. It needs the tree restored, not built.
+Source generators run here too, one that a project here builds compiled from the
+same state first, so generated code never comes from an older build. What they
+made is kept beside the command lines, and one runs again only when its
+project's own files or a declaration it can see in another project changed.
 
 **The process** serves one checkout for one build of the CLI. It keeps no file of
 the checkout open and takes no lock. It ends after fifteen minutes without a
@@ -5582,7 +5584,8 @@ the tiers unchanged. Records are grouped by resolved definition (display string,
 then documentation comment id) and sorted by position within a group, so two
 runs over an unchanged tree are byte-identical. A source file that several
 projects compile declares one thing in each, and they are reported as one. A
-place in generated code reads `<project directory>/generated/<name>`. Exit codes:
+place in generated code reads `<project>/obj/generated/<generator>/<name>`, where no
+file is. Exit codes:
 **0** a declaration matched, **1** none did, **2** a usage error, a path given
 for a name, or projects that did not load.
 

@@ -35,8 +35,9 @@ public static class CodeServiceLifetime {
         _ when (condition.Held > condition.Limit) => CodeServiceStep.Release,
         _ => CodeServiceStep.Stay,
     };
-    /// <summary>The memory a service may hold between questions: a share of what the machine has, so that several
-    /// checkouts' services together leave most of it alone.</summary>
-    /// <param name="machine">The machine's memory in bytes, or what this process may use of it.</param>
-    public static long LimitOf(long machine) => (machine / 10);
+    /// <summary>The memory a service may hold between questions: a share of what the machine could spare for it, so that
+    /// services of several checkouts, each judging what the others left, together leave most of it alone.</summary>
+    /// <param name="free">The machine's free memory in bytes, or what is left of this process's share of it.</param>
+    /// <param name="held">The bytes the service holds now.</param>
+    public static long LimitOf(long free, long held) => ((free + held) / 4);
 }

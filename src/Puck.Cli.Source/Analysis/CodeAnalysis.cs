@@ -54,11 +54,13 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
     /// <summary>Lets go of everything compiled. The next question starts from the facts on disk.</summary>
     public void Release() {
         // A question still being answered keeps the snapshot it has.
-        m_workspace = new CodeWorkspace(generators: m_workspace.Generators, target: Target);
+        m_workspace = new CodeWorkspace(earlier: m_workspace, target: Target);
         m_files = null;
         m_tree = null;
         lock (m_lock) { m_answers.Clear(); }
     }
+    /// <summary>Does what the last answer left undone and nobody waits for: keeping what it made for the next process.</summary>
+    public void Settle() => m_workspace.Save();
     public void Dispose() => m_workspace.Dispose();
 
     private static string Incomplete(CodeCoverage coverage) => (coverage.Gaps.Any(predicate: static gap => (gap.EndsWith(comparisonType: StringComparison.Ordinal, value: CodeWorkspace.NotRestored) || gap.Contains(comparisonType: StringComparison.Ordinal, value: "NETSDK1004")))
@@ -110,7 +112,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
         );
     }
     private static async Task<CodeAnswer> ReferencesAsync(CodeQuery query, ReferencesQuery references, CodeSnapshot snapshot, Microsoft.CodeAnalysis.Solution solution, CodeCoverage coverage, CancellationToken cancellationToken) {
-        var records = await ReferencesSearch.FindAsync(cancellationToken: cancellationToken, query: references, relativeTo: query.Base, solution: solution).ConfigureAwait(continueOnCapturedContext: false);
+        var records = await ReferencesSearch.FindAsync(cancellationToken: cancellationToken, query: references, relativeTo: query.Base, solution: solution, texts: snapshot.Texts).ConfigureAwait(continueOnCapturedContext: false);
 
         return new CodeAnswer(
             Coverage: coverage,

@@ -160,6 +160,26 @@ public sealed partial class CodeServiceLawTests {
     public void AServiceYieldsToTheMachineAndToNobodyAsking(int idleSeconds, long held, bool strained, bool wanted, string step) =>
         Assert.Equal(actual: CodeServiceLifetime.Next(condition: new CodeServiceCondition(Held: held, Idle: TimeSpan.FromSeconds(seconds: idleSeconds), Limit: 100, Strained: strained, Wanted: wanted)).ToString(), expected: step);
 
+    [Fact]
+    public void ServicesOfSeveralCheckoutsShareWhatTheMachineCanSpare() {
+        const long Gigabyte = (1L << 30);
+
+        Assert.Equal(actual: CodeServiceLifetime.LimitOf(free: (16 * Gigabyte), held: 0), expected: (4 * Gigabyte));
+        // Each grows until the rest is three times what it holds, so however many there are, some of the machine stays free.
+        var free = (16 * Gigabyte);
+        var held = new long[8];
+
+        for (var round = 0; (round < 200); round++) {
+            for (var service = 0; (service < held.Length); service++) {
+                var next = CodeServiceLifetime.LimitOf(free: free, held: held[service]);
+
+                free -= (next - held[service]);
+                held[service] = next;
+            }
+        }
+        Assert.InRange(actual: free, high: (16 * Gigabyte), low: (4 * Gigabyte));
+    }
+
     // Asks as a process at low integrity would: the same user, trusted with less.
     private static Task<CodeServiceOutcome> AskConfinedAsync(CodeScratchSolution scratch, CodeQuery query) => ConfinedAsync(scratch: scratch, request: new CodeServiceRequest { Ask = query }, read: static reply => new CodeServiceOutcome(Answer: reply.Answer, NeedsBuild: reply.NeedsBuild));
     private static async Task<CodeServiceStatus?> StopConfinedAsync(CodeScratchSolution scratch) {

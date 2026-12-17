@@ -1,3 +1,5 @@
+using System.Collections.Immutable;
+
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.Diagnostics;
 using Microsoft.CodeAnalysis.Host.Mef;
@@ -15,12 +17,15 @@ public sealed class CodeBuildNeededException(string message) : InvalidOperationE
 /// <param name="Gaps">What each project lacks, by project file; what belongs to no one project is under the empty name.</param>
 /// <param name="Links">The projects whose assemblies each project compiles against, by project file.</param>
 /// <param name="MissingAnalyzers">The analyzers that do not exist, each with the projects that name it.</param>
-/// <param name="Solution">The projects and documents, each document holding the state's text.</param>
+/// <param name="Solution">The projects and documents, each document holding the state's text. What generators made is among
+/// them as ordinary documents.</param>
+/// <param name="Texts">Every file the documents hold, by full path: the state's, and the generated ones.</param>
 /// <param name="Tree">The state.</param>
 public sealed record CodeSnapshot(
     CodeTree Tree,
     ProjectFactsSet Facts,
     Solution Solution,
+    IReadOnlyDictionary<string, CodeFile> Texts,
     string? Commit,
     ILookup<string, string> Gaps,
     ILookup<string, string> Links,
@@ -71,6 +76,7 @@ public sealed class CodeWorkspace : IDisposable {
     private readonly Dictionary<(string Path, string Framework), ProjectId> m_ids = [];
     private readonly Dictionary<(string Path, string Framework), IReadOnlyList<string>> m_gaps = [];
     private readonly Dictionary<(string Path, string Framework), IReadOnlyList<ProjectId>> m_links = [];
+    private readonly Dictionary<ProjectId, IReadOnlyList<CodeFile>> m_attached = [];
     private readonly Dictionary<string, (Sha256Digest? Digest, MetadataReference Reference)> m_metadata = new(comparer: PuckPaths.Comparer);
     private readonly SemaphoreSlim m_gate = new(initialCount: 1);
     private readonly string m_factsPath;
@@ -82,19 +88,23 @@ public sealed class CodeWorkspace : IDisposable {
 
     /// <summary>Initializes the view of a target. Nothing is read until <see cref="MoveAsync"/>.</summary>
     /// <param name="target">The solution or project.</param>
-    /// <param name="generators">The generators an earlier view of the target loaded, or <see langword="null"/>. What a
-    /// generator keeps in its own statics stays for the life of the process, so a process loads each once.</param>
-    public CodeWorkspace(CodeTarget target, SourceGenerators? generators = null) {
+    /// <param name="earlier">An earlier view of the target, whose generators and what they made this one takes over; or
+    /// <see langword="null"/>. What a generator keeps in its own statics stays for the life of the process, so a process
+    /// loads each once.</param>
+    public CodeWorkspace(CodeTarget target, CodeWorkspace? earlier = null) {
         Target = target;
         Directory = StoreOf(root: target.Root);
         m_factsPath = Path.Combine(path1: Directory, path2: $"{Convert.ToHexStringLower(inArray: System.Security.Cryptography.SHA256.HashData(source: System.Text.Encoding.UTF8.GetBytes(s: $"{PuckPaths.Key(path: target.Path)}|{target.Configuration}")))[..16]}.facts");
         // Only a checkout keeps facts: its git directory goes when the checkout does.
         m_keeps = (CodeTree.GitDirectory(start: target.Root) is not null);
-        Generators = (generators ?? new SourceGenerators(directory: Directory));
+        Generation = (earlier?.Generation ?? new SourceGeneration(directory: Directory));
+        Generators = (earlier?.Generators ?? new SourceGenerators(directory: Directory));
     }
 
     /// <summary>Gets the directory a target's facts and compiled generators are kept in.</summary>
     public string Directory { get; }
+    /// <summary>Gets what the projects' generators made.</summary>
+    public SourceGeneration Generation { get; }
     /// <summary>Gets the source generators loaded so far.</summary>
     public SourceGenerators Generators { get; }
     /// <summary>Gets the solution or project.</summary>
@@ -143,6 +153,8 @@ public sealed class CodeWorkspace : IDisposable {
             _ = m_gate.Release();
         }
     }
+    /// <summary>Keeps in the store what the last moves made, which no answer needs to wait for.</summary>
+    public void Save() => Generation.Save();
     public void Dispose() {
         m_host.Dispose();
         m_gate.Dispose();
@@ -193,7 +205,9 @@ public sealed class CodeWorkspace : IDisposable {
             }
         }
         foreach (var key in built.Keys) { gaps.AddRange(collection: m_gaps[key].Select(selector: gap => (key.Path, gap))); }
-        solution = await WithGeneratorsAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, outputs: outputs, solution: solution, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+        var texts = new Dictionary<string, CodeFile>(collection: tree.Files, comparer: PuckPaths.Comparer);
+
+        solution = await WithGeneratedAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, outputs: outputs, solution: solution, texts: texts, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
         m_built = built;
         return new CodeSnapshot(
             Commit: GitHead.Of(start: tree.Root),
@@ -203,6 +217,7 @@ public sealed class CodeWorkspace : IDisposable {
                 .ToLookup(comparer: PuckPaths.Comparer, elementSelector: static link => link.To, keySelector: static link => link.From),
             MissingAnalyzers: missing.ToLookup(comparer: PuckPaths.Comparer, elementSelector: static pair => pair.Project, keySelector: static pair => pair.Analyzer),
             Solution: solution,
+            Texts: texts,
             Tree: tree
         );
     }
@@ -295,65 +310,166 @@ public sealed class CodeWorkspace : IDisposable {
         return reference;
     }
 
-    // The generators each project compiles with. A generator another project builds is compiled from that project first; a
-    // changed one replaces what it generated everywhere.
-    private async Task<Solution> WithGeneratorsAsync(Solution solution, CodeTree tree, ProjectFactsSet facts, IReadOnlyDictionary<string, ProjectFacts> outputs, List<(string Project, string Gap)> gaps, List<(string Analyzer, string Project)> missing, bool mayBuild, CancellationToken cancellationToken) {
-        var compiled = new Dictionary<string, AnalyzerFileReference?>(comparer: PuckPaths.Comparer);
+    // Adds what each project's generators make. A generator sees what the projects its own references declare, generated or
+    // not, so one waiting for the next would take as long as the longest chain. Instead each is taken to make what it made
+    // last time, all that must run do so at once, and only where what a project shows turns out different are the projects
+    // that see it done again. What stands at the end is what running them in order gives. A project without an earlier
+    // result holds its dependents back, so the first time they do run in order.
+    private async Task<Solution> WithGeneratedAsync(Solution solution, CodeTree tree, ProjectFactsSet facts, IReadOnlyDictionary<string, ProjectFacts> outputs, Dictionary<string, CodeFile> texts, List<(string Project, string Gap)> gaps, List<(string Analyzer, string Project)> missing, bool mayBuild, CancellationToken cancellationToken) {
+        var made = new Dictionary<ProjectFacts, GeneratedProject>();
+        var names = new Dictionary<ProjectFacts, (string Own, string Whole)>();
+        var seen = new Dictionary<ProjectFacts, (IReadOnlyList<ProjectFacts> References, IReadOnlyList<ProjectFacts> Generators)>();
+        var sure = new HashSet<ProjectFacts>();
 
-        foreach (var path in facts.Projects.SelectMany(selector: static project => ProjectCommandLine.Of(project: project).Analyzers).Distinct(comparer: PuckPaths.Comparer)) {
-            if (!outputs.TryGetValue(key: path, value: out var source)) { continue; }
-            var version = KeyOf(facts: facts, outputs: outputs, project: source, tree: tree);
+        foreach (var project in facts.Projects) {
+            var command = ProjectCommandLine.Of(project: project);
 
-            // A generator runs here, with this process's rights, as a build does.
-            if (!mayBuild && !Generators.Holds(version: version)) { throw new CodeBuildNeededException(message: $"the generator {source.Title} changed since it was last compiled"); }
-            var (reference, problem) = await Generators.CompileAsync(cancellationToken: cancellationToken, key: version, project: solution.GetProject(projectId: m_ids[(source.Path, source.Framework)])!).ConfigureAwait(continueOnCapturedContext: false);
+            seen[project] = (
+                [.. command.References.Select(selector: reference => outputs.GetValueOrDefault(key: reference.Path)).OfType<ProjectFacts>().Where(predicate: referenced => !ReferenceEquals(objA: referenced, objB: project)).Distinct()],
+                [.. command.Analyzers.Select(selector: path => outputs.GetValueOrDefault(key: path)).OfType<ProjectFacts>()]
+            );
+        }
+        // Projects that reference each other in a ring never build either, and are compiled without generators.
+        var order = InOrder(projects: facts.Projects, seen: seen);
 
-            compiled[path] = reference;
-            if (problem is not null) {
-                foreach (var user in facts.Projects.Where(predicate: project => ProjectCommandLine.Of(project: project).Analyzers.Contains(comparer: PuckPaths.Comparer, value: path))) { gaps.Add(item: (user.Path, $"{source.Title} does not compile, so what it generates is missing: {problem}")); }
+        foreach (var project in order) { names[project] = NamesOf(names: names, outputs: outputs, project: project, references: seen[project].References, tree: tree); }
+        while (true) {
+            var running = new List<(ProjectFacts Project, string Seen)>();
+
+            foreach (var project in order.Where(predicate: project => (!sure.Contains(item: project) && seen[project].References.All(predicate: made.ContainsKey)))) {
+                var (own, whole) = names[project];
+                var key = SourceGeneration.Join(names: [own, .. seen[project].References.Select(selector: referenced => made[referenced].Surface)]);
+
+                if ((Generation.Find(project: project, whole: whole) ?? Generation.Find(project: project, seen: key)) is { } known) {
+                    made[project] = (known with { Whole = whole });
+                    _ = sure.Add(item: project);
+                    if (known.Whole != whole) { Generation.Keep(project: project, result: made[project]); }
+                    continue;
+                }
+                running.Add(item: (project, key));
+                if (Generation.Find(project: project) is { } last) {
+                    made[project] = new GeneratedProject(Files: last.Files, Own: own, Problems: [], Seen: key, Surface: await SourceGeneration.SurfaceOfAsync(cancellationToken: cancellationToken, generated: last.Files, project: Bare(id: m_ids[(project.Path, project.Framework)], solution: solution), texts: tree.Files).ConfigureAwait(continueOnCapturedContext: false), Whole: whole);
+                }
+            }
+            foreach (var (project, result) in made) { solution = Attach(files: result.Files, id: m_ids[(project.Path, project.Framework)], solution: solution); }
+            if (running.Count == 0) { break; }
+            var at = solution;
+            var results = new System.Collections.Concurrent.ConcurrentDictionary<ProjectFacts, GeneratedProject>();
+
+            await Parallel.ForEachAsync(body: async (run, token) => {
+                results[run.Project] = await GenerateAsync(cancellationToken: token, mayBuild: mayBuild, names: names, outputs: outputs, project: run.Project, seen: run.Seen, solution: at, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+            }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Environment.ProcessorCount }, source: running).ConfigureAwait(continueOnCapturedContext: false);
+            foreach (var (project, _) in running) {
+                var result = results[project];
+                var differs = (made.TryGetValue(key: project, value: out var taken) && (taken.Surface != result.Surface));
+
+                made[project] = result;
+                _ = sure.Add(item: project);
+                if (differs) { foreach (var user in order.Where(predicate: user => seen[user].References.Contains(value: project))) { _ = sure.Remove(item: user); } }
             }
         }
         foreach (var project in facts.Projects) {
-            var id = m_ids[(project.Path, project.Framework)];
-            var paths = ProjectCommandLine.Of(project: project).Analyzers;
-            var generators = new List<AnalyzerReference>();
-
-            foreach (var path in paths) {
-                if (compiled.TryGetValue(key: path, value: out var own)) {
-                    if (own is not null) { generators.Add(item: own); }
-                } else if (!File.Exists(path: path)) {
-                    missing.Add(item: (path, project.Path));
-                } else {
-                    if (!mayBuild && tree.Files.TryGetValue(key: path, value: out var file) && !Generators.Holds(version: SourceGenerators.VersionOf(file: file))) { throw new CodeBuildNeededException(message: $"the analyzer {CliPaths.ToDisplay(fullPath: path, relativeTo: tree.Root)} has not been loaded yet"); }
-                    if (Generators.Of(file: tree.Files.GetValueOrDefault(key: path), path: path, problem: out var problem) is { } reference) { generators.Add(item: reference); }
-                    if (problem is not null) { gaps.Add(item: (project.Path, $"the generator {CliPaths.ToDisplay(fullPath: path, relativeTo: tree.Root)} did not load: {problem}")); }
-                }
-            }
-            if (!solution.GetProject(projectId: id)!.AnalyzerReferences.SequenceEqual(comparer: ReferenceEqualityComparer.Instance, second: generators)) {
-                solution = solution.WithProjectAnalyzerReferences(analyzerReferences: generators, projectId: id);
-            }
+            if (!made.TryGetValue(key: project, value: out var result)) { continue; }
+            foreach (var file in result.Files) { texts[file.Path] = file; }
+            foreach (var problem in result.Problems) { gaps.Add(item: (project.Path, problem)); }
+            foreach (var path in ProjectCommandLine.Of(project: project).Analyzers.Where(predicate: path => (!outputs.ContainsKey(key: path) && !File.Exists(path: path)))) { missing.Add(item: (path, project.Path)); }
         }
         return solution;
     }
-    // Everything a generator's own compilation reads: its command line and texts, and those of the projects it references.
-    private static string KeyOf(ProjectFacts project, ProjectFactsSet facts, IReadOnlyDictionary<string, ProjectFacts> outputs, CodeTree tree) {
-        using var hash = System.Security.Cryptography.IncrementalHash.CreateHash(hashAlgorithm: System.Security.Cryptography.HashAlgorithmName.SHA256);
-        var digest = new byte[Sha256Digest.SizeInBytes];
-        var seen = new HashSet<string>(comparer: PuckPaths.Comparer);
-        var pending = new Queue<ProjectFacts>(collection: [project]);
+    private static List<ProjectFacts> InOrder(IReadOnlyList<ProjectFacts> projects, Dictionary<ProjectFacts, (IReadOnlyList<ProjectFacts> References, IReadOnlyList<ProjectFacts> Generators)> seen) {
+        var order = new List<ProjectFacts>(capacity: projects.Count);
+        var placed = new HashSet<ProjectFacts>();
 
-        while (pending.TryDequeue(result: out var next)) {
-            if (!seen.Add(item: next.Path)) { continue; }
-            var command = ProjectCommandLine.Of(project: next);
+        for (var waiting = projects.ToList(); (waiting.Count > 0);) {
+            var ready = waiting.Where(predicate: project => (seen[project].References.All(predicate: placed.Contains) && seen[project].Generators.All(predicate: placed.Contains))).ToList();
 
-            foreach (var argument in next.Arguments) { hash.AppendData(data: System.Text.Encoding.UTF8.GetBytes(s: $"{argument}\0")); }
-            foreach (var path in command.Files) {
-                if (!tree.Files.TryGetValue(key: path, value: out var file)) { continue; }
-                file.Digest.CopyTo(destination: digest);
-                hash.AppendData(data: digest);
-            }
-            foreach (var (path, _) in command.References) { if (outputs.TryGetValue(key: path, value: out var referenced)) { pending.Enqueue(item: referenced); } }
+            if (ready.Count == 0) { break; }
+            order.AddRange(collection: ready);
+            placed.UnionWith(other: ready);
+            _ = waiting.RemoveAll(match: placed.Contains);
         }
-        return Convert.ToHexStringLower(inArray: hash.GetHashAndReset())[..32];
+        return order;
     }
+    // What names a project's own files and generators, and those with everything it references. A generator built here is
+    // what its sources are, one under the checkout what its bytes are, and a package's what its path says.
+    private static (string Own, string Whole) NamesOf(ProjectFacts project, IReadOnlyDictionary<string, ProjectFacts> outputs, CodeTree tree, IReadOnlyList<ProjectFacts> references, Dictionary<ProjectFacts, (string Own, string Whole)> names) {
+        var command = ProjectCommandLine.Of(project: project);
+        var own = SourceGeneration.Join(names: [
+            .. project.Arguments,
+            .. command.Files.Select(selector: path => (tree.Files.TryGetValue(key: path, value: out var file) ? SourceGenerators.VersionOf(file: file) : "absent")),
+            .. command.Analyzers.Select(selector: path => (outputs.TryGetValue(key: path, value: out var built)
+                ? names[built].Whole
+                : (tree.Files.TryGetValue(key: path, value: out var file) ? SourceGenerators.VersionOf(file: file) : (File.Exists(path: path) ? path : "absent")))),
+        ]);
+
+        return (own, SourceGeneration.Join(names: [own, .. references.Select(selector: reference => names[reference].Whole)]));
+    }
+    private async Task<GeneratedProject> GenerateAsync(Solution solution, ProjectFacts project, string seen, Dictionary<ProjectFacts, (string Own, string Whole)> names, IReadOnlyDictionary<string, ProjectFacts> outputs, CodeTree tree, bool mayBuild, CancellationToken cancellationToken) {
+        var loaded = new List<ISourceGenerator>();
+        var problems = new List<string>();
+
+        foreach (var path in ProjectCommandLine.Of(project: project).Analyzers) {
+            AnalyzerFileReference? reference;
+            string? problem;
+
+            if (outputs.TryGetValue(key: path, value: out var built)) {
+                var version = names[built].Whole;
+
+                // A generator runs here, with this process's rights, as a build does.
+                if (!mayBuild && !Generators.Holds(version: version)) { throw new CodeBuildNeededException(message: $"the generator {built.Title} changed since it was last compiled"); }
+                (reference, problem) = await Generators.CompileAsync(cancellationToken: cancellationToken, key: version, project: solution.GetProject(projectId: m_ids[(built.Path, built.Framework)])!).ConfigureAwait(continueOnCapturedContext: false);
+                if (problem is not null) { problem = $"{built.Title} does not compile, so what it generates is missing: {problem}"; }
+            } else if (!File.Exists(path: path)) {
+                continue;
+            } else {
+                var file = tree.Files.GetValueOrDefault(key: path);
+
+                if (!mayBuild && (file is not null) && !Generators.Holds(version: SourceGenerators.VersionOf(file: file))) { throw new CodeBuildNeededException(message: $"the analyzer {CliPaths.ToDisplay(fullPath: path, relativeTo: tree.Root)} has not been loaded yet"); }
+                reference = Generators.Of(file: file, path: path, problem: out problem);
+                if (problem is not null) { problem = $"the generator {CliPaths.ToDisplay(fullPath: path, relativeTo: tree.Root)} did not load: {problem}"; }
+            }
+            if (problem is not null) { problems.Add(item: problem); }
+            if (reference is not null) { loaded.AddRange(collection: reference.GetGenerators(language: LanguageNames.CSharp)); }
+        }
+        var bare = Bare(id: m_ids[(project.Path, project.Framework)], solution: solution);
+        var (files, failed) = await SourceGeneration.RunAsync(cancellationToken: cancellationToken, facts: project, generators: loaded, project: bare).ConfigureAwait(continueOnCapturedContext: false);
+
+        files = Generation.Reuse(files: files, project: project);
+        var result = new GeneratedProject(
+            Files: files,
+            Own: names[project].Own,
+            Problems: [.. problems, .. failed],
+            Seen: seen,
+            Surface: await SourceGeneration.SurfaceOfAsync(cancellationToken: cancellationToken, generated: files, project: bare, texts: tree.Files).ConfigureAwait(continueOnCapturedContext: false),
+            Whole: names[project].Whole
+        );
+
+        Generation.Keep(project: project, result: result);
+        return result;
+    }
+    // A project as its generators see it: without what an earlier run of them made.
+    private static Project Bare(Solution solution, ProjectId id) {
+        var held = GeneratedIn(project: solution.GetProject(projectId: id)!);
+
+        return (held.IsEmpty ? solution : solution.RemoveDocuments(documentIds: held)).GetProject(projectId: id)!;
+    }
+    private static ImmutableArray<DocumentId> GeneratedIn(Project project) => project.Documents.Where(predicate: static document => IsGenerated(path: document.FilePath!)).Select(selector: static document => document.Id).ToImmutableArray();
+    // Makes a project's generated documents the ones given, leaving it untouched when it has them already.
+    private Solution Attach(Solution solution, ProjectId id, IReadOnlyList<CodeFile> files) {
+        var held = GeneratedIn(project: solution.GetProject(projectId: id)!);
+
+        // The same texts leave the project, and all that compiled against it, as they were.
+        if ((held.Length == files.Count) && ((held.Length == 0) || (m_attached.GetValueOrDefault(key: id) is { } attached) && (ReferenceEquals(objA: attached, objB: files) || attached.Select(selector: static file => (file.Path, file.Digest)).SequenceEqual(second: files.Select(selector: static file => (file.Path, file.Digest)))))) { return solution; }
+        // At once: every change to a solution copies it, and a project can hold thousands of these.
+        if (!held.IsEmpty) { solution = solution.RemoveDocuments(documentIds: held); }
+        m_attached[id] = files;
+        return ((files.Count == 0) ? solution : solution.AddDocuments(documentInfos: [.. files.Select(selector: file => DocumentInfo.Create(
+            filePath: file.Path,
+            id: DocumentId.CreateNewId(debugName: file.Path, projectId: id),
+            isGenerated: true,
+            loader: TextLoader.From(textAndVersion: TextAndVersion.Create(filePath: file.Path, text: CodeText.Of(file: file), version: VersionStamp.Create())),
+            name: Path.GetFileName(path: file.Path)
+        ))]));
+    }
+    private static bool IsGenerated(string path) => PuckPaths.Slashed(path: path).Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: $"/{SourceGeneration.Folder}/");
 }

@@ -4,8 +4,6 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FindSymbols;
 
-using Puck.Abstractions;
-
 namespace Puck.Cli.Analysis;
 
 /// <summary>
@@ -20,14 +18,16 @@ namespace Puck.Cli.Analysis;
 internal static class ReferencesSearch {
     /// <summary>Searches a solution.</summary>
     /// <param name="solution">The projects to search.</param>
+    /// <param name="texts">The files the solution's documents hold, by full path.</param>
     /// <param name="query">What to find.</param>
     /// <param name="relativeTo">The directory paths are shown relative to.</param>
     /// <param name="cancellationToken">Cancels the search.</param>
     /// <returns>The records: each matched declaration's own lines, then what the query asks about it.</returns>
-    public static async Task<IReadOnlyList<AnalysisRecord>> FindAsync(Solution solution, ReferencesQuery query, string relativeTo, CancellationToken cancellationToken) {
+    public static async Task<IReadOnlyList<AnalysisRecord>> FindAsync(Solution solution, IReadOnlyDictionary<string, CodeFile> texts, ReferencesQuery query, string relativeTo, CancellationToken cancellationToken) {
         var records = new List<AnalysisRecord>();
         var seen = new HashSet<(string, int, int, string)>();
-        var found = await FindTargetsAsync(cancellationToken: cancellationToken, query: query, solution: solution).ConfigureAwait(continueOnCapturedContext: false);
+        var spelling = new NameSpelling(name: query.Name, solution: solution, texts: texts);
+        var found = await FindTargetsAsync(cancellationToken: cancellationToken, query: query, solution: solution, spelling: spelling).ConfigureAwait(continueOnCapturedContext: false);
 
         // Declarations ordered by display string then documentation-comment id, so groups are stable across runs.
         foreach (var same in found.GroupBy(keySelector: static symbol => (Display: symbol.ToDisplayString(), Identity: Identity(symbol: symbol)))
@@ -53,7 +53,7 @@ internal static class ReferencesSearch {
             var groups = new ConcurrentBag<(ISymbol Definition, IReadOnlyList<Location> Locations)>();
 
             await Parallel.ForEachAsync(body: async (symbol, token) => {
-                foreach (var group in await SymbolFinder.FindReferencesAsync(cancellationToken: token, solution: solution, symbol: symbol).ConfigureAwait(continueOnCapturedContext: false)) {
+                foreach (var group in await SymbolFinder.FindReferencesAsync(cancellationToken: token, documents: spelling.UsersOf(symbol: symbol), solution: solution, symbol: symbol).ConfigureAwait(continueOnCapturedContext: false)) {
                     // The search cascades: constructing a type reports under the constructor's group, and an interface-dispatched
                     // call reports under the interface's. --strict keeps only the queried symbol's own group and hides both.
                     if (query.Strict && !SymbolEqualityComparer.Default.Equals(x: group.Definition, y: symbol)) { continue; }
@@ -79,7 +79,7 @@ internal static class ReferencesSearch {
                     var start = location.GetLineSpan().StartLinePosition;
 
                     placed = true;
-                    _ = places.Add(item: (PathOf(location: location, relativeTo: relativeTo, solution: solution), (start.Line + 1), (start.Character + 1)));
+                    _ = places.Add(item: (PathOf(location: location, relativeTo: relativeTo), (start.Line + 1), (start.Character + 1)));
                 }
                 if (!placed && !source) { _ = places.Add(item: ((symbol.ContainingAssembly?.Name ?? "metadata"), 0, 0)); }
             }
@@ -94,11 +94,9 @@ internal static class ReferencesSearch {
         }
     }
 
-    // Matching asks each compilation for the symbols its sources declare, generated ones included: the finder's own search
-    // first asks an index built from documents, which generated code is not among. --kind only narrows results after the
-    // fact: the search always runs at the widest filter first, since a kind filter also changes which symbol sets get
-    // enumerated.
-    private static async Task<IReadOnlyCollection<ISymbol>> FindTargetsAsync(Solution solution, ReferencesQuery query, CancellationToken cancellationToken) {
+    // Matching asks each compilation for the symbols its sources declare. --kind only narrows results after the fact: the
+    // search always runs at the widest filter first, since a kind filter also changes which symbol sets get enumerated.
+    private static async Task<IReadOnlyCollection<ISymbol>> FindTargetsAsync(Solution solution, NameSpelling spelling, ReferencesQuery query, CancellationToken cancellationToken) {
         var found = new ConcurrentBag<ISymbol>();
         // A top-level-statements file declares no type, so the compiler synthesizes `Program`/`<Main>$` with real source
         // locations that the declaration index does not carry. Asking each compilation for its entry point is exact.
@@ -116,7 +114,7 @@ internal static class ReferencesSearch {
                     if (symbol.Locations.Any(predicate: static location => location.IsInSource) && query.Selects(candidate: symbol.Name)) { found.Add(item: symbol); }
                 }
             }
-        }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(val1: 2, val2: (Environment.ProcessorCount / 2)) }, source: solution.Projects).ConfigureAwait(continueOnCapturedContext: false);
+        }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(val1: 2, val2: (Environment.ProcessorCount / 2)) }, source: ((query.Contains || query.IgnoreCase || query.Metadata) ? solution.Projects : spelling.Declarers())).ConfigureAwait(continueOnCapturedContext: false);
 
         return [.. found.Distinct(comparer: SymbolEqualityComparer.Default).OfType<ISymbol>()
             .Where(predicate: symbol => query.Kinds.Contains(item: KindOf(symbol: symbol)))
@@ -156,12 +154,5 @@ internal static class ReferencesSearch {
     // references are documentation crefs is not actually used by any code.
     private static bool IsInDocumentation(Location location) =>
         ((location.SourceTree is { } tree) && (tree.GetRoot().FindToken(findInsideTrivia: true, position: location.SourceSpan.Start).Parent?.FirstAncestorOrSelf<DocumentationCommentTriviaSyntax>() is not null));
-    // Generated code has no file. Its place is the project it was generated in, then the name its generator gave it.
-    private static string PathOf(Location location, Solution solution, string relativeTo) {
-        var path = location.GetLineSpan().Path;
-
-        return (((location.SourceTree is { } tree) && (solution.GetDocument(syntaxTree: tree) is SourceGeneratedDocument generated))
-            ? $"{CliPaths.ToDisplay(fullPath: Path.GetDirectoryName(path: generated.Project.FilePath)!, relativeTo: relativeTo)}/generated/{generated.HintName}"
-            : (Path.IsPathRooted(path: path) ? CliPaths.ToDisplay(fullPath: path, relativeTo: relativeTo) : PuckPaths.Slashed(path: path)));
-    }
+    private static string PathOf(Location location, string relativeTo) => CliPaths.ToDisplay(fullPath: location.GetLineSpan().Path, relativeTo: relativeTo);
 }

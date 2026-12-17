@@ -26,8 +26,8 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     private long m_quietSince = clock.GetTimestamp();
     private bool m_settled = true;
 
-    // What the collector may use: the machine's memory, or a container's share of it.
-    private static long Limit => CodeServiceLifetime.LimitOf(machine: GC.GetGCMemoryInfo().TotalAvailableMemoryBytes);
+    // The collector sees the machine's memory, or a container's share of it, as it was at the last collection.
+    private static long Limit => (GC.GetGCMemoryInfo() is var memory ? CodeServiceLifetime.LimitOf(free: Math.Max(val1: 0, val2: (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes)), held: GC.GetTotalMemory(forceFullCollection: false)) : 0);
 
     /// <summary>Serves until its life ends.</summary>
     /// <param name="cancellationToken">Ends it.</param>
@@ -144,6 +144,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                     settled = m_settled;
                 }
                 if (!settled && (idle > Look)) {
+                    m_analysis.Settle();
                     // Give back what the last question took before judging what is held.
                     GC.Collect(blocking: true, compacting: true, generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive);
                     lock (m_lock) { m_settled = (m_busy == 0); }

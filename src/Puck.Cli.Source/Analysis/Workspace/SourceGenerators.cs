@@ -22,6 +22,8 @@ public sealed class SourceGenerators(string directory) {
     // One for each directory: two packs can each carry an assembly of one name, beside the dependencies it was built with.
     private readonly ConcurrentDictionary<string, Loader> m_shared = new(comparer: PuckPaths.Comparer);
 
+    private readonly SemaphoreSlim m_compiling = new(initialCount: 1);
+
     /// <summary>The reference to an analyzer assembly, when it holds a generator for C#.</summary>
     /// <param name="path">The assembly's full path.</param>
     /// <param name="file">The assembly as the state holds it, or <see langword="null"/> for a package's or the SDK's, which
@@ -41,6 +43,16 @@ public sealed class SourceGenerators(string directory) {
     /// <param name="cancellationToken">Cancels the compile.</param>
     /// <returns>The reference, or why there is none.</returns>
     public async Task<(AnalyzerFileReference? Reference, string? Problem)> CompileAsync(Project project, string key, CancellationToken cancellationToken) {
+        // Every project that uses the generator asks for it at once, and one compile serves them all.
+        await m_compiling.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        try {
+            return await CompileOneAsync(cancellationToken: cancellationToken, key: key, project: project).ConfigureAwait(continueOnCapturedContext: false);
+        } finally {
+            _ = m_compiling.Release();
+        }
+    }
+    private async Task<(AnalyzerFileReference? Reference, string? Problem)> CompileOneAsync(Project project, string key, CancellationToken cancellationToken) {
+        foreach (var ((_, version), held) in m_references) { if (version == key) { return (held, null); } }
         var folder = Path.Combine(path1: directory, path2: "generators", path3: key);
         var path = Path.Combine(path1: folder, path2: $"{project.AssemblyName}.dll");
 
