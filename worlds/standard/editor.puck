@@ -461,7 +461,7 @@ bindingOverlays [
           group: "build"
           page {
             id: "build"
-            label: "Build {state.buildHeld.$body} | grid {state.buildPitch.$body} | snap {state.buildSnapWord.$body} | {state.buildSelected.$body} | LT Grid   RT Pieces   View Play"
+            label: "LT Grid  RT Pieces  View Play | {state.buildHeld.$body} {state.buildPitch.$body} {state.buildSnapWord.$body} {state.buildSelected.$body}"
             entries [
               { id: "play", channel: "build", label: "Play", scale: 1, sources: toggleSources }
               { id: "move", command: "player.move", label: "Move", sources ["gamepad.leftStick"] }
@@ -598,7 +598,7 @@ bindingOverlays [
           page {
             id: "build-grid"
             inherits: "build"
-            label: "Grid   Y Mode   X Align   Left/Right Pitch   Up/Down Height   LB/RB Size   Menu Console"
+            label: "Y Mode  X Align  D-pad Pitch/Height  LB/RB Size"
             entries [
               { id: "editGridMode", channel: "editGridMode", label: "Grid mode", scale: 1, sources: padNorth }
               { id: "editSnapReference", channel: "editSnapReference", label: "Align", scale: 1, sources: padWest }
@@ -618,7 +618,7 @@ bindingOverlays [
           page {
             id: "build-pieces"
             inherits: "build"
-            label: "Pieces   LB/RB Cycle   A Select   X Pick   Y Take   R3 Redo   LS + B Scrub"
+            label: "A Select X Pick Y Take R3 Redo LS + B Scrub"
             entries [
               { id: "editHoldPrevious", channel: "editHoldPrevious", label: "Previous", scale: 1, sources: padLeftShoulder }
               { id: "editHoldNext", channel: "editHoldNext", label: "Next", scale: 1, sources: padRightShoulder }

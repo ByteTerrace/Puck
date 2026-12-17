@@ -277,6 +277,12 @@ state {
       cameraReset = "act.reset"
       recenter = "act.reset"
       console = "act.console"
+      terminalConsole = "act.console"
+      terminalConsoleClose = "act.cancel"
+      terminalEnter = "act.confirm"
+      terminalErase = "arrow.left"
+      scrollUp = "arrow.up"
+      scrollDown = "arrow.down"
       point = "act.pointer"
       start = "act.start"
       select = "act.select"
@@ -524,7 +530,7 @@ bindingOverlays [
           page {
             id: "pad-lt"
             inherits: "base"
-            label: "Camera   Up/Down Zoom   R3 Reset   X Run   View Select   Menu Console"
+            label: "Up/Down Zoom  R3 Reset  X Run  Menu Console"
             entries [
               { id: "run", label: "Run", channel: "run", scale: 1, sources: padWest }
               { id: "zoomIn", label: "Zoom in", command: "player.camera.boom", activateOn: Started, value { kind: "Axis2D", raw [0, 1, 0, 0] }, sources: padUp }
@@ -541,7 +547,7 @@ bindingOverlays [
           page {
             id: "pad-rt"
             inherits: "base"
-            label: "Pointer   LS Point   X Tap/drag   A Orbit   B Steer"
+            label: "LS Point   X Tap/drag   A Orbit   B Steer"
             entries [
               { id: "point", label: "Point", command: "player.pointer.move", sources ["gamepad.leftStick"] }
               { id: "tap", label: "Tap", channel: "tap", scale: 1, sources: padWest }

@@ -185,13 +185,13 @@ template terminalPlay(
   restingPage = "base",
   console = null,
   consoleSources = [
-    "keyboard.backtick"
+    "keyboard.backtick", "gamepad.buttonNorth"
   ],
-  consoleCloseSources = [],
+  consoleCloseSources = ["gamepad.buttonEast"],
   consoleEnterSources = [
-    "keyboard.enter"
+    "keyboard.enter", "gamepad.buttonSouth"
   ],
-  consoleEraseSources = ["keyboard.backspace"],
+  consoleEraseSources = ["keyboard.backspace", "gamepad.buttonWest"],
   scrollSources = ["mouse.wheel"],
   consoleTerminals = null
 ) {
@@ -376,10 +376,14 @@ template terminalPlay(
             group: "terminal"
             page {
               id: "terminal"
-              label: "Terminal"
+              label: "LS Point  X Tap/drag  Up/Down Scroll  B Leave"
               entries: concat(
                 [
-                  { id: "tap", channel: "tap", label: "Tap", scale: 1, sources: tapSources }
+                  { id: "point", command: "player.pointer.move", label: "Point", sources ["gamepad.leftStick"] }
+                  { id: "tap", channel: "tap", label: "Tap", scale: 1, sources: concat(tapSources, ["gamepad.buttonWest"]) }
+                  { id: "press", command: "player.pointer.press", sources ["gamepad.buttonWest"] }
+                  { id: "scrollUp", channel: "scroll", label: "Scroll up", scale: 1, sources ["gamepad.dpadUp"] }
+                  { id: "scrollDown", channel: "scroll", label: "Scroll down", scale: -1, sources ["gamepad.dpadDown"] }
                   { id: "scroll", channel: "scroll", label: "Scroll", scale: 1, sources: scrollSources }
                   { id: "interact", channel: "interact", label: "Leave", scale: 1, sources: leaveSources }
                   { id: "cancel", channel: "cancel", label: "Back", scale: 1, sources: backSources }
