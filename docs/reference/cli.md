@@ -6321,7 +6321,9 @@ a new request settles it first.
   The baton flags the interruption.
 - A next leg refused before it is created (its worktree gone, its default
   unresolvable) holds the request as `not-started`. A next leg whose
-  supervisor never starts reads `failed` and holds its own plan leg.
+  supervisor never starts reads `failed` and holds its own plan leg. If
+  another run took the queued name, the request holds as `not-started`.
+  Only a run that points back to the source counts as its successor.
 
 The next leg starts a fresh session. Its first prompt (the baton) names the
 leg's number and its own run id and gives it ownership of the work. It holds

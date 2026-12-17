@@ -14,6 +14,27 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentRelayEndLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public async Task A_name_taken_while_a_relay_waits_is_not_a_successor_and_the_owner_can_retry() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+        scratch.Claim(id: "source", turn: 1);
+        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "source", request: new AgentRelayRequest(Cli: "codex", Id: "taken")));
+
+        scratch.Claim(id: "taken", turn: 1);
+        var waiting = await runs.StatusAsync(cancellationToken: Token, id: "source");
+        Assert.Equal("taken", waiting?.Relay?.Next?.Id);
+        StandInLauncher.End(id: "source", store: store);
+        var refused = await runs.FireRelayAsync(cancellationToken: Token, id: "source");
+
+        Assert.Contains("already exists", refused?.Refusal);
+        Assert.Equal(AgentHoldReason.NotStarted, store.RelayHold(id: "source")?.Reason);
+        Assert.Null(store.Run(id: "taken")?.RelayOf);
+        var retried = StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "source", request: new AgentRelayRequest(Cli: "codex", Id: "next")));
+        Assert.Equal(["source", "next"], Assert.IsType<AgentRelayStatus>(retried.Relay).Legs.Select(static leg => leg.Id));
+    }
+
     // A run of one turn that ended (exited) with the given event lines and standard error.
     private static void Ended(ScratchStore scratch, string id, string cli, string[] events, string stderr = "", int exitCode = 1, AgentEndReason reason = AgentEndReason.Exited) {
         scratch.Claim(cli: cli, id: id, supervisor: (1, 1), turn: 1);

@@ -32,6 +32,8 @@ public sealed class AgentRunStore(string root) {
     private string PruneLock => Path.Combine(path1: Root, path2: ".prune.lock");
 
     internal FileStream? TryBeginPrune() => FileLock.TryAcquire(path: PruneLock);
+    internal Task<FileStream?> HoldRelayAsync(string id, CancellationToken cancellationToken) =>
+        FileLock.AcquireAsync(cancellationToken: cancellationToken, path: FileOf(id: id, name: "relay.lock"));
     internal Task<FileStream?> HoldAsync(CancellationToken cancellationToken) => FileLockWait.AcquireAsync(
         cancellationToken: cancellationToken,
         open: () => FileLock.TryAcquireShared(path: PruneLock)

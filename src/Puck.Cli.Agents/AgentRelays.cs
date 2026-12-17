@@ -49,12 +49,12 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
 
         // Settle a request already asked before judging this one: once the turn has ended it fires, or holds if it never can
         // (its leg was lost, or the supervisor that would have settled it was gone first).
-        if ((asked is not null) && (store.RelayHold(id: id) is null) && (store.Run(id: asked.Next) is null)) {
+        if ((asked is not null) && (store.RelayHold(id: id) is null) && (Successor(id: id, relay: asked) is null)) {
             await FireAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
         }
         var held = ((asked is null) ? null : store.RelayHold(id: id));
 
-        if ((asked is not null) && ((held is null) || (store.Run(id: asked.Next) is not null))) { return $"{id} is already relayed to {asked.Next} ({asked.Cli.Name})."; }
+        if ((asked is not null) && ((held is null) || (Successor(id: id, relay: asked) is not null))) { return $"{id} is already relayed to {asked.Next} ({asked.Cli.Name})."; }
         var next = (request.Id ?? NextLegName(cli: cli, id: id));
 
         if (store.Run(id: next) is not null) { return $"a run named {next} already exists; name the next leg."; }
@@ -88,7 +88,12 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
     /// request waits.</summary>
     /// <returns>The next leg's answer, or <see langword="null"/> when no leg is due to start.</returns>
     public async Task<AgentAnswer?> FireAsync(string id, CancellationToken cancellationToken) {
-        if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is not { } relay) || (store.Run(id: relay.Next) is not null) || (store.RelayHold(id: id) is not null)) { return null; }
+        if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is null)) { return null; }
+        // The asker and the supervisor can both see the end. Serialize settlement with retries and reread the
+        // request under the hold so neither can mistake a half-created successor for a failed start.
+        using var hold = await store.HoldRelayAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
+
+        if ((store.Relay(id: id) is not { } relay) || (Successor(id: run.Id, relay: relay) is not null) || (store.RelayHold(id: id) is not null)) { return null; }
         var leg = turns.Latest(run: run);
 
         if (leg.State == AgentRunState.Running) { return null; }
@@ -111,7 +116,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         if (!answer.Refused) { return answer; }
         // Another firing that won the name is no failure. A next leg refused before it was created (its CLI gone, its default
         // unresolvable, its worktree removed) holds the request, which a caller can ask again.
-        if (store.Run(id: relay.Next) is not null) { return null; }
+        if (Successor(id: run.Id, relay: relay) is not null) { return null; }
         Hold(id: id, reason: AgentHoldReason.NotStarted);
         return answer;
     }
@@ -153,7 +158,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         }
         var last = legs[^1];
         var held = store.RelayHold(id: last.Id);
-        var pending = (((held is null) && (store.Relay(id: last.Id) is { } relay) && (store.Run(id: relay.Next) is null)) ? relay : null);
+        var pending = (((held is null) && (store.Relay(id: last.Id) is { } relay) && (Successor(id: last.Id, relay: relay) is null)) ? relay : null);
 
         return new AgentRelayStatus(
             Converged: ((pending is null) && (legs.Count > 1) && entries[^1] is { State: AgentRunState.Succeeded, Commits: 0 }),
@@ -181,13 +186,15 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
             legs.Add(item: leg);
         }
         legs.Reverse();
-        for (var leg = legs.LastOrDefault(); (leg is not null) && (Successor(leg: leg) is { } next) && seen.Add(item: next.Id); leg = next) { legs.Add(item: next); }
+        while ((legs.LastOrDefault() is { } leg) && (store.Relay(id: leg.Id) is { } relay) &&
+            (Successor(id: leg.Id, relay: relay) is { } next) && seen.Add(item: next.Id)) {
+            legs.Add(item: next);
+        }
         return legs;
-
-        // The leg a run handed the work to: the started run its relay names, which names it back.
-        AgentRunRecord? Successor(AgentRunRecord leg) =>
-            (((store.Relay(id: leg.Id) is { } relay) && (store.Run(id: relay.Next) is { } next) && (next.RelayOf == leg.Id)) ? next : null);
     }
+    // A name can be taken while a relay waits. Only the run that names this source back is its successor.
+    private AgentRunRecord? Successor(string id, AgentRelayRecord relay) =>
+        (((store.Run(id: relay.Next) is { } next) && (next.RelayOf == id)) ? next : null);
 
     // Why a leg's ended turn holds its relay rather than firing it, or null when it fires. A caller asking after the end
     // knows the outcome. An automatic hand-off requires success, except when the provider refused the account and a

@@ -133,7 +133,8 @@ turn that happened to report success.
 `exhausted`, `stopped` and `lost`. `unknown-commits` means Git could not
 establish whether the leg made a commit. `max-legs` means the bound was
 reached. `not-started` means the next leg was refused before it existed,
-for example because its worktree is gone. A fresh `relay`
+for example because its worktree is gone or an unrelated run took its name
+while it waited. A fresh `relay`
 request can replace a held request, for example with a clarified note.
 The store keeps the previous request and reason in numbered files.
 A pending request or an existing successor rules out another relay.
