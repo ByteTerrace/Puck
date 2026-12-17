@@ -77,12 +77,27 @@ public sealed class McpInteropTests {
         var store = AgentRunStore.Of(checkout: checkout.Root)!;
 
         try {
+            // The first launch of a build collects unused copies. Even a supervisor hidden from this process
+            // needs its copy for the lifetime of the turn.
+            var unused = Directory.CreateDirectory(Path.Combine(store.Builds, "unused"));
+            var live = Directory.CreateDirectory(Path.Combine(store.Builds, "live"));
+            var now = DateTimeOffset.UtcNow;
+            Assert.True(store.TryCreate(run: new AgentRunRecord(
+                Id: "other", Cli: AgentCli.Codex, Worktree: directory.RootPath, Extra: [], CreatedUtc: now, Machine: Environment.MachineName
+            )));
+            Assert.True(store.TryClaimTurn(id: "other", turn: new AgentTurnRecord(Turn: 1, CreatedUtc: now)));
+            Assert.True(store.TryWriteSupervisor(id: "other", turn: 1, supervisor: new AgentSupervisorRecord(
+                Build: live.Name, Detached: true, ProcessId: int.MaxValue, StartTicks: 0
+            )));
+            store.WriteSummary(id: "other", turn: 1, summary: new AgentTurnSummary(BeatUtc: now, Through: 0, Reading: AgentTurnReading.Empty));
             var started = await client.CallToolAsync("puck_agent_start", new Dictionary<string, object?> {
                 ["cli"] = "claude", ["name"] = "fixture", ["prompt"] = "Finish the work.", ["worktree"] = ".",
                 ["args"] = new[] { "--release", signal },
             }, cancellationToken: Token);
 
             Assert.NotEqual(true, started.IsError);
+            Assert.False(Directory.Exists(unused.FullName));
+            Assert.True(Directory.Exists(live.FullName));
             Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
             using var supervisor = Process.GetProcessById(store.Supervisor(id: "fixture", turn: 1)!.ProcessId);
             var queued = await client.CallToolAsync("puck_agent_relay", new Dictionary<string, object?> {
@@ -100,6 +115,13 @@ public sealed class McpInteropTests {
             await using var next = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: Configure);
             var waited = await next.Client.CallToolAsync("puck_agent_wait", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
 
+            // A complete reading must already be published when wait sees the end, even for a turn much shorter
+            // than the periodic publication interval. Wait can otherwise mask a missing summary by folding the log.
+            var summary = Assert.IsType<AgentTurnSummary>(store.Summary(id: "fixture", turn: 1));
+            Assert.NotNull(summary.LastEventUtc);
+            Assert.Equal(new FileInfo(store.EventsOf(id: "fixture", turn: 1)).Length, summary.Through);
+            Assert.True(summary.Reading.Succeeded);
+            Assert.Equal("finished", summary.Reading.Message);
             await supervisor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
             Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
