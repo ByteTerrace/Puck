@@ -54,7 +54,7 @@ public sealed class PlayerRosterDeviceRosterLawTests {
     public void ASeatedPadKeepsItsName_AndAControllerThatDoesNotWorkFollowsWithItsReason() {
         using var fixture = Fixtures.FreshServer(definition: SingleActiveSeatDocument());
         var roster = BuildRoster(fixture: fixture);
-        var pad = InputDeviceId.FromKey(key: "steam:000000ff35da00ad");
+        var pad = InputDeviceId.FromKey(key: "steam:000000ff00000001");
         roster.ObserveDeviceKind(device: pad, kind: InputDeviceKind.Gamepad);
         roster.Confirm(device: pad, actingPrincipal: Principal.Console);
 

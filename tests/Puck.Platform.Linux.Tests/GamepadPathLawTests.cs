@@ -79,7 +79,7 @@ public sealed class GamepadPathLawTests {
         var plan = Plan(
             events: [Nodes.SteamPad(slot: 0), Nodes.SteamPad(slot: 1)],
             hid: [],
-            listing: Nodes.Listing(Nodes.ListedDualSense, Nodes.ListedDualSense.Replace(newValue: "26b", oldValue: "26a")),
+            listing: Nodes.Listing(Nodes.ListedDualSense, Nodes.ListedDualSense.Replace(newValue: "0000000004", oldValue: "0000000001")),
             steam: Nodes.LaunchedBySteam()
         );
 
@@ -196,7 +196,7 @@ public sealed class GamepadPathLawTests {
         Assert.Empty(collection: Plan(events: [.. Nodes.DeckDesktop(), .. Nodes.DualSenseExtras(transport: HidTransport.Bluetooth)], hid: [], listing: null, steam: Nodes.FromATerminal()).Events);
     [Fact]
     public void A_battery_belongs_to_the_controller_it_hangs_under_also_behind_Steams_pad() {
-        var battery = new LinuxPowerNode(Device: LinuxDeviceKey.FromSysfsPath(sysfsPath: "/sys/devices/virtual/misc/uhid/0005:054C:0CE6.0010/power_supply/ps-controller-battery-88:03:4c:25:12:6a"), Path: "/battery");
+        var battery = new LinuxPowerNode(Device: LinuxDeviceKey.FromSysfsPath(sysfsPath: "/sys/devices/virtual/misc/uhid/0005:054C:0CE6.0010/power_supply/ps-controller-battery-02:00:00:00:00:01"), Path: "/battery");
         var plan = Plan(
             events: [Nodes.SteamPad(slot: 0), Nodes.SteamPad(slot: 1), Nodes.DualSensePad(transport: HidTransport.Bluetooth)],
             hid: [Nodes.Deck()],

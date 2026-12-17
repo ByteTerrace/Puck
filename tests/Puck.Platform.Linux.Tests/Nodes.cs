@@ -5,11 +5,12 @@ using Puck.Platform.Linux.Interop;
 namespace Puck.Platform.Linux.Tests;
 
 /// <summary>Controller nodes as real machines report them. The names, identities, sysfs paths and capability bitmaps of the
-/// Deck, Steam's virtual pad, the DualSense, the Switch Pro and the 8BitDo are as SteamOS 3.8.28 listed them on a Deck OLED;
-/// the wired and Bluetooth Xbox pads follow the kernel's <c>xpad</c> and <c>hid-generic</c> drivers.</summary>
+/// Deck, Steam's virtual pad, the DualSense, the Switch Pro and the 8BitDo are as SteamOS 3.8.28 listed them on a Deck OLED,
+/// with made-up serial numbers, addresses and handles; the wired and Bluetooth Xbox pads follow the kernel's <c>xpad</c> and
+/// <c>hid-generic</c> drivers.</summary>
 internal static class Nodes {
     public const string DeckHidPath = "/dev/hidraw3";
-    public const string DeckUnique = "27F170649FC47B8";
+    public const string DeckUnique = "1234567890ABCDE";
 
     private const NodeAccess Full = (NodeAccess.Read | NodeAccess.Write);
 
@@ -51,10 +52,10 @@ internal static class Nodes {
         sysfs: $"/sys/devices/pci0000:00/0000:00:08.1/0000:04:00.3/usb1/1-{port}/1-{port}:1.0/input/input{(70 + port)}", unique: string.Empty, vendor: 0x045E
     );
     public static LinuxEventNode XboxBluetooth(string unique = "44:16:22:aa:bb:cc") => Event(
-        abs: "30627", bus: HidTransport.Bluetooth, ff: true, key: "7fff000000000000 0 8000000000 0 0", name: "Xbox Wireless Controller", path: "/dev/input/event50", phys: "50:20:65:e8:26:fa", product: 0x0B13,
+        abs: "30627", bus: HidTransport.Bluetooth, ff: true, key: "7fff000000000000 0 8000000000 0 0", name: "Xbox Wireless Controller", path: "/dev/input/event50", phys: "02:00:00:00:00:0f", product: 0x0B13,
         sysfs: "/sys/devices/virtual/misc/uhid/0005:045E:0B13.0021/input/input80", unique: unique, vendor: 0x045E
     );
-    public const string DualSenseUnique = "88:03:4c:25:12:6a";
+    public const string DualSenseUnique = "02:00:00:00:00:01";
     public static LinuxEventNode DualSensePad(HidTransport transport, NodeAccess access = Full, string unique = DualSenseUnique) => Event(
         abs: "3003f", access: access, bus: transport, ff: true, key: "7fdb000000000000 0 0 0 0", name: "DualSense Wireless Controller", path: ((transport == HidTransport.Usb) ? "/dev/input/event30" : "/dev/input/event20"), phys: string.Empty, product: 0x0CE6,
         sysfs: $"{DualSenseSysfs(transport: transport)}/input/input58", unique: unique, vendor: 0x054C
@@ -68,13 +69,13 @@ internal static class Nodes {
         access: access, name: "DualSense Wireless Controller", path: ((transport == HidTransport.Usb) ? "/dev/hidraw6" : "/dev/hidraw5"), product: 0x0CE6, sysfs: $"{DualSenseSysfs(transport: transport)}/hidraw/hidraw5", transport: transport, unique: unique, vendor: 0x054C
     );
     public static LinuxEventNode SwitchProPad(NodeAccess access = Full) => Event(
-        abs: "3001b", access: access, bus: HidTransport.Usb, ff: true, key: "7ffb000000000000 0 0 0 0", name: "Nintendo Co., Ltd. Pro Controller", path: "/dev/input/event27", phys: "usb-0000:04:00.3-1/input0", product: 0x2009, sysfs: $"{SwitchSysfs}/input/input64", unique: "7c:bb:8a:d5:49:82", vendor: 0x057E
+        abs: "3001b", access: access, bus: HidTransport.Usb, ff: true, key: "7ffb000000000000 0 0 0 0", name: "Nintendo Co., Ltd. Pro Controller", path: "/dev/input/event27", phys: "usb-0000:04:00.3-1/input0", product: 0x2009, sysfs: $"{SwitchSysfs}/input/input64", unique: "02:00:00:00:00:02", vendor: 0x057E
     );
     public static LinuxHidNode SwitchProHid(NodeAccess access = Full) => Hid(
-        access: access, name: "Nintendo Co., Ltd. Pro Controller", path: "/dev/hidraw7", product: 0x2009, sysfs: $"{SwitchSysfs}/hidraw/hidraw7", transport: HidTransport.Usb, unique: "7c:bb:8a:d5:49:82", vendor: 0x057E
+        access: access, name: "Nintendo Co., Ltd. Pro Controller", path: "/dev/hidraw7", product: 0x2009, sysfs: $"{SwitchSysfs}/hidraw/hidraw7", transport: HidTransport.Usb, unique: "02:00:00:00:00:02", vendor: 0x057E
     );
     public static LinuxEventNode EightBitDo() => Event(
-        abs: "30627", bus: HidTransport.Bluetooth, ff: false, key: "ff 0 0 0 0 0 0 ffff000000000000 0 0 0 0", name: "8BitDo Ultimate 2 Wireless", path: "/dev/input/event24", phys: "50:20:65:e8:26:fa", product: 0x6012, sysfs: "/sys/devices/virtual/misc/uhid/0005:2DC8:6012.0011/input/input62", unique: "e4:17:d8:70:51:3e", vendor: 0x2DC8
+        abs: "30627", bus: HidTransport.Bluetooth, ff: false, key: "ff 0 0 0 0 0 0 ffff000000000000 0 0 0 0", name: "8BitDo Ultimate 2 Wireless", path: "/dev/input/event24", phys: "02:00:00:00:00:0f", product: 0x6012, sysfs: "/sys/devices/virtual/misc/uhid/0005:2DC8:6012.0011/input/input62", unique: "02:00:00:00:00:03", vendor: 0x2DC8
     );
     /// <summary>A slot of the Triton's puck receiver: one USB interface each.</summary>
     public static LinuxHidNode TritonSlot(int slot) => new(
@@ -103,10 +104,10 @@ internal static class Nodes {
 
         return text.ToString();
     }
-    public const string ListedDeck = "name=#SettingsController_SteamController\nVID=0x28de\nPID=0x1205\nhandle=0x000000ff35da00ad\ntype=steam";
-    public const string ListedDualSense = "name=DualSense Wireless Controller\nVID=0x054c\nPID=0x0ce6\nhandle=0x000d88034c25126a\ntype=ps5";
-    public const string ListedSwitchPro = "name=Nintendo Switch Pro Controller\nVID=0x057e\nPID=0x2009\nhandle=0x00027cbb8ad54982\ntype=switchpro";
-    public const string ListedEightBitDo = "name=8Bitdo Ultimate 2 Wireless Controller\nVID=0x2dc8\nPID=0x6012\nhandle=0x0001e417d870513e\ntype=unknown";
+    public const string ListedDeck = "name=#SettingsController_SteamController\nVID=0x28de\nPID=0x1205\nhandle=0x000000ff00000001\ntype=steam";
+    public const string ListedDualSense = "name=DualSense Wireless Controller\nVID=0x054c\nPID=0x0ce6\nhandle=0x000d020000000001\ntype=ps5";
+    public const string ListedSwitchPro = "name=Nintendo Switch Pro Controller\nVID=0x057e\nPID=0x2009\nhandle=0x0002020000000002\ntype=switchpro";
+    public const string ListedEightBitDo = "name=8Bitdo Ultimate 2 Wireless Controller\nVID=0x2dc8\nPID=0x6012\nhandle=0x0001020000000003\ntype=unknown";
     public const string ListedXbox = "name=Xbox Series X Controller\nVID=0x045e\nPID=0x0b12\nhandle=0x1045e0b120000000\ntype=xboxone";
 
     /// <summary>What Steam set for a game it started on a Deck (SteamOS 3.8; its list names 793 controllers, plugged in or

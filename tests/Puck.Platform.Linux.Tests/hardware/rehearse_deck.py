@@ -85,7 +85,7 @@ class Deck:
     def appear(self):
         fd = os.open("/dev/uhid", os.O_RDWR | os.O_CLOEXEC)
         os.write(fd, struct.pack("<I128s64s64sHHIIII4096s", 11, b"Valve Software Steam Controller", b"rehearsal/input2",
-                                 b"27F170649FC47B8", len(DESCRIPTOR), 3, 0x28DE, 0x1205, 0x110, 0, DESCRIPTOR))
+                                 b"1234567890ABCDE", len(DESCRIPTOR), 3, 0x28DE, 0x1205, 0x110, 0, DESCRIPTOR))
         with self.lock:
             self.fd, self.sensors = fd, False
         threading.Thread(target=self.answer, args=(fd,), daemon=True).start()
@@ -182,7 +182,7 @@ def main():
     arguments = parser.parse_args()
     os.makedirs(os.path.dirname(LISTING), exist_ok=True)
     with open(LISTING, "w", encoding="utf-8") as listing:
-        listing.write("[slot 0]\nname=#SettingsController_SteamController\nVID=0x28de\nPID=0x1205\nhandle=0x000000ff35da00ad\ntype=steam\n")
+        listing.write("[slot 0]\nname=#SettingsController_SteamController\nVID=0x28de\nPID=0x1205\nhandle=0x000000ff00000001\ntype=steam\n")
     deck, pad = Deck(), SteamPad()
     deck.appear()
     time.sleep(1)

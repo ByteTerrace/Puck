@@ -10,7 +10,7 @@ public sealed class SteamEnvironmentLawTests {
         var pads = SteamPadListing.Parse(text: Nodes.Listing(Nodes.ListedSwitchPro, Nodes.ListedEightBitDo, Nodes.ListedDualSense, Nodes.ListedDeck));
 
         Assert.Equal(expected: [GamepadType.SwitchPro, GamepadType.Unknown, GamepadType.PlayStation5, GamepadType.SteamDeck], actual: Enumerable.Range(count: 4, start: 0).Select(selector: slot => pads[slot].Family));
-        Assert.Equal(expected: 0x0001e417d870513eUL, actual: pads[1].Handle);
+        Assert.Equal(expected: 0x0001020000000003UL, actual: pads[1].Handle);
         Assert.Equal(expected: "8Bitdo Ultimate 2 Wireless Controller", actual: pads[1].Name);
         Assert.True(condition: pads[0].SendsFaceButtonsByLabel);
         Assert.False(condition: pads[2].SendsFaceButtonsByLabel);
