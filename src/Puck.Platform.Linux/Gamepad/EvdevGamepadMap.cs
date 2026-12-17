@@ -105,6 +105,10 @@ internal sealed class EvdevGamepadMap {
             m_buttonByCode[EvdevCodes.ButtonBase] = GamepadButtons.QuickAccess;
             m_buttonByCode[EvdevCodes.ButtonLeftTrigger] = GamepadButtons.LeftTriggerClick;
             m_buttonByCode[EvdevCodes.ButtonRightTrigger] = GamepadButtons.RightTriggerClick;
+            m_buttonByCode[EvdevCodes.ButtonHappy1] = GamepadButtons.LeftUpperGrip;
+            m_buttonByCode[EvdevCodes.ButtonHappy2] = GamepadButtons.RightUpperGrip;
+            m_buttonByCode[EvdevCodes.ButtonHappy3] = GamepadButtons.LeftGrip;
+            m_buttonByCode[EvdevCodes.ButtonHappy4] = GamepadButtons.RightGrip;
         }
 
         Axis Find(ushort code) => new(code: code, info: (node.Axes.Contains(code: code) ? axis(arg: code) : default), isPresent: node.Axes.Contains(code: code));

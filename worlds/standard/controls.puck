@@ -91,7 +91,8 @@ icons {
     { name: "mouse.left", label: "LM" }
     { name: "mouse.right", label: "RM" }
 
-    // Pad buttons: the Xbox letters by default, with the PlayStation shapes and the Switch's swapped letters.
+    // Pad buttons: the Xbox letters by default, with the PlayStation shapes, the Switch's swapped letters and the Steam
+    // Deck's shoulder names.
     { name: "pad.a", label: "A" }
     { name: "pad.b", label: "B" }
     { name: "pad.x", label: "X" }
@@ -177,12 +178,20 @@ icons {
     {
       source: "gamepad.leftTrigger"
       icon: "pad.lt"
-      overrides [{ family: "PlayStation5", icon: "pad.l2" }, { family: "SwitchPro", icon: "pad.zl" }]
+      overrides [
+        { family: "PlayStation5", icon: "pad.l2" }
+        { family: "SteamDeck", icon: "pad.l2" }
+        { family: "SwitchPro", icon: "pad.zl" }
+      ]
     }
     {
       source: "gamepad.rightTrigger"
       icon: "pad.rt"
-      overrides [{ family: "PlayStation5", icon: "pad.r2" }, { family: "SwitchPro", icon: "pad.zr" }]
+      overrides [
+        { family: "PlayStation5", icon: "pad.r2" }
+        { family: "SteamDeck", icon: "pad.r2" }
+        { family: "SwitchPro", icon: "pad.zr" }
+      ]
     }
     { source: "mouse.button1", icon: "mouse.left" }
     { source: "mouse.button2", icon: "mouse.right" }
@@ -209,12 +218,20 @@ icons {
     {
       source: "gamepad.leftShoulder"
       icon: "pad.lb"
-      overrides [{ family: "PlayStation5", icon: "pad.l1" }, { family: "SwitchPro", icon: "pad.l" }]
+      overrides [
+        { family: "PlayStation5", icon: "pad.l1" }
+        { family: "SteamDeck", icon: "pad.l1" }
+        { family: "SwitchPro", icon: "pad.l" }
+      ]
     }
     {
       source: "gamepad.rightShoulder"
       icon: "pad.rb"
-      overrides [{ family: "PlayStation5", icon: "pad.r1" }, { family: "SwitchPro", icon: "pad.r" }]
+      overrides [
+        { family: "PlayStation5", icon: "pad.r1" }
+        { family: "SteamDeck", icon: "pad.r1" }
+        { family: "SwitchPro", icon: "pad.r" }
+      ]
     }
     { source: "gamepad.leftStickPress", icon: "pad.l3" }
     { source: "gamepad.rightStickPress", icon: "pad.r3" }

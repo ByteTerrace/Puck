@@ -39,7 +39,12 @@ internal static class EvdevCodes {
     public const ushort ButtonGripRight = 0x225;
     public const ushort ButtonGripLeft2 = 0x226;
     public const ushort ButtonGripRight2 = 0x227;
-    // xpad named an Elite pad's paddles these before the kernel had grip codes.
+    // Before the kernel had grip codes, hid-steam named a Deck's back buttons the first four of these and xpad an Elite
+    // pad's paddles the next four.
+    public const ushort ButtonHappy1 = 0x2C0;      // upper left
+    public const ushort ButtonHappy2 = 0x2C1;      // upper right
+    public const ushort ButtonHappy3 = 0x2C2;      // lower left
+    public const ushort ButtonHappy4 = 0x2C3;      // lower right
     public const ushort ButtonHappy5 = 0x2C4;      // upper right
     public const ushort ButtonHappy6 = 0x2C5;      // lower right
     public const ushort ButtonHappy7 = 0x2C6;      // upper left

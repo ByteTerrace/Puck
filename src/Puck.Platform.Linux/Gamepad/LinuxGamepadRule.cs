@@ -103,7 +103,8 @@ internal static class LinuxGamepadRule {
         private readonly List<GamepadNotice> m_notices = [];
         private readonly List<GamepadNotice> m_withheld = [];
 
-        public LinuxGamepadPlan ToPlan() => new(Events: m_events, Native: m_native, Notices: m_notices, Withheld: m_withheld);
+        // A receiver says the same thing of each of its slots.
+        public LinuxGamepadPlan ToPlan() => new(Events: m_events, Native: m_native, Notices: [.. m_notices.Distinct()], Withheld: [.. m_withheld.Distinct()]);
 
         public void AddVirtualPads() {
             foreach (var node in scan.Events) {
@@ -313,7 +314,8 @@ internal static class LinuxGamepadRule {
         }
         // Steam makes a virtual pad for every controller it manages and keeps both as long as it runs, so a listed
         // controller whose pad exists is in its hands now. Its file outlives it; the pads do not. Without the file, Steam
-        // is taken to hold its own controllers, which it always does.
+        // is taken to hold its own controllers, which it always does. One of those can be listed by the product id of
+        // another of its links, so its family is enough.
         private bool IsBehindVirtualPad(ushort vendorId, ushort productId) => scan.Events.Any(predicate: node => (
             node.IsSteamVirtualPad &&
             ((listing.Count == 0)
@@ -321,7 +323,10 @@ internal static class LinuxGamepadRule {
                 : (
                     listing.TryGetValue(key: node.SteamSlot, value: out var pad) &&
                     (pad.VendorId == vendorId) &&
-                    (pad.ProductId == productId)
+                    ((pad.ProductId == productId) || (
+                        (vendorId == GamepadFamilyCatalog.VendorValve) &&
+                        (pad.Family == GamepadFamilyCatalog.Classify(productId: productId, vendorId: vendorId))
+                    ))
                 )
             )
         ));

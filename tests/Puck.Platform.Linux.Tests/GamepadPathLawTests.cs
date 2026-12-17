@@ -159,6 +159,20 @@ public sealed class GamepadPathLawTests {
         Assert.Equal(expected: 3, actual: plan.Notices.Count);
     }
     [Fact]
+    public void A_receivers_slots_are_controllers_of_their_own_and_speak_once() {
+        LinuxHidNode[] slots = [Nodes.TritonSlot(slot: 1), Nodes.TritonSlot(slot: 2), Nodes.TritonSlot(slot: 3), Nodes.TritonSlot(slot: 4)];
+        var free = Plan(events: [], hid: slots, listing: null, steam: Nodes.FromATerminal());
+
+        Assert.Equal(expected: 4, actual: free.Native.Select(selector: static pad => pad.IdentityKey).Distinct().Count());
+        Assert.All(action: static pad => Assert.Equal(expected: HidWriteScope.All, actual: pad.Scope), collection: free.Native);
+        Assert.Contains(expectedSubstring: "press a button", actualString: Assert.Single(collection: Plan(events: [], hid: slots, listing: null, steam: Nodes.LaunchedBySteam()).Notices).Reason);
+        // Steam can list the controller by the product id it has on a cable.
+        Assert.All(
+            action: static pad => Assert.Equal(expected: HidWriteScope.None, actual: pad.Scope),
+            collection: Plan(events: [Nodes.SteamPad(slot: 0)], hid: slots, listing: Nodes.Listing(Nodes.ListedDeck.Replace(newValue: "0x1302", oldValue: "0x1205")), steam: Nodes.FromATerminal()).Native
+        );
+    }
+    [Fact]
     public void A_raw_node_nobody_granted_falls_back_to_the_kernels_driver_and_says_what_is_missing() {
         var plan = Plan(events: [Nodes.DualSensePad(transport: HidTransport.Usb)], hid: [Nodes.DualSenseHid(access: NodeAccess.None, transport: HidTransport.Usb)], listing: null, steam: Nodes.FromATerminal());
 
@@ -198,6 +212,7 @@ public sealed class GamepadPathLawTests {
     [InlineData("/sys/devices/virtual/misc/uhid/0005:054C:0CE6.0010/input/input58", "/sys/devices/virtual/misc/uhid/0005:054C:0CE6.0010", -1)]
     // The Bluetooth adapter is a USB device itself, and carries every Bluetooth controller.
     [InlineData("/sys/devices/pci0000:00/0000:00:14.0/usb1/1-10/1-10:1.0/bluetooth/hci0/hci0:256/0005:045E:0B13.0004/input/input33", "/sys/devices/pci0000:00/0000:00:14.0/usb1/1-10/1-10:1.0/bluetooth/hci0/hci0:256/0005:045E:0B13.0004", -1)]
+    [InlineData("/sys/devices/virtual/misc/uhid/0003:28DE:1205.0002/hidraw/hidraw0", "/sys/devices/virtual/misc/uhid/0003:28DE:1205", -1)]
     // Virtual pads share nothing but the directory.
     [InlineData("/sys/devices/virtual/input/input29", "/sys/devices/virtual/input/input29", -1)]
     [Theory]

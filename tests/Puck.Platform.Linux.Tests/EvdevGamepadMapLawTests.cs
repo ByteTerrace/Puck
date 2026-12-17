@@ -147,6 +147,11 @@ public sealed class EvdevGamepadMapLawTests {
             ],
             actual: ((ushort[])[0x224, 0x225, 0x226, 0x227, 0x121, 0x122, 0x126, 0x138, 0x139, 0x220]).Select(selector: key => Held(key: key, node: node))
         );
+        // Linux 6.8 and others before the grip codes.
+        Assert.Equal(
+            expected: [GamepadButtons.LeftUpperGrip, GamepadButtons.RightUpperGrip, GamepadButtons.LeftGrip, GamepadButtons.RightGrip],
+            actual: ((ushort[])[0x2C0, 0x2C1, 0x2C2, 0x2C3]).Select(selector: key => Held(key: key, node: node))
+        );
         // Its first hat is a trackpad's position, not a D-pad.
         Assert.Equal(expected: GamepadButtons.None, actual: After(node, (EvdevCodes.TypeAbsolute, EvdevCodes.AxisHat0X, -20000)).Buttons);
         Assert.InRange(actual: After(node, (EvdevCodes.TypeAbsolute, EvdevCodes.AxisHat2Y, 32767)).LeftTrigger, high: 1f, low: 0.99f);

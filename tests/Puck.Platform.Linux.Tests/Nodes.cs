@@ -76,6 +76,20 @@ internal static class Nodes {
     public static LinuxEventNode EightBitDo() => Event(
         abs: "30627", bus: HidTransport.Bluetooth, ff: false, key: "ff 0 0 0 0 0 0 ffff000000000000 0 0 0 0", name: "8BitDo Ultimate 2 Wireless", path: "/dev/input/event24", phys: "50:20:65:e8:26:fa", product: 0x6012, sysfs: "/sys/devices/virtual/misc/uhid/0005:2DC8:6012.0011/input/input62", unique: "e4:17:d8:70:51:3e", vendor: 0x2DC8
     );
+    /// <summary>A slot of the Triton's puck receiver: one USB interface each.</summary>
+    public static LinuxHidNode TritonSlot(int slot) => new(
+        Access: Full,
+        Collections: [new HidCollectionCaps(FeatureReportByteLength: 64, InputReportByteLength: 54, InputReportIds: default, OutputReportByteLength: 64, Usage: 1, UsagePage: 0xFF00)],
+        Device: LinuxDeviceKey.FromSysfsPath(sysfsPath: $"/sys/devices/pci0000:00/0000:00:08.1/0000:04:00.3/usb1/1-5/1-5:1.{slot}/0003:28DE:1304.004{slot}/hidraw/hidraw{(20 + slot)}"),
+        Name: "Valve Software Steam Controller Puck",
+        NumberedReports: true,
+        Path: $"/dev/hidraw{(20 + slot)}",
+        Physical: $"usb-0000:04:00.3-5/input{slot}",
+        ProductId: 0x1304,
+        Transport: HidTransport.Usb,
+        Unique: "FXA000000000",
+        VendorId: 0x28DE
+    );
     public static LinuxEventNode FlightStick() => Event(
         abs: "20f", bus: HidTransport.Usb, ff: false, key: "fff00000000 0 0 0 0", name: "Some Flight Stick", path: "/dev/input/event60", phys: "usb-0000:04:00.3-4/input0", product: 0x0001, sysfs: "/sys/devices/pci0000:00/0000:00:08.1/0000:04:00.3/usb1/1-4/1-4:1.0/0003:1234:0001.0030/input/input90", unique: string.Empty, vendor: 0x1234
     );

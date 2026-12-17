@@ -121,12 +121,15 @@ internal sealed record LinuxGamepadScan(
 /// <summary>
 /// One controller's place in the device tree, read from the resolved sysfs path of any of its nodes, so its
 /// <c>hidraw</c>, evdev and battery nodes agree on it. A USB controller is its interface, since one receiver carries a
-/// controller on each; a Bluetooth one is its HID device, since its adapter's USB interface carries them all.
+/// controller on each; a Bluetooth one is its HID device, since its adapter's USB interface carries them all. A Valve
+/// controller some program emulates has neither, and <c>hid-steam</c> shows it as two HID devices side by side, the one with
+/// the gamepad and the one with the raw node, which differ in their number alone.
 /// </summary>
 /// <param name="Path">The sysfs path of that place.</param>
 /// <param name="Interface">The USB interface number, or -1.</param>
 internal readonly partial record struct LinuxDeviceKey(string Path, int Interface) {
     private const string BluetoothBus = "0005";
+    private const string ValveHidDevice = "0003:28DE:";
 
     [GeneratedRegex(@"^([0-9A-F]{4}):[0-9A-F]{4}:[0-9A-F]{4}\.[0-9A-F]{4}$")]
     private static partial Regex HidDevice { get; }
@@ -164,10 +167,19 @@ internal readonly partial record struct LinuxDeviceKey(string Path, int Interfac
             return new LinuxDeviceKey(Interface: usbInterface, Path: sysfsPath[..usbEnd]);
         }
 
-        // Neither USB nor HID: a virtual pad, whose own input device is its place.
+        if (hidEnd < 0) {
+            // Neither USB nor HID: a virtual pad, whose own input device is its place.
+            return new LinuxDeviceKey(Interface: -1, Path: sysfsPath);
+        }
+
+        var place = sysfsPath[..hidEnd];
+
         return new LinuxDeviceKey(
             Interface: -1,
-            Path: ((hidEnd >= 0) ? sysfsPath[..hidEnd] : sysfsPath)
+            Path: (place.AsSpan(start: (place.LastIndexOf(value: '/') + 1)).StartsWith(comparisonType: StringComparison.Ordinal, value: ValveHidDevice)
+                ? place[..place.LastIndexOf(value: '.')]
+                : place
+            )
         );
     }
 }
