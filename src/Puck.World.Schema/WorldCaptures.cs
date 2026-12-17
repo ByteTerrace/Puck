@@ -78,8 +78,7 @@ public sealed record WorldCaptureRow(
 /// <c>manifest.json</c> (the <c>puck.parity.manifest.v1</c> document) is written whenever a capture ends, whether it
 /// produced a frame or a named refusal. Absent, the default, is a <c>captures</c> directory under the run's state
 /// root (<c>--state-dir</c>, else the per-user state directory), so a boot that names no directory writes nothing
-/// under its working directory; an authored path is relative, stays inside the document's own directory and resolves
-/// beside the document (<see cref="WorldDocumentPaths"/>). A
+/// under its working directory; an authored relative path resolves beside the document (<see cref="WorldDocumentPaths"/>). A
 /// <c>--capture-dir</c> boot flag overrides either for a deployment run (the <c>--state-dir</c> pattern), so two
 /// backend legs of the same document can target sibling directories without two document copies.</param>
 public sealed record WorldCapturesSection(IReadOnlyList<WorldCaptureRow> Rows, [property: DocumentText("a path or document locator")] string? Directory = null) {
