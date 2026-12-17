@@ -13,22 +13,6 @@ public sealed class AgentTurnLaunchLawTests {
 
     private static AgentTurnLaunch Launch(string? session = null, string? model = null, string? effort = null, string[]? extra = null) => new(Effort: effort, Extra: (extra ?? []), Model: model, Session: session, Worktree: Worktree);
 
-    public static TheoryData<string, string?, string[]> Vectors => new() {
-        { "claude", null, ["--print", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--permission-prompts", "none"] },
-        { "claude", AgentStreams.ClaudeSession, ["--print", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--permission-prompts", "none", "--resume", AgentStreams.ClaudeSession] },
-        { "codex", null, ["exec", "--cd", Worktree, "--json", "-"] },
-        { "codex", AgentStreams.CodexSession, ["exec", "resume", AgentStreams.CodexSession, "--json", "-"] },
-        { "agy", null, ["--input-format", "stream-json", "--output-format", "stream-json"] },
-        { "agy", AgentStreams.AntigravitySession, ["--input-format", "stream-json", "--output-format", "stream-json", "--conversation", AgentStreams.AntigravitySession] },
-    };
-    public static TheoryData<string, string?, string[]> AskedFor => new() {
-        { "claude", null, ["--print", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--permission-prompts", "none", "--model", "opus", "--effort", "high", "--add-dir", "D:\\shared"] },
-        { "claude", "s", ["--print", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--permission-prompts", "none", "--resume", "s", "--model", "opus", "--effort", "high", "--add-dir", "D:\\shared"] },
-        { "codex", null, ["exec", "--cd", Worktree, "--json", "--model", "opus", "--config", "model_reasoning_effort=\"high\"", "--add-dir", "D:\\shared", "-"] },
-        { "codex", "s", ["exec", "resume", "s", "--json", "--model", "opus", "--config", "model_reasoning_effort=\"high\"", "--add-dir", "D:\\shared", "-"] },
-        { "agy", null, ["--input-format", "stream-json", "--output-format", "stream-json", "--model", "opus", "--effort", "high", "--add-dir", "D:\\shared"] },
-        { "agy", "s", ["--input-format", "stream-json", "--output-format", "stream-json", "--conversation", "s", "--model", "opus", "--effort", "high", "--add-dir", "D:\\shared"] },
-    };
     public static TheoryData<string> Prompts => new() {
         "Reply OK.",
         "",
@@ -39,15 +23,60 @@ public sealed class AgentTurnLaunchLawTests {
         new string(c: 'x', count: 100_000),
     };
 
-    // With no model, effort or further arguments asked for, nothing is added: each is the CLI's configured default.
+    // Only the command, resume operand, caller's forwarded tail and stdin marker are positional.
+    // Each switch must occur once with its own value, regardless of the order of independent switches.
     [Theory]
-    [MemberData(memberName: nameof(Vectors))]
-    public void A_turn_launches_with_its_CLIs_headless_vector(string cli, string? session, string[] vector) =>
-        Assert.Equal(expected: vector, actual: AgentStreams.Cli(cli: cli).TurnArguments(launch: Launch(session: session)));
-    [Theory]
-    [MemberData(memberName: nameof(AskedFor))]
-    public void The_model_effort_and_further_arguments_asked_for_are_passed_as_given(string cli, string? session, string[] vector) =>
-        Assert.Equal(expected: vector, actual: AgentStreams.Cli(cli: cli).TurnArguments(launch: Launch(effort: "high", extra: ["--add-dir", "D:\\shared"], model: "opus", session: session)));
+    [InlineData("claude", null)]
+    [InlineData("claude", AgentStreams.ClaudeSession)]
+    [InlineData("codex", null)]
+    [InlineData("codex", AgentStreams.CodexSession)]
+    [InlineData("agy", null)]
+    [InlineData("agy", AgentStreams.AntigravitySession)]
+    public void A_headless_turn_selects_the_requested_session_and_only_the_requested_overrides(string cli, string? session) {
+        var reader = AgentStreams.Cli(cli: cli);
+
+        foreach (var configured in new[] { false, true }) {
+            string[] extra = (configured ? ["--add-dir", @"D:\shared files", "--add-dir", @"D:\second"] : []);
+            var launch = (configured ? Launch(session: session, model: "opus", effort: "high", extra: extra) : Launch(session: session));
+            var words = reader.TurnArguments(launch: launch).ToList();
+
+            void Require(string name, string? value = null) {
+                var index = words.IndexOf(item: name);
+                Assert.True(condition: (index >= 0), userMessage: $"Missing {name} in {cli} launch");
+                if (value is not null) { Assert.Equal(expected: value, actual: words[index + 1]); }
+                words.RemoveRange(index: index, count: ((value is null) ? 1 : 2));
+            }
+
+            if (cli == "codex") {
+                string[] prefix = ((session is null) ? ["exec"] : ["exec", "resume", session]);
+                Assert.Equal(expected: prefix, actual: words.Take(count: prefix.Length));
+                words.RemoveRange(index: 0, count: prefix.Length);
+                Assert.Equal(expected: "-", actual: words[^1]);
+                words.RemoveAt(index: (words.Count - 1));
+            }
+            Assert.Equal(expected: extra, actual: words.TakeLast(count: extra.Length));
+            words.RemoveRange(index: (words.Count - extra.Length), count: extra.Length);
+            if (cli == "codex") {
+                Require("--json");
+                if (session is null) { Require("--cd", Worktree); }
+            } else {
+                Require("--output-format", "stream-json");
+                Require("--input-format", ((cli == "agy") ? "stream-json" : "text"));
+                if (cli == "claude") {
+                    Require("--print");
+                    Require("--verbose");
+                    Require("--permission-prompts", "none");
+                }
+                if (session is not null) { Require(((cli == "agy") ? "--conversation" : "--resume"), session); }
+            }
+            if (configured) {
+                Require("--model", "opus");
+                if (cli == "codex") { Require("--config", "model_reasoning_effort=\"high\""); }
+                else { Require("--effort", "high"); }
+            }
+            Assert.Empty(collection: words);
+        }
+    }
     // An empty model or effort is no ask.
     [Theory]
     [InlineData("claude")]
@@ -96,6 +125,7 @@ public sealed class AgentTurnLaunchLawTests {
         Assert.Equal(expected: "claude-sonnet-5-5-high", actual: models[^1].Slug);
         Assert.Empty(collection: AgentCli.Claude.Models(stdout: "anything"));
     }
+    // SYNTHETIC sign-in reports cover failures that the turn streams cannot record.
     // Claude Code exits 0 from `auth status` signed in or not, and says which in JSON; the others exit non-zero when
     // signed out.
     [Theory]

@@ -79,6 +79,8 @@ public sealed class AgentRelayEndLawTests {
     }
 
     public static TheoryData<string, string, string[], string, string> Holds => new() {
+        // The recorded generation failure exhausted retries, not the account. A quota failover would lose this distinction.
+        { "agy", "codex", AgentStreams.Lines(cli: "agy", name: "retries"), "exited", "failed" },
         // A leg that failed, whatever it committed, holds its plan as failed: it is never a convergence.
         { "claude", "codex", ["{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"result\":\"tool error\",\"session_id\":\"s\"}"], "exited", "failed" },
         { "codex", "claude", ["{\"type\":\"thread.started\",\"thread_id\":\"t\"}"], "timed-out", "timed-out" },
