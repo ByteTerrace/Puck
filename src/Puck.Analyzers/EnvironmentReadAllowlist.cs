@@ -35,6 +35,10 @@ public static class EnvironmentReadAllowlist {
             Assemblies: ["Puck.Cli.Harness"],
             Reason: "Set by every CI host; the World artifact key keys a CI build apart."
         ),
+        ["GIT_INDEX_FILE"] = new(
+            Assemblies: ["Puck.Cli.Harness"],
+            Reason: "Defined by Git when a caller (such as a hook) names an alternate index file; the CLI resolver falls back to git ls-files when set."
+        ),
         ["GH_TOKEN"] = new(
             Assemblies: CliCore,
             Reason: "The GitHub CLI's token variable, which the workflow sets from the run's own token; the pull-request formatter authenticates with it."
