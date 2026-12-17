@@ -37,6 +37,30 @@ public sealed class WireRecordGeneratorTests {
         ((diagnostic.Id == WireRecordGenerator.Unclassified.Id) ? diagnostic.GetMessage(formatProvider: System.Globalization.CultureInfo.InvariantCulture).Split(separator: '\'')[1] : diagnostic.ToString());
 
     [Fact]
+    public void ARequiredClassificationOnAnImportedShapeIsCheckedAtItsUse() {
+        var protocol = Harness.Compile("Protocol", new SourceFile("Protocol.cs", Attributes + """
+            namespace Puck.Networking {
+                [System.AttributeUsage(System.AttributeTargets.Assembly)]
+                public sealed class WireShapeAttribute(System.Type type) : System.Attribute {
+                    public System.Type Type { get; } = type;
+                    public bool RequireClassification { get; set; }
+                }
+            }
+            public record struct Entry([Puck.Networking.WireSent] int Sent, int Forgotten);
+            """));
+        using var image = new MemoryStream();
+        Assert.True(protocol.Emit(image, cancellationToken: TestContext.Current.CancellationToken).Success);
+        var server = Harness.Compile("Server", new SourceFile("Sample.cs", """
+            using Puck.Networking;
+            [assembly: WireShape(typeof(Entry), RequireClassification = true)]
+            [WireRecord]
+            public partial record struct Sample([WireSent] Entry Value);
+            """)).AddReferences(MetadataReference.CreateFromImage(image.ToArray()));
+        var driver = CSharpGeneratorDriver.Create(new WireRecordGenerator()).RunGenerators(server, TestContext.Current.CancellationToken);
+        Assert.Equal("Forgotten", Refused(Assert.Single(driver.GetRunResult().Diagnostics)));
+    }
+
+    [Fact]
     public void AShortCountRequiresACollectionThatFits() {
         Assert.Empty(Run("""
             [Puck.Networking.WireRecord]

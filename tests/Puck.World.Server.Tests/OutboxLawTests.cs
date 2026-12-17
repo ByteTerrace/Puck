@@ -26,8 +26,8 @@ public sealed class OutboxLawTests {
             Snapshots++;
             var cells = string.Join(" ", snapshot.DocumentCells.ToArray().Select(static cell => string.Create(CultureInfo.InvariantCulture,
                 $"{cell.Row}:{cell.Cell}:{cell.Raw}:{cell.Image.Key}={cell.Image.Value}")));
-            var bodies = string.Join(" ", snapshot.Entries.ToArray().Select(static entry => string.Create(CultureInfo.InvariantCulture,
-                $"{entry.Index}/{entry.Generation}@{entry.Position}[{string.Join(",", entry.State.ToArray())}]")));
+            var bodies = snapshot.Entries.IsEmpty ? string.Empty
+                : WorldFederationCodec.SnapshotEntriesDigest(in snapshot).ToString("x16", CultureInfo.InvariantCulture);
             Records.Add(string.Create(CultureInfo.InvariantCulture,
                 $"snapshot {Stamp(stream)} tick={snapshot.Tick} full={snapshot.Fields.Full} revision={snapshot.Revision} cells=[{cells}] bodies=[{bodies}] scales={snapshot.SolidScales.Length} cues={snapshot.Cues.Length}"));
         }
@@ -49,6 +49,32 @@ public sealed class OutboxLawTests {
         public override void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
             onSnapshot();
             base.DeliverSnapshot(in snapshot, in stream);
+        }
+    }
+
+    // Every borrowed member of an entity (found by reflection, so one added to the record is covered the day it is
+    // added) reaches a deferred sink as it was composed, though the composer overwrote its scratch before the collect.
+    [Fact]
+    public void ADeferredDeliveryOwnsEveryBorrowedSlice() {
+        Assert.NotEmpty(EntityWitness.Borrowed);
+        var boundary = new WorldLinkBoundary();
+        var hub = new WorldOutputHub { Boundary = boundary };
+        var deferred = new Recorder();
+        var route = hub.RouteTo(deferred, static exception => throw exception);
+        var expected = new Recorder();
+        var lender = new EntityWitness.Lender();
+        var entry = EntityWitness.Populated();
+        expected.DeliverSnapshot(new WorldSnapshot(1, 0, 1, new[] { entry }), default);
+        boundary.RegisterPump();
+        try {
+            route.DeliverSnapshot(new WorldSnapshot(1, 0, 1, new[] { lender.Lend(entry) }), default);
+            Assert.Empty(deferred.Records);
+            lender.Scribble();
+            boundary.Open(drain: false);
+            try { hub.Collect(); } finally { boundary.Close(); }
+            Assert.Equal(expected.Records, deferred.Records);
+        } finally {
+            boundary.UnregisterPump();
         }
     }
 

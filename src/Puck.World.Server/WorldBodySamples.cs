@@ -1,83 +1,54 @@
-using System.Numerics;
+using System.Text;
 using Puck.Maths;
 using Puck.Networking;
-using Puck.Physics.Motion;
 using Puck.World.Protocol;
 
+[assembly: WireShape(typeof(EntitySnapshot), RequireClassification = true)]
+[assembly: WireShape(typeof(EntityContinuity))]
 [assembly: WireShape(typeof(WorldPoseCarry))]
 
 namespace Puck.World.Server;
 
-// The simulation already published these coordinates as floats. Difference their IEEE words, one mask bit per
-// lane, so a change along a single axis costs just that axis and even a zero changing sign survives the wire.
-// Register values are the authority's original fixed-point bits. A sample never holds a one-shot event.
+// The placement number shares the slot index's mask bit. The generated sample embeds the entity itself,
+// with its two table-owned fields cleared so a baseline never retains a name or replays an event.
 [WireRecord(Deltas = true, Check = nameof(CheckSample))]
 internal readonly partial record struct WorldBodySample(
-    [WireSent] int Index,
-    [WireSent(SharesMask = true)] int Generation,
-    [WireSent(Delta = WireDeltaForm.Difference)] int X,
-    [WireSent(Delta = WireDeltaForm.Difference)] int Y,
-    [WireSent(Delta = WireDeltaForm.Difference)] int Z,
-    [WireSent(Delta = WireDeltaForm.Difference)] int Qx,
-    [WireSent(Delta = WireDeltaForm.Difference)] int Qy,
-    [WireSent(Delta = WireDeltaForm.Difference)] int Qz,
-    [WireSent(Delta = WireDeltaForm.Difference)] int Qw,
-    [WireSent(Delta = WireDeltaForm.Difference)] int Heading,
-    [WireSent] int R,
-    [WireSent(SharesMask = true)] int G,
-    [WireSent(SharesMask = true)] int B,
-    [WireSent] bool Active,
-    [WireSent] byte Kit,
-    [WireSent(SharesMask = true)] ushort Look,
-    [WireSent(SharesMask = true)] int Placement,
-    [WireSent] BodyFacts Facts,
-    [WireSent(Cap = StateCapacity.MaxBodySlots)] ReadOnlyMemory<long> State,
-    [WireSent] int Mount,
-    [WireSent(Cap = WorldLookAttachments.MaxChoices)] ReadOnlyMemory<short> Wears
+    [WireSent] int Placement,
+    [WireSent(Delta = WireDeltaForm.Nested, SharesMask = true)] EntitySnapshot Entry
 ) {
-    private static int Bits(float value) => BitConverter.SingleToInt32Bits(value);
-    private static float Float(int value) => BitConverter.Int32BitsToSingle(value);
+    public int Index => Entry.Index;
 
-    public static WorldBodySample Capture(in EntitySnapshot entry, int placement, bool retain) => new(
-        entry.Index, entry.Generation, Bits(entry.Position.X), Bits(entry.Position.Y), Bits(entry.Position.Z),
-        Bits(entry.Orientation.X), Bits(entry.Orientation.Y), Bits(entry.Orientation.Z), Bits(entry.Orientation.W),
-        Bits(entry.Heading), Bits(entry.BodyColor.X), Bits(entry.BodyColor.Y), Bits(entry.BodyColor.Z),
-        entry.Active, entry.Kit, entry.Look, placement, entry.Facts,
-        retain && !entry.State.IsEmpty ? entry.State.ToArray() : entry.State, entry.Mount,
-        retain && !entry.Wears.IsEmpty ? entry.Wears.ToArray() : entry.Wears);
+    public static WorldBodySample Capture(in EntitySnapshot entry, int placement, bool retain) => new(placement, entry with {
+        PlacementId = null,
+        Continuity = default,
+        State = retain && !entry.State.IsEmpty ? entry.State.ToArray() : entry.State,
+        Wears = retain && !entry.Wears.IsEmpty ? entry.Wears.ToArray() : entry.Wears,
+    });
 
-    public EntitySnapshot Deliver(string[] names, EntityContinuity continuity) => new(
-        Index, new Vector3(Float(X), Float(Y), Float(Z)), new Quaternion(Float(Qx), Float(Qy), Float(Qz), Float(Qw)),
-        new Vector3(Float(R), Float(G), Float(B)), Active, Kit, Look, continuity, Generation,
-        Placement == 0 ? null : names[Placement - 1], Float(Heading), Facts, State, Mount, Wears);
+    public EntitySnapshot Deliver(string[] names, EntityContinuity continuity) => Entry with {
+        PlacementId = Placement == 0 ? null : names[Placement - 1],
+        Continuity = continuity,
+    };
 
     private static void CheckSample(ref WireReader reader, in WorldBodySample sample) {
-        if ((uint)sample.Index >= WorldBodiesLimits.IndexLimit || sample.Mount is < -1 or >= WorldBodiesLimits.IndexLimit ||
-            sample.Mount == sample.Index || (uint)sample.Placement > WorldBodiesLimits.IndexLimit) {
+        var entry = sample.Entry;
+        if ((uint)entry.Index >= WorldBodiesLimits.IndexLimit || entry.Mount is < -1 or >= WorldBodiesLimits.IndexLimit ||
+            entry.Mount == entry.Index || (uint)sample.Placement > WorldBodiesLimits.IndexLimit) {
             reader.Fail(WireRefusal.PayloadMalformed, "invalid body slot, mount or placement number");
         }
-        if (!float.IsFinite(Float(sample.X)) || !float.IsFinite(Float(sample.Y)) || !float.IsFinite(Float(sample.Z)) ||
-            !float.IsFinite(Float(sample.Qx)) || !float.IsFinite(Float(sample.Qy)) || !float.IsFinite(Float(sample.Qz)) ||
-            !float.IsFinite(Float(sample.Qw)) || !float.IsFinite(Float(sample.Heading)) ||
-            !float.IsFinite(Float(sample.R)) || !float.IsFinite(Float(sample.G)) || !float.IsFinite(Float(sample.B))) {
-            reader.Fail(WireRefusal.PayloadMalformed, "non-finite body pose or color");
-        }
-        foreach (var choice in sample.Wears.Span) {
+        if (!float.IsFinite(entry.Heading)) { reader.Fail(WireRefusal.PayloadMalformed, "non-finite body heading"); }
+        foreach (var choice in entry.Wears.Span) {
             if (choice < -1) { reader.Fail(WireRefusal.PayloadMalformed, "invalid body attachment case"); break; }
         }
     }
 }
 
 [WireRecord(Check = nameof(CheckEvent))]
-internal readonly partial record struct WorldBodyEvent(
-    [WireSent] int Index,
-    [WireSent] EntityContinuityKind Kind,
-    [WireSent] float Seconds,
-    [WireSent] WorldPoseCarry? Carried
-) {
+internal readonly partial record struct WorldBodyEvent([WireSent] int Index, [WireSent] EntityContinuity Continuity) {
     private static void CheckEvent(ref WireReader reader, in WorldBodyEvent item) {
-        if ((item.Kind == EntityContinuityKind.Carry && item.Carried is null) || !float.IsFinite(item.Seconds) ||
-            (item.Carried is { Scale: var scale } && (!float.IsFinite(scale) || scale <= 0f))) {
+        var hint = item.Continuity;
+        if ((hint.Kind == EntityContinuityKind.Carry && hint.Carried is null) || !float.IsFinite(hint.Seconds) ||
+            (hint.Carried is { Scale: var scale } && (!float.IsFinite(scale) || scale <= 0f))) {
             reader.Fail(WireRefusal.PayloadMalformed, "invalid body continuity or carried motion");
         }
     }
@@ -113,7 +84,7 @@ internal sealed class WorldBodySamples(WorldBodySample[] rows, WorldBodyNames na
             samples[i] = WorldBodySample.Capture(entry, placement, retain);
             var hint = entry.Continuity;
             if (hint != default || BitConverter.SingleToInt32Bits(hint.Seconds) != 0) {
-                (pending ??= []).Add(new(entry.Index, hint.Kind, hint.Seconds, hint.Carried));
+                (pending ??= []).Add(new(entry.Index, hint));
             }
         }
         events = new(pending?.ToArray() ?? []);
@@ -126,13 +97,28 @@ internal sealed class WorldBodySamples(WorldBodySample[] rows, WorldBodyNames na
 
     // Covers every reconstructed slot, including those the change list omitted. The scratch buffer holds one
     // encoded record at a time. The digest of the table is independent of the baseline and of the sparse layout.
-    private ulong Digest(in WorldBodyEvents events) {
+    public ulong Digest(in WorldBodyEvents events) {
         var scratch = new WireWriter();
         var hash = ProbeHash.Create();
         hash.Add(WorldBodyNames.Digest(scratch, Names));
         foreach (ref readonly var sample in Rows.AsSpan()) { hash.Add(WorldBodySample.Digest(scratch, sample)); }
         hash.Add(WorldBodyEvents.Digest(scratch, events));
         return hash.Value;
+    }
+
+    public void AppendText(StringBuilder text, in WorldBodyEvents events) {
+        if (Names.Items.Length != 0) {
+            text.Append(" | placements ");
+            WorldBodyNames.AppendText(text, Names);
+        }
+        foreach (ref readonly var sample in Rows.AsSpan()) {
+            text.Append(" | body ");
+            WorldBodySample.AppendText(text, sample);
+        }
+        if (events.Items.Length != 0) {
+            text.Append(" | continuity ");
+            WorldBodyEvents.AppendText(text, events);
+        }
     }
 
     public int Write(WireWriter writer, WorldBodySamples? baseline, in WorldBodyEvents events) {
@@ -206,8 +192,7 @@ internal sealed class WorldBodySamples(WorldBodySample[] rows, WorldBodyNames na
             }
             var hint = default(EntityContinuity);
             if (next < events.Items.Length && events.Items[next].Index == sample.Index) {
-                ref readonly var item = ref events.Items[next++];
-                hint = new(item.Kind, item.Seconds, item.Carried);
+                hint = events.Items[next++].Continuity;
             }
             entries[i] = sample.Deliver(names.Items, hint);
             last = sample.Index;

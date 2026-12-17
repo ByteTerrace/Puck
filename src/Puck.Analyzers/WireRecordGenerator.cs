@@ -231,6 +231,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         public List<Member> Members { get; } = members;
         public bool Positional { get; } = positional;
         public bool Tuple { get; } = tuple;
+        public bool RequireClassification { get; init; }
         // A [WireShape]'s check, as "Host.Method", called on every value read; or null.
         public string? Check { get; set; }
         public IEnumerable<Member> Sent => Members.Where(static member => member.Kind == MemberKind.Sent);
@@ -501,7 +502,9 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 }
             }
 
-            var shape = new Shape(type, members, positional: constructor is not null, tuple: false);
+            var shape = new Shape(type, members, positional: constructor is not null, tuple: false) {
+                RequireClassification = shapeAttribute is not null && Named(shapeAttribute, "RequireClassification") is true,
+            };
 
             if ((shapeAttribute is not null) && (Named(shapeAttribute, "Check") is string check)) {
                 if ((Named(shapeAttribute, "CheckHost") is INamedTypeSymbol host) &&
@@ -513,7 +516,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             }
 
             foreach (var member in members) {
-                Classify(member, type, implied: isShape, inherited: shapeHolder);
+                Classify(member, type, implied: isShape && !shape.RequireClassification, inherited: shapeHolder, holder: holder);
                 member.Access = member.Name;
             }
             return shape;
@@ -529,7 +532,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         // Classifies a member from its one classification. A tuple element or a [WireShape] member, which cannot carry an
         // attribute, is sent by the classification of the member that holds it (implied), taking the caps that member
         // declares for what it holds, or for a shape's member what a [WireShapeMember] declares for it.
-        private void Classify(Member member, INamedTypeSymbol owner, bool implied, Member? inherited) {
+        private void Classify(Member member, INamedTypeSymbol owner, bool implied, Member? inherited, Member? holder = null) {
             member.Field = owner.Name + "." + member.Name;
 
             var sent = Attribute(member, "WireSentAttribute");
@@ -537,8 +540,10 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             var derived = Attribute(member, "WireDerivedAttribute");
             var classifications = ((sent is null) ? 0 : 1) + ((local is null) ? 0 : 1) + ((derived is null) ? 0 : 1);
 
-            if (!implied && (classifications != 1)) {
-                Report(Unclassified, member.Symbol, member.Name, owner.Name, (classifications == 0) ? "is not classified" : "is classified more than once");
+            if ((!implied && classifications == 0) || classifications > 1) {
+                // A shape imported from another assembly has no source location here. Diagnose its use instead.
+                var at = member.Symbol.Locations.Any(static location => location.IsInSource) ? member.Symbol : holder?.Symbol;
+                Report(Unclassified, at, member.Name, owner.Name, (classifications == 0) ? "is not classified" : "is classified more than once");
             }
             if ((sent is null) && ((Attribute(member, "WireCheckAttribute") ?? Attribute(member, "WireLeafAttribute")) is not null) && (classifications != 0)) {
                 Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "only a [WireSent] member declares a check or a leaf");
@@ -612,11 +617,11 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                         _ when elements => DeltaForm.Elements,
                         _ => DeltaForm.Replace,
                     };
-                case DeltaForm.Difference when !((form is Fixed) || (form is Scalar { Bytes: <= 8, Read: not ("ReadSingle" or "ReadDouble") })):
-                    Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "only a fixed-point or integer member travels as a difference");
+                case DeltaForm.Difference when form is not (Fixed or Presentation or Scalar { Bytes: <= 8, Read: not "ReadDouble" }):
+                    Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "only a fixed-point, integer or single-precision member travels as a difference");
                     return DeltaForm.Replace;
-                case DeltaForm.Nested when form is not Nested { Deltas: true }:
-                    Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "only a record with deltas travels as its own delta");
+                case DeltaForm.Nested when form is not (Nested { Deltas: true } or Inline):
+                    Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "only a record with deltas or an inline shape travels as its own delta");
                     return DeltaForm.Replace;
                 case DeltaForm.Elements when !elements:
                     Report(BadDeclaration, member.Symbol, member.Name, owner.Name, "only a counted collection of records with deltas travels element by element");
@@ -1162,6 +1167,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     code.Line("text.Append(\"(\");");
                     for (var index = 0; index < members.Count; index++) {
                         if (index > 0) { code.Line("text.Append(\", \");"); }
+                        if (inline.Shape.RequireClassification) { code.Line($"text.Append(\"{members[index].Name} = \");"); }
                         Text(members[index].Form, local + "." + members[index].Access, code);
                     }
                     code.Line("text.Append(\")\");");
@@ -1798,7 +1804,12 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
 
         // ---- equality ----
 
+        private static string Word(string value) => $"global::System.BitConverter.SingleToInt32Bits({value})";
+        private static string[] Components(Presentation form) => form.MinBytes == 12 ? ["X", "Y", "Z"] : ["X", "Y", "Z", "W"];
+
         private string Same(Form form, string left, string right) => form switch {
+            Scalar { Read: "ReadSingle" } => $"({Word(left)} == {Word(right)})",
+            Presentation pose => "(" + string.Join(" && ", Components(pose).Select(axis => $"({Word(left + "." + axis)} == {Word(right + "." + axis)})")) + ")",
             Nested nested => $"{nested.Type}.WireEquals({left}, {right})",
             Inline inline => "(" + string.Join(" && ", inline.Shape.Sent.Select(member => Same(member.Form, left + "." + member.Access, right + "." + member.Access)).DefaultIfEmpty("true")) + ")",
             Collection { Kind: CollectionKind.List } list => $"{Support}.Same<{list.ElementType}>({left}, {right}{ElementComparison(list.Element)})",
@@ -1831,7 +1842,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
         }
         // Whether a value's own equality would not compare what it holds, so a comparison must descend into it.
         private static bool Deep(Form form) => Unchecked(form) switch {
-            Collection or Nested or Inline or Map => true,
+            Collection or Nested or Inline or Map or Presentation or Scalar { Read: "ReadSingle" } => true,
             Optional optional => Deep(optional.Inner),
             _ => false,
         };
@@ -1868,14 +1879,33 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
 
         private void EmitDeltas(Shape shape, string self, List<Member> sent, string? check, Code code) {
             var groups = new List<List<Member>>();
+            var access = new Dictionary<Member, string>();
+            var composites = new List<(Member Member, Member[] Parts)>();
 
-            foreach (var member in sent) {
-                if (member.SharesMask && (groups.Count > 0)) {
+            // Inline shapes and differenced float vectors contribute their lanes directly to the enclosing mask.
+            // Rebuild them inside out from those same lanes, applying the checks of a whole read.
+            void Include(Member member, string path, bool share) {
+                var form = Unchecked(member.Form);
+                if (member.Delta == DeltaForm.Nested && form is Inline inline) {
+                    var parts = inline.Shape.Sent.ToArray();
+                    for (var i = 0; i < parts.Length; i++) {
+                        Include(parts[i], path + "." + parts[i].Access, i == 0 ? share : parts[i].SharesMask);
+                    }
+                    composites.Add((member, parts));
+                } else if (member.Delta == DeltaForm.Difference && form is Presentation pose) {
+                    var parts = Components(pose).Select(axis => new Member(axis, member.Type, member.Symbol, null) {
+                        Form = new Scalar("float", "WriteSingle", "ReadSingle", 4), Delta = DeltaForm.Difference,
+                    }).ToArray();
+                    for (var i = 0; i < parts.Length; i++) { Include(parts[i], path + "." + parts[i].Name, i == 0 && share); }
+                    composites.Add((member, parts));
+                } else if (share && groups.Count > 0) {
                     groups[groups.Count - 1].Add(member);
                 } else {
                     groups.Add([member]);
                 }
+                access[member] = path;
             }
+            foreach (var member in sent) { Include(member, member.Access, member.SharesMask); }
 
             var maskBytes = (groups.Count + 7) / 8;
 
@@ -1885,7 +1915,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 code.Line($"global::System.Span<byte> w_mask = stackalloc byte[{maskBytes}];");
                 code.Line("w_mask.Clear();");
                 for (var group = 0; group < groups.Count; group++) {
-                    var changed = string.Join(" || ", groups[group].Select(member => "!" + Same(member.Form, "baseline." + member.Access, "value." + member.Access)));
+                    var changed = string.Join(" || ", groups[group].Select(member => "!" + Same(member.Form, "baseline." + access[member], "value." + access[member])));
 
                     code.Line($"if ({changed}) {{ w_mask[{group / 8}] |= {1 << (group % 8)}; }}");
                 }
@@ -1896,7 +1926,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                     if ((members.Count == 1) && (members[0].Form is Bool)) { continue; }
                     code.Open($"if ((w_mask[{group / 8}] & {1 << (group % 8)}) != 0)");
                     foreach (var member in members) {
-                        WriteDeltaMember(member, code);
+                        WriteDeltaMember(member, access[member], code);
                     }
                     code.Close();
                 }
@@ -1918,32 +1948,52 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                 if ((members.Count == 1) && (members[0].Form is Bool)) {
                     var local = Local("flag");
 
-                    code.Line($"var {local} = ({bit}) ? !baseline.{members[0].Access} : baseline.{members[0].Access};");
+                    code.Line($"var {local} = ({bit}) ? !baseline.{access[members[0]]} : baseline.{access[members[0]]};");
                     locals[members[0]] = local;
                     continue;
                 }
                 foreach (var member in members) {
                     var local = Local("member");
 
-                    code.Line($"var {local} = baseline.{member.Access};");
+                    code.Line($"var {local} = baseline.{access[member]};");
                     locals[member] = local;
                 }
                 code.Open($"if ({bit})");
                 foreach (var member in members) {
-                    code.Line($"{locals[member]} = {ReadDeltaMember(member, code)};");
+                    code.Line($"{locals[member]} = {ReadDeltaMember(member, access[member], code)};");
                 }
                 code.Close();
+            }
+            foreach (var (member, parts) in composites) {
+                var local = Local("composite");
+                locals[member] = local;
+                if (Unchecked(member.Form) is Inline inline) {
+                    code.Line($"var {local} = {Construct(inline.Shape, Name(inline.Shape.Type), locals)};");
+                    if (inline.Shape.Check is { } shapeCheck) {
+                        code.Line($"if (!reader.Failed) {{ {shapeCheck}(ref reader, in {local}); }}");
+                    }
+                } else {
+                    code.Line($"var {local} = new {Name(member.Type)}({string.Join(", ", parts.Select(part => locals[part]))});");
+                    var invalid = string.Join(" || ", parts.Select(part => $"!float.IsFinite({locals[part]})"));
+                    code.Line($"if ({invalid}) {{ reader.Fail({Refusal}.PayloadMalformed, \"{member.Field} is not finite\"); }}");
+                }
+                if (member.Form is Checked predicate) {
+                    code.Line($"if (!reader.Failed && !{predicate.Predicate}({local})) {{ reader.Fail({Refusal}.PayloadMalformed, \"{member.Field} is outside the values its wire check admits\"); }}");
+                }
             }
             code.Line("var w_result = " + Construct(shape, self, locals) + ";");
             ReturnChecked(check, code);
             code.Close();
         }
-        private void WriteDeltaMember(Member member, Code code) {
+        private void WriteDeltaMember(Member member, string access, Code code) {
             var form = Unchecked(member.Form);
-            var baseline = "baseline." + member.Access;
-            var value = "value." + member.Access;
+            var baseline = "baseline." + access;
+            var value = "value." + access;
 
             switch (member.Delta) {
+                case DeltaForm.Difference when form is Scalar { Read: "ReadSingle" }:
+                    code.Line($"writer.WriteZigZag((long){Word(value)} - {Word(baseline)});");
+                    return;
                 case DeltaForm.Difference:
                     foreach (var lane in DeltaLanes(form)) {
                         code.Line($"writer.WriteZigZag(unchecked((long){value}{lane} - (long){baseline}{lane}));");
@@ -1989,9 +2039,9 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
             code.Close();
             code.Close();
         }
-        private string ReadDeltaMember(Member member, Code code) {
+        private string ReadDeltaMember(Member member, string access, Code code) {
             var form = Unchecked(member.Form);
-            var baseline = "baseline." + member.Access;
+            var baseline = "baseline." + access;
             string result;
 
             switch (member.Delta) {
@@ -2004,6 +2054,7 @@ public sealed class WireRecordGenerator : IIncrementalGenerator {
                         Fixed { Lanes: 1 } => Scalar(".Value"),
                         Fixed { Lanes: 3 } => $"new global::Puck.Maths.FixedVector3({Scalar(".X.Value")}, {Scalar(".Y.Value")}, {Scalar(".Z.Value")})",
                         Fixed => $"new global::Puck.Maths.FixedQuaternion({Scalar(".X.Value")}, {Scalar(".Y.Value")}, {Scalar(".Z.Value")}, {Scalar(".W.Value")})",
+                        Scalar { Read: "ReadSingle" } => $"global::System.BitConverter.Int32BitsToSingle(unchecked((int)({Word(baseline)} + reader.ReadZigZag())))",
                         Scalar scalar => $"unchecked(({scalar.Type}){Lane(string.Empty)})",
                         _ => "default",
                     } + ";");
