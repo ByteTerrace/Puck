@@ -94,7 +94,11 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
                     index: 0,
                     value: out var ticks
                 )) {
-                    return CommandResult.Error(output: $"[world.wait: '{args[0]}' is not a whole number of ticks]");
+                    var token = args[0];
+
+                    return ((token.Length > 0) && char.IsAsciiLetter(c: token[0]))
+                        ? WorldWaitForms.Refuse(got: token.ToString())
+                        : CommandResult.Error(output: $"[world.wait: '{token}' is not a whole number of ticks]");
                 }
 
                 if (

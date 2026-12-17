@@ -267,4 +267,26 @@ public sealed partial class WorldWaitReadyLawTests {
             expected: [(true, "[world.wait: refused (this host composes no renderer, so no capture will ever land)]")]
         );
     }
+
+    [Fact]
+    public void AWordOrClauseWaitGuessIsAnsweredWithTheRegisteredForms() {
+        using var row = HostRow.Build(
+            definition: Fixtures.BuildDocument(),
+            name: "boot"
+        );
+        var (source, session, answered) = Console(
+            readiness: new FlagReadiness(),
+            row: row
+        );
+
+        session.Enqueue(line: "world.wait bake");
+        session.Enqueue(line: "world.wait ready=10");
+        source.Collect();
+
+        Assert.Equal(2, answered.Count);
+        Assert.True(answered[0].Result.IsError);
+        Assert.StartsWith("[world.wait: unrecognized 'bake' — expected <ticks> | until <tick> | ready [<seconds>] | bakes [<seconds>]", answered[0].Result.Output);
+        Assert.True(answered[1].Result.IsError);
+        Assert.StartsWith("[world.wait: unrecognized 'ready=10' — write 'ready 10'; expected ", answered[1].Result.Output);
+    }
 }

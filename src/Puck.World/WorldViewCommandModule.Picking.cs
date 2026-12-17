@@ -72,14 +72,20 @@ internal sealed partial class WorldViewCommandModule {
         var instance = (named ? args[0].ToString() : "primary");
         if (instance == "primary") { instance = presented; }
 
-        if (args.Count == 3 && args.Is(1, "finding")) {
+        if (((args.Count == 2) && args.Is(0, "finding")) || ((args.Count == 3) && args.Is(1, "finding"))) {
             if (!(context.Registry?.IsOperator(context) == true)) {
                 return CommandResult.Error("[world.view.pick: diagnostic findings require the operator]");
             }
-            if (diagnostics?.Find(args[2].ToString()) is not { } finding || finding.Identity.Instance != instance) {
-                return CommandResult.Error(output: $"[world.view.pick: no finding '{args[2]}' in instance '{instance}']");
+            var findingId = args[args.Count - 1].ToString();
+
+            if (diagnostics?.Find(findingId) is not { } finding || finding.Identity.Instance != instance) {
+                return CommandResult.Error(output: $"[world.view.pick: no finding '{findingId}' in instance '{instance}']");
             }
             return new CommandResult(Output: finding.ToJson());
+        }
+
+        if ((args.Count == 1) && float.TryParse(s: args[0].ToString(), style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var solo) && float.IsFinite(f: solo)) {
+            return WorldViewPickForms.Refuse(args: in args);
         }
 
         if (graphs?.FindPicker(instance: instance) is not { } picker) {
@@ -89,7 +95,7 @@ internal sealed partial class WorldViewCommandModule {
             if (!float.TryParse(s: args[rest].ToString(), provider: CultureInfo.InvariantCulture, result: out var x) ||
                 !float.TryParse(s: args[rest + 1].ToString(), provider: CultureInfo.InvariantCulture, result: out var y) ||
                 !float.IsFinite(f: x) || !float.IsFinite(f: y) || (x < 0) || (x >= 1) || (y < 0) || (y >= 1)) {
-                return CommandResult.Error(output: "[world.view.pick: coordinates must be finite normalized numbers in [0,1)]");
+                return CommandResult.Error(output: $"[world.view.pick: coordinates ({args[rest]}, {args[rest + 1]}) must be finite normalized numbers in [0,1) — expected {WorldViewPickForms.Forms[0]}]");
             }
             // The answer captures its ray, so it names the volumes that ray crosses as well as the surface it hits.
             var request = picker.Request(surface: true, x: x, y: y);
