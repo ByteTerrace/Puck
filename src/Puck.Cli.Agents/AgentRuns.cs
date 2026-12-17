@@ -383,6 +383,9 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
             ["peakCommitGb"] = ((end?.PeakCommitGb is { } peak) ? Math.Round(digits: 2, value: peak) : null),
             ["detached"] = launch?.Detached,
             ["events"] = reading.Events,
+            // How long the agent has said nothing: a running turn quiet for long may be stuck. It is reported, never acted
+            // on; a run has no time limit unless its caller asked for one.
+            ["quietMinutes"] = ((state == "running") ? QuietMinutes(id: id, turn: turn) : null),
             ["activity"] = reading.Activity,
             ["error"] = error,
             ["usage"] = reading.Usage?.DeepClone(),
@@ -468,6 +471,12 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         if (store.Process(id: id, turn: turn) is { } agent) { return Alive(processId: agent.ProcessId, startTicks: agent.StartTicks); }
         return ((now.UtcDateTime - File.GetLastWriteTimeUtc(path: store.PromptOf(id: id, turn: turn))) < LaunchGrace);
     }
+    private double? QuietMinutes(string id, int turn) {
+        var events = store.EventsOf(id: id, turn: turn);
+        var since = (File.Exists(path: events) ? File.GetLastWriteTimeUtc(path: events) : (store.Turn(id: id, turn: turn)?.CreatedUtc.UtcDateTime ?? (DateTime?)null));
+
+        return ((since is { } at) ? Math.Round(digits: 1, value: Math.Max(val1: 0, val2: (clock.GetUtcNow().UtcDateTime - at).TotalMinutes)) : null);
+    }
     private AgentTurnReading Reading(AgentCli cli, string id, int turn) => cli.Read(lines: store.Events(id: id, turn: turn));
     private string? Tail(string path) {
         try {
@@ -507,6 +516,7 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         var text = new System.Text.StringBuilder();
 
         text.Append(value: $"{status["id"]}  {status["cli"]}  {status["state"]}  turn {status["turn"]}  events {status["events"]}");
+        if (status["quietMinutes"] is JsonValue quiet && (quiet.GetValue<double>() >= 1)) { text.Append(value: $"  quiet {quiet} min"); }
         if (status["session"] is { } session) { text.Append(value: $"  session {session}"); }
         if (status["commits"] is JsonArray commits) { text.Append(value: $"  commits {commits.Count}"); }
         if (status["uncommittedFiles"] is { } dirty) { text.Append(value: $"  uncommitted {dirty}"); }

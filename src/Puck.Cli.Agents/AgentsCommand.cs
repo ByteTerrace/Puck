@@ -190,7 +190,7 @@ public static class AgentsCommand {
             var json = result.GetValue(option: jsonOption);
 
             foreach (var status in await runs.ListAsync(cancellationToken: cancellationToken, running: result.GetValue(option: runningOption)).ConfigureAwait(continueOnCapturedContext: false)) {
-                Console.Out.WriteLine(value: (json ? status.ToJsonString() : $"{status["id"]}  {status["cli"]}  {status["state"]}  turn {status["turn"]}  {status["worktree"]}{((status["activity"] is { } activity) ? $"  · {activity}" : string.Empty)}"));
+                Console.Out.WriteLine(value: (json ? status.ToJsonString() : $"{status["id"]}  {status["cli"]}  {status["state"]}  turn {status["turn"]}{((status["quietMinutes"] is JsonValue quiet && (quiet.GetValue<double>() >= 1)) ? $"  quiet {quiet} min" : string.Empty)}  {status["worktree"]}{((status["activity"] is { } activity) ? $"  · {activity}" : string.Empty)}"));
             }
             return CliExit.Success;
         });
@@ -388,7 +388,7 @@ public static class AgentsCommand {
         new Option<string?>(name: "--brief") { Description = $"A file holding {char.ToLowerInvariant(c: what[0])}{what[1..]}; - reads it from standard input." },
         new Option<string?>(name: "--prompt") { Description = $"{what} itself." }
     );
-    private static Option<int?> TimeoutOption() => CliOptions.OptionalCount<int>(description: "Stop the turn, with its whole process tree, after this many minutes; never when unset.", maximum: (int)((uint.MaxValue - 1L) / 60_000), minimum: 1, name: "--timeout-minutes");
+    private static Option<int?> TimeoutOption() => CliOptions.OptionalCount<int>(description: "Stop the turn and its process tree after this many minutes. By default the turn has no limit. Its status reports quietMinutes for the caller to judge.", maximum: (int)((uint.MaxValue - 1L) / 60_000), minimum: 1, name: "--timeout-minutes");
     private static Option<bool> WaitOption() => new(name: "--wait") { Description = "Keep this command running until the turn ends, then print its status; for a caller whose sandbox ends what a command leaves running." };
     private static AgentRuns? Runs(string checkout, TimeProvider clock) => ((AgentRunStore.Of(checkout: checkout) is { } store) ? new AgentRuns(clock: clock, store: store) : null);
     private static string? ReadPrompt(string? brief, string? prompt, out string why) {
