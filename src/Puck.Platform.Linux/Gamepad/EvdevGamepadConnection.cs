@@ -191,7 +191,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     // Publishes the latest state under the gate, stamped as it arrives. The first state published is the pad's baseline, so
     // a battery or a motion sample that comes before the controls waits for them: without them a button already held would
     // read as a press.
-    private void Publish() {
+    private void Publish(bool discardPendingGyro = false) {
         if (!m_hasControls) {
             return;
         }
@@ -200,7 +200,16 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
             ArrivalTicks = m_clock.NowTicks,
             SequenceNumber = ++m_sequence,
         };
-        Coalescer.Update(state: in m_latest);
+        Coalescer.Update(discardPendingGyro: discardPendingGyro, state: in m_latest);
+    }
+    private void ClearMotion() {
+        m_latest = m_latest with {
+            Accelerometer = Vector3.Zero,
+            Gyro = Vector3.Zero,
+            IsMotionSample = false,
+            Orientation = Quaternion.Identity,
+        };
+        Publish(discardPendingGyro: true);
     }
     private void PublishControls() {
         var controls = m_map.Read();
@@ -258,9 +267,15 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     private async Task RunMotionAsync(SteamDeckMotionLink motion, CancellationToken cancellationToken) {
         try {
             while (true) {
-                var sample = await motion.ReadAsync(cancellationToken: cancellationToken);
+                var next = await motion.ReadAsync(cancellationToken: cancellationToken);
 
                 lock (m_gate) {
+                    if (next is not { } sample) {
+                        ClearMotion();
+
+                        continue;
+                    }
+
                     m_latest = m_latest with {
                         Accelerometer = sample.Accelerometer,
                         Gyro = sample.Gyro,
@@ -281,14 +296,8 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
                 if (ReferenceEquals(objA: m_motion, objB: motion)) {
                     m_motion = null;
                     m_output.SetTrackpadHaptics(trackpadHaptics: TrackpadHapticKinds.None);
+                    ClearMotion();
                 }
-
-                m_latest = m_latest with {
-                    Accelerometer = Vector3.Zero,
-                    Gyro = Vector3.Zero,
-                    IsMotionSample = false,
-                };
-                Publish();
             }
 
             motion.Dispose();

@@ -284,9 +284,10 @@ button, stick or trackpad from them:
 
 Steam turns the motion sensors off while the layout uses no gyro, so the link turns
 them on when they read zero, at once and then at most every four seconds. A press of
-the Steam or quick-access button stops motion until the player next presses or
-pushes something on the virtual pad, which Steam keeps at rest while its menu is
-open. A menu opened by a swipe on the touchscreen leaves no mark in either stream,
+the Steam or quick-access button clears the last pose and pending gyro samples
+and pauses motion and trackpad pulses. They resume after the button is released
+and the player moves the virtual pad from rest. A menu opened by a swipe on the
+touchscreen leaves no mark in either stream,
 so motion goes on behind it.
 
 `src/Puck.Platform.Linux/SteamInput/controller_neptune_puck.vdf` is the layout for the

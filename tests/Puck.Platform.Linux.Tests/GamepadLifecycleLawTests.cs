@@ -143,10 +143,49 @@ public sealed class GamepadLifecycleLawTests {
         deck.EnqueueReport(report: DeckReports.State(buttons: 0x2000UL, gyro: (2000, 0, 0), packet: 2));    // the Steam button
         deck.EnqueueReport(report: DeckReports.State(gyro: (3000, 0, 0), packet: 3));                       // the menu is open
         await Laws.UntilAsync(condition: () => deck.IsDrained, what: "the menu's reports read");
-        Assert.Equal(expected: 1u, actual: machine.Only().Latest.SensorTimestamp);
+        var paused = machine.Only().Latest;
+
+        Assert.Equal(expected: 1u, actual: paused.SensorTimestamp);
+        Assert.Equal(expected: (Vector3.Zero, Vector3.Zero, false), actual: (paused.Accelerometer, paused.Gyro, paused.IsMotionSample));
         await machine.Linux.Event(path: "/dev/input/event10").SendAsync((EvdevCodes.TypeAbsolute, EvdevCodes.AxisX, 20000));
         deck.EnqueueReport(report: DeckReports.State(gyro: (4000, 0, 0), packet: 4));
         await Laws.UntilAsync(condition: () => (machine.State().SensorTimestamp == 4u), what: "motion after the menu");
+    }
+    [Fact]
+    public async Task A_late_virtual_event_while_Quick_Access_is_held_does_not_reenable_motion_or_haptics() {
+        using var linux = new TestHidDevice { InputReportByteLength = 65, WriteScope = HidWriteScope.SteamShared };
+        using var link = new SteamDeckMotionLink(device: linux);
+        using var cancellation = CancellationTokenSource.CreateLinkedTokenSource(token: TestContext.Current.CancellationToken);
+        var read = link.ReadAsync(cancellationToken: cancellation.Token).AsTask();
+
+        linux.EnqueueReport(report: DeckReports.State(buttons: (1UL << 50), packet: 1));
+        await Laws.UntilAsync(condition: () => linux.IsDrained, what: "Quick Access");
+        link.ObservePad(state: GamepadState.Neutral with { Buttons = GamepadButtons.ButtonSouth });
+        link.PlayTrackpadHaptic(effect: TrackpadHapticEffect.Pulse(offMicroseconds: 300, onMicroseconds: 200, repeat: 4, side: TrackpadSide.Left));
+        linux.EnqueueReport(report: DeckReports.State(buttons: (1UL << 50), packet: 2));
+        await Laws.UntilAsync(condition: () => (read.IsCompleted || linux.IsDrained), what: "another report with Quick Access held");
+        cancellation.Cancel();
+        Assert.Empty(collection: linux.FeatureWrites);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => read);
+    }
+    [Fact]
+    public async Task Sensors_going_off_clear_the_last_tilt_without_releasing_the_virtual_buttons() {
+        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam());
+
+        await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "the pad");
+        await machine.Linux.Event(path: "/dev/input/event10").SendAsync((EvdevCodes.TypeKey, EvdevCodes.ButtonEast, 1));
+        var deck = machine.Linux.HidDevice(path: Nodes.DeckHidPath);
+
+        deck.EnqueueReport(report: DeckReports.State(gyro: (1000, 0, 0), packet: 1));
+        await Laws.UntilAsync(condition: () => (machine.State().SensorTimestamp == 1u), what: "a tilted Deck");
+        deck.EnqueueReport(report: DeckReports.State(gyro: (1000, 0, 0), packet: 2));
+        deck.EnqueueReport(report: DeckReports.State(accelerometer: (0, 0, 0), packet: 3));
+        await Laws.UntilAsync(condition: () => deck.IsDrained, what: "sensors off");
+        var drain = machine.Only();
+        var state = drain.Latest;
+
+        Assert.Equal(expected: Vector3.Zero, actual: drain.Gyro);
+        Assert.Equal(expected: (GamepadButtons.ButtonEast, Vector3.Zero, Vector3.Zero), actual: (state.Buttons, state.Accelerometer, state.Gyro));
     }
     [Fact]
     public async Task Sensors_that_go_off_during_a_Steam_menu_are_not_asked_for_until_play_resumes() {

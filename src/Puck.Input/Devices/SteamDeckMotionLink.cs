@@ -26,6 +26,7 @@ public sealed class SteamDeckMotionLink : IDisposable {
     private readonly SteamDeckMotion m_motion;
 
     private bool m_heldMenuButton;
+    private bool m_hasMotion;
     private bool m_isPaused;
     private bool m_padIsAtRest = true;
     private bool m_padRestedSincePause;
@@ -60,14 +61,16 @@ public sealed class SteamDeckMotionLink : IDisposable {
     /// <param name="effect">The haptic; any other form is not sent.</param>
     public void PlayTrackpadHaptic(TrackpadHapticEffect effect) {
         lock (m_gate) {
-            _ = m_feature.SendHapticPulse(effect: in effect);
+            if (!m_isPaused) {
+                _ = m_feature.SendHapticPulse(effect: in effect);
+            }
         }
     }
-    /// <summary>Reads until a report carries motion the game may have.</summary>
+    /// <summary>Reads until the game has a new sample or must let go of its last pose.</summary>
     /// <param name="cancellationToken">The token that ends the wait.</param>
-    /// <returns>The sample.</returns>
+    /// <returns>The sample, or <see langword="null"/> once when motion stops.</returns>
     /// <exception cref="IOException">The controller is gone or was taken away.</exception>
-    public async ValueTask<SteamDeckMotionSample> ReadAsync(CancellationToken cancellationToken) {
+    public async ValueTask<SteamDeckMotionSample?> ReadAsync(CancellationToken cancellationToken) {
         while (true) {
             var read = await m_device.ReadAsync(
                 buffer: m_buffer,
@@ -99,8 +102,11 @@ public sealed class SteamDeckMotionLink : IDisposable {
 
             if (isAtRest) {
                 m_padRestedSincePause = true;
-            } else if (m_padRestedSincePause) {
+            } else if (!m_heldMenuButton && m_padRestedSincePause) {
                 m_isPaused = false;
+            } else {
+                // A queued event from before Steam took the pad cannot resume a menu that is opening now.
+                m_padRestedSincePause = false;
             }
         }
     }
@@ -108,7 +114,7 @@ public sealed class SteamDeckMotionLink : IDisposable {
     // A thumb resting on a stick is not play: the virtual pad reports a stick's own noise.
     private const float RestStickSquared = (0.25f * 0.25f);
 
-    private bool Take(ReadOnlySpan<byte> report, out SteamDeckMotionSample sample) {
+    private bool Take(ReadOnlySpan<byte> report, out SteamDeckMotionSample? sample) {
         sample = default;
 
         if (!SteamDeckReport.TryFind(
@@ -129,13 +135,21 @@ public sealed class SteamDeckMotionLink : IDisposable {
             m_heldMenuButton = holdsMenuButton;
 
             // The fusion runs on while paused, so the pose is right when motion comes back.
-            if (
-                !m_motion.Take(mayEnable: !m_isPaused, state: state) ||
-                m_isPaused
-            ) {
+            var fresh = m_motion.Take(mayEnable: !m_isPaused, state: state);
+
+            if (m_isPaused || SteamDeckReport.IsMotionOff(state: state)) {
+                var clear = m_hasMotion;
+
+                m_hasMotion = false;
+
+                return clear;
+            }
+
+            if (!fresh) {
                 return false;
             }
 
+            m_hasMotion = true;
             sample = m_motion.Latest;
 
             return true;

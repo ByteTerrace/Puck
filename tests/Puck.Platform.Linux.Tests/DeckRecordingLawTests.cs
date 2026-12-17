@@ -245,8 +245,9 @@ public sealed class DeckRecordingLawTests {
                 function: async () => {
                     try {
                         while (true) {
-                            _ = await link.ReadAsync(cancellationToken: cts.Token);
-                            Interlocked.Increment(location: ref samples);
+                            if (await link.ReadAsync(cancellationToken: cts.Token) is not null) {
+                                Interlocked.Increment(location: ref samples);
+                            }
                         }
                     } catch (OperationCanceledException) {
                     }

@@ -91,7 +91,9 @@ public sealed class GamepadCoalescer {
     }
     /// <summary>Records a freshly parsed report (called on the device I/O loop).</summary>
     /// <param name="state">The normalized state decoded from the report.</param>
-    public void Update(in GamepadState state) {
+    /// <param name="discardPendingGyro">Whether the motion stream ended and any undrained motion must be dropped
+    /// while preserving the buttons and their edges.</param>
+    public void Update(in GamepadState state, bool discardPendingGyro = false) {
         lock (m_gate) {
             // Prime the button baseline on the very first report so buttons already held at connect time do not
             // register as spurious edges; only diff against a real prior state thereafter. Both press and
@@ -118,6 +120,11 @@ public sealed class GamepadCoalescer {
             }
 
             m_previousButtons = state.Buttons;
+
+            if (discardPendingGyro) {
+                m_gyro = Vector3.Zero;
+                m_gyroSamples = 0;
+            }
 
             if (state.IsMotionSample) {
                 m_gyro += state.Gyro;
