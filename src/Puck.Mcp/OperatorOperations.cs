@@ -114,14 +114,17 @@ internal sealed class OperatorOperations : IDisposable {
             operation = new OperatorOperation(begun: m_clock.GetTimestamp(), id: Guid.NewGuid().ToString(format: "N"), kind: kind,
                 stop: CancellationTokenSource.CreateLinkedTokenSource(token: m_shutdown.Token), summary: summary) { Stage = stage, World = world };
         }
-        // Recorded before its work starts, and listed once its work is what the listing reads.
-        Persist(operation: operation, result: null);
+        // The shell may share the record directory without seeing host processes. Hold the
+        // marker from before publication until after the answer replaces the pending record.
+        var active = MarkActive(id: operation.Id);
+        if (active is not null) { Persist(operation: operation, result: null); }
         operation.Work = (inline ? ExecuteAsync() : Task.Run(function: ExecuteAsync));
         m_operations[operation.Id] = operation;
         Prune();
         return operation;
 
         async Task<CallToolResult> ExecuteAsync() {
+            using var marker = active;
             CallToolResult result;
 
             try {
@@ -274,6 +277,29 @@ internal sealed class OperatorOperations : IDisposable {
 
     private string RecordPath(string id) => Path.Combine(path1: m_directory, path2: $"{id}.json");
     private string ImagePath(string id) => Path.Combine(path1: m_directory, path2: $"{id}.png");
+    private string ActivePath(string id) => Path.Combine(path1: m_directory, path2: $"{id}.active");
+
+    private IDisposable? MarkActive(string id) {
+        try {
+            _ = System.IO.Directory.CreateDirectory(path: m_directory);
+            return File.OpenHandle(path: ActivePath(id: id), mode: FileMode.CreateNew, access: FileAccess.Write, share: FileShare.None, options: FileOptions.DeleteOnClose);
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            AdapterLog.Write(line: $"[mcp.operations] could not mark {id} active: {error.Message}");
+            return null;
+        }
+    }
+    // An exclusive handle dies with its owner, even on a system where an unclean exit
+    // can leave the file behind. Missing or readable means nobody holds it.
+    private bool IsActive(string id) {
+        try {
+            using var marker = File.OpenHandle(path: ActivePath(id: id), share: (FileShare.ReadWrite | FileShare.Delete));
+            return false;
+        } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) {
+            return false;
+        } catch (IOException error) when (Abstractions.FileLock.IsContention(exception: error)) {
+            return true;
+        }
+    }
 
     // Writes the operation's record: on admission without an answer, and once more with the answer it ended with. A
     // record that cannot be written costs only the recall.
@@ -315,8 +341,11 @@ internal sealed class OperatorOperations : IDisposable {
     // while the adapter that runs it still runs and an unknown outcome once it does not.
     private Recalled? Recall(string id) {
         JsonObject? record;
+        bool active;
 
         try {
+            // Probe first. Once the marker is gone the following read sees any published answer.
+            active = IsActive(id: id);
             record = (JsonNode.Parse(utf8Json: AtomicFile.ReadAllBytes(path: RecordPath(id: id))) as JsonObject);
         } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or JsonException)) {
             return null;
@@ -324,7 +353,6 @@ internal sealed class OperatorOperations : IDisposable {
         if (record is null) { return null; }
         var kind = (record["kind"]?.GetValue<string>() ?? "exec");
         var adapter = record["adapter"]?["processId"]?.GetValue<int>() ?? 0;
-        var adapterStarted = (DateTimeOffset.TryParse(input: record["adapter"]?["startedUtc"]?.GetValue<string>(), formatProvider: CultureInfo.InvariantCulture, styles: DateTimeStyles.RoundtripKind, result: out var when) ? when : (DateTimeOffset?)null);
         var worldProcess = record["world"]?["processId"]?.GetValue<int>();
         var note = $"Recorded by the adapter (process {adapter}) of an earlier or other session.";
 
@@ -333,8 +361,8 @@ internal sealed class OperatorOperations : IDisposable {
             var launched = data["processId"]?.GetValue<int>() ?? worldProcess;
 
             data["operationId"] = id;
-            if ((kind == "start") && (data["status"]?.GetValue<string>() == "started") && (launched is { } pid) && !IsRunning(processId: pid, startedUtc: null)) {
-                note += $" Its World (process {pid}) has since exited: an adapter stops the Worlds it started when its session ends.";
+            if ((kind == "start") && (data["status"]?.GetValue<string>() == "started") && (launched is { } pid) && !IsVisible(processId: pid)) {
+                note += $" Its World (process {pid}) has exited or is outside this caller's process list. Check puck_worlds in the owning session.";
             }
             data["recalled"] = note;
             List<ContentBlock> content = [new TextContentBlock { Text = $"{answer["text"]?.GetValue<string>()}\n({note})" }];
@@ -344,26 +372,25 @@ internal sealed class OperatorOperations : IDisposable {
             }
             return new Recalled(Answer: new CallToolResult { Content = content, IsError = (answer["isError"]?.GetValue<bool>() ?? false), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: false);
         }
-        if (IsRunning(processId: adapter, startedUtc: adapterStarted)) {
+        if (active) {
             var data = new JsonObject { ["status"] = "pending", ["operationId"] = id, ["record"] = RecordPath(id: id), ["kind"] = kind, ["stage"] = "running in another session", ["recalled"] = $"{note} That adapter still runs it; this wait reads its record." };
 
             return new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true);
         }
-        var lost = $"Operation {id} ({kind}: {record["summary"]?.GetValue<string>()}) was still running when the session of adapter process {adapter} ended, so its outcome was never recorded." +
+        var lost = $"Operation {id} ({kind}: {record["summary"]?.GetValue<string>()}) has no active writer and no recorded outcome from adapter process {adapter}." +
             ((worldProcess is { } world)
-                ? (IsRunning(processId: world, startedUtc: null) ? $" Its World (process {world}) still runs: read its `host.log last 20` and the state the operation changes before retrying." : $" Its World (process {world}) has exited.")
+                ? (IsVisible(processId: world) ? $" Its World (process {world}) still runs: read its `host.log last 20` and the state the operation changes before retrying." : $" Its World (process {world}) has exited or is outside this caller's process list.")
                 : string.Empty);
         var unknown = new JsonObject { ["status"] = ((kind == "start") ? "refused" : "unknown"), ["operationId"] = id, ["output"] = lost, ["isError"] = true, ["recalled"] = note };
 
         return new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = lost }], IsError = true, StructuredContent = JsonElement.Parse(json: unknown.ToJsonString()) }, Pending: false);
     }
-    // Whether a process runs, and when a start time is known, whether it is the same process that recorded it.
-    private static bool IsRunning(int processId, DateTimeOffset? startedUtc) {
+    private static bool IsVisible(int processId) {
         if (processId <= 0) { return false; }
         try {
             using var process = System.Diagnostics.Process.GetProcessById(processId: processId);
 
-            return !process.HasExited && ((startedUtc is not { } started) || (Math.Abs(value: (new DateTimeOffset(dateTime: process.StartTime.ToUniversalTime()) - started).TotalSeconds) < 2));
+            return !process.HasExited;
         } catch (Exception error) when ((error is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception or NotSupportedException)) {
             return false;
         }
@@ -379,10 +406,14 @@ internal sealed class OperatorOperations : IDisposable {
 
                 if (m_operations.ContainsKey(key: id)) { continue; }
                 // A long wait in a different session can be older than hundreds of completed commands.
-                // Only completed records are eligible for eviction.
-                if ((JsonNode.Parse(utf8Json: AtomicFile.ReadAllBytes(path: stale.FullName)) as JsonObject)?["answer"] is null) { continue; }
+                var observed = stale.LastWriteTimeUtc;
+                if (IsActive(id: id)) { continue; }
+                // The operation could have published its answer since enumeration.
+                stale.Refresh();
+                if (!stale.Exists || (observed != stale.LastWriteTimeUtc)) { continue; }
                 _ = FileRemoval.TryDelete(path: stale.FullName);
                 _ = FileRemoval.TryDelete(path: ImagePath(id: id));
+                _ = FileRemoval.TryDelete(path: ActivePath(id: id));
             }
         } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or JsonException)) { }
     }

@@ -98,7 +98,7 @@ public sealed class OperatorOperationLawTests {
         var unknown = await later.CallAsync(arguments: new() { ["operationId"] = lost }, tool: "puck_wait");
 
         Assert.Equal("unknown", Text(unknown, "status"));
-        Assert.Contains("was still running when the session of adapter process", Text(unknown, "output"));
+        Assert.Contains("no active writer", Text(unknown, "output"));
         Assert.Contains("has exited", Text(unknown, "output"));
         var missing = await later.CallAsync(arguments: new() { ["operationId"] = new string('0', 32) }, tool: "puck_wait");
 
@@ -157,6 +157,12 @@ public sealed class OperatorOperationLawTests {
         Assert.Equal(id, Text(joined, "operationId"));
         var refused = await owner.CallAsync("puck_wait", new() { ["relay"] = "r", ["operationId"] = id });
         Assert.Equal("refused", Text(refused, "status"));
+        // A sandboxed shell can see the record but not the host adapter PID. A PID
+        // lookup would mistake this live operation for one whose adapter died.
+        var path = Text(pending, "record")!;
+        var record = JsonNode.Parse(File.ReadAllText(path))!;
+        record["adapter"]!["processId"] = 0;
+        File.WriteAllText(path, record.ToJsonString());
         var waiting = other.CallAsync("puck_wait", new() { ["operationId"] = id });
         var shell = OperatorMcpServer.WaitForRecordAsync(record: Text(pending, "record")!, cancellationToken: Token);
         Assert.False(shell.IsCompleted);

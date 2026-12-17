@@ -366,10 +366,11 @@ An operation's record (`puck-mcp-operations/<operationId>.json` beside the
 Worlds' attachment files, the 512 newest and pending records kept) is written when it is admitted
 and again with its answer, a capture's PNG beside it. A `puck_wait` naming an id
 this session does not hold reads that record: the recorded answer (with
-`recalled` naming the session that left it, and noting a started World that has
-since exited), `pending` while the adapter that runs it still runs (the wait
-wakes on a record change and checks adapter liveness every 30 seconds), or, when that adapter ended first, an
-outcome that says so and whether the operation's World still runs.
+`recalled` naming the session that left it), `pending` while the adapter holds
+the operation's exclusive file handle, or a report that the writer disappeared
+without leaving an answer. The wait wakes on a record change and checks the
+handle every 30 seconds. This works even when a sandbox shares the record
+directory but cannot see the host process list.
 
 Every World keeps its newest lines of stdout and stderr in a bounded ring
 (`HostLog`, 4096 lines and 1,048,576 characters), each stamped with the tick
