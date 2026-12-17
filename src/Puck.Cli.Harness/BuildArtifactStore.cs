@@ -5,26 +5,26 @@ using Puck.Confinement;
 namespace Puck.Cli;
 
 /// <summary>
-/// One World build a run is using, held against pruning until it is disposed.
+/// One build a run is using, held against pruning until it is disposed.
 /// </summary>
-/// <param name="Path">The full path of <c>Puck.World.dll</c> inside the build.</param>
+/// <param name="Path">The full path of the entry assembly inside the build.</param>
 /// <param name="Key">The source-state key the build was made for.</param>
 /// <param name="Reused">Whether an earlier run built it, so this run built nothing.</param>
 /// <param name="Lease">The open lease file that keeps a pruning run from deleting the build while this run holds
 /// it; the artifact owns it.</param>
-public sealed record WorldArtifact(string Path, string Key, bool Reused, FileStream Lease) : IDisposable {
+public sealed record BuildArtifact(string Path, string Key, bool Reused, FileStream Lease) : IDisposable {
     /// <summary>Releases the lease; the build stays in the store for later runs.</summary>
     public void Dispose() => Lease.Dispose();
 }
 /// <summary>
-/// The exclusive right to build one key of one <see cref="WorldArtifactStore"/>: the held <c>&lt;key&gt;.build.lock</c>.
-/// Only <see cref="WorldArtifactStore.AcquireBuild"/> makes one, and a build directory is created and published only
+/// The exclusive right to build one key of one <see cref="BuildArtifactStore"/>: the held <c>&lt;key&gt;.build.lock</c>.
+/// Only <see cref="BuildArtifactStore.AcquireBuild"/> makes one, and a build directory is created and published only
 /// through one. A replaced directory can outlive the claim while an earlier user holds a lease.
 /// </summary>
-public sealed class WorldArtifactBuildClaim : IDisposable {
+public sealed class BuildClaim : IDisposable {
     private readonly FileStream m_lock;
 
-    internal WorldArtifactBuildClaim(string root, string key, FileStream held) {
+    internal BuildClaim(string root, string key, FileStream held) {
         Key = key;
         m_lock = held;
         Root = root;
@@ -46,14 +46,14 @@ public sealed class WorldArtifactBuildClaim : IDisposable {
     }
 }
 /// <summary>
-/// The per-user store of World builds, one published build per <see cref="WorldArtifactKey"/>.
+/// A store of immutable builds, one published directory per source key.
 /// <para>
 /// Layout, all directly under <see cref="Root"/>: <c>&lt;key&gt;.build-&lt;id&gt;/</c> is one build, written in place by
 /// the run holding the key's claim; <c>&lt;key&gt;.entry</c> names the one published build directory of the key and is
 /// written only once that build is complete, so a reader finds a build complete or not at all;
 /// <c>&lt;key&gt;.lease</c> is opened shared by every run using the build; <c>&lt;key&gt;.used</c> is rewritten each
 /// time a run takes the build, and orders the entries for pruning; <c>&lt;key&gt;.build.lock</c> is held open
-/// exclusively by the one run building that key (<see cref="WorldArtifactBuildClaim"/>); <c>store.lock</c> is held
+/// exclusively by the one run building that key (<see cref="BuildClaim"/>); <c>store.lock</c> is held
 /// exclusively for each short read or change of the layout. Every lock is an open file handle, so a killed run releases
 /// it with its process.
 /// </para>
@@ -74,8 +74,9 @@ public sealed class WorldArtifactBuildClaim : IDisposable {
 /// </para>
 /// </summary>
 /// <param name="root">The store directory; created on first use.</param>
-public sealed class WorldArtifactStore(string root) {
-    /// <summary>How many finished builds the store keeps when none of the others is in use.</summary>
+/// <param name="capacity">How many unheld builds to retain.</param>
+public sealed class BuildArtifactStore(string root, int capacity = BuildArtifactStore.KeepCount) {
+    /// <summary>The default number of finished builds to retain when none of the others is in use.</summary>
     public const int KeepCount = 4;
 
     private const string BuildInfix = ".build-";
@@ -88,10 +89,7 @@ public sealed class WorldArtifactStore(string root) {
 
     /// <summary>Gets the store directory.</summary>
     public string Root { get; } = Path.GetFullPath(path: root);
-    /// <summary>Gets the default store: the <c>world-builds</c> subdirectory of the per-user Puck directory
-    /// (<see cref="Puck.Abstractions.PuckUserDirectory"/>).</summary>
-    public static string DefaultRoot =>
-        Puck.Abstractions.PuckUserDirectory.Resolve(name: "world-builds");
+
 
     // The key a store directory belongs to: its name up to the first dot. Keys hold no dot, so this names the key of a
     // build directory, and of any other directory a store run once left.
@@ -157,7 +155,7 @@ public sealed class WorldArtifactStore(string root) {
     /// <param name="cancellationToken">Cancels the lock wait.</param>
     /// <returns>The held claim, which the caller disposes once the build is published or abandoned; or
     /// <see langword="null"/> when the budget ran out first.</returns>
-    public WorldArtifactBuildClaim? AcquireBuild(string key, Stopwatch clock, TimeSpan budget, out bool waited, Action? waiting = null, CancellationToken cancellationToken = default) {
+    public BuildClaim? AcquireBuild(string key, Stopwatch clock, TimeSpan budget, out bool waited, Action? waiting = null, CancellationToken cancellationToken = default) {
         _ = Directory.CreateDirectory(path: Root);
 
         var contended = false;
@@ -177,14 +175,14 @@ public sealed class WorldArtifactStore(string root) {
 
         waited = contended;
 
-        return ((held is null) ? null : new WorldArtifactBuildClaim(held: held, key: key, root: Root));
+        return ((held is null) ? null : new BuildClaim(held: held, key: key, root: Root));
     }
     /// <summary>Creates a fresh, empty build directory for the claimed key.</summary>
     /// <param name="claim">The held claim on the key being built, from <see cref="AcquireBuild"/>.</param>
     /// <returns>The directory's full path.</returns>
     /// <exception cref="ObjectDisposedException"><paramref name="claim"/> was released.</exception>
     /// <exception cref="ArgumentException"><paramref name="claim"/> was taken in another store.</exception>
-    public string CreateStaging(WorldArtifactBuildClaim claim) {
+    public string CreateStaging(BuildClaim claim) {
         ArgumentNullException.ThrowIfNull(argument: claim);
         claim.ThrowUnlessHeldIn(root: Root);
 
@@ -203,7 +201,7 @@ public sealed class WorldArtifactStore(string root) {
     /// <param name="staging">The build directory, from <see cref="CreateStaging"/>.</param>
     /// <exception cref="ObjectDisposedException"><paramref name="claim"/> was released.</exception>
     /// <exception cref="ArgumentException"><paramref name="claim"/> was taken in another store.</exception>
-    public void Discard(WorldArtifactBuildClaim claim, string staging) {
+    public void Discard(BuildClaim claim, string staging) {
         ArgumentNullException.ThrowIfNull(argument: claim);
         claim.ThrowUnlessHeldIn(root: Root);
 
@@ -212,21 +210,47 @@ public sealed class WorldArtifactStore(string root) {
             _ = RunDirectory.TryDelete(path: staging);
         }
     }
-    private static string? MissingFile(string directory, string artifactName, bool spirv) {
+    private static string? MissingFile(string directory, string artifactName, Func<string, string?>? missing) {
         if (!File.Exists(Path.Combine(directory, artifactName))) { return artifactName; }
-        return spirv && !Puck.SdfVm.SdfKernelInterfaces.HasVulkanShaders(directory) ? "sdf-mesh.frag.spv" : null;
+        return missing?.Invoke(arg: directory);
     }
+    /// <summary>Reads a published build without creating a lock file, updating recency or pruning. The shared
+    /// lease excludes eviction before reading the atomic entry. A racing eviction or first publish is a miss.</summary>
+    public BuildArtifact? OpenPublished(string key, string artifactName) {
+        var path = Sibling(key: key, suffix: ".lease");
+
+        if (!File.Exists(path: path)) { return null; }
+        FileStream lease;
+
+        try {
+            lease = new FileStream(path: path, access: FileAccess.Read, mode: FileMode.Open, share: FileShare.ReadWrite);
+        } catch (IOException error) when ((error is FileNotFoundException or DirectoryNotFoundException) || FileLock.IsContention(exception: error)) {
+            return null;
+        }
+
+        try {
+            if ((PublishedDirectory(key: key) is { } directory) && File.Exists(path: Path.Combine(path1: directory, path2: artifactName))) {
+                return new BuildArtifact(Key: key, Lease: lease, Path: Path.Combine(path1: directory, path2: artifactName), Reused: true);
+            }
+        } catch {
+            lease.Dispose();
+            throw;
+        }
+        lease.Dispose();
+        return null;
+    }
+
     /// <summary>Takes the finished build of <paramref name="key"/> when the store holds one.</summary>
     /// <param name="key">The key to look up.</param>
     /// <param name="artifactName">The artifact's file name inside a build.</param>
-    /// <param name="reused">The value the returned artifact reports as <see cref="WorldArtifact.Reused"/>.</param>
-    /// <param name="spirv">Whether a build must also carry the Vulkan mesh fragment stage.</param>
+    /// <param name="reused">The value the returned artifact reports as <see cref="BuildArtifact.Reused"/>.</param>
+    /// <param name="missing">Checks additional required files, returning the first missing name.</param>
     /// <param name="clock">The run's clock.</param>
     /// <param name="budget">How long the run may wait for the store lock, measured on <paramref name="clock"/>.</param>
     /// <param name="cancellationToken">Cancels the store lock wait.</param>
     /// <returns>The leased artifact, or <see langword="null"/> when no finished build exists or the store lock could
     /// not be taken in time.</returns>
-    public WorldArtifact? TryTake(string key, string artifactName, bool reused, Stopwatch clock, TimeSpan budget, bool spirv = false, CancellationToken cancellationToken = default) {
+    public BuildArtifact? TryTake(string key, string artifactName, bool reused, Stopwatch clock, TimeSpan budget, Func<string, string?>? missing = null, CancellationToken cancellationToken = default) {
         _ = Directory.CreateDirectory(path: Root);
 
         using var store = AcquireStore(budget: budget, cancellationToken: cancellationToken, clock: clock);
@@ -239,7 +263,7 @@ public sealed class WorldArtifactStore(string root) {
             artifactName: artifactName,
             key: key,
             reused: reused,
-            spirv: spirv
+            missing: missing
         );
     }
     /// <summary>Publishes a finished build directory as the build of the claimed key and takes it. An existing
@@ -247,7 +271,7 @@ public sealed class WorldArtifactStore(string root) {
     /// <param name="claim">The held claim the directory was made under.</param>
     /// <param name="staging">The build directory, from <see cref="CreateStaging"/>.</param>
     /// <param name="artifactName">The artifact's file name inside a build.</param>
-    /// <param name="spirv">Whether a build must also carry the Vulkan mesh fragment stage.</param>
+    /// <param name="missing">Checks additional required files, returning the first missing name.</param>
     /// <param name="clock">The run's clock.</param>
     /// <param name="budget">How long the run may wait for the store lock, measured on <paramref name="clock"/>.</param>
     /// <param name="cancellationToken">Cancels the store lock wait.</param>
@@ -256,7 +280,7 @@ public sealed class WorldArtifactStore(string root) {
     /// <exception cref="ArgumentException"><paramref name="claim"/> was taken in another store, or
     /// <paramref name="staging"/> is not one of its key's build directories.</exception>
     /// <exception cref="FileNotFoundException">The publisher did not produce a required file.</exception>
-    public WorldArtifact? Publish(WorldArtifactBuildClaim claim, string staging, string artifactName, Stopwatch clock, TimeSpan budget, bool spirv = false, CancellationToken cancellationToken = default) {
+    public BuildArtifact? Publish(BuildClaim claim, string staging, string artifactName, Stopwatch clock, TimeSpan budget, Func<string, string?>? missing = null, CancellationToken cancellationToken = default) {
         ArgumentNullException.ThrowIfNull(argument: claim);
         claim.ThrowUnlessHeldIn(root: Root);
 
@@ -275,13 +299,13 @@ public sealed class WorldArtifactStore(string root) {
             return null;
         }
 
-        if (PublishedDirectory(key: key) is { } published && MissingFile(published, artifactName, spirv) is null) {
+        if (PublishedDirectory(key: key) is { } published && MissingFile(published, artifactName, missing) is null) {
             if (!Puck.Abstractions.PuckPaths.Comparer.Equals(x: published, y: directory)) {
                 _ = RunDirectory.TryDelete(path: directory);
             }
         } else {
-            if (MissingFile(directory, artifactName, spirv) is { } missing) {
-                throw new FileNotFoundException($"Puck.World publish is missing {missing}.");
+            if (MissingFile(directory, artifactName, missing) is { } absent) {
+                throw new FileNotFoundException($"{artifactName} publish is missing {absent}.");
             }
             // Retarget the entry only. A run may still hold the previous directory's lease.
             // PruneLocked reclaims that directory once the key's claim and leases are free.
@@ -298,12 +322,12 @@ public sealed class WorldArtifactStore(string root) {
             artifactName: artifactName,
             key: key,
             reused: false,
-            spirv: spirv
+            missing: missing
         );
     }
 
-    private WorldArtifact? TakeLocked(string key, string artifactName, bool reused, bool spirv) {
-        if (PublishedDirectory(key: key) is not { } directory || MissingFile(directory, artifactName, spirv) is not null) {
+    private BuildArtifact? TakeLocked(string key, string artifactName, bool reused, Func<string, string?>? missing) {
+        if (PublishedDirectory(key: key) is not { } directory || MissingFile(directory, artifactName, missing) is not null) {
             return null;
         }
 
@@ -331,7 +355,7 @@ public sealed class WorldArtifactStore(string root) {
             throw;
         }
 
-        return new WorldArtifact(
+        return new BuildArtifact(
             Key: key,
             Lease: lease,
             Path: Path.Combine(directory, artifactName),
@@ -362,7 +386,7 @@ public sealed class WorldArtifactStore(string root) {
         }
 
         foreach (var key in Puck.Abstractions.CacheRetention.SelectEvictions(
-            bound: Puck.Abstractions.CacheBound.Entries(maxEntries: KeepCount),
+            bound: Puck.Abstractions.CacheBound.Entries(maxEntries: capacity),
             entries: entries.Select(selector: static entry => new Puck.Abstractions.CacheEntry(Bytes: 0, LastUsedUtc: entry.Used, Path: entry.Key)),
             inUse: keep
         ).Select(selector: static eviction => eviction.Path)) {

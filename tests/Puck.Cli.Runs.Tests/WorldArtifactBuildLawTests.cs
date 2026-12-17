@@ -80,7 +80,7 @@ public sealed class WorldArtifactBuildLawTests {
 
         public string LogDirectory => m_directory.PathOf(name: "run");
         public string Root => m_directory.RootPath;
-        public WorldArtifactStore Store => new(root: m_directory.PathOf(name: "store"));
+        public BuildArtifactStore Store => new(root: m_directory.PathOf(name: "store"));
 
         public void Commit(string message) =>
             Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--all", "--message", message);
@@ -165,7 +165,7 @@ public sealed class WorldArtifactBuildLawTests {
         }
     }
 
-    private static WorldArtifact Resolve(Checkout checkout, WorldArtifactStore store, CountingBuilder builder, Action? waiting = null, bool agility = false, bool spirv = false) {
+    private static BuildArtifact Resolve(Checkout checkout, BuildArtifactStore store, CountingBuilder builder, Action? waiting = null, bool agility = false, bool spirv = false) {
         Assert.True(
             condition: WorldArtifactBuild.TryResolve(
             agility: agility,
@@ -332,7 +332,7 @@ public sealed class WorldArtifactBuildLawTests {
 
         void Change() => checkout.Write(name: LibrarySource, text: "namespace Changed;\n");
         var builder = new CountingBuilder(entered: (duringBuild ? Change : null));
-        WorldArtifact? artifact = null;
+        BuildArtifact? artifact = null;
 
         try {
             Assert.False(condition: WorldArtifactBuild.TryResolve(
@@ -589,7 +589,7 @@ public sealed class WorldArtifactBuildLawTests {
         const int Resolvers = 6;
         using var waiting = new CountdownEvent(initialCount: (Resolvers - 1));
         var builder = new CountingBuilder(entered: () => Assert.True(condition: waiting.Wait(timeout: TestLiveness.Bound), userMessage: "The other resolvers never contended on the in-flight build."));
-        var artifacts = new WorldArtifact[Resolvers];
+        var artifacts = new BuildArtifact[Resolvers];
         using var start = new Barrier(participantCount: Resolvers);
 
         var tasks = Enumerable.Range(
@@ -646,7 +646,7 @@ public sealed class WorldArtifactBuildLawTests {
 
             return new CliProcessResult(ExitCode: 0, OutputLines: [], Stderr: string.Empty, Stdout: "Build succeeded.", TimedOut: false);
         }
-        WorldArtifact Resolve(bool spirv) {
+        BuildArtifact Resolve(bool spirv) {
             Assert.True(
                 condition: WorldArtifactBuild.TryResolve(
                 cancellationToken: TestContext.Current.CancellationToken,
@@ -699,7 +699,7 @@ public sealed class WorldArtifactBuildLawTests {
         var clock = Stopwatch.StartNew();
         var key = checkout.Key();
 
-        (WorldArtifact? Artifact, string Staging) Build(string contents) {
+        (BuildArtifact? Artifact, string Staging) Build(string contents) {
             using var claim = store.AcquireBuild(budget: TimeSpan.FromSeconds(value: 30), clock: clock, key: key, waited: out _);
             var staging = store.CreateStaging(claim: claim!);
 
@@ -746,8 +746,8 @@ public sealed class WorldArtifactBuildLawTests {
         using var checkout = new Checkout();
         var store = checkout.Store;
         var builder = new CountingBuilder();
-        var edits = (WorldArtifactStore.KeepCount + 2);
-        WorldArtifact? held = null;
+        var edits = (BuildArtifactStore.KeepCount + 2);
+        BuildArtifact? held = null;
 
         try {
             for (var edit = 0; (edit < edits); edit++) {
@@ -778,7 +778,7 @@ public sealed class WorldArtifactBuildLawTests {
             );
             Assert.Equal(
                 actual: entries.Length,
-                expected: (WorldArtifactStore.KeepCount + 1)
+                expected: (BuildArtifactStore.KeepCount + 1)
             );
             Assert.True(condition: File.Exists(path: held!.Path));
         } finally {
