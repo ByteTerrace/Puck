@@ -363,7 +363,7 @@ nothing, 2 an archive of another commit or platform, or `--shard` with
 
 ```sh
 puck assemble worlds [<entry>...] --output <folder> [--tree <directory>] [--hosted] [--check] [--wait <seconds>]
-puck assemble player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--direct3d-agility] [--readme-channel <url> [--readme-channel-name <name>]] [--wait <seconds>]
+puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--bake-seconds <n>] [--direct3d-agility] [--wait <seconds>]
 puck assemble host <package> --output <directory> [--extension <project>...] [--tls-front] [--wait <seconds>]
 puck assemble browser [--wait <seconds>]
 ```
@@ -537,17 +537,25 @@ stored tiers under a memory budget. With `--no-bake` (a machine without a GPU)
 one headless boot fills the device-free caches instead, and the mesh store
 stays empty until `channel caches fetch` fills it. The mesh store keys by the
 bake's code and kernel bytecode, never the adapter. The driver's pipeline cache
-is per adapter and is not shipped. A consumer starts the folder with
-`--world worlds/<package> --cache-dir cache`. The verb writes `player.json` at
+is per adapter and is not shipped. The folder's `Puck.World` started with no
+arguments opens the world `player.json` names. The verb writes `player.json` at
 its first write (incomplete) and again at its end, and rebuilds only a folder
 that holds one: everything but `cache/` is replaced, and the caches stay, since
 each entry is keyed by its inputs and the code that derives it, so a rerun bakes
-only what changed or was never baked. It prints each part's size and keeps each
-boot's logs in `player-logs/`. Its `README.md` names how to install the build from
-its channel: with `--readme-channel <url>`, the one command that downloads the
-installer from `<url>/<readme-channel-name>/<rid>/` and installs the channel's
-newest release; the two options change only the README, never what is built or
-published.
+only what changed or was never baked. `player.json` names the commit and, under
+`sources`, the commit with the fingerprint of any uncommitted build input; a
+folder whose sources changed while it was assembled is not complete. It prints
+each part's size and keeps each boot's logs in `player-logs/`. Its `README.md`
+is written for the person who plays.
+
+`--rid` makes the folder for the other platform (`win-x64` or `linux-x64`) with
+`--from` naming the folder assembled for this machine's runtime from the same
+sources. The engine, the launcher and the extensions are published again from the
+assemblies that folder was published from, which are portable; the worlds, the
+shipping cache and the device-free caches are copied; and the meshes are those of
+the backend the platform's players draw with, whose bake identity must be the
+same in both builds. Windows makes both platforms. Linux cannot make the Windows
+one, since only Windows compiles Direct3D 12 shaders.
 
 A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
 `bench scene` first look for a replacement under the user's
@@ -621,10 +629,13 @@ pinned-row and delta staging serves `bench route --remote` (`FederationStaging`)
 ## `puck channel`—release-channel trees
 
 ```sh
-puck channel publish --app <id> --channel <name> --release-version <semver> --rid <rid> --input <assembled folder> --output <tree> [--minimum-supported <semver>] [--notes <text>] [--rollout-percent <percent>] [--state-generation <n>] [--exclude <path>...] [--bootstrap <directory>]
+puck channel release <package|entry> --output <directory> (--test | --channel <name> --release-version <semver>) [--sequence <n>] [--signing-key <file>] [--no-bake [--caches <url|directory>]] [--extension <project>...] [--sign-in <file>] [--target [profile@]WIDTHxHEIGHT...] [--state-generation <n>] [--minimum-supported <semver>] [--notes <text>]
+puck channel rehearse <tree> --output <directory> [--on <command>] [--reach <address>] [--port <n>]
+puck channel publish --app <id> --channel <name> --release-version <semver> (--rid <rid> --input <assembled folder>)... --output <tree> [--minimum-supported <semver>] [--notes <text>] [--rollout-percent <percent>] [--state-generation <n>] [--exclude <path>...]
 puck channel push --tree <tree> --channel <name> --sequence <n> [--host <installed-host> | --to <directory> --signing-key <file>] [--validity-days <days>]
+puck channel key [--host <installed-host> | --signing-key <file>]
 puck channel install <signed tree> --to <install root> [--source <url|directory>]
-puck channel serve --tree <dir> [--port 61102]
+puck channel serve --tree <dir> [--lan] [--port 61102] [--limit-mbit <n>]
 puck channel caches produce <player folder> [--output <directory>] [--host <installed-host> | --to <directory>]
 puck channel caches status <world> --store <url|directory> [--backend directx vulkan] [--build <directory>]
 puck channel caches fetch <player folder> --store <url|directory> [--notes <file>] [--wait <seconds>]
@@ -634,31 +645,88 @@ puck channel caches fetch <player folder> --store <url|directory> [--notes <file
 `puck.release.manifest.v1` tree a channel host serves, each channel a
 `<channel>/manifest.json` over `objects/sha256/…`.
 
-`channel publish` walks one runtime identifier's assembled folder (a player
-build, a host release) into such a tree. It writes `<tree>/<channel>/manifest.json`, canonical and unsigned,
-and every payload file under `<tree>/objects/sha256/<hex[0..2]>/<hex64>`.
-`Puck.Launcher.Release.DirectoryReleaseSource` rooted at `<tree>` reads it as
-written. `--exclude` leaves a file or directory under the input out of the
-payload (a player build's `player-logs`, `cache/meshes-intermediates` and
-`player-caches`). `--bootstrap` also copies one input directory's files to
-`<tree>/<channel>/<rid>/`, the stable path a first install downloads its
-installer from (a player build's `launcher`). Signing and upload belong to
-`channel push`. An unreadable input, an unwritable output or a manifest that does
-not validate exits 2.
+`channel release` makes a whole player release from this checkout, on a person's
+machine and in the [player pipeline](../contributing.md) alike. It assembles every
+platform a player release is made for (`PlayerBuildLayout.Platforms`) into
+`<output>/builds/<runtime>/`, writes them as one tree in `<output>/channel/`,
+checks that they are one release, and signs it when it has a key. Without one the
+tree stays unsigned for `channel push`, which the pipeline runs once it may reach
+the official key.
 
-`channel push` signs the release a `channel publish` tree holds and writes the tree
-through a channel host: a deployment provider's installed host (`--host`, which
-also keeps the root key), or a local mirror directory (`--to`, signed by the
-`--signing-key` file, created on first use). It signs
-`<tree>/<channel>/manifest.json` with a fresh issuing and application key vouched
-for by the root, valid for `--validity-days` (at most the consumers' replay
-horizon), signing the tree in place: it replaces the manifest with the signed one,
-writes it as an object of its own, and writes the root's anchor as
-`<tree>/<channel>/trust.json` (to keep an unsigned tree, push a copy). It then writes
-every object the host lacks, the channel directory's other files, and the
-manifest last. `--sequence` must exceed every sequence the root signed for the
-application before. Exit 0 pushed, 1 the host failed, 2 an unreadable tree or
-usage error.
+```sh
+puck channel release worlds/official --test --output .tmp/release
+puck channel serve --tree .tmp/release/channel --lan
+```
+
+`--test` is for your own machines: channel `test`, your own key (created on first
+use in your Puck folder's `channel-keys/`), and a version and a sequence that
+count minutes, so the next one is always newer. `--state-generation` is one more
+than the last release's when an older release could not read the saves this one
+writes; see [what happens to the saves](install-record.md#the-persons-saves).
+
+A player release is refused, where it is written and again where it is signed,
+when a platform is missing, when its platforms were built from different sources
+or ship different worlds, or when a platform's build is not complete
+(`PlayerRelease`). Each platform ships the baked meshes of the backend its players
+draw with and of no other: Direct3D 12 on Windows, Vulkan on Linux. A file that
+shrinks by a tenth or more is held compressed and the signed manifest names both
+forms.
+
+`channel serve` serves a tree over HTTP until Ctrl+C: to this machine alone, or
+with `--lan` to the machines on its network. For each signed release it offers a
+page, `<address>/<channel>/`, with one file for each platform. Opened, the file
+installs that channel with nothing to type. A tester, or a machine without a
+desktop, types the line the verb prints instead. An interrupted download goes on
+where it stopped. `--limit-mbit` holds the line to a speed. Windows asks once
+whether `dotnet` may accept connections; until someone allows it, other machines
+cannot reach the server. It also serves cache sets and the official tree `official
+build` writes, takes an object's `Content-Type` from an official manifest that
+names it, marks objects immutable and everything else `max-age=60`, and allows any
+origin, so the portal's development server can fetch across origins.
+
+`channel rehearse` takes a release through what happens to one on a person's
+machine: install, start, start without a network, update, an update cut off
+halfway, a machine that sleeps during a download and during play, a damaged
+download, an update of a later state generation that does not start, a killed
+game, a report and an uninstall. It signs the release again under a key and a
+channel of its own and runs the release's own installer and launcher, with the
+engine headless. After every scenario a version must start, and the saves must be
+as they were, the player's and those of a developer on the same machine. `--on`
+names a command that runs a shell on a clean Linux machine
+(`--on "wsl -d clean --"`); without it the verb uses this Windows machine, gives
+the programs none of its environment, and writes only under `--output`. `--reach`
+names the address that machine reaches this one at when something in between
+carries it.
+
+`channel key` reads the fingerprint of a channel's root key from where the key is
+kept and compares it with the official one
+([`official-release.json`](../../src/Puck.Launcher/Release/official-release.json)).
+It creates nothing and prints no private key. The official channel (`player`) is
+published only under that key, and only once someone has compared the two and said
+so under `confirmed` in that file. A test channel needs neither.
+
+`channel publish` walks assembled folders (a host release, or every platform's
+player folder) into such a tree: pass `--rid` and `--input` once for each runtime,
+in the same order. It writes `<tree>/<channel>/manifest.json`, canonical and
+unsigned, and every payload object under `<tree>/objects/sha256/<hex[0..2]>/<hex64>`.
+`Puck.Launcher.Release.DirectoryReleaseSource` rooted at `<tree>` reads it as
+written. A player folder's logs, bake intermediates and driver caches never ship;
+`--exclude` leaves out more. Exit 1 the player folders are not one release, 2 an
+unreadable input, an unwritable output or a manifest that does not validate.
+
+`channel push` signs the release a tree holds and writes the tree through a
+channel host: a deployment provider's installed host (`--host`, which also keeps
+the root key), or a local mirror directory (`--to`, signed by the `--signing-key`
+file, created on first use). It signs `<tree>/<channel>/manifest.json` with a fresh
+issuing and application key vouched for by the root, valid for `--validity-days`
+(at most the consumers' replay horizon), signing the tree in place: it replaces the
+manifest with the signed one, writes it as an object of its own, and writes the
+root's anchor as `<tree>/<channel>/trust.json` (to keep an unsigned tree, push a
+copy). For the official channel it also writes the download page and the files it
+offers beside the manifest. It then writes every object the host lacks, the channel
+directory's other files, and the manifest last. `--sequence` must exceed every
+sequence the root signed for the application before. Exit 0 pushed, 1 the host
+failed, 2 an unreadable tree, a release that is not whole, or a usage error.
 
 `channel install <signed tree> --to <install root>` installs the tree's payload
 for this runtime exactly as a hosting machine does: the installer the payload
@@ -667,13 +735,6 @@ manifest by its pin; it prints the installed version's directory. Exit 0
 installed, 1 the release did not verify (unsigned, no trust anchor, no payload
 for this runtime, an installer that does not match its pin) or the installer
 failed, 2 the tree or the source could not be read.
-
-`channel serve --tree <dir>` serves any channel tree over local HTTP until Ctrl+C:
-release channels, cache sets, and the official tree `official build` writes. It
-answers requests concurrently, takes an object's `Content-Type` from an official
-manifest that names it (`application/octet-stream` otherwise), marks objects
-immutable and a `manifest.json` `max-age=60`, and allows any origin, so the
-portal's Vite dev server can fetch across origins.
 
 `channel caches` carries a baked mesh store from a machine with a GPU to a release
 built without one.
@@ -707,11 +768,11 @@ taking any mesh. It then keeps each mesh `cache/meshes/<identity>/` already hold
 with its pin's bytes and fetches the rest, many at a time, each verified against
 its pin; only when all have verified do they move in, and the files the set does
 not list leave. A backend with no matching set, a set whose manifest holds no
-plan, or a set produced for other groups holds the channel's publish; `--wait
-<seconds>` first looks again each minute until that long has passed, so a set
-the GPU machine is still producing is taken when it lands. A held publish writes
-why and what to run into the job summary, `--notes` and the folder's
-`README.md`, and exits 1. It records each backend's outcome under `caches` in
+plan, or a set produced for other groups is reported in the job summary and
+`--notes` with what to run, and exits 1; `channel release` then ships without it,
+and a player's machine bakes what it needs. `--wait <seconds>` first looks again
+each minute until that long has passed, so a set the GPU machine is still producing
+is taken when it lands. It records each backend's outcome under `caches` in
 `player.json`; when every backend is whole, `--notes` writes a release-notes
 line naming each set. Exit 0 every backend whole, 1 a set was held, a manifest
 was damaged or a mesh could not be fetched, 2 an invalid folder.
