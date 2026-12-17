@@ -453,9 +453,19 @@ scripted driver depends on them:
   and is counted, because `wire.errors` promises to say whether a submitted line
   silently no-opped and a blank line is the purest no-op there is. An unknown
   verb leads with the sentence that answers the question, the
-  `wire.reject: unknown command '…'` line pointing at `help`, rather than with
-  System.CommandLine's "Required command was not provided", which is about its
-  own grammar and not about the line.
+  `wire.reject: unknown command '…'` line, rather than with System.CommandLine's
+  "Required command was not provided", which is about its own grammar and not
+  about the line. The line names the registered verbs nearest the one typed,
+  each with the forms it declares (`CommandNearestVerbs`), from what `help`
+  lists for the session: a verb holding a word the line used after its
+  namespace (`world.go` → `debug.go`, `world.instances` →
+  `world.instance.status`), a form spelling that word as a keyword
+  (`world.residency` → `world.wait residency <seconds>`), a namespace guessed as
+  a word (`world.bodies` → `body.* (… verbs; help body)`), or the same name
+  misspelled segment by segment under the rule document refusals suggest by
+  (`DocumentNearestNames.Distance`). A name nothing is near is refused with a
+  pointer at `help` and no invented suggestion, and `help <prefix>` that matches
+  nothing answers with the same nearest verbs.
 - **An `@`-prefixed argument is an ordinary token.** System.CommandLine's
   response-file expansion is switched off for both of the registry's parse
   sites, so a submitted line never reads the filesystem and never depends on the
@@ -1179,7 +1189,7 @@ member-by-member surface.
 | Type | Role |
 |------|------|
 | `CommandRegistry` | The immutable command catalog and dispatch hub. Aggregates modules and its own three verbs, interns command and map metadata, and dispatches snapshots and text lines. |
-| `CommandForms` | One verb's argument forms, declared once (`CommandForms.Of(verb, form, ...)`): its `Spelling` is what the verb's description contains (the definition refuses one that lacks it), `Usages` is the grammar help publishes (the only source of a verb's grammar; no description is parsed), and `Refuse` is the only grammar refusal, naming the form nearest the words typed. `CommandResult.IsGrammar` marks it; a value refusal is `CommandResult.Error`. |
+| `CommandForms` | One verb's argument forms, declared once (`CommandForms.Of(verb, form, ...)`): its `Spelling` is what the verb's description contains (the definition refuses one that lacks it), `Usages` is the grammar help publishes (the only source of a verb's grammar; no description is parsed), and `Refuse` is the only grammar refusal, naming the form nearest the words typed (every form when no word was typed). A word spelled `key=value` whose key is a literal word of the form is answered with the clause's spelling (`host.log match=wall` → `write 'match wall'`). `CommandResult.IsGrammar` marks it; a value refusal is `CommandResult.Error`. |
 | `CommandDefinition` | Named, typed, invokable command—the shared identity behind every way it can be driven. Its identity-bearing members (`Name`, `TextCommand`, `Description`, `Map`) are readable but settable only inside the assembly, so a `with` expression cannot split a command's dispatch identity from its text identity. Build one through `Verb` or `WithWireArgs`, which refuse a null handler, name, or description at the registration rather than at the first dispatch. |
 | `ICommandModule` | Unit of composition: contributes a set of `CommandDefinition`s. |
 | `CommandContext` | Per-invocation state handed to a handler (value, phase, logical slot, stamped principal, local device, parse result, text, registry). Internal to construct. |

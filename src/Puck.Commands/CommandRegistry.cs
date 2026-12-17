@@ -1152,7 +1152,7 @@ public sealed partial class CommandRegistry {
     // not its caller's.
     private CommandResult SubmitCore(string line, TextCommandSession? session, Principal principal, int slot, Func<CommandMetadata, bool>? authorize, bool queue) {
         if (TryRegistered(key: LeadingVerb(line: line), value: out var destination) && destination.BindingOnly) {
-            return UnknownCommand(verb: LeadingVerb(line: line));
+            return UnknownCommand(authorize: authorize, slot: slot, verb: LeadingVerb(line: line));
         }
         // A blank line is REFUSED rather than quietly answering None. wire.errors is advertised as the one number that
         // says whether any submitted line silently no-opped, and a blank line is the purest no-op there is; answering
@@ -1265,7 +1265,7 @@ public sealed partial class CommandRegistry {
                 objA: parseResult.CommandResult.Command,
                 objB: m_root
             )) {
-                return UnknownCommand(verb: LeadingVerb(line: line));
+                return UnknownCommand(authorize: authorize, slot: slot, verb: LeadingVerb(line: line));
             }
 
             return CommandResult.Error(output: $"[wire.reject: {string.Join(
@@ -1333,7 +1333,7 @@ public sealed partial class CommandRegistry {
             );
         }
 
-        return UnknownCommand(verb: LeadingVerb(line: line));
+        return UnknownCommand(authorize: authorize, slot: slot, verb: LeadingVerb(line: line));
     }
     private CommandResult SubmitStamped(string line, TextCommandSession? session) {
         // A handler may submit a line of its own (a macro verb); an accidental cycle would otherwise recurse until the
@@ -1501,9 +1501,24 @@ public sealed partial class CommandRegistry {
     }
     // The one refusal for a line whose leading token names nothing this registry registered, written once so both
     // places that can reach that verdict — the parse that resolved no subcommand, and the resolved-but-unregistered
-    // fallback — say the same thing, and say it before any parser text.
-    private static CommandResult UnknownCommand(ReadOnlySpan<char> verb) =>
-        CommandResult.Error(output: $"[wire.reject: unknown command '{verb}' — run `help` for the registered verbs]");
+    // fallback — say the same thing, and say it before any parser text. It names the verbs nearest the token, with the
+    // forms they take, from what help lists for the session (CommandNearestVerbs), so the next line can be right.
+    private CommandResult UnknownCommand(ReadOnlySpan<char> verb, int slot, Func<CommandMetadata, bool>? authorize) {
+        var nearest = CommandNearestVerbs.Spell(candidates: SuggestedVerbs(authorize: authorize, slot: slot), written: verb.ToString());
+
+        return CommandResult.Error(output: ((nearest.Length == 0)
+            ? $"[wire.reject: unknown command '{verb}' — run `help` for the registered verbs]"
+            : $"[wire.reject: unknown command '{verb}' — nearest: {nearest}; `help <prefix>` lists the registered verbs]"));
+    }
+    // The verbs a refusal may suggest: every one help lists for the slot, the registered verbs with their forms and the
+    // slot's authored commands, less any the session may not run.
+    private IEnumerable<CommandNearestVerbs.Candidate> SuggestedVerbs(int slot, Func<CommandMetadata, bool>? authorize) => m_root.Subcommands
+        .Select(selector: command => m_byTextCommand[command])
+        .Where(predicate: definition => ((authorize is null) || authorize(definition.Metadata)))
+        .Select(selector: static definition => new CommandNearestVerbs.Candidate(Forms: definition.Forms, Name: definition.Metadata.Name))
+        .Concat(second: AuthoredCommandsFor(slot: slot).Commands
+            .Where(predicate: command => ((authorize is null) || authorize(AuthoredMetadata(name: command.Name))))
+            .Select(selector: static command => new CommandNearestVerbs.Candidate(Forms: null, Name: command.Name)));
     // The content of a verb token that is one whole double-quoted run, or an empty span for anything else. A token
     // carrying a further '"' inside it is not one run — the parser splices such a token together from several — and is
     // left to the parse rather than being guessed at here.
@@ -1701,9 +1716,15 @@ public sealed partial class CommandRegistry {
             synopsis: !full
         );
 
-        return ((text.Length == 0)
-            ? CommandResult.Error(output: $"[{HelpCommandName}: no command is named '{prefix}' or starts with it]")
-            : new CommandResult(Output: text));
+        if (text.Length > 0) {
+            return new CommandResult(Output: text);
+        }
+
+        var nearest = CommandNearestVerbs.Spell(candidates: SuggestedVerbs(authorize: null, slot: slot), written: (prefix ?? string.Empty));
+
+        return CommandResult.Error(output: ((nearest.Length == 0)
+            ? $"[{HelpCommandName}: no command is named '{prefix}' or starts with it]"
+            : $"[{HelpCommandName}: no command is named '{prefix}' or starts with it — nearest: {nearest}]"));
     }
 
     /// <summary>Gets the canonical name for an interned command id.</summary>
