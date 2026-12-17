@@ -45,7 +45,62 @@ public static class InstallLayout {
     /// <returns><see langword="true"/> when the name is a single plain component.</returns>
     public static bool IsPlainName(string? name) =>
         (!string.IsNullOrEmpty(value: name) && (name is not ("." or "..")) && (name.IndexOfAny(anyOf: ['/', '\\', ':', '\0']) < 0));
+
+    /// <summary>Finds the installed version a file belongs to: the directory directly under an install root's
+    /// <see cref="VersionsDirectoryName"/> (or <see cref="TrashDirectoryName"/>) that the path reaches once every link in
+    /// it is followed. The launcher deletes such a directory whole, so whatever is written there is lost with it.</summary>
+    /// <param name="path">The file or directory, which need not exist.</param>
+    /// <returns>The version, or <see langword="null"/> for a path no install holds.</returns>
+    /// <exception cref="IOException">A link in the path cannot be followed.</exception>
+    /// <exception cref="UnauthorizedAccessException">A link in the path cannot be read.</exception>
+    public static InstalledFile? VersionHolding(string path) {
+        var full = Followed(path: path);
+
+        for (var directory = Path.GetDirectoryName(path: full); (directory is not null); directory = Path.GetDirectoryName(path: directory)) {
+            if (
+                (Path.GetDirectoryName(path: directory) is { } parent) &&
+                (Path.GetDirectoryName(path: parent) is { } root) &&
+                (string.Equals(a: Path.GetFileName(path: parent), b: VersionsDirectoryName, comparisonType: NameComparison) ||
+                    string.Equals(a: Path.GetFileName(path: parent), b: TrashDirectoryName, comparisonType: NameComparison)) &&
+                IsInstallRoot(directory: root)
+            ) {
+                return new InstalledFile(RelativePath: Path.GetRelativePath(path: full, relativeTo: directory), Version: Path.GetFileName(path: directory));
+            }
+        }
+        return null;
+    }
+
+    // Any one of the files an installer, a launch or an update leaves at an install's root.
+    private static bool IsInstallRoot(string directory) =>
+        (File.Exists(path: Path.Combine(path1: directory, path2: StubConfigFileName)) ||
+        File.Exists(path: Path.Combine(path1: directory, path2: UpdateLockFileName)) ||
+        File.Exists(path: Path.Combine(path1: directory, path2: InstallIntentFileName)) ||
+        File.Exists(path: Path.Combine(path1: directory, path2: StateDirectoryName, path3: ReleasePolicyFileName)));
+    // The path with every link among its components followed, so a write is judged by where it lands.
+    private static string Followed(string path, int depth = 0) {
+        const int MaximumLinks = 40;
+
+        var full = Path.GetFullPath(path: path);
+        var current = (Path.GetPathRoot(path: full) ?? string.Empty);
+        var segments = full[current.Length..].Split(options: StringSplitOptions.RemoveEmptyEntries, separator: [Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar]);
+
+        for (var index = 0; (index < segments.Length); index++) {
+            var next = Path.Combine(path1: current, path2: segments[index]);
+            var info = new FileInfo(fileName: next);
+
+            if ((info.LinkTarget is { } target) && (info.Attributes.HasFlag(flag: FileAttributes.ReparsePoint))) {
+                if (depth >= MaximumLinks) { throw new IOException(message: $"'{path}' passes through more than {MaximumLinks} links."); }
+                return Followed(depth: (depth + 1), path: Path.Combine(paths: [current, target, .. segments[(index + 1)..]]));
+            }
+            current = next;
+        }
+        return full;
+    }
 }
+/// <summary>A file inside an installed version.</summary>
+/// <param name="Version">The version directory's name.</param>
+/// <param name="RelativePath">The file's path below the version directory.</param>
+public readonly record struct InstalledFile(string Version, string RelativePath);
 /// <summary>A launch that cannot confirm the version directory it runs from: the launcher removed or replaced it
 /// before this process registered, or its install cannot be read, so running on would read files that are not this
 /// version's.</summary>

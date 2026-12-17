@@ -104,9 +104,12 @@ none or several are installed, naming each: a remote MCP configuration with
 ## Discovery
 
 `PuckExtensionDiscovery.Compose` (in `Puck.Hosting`) composes a host's built-in
-extensions with the ones installed in its extensions directories. By default a
-host searches `extensions` under the working directory, then `extensions` beside
-its own assemblies; the silo's `--extensions-dir` names one directory instead.
+extensions with the ones installed in its extensions directories. An extension
+runs with the process's full rights, so
+[`WorldFolderTrust`](world-folder-trust.md) alone says which those are:
+`extensions` beside the host's own assemblies and in the checkout the host was
+built in. `--extensions-dir`, on the World and the silo, names other directories
+instead and may be repeated. The current directory is never searched.
 
 Each installed extension is a subdirectory named after its assembly, holding
 that assembly beside its dependency manifest, which is what `dotnet publish -o
@@ -153,8 +156,8 @@ and never on a simulation or frame path.
 `WorldServerExtension` contributes the `directory` storage provider and the
 `observation.fixture` provider type. Every other provider type an extension
 configuration names (`azure.resource`, the embedding and participant types) is
-an installed extension. A World run from the repository root finds one published
-there (`dotnet publish src/Puck.World.Azure -c Release -nodeReuse:false -o extensions/Puck.World.Azure`;
+an installed extension. A World built in a checkout finds one published at that
+checkout's root (`dotnet publish src/Puck.World.Azure -c Release -nodeReuse:false -o extensions/Puck.World.Azure`;
 `extensions/` is ignored), and refuses a configuration that names a type nothing
 installed contributes.
 `AddPuckExtensions` (in `Puck.Launcher`) registers the set, every
@@ -176,9 +179,9 @@ The CLI composes its installation only when a verb reads it: an extension's own
 verb (`puck azure`), or a selection such as `--host` or `--provider`. Building
 the command tree for any other verb loads nothing, so an unusable installation
 fails only the verbs that read it, each with a one-line refusal (exit 2).
-`CliExtensions` searches `extensions` under the working directory, then under
-the checkout holding it, then beside the CLI, so a verb run anywhere in a
-checkout finds the copy installed at its root:
+`CliExtensions` searches where every host does, and in the
+[enrolled checkout](world-folder-trust.md#enrolled-checkouts) the verb is run in,
+so a verb run anywhere in one finds the copy installed at its root:
 
 ```text
 dotnet publish src/Puck.Cli.Azure -c Release -o extensions/Puck.Cli.Azure

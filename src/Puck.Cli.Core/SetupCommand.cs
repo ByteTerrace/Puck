@@ -8,8 +8,9 @@ namespace Puck.Cli;
 
 /// <summary><c>puck setup</c>: prepares one checkout or worktree for agents and commits, idempotently. It links
 /// <c>.agents/skills</c> to the checkout's <c>.claude/skills</c>, so Codex discovers the skills Claude Code and
-/// Antigravity read, and points git's <c>core.hooksPath</c> at the tracked <c>.githooks</c>, so the hooks that guard
-/// <c>main</c> run. Neither step replaces something it did not make.</summary>
+/// Antigravity read, points git's <c>core.hooksPath</c> at the tracked <c>.githooks</c>, so the hooks that guard
+/// <c>main</c> run, and enrolls the checkout's repository for this user (<see cref="WorldFolderTrust"/>), so every Puck
+/// host may build its Rust guests and load the extensions installed in it. No step replaces something it did not make.</summary>
 public static partial class SetupCommand {
     private const string Verb = "setup";
     /// <summary>The tracked hooks directory, as <c>core.hooksPath</c> names it: relative, so every worktree runs its own
@@ -21,12 +22,13 @@ public static partial class SetupCommand {
     /// directory and the cancellation token in, the exit code out.</param>
     /// <returns>The command.</returns>
     public static Command Create(Func<string, string, CancellationToken, Task<int>> installLauncher) {
-        var check = CliOptions.Check(description: "Inspect the skills link and core.hooksPath without changing either; exit 1 when one is not set up.");
+        var check = CliOptions.Check(description: "Inspect the skills link, core.hooksPath and the enrolment without changing any; exit 1 when one is not set up.");
+        var withdraw = new Option<bool>("--withdraw") { Description = "Take back this repository's enrolment for your user account, and do nothing else." };
         var launcher = new Option<string?>("--launcher") { Description = "Install or refresh the native puck launcher in this PATH directory." };
-        var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills and point core.hooksPath at .githooks.", name: Verb) { check, launcher };
+        var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills, point core.hooksPath at .githooks, and enroll the repository.", name: Verb) { check, launcher, withdraw };
 
         command.Detail(detail: """
-            Use: puck setup [--check | --launcher <directory>]
+            Use: puck setup [--check | --launcher <directory> | --withdraw]
             --launcher installs the PATH command only: the native reader, and beside it this CLI as the build
             helper a cache miss falls back to. Repeat only when the launcher protocol changes.
             Run it once in each checkout or worktree. It creates .agents/skills pointing at the checkout's
@@ -35,6 +37,10 @@ public static partial class SetupCommand {
             core.hooksPath to .githooks, so the tracked hooks run (they refuse a direct push to main, a force
             push and Co-Authored-By trailers). Git keeps that setting in the repository's own configuration,
             which every worktree shares, and each worktree resolves the relative path against itself.
+            It also enrolls the repository for your user account: every Puck engine you run may then build the Rust
+            guests under its wasm/ and load the native extensions installed in its extensions/. All its worktrees
+            are covered, new ones included, and no other folder is. An engine built in a checkout trusts that
+            checkout without this. --withdraw takes the enrolment back.
             A correct link and setting are left alone, so it is safe to run again. An ordinary file or directory
             at .agents/skills, a link aimed elsewhere, or a local core.hooksPath naming another directory is
             refused and left as it is; so is a checkout with no .claude/skills or no .githooks. It never edits
@@ -42,26 +48,62 @@ public static partial class SetupCommand {
             Exit codes: 0 set up (with --check: already set up); 1 --check found the link or the setting
             missing or wrong; 2 refused (something was in the way, or git could not be asked).
             """);
-        command.SetAction(action: (parse, cancellationToken) => (parse.GetValue(option: launcher) is { } directory)
+        command.SetAction(action: (parse, cancellationToken) => parse.GetValue(option: withdraw)
+            ? ((parse.GetValue(option: check) || (parse.GetValue(option: launcher) is not null))
+                ? Task.FromResult(result: CliExit.Refuse(verb: Verb, what: "--withdraw", why: "cannot be combined with another option"))
+                : Task.FromResult(result: Withdraw(root: RepositoryPaths.RequireRoot(), trust: WorldFolderTrust.Process)))
+            : (parse.GetValue(option: launcher) is { } directory)
             ? (parse.GetValue(option: check)
                 ? Task.FromResult(result: CliExit.Refuse(verb: Verb, what: "--launcher", why: "cannot be combined with --check"))
                 : installLauncher(arg1: RepositoryPaths.RequireRoot(), arg2: directory, arg3: cancellationToken))
-            : RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot()));
+            : RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot(), trust: WorldFolderTrust.Process));
 
         return command;
     }
-    /// <summary>Sets up, or with <paramref name="check"/> inspects, the skills link and the hooks path of one checkout.</summary>
+    /// <summary>Sets up, or with <paramref name="check"/> inspects, the skills link, the hooks path and the enrolment of one
+    /// checkout.</summary>
     /// <param name="root">The checkout's top level.</param>
+    /// <param name="trust">The user's enrolments.</param>
     /// <param name="check">Whether to inspect without writing.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
-    /// <returns><see cref="CliExit.Success"/> when both are set up; <see cref="CliExit.Failed"/> when
-    /// <paramref name="check"/> finds either missing or wrong; <see cref="CliExit.Refused"/> when something is in the
+    /// <returns><see cref="CliExit.Success"/> when all are set up; <see cref="CliExit.Failed"/> when
+    /// <paramref name="check"/> finds one missing or wrong; <see cref="CliExit.Refused"/> when something is in the
     /// way or git cannot be asked.</returns>
-    public static async Task<int> RunAsync(string root, bool check, CancellationToken cancellationToken = default) {
+    public static async Task<int> RunAsync(string root, bool check, WorldFolderTrust trust, CancellationToken cancellationToken = default) {
+        ArgumentNullException.ThrowIfNull(argument: trust);
+
         var link = Link(check: check, root: root);
         var hooks = await HooksAsync(cancellationToken: cancellationToken, check: check, root: root).ConfigureAwait(continueOnCapturedContext: false);
 
-        return Math.Max(val1: link, val2: hooks);
+        return Math.Max(val1: Math.Max(val1: link, val2: hooks), val2: Enroll(check: check, root: root, trust: trust));
+    }
+
+    private static int Enroll(string root, bool check, WorldFolderTrust trust) {
+        const string What = "the enrolment";
+
+        if (check) {
+            if (!trust.IsEnrolled(checkout: root)) { return Wrong(check: check, what: What, why: "this repository is not enrolled for your user account; run puck setup."); }
+            Console.Out.WriteLine(value: "setup: this repository is enrolled.");
+
+            return CliExit.Success;
+        }
+        try {
+            Console.Out.WriteLine(value: $"setup: enrolled {trust.Enroll(checkout: root)}: engines you run may build its Rust guests and load its extensions (puck setup --withdraw takes it back).");
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            return CliExit.Refuse(verb: Verb, what: What, why: error.Message);
+        }
+
+        return CliExit.Success;
+    }
+    private static int Withdraw(string root, WorldFolderTrust trust) {
+        try {
+            trust.Withdraw(checkout: root);
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            return CliExit.Refuse(verb: Verb, what: "--withdraw", why: error.Message);
+        }
+        Console.Out.WriteLine(value: "setup: this repository is no longer enrolled. An engine built in one of its checkouts still trusts that repository, whose code it is.");
+
+        return CliExit.Success;
     }
 
     // What one step found wrong: under --check it is drift (1); a step that cannot set itself up is refused (2).

@@ -89,11 +89,11 @@ public sealed partial class WorldSiloHost {
                         row.Server.IsRetiring ||
                         !m_rows.TryGetValue(key: row.Name, value: out var bookkeeping)
                     ) { throw new InvalidOperationException(message: "World is inactive or retiring."); }
-                    // Compare the activation's binding: a recovered checkpoint may advertise the prior deployment.
+                    // Compare the activation's binding: a recovered checkpoint may advertise the prior deployment. The
+                    // listener is the silo document's, so nothing a published world says moves it.
                     if (
                         (row.Federation.Subject != FederationSubject(definition: definition!, world: identity.World)) ||
-                        (row.ListenEndpoint != definition!.Host.Listen) ||
-                        (row.AdvertisedEndpoint != definition.Host.Authority)
+                        (row.AdvertisedEndpoint != definition!.Host.Authority)
                     ) {
                         throw new InvalidOperationException(message: "Changing a world's network binding requires a fresh activation.");
                     }

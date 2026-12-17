@@ -1045,10 +1045,11 @@ public static class WorldBootComposition {
             ) {
                 ConsoleLink = sp.GetRequiredService<WorldConsoleServerLink>(),
                 // The boot row's door is the process's one peer endpoint, which WorldPeerListenerService binds to the
-                // resolved listen (--listen over host.listen): world.peers and a transfer's source endpoint read the
-                // live listener through it.
+                // endpoint --listen allowed: world.peers and a transfer's source endpoint read the live listener through
+                // it.
                 Door = sp.GetRequiredService<WorldPeerHost>(),
                 ListenEndpoint = sp.GetRequiredService<WorldHostSettings>().Listen,
+                ListenWithheld = sp.GetRequiredService<WorldHostSettings>().ListenWithheld,
                 Tape = sp.GetRequiredService<WorldReplayTape>(),
                 History = sp.GetRequiredService<WorldHistory>(),
             };
@@ -1129,7 +1130,8 @@ public static class WorldBootComposition {
             sp.GetRequiredService<WorldCaptureScheduler>(),
             sp.GetService<WorldRenderProbe>(),
             () => Path.GetFullPath(path: sp.GetRequiredService<WorldDefinitionSource>().SourcePath),
-            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
+            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>(),
+            notices: () => sp.GetRequiredService<WorldHostNotices>().Lines
         ));
         services.AddSingleton<ICommandModule>(implementationFactory: static sp => sp.GetRequiredService<WorldControlCommandModule>());
 
@@ -1623,14 +1625,14 @@ public static class WorldBootComposition {
         services.AddSingleton<ICommandModule, WorldOffscreenCommandModule>();
         services.AddSingleton<ICommandModule, WorldShaderReloadCommandModule>();
 
-        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource>(configureOptions: static (options, hostSettings, source) => {
+        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource, WorldHostNotices>(configureOptions: static (options, hostSettings, source, notices) => {
             options.Height = ((uint)hostSettings.Height);
             options.IconPath = ResolveAuthoredIcon(
                 icon: hostSettings.Icon,
                 documentPath: source.SourcePath
             );
             options.Mode = NativeWindowMode.PlatformWindow;
-            options.Title = (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle);
+            options.Title = notices.TitleOf(title: (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle));
             options.Width = ((uint)hostSettings.Width);
         });
 
@@ -1750,7 +1752,7 @@ public static class WorldBootComposition {
     public static IServiceCollection AddWorldPresentation(this IServiceCollection services, bool hostsOnDirectX, bool physicalDevices) {
         ArgumentNullException.ThrowIfNull(argument: services);
 
-        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource>(configureOptions: static (options, hostSettings, source) => {
+        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource, WorldHostNotices>(configureOptions: static (options, hostSettings, source, notices) => {
             options.Height = ((uint)hostSettings.Height);
             // The world draws its own pointer (CursorWriter); the OS cursor stays hidden over the client area.
             options.HideMouseCursor = true;
@@ -1760,7 +1762,7 @@ public static class WorldBootComposition {
             );
             options.Mode = NativeWindowMode.PlatformWindow;
             options.StartFullscreen = hostSettings.Fullscreen;
-            options.Title = (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle);
+            options.Title = notices.TitleOf(title: (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle));
             options.Width = ((uint)hostSettings.Width);
         });
         services.AddSingleton(implementationFactory: static sp => new PresentationOptions {

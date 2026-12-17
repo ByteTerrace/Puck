@@ -9,6 +9,7 @@ internal static class WorldOwnedWorldRegistration {
     /// <summary>Registers the owned-world directory and its live identity views.</summary>
     public static IServiceCollection AddWorldOwnedWorlds(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(argument: services);
+        services.AddSingleton<WorldHostNotices>();
         services.AddSingleton(implementationFactory: static serviceProvider => {
             var definition = serviceProvider.GetRequiredService<WorldDefinitionSource>().Definition;
             var catalog = serviceProvider.GetRequiredService<WorldMachineCatalog>();
@@ -39,7 +40,7 @@ internal static class WorldOwnedWorldRegistration {
                 exclusive: true
             );
 
-            Console.Error.WriteLine(value: $"[identity] loaded {worlds.All.Count} owned worlds from {directory}{(worlds.ReadOnly ? " read-only: another process holds this account, so nothing this process does to a character is saved" : string.Empty)}");
+            Console.Error.WriteLine(value: $"[identity] loaded {worlds.All.Count} owned worlds from {directory}{(worlds.ReadOnly ? " read-only" : string.Empty)}");
             return worlds;
         });
         return services;

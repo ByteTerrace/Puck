@@ -24,10 +24,11 @@ once per machine. Run the following once per clone and once per linked worktree:
 puck setup
 ```
 
-[`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does both halves of a checkout's setup:
+[`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does the whole of a checkout's setup:
 
 - **`core.hooksPath`** points at the tracked `.githooks/`, which blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
 - **`.agents/skills`** becomes the gitignored link to `.claude/skills`, so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
+- **The repository is [enrolled](reference/world-folder-trust.md#enrolled-checkouts)** for your user account, so an installed engine may build its Rust guests and load its extensions too. Engines built in the repository need no enrolment.
 
 Use `puck` for every checkout, including after edits, pulls and branch switches.
 The launcher and MCP front share immutable builds under the common Git directory.

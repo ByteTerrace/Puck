@@ -137,7 +137,7 @@ public sealed class WorldOwnedWorlds : IDisposable {
             m_accountLock = TryLockAccount(directory: directory, reason: out var lockReason);
             if (m_accountLock is null) {
                 m_persist = false;
-                ReadOnly = true;
+                ReadOnlyReason = lockReason;
                 Narrate(text: $"[identity] the account is open read-only: {lockReason}, so this process saves no character");
             }
         }
@@ -260,8 +260,12 @@ public sealed class WorldOwnedWorlds : IDisposable {
         }
     }
 
-    /// <summary>Gets a value indicating whether another process holds this account, so this catalog saves nothing.</summary>
-    public bool ReadOnly { get; }
+    /// <summary>Gets a value indicating whether this account could not be opened for writing, so this catalog saves
+    /// nothing.</summary>
+    public bool ReadOnly => (ReadOnlyReason is not null);
+    /// <summary>Gets why this account is read-only, such as another process holding it, or <see langword="null"/> when this
+    /// catalog saves.</summary>
+    public string? ReadOnlyReason { get; }
 
     /// <summary>Releases the account's cross-process lock, when this catalog took one, so another catalog over the same
     /// directory (the next host in this process, or another process) can become its writer. Every save this catalog

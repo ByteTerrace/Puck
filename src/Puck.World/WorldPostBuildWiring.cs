@@ -254,6 +254,13 @@ public static class WorldPostBuildWiring {
             consoleSessions.RecordAdministrativeEcho(message: message, refused: refused);
         };
 
+        // What this run withholds reaches the person where a late refusal does, the console row and the toast, and
+        // standard error, which is all a headless run has. The window's title carries the account's for the whole run.
+        foreach (var notice in services.GetRequiredService<WorldHostNotices>().Lines) {
+            report(arg1: notice, arg2: true);
+            Console.Error.WriteLine(value: notice);
+        }
+
         services.GetRequiredService<WorldSourceWatch>().Report = report;
         // A session screen its authority refused tells the author why, once, in the same place a reload's refusal does.
         services.GetRequiredService<WorldScreenBinder>().Report = report;

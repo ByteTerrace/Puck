@@ -51,8 +51,8 @@ public static class WorldSiloApplication {
             ? WorldConsoleCommands.For(definition: definition)
             : AuthoredCommandSet.Empty);
     }
-    /// <summary>Runs the ordinary silo with the extensions installed in --extensions-dir, or in the default
-    /// directories when it is absent.</summary>
+    /// <summary>Runs the ordinary silo with the extensions installed in the directories --extensions-dir names, or in the
+    /// ones every host searches when it is absent (<see cref="WorldFolderTrust.ExtensionDirectories"/>).</summary>
     /// <param name="args">The silo's ordinary command-line arguments.</param>
     /// <param name="cancellationToken">Stops the host through its normal lifecycle.</param>
     /// <returns>The process exit code.</returns>
@@ -61,9 +61,10 @@ public static class WorldSiloApplication {
             DefaultValueFactory = static _ => null,
             Description = "The silo document (puck.silo.configuration.v1) to load. Required.",
         };
-        var extensionsDirOption = new Option<string?>(name: "--extensions-dir") {
-            DefaultValueFactory = static _ => null,
-            Description = "Optional path to the one extensions directory to search. Defaults to ./extensions and <app>/extensions.",
+        var extensionsDirOption = new Option<string[]>(name: "--extensions-dir") {
+            Arity = ArgumentArity.OneOrMore,
+            DefaultValueFactory = static _ => [],
+            Description = "A directory of native extensions to load, each as <name>/<name>.dll, in place of the ones beside this program and in the checkout it was built in. Repeat it for several. The current directory is never searched.",
         };
         var mcpOption = new Option<string?>(name: "--mcp") {
             DefaultValueFactory = static _ => null,
@@ -94,13 +95,10 @@ public static class WorldSiloApplication {
 
             return 1;
         }
-        var extensionsDirectory = parseResult.GetValue(option: extensionsDirOption);
+        var extensionsDirectories = (parseResult.GetValue(option: extensionsDirOption) ?? []);
 
-        if (
-            (extensionsDirectory is not null) &&
-            !Directory.Exists(path: extensionsDirectory)
-        ) {
-            Console.Error.WriteLine(value: $"--extensions-dir '{extensionsDirectory}' does not exist.");
+        if (extensionsDirectories.FirstOrDefault(predicate: static directory => !Directory.Exists(path: directory)) is { } absent) {
+            Console.Error.WriteLine(value: $"--extensions-dir '{absent}' does not exist.");
 
             return 1;
         }
@@ -109,10 +107,7 @@ public static class WorldSiloApplication {
         WorldMachineCatalog machineCatalog;
 
         try {
-            extensions = ComposeExtensions(directories: ((extensionsDirectory is null)
-                ? PuckExtensionDiscovery.DefaultDirectories()
-                : [extensionsDirectory]
-            ));
+            extensions = ComposeExtensions(directories: WorldFolderTrust.Process.ExtensionDirectories(named: extensionsDirectories));
             machineCatalog = WorldMachineCatalog.From(extensions: extensions);
         } catch (Exception error) when ((error is PuckExtensionException or ArgumentException)) {
             Console.Error.WriteLine(value: $"[silo] extensions refused: {error.Message}");

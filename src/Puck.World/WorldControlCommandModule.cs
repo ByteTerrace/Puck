@@ -8,7 +8,7 @@ namespace Puck.World;
 // The module owns the endpoint's lifetime. Text source resolution is deferred to avoid the source -> registry ->
 // modules -> source DI cycle; no worker starts until the operator explicitly opts in, through the console or the
 // --control launch option.
-internal sealed class WorldControlCommandModule(Func<TextCommandSource> source, WorldCaptureScheduler captureScheduler, WorldRenderProbe? probe, Func<string?>? world = null, IMeasurementState? measurement = null) : ICommandModule, IAsyncDisposable, IDisposable {
+internal sealed class WorldControlCommandModule(Func<TextCommandSource> source, WorldCaptureScheduler captureScheduler, WorldRenderProbe? probe, Func<string?>? world = null, IMeasurementState? measurement = null, Func<IReadOnlyList<string>>? notices = null) : ICommandModule, IAsyncDisposable, IDisposable {
     private readonly Lock m_gate = new();
 
     private LocalControlServer? m_server;
@@ -77,7 +77,7 @@ internal sealed class WorldControlCommandModule(Func<TextCommandSource> source, 
                     target: (probe?.Root ?? throw new InvalidOperationException(message: "Capture requires an initialized offscreen or windowed renderer."))
                 ),
                 measurement: measurement
-            ), world: world?.Invoke());
+            ), notice: ((notices?.Invoke() is { Count: > 0 } lines) ? string.Join(separator: '\n', values: lines) : null), world: world?.Invoke());
 
             return m_server.AttachmentPath;
         }

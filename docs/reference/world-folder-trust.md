@@ -1,0 +1,74 @@
+# What a world folder may do
+
+A world is data someone else may have written. Opening one, from a download or
+a peer, lets it do nothing on the machine that the person did not allow. One
+type decides: `WorldFolderTrust` in `Puck.Abstractions`. The World, the silo and
+the CLI ask it, and nothing a world folder holds changes its answers. They come
+from where the running engine sits, from launch options and host configuration,
+and from the checkouts the person enrolled. A refusal says what is missing and
+how to allow it.
+
+| A folder would | It happens when | Otherwise |
+|---|---|---|
+| Load native [extensions](extensions.md) | They are installed beside the engine, in the checkout it was built in, or in a folder named with `--extensions-dir`. The CLI adds the enrolled checkout it is run in. | They are not looked for. The current directory is never searched for its own sake. |
+| Have its Rust guests built | Its `wasm/` is at the top of an [enrolled checkout](#enrolled-checkouts). | A module file that is there is the module. Without one, a cached product of exactly those sources is used, or the load is refused. No build script runs. |
+| Listen for network connections | The person passed `--listen <ip:port>`, or the silo document's row names `listen`. | The world runs without it. Standard error, `world.status` and `world.peers` give the endpoint it asked for and what to write to allow it. |
+| Be written to by a save | The file is in the person's own folder or a checkout. | A file of an installed release is refused before anything is written, an import included, with the place the person's own copy would go. |
+
+A document's `host.listen` is therefore a request. `world.save`,
+`world.save.state`, the `save` rule effect, `world.flag` and `world.slice.save`
+all take the same door, and a path is judged by where it lands once its links
+are followed.
+
+## Enrolled checkouts
+
+A checkout is a directory holding `Puck.slnx`. It is enrolled when either holds:
+
+- It shares its git repository with the checkout the running engine was built
+  in, whose code the person already runs. This needs no step and no prompt, and
+  covers every worktree, ones made later included.
+- The person enrolled its repository with
+  [`puck setup`](cli.md#puck-setuppreparing-a-checkout). Every engine that user
+  runs then trusts it, an installed one included. `puck setup --withdraw` takes
+  it back.
+
+Only what git records inside the repository makes a folder a worktree of it
+(`.git/worktrees/<name>/gitdir` names the folder back). A folder whose `.git`
+file merely points at someone's repository stays a stranger, and so does a
+folder unpacked inside an enrolled checkout. The check reads files and never
+starts git, which would read the folder's own configuration.
+
+Enrolments are one file each in `checkouts` under the per-user Puck directory.
+A World the CLI builds runs from the per-user build store rather than its
+checkout, so the CLI records the checkout it came from, and names the checkout's
+`extensions/` to it. It records only a checkout it already trusts.
+
+## What else a folder cannot do
+
+- **Supply programs.** A child process named without a path (`git`, `dotnet`) is
+  found beside this program or on `PATH`, never in the current directory, which
+  Windows and .NET would search first.
+- **Supply compiled products.** Prewarmed shaders, firmware and guests are read
+  from `derived/` beside the engine alone.
+- **Choose where captures go.** `captures.directory` stays inside the world's own
+  folder. `--capture-dir` names any.
+- **Reach another computer by a path.** On Windows a document, an import or a
+  shader include that names a network path is refused, because opening one signs
+  in there as the person. A world opened from a share may name files on that
+  share.
+
+## What this does not cover
+
+- A folder that is a whole Puck checkout. `puck` run inside one builds and runs
+  that checkout's own CLI, as `dotnet build` there would.
+- A document can read any other file of this machine by its full path, and can
+  show the camera or a window as a screen source.
+- A world with a signing identity dials the authorities its documents name.
+
+## An account in use
+
+One engine at a time writes an account. A second opens it read-only and keeps
+none of what happens to its characters. `WorldHostNotices` holds that statement,
+and it is in the window's title for as long as the window is open, in a toast
+and the console as the World starts, in `world.status`, and in the Operator's
+`puck_worlds` and `puck_world_start` answers as `notice`.

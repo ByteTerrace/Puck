@@ -29,7 +29,7 @@ namespace Puck.World;
 /// one — and that identity is not a formality: <see cref="WorldServer"/>'s per-section <see cref="WorldCapability.Mutate"/>
 /// grant check applies to EVERY submitted mutation regardless of which module produced it, so revoking a
 /// principal's grant over a section refuses that principal's writes here exactly like any other's.</para></remarks>
-internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink link, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldRenderSettings renderSettings, Client.WorldAudioDirector audioDirector, PresentPacingControl pacing, Client.WorldBindingBarVisibility bindingBarVisibility, Client.WorldTextCatalog textCatalog, WorldMachineCatalog machineCatalog, WorldScheduleRoot scheduleRoot, WorldReload reload, Client.WorldSeatAuthorityRouter seatRouter) : ICommandModule {
+internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink link, WorldDeferredVerbEchoes echoes, WorldDefinitionSource definitionSource, WorldRenderSettings renderSettings, Client.WorldAudioDirector audioDirector, PresentPacingControl pacing, Client.WorldBindingBarVisibility bindingBarVisibility, Client.WorldTextCatalog textCatalog, WorldMachineCatalog machineCatalog, WorldScheduleRoot scheduleRoot, WorldReload reload, Client.WorldSeatAuthorityRouter seatRouter, WorldHostNotices notices) : ICommandModule {
     private static readonly CommandForms WorldKitDefaultForms = CommandForms.Of(verb: "world.kit.default", "<name>");
     private static readonly CommandForms WorldGrantSetForms = CommandForms.Of(verb: "world.grant.set", WorldGrantCommandModule.GrantForm);
     private static readonly CommandForms WorldGrantRemoveForms = CommandForms.Of(verb: "world.grant.remove", WorldGrantCommandModule.RevokeForm);
@@ -506,7 +506,7 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.status",
-            description: "Reports the live world definition and journal state (Immediate; the stdin barrier makes it read the settled state after any pending mutation): source path, the source file's basis (its composition template, or none — peeked from the file, the one truth for derivation), schema, row counts, the simulation rate, correction/producer/audio policy (including the mixer's half-radius curve sample), the declared medium field names (or none), for the operator a cheap session-drift hint and dirty = journal length (the authority's edit history, which a recipient's status omits), undo and redo = how many of the acting principal's own edits world.undo and world.redo can reach, and journal-depth = host.journalDepth (0 opts into unbounded history). Session drift is separate from dirty: a saved-bytes-only world.save leaves the in-memory definition unchanged, so session drift honestly persists past a save.",
+            description: "Reports the live world definition and journal state (Immediate; the stdin barrier makes it read the settled state after any pending mutation): source path, for the host's own console whether the account is saved or read-only (and why, and what to do), the source file's basis (its composition template, or none — peeked from the file, the one truth for derivation), schema, row counts, the simulation rate, correction/producer/audio policy (including the mixer's half-radius curve sample), the declared medium field names (or none), for the operator a cheap session-drift hint and dirty = journal length (the authority's edit history, which a recipient's status omits), undo and redo = how many of the acting principal's own edits world.undo and world.redo can reach, and journal-depth = host.journalDepth (0 opts into unbounded history). Session drift is separate from dirty: a saved-bytes-only world.save leaves the in-memory definition unchanged, so session drift honestly persists past a save.",
             handler: (context, args) => {
                 if (CommandResult.RequireNoArguments(
                     args: args,
@@ -584,12 +584,14 @@ internal sealed class WorldMutationCommandModule(WorldServer server, IServerLink
 
                 var machineFaults = (isOperator ? string.Concat(values: server.Machines.InstanceNames.Select(selector: name => server.Machines.InstanceState(name: name))
                     .Where(predicate: state => (state?.Fault is not null)).Select(selector: state => $" machine {state!.Value.Name} {state.Value.Status}: {state.Value.Fault}")) : string.Empty);
-                var provenance = (isHost ? $" source {source} imports {imports} documents {documents}" : string.Empty);
+                var provenance = (isHost ? $" source {source} account {((notices.Account is null) ? "saved" : "read-only")} imports {imports} documents {documents}" : string.Empty);
+                // What this run withholds is the person's to act on, so each notice is a line of its own.
+                var withheld = (isHost ? string.Concat(values: notices.Lines.Select(selector: static line => (Environment.NewLine + line))) : string.Empty);
                 var sleeping = (isOperator ? $" sleeping {server.Population.SleepingCount}" : string.Empty);
 
                 return new CommandResult(Output: string.Create(
                     provider: CultureInfo.InvariantCulture,
-                    handler: $"[world.status:{provenance} schema {definition.Schema} rate {definition.SimulationRateHz}Hz kits {definition.Kits.Count} body-programs {definition.BodyMotionPrograms.Count} screens {definition.Screens.Count} cameras {definition.Cameras.Count} creations {definition.Creations.Count} placements {definition.Placements.Count} maxSmoothError {definition.Motion.MaxSmoothError:0.###} medium {medium} audio-curve {definition.Audio.DefaultCurve} half-radius-gain {halfRadiusGain:0.#####}{sleeping}{journal} undo {undoable} redo {redoable} journal-depth {journalDepthText}{machineFaults}]"
+                    handler: $"[world.status:{provenance} schema {definition.Schema} rate {definition.SimulationRateHz}Hz kits {definition.Kits.Count} body-programs {definition.BodyMotionPrograms.Count} screens {definition.Screens.Count} cameras {definition.Cameras.Count} creations {definition.Creations.Count} placements {definition.Placements.Count} maxSmoothError {definition.Motion.MaxSmoothError:0.###} medium {medium} audio-curve {definition.Audio.DefaultCurve} half-radius-gain {halfRadiusGain:0.#####}{sleeping}{journal} undo {undoable} redo {redoable} journal-depth {journalDepthText}{machineFaults}]{withheld}"
                 ));
             }
         );

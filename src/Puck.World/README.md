@@ -148,7 +148,9 @@ participants.
 World composes both Gaming Brick forges, the Gaming Deck forge and
 `WorldServerExtension` as built-ins and discovers the rest (`Puck.World.Azure`
 among them) from
-`extensions` under the working directory and beside the executable; an
+`extensions` beside the executable and in the checkout it was built in, or from
+the directories `--extensions-dir` names instead
+([what a world folder may do](../../docs/reference/world-folder-trust.md)); an
 installation it cannot use refuses the boot by name. Imported world content
 cannot enable cloud access by itself.
 
@@ -331,7 +333,7 @@ world and GPU scene state. A compile error or failed validation keeps the
 previous set. See the [shader reload contract](../Puck.SdfVm/README.md#reload-compiled-shaders)
 for scope and binding-layout limits; `world.reload` remains the world-document verb.
 
-**Networking.** `--listen <ip:port>` (or the document's `host.listen`) binds
+**Networking.** `--listen <ip:port>` binds
 the QUIC peer endpoint (`WorldPeerHost`) so a remote peer can join the same
 ordered domain a local script drives; `--connect <ip:port>` keeps the normal
 world/presentation composition while its local seats are authorized and driven
@@ -343,12 +345,14 @@ own, which its identity and federation signing subject take. So one document
 that declares no namespace boots both halves of a pair, each run naming the
 same one. A remote that proves another namespace is refused, and a client that
 names none either way refuses the join by name. Listening and connecting may coexist on the shared
-`Puck.Networking.Peers.Peer`; neither is enabled by default. The listener binds
+`Puck.Networking.Peers.Peer`; neither is enabled by default. A document's
+`host.listen` is a request: without `--listen` the world runs, no socket opens,
+and the World says which endpoint to pass to allow it. The listener binds
 while the host starts and narrates `[world.listen: bound <ip:port> …]`; port 0
 binds any free port, and that line names the one bound. An endpoint that is not
 an `ip:port` pair refuses the boot with exit 1, and one this host cannot bind
 exits 2 as described under the exit codes above. A local run names `127.0.0.1`
-(or `::1`); only a deployment's document names `0.0.0.0`. On Windows, msquic
+(or `::1`); only a deployment names `0.0.0.0`. On Windows, msquic
 still opens the listener's UDP port on every interface whatever address the
 endpoint names, so a QUIC door can raise a firewall prompt that the address does
 not prevent. Windows asks once per executable image path, so start a listening
@@ -407,7 +411,7 @@ Puck.Launcher.Stub.exe --world worlds/debug --cache-dir cache --connect play.puc
 
 A source build uses the generated authentication configuration from the deployed
 [Puck world release](../../docs/contributing.md)
-and needs the provider installed in its `extensions/` directory:
+and needs the provider installed in the checkout's `extensions/` directory:
 
 ```text
 dotnet run --project src/Puck.World -c Release -- --connect play.puck.byteterrace.com:7825 --authentication-config-file /path/to/world-authentication.json
@@ -1410,7 +1414,8 @@ advancing `state` row/cell settles to its live value with its projected epoch
 reset to 0, so a reload resumes exactly where the save observed it instead of
 reading frozen. The live document itself is never touched. A world with
 `imports` saves as a delta over them. `world.status` reports the
-caller's disclosed counts and parameters; source, process accounting, sleeping
+caller's disclosed counts and parameters; whether the account is saved or
+read-only, what the run withholds, source, process accounting, sleeping
 count, machine faults, drift and journal length are operator-only. `world.imports` reads back the whole
 import composition graph in merge order, each import with the alias
 it composed under (see
@@ -1424,7 +1429,9 @@ compile-time `for` or module-generated row refuses by name; edit its generator
 or save a JSON target that imports the source as its defaults. A live duplicate must
 receive an authored id before it can be saved as source.
 An explicit new `.puck` target is printed from the snapshot. A refused save
-leaves the file and undo journal intact.
+leaves the file and undo journal intact. A file of an installed release, an
+import included, is never written; the refusal says where
+[your own copy](../../docs/reference/world-folder-trust.md) would go.
 
 Booting a local authority from a `.puck` source enables `world.watch` under
 the console operator. `world.watch on` watches the loaded source's compile and composition inputs,

@@ -535,6 +535,7 @@ public static partial class AzureCommand {
             world: HostedWorldName
         );
 
+        silo["worlds"]![0]!["listen"] = $"{DeploymentListenAddress}:{Port}";
         silo["stateDir"] = Path.Combine(path1: fixture, path2: "state");
         silo["lifecycle"] = new JsonObject {
             ["healthPort"] = 8081,

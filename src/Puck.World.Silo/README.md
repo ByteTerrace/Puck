@@ -28,8 +28,8 @@ before the hand-off and its neighbours as of the previous collect, so every
 count gives the same state.
 
 Optional capabilities are installed [extensions](../../docs/reference/extensions.md),
-discovered from `--extensions-dir`, or from `extensions` under the working
-directory and beside the silo when it is absent; the silo's one built-in
+discovered from the directories `--extensions-dir` names, or from `extensions`
+beside the silo and in the checkout it was built in when it is absent; the silo's one built-in
 contributes `directory` storage. An installation it cannot use, or a conflict
 between extensions, refuses startup by name. The silo exposes fixed-row Console
 sessions as `IControlSessionHost`; it has no MCP project or package dependency.
@@ -101,9 +101,13 @@ The health listener binds `healthAddress`, an IP literal that defaults to
 firewall prompt. A deployment whose load balancer probes the health port names
 its interface instead: the Azure deployment writes `0.0.0.0` into the silo
 document it composes ([deployment](../../docs/contributing.md)).
-Orleans clustering stays on loopback. A row's QUIC door listens on its world's
-`host.listen`, with the
-[msquic limitation on Windows](../Puck.World/README.md#usage) that the
+Orleans clustering stays on loopback. A row's QUIC door listens where the silo
+document allows it, the row's `listen` (an `ip:port`). A published world's own
+`host.listen` is a request: a row without `listen` activates with no door, and
+standard error and `world.peers` say which endpoint to give it
+([what a world folder may do](../../docs/reference/world-folder-trust.md)).
+`host.authority` stays the world's. The
+[msquic limitation on Windows](../Puck.World/README.md#usage) applies: the
 address does not narrow the sockets it opens.
 
 A hosted world document arrives from the store as bytes, so it has no file to
@@ -441,10 +445,10 @@ operator setup.
 Hosted neighbour definitions must already be composed and use canonical world
 file names. `puck assemble worlds --hosted` composes the primary world and its references with the
 engine composer, rebasing nested machine asset paths to the shared worlds
-directory. A colocated row with neither `host.authority` nor `host.listen` signs
+directory. A colocated row with neither `host.authority` nor a `listen` signs
 as its stable instance name, matching `WorldServer.AuthorityIdentity`, and opens
 no socket. A listening row must advertise `host.authority`. The official package
-binds the primary endpoint while retaining local-only neighbours.
+names the primary's endpoint, the deployment's silo document allows it, and the neighbours stay local-only.
 Checkpoint recovery preserves the running world's state and
 embedded definition; CI does not erase checkpoints to apply authored changes.
 

@@ -192,12 +192,11 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "Override the world's boot shape: a bare flag (or 'true') boots headless (no window/GPU/swapchain/audio device — the authoritative server, console, and tape only); 'false' forces windowed. Absent uses the world document's host.presentation.",
     };
-    // A DEVELOPER REFLECTION of the document's host.listen field (the QUIC socket door), not a separate product: absent
-    // lets the document decide (null = loopback-only, never opens a socket); an explicit value binds a QUIC listener for
-    // this run only.
+    // The person's own choice, never the document's: a document's host.listen is a request, which a boot without this
+    // option reports and does not open (WorldFolderTrust.Listener).
     var listenOption = new Option<string?>(name: "--listen") {
         DefaultValueFactory = static _ => null,
-        Description = "Override the QUIC listen endpoint (an \"ip:port\" pair, e.g. 127.0.0.1:7777). Absent uses the world document's host.listen (null = loopback-only, never opens a socket).",
+        Description = "Listen for peers on this endpoint (an \"ip:port\" pair, e.g. 127.0.0.1:7777). Absent, no socket opens: a world that asks for one (host.listen) runs without it, and standard error says which endpoint to pass here to allow it.",
     };
     // NOT a host.* reflection — connecting is inherently this one run's initial transport target. It selects the
     // remote authority beneath the normal boot composition; rendering, commands, input, and routing remain unchanged.
@@ -267,6 +266,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "A test/ops-only override for the release-source directory and the trust anchor (ReleaseSourceDirectory/TrustAnchor*) — see Puck.Launcher.Release.SelfUpdateConfigFile. Absent, self-update runs against an empty release source and the refusing build-time placeholder trust anchor.",
     };
+    // Native code runs with this process's full rights, so only the person names where it loads from.
+    var extensionsDirOption = new Option<string[]>(name: "--extensions-dir") {
+        Arity = ArgumentArity.OneOrMore,
+        DefaultValueFactory = static _ => [],
+        Description = "A directory of native extensions to load, each as <name>/<name>.dll, in place of the ones beside this program and in the checkout it was built in. Repeat it for several. Neither the current directory nor a world's folder is ever searched.",
+    };
     // Deployment authority, like the federation key and update trust configuration; never world-authored input.
     var extensionsConfigFileOption = new Option<string?>(name: "--extensions-config-file") {
         Description = "Host-approved service extension composition (puck.world.extensions.v1). Absent disables external services. The file selects installed provider types, bindings, grants, and state connections; it never loads executable code.",
@@ -329,6 +334,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         storageConfigFileOption,
         updateConfigFileOption,
         extensionsConfigFileOption,
+        extensionsDirOption,
         userIdOption,
         widthOption,
         worldOption,
@@ -471,9 +477,15 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // immutable machine catalog that runtime machine construction receives, including optional installed extensions.
     PuckExtensionSet extensions;
     WorldMachineCatalog machineCatalog;
+    var namedExtensions = (parseResult.GetValue(option: extensionsDirOption) ?? []);
 
+    if (namedExtensions.FirstOrDefault(predicate: static directory => !Directory.Exists(path: directory)) is { } absentExtensions) {
+        Console.Error.WriteLine(value: $"--extensions-dir '{absentExtensions}' does not exist.");
+
+        return 1;
+    }
     try {
-        extensions = WorldBootComposition.ComposeExtensions(directories: PuckExtensionDiscovery.DefaultDirectories());
+        extensions = WorldBootComposition.ComposeExtensions(directories: WorldFolderTrust.Process.ExtensionDirectories(named: namedExtensions));
         machineCatalog = WorldMachineCatalog.From(extensions: extensions);
     } catch (Exception error) when ((error is PuckExtensionException or ArgumentException)) {
         Console.Error.WriteLine(value: $"[world.extensions: refused: {error.Message}]");
@@ -624,7 +636,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             ? named
             : Puck.World.WorldDefinitionLoader.FederationSubject(definition: worldSource.Definition)
         );
-        var clientSession = (((connectTarget is not null) && ((parseResult.GetValue(option: listenOption) ?? worldSource.Definition.Host.Listen) is null))
+        var clientSession = (((connectTarget is not null) && (parseResult.GetValue(option: listenOption) is null))
             ? Guid.NewGuid()
             : (Guid?)null
         );
@@ -714,7 +726,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         exitAfterSecondsOverride: parseResult.GetValue(option: exitAfterSecondsOption),
         presentModeOverride: presentModeOverride,
         presentationOverride: presentationOverride,
-        listenOverride: parseResult.GetValue(option: listenOption)
+        allowedListen: parseResult.GetValue(option: listenOption)
     );
     if (parseResult.GetValue(option: unboundedOption)) {
         if (hostSettings.Headless || hostSettings.Offscreen || (presentModeOverride is not (null or PresentMode.Immediate))) {
@@ -740,8 +752,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
 
         return 1;
     }
-    // The document validates host.listen's shape only, and --listen not at all, so the endpoint is parsed here: an
-    // endpoint the peer host cannot parse refuses the boot as configuration, before any host exists to bind it.
+    // --listen is validated nowhere else, so the endpoint is parsed here: one the peer host cannot parse refuses the boot
+    // as configuration, before any host exists to bind it.
     if (
         (hostSettings.Listen is { } listenEndpoint) &&
         !System.Net.IPEndPoint.TryParse(

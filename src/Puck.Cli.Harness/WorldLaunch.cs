@@ -117,6 +117,16 @@ public sealed record WorldLaunchRequest(string Step, string Artifact) {
             OwnerDevices = OwnerDevices,
             StateDirectory = StateDirectory,
         }.Build());
+        // A World build runs from the per-user store, which holds no extensions, so the ones installed in the checkout it is
+        // started for are named to it.
+        if (
+            (Checkout is { } checkout) &&
+            (Path.Combine(path1: checkout, path2: Puck.Abstractions.WorldFolderTrust.ExtensionsDirectoryName) is var extensions) &&
+            Directory.Exists(path: extensions) &&
+            Puck.Abstractions.WorldFolderTrust.Process.IsEnrolled(checkout: checkout)
+        ) {
+            arguments.AddRange(collection: ["--extensions-dir", extensions]);
+        }
         arguments.AddRange(collection: Arguments);
 
         return arguments;
