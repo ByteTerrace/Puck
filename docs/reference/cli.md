@@ -6352,8 +6352,9 @@ The reasons are `converged` (the leg made no commit and succeeded),
 request or an existing successor rules out a second request.
 
 The command prints the source status and exits **0** on acceptance. With
-`--wait` it waits for the source turn, allows up to two minutes for the next
-run to launch, then waits for that run's first turn and prints its status.
+`--wait` it waits for the source turn, allows up to two minutes
+(`AgentRuns.NextLegLaunch`) for the next run to launch (`AgentRuns.NextLegAsync`),
+then waits for that run's first turn and prints its status.
 If the relay is held it prints the source status and stops waiting.
 Exit **0** means that turn succeeded, **1** means it did not succeed or the
 next run did not launch, and **2** means refusal, including a duplicate
