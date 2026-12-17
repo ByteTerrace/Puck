@@ -33,9 +33,13 @@ public static class ToolsRoot {
             .. engine,
         ];
 
+        return ComposeRoot(verbs: verbs, retired: schemaBootstrap ? null : PuckRetiredVerbs.All);
+    }
+
+    private static RootCommand ComposeRoot(IEnumerable<Command> verbs, IReadOnlyList<CliRetiredVerb>? retired) {
         var root = CliRoot.Compose(
             description: "The Puck developer CLI: every repository operation is a verb here.",
-            retired: (schemaBootstrap ? null : PuckRetiredVerbs.All),
+            retired: retired,
             verbs: verbs
         );
 
@@ -57,8 +61,12 @@ public static class ToolsRoot {
 
                 if (checkout is not null) {
                     var engine = (Path.GetFileName(path: CliPaths.Tool) == CliSources.EngineEntry);
-                    var current = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken, engine: engine);
-                    var git = await CliGit.RunAsync(arguments: ["rev-parse", "--verify", "HEAD"], repository: checkout, cancellationToken: cancellationToken, timeout: TimeSpan.FromSeconds(seconds: 5));
+                    var revisionTask = CliGit.RunAsync(arguments: ["rev-parse", "--verify", "HEAD"], repository: checkout, cancellationToken: cancellationToken, timeout: TimeSpan.FromSeconds(seconds: 5));
+                    var currentTask = CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken, engine: engine);
+
+                    await Task.WhenAll(revisionTask, currentTask);
+                    var git = await revisionTask;
+                    var current = await currentTask;
 
                     if (git.ExitCode == 0) { head = git.Stdout.Trim(); }
                     fallback = (current.Key == key) ? "no" : "yes";
@@ -94,7 +102,8 @@ public static class ToolsRoot {
         if (CliBootstrap.SchemaRequested(args: args) && (SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } checkout)) {
             return await CliBootstrap.RunAsync(args: args, checkout: checkout);
         }
-        var root = Create();
+        // A lone version option needs the root's parser and action, but no verb definitions.
+        var root = (args is ["--version"]) ? ComposeRoot(verbs: [], retired: null) : Create();
 
         if (!CliRoot.AcceptsPath(args: args, root: root)) { return CliExit.Refused; }
         var parsed = root.Parse(args: args);
