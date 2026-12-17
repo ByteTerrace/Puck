@@ -10,6 +10,21 @@ public sealed class AgentsVerbLawTests {
 
     private static string StoreRoot() => (AgentRunStore.Of(checkout: Environment.CurrentDirectory)?.Root ?? throw new InvalidOperationException(message: $"{Environment.CurrentDirectory} is in no git repository."));
 
+    [Theory]
+    [InlineData("start")]
+    [InlineData("relay")]
+    public void The_CLI_gets_only_the_arguments_after_the_separator_in_order(string verb) {
+        string[] prefix = ["agents", verb, .. (verb == "start" ? new[] { "--prompt", "go" } : new[] { "run" }), "--cli", "codex"];
+        string[] extra = ["--model", "two words", "--json", "-x", "--flag=value"];
+        var root = SuiteRoot.Create();
+        var parsed = root.Parse(args: [.. prefix, "--", .. extra]);
+        var forwarded = Assert.Single(parsed.CommandResult.Command.Arguments.OfType<CliForwardedArgument>());
+
+        Assert.Empty(CliRoot.UsageErrors(result: parsed));
+        Assert.Equal(extra, parsed.GetValue(argument: forwarded));
+        Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: [.. prefix, "--arg", "value"])));
+        Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: [.. prefix, "value"])));
+    }
     [Fact]
     public async Task Start_refuses_a_CLI_no_agent_answers_to_and_records_nothing() {
         const string Name = "agents-tests-never-started";

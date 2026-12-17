@@ -2,8 +2,6 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-using Puck.Abstractions;
-
 namespace Puck.Cli.Agents;
 
 /// <summary>A request to start an agent run.</summary>
@@ -35,13 +33,15 @@ public sealed record AgentAnswer(JsonObject? Status, string? Refusal);
 
 /// <summary>
 /// The operations on agent runs that <c>puck agents</c> and the Operator's <c>puck_agent_*</c> tools share: start a run,
-/// read its status, wait for its turn to end, continue it with another turn, stop it, and list them. A run's state is
+/// read its status, wait for its turn to end, continue it, relay it, stop it, and list runs. A run's state is
 /// only what its store records and its processes show, so any process (another agent, another session, the CLI after the
 /// MCP adapter that started the run has gone) reads and drives it the same way.
 /// </summary>
 /// <param name="store">The run store.</param>
 /// <param name="clock">The clock every time and wait runs on.</param>
-public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
+/// <param name="launcher">The turn launcher, by default the local machine's detached supervisor launcher.</param>
+public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLauncher? launcher = null) {
+    private readonly IAgentLauncher m_launcher = (launcher ?? new AgentLauncher(store: store));
     /// <summary>A run's states, as <see cref="StatusAsync"/> reports them.</summary>
     public static readonly IReadOnlyList<string> States = ["running", "succeeded", "failed", "stopped", "timed-out", "lost"];
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
@@ -64,7 +64,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         if (!Directory.Exists(path: request.Worktree)) { return Refused(why: $"the worktree {request.Worktree} does not exist."); }
         if (string.IsNullOrWhiteSpace(value: request.Prompt)) { return Refused(why: "the prompt is empty."); }
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
-        try { ChildProcess.FindExecutable(name: cli.Name); } catch (FileNotFoundException) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
+        if (!m_launcher.Installed(cli: cli)) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
         var worktree = Path.GetFullPath(path: request.Worktree);
         var head = await CliGit.ReadOnlyAsync(arguments: ["rev-parse", "HEAD"], cancellationToken: cancellationToken, repository: worktree).ConfigureAwait(continueOnCapturedContext: false);
         var now = clock.GetUtcNow();
@@ -94,7 +94,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         if (store.Run(id: id) is null) { return Refused(why: $"no run is named {id}."); }
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return Refused(why: $"names no CLI: {request.Cli} (one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static known => known.Name))})."); }
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
-        try { ChildProcess.FindExecutable(name: cli.Name); } catch (FileNotFoundException) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
+        if (!m_launcher.Installed(cli: cli)) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
         if (store.Relay(id: id) is { } asked) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
         var next = (request.Id ?? NextLegName(cli: cli, id: id));
 
@@ -373,14 +373,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
             return Refused(why: $"turn {turn} of {run.Id} was launched by someone else at the same time.");
         }
         try {
-            // A worker can be forcibly retired with Kill(entireProcessTree: true). Breaking away from a job
-            // does not sever that parent chain. Wait for a short-lived launcher to start and record the
-            // supervisor, then exit, so the supervisor is no longer in the worker's tree when we answer.
-            var (executable, arguments) = Self(arguments: AgentSupervisor.Arguments(store: store, id: run.Id, turn: turn, session: session, timeoutMinutes: timeoutMinutes));
-            var launch = await ChildProcess.RunAsync(arguments: [.. arguments, "--launch"], fileName: executable, input: string.Empty,
-                workingDirectory: run.Worktree, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
-
-            if (store.Turn(id: run.Id, turn: turn) is null) { throw new IOException(message: $"launcher exited {launch.ExitCode} without recording the turn: {launch.Stderr.Trim()}"); }
+            await m_launcher.LaunchAsync(run: run, session: session, timeoutMinutes: timeoutMinutes, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
         } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) {
             store.TryWriteEnd(end: new AgentEndRecord(Detail: $"the supervisor did not start: {exception.Message}", EndedUtc: clock.GetUtcNow(), ExitCode: null, Reason: "not-started"), id: run.Id, turn: turn);
             return Refused(why: $"the supervisor did not start: {exception.Message}");
@@ -439,49 +432,6 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
     }
     private static string? Clip(string? text, int length) => ((text is null) || (text.Length <= length)) ? text : (text[..(length - 1)] + "…");
     private static AgentAnswer Refused(string why) => new(Refusal: why, Status: null);
-    // This CLI, invoked again with other arguments from its private copy in the store (SupervisorCopy), under the dotnet
-    // host that runs this process or the one on PATH.
-    private (string Executable, string[] Arguments) Self(string[] arguments) {
-        var host = Environment.ProcessPath;
-        var dotnet = ((host is not null) && Path.GetFileNameWithoutExtension(path: host).Equals(value: "dotnet", comparisonType: StringComparison.OrdinalIgnoreCase)) ? host : ChildProcess.FindExecutable(name: "dotnet");
-
-        return (dotnet, [Path.Combine(path1: SupervisorCopy(), path2: CliPaths.ToolAssembly), .. arguments]);
-    }
-    // A supervisor lives as long as its turn, hours at times, and holds every assembly it runs from: run from a build
-    // output it would stop the next build replacing them, and run from the installed global tool it would stop the next
-    // reinstall. So it runs from a private copy of this CLI in the store, made once for each build of it (named by its
-    // entry assembly's size and time) and published whole by a rename, so a half copy is never run.
-    private string SupervisorCopy() {
-        var source = AppContext.BaseDirectory;
-        var entry = new FileInfo(fileName: Path.Combine(path1: source, path2: CliPaths.ToolAssembly));
-        var name = $"{entry.LastWriteTimeUtc.Ticks:x}-{entry.Length:x}";
-        var copies = Path.Combine(path1: store.Root, path2: ".cli");
-        var copy = Path.Combine(path1: copies, path2: name);
-
-        if (File.Exists(path: Path.Combine(path1: copy, path2: CliPaths.ToolAssembly))) { return copy; }
-        Prune(copies: copies, keep: copy);
-        // One adapter process can start several runs concurrently, including its first two on this build.
-        var staging = Path.Combine(path1: copies, path2: $".{name}.{Guid.NewGuid():N}");
-
-        CliFiles.CopyDirectory(destination: staging, intoEmpty: true, source: source);
-        try {
-            Directory.Move(destDirName: copy, sourceDirName: staging);
-        } catch (IOException) when (File.Exists(path: Path.Combine(path1: copy, path2: CliPaths.ToolAssembly))) {
-            // Another launch published the same build first.
-            Puck.Confinement.ConfinedDirectory.RemoveTree(path: staging);
-        }
-        return copy;
-    }
-    // Removes copies of older builds made more than CopyRetention ago: a supervisor still running from one may load an
-    // assembly from it at any time, so a copy is kept while any turn could still be running from it.
-    private static void Prune(string copies, string keep) {
-        if (!Directory.Exists(path: copies)) { return; }
-        foreach (var directory in new DirectoryInfo(path: copies).EnumerateDirectories()) {
-            if (string.Equals(a: directory.FullName, b: Path.GetFullPath(path: keep), comparisonType: StringComparison.OrdinalIgnoreCase) || ((DateTime.UtcNow - directory.CreationTimeUtc) < CopyRetention)) { continue; }
-            try { Puck.Confinement.ConfinedDirectory.RemoveTree(path: directory.FullName); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
-        }
-    }
-    private static readonly TimeSpan CopyRetention = TimeSpan.FromDays(days: 3);
     private static bool Alive(int processId, long startTicks) {
         try {
             using var process = Process.GetProcessById(processId: processId);

@@ -15,7 +15,7 @@ public static class AgentsCommand {
     /// <param name="clock">The CLI host's clock.</param>
     /// <returns>The command.</returns>
     public static Command Create(TimeProvider clock) {
-        var command = new Command(description: "Find the coding-agent CLIs this machine has (Claude Code, Codex, Antigravity) and run them: start, wait on, continue and stop runs any agent can read.", name: Verb) {
+        var command = new Command(description: "Find the coding-agent CLIs this machine has (Claude Code, Codex, Antigravity) and run them: start, wait on, continue, relay and stop runs any agent can read.", name: Verb) {
             Probe(),
             Start(clock: clock),
             Send(clock: clock),
@@ -28,7 +28,8 @@ public static class AgentsCommand {
         };
 
         command.Detail(detail: """
-            Use: puck agents <probe|start|send|status|list|wait|stop> ...
+            Use: puck agents <probe|start|relay|send|status|list|wait|stop> ...
+            Relay hands the goal and worktree to a new run when the current turn ends. Send continues a session.
             A run is one coding agent working in one directory (usually its own worktree), turn by turn in one
             CLI session. puck agents starts each turn in a supervisor process of its own that outlives whoever
             started it, records the run under the main checkout's .claude/agents/<id>/ (shared by every
