@@ -409,9 +409,22 @@ public static class McpCommand {
     // has pinned itself, including the gap between choosing a version and starting the process.
     private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken) {
         BuildArtifact? selected = null;
+        CliBuildFailedException? failed = null;
 
         async Task<string> Activate(CancellationToken token) {
-            var next = await CliResolver.ResolveAsync(checkout: checkout, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+            var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+
+            // Sources that failed to build fail again: every call while the worktree is broken keeps the serving
+            // worker without paying for the build again.
+            if ((failed is not null) && (failed.Key == sources.Key)) { throw failed; }
+            BuildArtifact next;
+
+            try {
+                next = await CliResolver.ResolveAsync(cancellationToken: token, sources: sources).ConfigureAwait(continueOnCapturedContext: false);
+            } catch (CliBuildFailedException error) {
+                failed = error;
+                throw;
+            }
 
             selected?.Dispose();
             selected = next;

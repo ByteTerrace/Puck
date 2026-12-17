@@ -6,6 +6,13 @@ namespace Puck.Cli;
 /// <summary>A locked restore prevented the CLI from building. Only an explicit locks request can repair it.</summary>
 public sealed class CliLockedRestoreException(string message) : InvalidOperationException(message);
 
+/// <summary>The checkout's sources do not build a CLI, or changed while one built. Building the same sources again
+/// fails the same way, so a caller that retries keys its retries by the sources.</summary>
+public sealed class CliBuildFailedException(string? key, string message) : IOException(message) {
+    /// <summary>The source key whose build failed, or null when the sources changed during the build.</summary>
+    public string? Key { get; } = key;
+}
+
 /// <summary>The checkout build both the installed tool and a persistent Operator front follow.</summary>
 public static class CliResolver {
     private const string StoreName = CliSources.StoreName;
@@ -35,16 +42,31 @@ public static class CliResolver {
             "Checkouts whose CLI is already published keep running it.";
     }
 
-    public static async Task<BuildArtifact> ResolveAsync(string checkout, CancellationToken cancellationToken = default) {
-        var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+    public static async Task<BuildArtifact> ResolveAsync(string checkout, CancellationToken cancellationToken = default) =>
+        await ResolveAsync(cancellationToken: cancellationToken, sources: await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)).ConfigureAwait(continueOnCapturedContext: false);
+
+    /// <summary>Opens the published build of the sources, building it on a miss.</summary>
+    /// <exception cref="CliBuildFailedException">The sources do not build.</exception>
+    public static async Task<BuildArtifact> ResolveAsync(CliSources sources, CancellationToken cancellationToken) {
         var store = sources.Store;
 
         if (store.OpenPublished(artifactName: Entry, key: sources.Key) is { } hit) { return hit; }
 
         try {
             return await PublishAsync(sources: sources, store: store, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
-            throw new IOException(message: $"No cached CLI for {sources.Key}. Run 'puck --version' in {checkout} from a writable session to populate it. {error.Message}", innerException: error);
+        } catch (LeaseProtocolException) when (sources.OpenLeaseSpeaker() is { } speaker) {
+            // A long-lived process (an MCP front) can outlive a lease protocol raise. The newest published CLI that took a
+            // lease speaks it: let it publish the build, as the PATH launcher would.
+            using (speaker) {
+                if (CliPaths.Same(left: speaker.Path, right: CliPaths.Tool)) { throw; }
+                var built = await Puck.Abstractions.ChildProcess.RunAsync(arguments: [speaker.Path, "--resolve-cli", "--version"], cancellationToken: cancellationToken,
+                    fileName: "dotnet", workingDirectory: sources.Checkout).ConfigureAwait(continueOnCapturedContext: false);
+
+                return store.OpenPublished(artifactName: Entry, key: sources.Key)
+                    ?? throw new CliBuildFailedException(key: sources.Key, message: $"The CLI at {speaker.Path}, which speaks the shared lease protocol, could not build {sources.Key}: {built.Stderr.Trim()}");
+            }
+        } catch (Exception error) when ((error is not CliBuildFailedException) && (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)) {
+            throw new IOException(message: $"No cached CLI for {sources.Key}. Run 'puck --version' in {sources.Checkout} from a writable session to populate it. {error.Message}", innerException: error);
         }
     }
 
@@ -66,7 +88,7 @@ public static class CliResolver {
 
         async Task CheckSourcesAsync() {
             if ((await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)) != sources) {
-                throw new IOException(message: "CLI inputs changed while waiting or building. Run puck again.");
+                throw new CliBuildFailedException(key: null, message: "CLI inputs changed while waiting or building. Run puck again.");
             }
         }
         await CheckSourcesAsync().ConfigureAwait(continueOnCapturedContext: false);
@@ -85,10 +107,10 @@ public static class CliResolver {
                     build.Stderr.Contains(value: "error NU1004", comparisonType: StringComparison.Ordinal))) {
                     throw new CliLockedRestoreException(message: $"The CLI's locked restore failed. Run 'puck locks' in {checkout} and retry. {error}");
                 }
-                throw new IOException(message: error);
+                throw new CliBuildFailedException(key: key, message: $"{checkout} does not build its CLI: {error}");
             }
             if (!BuildStamp.OfExecutable(entryAssembly: Path.Combine(path1: staging, path2: Entry)).Known) {
-                throw new IOException(message: "The CLI publish has no source revision stamp.");
+                throw new CliBuildFailedException(key: key, message: "The CLI publish has no source revision stamp.");
             }
             await CheckSourcesAsync().ConfigureAwait(continueOnCapturedContext: false);
             if (CliInputs.Drift(repositoryRoot: checkout) is { } drift) { Console.Error.WriteLine(value: drift); }
