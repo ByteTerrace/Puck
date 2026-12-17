@@ -1,12 +1,11 @@
 using Puck.Cli;
 using Puck.Confinement;
 
-// The native launcher delegates misses here. The NuGet tool can also bootstrap a checkout directly.
-// Published applications, direct builds and children in the store execute without redispatch.
-if (((args is ["--resolve-cli", ..]) || File.Exists(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "DotnetToolSettings.xml"))) &&
-    (Puck.SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } checkout)) {
+// Only the native PATH launcher delegates misses here. A package verification must execute the
+// installed candidate, even when it runs inside a checkout containing different sources.
+if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } checkout)) {
     try {
-        if (args is ["--resolve-cli", ..]) { args = args[1..]; }
+        args = args[1..];
         using var build = await CliResolver.ResolveAsync(checkout: checkout);
         return (await Puck.Abstractions.ChildProcess.RunAsync(fileName: "dotnet", arguments: [build.Path, .. args], capture: false)).ExitCode;
     } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or InvalidDataException) {

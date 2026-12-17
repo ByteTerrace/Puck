@@ -180,8 +180,10 @@ forward slashes.
 ## Publishing
 
 The NuGet package `ByteTerrace.Puck.Cli` uses the version from
-`build/Packaging.targets`. CI uses isolated tool directories to verify the
-candidate package. See [contributing](../contributing.md).
+`build/Packaging.targets`. CI installs it into an isolated tool directory.
+That command always runs the packaged revision, even inside a checkout, so
+verification exercises the candidate. For development use the PATH launcher
+below. See [contributing](../contributing.md).
 
 ### Installing the checkout's CLI on PATH
 
