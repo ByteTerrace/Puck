@@ -11,6 +11,10 @@ using Xunit;
 
 namespace Puck.Cli.Worlds.Tests.Mesh;
 
+// The stored-template law temporarily replaces the process-wide host admission.
+[CollectionDefinition(name: nameof(MeshAdmissionCollection), DisableParallelization = true)]
+public sealed class MeshAdmissionCollection;
+
 /// <summary>
 /// <c>puck mesh</c>: a rigid look's rest scene names its shared template and maps its local geometry to the body that
 /// wears it, <c>mesh identity</c> prints a build's bake identity with its parts and refuses what it cannot read, and the
@@ -150,6 +154,55 @@ public sealed class MeshCommandTests {
         Assert.Equal(new Vector3(x: 0, y: 4, z: 0), scene.ToWorld(group)(creation.EngineDocument.Shapes![0].Position.Value));
     }
 
+    // mesh identity prints this build's bake identity with its parts, names nothing changed against itself, says how the
+    // walk reached a member, and refuses a backend it has no kernels for and a directory holding no build.
+    [Fact]
+    public void TheIdentityVerbPrintsABuildsIdentityItsPartsAndWhatDiffers() {
+        using var directory = new TemporaryDirectory(prefix: "puck-mesh-identity-");
+        var build = AppContext.BaseDirectory;
+
+        var (printed, report) = Invoke("mesh", "identity", "--build", build, "--against", build, "--members", "--why", "SdfDualContouring.Extract");
+
+        Assert.Equal(expected: 0, actual: printed);
+        Assert.Contains(expectedSubstring: $"entry version {SdfMeshStore.EntryVersion})", actualString: report);
+        Assert.Contains(expectedSubstring: SdfMeshBakeClosure.Of(directory: build).Hash.ToString(format: "x32", provider: null), actualString: report);
+        Assert.Contains(expectedSubstring: "Puck.SignedDistance ", actualString: report);
+        Assert.Contains(expectedSubstring: "the same identity", actualString: report);
+        Assert.Contains(expectedSubstring: "entry version same, mask kernel same, bake kernel same, code 0 member(s) differ", actualString: report);
+        Assert.Contains(expectedSubstring: "  why Puck.SignedDistance!Puck.SignedDistance.Baking.SdfDualContouring.Extract", actualString: report);
+        Assert.Contains(expectedSubstring: "    from Puck.SdfVm!", actualString: report);
+
+        var (named, against) = Invoke("mesh", "identity");
+
+        Assert.Equal(expected: (0, false), actual: (named, against.Contains(comparisonType: StringComparison.Ordinal, value: "against")));
+        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--backend", "metal"), text: "unknown --backend 'metal'"));
+        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--build", directory.RootPath), text: "cannot read the bake identity"));
+        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--against", directory.RootPath), text: "cannot read the bake identity"));
+    }
+    [Fact]
+    public void GeometryReplayRejectsASurfaceKernelAndInvalidDispatchBeforeOpeningADevice() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-mesh-replay-");
+        var path = scratch.PathOf("crossings.bake");
+        using var packet = new SdfGeometryPackets().Begin(SdfGeometryKind.Crossings, 1);
+        packet.Input.Span[0] = 0x3f870055u;
+        packet.Output.Span[0] = 0x80005555u;
+        var capture = SdfMeshBakeCapture.FromGeometry(packet, 2, "test");
+        capture.Write(path);
+        var wrongKernel = Invoke("mesh", "replay-bake", path, "--surface-kernel", "unused.spv");
+        Assert.Equal((2, true), Refused(wrongKernel, "--surface-kernel applies only to a field capture"));
+
+        capture.Set(SdfMeshBakeCapture.DeviceSamples, []);
+        capture.Write(path);
+        var shortOutput = Invoke("mesh", "replay-bake", path);
+        Assert.Equal((2, true), Refused(shortOutput, "dimensions do not match"));
+    }
+
+    private static (int ExitCode, bool Named) Refused((int ExitCode, string Output) output, string text) =>
+        (output.ExitCode, output.Output.Contains(comparisonType: StringComparison.Ordinal, value: text));
+}
+
+[Collection(name: nameof(MeshAdmissionCollection))]
+public sealed class StoredMeshAuditTests {
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -196,9 +249,20 @@ public sealed class MeshCommandTests {
         Assert.True(store.Write(7, dormant.Sealed, mesh, dormant.MaterialOrder));
         if (live) { Assert.True(store.Write(7, active.Sealed, mesh, active.MaterialOrder)); }
 
+        // All eight selections read the same tiny synthetic mesh. Waiting for machine headroom on every
+        // lookup measures other agents' work. The Gate suite exercises the actual admission policy.
+        (int ExitCode, string Output) Audit(params string[] options) {
+            WorldAdmission.Install(admit: null);
+            try {
+                return ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["mesh", "audit", "--world", world, "--cache-dir", cache,
+                    "--identity", "00000000000000000000000000000007", .. options]));
+            } finally {
+                WorldAdmission.Install(admit: Host.HostAdmission.For(clock: TimeProvider.System));
+            }
+        }
+
         void Check(SdfMeshBakeGroup expected, params string[] options) {
-            var (code, output) = Invoke(["mesh", "audit", "--world", world, "--cache-dir", cache,
-                "--identity", "00000000000000000000000000000007", .. options]);
+            var (code, output) = Audit(options);
             Assert.True(code == 0, output);
             Assert.Contains("coverage ordinary: 1 audited, 0 unstored, 0 empty, 0 refused", output);
             Assert.Contains($"piece body 0 tip prototype=piece {expected.Keys} tier={expected.Tier}:", output);
@@ -212,57 +276,9 @@ public sealed class MeshCommandTests {
             Check(active, "--eye", "0,0,10000");
         } else {
             // A request for another rung cannot borrow the only cached mesh of the same prototype.
-            var (code, output) = Invoke("mesh", "audit", "--world", world, "--cache-dir", cache,
-                "--identity", "00000000000000000000000000000007", "--tier",
-                active.Tier.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            var (code, output) = Audit("--tier", active.Tier.ToString(System.Globalization.CultureInfo.InvariantCulture));
             Assert.NotEqual(0, code);
             Assert.Contains("coverage ordinary: 0 audited, 1 unstored, 0 empty, 0 refused", output);
         }
     }
-
-    // mesh identity prints this build's bake identity with its parts, names nothing changed against itself, says how the
-    // walk reached a member, and refuses a backend it has no kernels for and a directory holding no build.
-    [Fact]
-    public void TheIdentityVerbPrintsABuildsIdentityItsPartsAndWhatDiffers() {
-        using var directory = new TemporaryDirectory(prefix: "puck-mesh-identity-");
-        var build = AppContext.BaseDirectory;
-
-        var (printed, report) = Invoke("mesh", "identity", "--build", build, "--against", build, "--members", "--why", "SdfDualContouring.Extract");
-
-        Assert.Equal(expected: 0, actual: printed);
-        Assert.Contains(expectedSubstring: $"entry version {SdfMeshStore.EntryVersion})", actualString: report);
-        Assert.Contains(expectedSubstring: SdfMeshBakeClosure.Of(directory: build).Hash.ToString(format: "x32", provider: null), actualString: report);
-        Assert.Contains(expectedSubstring: "Puck.SignedDistance ", actualString: report);
-        Assert.Contains(expectedSubstring: "the same identity", actualString: report);
-        Assert.Contains(expectedSubstring: "entry version same, mask kernel same, bake kernel same, code 0 member(s) differ", actualString: report);
-        Assert.Contains(expectedSubstring: "  why Puck.SignedDistance!Puck.SignedDistance.Baking.SdfDualContouring.Extract", actualString: report);
-        Assert.Contains(expectedSubstring: "    from Puck.SdfVm!", actualString: report);
-
-        var (named, against) = Invoke("mesh", "identity");
-
-        Assert.Equal(expected: (0, false), actual: (named, against.Contains(comparisonType: StringComparison.Ordinal, value: "against")));
-        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--backend", "metal"), text: "unknown --backend 'metal'"));
-        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--build", directory.RootPath), text: "cannot read the bake identity"));
-        Assert.Equal(expected: (2, true), actual: Refused(output: Invoke("mesh", "identity", "--against", directory.RootPath), text: "cannot read the bake identity"));
-    }
-    [Fact]
-    public void GeometryReplayRejectsASurfaceKernelAndInvalidDispatchBeforeOpeningADevice() {
-        using var scratch = new TemporaryDirectory(prefix: "puck-mesh-replay-");
-        var path = scratch.PathOf("crossings.bake");
-        using var packet = new SdfGeometryPackets().Begin(SdfGeometryKind.Crossings, 1);
-        packet.Input.Span[0] = 0x3f870055u;
-        packet.Output.Span[0] = 0x80005555u;
-        var capture = SdfMeshBakeCapture.FromGeometry(packet, 2, "test");
-        capture.Write(path);
-        var wrongKernel = Invoke("mesh", "replay-bake", path, "--surface-kernel", "unused.spv");
-        Assert.Equal((2, true), Refused(wrongKernel, "--surface-kernel applies only to a field capture"));
-
-        capture.Set(SdfMeshBakeCapture.DeviceSamples, []);
-        capture.Write(path);
-        var shortOutput = Invoke("mesh", "replay-bake", path);
-        Assert.Equal((2, true), Refused(shortOutput, "dimensions do not match"));
-    }
-
-    private static (int ExitCode, bool Named) Refused((int ExitCode, string Output) output, string text) =>
-        (output.ExitCode, output.Output.Contains(comparisonType: StringComparison.Ordinal, value: text));
 }
