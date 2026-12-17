@@ -156,21 +156,29 @@ public sealed class OperatorMcpFrontLawTests {
                 await first.Entered.Task.WaitAsync(Guard, Token);
             }
             Volatile.Write(location: ref version, value: 2);
-            _ = await Call("puck_worlds");
+            var switched = await Call("puck_worlds");
             Assert.Equal(2, backends.Count);
+            if (first.Pending) {
+                // Even if the original answer was lost, the first listing after activation finds the id.
+                var operation = Assert.Single(switched.GetProperty("operations").EnumerateArray());
+                Assert.Equal("start-1", operation.GetProperty("operationId").GetString());
+                Assert.Equal("building", operation.GetProperty("stage").GetString());
+            }
             await Sweep();
             if (scenario != "idle") {
                 Assert.False(condition: first.Disposed.Task.IsCompleted);
                 if (scenario is "pending" or "failed-start") {
-                    var args = new Dictionary<string, object?> { ["startId"] = "start-1" };
+                    var args = new Dictionary<string, object?> { ["operationId"] = "start-1" };
 
-                    // An invalid wait is answered to its caller and does not become the start's result.
-                    Assert.Equal("refused", (await Call(args: new() { ["startId"] = "start-1", ["bogus"] = 1 }, name: "puck_world_start_wait")).GetProperty(propertyName: "status").GetString());
-                    Assert.Equal("pending",(await Call(args: args, name: "puck_world_start_wait")).GetProperty(propertyName: "status").GetString());
+                    // A wait naming the operation reaches the worker that admitted it, an invalid one included.
+                    Assert.Equal("refused", (await Call(args: new() { ["operationId"] = "start-1", ["bogus"] = 1 }, name: "puck_wait")).GetProperty(propertyName: "status").GetString());
+                    Assert.Equal("pending",(await Call(args: args, name: "puck_wait")).GetProperty(propertyName: "status").GetString());
+                    Assert.Equal(2, first.Waits);
                     first.Owned = (scenario == "pending");
+                    first.Failed = (scenario == "failed-start");
                     first.Pending = false;
                     if (first.Owned) {
-                        Assert.Equal("started", (await Call(args: args, name: "puck_world_start_wait")).GetProperty(propertyName: "status").GetString());
+                        Assert.Equal("started", (await Call(args: args, name: "puck_wait")).GetProperty(propertyName: "status").GetString());
                         Assert.Equal("stopped", (await Call("puck_world_stop", new() { ["world"] = "attachment-1" })).GetProperty(propertyName: "status").GetString());
                     }
                 } else if (scenario == "stop") {
@@ -186,8 +194,16 @@ public sealed class OperatorMcpFrontLawTests {
             await first.Disposed.Task.WaitAsync(Guard, Token);
             Assert.False(condition: backends[1].Disposed.Task.IsCompleted);
             if (scenario == "failed-start") {
-                // A completed refusal stays readable without holding the old worker's transport or process.
-                Assert.Equal("refused", (await Call("puck_world_start_wait", new() { ["startId"] = "start-1" })).GetProperty(propertyName: "status").GetString());
+                var listing = await front.CallToolAsync("puck_worlds", cancellationToken: Token);
+                var data = listing.StructuredContent!.Value;
+                Assert.True(JsonElement.DeepEquals(data, JsonElement.Parse(Assert.IsType<TextContentBlock>(Assert.Single(listing.Content)).Text)));
+                var operation = Assert.Single(data.GetProperty("operations").EnumerateArray());
+                Assert.Equal("start-1", operation.GetProperty("operationId").GetString());
+                Assert.Equal("refused", operation.GetProperty("status").GetString());
+                // A retired worker's operations answer from their records, which the current worker reads: the wait
+                // reaches it rather than a route to the disposed one.
+                Assert.Equal("refused", (await Call("puck_wait", new() { ["operationId"] = "start-1" })).GetProperty(propertyName: "status").GetString());
+                Assert.Equal(1, backends[1].Waits);
             }
         } finally {
             await lifetime.CancelAsync();
@@ -208,6 +224,8 @@ public sealed class OperatorMcpFrontLawTests {
 
         public volatile bool Owned;
         public volatile bool Pending;
+        public volatile bool Failed;
+        public int Waits;
 
         public readonly TaskCompletionSource Entered = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource Release = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
@@ -226,7 +244,8 @@ public sealed class OperatorMcpFrontLawTests {
                                 worlds = (Owned
                                     ? new object[] { new { processId = 123, attachmentId = "attachment-1", started = true }, new { processId = 7, attachmentId = "foreign" } }
                                     : [new { processId = 7, attachmentId = "foreign" }]),
-                                starts = (Pending ? new[] { new { startId = "start-1", stage = "building", elapsedSeconds = 0 } } : []),
+                                operations = (Pending ? new object[] { new { operationId = "start-1", kind = "start", summary = "start", status = "pending", stage = "building", elapsedSeconds = 0 } }
+                                    : Failed ? [new { operationId = "start-1", kind = "start", summary = "start", status = "refused", elapsedSeconds = 5, endedUtc = DateTimeOffset.UnixEpoch }] : []),
                             }));
                         }
                         if (context.Params.Name == "puck_exec") {
@@ -239,12 +258,13 @@ public sealed class OperatorMcpFrontLawTests {
                             Owned = false;
                             return Result(data: JsonElement.Parse("""{"status":"stopped"}"""));
                         }
-                        // An argument refusal names no start, as the real backend's does.
+                        if (context.Params.Name == "puck_wait") { Interlocked.Increment(location: ref Waits); }
+                        // An argument refusal names no operation, as the real backend's does.
                         if (context.Params.Arguments?.ContainsKey(key: "bogus") == true) { return Result(data: JsonElement.Parse("""{"status":"refused"}""")); }
-                        if (Pending) { return Result(data: JsonElement.Parse("""{"status":"pending","startId":"start-1"}""")); }
+                        if (Pending) { return Result(data: JsonElement.Parse("""{"status":"pending","operationId":"start-1"}""")); }
                         return Result(data: (Owned
-                            ? JsonElement.Parse("""{"status":"started","startId":"start-1","processId":123,"world":{"attachmentId":"attachment-1"}}""")
-                            : JsonElement.Parse("""{"status":"refused","startId":"start-1"}""")));
+                            ? JsonElement.Parse("""{"status":"started","operationId":"start-1","processId":123,"world":{"attachmentId":"attachment-1"}}""")
+                            : JsonElement.Parse("""{"status":"refused","operationId":"start-1"}""")));
                     },
                 },
             });

@@ -181,6 +181,33 @@ public sealed class CommandSettlementTests {
         source.Collect();
         Assert.Equal(4, broken.ResultCallbackFaults);
     }
+    [Fact]
+    public void AClosedSessionSettlesTheLineItTookAndCountsTheLinesItDropped() {
+        var (source, router, registry) = Host();
+        var settled = new List<(string Line, CommandResult Result)>();
+        using var simulating = source.CreateSession(principal: Principal.Console,
+            simulationSink: router.ConsoleTextSink, onSettled: (line, result) => settled.Add(item: (line, result)));
+        using var holding = source.CreateSession(principal: Principal.Console, onSettled: (line, result) => settled.Add(item: (line, result)));
+
+        foreach (var line in new[] { "later", "now", "# no command", " ", "now" }) { simulating.Enqueue(line: line); }
+        holding.Enqueue(line: "hold");
+        holding.Enqueue(line: "now");
+        source.Collect();
+        Assert.Empty(collection: settled);
+        Assert.Equal(2, simulating.Close());
+        Assert.Equal(1, holding.Close());
+        Assert.Equal(0, holding.Close());
+
+        // The tick the taken line waited for still applies it; the hold ends with the session.
+        Tick(registry: registry, router: router, tick: 1);
+        source.Collect();
+        Assert.Equal(["later", "hold"], settled.Select(selector: static answer => answer.Line));
+        Assert.Equal("[later]", settled[0].Result.Output);
+        Assert.True(condition: settled[1].Result.IsError);
+        Assert.Contains("when the session closed", settled[1].Result.Output);
+        source.Collect();
+        Assert.Equal(2, settled.Count);
+    }
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
@@ -215,6 +242,8 @@ public sealed class CommandSettlementTests {
         public IEnumerable<CommandDefinition> GetCommands() {
             yield return CommandDefinition.WithWireArgs(audience: CommandAudience.Anyone, name: "cancel", bindability: CommandBindability.Unbindable, description: "Cancels the host tick.",
                 handler: static (_, _) => throw new OperationCanceledException(), routing: CommandRouting.Simulation);
+            yield return CommandDefinition.WithWireArgs(audience: CommandAudience.Anyone, name: "hold", bindability: CommandBindability.Unbindable, description: "Holds its session for good.",
+                handler: static (context, _) => { context.TextSession!.HoldWhile(hold: static () => true); return new CommandResult(Output: "[held]"); });
             yield return CommandDefinition.WithWireArgs(
                 audience: CommandAudience.Anyone,
                 bindability: CommandBindability.Unbindable,

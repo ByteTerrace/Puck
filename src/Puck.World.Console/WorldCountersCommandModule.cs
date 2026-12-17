@@ -162,9 +162,18 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
                     return WorldCountersForms.Refuse();
                 }
             } else if (filter is null) {
-                filter = args[index].ToString();
+                var token = args[index];
+                var equals = token.IndexOf(value: '=');
+
+                if ((equals > 0) && (equals < (token.Length - 1)) &&
+                    (token[..equals].Equals(other: NodeWord, comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                    token[..equals].Equals(other: PassWord, comparisonType: StringComparison.OrdinalIgnoreCase) ||
+                    token[..equals].Equals(other: CounterWord, comparisonType: StringComparison.OrdinalIgnoreCase))) {
+                    return WorldCountersForms.Refuse(got: token.ToString());
+                }
+                filter = token.ToString();
             } else {
-                return WorldCountersForms.Refuse();
+                return WorldCountersForms.Refuse(got: args[index].ToString());
             }
         }
 
@@ -577,11 +586,27 @@ public sealed class WorldCountersCommandModule(IEnumerable<IWorkCounterSource> s
             node: node,
             selection: selection
         ))) {
+            var sample = new GpuWorkSample();
+            var passes = new SortedSet<string>(comparer: StringComparer.Ordinal);
+
+            foreach (var node in named) {
+                if (!node.Work.TryReadCompleted(sample: sample)) {
+                    continue;
+                }
+                foreach (var label in sample.PassLabels) {
+                    _ = passes.Add(item: label);
+                }
+            }
+
+            var available = ((passes.Count == 0)
+                ? string.Empty
+                : $" — passes: {string.Join(separator: ", ", values: passes.Take(count: 16))}{((passes.Count > 16) ? $", … ({passes.Count} in all)" : string.Empty)}");
+
             return $"[{Verb}: no gpu pass is named '{query.Pass}' or sits under it in {(
                 (query.Node is null)
                     ? "any node"
                     : $"node '{query.Node}'"
-            )}]";
+            )}{available}]";
         }
 
         return null;

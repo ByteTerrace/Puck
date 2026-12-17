@@ -8,6 +8,17 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentsVerbLawTests {
     private const string Missing = "agents-tests-no-such-run";
 
+    [Fact]
+    public async Task A_relay_wait_names_the_missing_run_in_one_JSON_answer() {
+        var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "wait", Missing, "--relay", "--json"]));
+        var answer = System.Text.Json.JsonElement.Parse(output);
+
+        Assert.Equal(2, exitCode);
+        Assert.Equal("no-run", answer.GetProperty("reason").GetString());
+        Assert.Equal(Missing, answer.GetProperty("id").GetString());
+        Assert.Empty(error);
+    }
+
     [Theory]
     [InlineData("wait", "--seconds", "4294967", true)]
     [InlineData("wait", "--seconds", "4294968", false)]

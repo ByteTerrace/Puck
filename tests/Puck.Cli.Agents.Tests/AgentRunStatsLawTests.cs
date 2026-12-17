@@ -15,6 +15,49 @@ public sealed class AgentRunStatsLawTests {
     private static AgentStatsRun Row(AgentStatsReport report, string id) => report.Runs.Single(row => (row.Id == id));
     private static AgentStatsGroup Group(AgentStatsReport report, string cli) => report.Groups.Single(group => (group.Cli.Name == cli));
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Imported_history_neither_credits_the_leg_nor_fires_the_plan(bool fastForward, bool edits) {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        checkout.Git("switch", "-c", "shared");
+        checkout.Write(name: "import", text: "one\ntwo\n");
+        checkout.Commit(message: "another relay");
+        checkout.Write(name: "other", text: "three\n");
+        checkout.Commit(message: "another model");
+        checkout.Git("switch", "main");
+        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        StandInLauncher.End(store: store, id: "one");
+        StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: AgentCli.Claude)]), cancellationToken: Token));
+        if (edits) {
+            checkout.Write(name: "file", text: "mine");
+            checkout.Commit(message: "before");
+        }
+        checkout.Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "shared");
+        if (edits) {
+            checkout.Write(name: "more", text: "mine");
+            checkout.Commit(message: "after");
+        }
+        var head = checkout.Git("rev-parse", "HEAD").Trim();
+        StandInLauncher.End(store: store, id: "two", endCommit: head);
+        var next = await runs.SettleAsync(id: "two", cancellationToken: Token);
+        var status = await runs.StatusAsync(id: "two", cancellationToken: Token);
+        var row = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "two");
+
+        Assert.Equal(edits, next is not null);
+        Assert.Equal(edits ? null : AgentHoldReason.Converged, status!.Relay!.Held);
+        Assert.Equal(edits ? ["before", "after"] : Array.Empty<string>(), status.Commits!.Select(commit => commit.Subject));
+        Assert.Equal(edits ? (2, 3) : (0, 0), (row.Commits, row.LinesChanged));
+        Assert.Equal(!edits, row.Converged);
+    }
+
     [Fact]
     public async Task A_lost_turn_counts_only_until_its_last_beat_and_does_not_overlap_later_work() {
         using var scratch = new ScratchStore();
@@ -54,22 +97,26 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal([true, true, true, true, false], report.Runs.Select(static row => row.SharedWorktree));
     }
 
-    // The two session totals already include reasoning in output_tokens. The recorded Codex stream has zero
-    // reasoning tokens, so give it a nonzero breakdown. A third turn without usage must keep the earlier counts.
+    // A resumed session's recorded streams, a third turn stopped without usage. Claude Code's per-turn reports add class by
+    // class; Codex's and Antigravity's session totals replace the turn before's, so adding them would count the first turn
+    // twice. Codex's input_tokens holds its cached reads, which fresh input leaves out; Antigravity's leaves them out
+    // already and it reports no cache writes. The recorded Codex stream has zero reasoning tokens, so give it a nonzero
+    // count, which output_tokens already includes. A status reports what stats does.
     [Theory]
-    [InlineData("claude", 6 + 16297 + 89919 + 2 + 114 + 35741, 486 + 29)]
-    [InlineData("agy", 24760 + 58230, 647)]
-    [InlineData("codex", 89393, 360)]
-    public async Task Stats_count_cache_and_reasoning_once_across_a_resumed_session(string cli, long input, long output) {
+    [InlineData("claude", 6L + 2, 16297L + 114, 89919L + 35741, 486L + 29)]
+    [InlineData("agy", 24760L, null, 58230L, 647L)]
+    [InlineData("codex", 89393L - 84395, 0L, 84395L, 360L)]
+    public async Task Stats_report_each_token_class_apart_across_a_resumed_session(string cli, long? fresh, long? writes, long? reads, long? output) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+        var expected = new AgentTokens(CacheReads: reads, CacheWrites: writes, FreshInput: fresh, Output: output);
 
         scratch.Claim(cli: cli, id: "lane", turn: 1);
         StandInLauncher.End(id: "lane", store: scratch.Store);
         scratch.Claim(id: "lane", turn: 2);
         var resumed = AgentStreams.Lines(cli: cli, name: "resumed");
         if (cli == "codex") {
-            resumed[^1] = """{"type":"turn.completed","usage":{"input_tokens":89393,"cached_input_tokens":84395,"output_tokens":360,"reasoning_output_tokens":80}}""";
+            resumed[^1] = """{"type":"turn.completed","usage":{"input_tokens":89393,"cached_input_tokens":84395,"cache_write_input_tokens":0,"output_tokens":360,"reasoning_output_tokens":80}}""";
         }
         scratch.Events(id: "lane", lines: resumed, turn: 2);
         scratch.End(id: "lane", reason: AgentEndReason.Exited, turn: 2);
@@ -77,22 +124,64 @@ public sealed class AgentRunStatsLawTests {
         scratch.End(id: "lane", reason: AgentEndReason.Stopped, turn: 3);
 
         var report = await runs.StatsAsync(cancellationToken: Token);
-        var run = Assert.Single(report.Runs);
         var group = Assert.Single(report.Groups);
-        Assert.Equal((input, output), (run.InputTokens, run.OutputTokens));
-        Assert.Equal((input, output), (group.InputTokens, group.OutputTokens));
+
+        Assert.Equal(expected, Assert.Single(report.Runs).Tokens);
+        Assert.Equal((expected, 0), (group.Tokens, group.UnreportedUsageRuns));
+        Assert.Equal(expected, (await runs.StatusAsync(cancellationToken: Token, id: "lane"))?.Tokens);
+        Assert.Equal(expected, Assert.Single(runs.List(cancellationToken: Token, running: false)).Tokens);
     }
-    [Fact]
-    public async Task An_unavailable_token_count_leaves_the_other_counts_readable() {
+    // One end-of-turn report each. The Claude Code and Antigravity reports are recorded runs' (first-guess-codex-claude,
+    // agents-docs), where cache reads outgrow fresh input many times over. Codex's are SYNTHETIC: no recorded report has
+    // written to the cache, an older Codex reports no write member, and a count that is missing or counts more cache than
+    // input leaves fresh input unknown rather than guessed.
+    [Theory]
+    [InlineData("claude", """{"type":"result","subtype":"success","is_error":false,"result":"done","usage":{"input_tokens":202,"cache_creation_input_tokens":252699,"cache_read_input_tokens":17728368,"output_tokens":76142,"output_tokens_details":{"thinking_tokens":34638}}}""", 202L, 252699L, 17728368L, 76142L)]
+    [InlineData("agy", """{"event":"result","result":{"status":"SUCCESS","response":"done","usage":{"input_tokens":435168,"output_tokens":49665,"thinking_tokens":22899,"cache_read_tokens":6278528,"total_tokens":484833}}}""", 435168L, null, 6278528L, 49665L)]
+    [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"cache_write_input_tokens":100,"output_tokens":50,"reasoning_output_tokens":10}}""", null, 100L, 600L, 50L)]
+    [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":1000,"cached_input_tokens":600,"output_tokens":50,"reasoning_output_tokens":10}}""", 400L, null, 600L, 50L)]
+    [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":null,"cached_input_tokens":600,"cache_write_input_tokens":0,"output_tokens":42}}""", null, 0L, 600L, 42L)]
+    [InlineData("codex", """{"type":"turn.completed","usage":{"input_tokens":10,"cached_input_tokens":20,"cache_write_input_tokens":0,"output_tokens":42}}""", null, 0L, 20L, 42L)]
+    public async Task A_usage_report_reads_into_its_classes_and_leaves_what_it_does_not_report_unknown(string cli, string line, long? fresh, long? writes, long? reads, long? output) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
 
-        scratch.Claim(cli: "codex", id: "one", turn: 1);
-        scratch.Events(id: "one", lines: ["""{"type":"turn.completed","usage":{"input_tokens":null,"output_tokens":42}}"""], turn: 1);
+        scratch.Claim(cli: cli, id: "one", turn: 1);
+        scratch.Events(id: "one", lines: [line], turn: 1);
         scratch.End(id: "one", reason: AgentEndReason.Exited, turn: 1);
         var row = Assert.Single((await runs.StatsAsync(cancellationToken: Token)).Runs);
 
-        Assert.Equal((0L, 42L), (row.InputTokens, row.OutputTokens));
+        Assert.Equal(new AgentTokens(CacheReads: reads, CacheWrites: writes, FreshInput: fresh, Output: output), row.Tokens);
+    }
+    // A group's class sums the runs that report it and is unknown only when none does; a run that reported no usage at all
+    // (stopped before its end-of-turn event) adds to no sum, and the group counts it apart, so a sum is never read as
+    // covering every run.
+    [Fact]
+    public async Task A_group_sums_each_class_its_runs_report_and_counts_those_that_reported_none() {
+        using var scratch = new ScratchStore();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+
+        foreach (var (cli, id, stream) in new[] { ("claude", "first", "first"), ("claude", "resumed", "resumed"), ("agy", "agy-first", "first"), ("agy", "agy-resumed", "resumed") }) {
+            scratch.Claim(cli: cli, id: id, turn: 1);
+            scratch.Events(cli: cli, id: id, stream: stream, turn: 1);
+            scratch.End(id: id, reason: AgentEndReason.Exited, turn: 1);
+        }
+        scratch.Claim(id: "silent", turn: 1);
+        scratch.Events(id: "silent", lines: AgentStreams.Lines(cli: "claude", name: "first")[..^1], turn: 1);
+        scratch.End(id: "silent", reason: AgentEndReason.Stopped, turn: 1);
+        var report = await runs.StatsAsync(cancellationToken: Token);
+        var claude = Group(report: report, cli: "claude");
+        var agy = Group(report: report, cli: "agy");
+
+        Assert.Equal(default(AgentTokens), Row(id: "silent", report: report).Tokens);
+        Assert.Equal((new AgentTokens(CacheReads: 89919 + 35741, CacheWrites: 16297 + 114, FreshInput: 6 + 2, Output: 486 + 29), 1), (claude.Tokens, claude.UnreportedUsageRuns));
+        Assert.Equal((new AgentTokens(CacheReads: 46234 + 58230, CacheWrites: null, FreshInput: 22443 + 24760, Output: 487 + 647), 0), (agy.Tokens, agy.UnreportedUsageRuns));
+        var text = AgentText.Describe(report: report, runs: true);
+
+        Assert.Contains("8 fresh in / 16411 cache writes / 125660 cache reads / 515 out tokens (1 reported no usage), ", text);
+        Assert.Contains("47203 fresh in / ? cache writes / 104464 cache reads / 1134 out tokens, ", text);
+        Assert.Contains("  no token usage reported", text);
+        Assert.Contains("  6 fresh in / 16297 cache writes / 89919 cache reads / 486 out tokens", text);
     }
 
     [Fact]
@@ -158,8 +247,8 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal(("claude-haiku-5-5", "opus", "high"), (one.Model, one.ModelAsked, one.Effort));
         Assert.Equal(("default", "default"), (two.Model, two.Effort));
         Assert.Equal((1, 2), (one.Commits, one.LinesChanged));
-        Assert.Equal(486, one.OutputTokens);
-        Assert.Equal(329, two.OutputTokens);
+        Assert.Equal(486, one.Tokens.Output);
+        Assert.Equal(329, two.Tokens.Output);
         Assert.Equal(("two", AgentCli.Codex, 0), (one.FollowedBy?.Id, one.FollowedBy?.Cli, one.FollowedBy?.Commits));
         Assert.False(one.Converged);
         Assert.True(two.Converged);

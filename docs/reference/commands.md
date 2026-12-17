@@ -453,9 +453,22 @@ scripted driver depends on them:
   and is counted, because `wire.errors` promises to say whether a submitted line
   silently no-opped and a blank line is the purest no-op there is. An unknown
   verb leads with the sentence that answers the question, the
-  `wire.reject: unknown command '…'` line pointing at `help`, rather than with
-  System.CommandLine's "Required command was not provided", which is about its
-  own grammar and not about the line.
+  `wire.reject: unknown command '…'` line, rather than with System.CommandLine's
+  "Required command was not provided", which is about its own grammar and not
+  about the line. The line names the registered verbs nearest the one typed,
+  each with the forms it declares (`CommandNearestVerbs`), from what `help`
+  lists for the session: a verb holding a word the line used after its
+  namespace (`world.go` → `debug.go`, `world.instances` →
+  `world.instance.status`), a form spelling that word as a keyword
+  (`world.residency` → `world.wait residency [<seconds>]`), an optional clause
+  (`host.match` → `host.log` with `match`), an argument name in that namespace
+  (`world.tick` → `world.wait <ticks>` and `world.wait until <tick>`), a namespace guessed as
+  a word (`world.bodies` → `body.* (… verbs; help body)`), or the same name
+  misspelled segment by segment under the rule document refusals suggest by
+  (`DocumentNearestNames.Distance`). A verb named for the word comes before one
+  that only accepts it in an optional clause (`[instance:<name>]`). A name nothing is near is refused with a
+  pointer at `help` and no invented suggestion, and `help <prefix>` that matches
+  nothing answers with the same nearest verbs.
 - **An `@`-prefixed argument is an ordinary token.** System.CommandLine's
   response-file expansion is switched off for both of the registry's parse
   sites, so a submitted line never reads the filesystem and never depends on the
@@ -530,8 +543,11 @@ settling session holds each line until its predecessor answers, including an
 authority verdict or a `world.wait` release; successive Simulation lines apply
 on adjacent ticks. Scripts continue after refusals and report each command's
 status and output with its one-based source line number in `commands`. A
-single output budget is shared across the script. A deadline covers the whole
-call, and cancellation discards queued lines, without undoing dispatched work.
+single output budget is shared across the script. An explicit `timeoutMs` covers the whole
+script. Omit it on the local Operator to wait until completion or cancellation.
+Cancelling the operation discards queued lines without undoing dispatched work.
+Every line a settling session took still settles after it closes, so its caller
+can learn [what each one came to](hosting.md#outcomes).
 Native JSON object or array output is available as `data` alongside the text,
 including for individual script lines; truncated output has null data.
 
@@ -1179,7 +1195,7 @@ member-by-member surface.
 | Type | Role |
 |------|------|
 | `CommandRegistry` | The immutable command catalog and dispatch hub. Aggregates modules and its own three verbs, interns command and map metadata, and dispatches snapshots and text lines. |
-| `CommandForms` | One verb's argument forms, declared once (`CommandForms.Of(verb, form, ...)`): its `Spelling` is what the verb's description contains (the definition refuses one that lacks it), `Usages` is the grammar help publishes (the only source of a verb's grammar; no description is parsed), and `Refuse` is the only grammar refusal, naming the form nearest the words typed. `CommandResult.IsGrammar` marks it; a value refusal is `CommandResult.Error`. |
+| `CommandForms` | One verb's argument forms, declared once (`CommandForms.Of(verb, form, ...)`): its `Spelling` is what the verb's description contains (the definition refuses one that lacks it), `Usages` is the grammar help publishes (the only source of a verb's grammar; no description is parsed), and `Refuse` is the only grammar refusal, naming the form nearest the words typed (every form when no word was typed). A word spelled `key=value` whose key is a literal word of the form is answered with the clause's spelling (`host.log match=wall` → `write 'match wall'`). `CommandResult.IsGrammar` marks it; a value refusal is `CommandResult.Error`. |
 | `CommandDefinition` | Named, typed, invokable command—the shared identity behind every way it can be driven. Its identity-bearing members (`Name`, `TextCommand`, `Description`, `Map`) are readable but settable only inside the assembly, so a `with` expression cannot split a command's dispatch identity from its text identity. Build one through `Verb` or `WithWireArgs`, which refuse a null handler, name, or description at the registration rather than at the first dispatch. |
 | `ICommandModule` | Unit of composition: contributes a set of `CommandDefinition`s. |
 | `CommandContext` | Per-invocation state handed to a handler (value, phase, logical slot, stamped principal, local device, parse result, text, registry). Internal to construct. |
@@ -1275,7 +1291,7 @@ while other sessions keep draining. A line whose handler holds the session
 (`HoldWhile`) answers when the hold ends, with the hold's release report, so
 a caller awaiting the answer waits out the hold rather than finding it in front
 of its next command. A session's `AnswerDeadline`, which a control attachment
-sets from each call's deadline, bounds a hold armed under it: a verb can refuse
+sets only for a request with a deadline, bounds a hold armed under it: a verb can refuse
 a hold that cannot end in time, and a hold still standing when the deadline
 passes ends with a refusal instead of with the caller's transport. Sessions
 using only `onResult` retain their submit-time batching. Quiet acknowledgements suppress text without discarding

@@ -17,7 +17,7 @@ Operational recipes for `puck_operator` MCP sessions and scripted `Puck.World` l
 To reproduce exact animation or physics frames deterministically across runs:
 
 1. Start paused in lockstep (`puck_world_start(paused: true, lockstep: true)` or `world.rate pause`).
-2. Wait for initial bakes and residency (`world.wait bakes 60`, `world.wait residency 60`).
+2. Wait for initial bakes and residency (`world.wait bakes`, `world.wait residency`).
 3. Schedule every input, command, and target hold tick in a single `world.at` script, resume playback, and capture with `puck_capture_frame(mode: "settled", tick: <target>)` (or wait via `world.wait until <tick>` before capturing).
 4. Compare both pose (`body.where`, `body.rig`) and rendered pixels. Use `puck motion` for multi-tick motion contact sheets.
 
@@ -33,9 +33,9 @@ For repeatable headless automation outside MCP (note windowed CLI launches requi
 dotnet run --project src/Puck.World -c Release -- --world <world.puck> --devices none --headless --exit-after-seconds N --state-dir <tmp> < script.txt > out.log 2> err.log
 ```
 
-Encode `script.txt` as UTF-8 without a BOM, end with `quit`, and check both stdout (command answers) and stderr (refusals, narration, capture logs). Use `world.wait` with an explicit timeout (`1`–`600`) inside stdin scripts rather than sleeping.
+Encode `script.txt` as UTF-8 without a BOM, end with `quit`, and check both stdout (command answers) and stderr (refusals, narration, capture logs). Use `world.wait` for the condition you mean inside stdin scripts. Omit seconds to wait until the condition holds, or name a limit of 1–3600 seconds.
 
 ## Live-edit and performance measurement recipes
 
-- **Live field edits (`world.row.set`):** Run `world.row.set creations <id> document.shapes[name=<shape>].<field> <json>`, read back via `world.row`, then wait on `world.wait residency 60` before calling `puck_capture_frame`.
+- **Live field edits (`world.row.set`):** Run `world.row.set creations <id> document.shapes[name=<shape>].<field> <json>`, read back via `world.row`, then wait on `world.wait residency` before calling `puck_capture_frame`.
 - **Unbounded GPU timings:** Start via `puck_world_start(windowed: true, unbounded: true, measure: true)`, run `world.unbounded on`, `world.cadence off`, `world.render-scale auto off`, freeze day/exposure (`world.exposure pin`), read `world.gpu-timing` / `world.counters gpu`, and call `puck_world_stop` immediately when done.

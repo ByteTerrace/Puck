@@ -42,6 +42,7 @@ public sealed class WorldWaitSettlingLawTests {
                 new WorldWaitCommandModule(
                     authority: new FixedAuthority(instance: m_row.Instance),
                     gates: new FixedGate(gate: Gate),
+                    clock: Clock,
                     readiness: readiness
                 ),
                 new ProbeModule(),
@@ -79,6 +80,38 @@ public sealed class WorldWaitSettlingLawTests {
         var slot = answer.Output[before.Length..^after.Length];
 
         Assert.True(condition: (string.Equals(a: slot, b: bare, comparisonType: StringComparison.Ordinal) || slot.StartsWith(value: door, comparisonType: StringComparison.Ordinal)), userMessage: $"unexpected text where the engine's reason or the door's clause stands: '{slot}'");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnlyAnExplicitDurationEndsAReadyWaitBeforeReadiness(bool timed) {
+        var ready = new FlagReadiness();
+        using var console = new SettlingConsole(readiness: ready);
+
+        console.Session.Enqueue(line: (timed ? "world.wait ready 3600" : "world.wait ready"));
+        console.Source.Collect();
+        console.Clock.Advance(by: TimeSpan.FromDays(days: 1));
+        console.Source.Collect();
+        if (!timed) {
+            Assert.Empty(console.Answered);
+            ready.IsReady = true;
+            console.Source.Collect();
+        }
+        var answer = Assert.Single(console.Answered);
+        Assert.Equal(timed, answer.IsError);
+        Assert.Contains((timed ? "after 3600 seconds" : "ready at tick"), answer.Output);
+    }
+
+    [Fact]
+    public void ARemoteTickCannotOverflowItsDurationOrRequireAnImpossibleDeadline() {
+        using var console = new SettlingConsole();
+        console.Due(budget: TimeSpan.FromSeconds(seconds: 1));
+        console.Session.Enqueue(line: $"world.wait until {ulong.MaxValue}");
+        console.Source.Collect();
+        var answer = Assert.Single(console.Answered);
+        Assert.True(answer.IsError);
+        Assert.Contains("omit the operation deadline", answer.Output);
     }
 
     [Fact]
@@ -126,6 +159,8 @@ public sealed class WorldWaitSettlingLawTests {
             actualString: refused.Output,
             expectedStartString: $"[world.wait: refused ({(fits + 1UL)} ticks at {console.RateHz} Hz take "
         );
+        // The refusal names a deadline that suffices: the hold's second and a bit, rounded up, and the answer's way back.
+        Assert.EndsWith(actualString: refused.Output, expectedEndString: "give the call a deadline of at least 5 s)]");
         Assert.Equal(
             actual: console.Answered.Select(selector: static answer => answer.Line),
             expected: [$"world.wait {(fits + 1UL)}", "probe"]
@@ -149,7 +184,7 @@ public sealed class WorldWaitSettlingLawTests {
         Assert.Collection(
             console.Answered,
             refused => AssertRefusal(
-                after: " — wait in shorter steps or give the call a longer deadline]",
+                after: $" — world.wait {fits - 1UL} in a call with a longer deadline waits out the rest]",
                 answer: refused,
                 bare: "the world is completing ticks slower than its rate",
                 before: $"[world.wait: this call's answer was due at tick 1, before release tick {fits}, so the session stopped waiting; ",
@@ -232,7 +267,7 @@ public sealed class WorldWaitSettlingLawTests {
             console.Answered,
             ready => AssertRefusal(answer: ready, line: "world.wait ready 5", before: $"[engine: not ready when this call's answer was due, so world.wait released: {Build}", after: "]"),
             captures => AssertRefusal(answer: captures, line: "world.wait captures 5", before: $"[captures: not settled when this call's answer was due, so world.wait released: {Build}", after: "]"),
-            tick => AssertRefusal(answer: tick, line: "world.wait 2", before: $"[world.wait: this call's answer was due at tick 0, before release tick 2, so the session stopped waiting; standing: {Build}", after: " — wait in shorter steps or give the call a longer deadline]")
+            tick => AssertRefusal(answer: tick, line: "world.wait 2", before: $"[world.wait: this call's answer was due at tick 0, before release tick 2, so the session stopped waiting; standing: {Build}", after: " — world.wait 2 in a call with a longer deadline waits out the rest]")
         );
     }
 }

@@ -1,7 +1,7 @@
 {
     "mcpServers": {
         "puck": {
-            "args": ["mcp", "operator"],
+            "args": ["mcp", "operator", "--tool-timeout", "3600"],
             "command": "puck"
         }
     }

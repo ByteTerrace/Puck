@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using System.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -121,8 +122,18 @@ public sealed class McpInteropTests {
 
             Assert.Equal(build.Key, store.Supervisor(id: "successor", turn: 1)?.Build);
             using var successor = Process.GetProcessById(store.Supervisor(id: "successor", turn: 1)!.ProcessId);
+            var following = await next.Client.CallToolAsync("puck_wait", new Dictionary<string, object?> {
+                ["relay"] = "fixture", ["waitMs"] = 0,
+            }, cancellationToken: Token);
+            Assert.Equal("pending", following.StructuredContent!.Value.GetProperty("status").GetString());
+            var operationId = following.StructuredContent.Value.GetProperty("operationId").GetString();
 
             releaseSuccessor.Set();
+            var result = await next.Client.CallToolAsync("puck_wait", new Dictionary<string, object?> { ["operationId"] = operationId }, cancellationToken: Token);
+            var followed = result.StructuredContent!.Value.GetProperty("relay");
+            Assert.Equal("converged", followed.GetProperty("reason").GetString());
+            Assert.Equal(0, followed.GetProperty("exitCode").GetInt32());
+            Assert.Equal(["fixture", "successor"], followed.GetProperty("legs").EnumerateArray().Select(leg => leg.GetString()));
             await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             Assert.Equal(baseline, store.End(id: "successor", turn: 1)!.EndCommit);
             var status = await next.Client.CallToolAsync("puck_agent_status", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
@@ -223,17 +234,17 @@ public sealed class McpInteropTests {
 
         Assert.Equal(
             ["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_stats", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
-             "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
+             "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_wait", "puck_world_start", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );
         Assert.All(
             tools,
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
-        // The agent tools advertise the schemas exported from the records they answer with.
+        // The agent tools advertise the schemas exported from the records they answer with, their values left open.
         foreach (var (tool, schema) in new[] { ("puck_agent_status", AgentJson.StatusSchema), ("puck_agent_wait", AgentJson.StatusSchema), ("puck_agents", AgentJson.ProbeSchema), ("puck_agent_stats", AgentJson.StatsSchema) }) {
             Assert.True(
-                condition: System.Text.Json.JsonElement.DeepEquals(element1: schema, element2: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value),
+                condition: JsonNode.DeepEquals(node1: Shape(schema: schema), node2: Shape(schema: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value)),
                 userMessage: tool
             );
         }
@@ -444,6 +455,22 @@ public sealed class McpInteropTests {
                 cancellationToken: Token
             )).Output
         );
+    }
+    // A schema without the prose and value lists, which the adapter merges when it opens a schema to later builds.
+    private static JsonNode Shape(System.Text.Json.JsonElement schema) {
+        var root = JsonNode.Parse(json: schema.GetRawText())!;
+
+        Strip(node: root);
+        return root;
+
+        static void Strip(JsonNode? node) {
+            if (node is JsonArray items) { foreach (var item in items) { Strip(node: item); } }
+            if (node is not JsonObject value) { return; }
+            // A member named description or enum holds a schema, never a string or an array.
+            if (value["description"] is JsonValue) { _ = value.Remove(propertyName: "description"); }
+            if (value["enum"] is JsonArray) { _ = value.Remove(propertyName: "enum"); }
+            foreach (var (_, child) in value) { Strip(node: child); }
+        }
     }
     private static Process Start(string attach, TemporaryDirectory directory, bool front = false, Action<ProcessStartInfo>? configure = null) {
         // A direct launch outside a checkout serves a single backend. Inside the checkout, exercise

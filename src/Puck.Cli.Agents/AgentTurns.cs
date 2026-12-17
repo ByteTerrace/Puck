@@ -170,6 +170,15 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
     }
     /// <summary>What a turn's event stream says: the supervisor's summary, extended by the lines that arrived after it.</summary>
     public AgentTurnReading Reading(AgentRunRecord run, int number) => Reading(number: number, run: run, summary: ((number > 0) ? store.Summary(id: run.Id, turn: number) : null));
+    /// <summary>The tokens a run spent through <paramref name="latest"/>, its latest turn: every turn's usage folded in turn
+    /// order, as <see cref="AgentStatistics"/> folds them.</summary>
+    public AgentTokens Tokens(AgentTurnView latest) {
+        var run = latest.Run;
+        var tokens = new AgentTokens();
+
+        for (var turn = 1; turn < latest.Number; turn++) { tokens = run.Cli.CountTokens(previous: tokens, usage: Reading(number: turn, run: run).Usage); }
+        return run.Cli.CountTokens(previous: tokens, usage: latest.Reading.Usage);
+    }
     /// <summary>How long a running turn has said nothing: since its stream's latest line, or since its launch before the
     /// first; <see langword="null"/> once it ended. It is reported, never acted on.</summary>
     public double? QuietMinutes(AgentTurnView view) {

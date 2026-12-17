@@ -60,6 +60,29 @@ public sealed class LocalEndpointCapabilityTests {
         exited.WaitForExit();
         Assert.False(condition: gone.IsHostRunning());
     }
+    // Law: a descriptor of another revision is refused as that, never as malformed, whatever members it has: the refusal
+    // names both revisions and, where it still can, the host that published it.
+    [Theory]
+    [InlineData(LocalEndpointCapability.Revision - 1, "", true)]
+    [InlineData(LocalEndpointCapability.Revision + 1, "\"later\":{},", true)]
+    [InlineData(LocalEndpointCapability.Revision + 1, "\"moved\":", false)]
+    public void ADescriptorOfAnotherRevisionIsRefusedByNameWithItsHost(int revision, string extra, bool named) {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) { Assert.Skip(reason: "Local control supports Windows and Linux x64."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-revision-test-");
+
+        var path = directory.PathOf(name: "capability.json");
+        var capability = new LocalEndpointCapability(port: 12345, world: "older.puck");
+
+        using (capability.WriteDescriptor(path: path)) { }
+        // In place, so the file keeps the access rules a reader checks first.
+        File.WriteAllText(path: path, contents: File.ReadAllText(path: path)
+            .Replace(newValue: $"\"revision\":{revision},{extra}", oldValue: $"\"revision\":{LocalEndpointCapability.Revision},{(named ? string.Empty : "\"host\":")}"));
+        var refused = Assert.Throws<LocalEndpointRevisionException>(testCode: () => LocalEndpointCapability.ReadDescriptor(path: path));
+
+        Assert.Equal(expected: revision, actual: refused.Recorded);
+        Assert.Equal(expected: (named ? capability.Info : null), actual: refused.Info);
+        Assert.Contains(expectedSubstring: $"speaks revision {revision}, and this build speaks revision {LocalEndpointCapability.Revision}", actualString: refused.Message);
+    }
     [Fact]
     public void NullDaclIsNotMistakenForAnOwnerOnlyCapability() {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }

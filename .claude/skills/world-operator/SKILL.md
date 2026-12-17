@@ -18,23 +18,26 @@ description: >-
 | Inspect static map layout, elevation, spawn/walk reach | `puck map <world> --output <png>`, `puck reach <world>` |
 | Capture multi-camera stills + tolerance reference audit | `puck look <world> --attach <pid> [--reference]` |
 | Judge tick-pinned body/camera motion or sweeps | `puck motion`, `puck sweep` |
-| Run live console commands and inspect/capture frames | `puck_worlds` → `puck_world_start` → `puck_world_start_wait` → `puck_exec` → `puck_capture_frame` → `puck_world_stop` |
+| Run live console commands and inspect/capture frames | `puck_worlds` → `puck_world_start` (→ `puck_wait` while pending) → `puck_exec` → `puck_capture_frame` → `puck_world_stop` |
 | Judge whether a change altered the work done (deterministic counts per backend) | `puck bench counters`, then `puck bench compare <before> <after>` |
 | Judge whether a change altered timing (the one timing judge) | `puck measure request` over a timed `puck bench` lane (`route`, `startup`, `world`, `loops`, `idle`), then `puck measure run` |
 | Read live GPU frame timings and pass counters | `puck_world_start(windowed: true, unbounded: true, measure: true)` + `world.gpu-timing` |
 
 ## Live World discipline and rules that bite
 
-- **Inspect shared Worlds before acting (`puck_worlds`):** Always pass the target `world` (`attachmentId` or `processId`), stop only Worlds you started, read back original values before any authorized temporary edit and restore them afterward, and pass `checkout: "<abs path>"` when proving edits in an isolated worktree.
-- **Finish source changes before starting (`WorldArtifactKey`):** Complete file edits/staging before `puck_world_start` so build hashing does not race the build lease. Poll `startId` with `puck_world_start_wait`; never repeat a pending start.
+- **Inspect shared Worlds before acting (`puck_worlds`):** Always pass the target `world` (`attachmentId` or `processId`), stop only Worlds you started, read back original values before any authorized temporary edit and restore them afterward, and pass `checkout: "<abs path>"` when proving edits in an isolated worktree. A World whose sources speak another control revision than this adapter is listed `unreachable` with a `reason`, and its start is refused: operate it with `puck mcp operator` from its own checkout.
+- **Finish source changes before starting (`WorldArtifactKey`):** Complete file edits/staging before `puck_world_start` so build hashing does not race the build lease. The start answers `started`, or `pending` with an `operationId` when the call's wait ends first; then `puck_wait` it, never repeat the start.
 - **Physical input stays off (`--devices none`):** `puck_world_start` automatically disables physical OS devices so desktop focus/mouse never steers agent Worlds (`ownerPlay` is strictly for owner-requested manual play). Direct CLI launches must pass `--devices none` and an isolated `--state-dir`.
 - **Quiet reservation hygiene (`measure: true`):** Starting a World with `measure: true` holds the machine quiet reservation (`quiet` provenance) and blocks other heavy/build/GPU lanes until stopped—stop measurement Worlds as soon as readings finish.
-- **Uncertain outcomes:** After a timeout or `status: unknown`, inspect live state (`world.state`, `body.where`, `world.why`) before retrying; multi-line `puck_exec` scripts execute in tick order without rollback.
-- **Explicit `world.wait` deadlines:** Every keyword wait (`world.wait bakes 60`, `world.wait residency 60`, `world.wait ready 30`) requires a deadline in `1`–`600` seconds; bare forms refuse.
+- **Wait for conditions, not time:** `world.wait bakes`, `world.wait residency`, `world.wait ready`, `world.wait captures`, `world.wait iteration` with no seconds hold until the condition is met. `world.wait until <tick>` waits for a tick. Omit `timeoutMs` to let a script or capture run until completion or cancellation. Set it only for an explicit deadline (1–3600000 ms). Never loop short waits or sleeps.
+- **Pending is not lost:** Every `puck_exec`, `puck_capture_frame`, `puck_test` and `puck_world_start` is an operation. When its call's wait ends first it answers `pending` with an `operationId` and keeps running in order on its World; `puck_wait` answers it the moment it ends, from this or a later session. A later call on the same World is `queued behind` it; If you missed the id, `puck_worlds` lists every pending operation and the eight most recently ended across adapter updates. `puck_wait` with `cancel` ends one.
+- For a long build, lease or bake, use `waitMs: 0` and run `puck mcp wait "<record>"` once in a shell with the returned absolute path. This also works for a pending relay wait. Keep the owning session open. A start has no overall deadline unless you give `timeoutMs`. Host admission limits still apply.
+- **A closed operation says what ran:** When an operation's own deadline, a `puck_wait` `cancel` or a dead session closes it, `closed` names why and each line carries its own status; a line marked not run changed nothing. A separate operation still queued when its attachment closed also answers `refused` without running. `status: unknown` means a line is still in flight or the World has exited: `puck_wait` with the `operationId` asks the World again, from any session. Only when that stays unknown, inspect live state (`world.state`, `body.where`, `world.why`, `host.log last 20`) before retrying. Multi-line `puck_exec` scripts execute in tick order without rollback.
+- **Refusals teach:** An unknown verb, a `help` prefix with no match or a wrong argument shape answers the nearest registered verbs and forms; an unknown tool argument answers the nearest declared names and shapes. Read the refusal before guessing again.
 
 ## Essential console inspection verbs
 
-Use `help <prefix>` for exact live grammar: `body.where`, `body.rig`, `world.view.camera`, `world.view.pick`, `world.state`, `world.why`, `world.budget`, `world.residency`, `world.counters`, `world.gpu-timing`, `world.looks`, `world.texts`, `host.frames`, and `host.memory`.
+Use `help <prefix>` for exact live grammar: `body.where`, `body.rig`, `world.view.camera`, `world.view.pick`, `world.state`, `world.why`, `world.budget`, `world.counters`, `world.gpu-timing`, `world.looks`, `world.text`, `world.rate` (completed ticks), `host.frames`, `host.log`, and `host.memory`.
 
 ## References and routing
 

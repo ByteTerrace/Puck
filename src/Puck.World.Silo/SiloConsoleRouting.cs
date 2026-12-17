@@ -37,6 +37,8 @@ public sealed class SiloConsoleRouting {
     private sealed class RowControlSession(RowRoute route, ConsoleControlSession session, Action? closed) : IControlSession {
         private int m_closed;
 
+        public IControlOutcome? Outcome => session.Outcome;
+
         public void Dispose() {
             if (Interlocked.Exchange(
                 location1: ref m_closed,

@@ -27,8 +27,9 @@ public enum AgentRunState {
     [JsonStringEnumMemberName(name: "lost")] Lost,
 }
 
-/// <summary>What a run's latest turn is: its record, its state and what the agent last did, said and spent. A brief
-/// status (a list's, a probe's) leaves out the members only a full status reads from Git and the relay.</summary>
+/// <summary>What a run's latest turn is: its record, its state and what the agent last did, said and spent, and the tokens
+/// the run spent so far. A brief status (a list's, a probe's) leaves out the members only a full status reads from Git and
+/// the relay.</summary>
 /// <param name="Id">The run's id.</param>
 /// <param name="Cli">The CLI.</param>
 /// <param name="State">The latest turn's state.</param>
@@ -49,6 +50,7 @@ public enum AgentRunState {
 /// <param name="Activity">The agent's latest step.</param>
 /// <param name="Error">Why the turn did not succeed, as far as its records tell.</param>
 /// <param name="Usage">The token usage the CLI reports, in its own shape.</param>
+/// <param name="Tokens">The run's tokens so far by class, across its turns, as stats counts them.</param>
 /// <param name="Message">The agent's latest message; clipped in a brief status.</param>
 /// <param name="RelayOf">The run this one took the work over from.</param>
 /// <param name="Commits">The commits the worktree gained since the run started; full status, in a git worktree.</param>
@@ -78,6 +80,8 @@ public sealed record AgentStatus(
     string? Error,
     [property: Description(description: "The CLI's own usage report, in its own shape.")]
     JsonElement? Usage,
+    [property: Description(description: "The run's tokens so far, across its turns, by class: fresh input, cache writes, cache reads and output (reasoning included). A class the CLI's stream does not report is null, never 0.")]
+    AgentTokens Tokens,
     string? Message,
     string? RelayOf,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentCommit>? Commits = null,

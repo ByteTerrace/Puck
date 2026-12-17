@@ -488,7 +488,7 @@ public sealed class WorldCountersCommandModuleLawTests {
 
         Assert.True(condition: refused.IsError);
         Assert.Equal(
-            expected: "[world.counters: no gpu pass is named 'shadow' or sits under it in any node]",
+            expected: "[world.counters: no gpu pass is named 'shadow' or sits under it in any node — passes: sdf.world$mesh, sdf.world$sky, sdf.world$views]",
             actual: refused.Output
         );
     }
@@ -596,4 +596,19 @@ public sealed class WorldCountersCommandModuleLawTests {
     [Fact]
     public void ASecondFilterIsRefused() =>
         Assert.True(condition: Run(line: "world.counters state world").IsError);
+
+    [Fact]
+    public void AKeyEqualsValueClauseOrExtraTokenTeachesTheExpectedForm() {
+        var passClause = Run(line: "world.counters pass=sdf");
+        Assert.True(condition: passClause.IsError);
+        Assert.StartsWith(expectedStartString: "[world.counters: unrecognized 'pass=sdf' — write 'pass sdf'; expected ", actualString: passClause.Output);
+
+        var nodeClause = Run(line: "world.counters gpu node=main");
+        Assert.True(condition: nodeClause.IsError);
+        Assert.StartsWith(expectedStartString: "[world.counters: unrecognized 'node=main' — write 'node main'; expected ", actualString: nodeClause.Output);
+
+        var extra = Run(line: "world.counters state extra");
+        Assert.True(condition: extra.IsError);
+        Assert.StartsWith(expectedStartString: "[world.counters: unrecognized 'extra' — expected ", actualString: extra.Output);
+    }
 }

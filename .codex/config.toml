@@ -38,10 +38,12 @@ enabled = true
 
 [mcp_servers.puck]
 command = "puck"
-args = ["mcp", "operator"]
+# --tool-timeout names tool_timeout_sec to the adapter, so a call that waits (a start, a bake, a far tick) answers just
+# before Codex's wall clock, which no progress extends, ends it: pending with an operationId puck_wait resumes.
+args = ["mcp", "operator", "--tool-timeout", "3600"]
 startup_timeout_sec = 600
-# A world.reload or a capture can outlast two minutes; the same operation budget as Antigravity's.
-tool_timeout_sec = 600
+# One call may wait an hour for what it means (a World started, bakes settled), the adapter's operation ceiling.
+tool_timeout_sec = 3600
 enabled = true
 
 # OpenAI's read-only documentation server (developers.openai.com, platform.openai.com, learn.chatgpt.com), the

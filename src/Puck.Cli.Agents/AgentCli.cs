@@ -23,10 +23,27 @@ public sealed record AgentTurnLaunch(string Worktree, string? Session, string? M
 /// <param name="DefaultEffort">The effort the model runs at when none is asked for, or <see langword="null"/>.</param>
 public sealed record AgentModel(string Slug, string? Name, IReadOnlyList<string> Efforts, string? DefaultEffort);
 
-/// <summary>The tokens a run used, by the CLI's own count.</summary>
-/// <param name="Input">The input tokens, cache reads and writes included where the CLI counts them.</param>
-/// <param name="Output">The output tokens, reasoning included where the CLI counts it.</param>
-public readonly record struct AgentTokens(long Input, long Output);
+/// <summary>The tokens a run used, by the CLI's own count, in the classes a provider prices apart. A class the CLI's stream
+/// does not report is <see langword="null"/>, never a guessed 0, and so is every class of a run that reported no usage.</summary>
+/// <param name="FreshInput">The input tokens neither read from nor written to the prompt cache.</param>
+/// <param name="CacheWrites">The input tokens written to the prompt cache.</param>
+/// <param name="CacheReads">The input tokens read from the prompt cache.</param>
+/// <param name="Output">The output tokens, reasoning included.</param>
+public readonly record struct AgentTokens(long? FreshInput, long? CacheWrites, long? CacheReads, long? Output) {
+    /// <summary>Sums two counts class by class. A class is <see langword="null"/> only where neither count knows it, so a
+    /// sum covers what was reported.</summary>
+    /// <param name="left">One count.</param>
+    /// <param name="right">The other.</param>
+    /// <returns>The sum.</returns>
+    public static AgentTokens operator +(AgentTokens left, AgentTokens right) => new(
+        CacheReads: Add(left: left.CacheReads, right: right.CacheReads),
+        CacheWrites: Add(left: left.CacheWrites, right: right.CacheWrites),
+        FreshInput: Add(left: left.FreshInput, right: right.FreshInput),
+        Output: Add(left: left.Output, right: right.Output)
+    );
+
+    private static long? Add(long? left, long? right) => ((left is { } known) ? (known + (right ?? 0)) : right);
+}
 
 /// <summary>What one turn's event stream says so far: a fold of its events, which a later event extends.</summary>
 /// <param name="Session">The CLI's session id, once the stream has named it.</param>
@@ -107,8 +124,6 @@ public abstract partial class AgentCli {
     /// <summary>Gets whether each turn's usage is the session's running total (so the latest turn's is the run's) rather
     /// than the turn's own.</summary>
     protected abstract bool UsageIsCumulative { get; }
-    /// <summary>Gets the usage members that count input tokens.</summary>
-    protected abstract IReadOnlyList<string> InputTokenMembers { get; }
 
     /// <summary>Finds a CLI by its name or one of its aliases, ignoring case.</summary>
     /// <param name="name">The name.</param>
@@ -171,19 +186,19 @@ public abstract partial class AgentCli {
             return reading;
         }
     }
-    // Fold each turn as stats reads it. All three CLIs include reasoning in output_tokens. Only the input
-    // breakdown and whether a report replaces the session total differ.
-    internal AgentTokens CountTokens(AgentTokens previous, JsonElement? usage) {
-        if (usage is not { ValueKind: JsonValueKind.Object } report) { return previous; }
-        var total = (UsageIsCumulative ? default : previous);
-        var input = total.Input;
-        foreach (var member in InputTokenMembers) { input += Count(member: member); }
-        return new AgentTokens(Input: input, Output: (total.Output + Count(member: "output_tokens")));
+    /// <summary>Extends a run's token count by one turn's usage report: a turn's own report adds to the count, a session's
+    /// running total replaces it, and a turn without one leaves it.</summary>
+    /// <param name="previous">The count through the turn before.</param>
+    /// <param name="usage">The turn's usage report, as the CLI shapes it, or <see langword="null"/>.</param>
+    /// <returns>The count through the turn.</returns>
+    internal AgentTokens CountTokens(AgentTokens previous, JsonElement? usage) => ((usage is not { ValueKind: JsonValueKind.Object } report)
+        ? previous
+        : (UsageIsCumulative ? Tokens(usage: report) : (previous + Tokens(usage: report))));
 
-        long Count(string member) => ((Member(member: member, node: report) is { ValueKind: JsonValueKind.Number } count) &&
-            count.TryGetInt64(value: out var tokens)) ? tokens : 0;
-    }
-
+    /// <summary>Reads one usage report into its classes. Every CLI's <c>output_tokens</c> already includes its reasoning.</summary>
+    /// <param name="usage">The report, a JSON object.</param>
+    /// <returns>The classes, <see langword="null"/> where the report does not give one.</returns>
+    protected abstract AgentTokens Tokens(JsonElement usage);
     /// <summary>Folds one event into a reading.</summary>
     /// <param name="reading">The reading so far, the event counted.</param>
     /// <param name="element">The event, a JSON object.</param>
@@ -240,6 +255,9 @@ public abstract partial class AgentCli {
     /// before it opens a session reports the session's id as an empty string, which names nothing to continue.</summary>
     protected static string? Id(JsonElement node, string member) =>
         ((Text(node: node, member: member) is { } id) && !string.IsNullOrWhiteSpace(value: id)) ? id : null;
+    /// <summary>Reads a token count member, or <see langword="null"/> when it is absent or not a whole number.</summary>
+    protected static long? Count(JsonElement node, string member) =>
+        (((Member(member: member, node: node) is { ValueKind: JsonValueKind.Number } count) && count.TryGetInt64(value: out var tokens)) ? tokens : null);
     /// <summary>Reads a Boolean member, or <see langword="null"/> when it is absent or not a Boolean.</summary>
     protected static bool? Flag(JsonElement node, string member) => Member(node: node, member: member).ValueKind switch {
         JsonValueKind.True => true,
