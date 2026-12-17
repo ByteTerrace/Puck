@@ -6377,7 +6377,7 @@ minute) is per-turn and defaults to unlimited when omitted.
 Exit codes: **0** sent (with `--wait`: turn `succeeded`); **1** with `--wait`,
 turn ended without succeeding; **3** if `--wait` is cancelled while still
 running; **2** refused (outside a git repository, unknown `<id>`, empty or
-unreadable prompt, latest turn still `running`, no recorded session, concurrent
+unreadable prompt, missing worktree, busy relay, latest turn still `running`, no recorded session, concurrent
 launch on the same turn, or supervisor failed to start).
 
 ### `puck agents status`—inspect a run

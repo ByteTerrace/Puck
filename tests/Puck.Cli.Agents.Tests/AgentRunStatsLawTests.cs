@@ -123,6 +123,13 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal((1, 3), (row.Commits, row.LinesChanged));
         Assert.Equal((1, 3), (group.Commits, group.LinesChanged));
         Assert.Equal(new AgentChangeRecord(Commits: 1, From: baseline, Lines: 3, To: end), store.Change(id: "leg"));
+
+        // A continuation in the missing directory would mask the last recorded end with a new turn
+        // whose HEAD can never be read.
+        var refused = await runs.SendAsync(cancellationToken: Token, id: "leg", prompt: "Continue.");
+        Assert.Contains("does not exist", refused.Refusal);
+        Assert.Equal(1, store.LastTurn(id: "leg"));
+        Assert.Equal(row, Assert.Single((await runs.StatsAsync(cancellationToken: Token)).Runs));
     }
 
     [Fact]

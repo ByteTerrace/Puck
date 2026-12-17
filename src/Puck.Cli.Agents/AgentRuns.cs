@@ -148,6 +148,7 @@ public sealed class AgentRuns {
 
         if (last == 0) { return AgentAnswer.Refuse(why: AgentRefusals.NoTurn(id: id)); }
         if (m_turns.IsRunning(run: run)) { return AgentAnswer.Refuse(why: $"turn {last} of {id} is still running; wait for it or stop it first."); }
+        if (!Directory.Exists(path: run.Worktree)) { return AgentAnswer.Refuse(why: AgentRefusals.MissingWorktree(path: run.Worktree)); }
         var session = Enumerable.Range(start: 1, count: last).Select(selector: turn => m_turns.Reading(number: turn, run: run).Session).FirstOrDefault(predicate: static found => (found is not null));
 
         if (session is null) { return AgentAnswer.Refuse(why: $"{id} never reported a session to continue; start a new run instead."); }
@@ -275,7 +276,7 @@ public sealed class AgentRuns {
     // that ends before its launcher returns must find it.
     private async Task<AgentAnswer> StartAsync(AgentStartRequest request, AgentHandoff? handoff, CancellationToken cancellationToken) {
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return AgentAnswer.Refuse(why: AgentRefusals.UnknownCli(name: request.Cli)); }
-        if (!Directory.Exists(path: request.Worktree)) { return AgentAnswer.Refuse(why: $"the worktree {request.Worktree} does not exist."); }
+        if (!Directory.Exists(path: request.Worktree)) { return AgentAnswer.Refuse(why: AgentRefusals.MissingWorktree(path: request.Worktree)); }
         if (string.IsNullOrWhiteSpace(value: request.Prompt)) { return AgentAnswer.Refuse(why: AgentRefusals.EmptyPrompt); }
         if (Admit(cli: cli, id: request.Id) is { } refused) { return AgentAnswer.Refuse(why: refused); }
         var worktree = Path.GetFullPath(path: request.Worktree);

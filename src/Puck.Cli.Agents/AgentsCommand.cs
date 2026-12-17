@@ -190,7 +190,7 @@ public static class AgentsCommand {
             claude --resume). Send settles a queued relay before resuming. A leg can resume only when
             the whole relay is idle.
             Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
-            succeeding; 2 refused (no such run, its relay still busy, a running turn, or no session to continue).
+            succeeding; 2 refused (no such run, missing worktree, busy relay, running turn, or no session to continue).
             """);
         command.SetAction(action: WithRuns(clock: clock, verb: "send", act: async (result, runs, cancellationToken) => {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {

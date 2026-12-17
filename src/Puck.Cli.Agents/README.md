@@ -62,7 +62,8 @@ CLI's failure events or its stderr tail, and `failed` otherwise.
 
 ## Passing the work
 
-`send` continues an ended session. `relay` gives a new session the same
+`send` continues an ended session. A missing worktree refuses continuation
+before a new turn can mask the last recorded end. `relay` gives a new session the same
 worktree and branch. `AgentRelays` records one successor in `.claude/agents/<id>/relay.json` and
 fires it once the turn has ended, or holds it with an `AgentHoldReason` in
 `.claude/agents/<id>/relay.held.json`, so every queued request ends fired or held. A request made

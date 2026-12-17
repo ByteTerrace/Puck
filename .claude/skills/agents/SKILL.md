@@ -66,7 +66,8 @@ committed, what the run after them changed and how many relay legs converged.
 Output tokens already include reasoning. Runs that shared a worktree at
 once are left out of change totals. A turn's
 end keeps what the run committed through it, so removing the worktree or
-deleting its branch erases nothing. A missing worktree cannot supply `HEAD`.
+deleting its branch erases nothing. A missing worktree cannot supply `HEAD`
+or accept another turn.
 Stats estimate a lost turn's end from its last heartbeat or its launch.
 
 Pruning selects a relay only if every leg qualifies. If a launch, stop,

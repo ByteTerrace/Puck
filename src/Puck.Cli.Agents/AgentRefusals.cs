@@ -15,6 +15,8 @@ public static class AgentRefusals {
     public static string NoRun(string id) => $"no run is named {id}.";
     /// <summary>A run whose first turn has not launched.</summary>
     public static string NoTurn(string id) => $"no turn of {id} has launched yet.";
+    /// <summary>A directory in which no turn can start.</summary>
+    public static string MissingWorktree(string path) => $"the worktree {path} does not exist.";
     /// <summary>Why a directory outside any repository has no runs: it has no run store.</summary>
     public const string NoStore = "is in no git repository, so there is no run store.";
 }
