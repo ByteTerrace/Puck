@@ -5,12 +5,12 @@ using Puck.Launcher.Release;
 
 namespace Puck.Cli.Channel;
 
-/// <summary><c>puck channel</c>: the one home of release-channel trees. <c>publish</c> writes an unsigned tree from an
-/// assembled folder; <c>push</c> signs the release a tree holds with a channel host's root key and writes the tree through
+/// <summary><c>puck channel</c>: the one home of release-channel trees. <c>release</c> makes a player release for every
+/// platform from this checkout; <c>publish</c> writes an unsigned tree from assembled folders; <c>push</c> signs the release a tree holds with a channel host's root key and writes the tree through
 /// that host, objects it lacks first and the manifest last, so consumers following the channel (the installer, a World
 /// running from an install) see the release only once every file it names is there; <c>install</c> installs a signed host
-/// release as a hosting machine does; <c>serve</c> serves a tree over local HTTP; <c>caches</c> carries baked mesh cache
-/// sets through the same store.</summary>
+/// release as a hosting machine does; <c>serve</c> serves a tree over HTTP, to this machine or its network; <c>key</c> reads a
+/// channel's root key fingerprint; <c>caches</c> carries baked mesh cache sets through the same store.</summary>
 public static class ChannelCommand {
     private const string Verb = "channel push";
 
@@ -18,7 +18,7 @@ public static class ChannelCommand {
     /// <param name="clock">The CLI host's clock, which a cache fetch's wait runs on.</param>
     /// <returns>The verb.</returns>
     public static Command Create(TimeProvider clock) => new(description: "Write, sign, push, install and serve release-channel trees and the mesh cache sets they ship.", name: "channel") {
-        ChannelPublishCommand.Create(), PushCommand(), ChannelInstallCommand.Create(), ChannelServeCommand.Create(), ChannelCachesCommand.Create(clock: clock),
+        ChannelReleaseCommand.Create(clock: clock), ChannelPublishCommand.Create(), PushCommand(), ChannelKeyCommand.Create(), ChannelInstallCommand.Create(), ChannelServeCommand.Create(), ChannelCachesCommand.Create(clock: clock),
     };
 
     private static Command PushCommand() {
@@ -81,10 +81,15 @@ public static class ChannelCommand {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: manifestPath), why: $"is not a release manifest: {exception.Message}");
         }
 
+        // Both are judged before any key is loaded: a release that is not whole, and the official channel while nobody has
+        // confirmed its key.
+        if (PlayerRelease.Refuse(manifest: manifest, tree: tree) is { } unfit) { return CliExit.Refuse(verb: Verb, what: $"{manifest.App} {channel} {manifest.Version}", why: $"is not one release: {unfit}."); }
+        if (OfficialRelease.Current.RefuseToPublish(channel: channel, rootKey: OfficialRelease.Current.TrustAnchor.Domain) is { } unconfirmed) { return CliExit.Refuse(verb: Verb, what: $"--channel {channel}", why: $"{unconfirmed}."); }
+
         var objects = new List<string>();
 
         foreach (var file in manifest.Payloads.SelectMany(selector: static payload => payload.Files)) {
-            var path = Puck.Assets.ContentAddressedStore.ObjectRelativePath(pin: Puck.Assets.ContentPin.Parse(text: file.Hash));
+            var path = Puck.Assets.ContentAddressedStore.ObjectRelativePath(pin: Puck.Assets.ContentPin.Parse(text: (file.Packed?.Hash ?? file.Hash)));
 
             if (!File.Exists(path: Path.Combine(path1: tree, path2: path))) {
                 return CliExit.Refuse(verb: Verb, what: file.Path, why: $"is named by the manifest, but its object {path} is not in the tree.");
@@ -93,7 +98,10 @@ public static class ChannelCommand {
         }
 
         try {
-            using var key = await host.LoadSigningKeyAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            using var key = await host.LoadSigningKeyAsync(cancellationToken: cancellationToken, create: true).ConfigureAwait(continueOnCapturedContext: false);
+
+            if (OfficialRelease.Current.RefuseToPublish(channel: channel, rootKey: ReleaseSigner.AnchorOf(root: key).Domain) is { } foreign) { return CliExit.Refuse(verb: Verb, what: $"--channel {channel}", why: $"{foreign}."); }
+
             var signed = ReleaseSigner.Sign(manifest: (manifest with { Signature = null }), root: key, sequence: sequence, validity: validity);
 
             var signedBytes = JsonSerializer.SerializeToUtf8Bytes(options: DocumentJsonOptions.Shared, value: signed.Manifest);
@@ -111,6 +119,16 @@ public static class ChannelCommand {
             Puck.Confinement.AtomicFile.WriteAllBytes(bytes: ChannelSubscription.SerializeAnchor(anchor: signed.TrustAnchor), path: Path.Combine(path1: tree, path2: channel, path3: ChannelSubscription.TrustFileName));
 
             var channelDirectory = Path.Combine(path1: tree, path2: channel);
+
+            // The official channel has one known address, so its install scripts are files beside its manifest; a server
+            // that only knows its address as it is asked writes its own (`channel serve`).
+            if (channel == OfficialRelease.Current.Channel) {
+                foreach (var name in (string[])[InstallScripts.Shell, InstallScripts.PowerShell]) {
+                    if (InstallScripts.Write(address: OfficialRelease.Current.Source, anchor: signed.TrustAnchor, manifest: signed.Manifest, name: name, official: OfficialRelease.Current) is { } script) {
+                        Puck.Confinement.AtomicFile.WriteAllText(contents: script, path: Path.Combine(path1: channelDirectory, path2: name));
+                    }
+                }
+            }
             var documents = Directory.EnumerateFiles(path: channelDirectory, searchOption: SearchOption.AllDirectories, searchPattern: "*")
                 .Select(selector: path => Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: tree))
                 .Where(predicate: path => !path.EndsWith(value: $"/{ChannelSubscription.ManifestFileName}", comparisonType: StringComparison.Ordinal))

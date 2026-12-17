@@ -8,6 +8,32 @@ using Puck.World;
 
 namespace Puck.Cli.Assemble;
 
+/// <summary>One player folder to assemble.</summary>
+/// <param name="Package">The world: a package folder, or a source or document inside one.</param>
+/// <param name="Output">The player folder.</param>
+/// <param name="Rid">The runtime it is for.</param>
+/// <param name="From">The player folder this machine's runtime was assembled into from the same sources, which another
+/// runtime takes its worlds and caches from; <see langword="null"/> for this machine's runtime.</param>
+/// <param name="Extensions">The extension projects installed beside the engine.</param>
+/// <param name="SignIn">The sign-in configuration shipped, or <see langword="null"/>.</param>
+/// <param name="BackendNames">The backends whose caches are prewarmed, or none for every one this machine has.</param>
+/// <param name="TargetNames">The devices the build is checked for, or none for the default one.</param>
+/// <param name="Bake">Whether the baking boots run.</param>
+/// <param name="BakeSeconds">Seconds a boot waits for its bakes at each place.</param>
+/// <param name="WorldsOnly">Whether to stop after the worlds.</param>
+/// <param name="Agility">Whether the Direct3D 12 Agility SDK ships.</param>
+/// <param name="WaitSeconds">Seconds to wait for the heavy lease.</param>
+public sealed record PlayerAssembly(string Package, string Output, string Rid, string? From, IReadOnlyList<string> Extensions, string? SignIn, IReadOnlyList<string> BackendNames, IReadOnlyList<string> TargetNames,
+    bool Bake, int BakeSeconds, bool WorldsOnly, bool Agility, int WaitSeconds) {
+    /// <summary>Gets this machine's runtime.</summary>
+    public static string HostRid => System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
+
+    /// <summary>Returns the backend a platform's players draw with unless they say otherwise, the one whose baked meshes its
+    /// release carries.</summary>
+    /// <param name="rid">The platform.</param>
+    /// <returns>The backend.</returns>
+    public static WorldBackendPreference BackendOf(string rid) => (rid.StartsWith(comparisonType: StringComparison.Ordinal, value: "win") ? WorldBackendPreference.DirectX : WorldBackendPreference.Vulkan);
+}
 /// <summary><c>puck assemble player</c>: assembles the folder a consumer machine runs, a self-contained engine with a
 /// world's compiled package beside it and every cache a player build may ship prewarmed, so the machine never builds
 /// from source, compiles a cartridge or cold-bakes.</summary>
@@ -72,12 +98,12 @@ public static class AssemblePlayerCommand {
         var worldsOnly = new Option<bool>(name: "--worlds-only") { Description = "Stop after worlds/: compose the entry, compile and copy the packages it reads, and build no engine, launcher, cache or boot. The folder stays marked incomplete. It shows what a build ships in seconds, with no GPU and no publish." };
         var noBake = new Option<bool>(name: "--no-bake") { Description = "Skip the baking boots, which need a GPU: one headless boot derives the device-free caches instead, and the mesh store stays empty until a cache set fills it (puck channel caches fetch)." };
         var bakeSeconds = CliOptions.Count(defaultValue: 600, description: "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.", maximum: 600, minimum: 1, name: "--bake-seconds");
-        var readmeChannel = new Option<string?>(name: "--readme-channel") { Description = "The release channel's root URL the README names, with --readme-channel-name, as the one command that installs this build; it changes only the README, never what is built or published. Absent, the README says how to install from a channel without naming one." };
-        var readmeChannelName = new Option<string>(name: "--readme-channel-name") { DefaultValueFactory = static _ => "player", Description = "The channel's name under --readme-channel." };
+        var rid = new Option<string>(name: "--rid") { DefaultValueFactory = static _ => PlayerAssembly.HostRid, Description = $"The runtime the folder is for: {string.Join(separator: " or ", values: Puck.Launcher.Release.PlayerBuildLayout.Platforms)}. Another than this machine's needs --from." };
+        var from = new Option<string?>(name: "--from") { Description = "With --rid for another runtime: the player folder assembled here for this machine's runtime from the same sources. Its worlds and caches, which no runtime changes, are taken from it, and its compiled assemblies are published again for --rid." };
         var agility = new Option<bool>(name: "--direct3d-agility") { Description = "Ship Microsoft's Direct3D 12 Agility SDK runtime in the engine's D3D12/ folder, so its Direct3D 12 devices come from that runtime rather than the operating system's. An opt-in vendor package: its licence asks the distributor to bind end users to terms protecting Microsoft and to indemnify it (docs/decisions/runtime-and-delivery.md, vendor binaries). Omitted, the build carries no Microsoft binary." };
         var wait = HeavyLease.WaitOption();
         var command = new Command(name: "player", description: "Assemble the folder a consumer machine runs: a self-contained Release engine, its launcher (stub and installer), the package compiled, and its caches prewarmed (the AGB BIOS and Rust guests, specialized shading kernels, compiled worlds and compiles, prepared cartridges and the baked mesh store per backend and target).") {
-            package, output, extensions, signIn, backends, targets, noBake, worldsOnly, bakeSeconds, readmeChannel, readmeChannelName, agility, wait,
+            package, output, rid, from, extensions, signIn, backends, targets, noBake, worldsOnly, bakeSeconds, agility, wait,
         };
 
         command.Detail(detail: """
@@ -87,7 +113,7 @@ public static class AssemblePlayerCommand {
             it names, and record its provider in player.json; assemble the entry's worlds as `puck assemble worlds` does
             (compose the entry, recording every file the composition reads, and compile the packages those files lie in
             into worlds/, every other file of those packages copied beside them); build Puck.World in Release (SPIR-V
-            included) and publish it self-contained for this machine's runtime as one composite ReadyToRun image; publish
+            included) and publish it self-contained as one composite ReadyToRun image; publish
             the stub and the installer (Puck.Launcher.Setup) self-contained into launcher/; prewarm the specialized shading
             kernels, the AGB BIOS, the Rust guests and each shown map's ground the composed worlds reference into derived/
             (needs clang, ld.lld and Rust with wasm32-unknown-unknown when a world references them), and every cartridge a
@@ -99,9 +125,10 @@ public static class AssemblePlayerCommand {
             under the identities a consumer's boot of the same folder derives; a bake's intermediates land in
             cache/meshes-intermediates/, which a rerun reuses and a release never ships. The check is what a player's boot
             does: it draws stored tiers alone, and reads the engine's sdf.mesh-cache counters. With --no-bake, one headless
-            boot fills everything but the meshes. A consumer starts the folder with --world worlds/<package> (or the
-            document of an entry given as a source) --cache-dir cache, the path player.json's world names; `puck channel
-            publish` turns it into a release and the installer installs that.
+            boot fills everything but the meshes. A consumer starts the folder's Puck.World with no
+            arguments: it opens the world player.json names. --rid for another runtime, with --from, publishes the engine
+            and the launcher of that folder's own build again and takes everything else from it. `puck channel release` does
+            both and makes the release the installer installs.
             Writes player.json first as incomplete and last with the commit, runtime, backends, packages, targets and each boot's
             reading (places, settled, dispatches, groupsBaked, tiersMissed, tiersMissedLive, loadsDeclined, tiersFilled,
             loaded, cacheWhole, and missed: each tier a check asked that the fill did not produce, with the place, residency,
@@ -117,25 +144,48 @@ public static class AssemblePlayerCommand {
             arguments, an output that is not a player build, the lease not granted within --wait).
             """);
         command.SetAction(action: (parse, cancellationToken) => RunAsync(
-            agility: parse.GetValue(option: agility),
-            backendNames: parse.GetValue(option: backends) ?? [],
-            bake: !parse.GetValue(option: noBake),
-            bakeSeconds: parse.GetValue(option: bakeSeconds),
             cancellationToken: cancellationToken,
-            channel: ((parse.GetValue(option: readmeChannel) is { } url) ? (url, parse.GetValue(option: readmeChannelName)!) : null),
-            extensions: parse.GetValue(option: extensions) ?? [],
-            signIn: ((parse.GetValue(option: signIn) is { } signInPath) ? Path.GetFullPath(path: signInPath) : null),
-            output: Path.GetFullPath(path: parse.GetRequiredValue(option: output)),
-            package: Path.GetFullPath(path: parse.GetRequiredValue(argument: package)),
-            targetNames: parse.GetValue(option: targets) ?? [],
-            waitSeconds: parse.GetValue(option: wait),
-            worldsOnly: parse.GetValue(option: worldsOnly)
+            options: new PlayerAssembly(
+                Agility: parse.GetValue(option: agility),
+                BackendNames: parse.GetValue(option: backends) ?? [],
+                Bake: !parse.GetValue(option: noBake),
+                BakeSeconds: parse.GetValue(option: bakeSeconds),
+                Extensions: parse.GetValue(option: extensions) ?? [],
+                From: ((parse.GetValue(option: from) is { } source) ? Path.GetFullPath(path: source) : null),
+                Output: Path.GetFullPath(path: parse.GetRequiredValue(option: output)),
+                Package: Path.GetFullPath(path: parse.GetRequiredValue(argument: package)),
+                Rid: parse.GetRequiredValue(option: rid),
+                SignIn: ((parse.GetValue(option: signIn) is { } signInPath) ? Path.GetFullPath(path: signInPath) : null),
+                TargetNames: parse.GetValue(option: targets) ?? [],
+                WaitSeconds: parse.GetValue(option: wait),
+                WorldsOnly: parse.GetValue(option: worldsOnly)
+            )
         ));
         return command;
     }
 
-    private static async Task<int> RunAsync(string package, string output, IReadOnlyList<string> extensions, string? signIn, IReadOnlyList<string> backendNames, IReadOnlyList<string> targetNames, bool bake, int bakeSeconds, (string Url, string Name)? channel, bool worldsOnly, bool agility, int waitSeconds, CancellationToken cancellationToken) {
+    /// <summary>Assembles one player folder.</summary>
+    /// <param name="options">What to assemble.</param>
+    /// <param name="cancellationToken">Ends the assembly.</param>
+    /// <returns>The verb's exit code.</returns>
+    public static async Task<int> RunAsync(PlayerAssembly options, CancellationToken cancellationToken) {
+        ArgumentNullException.ThrowIfNull(argument: options);
+        var (package, output, rid, from, extensions, signIn, backendNames, targetNames, bake, bakeSeconds, worldsOnly, agility, waitSeconds) = options;
+
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository)) { return 2; }
+        if (!Puck.Launcher.Release.PlayerBuildLayout.Platforms.Contains(value: rid)) {
+            return CliExit.Refuse(verb: Verb, what: $"--rid {rid}", why: $"is no platform a player build is made for: {string.Join(separator: ", ", values: Puck.Launcher.Release.PlayerBuildLayout.Platforms)}.");
+        }
+        if ((rid == PlayerAssembly.HostRid) != (from is null)) {
+            return CliExit.Refuse(verb: Verb, what: "--from", why: ((from is null) ? $"is needed for {rid}: name the folder assembled here for {PlayerAssembly.HostRid}." : $"names a folder for another runtime to start from; {rid} is this machine's own."));
+        }
+        if (!Puck.SourceTreeStamp.TryRead(checkout: repository, head: out var commit, reason: out var unread, tree: out var edits)) {
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: repository), why: $"cannot say which sources it holds: {unread}");
+        }
+        // What every platform of one release must share: the commit, and the fingerprint of any uncommitted build input.
+        var sources = ((edits.Length == 0) ? commit : $"{commit}+{edits}");
+
+        if (from is not null) { return await AssembleFromAsync(cancellationToken: cancellationToken, commit: commit, options: options, repository: repository, sources: sources).ConfigureAwait(continueOnCapturedContext: false); }
         if (!Directory.Exists(path: package) && !File.Exists(path: package)) {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: package), why: "is neither an asset package folder nor a world source or document.");
         }
@@ -238,7 +288,7 @@ public static class AssemblePlayerCommand {
                     return 0;
                 }
 
-                await PublishAsync(agility: agility, cancellationToken: cancellationToken, output: output, repository: repository).ConfigureAwait(continueOnCapturedContext: false);
+                await PublishAsync(agility: agility, cancellationToken: cancellationToken, output: output, repository: repository, rid: rid).ConfigureAwait(continueOnCapturedContext: false);
                 plan.Prewarm(folder: output, maps: true);
                 PrepareCartridges(cache: Path.Combine(path1: output, path2: CacheName, path3: "derived"), composed: plan.Compositions[0]);
             }
@@ -301,16 +351,19 @@ public static class AssemblePlayerCommand {
                 verified["warm"] = Warm(logs: logs, output: output, world: world);
             }
 
-            var commit = (await CliProcess.RunCheckedAsync(arguments: ["rev-parse", "HEAD"], cancellationToken: cancellationToken, capture: true, fileName: "git", workingDirectory: repository).ConfigureAwait(continueOnCapturedContext: false)).Trim();
-
-            WriteReadme(channel: channel, commit: commit, extensions: installed, output: output, signIn: shipped, targets: (bake ? targets : []), world: Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output));
+            // An edit made meanwhile may be in some of what was built and not in the rest.
+            if (!Puck.SourceTreeStamp.TryRead(checkout: repository, head: out var headNow, reason: out _, tree: out var editsNow) || (headNow != commit) || (editsNow != edits)) {
+                incomplete.Add(item: "the checkout's sources changed while it was assembled, so what it was built from is unknown");
+            }
+            WriteReadme(commit: commit, extensions: installed, output: output, rid: rid, signIn: shipped, world: Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output));
             CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: new JsonObject {
                 ["schema"] = "puck.player-build.v1",
                 ["complete"] = (incomplete.Count == 0),
                 ["incomplete"] = new JsonArray([.. incomplete.Select(selector: static reason => JsonValue.Create(value: reason))]),
                 ["cacheMisses"] = new JsonArray([.. misses.Select(selector: static reason => JsonValue.Create(value: reason))]),
                 ["commit"] = commit,
-                ["runtime"] = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier,
+                ["sources"] = sources,
+                ["runtime"] = rid,
                 ["world"] = Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output),
                 ["packages"] = new JsonArray([.. shipment.Packages.Select(selector: root => JsonValue.Create(value: Puck.Abstractions.PuckPaths.Relative(path: root, relativeTo: worldsRoot)))]),
                 ["cacheDirectory"] = CacheName,
@@ -327,7 +380,7 @@ public static class AssemblePlayerCommand {
                 foreach (var reason in misses) { Console.Error.WriteLine(value: $"{Verb}:   {reason}"); }
             }
             if (incomplete.Count == 0) { return 0; }
-            Console.Error.WriteLine(value: $"{Verb}: the folder is not complete, and {MarkerName} says so: a boot did not settle, or a fill's set is gone.");
+            Console.Error.WriteLine(value: $"{Verb}: the folder is not complete, and {MarkerName} says so: a boot did not settle, a fill's set is gone, or the sources moved.");
             foreach (var reason in incomplete) { Console.Error.WriteLine(value: $"{Verb}:   {reason}"); }
             return 1;
         } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or IOException or TimeoutException or UnauthorizedAccessException) {
@@ -336,6 +389,72 @@ public static class AssemblePlayerCommand {
         }
     }
 
+    // Assembles another runtime's folder from the one this machine's runtime was assembled into. The engine, the launcher and
+    // the extensions are published for it from the assemblies that folder was published from; the worlds, the shipping
+    // cache and the device-free caches are the same files, since nothing in them names a runtime; and the meshes are the set
+    // of the backend the runtime's players draw with, whose identity hashes the same code and kernels in both builds.
+    private static async Task<int> AssembleFromAsync(PlayerAssembly options, string repository, string commit, string sources, CancellationToken cancellationToken) {
+        var (output, from, rid) = (options.Output, options.From!, options.Rid);
+
+        if (!Puck.Launcher.Release.PlayerBuildLayout.TryReadComplete(folder: from, record: out var record, why: out var refusal)) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: from), why: refusal!); }
+        if ((string?)record["sources"] != sources) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: from), why: $"was built from {(string?)record["sources"]}, and the checkout now holds {sources}; assemble it again."); }
+        if (Puck.Abstractions.PuckPaths.IsWithin(path: output, root: from) || Puck.Abstractions.PuckPaths.IsWithin(path: from, root: output)) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: output), why: "overlaps the folder it starts from."); }
+        if (Directory.Exists(path: output) && Directory.EnumerateFileSystemEntries(path: output).Any() && !File.Exists(path: Path.Combine(path1: output, path2: MarkerName))) {
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: output), why: $"is not empty and holds no {MarkerName}, so it is not a player build this verb may replace.");
+        }
+        if (!AssembleLease.TryHold(cancellationToken: cancellationToken, hold: out var hold, verb: Verb, waitSeconds: options.WaitSeconds)) { return CliExit.Refused; }
+
+        try {
+            using (hold) {
+                if (Directory.Exists(path: output)) { Puck.Confinement.ConfinedDirectory.RemoveTree(path: output); }
+                _ = Directory.CreateDirectory(path: output);
+                CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: new JsonObject { ["schema"] = "puck.player-build.v1", ["complete"] = false });
+
+                var installed = new List<string>();
+
+                foreach (var extension in options.Extensions) { installed.Add(item: await AssemblePublish.ExtensionAsync(cancellationToken: cancellationToken, output: output, project: extension, repository: repository, rid: rid, verb: Verb).ConfigureAwait(continueOnCapturedContext: false)); }
+                await PublishAsync(agility: false, cancellationToken: cancellationToken, output: output, repository: repository, rid: rid).ConfigureAwait(continueOnCapturedContext: false);
+                foreach (var part in (string[])["worlds", "derived", $"{CacheName}/derived", $"{CacheName}/compiled-worlds", $"{CacheName}/compilations"]) {
+                    if (Directory.Exists(path: Path.Combine(path1: from, path2: part))) { _ = CliFiles.CopyDirectory(destination: Path.Combine(path1: output, path2: part), source: Path.Combine(path1: from, path2: part)); }
+                }
+
+                ShippedSignIn? shipped = null;
+
+                if (record["signIn"] is { } signedIn) {
+                    File.Copy(destFileName: Path.Combine(path1: output, path2: SignInName), sourceFileName: Path.Combine(path1: from, path2: SignInName));
+                    shipped = new ShippedSignIn(Extension: (string)signedIn["extension"]!, Type: (string)signedIn["type"]!);
+                }
+
+                var backend = WorldBackendTokens.Token(backend: PlayerAssembly.BackendOf(rid: rid));
+
+                foreach (var folder in (string[])[from, output]) {
+                    if (!ChannelCachesCommand.TryIdentity(backend: backend, folder: folder, identity: out _, why: out var why)) { throw new InvalidOperationException(message: $"{CliPaths.ToDisplay(fullPath: folder)} {why}."); }
+                }
+                _ = ChannelCachesCommand.TryIdentity(backend: backend, folder: from, identity: out var baked, why: out _);
+                _ = ChannelCachesCommand.TryIdentity(backend: backend, folder: output, identity: out var drawn, why: out _);
+                if (baked != drawn) { throw new InvalidOperationException(message: $"the {rid} build bakes {backend} meshes under another identity than this machine's build of the same sources, so one of the two was not built from them."); }
+
+                var set = ChannelCachesCommand.SetDirectory(folder: from, identity: baked);
+
+                if (Directory.Exists(path: set)) { _ = CliFiles.CopyDirectory(destination: ChannelCachesCommand.SetDirectory(folder: output, identity: drawn), source: set); }
+                WriteReadme(commit: commit, extensions: installed, output: output, rid: rid, signIn: shipped, world: (string)record["world"]!);
+
+                var own = record.DeepClone().AsObject();
+
+                own["runtime"] = rid;
+                own["backends"] = new JsonArray(JsonValue.Create(value: backend));
+                // The boots and their readings are the other build's.
+                own.Remove(propertyName: "checked");
+                own["assembledFrom"] = PlayerAssembly.HostRid;
+                CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: own);
+            }
+            ReportSizes(output: output);
+            return CliExit.Success;
+        } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or IOException or TimeoutException or UnauthorizedAccessException) {
+            Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");
+            return CliExit.Failed;
+        }
+    }
     // Removes from the folder's mesh store every set but this build's own, one a backend by its mesh bake identity, and
     // answers each backend's set directory. A rerun keeps cache/, and an earlier build's sets ship nothing but count
     // against the store's bound, which evicts whole sets other than the writer's own.
@@ -368,16 +487,17 @@ public static class AssemblePlayerCommand {
     // composite: the framework and Puck share one version bubble, so the precompiler reaches the generic instantiations
     // over framework types that a per-assembly image leaves to the JIT (the World README holds the counts). The Agility SDK
     // is published only when the release opts in (Puck.DirectX.csproj, PuckDirect3DAgility).
-    private static async Task PublishAsync(string repository, string output, bool agility, CancellationToken cancellationToken) {
-        Console.WriteLine(value: $"{Verb}: publishing Puck.World (Release, SPIR-V included, composite ReadyToRun{(agility ? ", Direct3D 12 Agility SDK" : string.Empty)}) self-contained for {System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier}.");
+    private static async Task PublishAsync(string repository, string output, bool agility, string rid, CancellationToken cancellationToken) {
+        Console.WriteLine(value: $"{Verb}: publishing Puck.World (Release, SPIR-V included, composite ReadyToRun{(agility ? ", Direct3D 12 Agility SDK" : string.Empty)}) self-contained for {rid}.");
         await AssemblePublish.ProjectAsync(
             cancellationToken: cancellationToken,
             output: output,
             project: "src/Puck.World/Puck.World.csproj",
             properties: ["-p:PublishReadyToRunComposite=true", "-p:PuckShaderSpirvEnabled=true", $"-p:PuckDirect3DAgility={(agility ? "true" : "false")}"],
-            repository: repository
+            repository: repository,
+            rid: rid
         ).ConfigureAwait(continueOnCapturedContext: false);
-        await AssemblePublish.LauncherAsync(cancellationToken: cancellationToken, output: output, repository: repository, verb: Verb).ConfigureAwait(continueOnCapturedContext: false);
+        await AssemblePublish.LauncherAsync(cancellationToken: cancellationToken, output: output, repository: repository, rid: rid, verb: Verb).ConfigureAwait(continueOnCapturedContext: false);
     }
     // Every file a machine of the composed worlds can mount (its content folders, WorldMachineContentFolder.TryList) is
     // prepared through its engine's content provider into the cache root's derived store, so a cartridge swapped in at
@@ -753,93 +873,50 @@ public static class AssemblePlayerCommand {
         }
         return null;
     }
-    // The page a consumer reads first: how to install the build from its channel, and how to start it locally and against
-    // a remote authority.
-    private static void WriteReadme(string output, string world, string commit, IReadOnlyList<string> extensions, ShippedSignIn? signIn, IReadOnlyList<BakeTarget> targets, (string Url, string Name)? channel) {
-        var executable = (OperatingSystem.IsWindows() ? "Puck.World.exe" : "./Puck.World");
-        var setup = (OperatingSystem.IsWindows() ? "Puck.Launcher.Setup.exe" : "Puck.Launcher.Setup");
-        var stub = (OperatingSystem.IsWindows() ? "Puck.Launcher.Stub.exe" : "./Puck.Launcher.Stub");
-        var rid = System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
-        var baked = ((targets.Count == 0)
-            ? "the targets of the cache set its release carries (the release notes name it; a release ships only with a set that covers the world, and `puck channel caches fetch` holds the publish otherwise)"
-            : string.Join(separator: ", ", values: targets.Select(selector: static target => $"profile `{target.Profile}` at {target.Width} by {target.Height}")));
-        var install = (channel is { } named)
-            ? (OperatingSystem.IsWindows()
-                ? $"$setup = \"$env:TEMP\\{setup}\"; Invoke-WebRequest {named.Url.TrimEnd('/')}/{named.Name}/{rid}/{setup} -OutFile $setup; & $setup {named.Url.TrimEnd('/')} --channel {named.Name}"
-                : $"curl -fsSLo /tmp/{setup} {named.Url.TrimEnd('/')}/{named.Name}/{rid}/{setup} && chmod +x /tmp/{setup} && /tmp/{setup} {named.Url.TrimEnd('/')} --channel {named.Name}")
-            : $"{setup} <channel address> --channel <name>";
-        var installedText = ((extensions.Count == 0)
-            ? "No extension is installed."
-            : $"Installed in `extensions/`: {string.Join(separator: ", ", values: extensions.Select(selector: static name => $"`{name}`"))}.");
-        var signInText = ((signIn is null)
-            ? $"{installedText} This build carries no deployment's sign-in: an authority that requires one names its provider and settings in the authentication configuration its deployment publishes, and this folder signs in only with a provider it installs or the engine's own `puck.accounts`."
-            : $"`{SignInName}` is the sign-in of the deployment this build was made for: provider `{signIn.Type}`, from `{signIn.Extension}`, pinned to that deployment's transport key. {installedText} The provider acquires the credential itself, from the sign-in it documents.");
-        var signInFile = ((signIn is null) ? "<world-authentication.json>" : SignInName);
+    // The page a person reads who opens the folder: how to play, where their things are, and how to report a problem.
+    private static void WriteReadme(string output, string world, string commit, IReadOnlyList<string> extensions, ShippedSignIn? signIn, string rid) {
+        var windows = rid.StartsWith(comparisonType: StringComparison.Ordinal, value: "win");
+        var executable = (windows ? "Puck.World.exe" : "./Puck.World");
+        var setup = (windows ? "Puck.Launcher.Setup.exe" : "./Puck.Launcher.Setup");
+        var official = Puck.Launcher.Release.OfficialRelease.Current;
+        var install = (windows ? InstallScripts.PowerShellLine(address: official.Source, channel: official.Channel) : InstallScripts.ShellLine(address: official.Source, channel: official.Channel));
+        var joining = ((signIn is null)
+            ? "This build carries no sign-in, so it plays offline and joins authorities that ask for none."
+            : $"It can join the deployment it was made for, signing in through `{signIn.Type}`: `{executable} --connect <host:port> --authentication-config-file {SignInName}`.");
         var text = $$"""
-            # Puck player build
+            # Puck
 
-            A prepared release build of `{{world}}` for a consumer machine. It needs no .NET SDK, no shader compiler, no
-            LLVM and no Rust: the engine is self-contained, the package is compiled, and its caches are prewarmed. Built
-            from commit `{{commit}}` by `puck assemble player`; `player.json` records how.
+            The engine, its runtime and the world `{{world}}`, for {{(windows ? "Windows" : "Linux")}}. It needs nothing else installed.
 
-            | Part | Holds |
-            |---|---|
-            | `{{executable}}` and its files | The engine and its own .NET runtime. |
-            | `worlds/` | The compiled packages the world reads: documents, compiled worlds, the shader package store, cartridge sources. |
-            | `derived/` | The shipping cache: the AGB BIOS, the Rust addon guests, specialized shading kernels. |
-            | `cache/` | The device caches: baked meshes for each backend, compiles, prepared cartridges and boot ROMs. |
-            | `launcher/` | The stub that starts an installed version and the installer, each one self-contained file. |
-            | `extensions/` | Installed extensions, if any. |
+            ## Install
 
-            ## Install it from its channel
-
-            The build is published as a signed release; one command downloads the installer and installs the newest
-            release into the per-user Puck `player` directory (`--to <directory>` picks another):
+            One line in {{(windows ? "PowerShell" : "a terminal")}} installs the newest release, makes an icon and keeps it updated:
 
             ```text
             {{install}}
             ```
 
-            The installer pins the channel's root key on first install and verifies every later release against it,
-            downloads only the files it does not already hold, and lays the stub beside the install. Run the installed
-            `{{setup}}` again to update; a running World also updates from the same channel (`update.check`,
-            `update.apply`), and the stub starts the new version at its next launch. Start the install with:
+            Run the installer again (`{{setup}}` in the install folder) to update. A running Puck also updates with
+            `update.check` and `update.apply`, and the new version starts the next time.
 
-            ```text
-            {{stub}} --world {{world}} --cache-dir cache
-            ```
+            ## Play
 
-            ## Start it locally
+            Start Puck with its icon. To play from this folder without installing, run `{{executable}}`. Neither needs a
+            network. {{joining}}
 
-            From this folder, without installing:
+            ## Your things
 
-            ```text
-            {{executable}} --world {{world}} --cache-dir cache
-            ```
+            Characters, worlds and settings are kept in the `saves` folder of your Puck folder
+            ({{(windows ? "`%LOCALAPPDATA%\\Puck`" : "`~/.local/share/Puck`")}}), one folder for each channel, and the log of each run in `logs`. Updates,
+            rollbacks and uninstalling leave both alone. This folder, run without installing, keeps its saves in
+            `saves/unpacked`.
 
-            The world runs with its authority in the same process. `--cache-dir cache` points the boot at the prewarmed
-            caches; without it the boot uses the per-user caches and bakes every mesh again. `--backend directx` or
-            `--backend vulkan` picks the backend (each has its own baked meshes), and `--width`/`--height` set the window.
-            The store holds every detail tier of every mesh the world's authored places draw, and the build was checked
-            for {{baked}}; the profile follows the adapter's name. The store is a warm start: where a tier is missing
-            the build draws the nearest stored one at once and bakes the missing tier into `cache/` on the memory it
-            plays in.
+            ## When something goes wrong
 
-            ## Attach to a remote authority
+            `{{setup}} --report` packs the logs of your last runs into one file to send. It holds no saves, keys or
+            passwords. `{{setup}} --uninstall` removes Puck and leaves your saves.
 
-            ```text
-            {{executable}} --world {{world}} --cache-dir cache --connect <host:port> --authentication-config-file {{signInFile}}
-            ```
-
-            `--world` supplies the initial definition until the authority's own revision arrives. {{signInText}}
-
-            ## What a boot reports
-
-            The console prints `[derived] ... hit` for each shipped product it reads and `miss` for one it had to derive;
-            `world.residency` and `[bakes: settled ...]` show the mesh store's state, and `world.counters sdf.mesh-cache`
-            counts what the boot asked of the mesh store beyond a hit: `dispatches` and `groups-baked` are zero while it
-            bakes nothing, and `rungs-missed` counts each tier it drew another stored tier in place of (`rungs-missed-live`
-            those of a field state the world then moved past, which no cache holds).
+            Built from commit `{{commit}}`{{((extensions.Count == 0) ? string.Empty : $" with {string.Join(separator: ", ", values: extensions)}")}}; `player.json` records how.
             """;
 
         File.WriteAllText(path: Path.Combine(path1: output, path2: "README.md"), contents: text.ReplaceLineEndings(replacementText: "\n") + "\n");
