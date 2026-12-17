@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Puck.Mcp.Tests;
 
-// Exercises the parameter schemas, limits, and output-schema opening in McpInput.cs through the live stdio server.
+// Exercises the parameter schemas, limits and output outlines of McpInput.cs through the live stdio server.
 public sealed class McpInputLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(seconds: 30);
@@ -15,7 +15,7 @@ public sealed class McpInputLawTests {
         var input = new Pipe();
         var output = new Pipe();
         var lifetime = new CancellationTokenSource();
-        var schemaWithArrayObjects = JsonElement.Parse("""
+        var nestedClosedSchema = JsonElement.Parse("""
             {
               "title": "probe",
               "type": "object",
@@ -32,12 +32,12 @@ public sealed class McpInputLawTests {
             }
             """);
         var agents = new OperatorAgents(
-            Schemas: new OperatorAgentSchemas(Probe: schemaWithArrayObjects, Stats: schemaWithArrayObjects, Status: schemaWithArrayObjects),
-            Probe: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Schemas: new OperatorAgentSchemas(Probe: nestedClosedSchema, Receipt: nestedClosedSchema, Stats: nestedClosedSchema, Status: nestedClosedSchema),
+            Probe: (_, _, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Start: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Relay: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Status: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Stats: _ => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Stats: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Wait: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             WaitRelay: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Send: (_, _, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
@@ -72,7 +72,7 @@ public sealed class McpInputLawTests {
     }
 
     [Fact]
-    public async Task ToolSchemasAdvertiseTextLimitsPatternsDefaultsChoicesAndOpenArraySubschemas() {
+    public async Task ToolSchemasAdvertiseTextLimitsPatternsDefaultsChoicesAndAnOpenOutlineOfTheAnswer() {
         var (client, stop) = await WorkerAsync();
 
         try {
@@ -103,11 +103,10 @@ public sealed class McpInputLawTests {
             Assert.Equal(["settled", "presented"], mode.GetProperty("enum").EnumerateArray().Select(static item => item.GetString()));
             Assert.Equal("settled", mode.GetProperty("default").GetString());
 
-            // Output schema opens objects inside JsonArray elements (anyOf) while leaving explicit true intact.
-            var variants = tools["puck_agents"].OutputSchema!.Value.GetProperty("properties").GetProperty("variants").GetProperty("anyOf");
+            // An output schema is an open outline: each member's type, and neither its nested shape nor a closed object.
+            var outline = JsonElement.Parse("""{ "type": "object", "properties": { "inner": { "type": "object" }, "variants": {} } }""");
 
-            Assert.False(variants[0].TryGetProperty("additionalProperties", out _));
-            Assert.True(variants[1].GetProperty("additionalProperties").GetBoolean());
+            Assert.True(JsonElement.DeepEquals(element1: outline, element2: tools["puck_agents"].OutputSchema!.Value), tools["puck_agents"].OutputSchema!.Value.GetRawText());
 
             // Parser enforcement of Text and Choice parameters (without depending on a live World attachment).
             foreach (var (tool, args, invalidName) in new (string, Dictionary<string, object?>, string)[] {

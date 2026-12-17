@@ -10,6 +10,7 @@ using Xunit;
 namespace Puck.Mcp.Tests;
 
 // The real front and worker speak MCP on pipes. Only the checkout operations are substituted.
+[Collection("Operator test runs")]
 public sealed class OperatorStdioLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(seconds: 30);
@@ -81,7 +82,7 @@ public sealed class OperatorStdioLawTests {
             var schemas = (await client.ListToolsAsync(cancellationToken: Token)).Select(tool => tool.ProtocolTool).Where(tool => tool.OutputSchema is not null).ToDictionary(tool => tool.Name, tool => tool.OutputSchema!.Value);
 
             foreach (var (name, schema) in schemas) { AssertOpen(schema, name); }
-            Assert.EndsWith("One of: start, exec, capture, test, relay.", schemas["puck_worlds"].GetProperty("properties").GetProperty("operations").GetProperty("items").GetProperty("properties").GetProperty("kind").GetProperty("description").GetString());
+            Assert.Equal("One of: pending, started, stopped, refused.", schemas["puck_world_start"].GetProperty("properties").GetProperty("status").GetProperty("description").GetString());
         } finally { await stop(); }
     }
     [Fact]
@@ -93,22 +94,24 @@ public sealed class OperatorStdioLawTests {
         try {
             var descriptions = (await client.ListToolsAsync(cancellationToken: Token)).ToDictionary(tool => tool.Name, tool => tool.Description);
 
+            // Each is a mistake agents made: retrying work whose outcome was unknown, starting a pending World again,
+            // polling instead of waiting, and checking a source or running tests in a process of their own.
             foreach (var tool in new[] { "puck_exec", "puck_capture_frame" }) {
-                Assert.Contains("world from puck_worlds", descriptions[tool]);
-                Assert.Contains("ask again with puck_wait and the operationId before retrying", descriptions[tool]);
+                Assert.Contains("unknown outcome, call puck_wait with the operationId before retrying", descriptions[tool]);
             }
-            foreach (var tool in new[] { "puck_worlds", "puck_world_start", "puck_wait", "puck_world_stop" }) {
-                Assert.Contains("across adapter updates", descriptions[tool]);
-            }
-            Assert.Contains("event log", descriptions["puck_worlds"]);
+            Assert.Contains("call puck_wait, never start again", descriptions["puck_world_start"]);
+            Assert.Contains("The World is this session's", descriptions["puck_world_start"]);
+            Assert.Contains("world.wait", descriptions["puck_exec"]);
+            Assert.Contains("world.wait", descriptions["puck_wait"]);
+            Assert.Contains("help <prefix>", descriptions["puck_exec"]);
             Assert.Contains("host.log", descriptions["puck_exec"]);
-            Assert.Contains("world.reload", descriptions["puck_exec"]);
-            Assert.Contains("stays warm", descriptions["puck_compile"]);
-            Assert.Contains("test blocks", descriptions["puck_test"]);
+            Assert.Contains("event log", descriptions["puck_worlds"]);
+            Assert.Contains("instead of a puck compile process", descriptions["puck_compile"]);
+            Assert.Contains("never run it again", descriptions["puck_test"]);
             Assert.Contains("standard library", descriptions["puck_library"]);
-            Assert.Contains("puck_agent_wait", descriptions["puck_agent_start"]);
-            Assert.Contains("puck_agent_status", descriptions["puck_agent_send"]);
-            Assert.Contains("puck_agent_status", descriptions["puck_agent_relay"]);
+            foreach (var (tool, look) in new[] { ("puck_agent_start", "puck_agents"), ("puck_agent_send", "puck_agent_status"), ("puck_agent_relay", "puck_agent_status"), ("puck_agent_stop", "puck_agent_status") }) {
+                Assert.EndsWith($"leaves the outcome unknown: check {look} before retrying.", descriptions[tool]);
+            }
         } finally { await stop(); }
     }
 
@@ -281,30 +284,29 @@ public sealed class OperatorStdioLawTests {
                 if (agents is null) { Assert.Empty(collection: tools); continue; }
                 Assert.Equal(["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_stats", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents"], tools.Keys.Order(comparer: StringComparer.Ordinal));
                 foreach (var tool in tools.Values) {
-                    Assert.Contains("outlive", tool.Description);
                     Assert.False(tool.InputSchema.GetProperty("additionalProperties").GetBoolean());
                     var output = tool.OutputSchema!.Value;
-                    var supplied = tool.Name switch { "puck_agents" => "probe", "puck_agent_stats" => "stats", _ => "status" };
+                    var supplied = tool.Name switch { "puck_agents" => "probe", "puck_agent_stats" => "stats", "puck_agent_status" => "status", _ => "receipt" };
+                    var properties = output.GetProperty("properties");
 
-                    Assert.Equal(supplied, output.GetProperty("title").GetString());
+                    // Each tool names the members of its own answer, one level deep.
+                    Assert.Equal([supplied, "inner"], properties.EnumerateObject().Select(member => member.Name));
+                    Assert.Equal("""{"type":"object"}""", properties.GetProperty("inner").GetRawText());
                     Assert.False(output.TryGetProperty("additionalProperties", out _));
-                    Assert.False(output.GetProperty("properties").GetProperty("inner").TryGetProperty("additionalProperties", out _));
                 }
-                if (tools["puck_agent_stats"].InputSchema.GetProperty("properties").EnumerateObject().Any()) { Assert.Fail("stats takes no arguments."); }
+                Assert.Equal(["runs", "before"], tools["puck_agent_stats"].InputSchema.GetProperty("properties").EnumerateObject().Select(member => member.Name));
+                Assert.Equal(["clis", "models", "before"], tools["puck_agents"].InputSchema.GetProperty("properties").EnumerateObject().Select(member => member.Name));
                 var wait = tools["puck_agent_wait"].InputSchema.GetProperty("properties").GetProperty("waitMs");
 
                 // The wait's default is the call's window, which the client-facing endpoint decides, so none is advertised.
                 Assert.Equal(0, wait.GetProperty("minimum").GetInt32());
+                Assert.Contains("running", wait.GetProperty("description").GetString());
                 Assert.False(wait.TryGetProperty("default", out _));
                 Assert.Equal(3_600_000, wait.GetProperty("maximum").GetInt32());
                 Assert.Equal(["cli", "prompt"], tools["puck_agent_start"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
                 Assert.Equal(["id", "cli"], tools["puck_agent_relay"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
                 foreach (var name in new[] { "puck_agent_start", "puck_agent_relay" }) {
-                    var toolProperties = tools[name].InputSchema.GetProperty("properties");
-
-                    Assert.Contains("after --", toolProperties.GetProperty("args").GetProperty("description").GetString());
-                    Assert.Contains(".agents/puck-agents.json", toolProperties.GetProperty("model").GetProperty("description").GetString());
-                    Assert.Contains(".agents/puck-agents.json", toolProperties.GetProperty("effort").GetProperty("description").GetString());
+                    Assert.Contains(".agents/puck-agents.json", tools[name].InputSchema.GetProperty("properties").GetProperty("model").GetProperty("description").GetString());
                 }
                 var plan = tools["puck_agent_relay"].InputSchema.GetProperty("properties");
 
@@ -373,8 +375,9 @@ public sealed class OperatorStdioLawTests {
             Assert.Contains(await front.ListToolsAsync(cancellationToken: Token), tool => tool.Name == "puck_agent_start");
             var probe = await Call("puck_agents", new() { ["clis"] = new[] { "agy", "claude" } });
 
-            Assert.Equal("one probe agy,claude", Text(probe));
-            Assert.Equal("r", probe.StructuredContent!.Value.GetProperty("runs").GetProperty("all")[0].GetProperty("id").GetString());
+            Assert.Equal("one probe agy,claude False ", Text(probe));
+            Assert.Equal("one probe  True r", Text(await Call("puck_agents", new() { ["models"] = true, ["before"] = "r" })));
+            Assert.Equal("r", probe.StructuredContent!.Value.GetProperty("runs").GetProperty("recent")[0].GetProperty("id").GetString());
             var start = await Call("puck_agent_start", new() {
                 ["cli"] = "codex", ["prompt"] = "write", ["newWorktree"] = "branch", ["base"] = "HEAD~1",
                 ["model"] = "m", ["effort"] = "high", ["name"] = "r", ["timeoutMinutes"] = 5, ["args"] = new[] { "--flag", "two words" },
@@ -402,21 +405,33 @@ public sealed class OperatorStdioLawTests {
             Assert.Matches(@"^two relay r agy\s+False $", Text(await Call("puck_agent_relay", new() { ["id"] = "r", ["cli"] = "agy" })));
             var stats = await Call("puck_agent_stats", new());
 
-            Assert.Equal("two stats", Text(stats));
+            Assert.Equal("two stats False ", Text(stats));
+            Assert.Equal("two stats True r", Text(await Call("puck_agent_stats", new() { ["runs"] = true, ["before"] = "r" })));
             Assert.Equal("codex", stats.StructuredContent!.Value.GetProperty("groups")[0].GetProperty("cli").GetString());
             Assert.Equal("r", relay.StructuredContent!.Value.GetProperty("id").GetString());
             Assert.Equal(3.5, relay.StructuredContent.Value.GetProperty("quietMinutes").GetDouble());
             Assert.Equal("next", relay.StructuredContent.Value.GetProperty("relay").GetProperty("next").GetProperty("id").GetString());
             Assert.Equal("two stop r", Text(await Call("puck_agent_stop", new() { ["id"] = "r" })));
+            // A guessed agent tool is answered like any other: the tools nearest it, then every tool.
+            var guessed = await Assert.ThrowsAnyAsync<Exception>(() => Call("puck_agent_list", new()));
+
+            Assert.Contains("Unknown tool 'puck_agent_list'. Nearest: puck_agents, ", guessed.Message);
+            Assert.Contains("Tools: puck_worlds, ", guessed.Message);
             var refused = await Call("puck_agent_status", new() { ["id"] = "missing" });
 
             Assert.True(refused.IsError);
             Assert.Null(refused.StructuredContent);
-            Assert.Equal("no run", Text(refused));
+            Assert.Equal("Refused: no run", Text(refused));
+            // A start that failed part way is not a refusal: it may have recorded the run.
+            var broken = await Call("puck_agent_start", new() { ["cli"] = "broken", ["prompt"] = "go" });
+
+            Assert.True(broken.IsError);
+            Assert.Equal("puck_agent_start failed: the store went away. It may have taken effect: check puck_agents or puck_agent_status before retrying.", Text(broken));
             foreach (var invalid in new[] {
                 Call("puck_agent_wait", new() { ["id"] = "r", ["waitMs"] = 3_600_001 }),
                 Call("puck_agent_wait", new() { ["id"] = "r", ["waitMs"] = -1 }),
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["worktree"] = ".", ["newWorktree"] = "x" }),
+                Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["worktree"] = "bad\0path" }),
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["base"] = "HEAD" }),
                 Call("puck_agent_send", new() { ["id"] = "r" }),
                 Call("puck_agent_relay", new() { ["id"] = "r" }),
@@ -426,6 +441,7 @@ public sealed class OperatorStdioLawTests {
                 Call("puck_agent_relay", new() { ["id"] = "r", ["cli"] = "agy", ["then"] = new[] { 1 } }),
                 Call("puck_agent_relay", new() { ["id"] = "r", ["cli"] = "agy", ["cycle"] = "yes" }),
                 Call("puck_agent_stats", new() { ["id"] = "r" }),
+                Call("puck_agent_stats", new() { ["before"] = "r" }),
                 Call("puck_agents", new() { ["clis"] = new[] { 1 } }),
                 Call("puck_agent_stop", new() { ["id"] = "r", ["world"] = "1" }),
             }) {
@@ -444,13 +460,13 @@ public sealed class OperatorStdioLawTests {
 
     internal static OperatorAgents Operations(string worker) {
         static JsonElement Status() => JsonElement.Parse("""{"id":"r","cli":"codex","worktree":".","machine":"host","state":"failed","turn":1,"events":2,"createdUtc":"now","message":null,"files":{"prompt":"p","events":"e","stderr":"s","supervisor":"l"}}""");
-        static JsonElement Schema(string title) => JsonElement.Parse("""{"title":"TITLE","type":"object","additionalProperties":false,"properties":{"inner":{"type":"object","additionalProperties":false}}}""".Replace("TITLE", title, StringComparison.Ordinal));
+        static JsonElement Schema(string title) => JsonElement.Parse("""{"type":"object","additionalProperties":false,"properties":{"TITLE":{"type":"string"},"inner":{"type":"object","additionalProperties":false,"properties":{"deep":{"type":"string"}}}}}""".Replace("TITLE", title, StringComparison.Ordinal));
         Task<OperatorAgentAnswer> Answer(string text, JsonElement? data = null) => Task.FromResult(new OperatorAgentAnswer(Data: (data ?? Status()), Text: $"{worker} {text}"));
 
         return new OperatorAgents(
-            Schemas: new OperatorAgentSchemas(Probe: Schema("probe"), Stats: Schema("stats"), Status: Schema("status")),
-            Probe: (clis, _) => Answer($"probe {string.Join(',', clis)}", JsonElement.Parse("""{"machine":{},"clis":[],"runs":{"store":".","all":[{"id":"r"}],"running":[]}}""")),
-            Start: (start, _) => Answer($"start {start.Cli} {start.Prompt} {start.NewWorktree ?? start.Worktree} {start.Base} {start.Model} {start.Effort} {start.Name} {start.TimeoutMinutes} {string.Join(',', start.Args)}"),
+            Schemas: new OperatorAgentSchemas(Probe: Schema("probe"), Receipt: Schema("receipt"), Stats: Schema("stats"), Status: Schema("status")),
+            Probe: (clis, models, before, _) => Answer($"probe {string.Join(',', clis)} {models} {before}", JsonElement.Parse("""{"machine":{},"clis":[],"runs":{"store":".","running":[],"recent":[{"id":"r"}],"older":0}}""")),
+            Start: (start, _) => (start.Cli == "broken") ? throw new IOException(message: "the store went away") : Answer($"start {start.Cli} {start.Prompt} {start.NewWorktree ?? start.Worktree} {start.Base} {start.Model} {start.Effort} {start.Name} {start.TimeoutMinutes} {string.Join(',', start.Args)}"),
             Relay: (id, relay, _) => {
                 var status = JsonNode.Parse(Status().GetRawText())!.AsObject();
 
@@ -464,7 +480,7 @@ public sealed class OperatorStdioLawTests {
                 status["quietMinutes"] = 3.5;
                 return Answer($"relay {id} {relay.Cli} {relay.Model} {relay.Effort} {relay.Name} {relay.Note} {relay.TimeoutMinutes} {string.Join(',', relay.Args)} {string.Join(',', relay.Then)} {relay.Cycle} {relay.MaxLegs}", JsonElement.Parse(status.ToJsonString()));
             },
-            Stats: _ => Answer("stats", JsonElement.Parse("""{"store":".","runs":[],"groups":[{"cli":"codex","model":"default","effort":"default","runs":1,"states":{}}]}""")),
+            Stats: (runs, before, _) => Answer($"stats {runs} {before}", JsonElement.Parse("""{"store":".","runs":[],"groups":[{"cli":"codex","model":"default","effort":"default","runs":1,"states":{}}]}""")),
             Status: (id, _) => ((id == "missing") ? Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "no run")) : Answer($"status {id}")),
             Wait: (id, timeout, _) => Answer($"wait {id} {timeout.TotalMilliseconds}"),
             WaitRelay: (id, _) => Answer($"relay {id}", JsonElement.Parse("""{"legs":["r","s"],"reason":"converged","exitCode":0}""")),

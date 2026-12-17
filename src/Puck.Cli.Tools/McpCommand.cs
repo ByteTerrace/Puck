@@ -179,104 +179,6 @@ public static class McpCommand {
             }
         }
     }
-    // The standard library's declarations, indexed once per change to its sources: the newest write time and the file
-    // count stand for the tree, so an edit, an added file or a deleted one indexes it again.
-    private static (DateTime Newest, int Files, IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> Declarations, IReadOnlyList<string> Unparsed)? HeldLibrary;
-    private static readonly Lock LibraryGate = new();
-
-    // One puck_library search over the checkout's standard library.
-    private static OperatorLibraryAnswer SearchLibrary(string checkout, string query, int limit) {
-        var directory = Path.Combine(path1: checkout, path2: "worlds", path3: "standard");
-        var files = new DirectoryInfo(path: directory).EnumerateFiles(searchPattern: "*.puck", searchOption: SearchOption.AllDirectories).ToArray();
-        var newest = ((files.Length == 0) ? DateTime.MinValue : files.Max(selector: static file => file.LastWriteTimeUtc));
-        IReadOnlyList<Puck.Transpiler.Modules.DocumentDeclaration> declarations;
-        IReadOnlyList<string> unparsed;
-
-        lock (LibraryGate) {
-            if ((HeldLibrary is not { } held) || (held.Newest != newest) || (held.Files != files.Length)) {
-                var (indexed, failed) = (Puck.Cli.Library.LibraryCommand.Index(directory: directory) ?? ([], [directory]));
-
-                HeldLibrary = (newest, files.Length, indexed, failed);
-            }
-            (declarations, unparsed) = (HeldLibrary.Value.Declarations, HeldLibrary.Value.Unparsed);
-        }
-        var terms = query.Split(separator: ' ', options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries));
-
-        return new OperatorLibraryAnswer(
-            Matches: [.. Puck.Transpiler.Modules.DocumentDeclarations.Search(declarations: declarations, limit: limit, terms: terms).Select(selector: static match => new OperatorLibraryMatch(
-                Kind: match.Kind, Line: match.Span.Line, Path: match.Path, Signature: match.Signature, Summary: match.Summary))],
-            Searched: declarations.Count,
-            Unparsed: [.. unparsed.Select(selector: static path => Puck.Abstractions.PuckPaths.Slashed(path: path))]
-        );
-    }
-    // One puck_test run: the request's test worlds, inside the adapter's checkout, run by the verb in fresh workers as the
-    // CLI runs them, with what the verb printed captured for this call alone.
-    private static OperatorTestAnswer RunTest(string checkout, OperatorTestRequest request) {
-        var root = Path.GetFullPath(path: checkout);
-        var path = Path.GetFullPath(path: (Path.IsPathFullyQualified(path: request.Source) ? request.Source : Path.Combine(path1: root, path2: request.Source)));
-        var slashed = Puck.Abstractions.PuckPaths.Slashed(path: path);
-
-        if (!File.Exists(path: path) && !Directory.Exists(path: path)) {
-            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"no test world or directory at {slashed}", Transcript: string.Empty);
-        }
-        // The verb builds the World of the checkout it runs in, so a test world in another checkout (a worktree nested
-        // under this one included) would run against code that is not its own.
-        var owner = RepositoryPaths.FindRootAbove(start: (Directory.Exists(path: path) ? path : Path.GetDirectoryName(path: path)!));
-
-        if ((owner is null) || !Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFullPath(path: owner), y: root) ||
-            !CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository) ||
-            !Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFullPath(path: repository), y: root)) {
-            return new OperatorTestAnswer(ExitCode: 2, Refusal: $"{slashed} is outside the adapter's checkout {Puck.Abstractions.PuckPaths.Slashed(path: root)}; another worktree runs its tests with its own CLI (puck test)", Transcript: string.Empty);
-        }
-        var transcript = new StringWriter();
-        int exit;
-
-        var captured = TextWriter.Synchronized(writer: transcript);
-
-        using (CliConsole.Bind(error: captured, output: captured)) {
-            try {
-                exit = Puck.Cli.Test.TestCommand.Run(filters: request.Filters, jobs: request.Jobs, paths: [path], reproduce: request.Reproduce);
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or InvalidDataException)) {
-                Console.Error.WriteLine(value: $"ERROR: {exception.Message}");
-                exit = 2;
-            }
-        }
-        return new OperatorTestAnswer(ExitCode: exit, Refusal: null, Transcript: transcript.ToString());
-    }
-
-    // The worker's standard output and error. Standard output is the protocol's alone, so a stray write from any code a
-    // call runs lands on standard error; a call that opens a capture (puck_test) receives what its own flow writes, on
-    // either stream, and nothing another call writes meanwhile.
-    // One puck_compile check: the source resolved against the adapter's checkout, compiled and validated as
-    // every `puck compile` does, its findings located for the caller.
-    private static OperatorCompileAnswer CheckSource(string checkout, string source, bool validate) {
-        var path = Path.GetFullPath(path: (Path.IsPathFullyQualified(path: source) ? source : Path.Combine(path1: checkout, path2: source)));
-
-        if (!File.Exists(path: path)) {
-            return new OperatorCompileAnswer(Diagnostics: [], Documents: [], EvaluationWork: 0, Refusal: $"no source at {Puck.Abstractions.PuckPaths.Slashed(path: path)}", Success: false);
-        }
-
-        var check = Puck.Cli.Transpiler.CompileCommand.CheckWorldSource(sourcePath: path, validate: validate);
-
-        return new OperatorCompileAnswer(
-            Diagnostics: [.. check.Diagnostics.Select(selector: finding => new OperatorDiagnostic(
-                Code: finding.Code,
-                Column: finding.Span.Column,
-                Line: finding.Span.Line,
-                Message: finding.Message,
-                Path: Puck.Abstractions.PuckPaths.Slashed(path: (finding.SourcePath ?? path)),
-                Severity: finding.Severity switch {
-                    Puck.Transpiler.Diagnostics.DiagnosticSeverity.Error => "error",
-                    Puck.Transpiler.Diagnostics.DiagnosticSeverity.Warning => "warning",
-                    _ => "info",
-                }
-            ))],
-            Documents: check.Documents,
-            EvaluationWork: check.EvaluationWork,
-            Refusal: check.Refusal,
-            Success: check.Success
-        );
-    }
     // Runs one mode until its client leaves. The root turns Ctrl+C and SIGTERM into the token with no deadline; this adds
     // Ctrl+Break, so every console interrupt is a graceful drain rather than a tear-down mid-session. A failure that stops
     // the serving is named in the adapter log, where the client's server log reads it, and refuses.
@@ -308,7 +210,13 @@ public static class McpCommand {
         var unavailable = Refused(why: $"{root} {AgentRefusals.NoStore}");
 
         static OperatorAgentAnswer Refused(string why) => new(Data: null, Text: why);
-        static OperatorAgentAnswer Answer(AgentAnswer answer) => (answer.Refused ? Refused(why: answer.Refusal) : new(Data: AgentJson.Element(status: answer.Status), Text: AgentText.Describe(status: answer.Status)));
+        static OperatorAgentAnswer Receipt(AgentAnswer answer, bool message = false) {
+            if (answer.Refused) { return Refused(why: answer.Refusal); }
+            var receipt = AgentRunBrief.Receipt(message: message, status: answer.Status, tools: true);
+
+            return new(Data: AgentJson.Element(receipt: receipt), Text: AgentText.Describe(receipt: receipt));
+        }
+        static bool Missing(AgentRuns runs, string? before) => ((before is not null) && (runs.Store.Run(id: before) is null));
         async Task<OperatorAgentAnswer> With(Func<AgentRuns, Task<OperatorAgentAnswer>> act) {
             if (runs is null) { return unavailable; }
             try {
@@ -319,26 +227,28 @@ public static class McpCommand {
         }
 
         return new OperatorAgents(
-            Probe: (names, token) => With(act: async runs => {
+            Probe: (names, models, before, token) => With(act: async runs => {
                 List<AgentCli> clis = [];
+
+                if (Missing(before: before, runs: runs)) { return Refused(why: AgentRefusals.NoRun(id: before!)); }
 
                 foreach (var name in names) {
                     if (AgentCli.Named(name: name) is not { } cli) { return Refused(why: AgentRefusals.UnknownCli(name: name)); }
                     if (!clis.Contains(item: cli)) { clis.Add(item: cli); }
                 }
-                var report = await AgentProbe.ReadAsync(cancellationToken: token, checkout: root, clis: ((clis.Count == 0) ? null : clis), includeAllRuns: true, runs: runs).ConfigureAwait(continueOnCapturedContext: false);
+                var report = await AgentProbe.ReadAsync(before: before, cancellationToken: token, checkout: root, clis: ((clis.Count == 0) ? null : clis), models: models, runs: runs).ConfigureAwait(continueOnCapturedContext: false);
 
                 return new OperatorAgentAnswer(Data: AgentJson.Element(report: report), Text: AgentText.Describe(report: report));
             }),
             Relay: (id, request, token) => With(act: async runs => {
                 if (!AgentLegSpec.TryParseAll(legs: out var then, texts: request.Then, unknown: out var unknown)) { return Refused(why: $"then {unknown}: {AgentRefusals.UnknownCli(name: (unknown ?? string.Empty))}"); }
-                return Answer(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
+                return Receipt(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
                     Cli: request.Cli, Cycle: request.Cycle, Effort: request.Effort, Extra: request.Args, Id: request.Name,
                     MaxLegs: request.MaxLegs, Model: request.Model, Note: request.Note, Then: then, TimeoutMinutes: request.TimeoutMinutes
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
-            Schemas: new OperatorAgentSchemas(Probe: AgentJson.ProbeSchema, Stats: AgentJson.StatsSchema, Status: AgentJson.StatusSchema),
-            Send: (id, prompt, minutes, token) => With(act: async runs => Answer(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
+            Schemas: new OperatorAgentSchemas(Probe: AgentJson.ProbeSchema, Receipt: AgentJson.ReceiptSchema, Stats: AgentJson.StatsSchema, Status: AgentJson.StatusSchema),
+            Send: (id, prompt, minutes, token) => With(act: async runs => Receipt(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
             Start: (request, token) => With(act: async runs => {
                 var worktree = Path.GetFullPath(basePath: root, path: (request.Worktree ?? "."));
 
@@ -349,42 +259,38 @@ public static class McpCommand {
                     if (created is null) { return Refused(why: (refusal ?? $"the worktree {name} was not created.")); }
                     worktree = created;
                 }
-                return Answer(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
+                return Receipt(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
                     Cli: request.Cli, Effort: request.Effort, Extra: request.Args, Id: request.Name, Model: request.Model,
                     Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
-            Stats: token => With(act: async runs => {
+            Stats: (listRuns, before, token) => With(act: async runs => {
+                if (Missing(before: before, runs: runs)) { return Refused(why: AgentRefusals.NoRun(id: before!)); }
                 var report = await runs.StatsAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+                var stats = (listRuns ? report.Page(before: before) : report.Summary());
 
-                return new OperatorAgentAnswer(Data: AgentJson.Element(report: report), Text: AgentText.Describe(report: report, runs: false));
+                return new OperatorAgentAnswer(Data: AgentJson.Element(stats: stats), Text: AgentText.Describe(stats: stats));
             }),
             Status: (id, token) => With(act: async runs => ((await runs.StatusAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false) is { } status)
-                ? Answer(answer: AgentAnswer.Of(status: status))
+                ? new OperatorAgentAnswer(Data: AgentJson.Element(status: status), Text: AgentText.Describe(status: status))
                 : Refused(why: AgentRefusals.NoRun(id: id)))),
-            Stop: (id, token) => With(act: async runs => Answer(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
+            Stop: (id, token) => With(act: async runs => Receipt(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
             WaitRelay: (id, token) => With(act: async runs => {
                 var relay = await runs.WaitRelayAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
                 return new OperatorAgentAnswer(Data: AgentJson.Element(relay: relay), Text: AgentText.Describe(relay: relay));
             }),
-            Wait: (id, timeout, token) => With(act: async runs => Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false)))
+            Wait: (id, timeout, token) => With(act: async runs => Receipt(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false), message: true))
         );
     }
 
     // Serves the operator tools for one checkout over this process's standard input and output.
-    private static async Task<int> ServeAsync(string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
+    private static async Task<int> ServeAsync(Func<string, OperatorLanguage>? createLanguage, string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
         // A World the adapter starts boots from this checkout or one of its worktrees through the CLI's one World
         // launch: a windowed one holds the machine's shared GPU lease, the one `puck lease gpu` takes, and every start
         // waits for the host admission `puck lease` and the gate wait on.
         var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
         var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
-        // puck_compile and puck_library run this process's compiler, whose one compile session stays warm across calls.
-        // puck_test runs each batch in a fresh worker, as the CLI does.
-        var language = ((checkout is null) ? null : new OperatorLanguage(
-            Check: (source, validate) => CheckSource(checkout: checkout, source: source, validate: validate),
-            Search: (query, limit) => SearchLibrary(checkout: checkout, limit: limit, query: query),
-            Test: request => RunTest(checkout: checkout, request: request)
-        ));
+        var language = (checkout is null) ? null : createLanguage?.Invoke(arg: checkout);
 
         // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
         // lands on standard error instead of corrupting a reply, unless the call bound a capture (CliConsole.Bind).
@@ -396,6 +302,7 @@ public static class McpCommand {
             .RunAsync(
             agents: ((checkout is null) ? null : AgentOperations(checkout: checkout)),
             language: language,
+            advertiseLanguage: (checkout is not null),
             target: (((attachmentPath is null) || string.Equals(a: attachmentPath, b: Latest, comparisonType: StringComparison.OrdinalIgnoreCase))
                 ? Path.GetTempPath()
                 : attachmentPath),
@@ -410,10 +317,9 @@ public static class McpCommand {
         return CliExit.Success;
     }
     /// <summary>Selects and pins the active CLI build across tool calls in one MCP front session. Sources that do not
-    /// build keep the serving build; a session with none yet starts on the worktree's last build, as puck on PATH does.
+    /// build keep the serving build. A new session starts on the worktree's last build or the pinned launcher helper.
     /// The store records a failure its own sources caused, so a later call fails without building again.</summary>
     public sealed class FrontActivation(string checkout, Func<CliSources, CancellationToken, Task<BuildArtifact>>? resolve = null) : IDisposable {
-        private readonly Func<CliSources, CancellationToken, Task<BuildArtifact>> m_resolve = resolve ?? ((sources, token) => CliResolver.ResolveAsync(sources: sources, cancellationToken: token));
         private BuildArtifact? m_selected;
 
         /// <summary>Resolves the current build for <see cref="OperatorMcpFront"/>, returning its entry assembly path.</summary>
@@ -422,13 +328,14 @@ public static class McpCommand {
             BuildArtifact next;
 
             try {
-                next = sources.Store.OpenPublished(artifactName: CliSources.Entry, key: sources.Key)
-                    ?? await m_resolve(sources, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-                sources.RememberBuild(key: next.Key);
-            } catch (CliBuildFailedException error) when ((error.Key is not null) && (m_selected is null) && (sources.OpenLastBuild() is { } last)) {
-                Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {checkout} does not build its CLI ({error.FirstError}); serving its last build {last.Key}.");
-                next = last;
+                next = await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, resolve: resolve, sources: sources, stale: ((m_selected is null) ? Stale(sources: sources) : null)).ConfigureAwait(continueOnCapturedContext: false);
+            } catch (CliBuildFailedException error) when ((error.Key is not null) && (m_selected is null) && (CliResolver.PinRunningBuild() is { } helper)) {
+                // No build of these tools has ever run here. The helper that accepted the session can also
+                // serve its worker. Never remember that foreign key as a successful build of this worktree.
+                Stale(sources: sources)(error, helper);
+                next = helper;
             }
+
             m_selected?.Dispose();
             m_selected = next;
             return next.Path;
@@ -437,15 +344,33 @@ public static class McpCommand {
         /// <summary>Releases the currently pinned build.</summary>
         public void Dispose() => m_selected?.Dispose();
     }
+    /// <summary>Selects the checkout's engine for one language call, its last build while the engine's sources do not
+    /// build. The caller releases the build once its worker has pinned itself.</summary>
+    /// <param name="checkout">The checkout whose engine answers.</param>
+    /// <param name="cancellationToken">Cancels the build and its waits.</param>
+    /// <returns>The held build.</returns>
+    public static async Task<BuildArtifact> SelectEngineAsync(string checkout, CancellationToken cancellationToken) {
+        var sources = await CliSources.ReadAsync(checkout: checkout, engine: true, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
-    // Activation and connection run under the front's gate. Hold the selected build until its worker
+        return await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, sources: sources, stale: Stale(sources: sources)).ConfigureAwait(continueOnCapturedContext: false);
+    }
+    private static Action<CliBuildFailedException, BuildArtifact> Stale(CliSources sources) => (error, last) =>
+        Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {sources.Checkout} does not build {sources.ProjectFile} ({error.FirstError}); serving fallback {last.Key}.");
+
+    // The front gives one activation at a time its turn, connection included. Hold the selected build until its worker
     // has pinned itself, including the gap between choosing a version and starting the process.
     private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
         using var activation = new FrontActivation(checkout: checkout);
 
+        async Task<(string Assembly, IDisposable Pin)> EngineAsync(CancellationToken token) {
+            var build = await SelectEngineAsync(cancellationToken: token, checkout: checkout).ConfigureAwait(continueOnCapturedContext: false);
+
+            return (build.Path, build);
+        }
+
         await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
             ["mcp", "worker", "--checkout", checkout, "--attach", (attachmentPath ?? Latest)],
-            activation.ActivateAsync, cancellationToken, toolTimeout: toolTimeout).ConfigureAwait(continueOnCapturedContext: false);
+            activation.ActivateAsync, cancellationToken, toolTimeout: toolTimeout, engine: EngineAsync).ConfigureAwait(continueOnCapturedContext: false);
         return CliExit.Success;
     }
 
@@ -479,7 +404,7 @@ public static class McpCommand {
         return command;
     }
 
-    private static Command Mode(bool worker) {
+    private static Command Mode(bool worker, Func<string, OperatorLanguage>? language) {
         var attach = new Option<string?>("--attach") {
             Description = $"The attachment file printed by `world.control start` in a running World's console, or `{Latest}` (the default) to follow the newest running World across restarts. Each tool call attaches on demand, so the adapter may start before any World.",
         };
@@ -506,17 +431,17 @@ public static class McpCommand {
                 Puck.Mcp.AdapterLog.Configure(installRoot: Path.Combine(path1: root, path2: ".claude"));
                 if (!worker) { return FrontAsync(attachmentPath: attachment, cancellationToken: token, checkout: root, toolTimeout: clientTimeout); }
             }
-            return ServeAsync(attachmentPath: attachment, cancellationToken: token, checkoutPath: (root ?? parse.GetValue(option: checkout)), toolTimeout: clientTimeout);
+            return ServeAsync(createLanguage: language, attachmentPath: attachment, cancellationToken: token, checkoutPath: (root ?? parse.GetValue(option: checkout)), toolTimeout: clientTimeout);
         }));
         return command;
     }
 
-    public static Command Create() => new(
+    public static Command Create(Func<string, OperatorLanguage>? language) => new(
         description: "Serve the Puck operator tools to an MCP client over stdio from this checkout.",
         name: "mcp"
     ) {
-        Mode(worker: false),
+        Mode(worker: false, language: language),
         WaitCommand(),
-        Mode(worker: true),
+        Mode(worker: true, language: language),
     };
 }

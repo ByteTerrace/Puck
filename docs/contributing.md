@@ -32,8 +32,8 @@ puck setup
 Use `puck` for every checkout, including after edits, pulls and branch switches.
 The launcher and MCP front share immutable builds under the common Git directory.
 Only a cache miss needs a writable session and the build lease. To prepare a
-read-only session, run `puck --version` once from a writable session with the
-same worktree inputs.
+read-only session, run `puck --version` for the checkout tools and, if needed,
+`puck generate --check` for the engine from a writable session with the same inputs.
 
 ### Coding-agent CLIs
 

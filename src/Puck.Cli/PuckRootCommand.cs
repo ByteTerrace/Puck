@@ -1,8 +1,6 @@
 using System.CommandLine;
 
-using Puck.Cli.Analysis;
 using Puck.Cli.Affected;
-using Puck.Cli.Agents;
 using Puck.Cli.Architecture;
 using Puck.Cli.Assemble;
 using Puck.Cli.Automation;
@@ -11,12 +9,10 @@ using Puck.Cli.Branding;
 using Puck.Cli.Bench;
 using Puck.Cli.Channel;
 using Puck.Cli.Deps;
-using Puck.Cli.Docs;
 using Puck.Cli.Export;
 using Puck.Cli.Format;
 using Puck.Cli.Gate;
 using Puck.Cli.Host;
-using Puck.Cli.Locks;
 using Puck.Cli.Look;
 using Puck.Cli.Map;
 using Puck.Cli.Mcp;
@@ -26,15 +22,12 @@ using Puck.Cli.Official;
 using Puck.Cli.Packaging;
 using Puck.Cli.Profile;
 using Puck.Cli.PullRequest;
-using Puck.Cli.Scan;
 using Puck.Cli.Schema;
-using Puck.Cli.Search;
 using Puck.Cli.Shaders;
 using Puck.Cli.Soak;
 using Puck.Cli.Sweep;
 using Puck.Cli.Test;
 using Puck.Cli.WasmStdlib;
-using Puck.Cli.Worktrees;
 
 namespace Puck.Cli;
 
@@ -91,6 +84,7 @@ public static class PuckRootCommand {
     /// <returns>The products.</returns>
     public static CliGeneratedProduct[] Products(TimeProvider clock) => [
         ArchitectureCommand.Product,
+        EngineCommands.Product(read: () => Contract(clock: clock)),
         .. BaselineProducts.Products(),
         BrandingCommand.Product,
         PackagesCommand.Product,
@@ -108,87 +102,42 @@ public static class PuckRootCommand {
     /// <param name="schemaBootstrap">Whether this is the schema bootstrap binary, which carries only <c>generate schema</c>.</param>
     /// <returns>The root command.</returns>
     public static RootCommand Create(TimeProvider clock, string? invoked, bool schemaBootstrap) {
-        Command[] verbs = (schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : [
-            AffectedCommand.Create(),
-            AgentsCommand.Create(clock: clock),
-            ArchitectureCommand.Create(),
-            ArtifactsCommand.Create(),
-            AssembleCommand.Create(),
-            .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
-            AnalysisCommand.Create(),
-            AnatomyCommand.Create(),
-            BenchRunner.Create(sampleHost: BenchHost()),
-            ChannelCommand.Create(clock: clock),
-            DeclarationsCommand.Create(),
-            DeploymentCommand.Create(clock: clock),
-            DepsCommand.Create(),
-            DocsCommand.Create(),
-            ExportCommand.Create(),
-            FederateCommand.Create(),
-            FormatCommand.Create(),
-            GenerateCommand.Create(products: Products(clock: clock)),
-            GateCommand.Create(clock: clock),
-            LeaseCommand.Create(clock: clock),
-            LocksCommand.Create(),
-            LookCommand.Create(),
-            MeasureCommand.Create(clock: clock, measured: MeasuredCommands, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
-            McpCommand.Create(),
-            MapCommand.Create(),
-            MotionCommand.Create(),
-            MutateCommand.Create(),
-            NuGetCommand.Create(),
-            OfficialCommand.Create(),
-            ProfileCommand.Create(),
-            PullRequestCommand.Create(),
-            ReferencesCommand.Create(),
-            ScanCommand.Create(),
-            SearchCommand.Create(),
-            SetupCommand.Create(installLauncher: CliLauncher.InstallAsync),
-            ShadersCommand.Create(composed: WorldsRoot.ShaderVerbs()),
-            SiloCommand.Create(clock: clock),
-            SoakCommand.Create(),
-            SweepCommand.Create(),
-            TestCommand.Create(),
-            WorktreesCommand.Create(clock: clock),
-            .. WorldsRoot.Verbs(),
-        ]);
+        var engine = schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : EngineVerbs(clock: clock, invoked: invoked);
 
-        var root = CliRoot.Compose(
-            description: "The Puck developer CLI: every repository operation is a verb here.",
-            retired: (schemaBootstrap ? null : PuckRetiredVerbs.All),
-            verbs: verbs
-        );
-
-        _ = root.HintSubcommand(hint: "Use 'puck --help' or 'puck <verb> --help'.", foreignSubcommands: "help");
-        _ = root.HintSubcommand(hint: "Did you mean 'puck format'?", foreignSubcommands: "fmt");
-
-        root.Options.OfType<VersionOption>().Single().Action = new RevisionVersionAction();
-
-        return root;
+        return ToolsRoot.Compose(clock: clock, engine: engine, language: EngineLanguage.Create, schemaBootstrap: schemaBootstrap);
     }
 
-    // puck --version: the package version with the commit the build was made at as build metadata, then, on standard
-    // error, whether the checkout it runs in has moved past that commit (CliRevision.Built).
-    private sealed class RevisionVersionAction : System.CommandLine.Invocation.AsynchronousCommandLineAction {
-        public override async Task<int> InvokeAsync(ParseResult parseResult, CancellationToken cancellationToken = default) {
-            var version = (System.Reflection.CustomAttributeExtensions.GetCustomAttribute<System.Reflection.AssemblyInformationalVersionAttribute>(element: typeof(PuckRootCommand).Assembly)?.InformationalVersion ?? "0.0.0");
-            var revision = CliRevision.Built;
+    private static Command[] EngineVerbs(TimeProvider clock, string? invoked) => [
+        AffectedCommand.Create(),
+        ArtifactsCommand.Create(),
+        AssembleCommand.Create(),
+        .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
+        BenchRunner.Create(sampleHost: BenchHost()),
+        ChannelCommand.Create(clock: clock),
+        DeploymentCommand.Create(clock: clock),
+        DepsCommand.Create(),
+        ExportCommand.Create(),
+        FederateCommand.Create(),
+        FormatCommand.Create(),
+        GenerateCommand.Create(products: Products(clock: clock)),
+        GateCommand.Create(clock: clock),
+        LookCommand.Create(),
+        MeasureCommand.Create(clock: clock, measured: MeasuredCommands, settleWait: (settle, timeout, progress, cancellationToken) => HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: clock, progress: progress, settle: settle, timeout: timeout)),
+        MapCommand.Create(),
+        MotionCommand.Create(),
+        NuGetCommand.Create(),
+        OfficialCommand.Create(),
+        ProfileCommand.Create(),
+        PullRequestCommand.Create(),
+        ShadersCommand.Create(composed: WorldsRoot.ShaderVerbs()),
+        SiloCommand.Create(clock: clock),
+        SoakCommand.Create(),
+        SweepCommand.Create(),
+        TestCommand.Create(),
+        .. WorldsRoot.Verbs(),
+    ];
 
-            Console.Out.WriteLine(value: CliRevision.Describe(
-                revision: revision,
-                version: version
-            ));
-
-            if (await CliRevision.StaleWarningAsync(
-                built: revision,
-                cancellationToken: cancellationToken
-            ).ConfigureAwait(continueOnCapturedContext: false) is { } warning) {
-                Console.Error.WriteLine(value: warning);
-            }
-
-            return 0;
-        }
-    }
+    public static EngineCommands Contract(TimeProvider clock) => EngineCommands.Describe(verbs: EngineVerbs(clock: clock, invoked: null));
 
     // An unavailable extension verb refuses before parsing, so any subcommand, option or --help of it is refused with the
     // reason rather than read as unknown.

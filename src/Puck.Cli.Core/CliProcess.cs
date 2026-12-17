@@ -50,6 +50,13 @@ public static class CliProcess {
         ) { Console.Error.WriteLine(value: run.Stderr); }
         return run.Stdout;
     }
+    /// <summary>Returns whether <see cref="RunAsync"/> starts the interpreter behind a Windows batch launcher instead of
+    /// the launcher: <c>az</c> and <c>npm</c>, by name or by the path of their <c>.cmd</c>.</summary>
+    /// <param name="fileName">The executable, a bare name or a path.</param>
+    /// <returns><see langword="true"/> when the launcher's arguments reach its program as given.</returns>
+    public static bool BypassesBatch(string fileName) =>
+        (OperatingSystem.IsWindows() && (Path.GetFileNameWithoutExtension(path: fileName) is "az" or "npm") && ((fileName is "az" or "npm") || CommandPath.IsBatch(program: fileName)));
+
     // Runs one tool to exit through ChildProcess.RunAsync, which owns the timeout, tree kill and stream draining, after
     // resolving the az and npm launchers on Windows.
     public static async Task<ChildProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, string? workingDirectory = null, bool capture = true, string? input = null, TimeSpan? timeout = null, TimeProvider? clock = null, CancellationToken cancellationToken = default) {
@@ -58,13 +65,11 @@ public static class CliProcess {
         using var build = await CliCheckoutBuildLock.AcquireAsync(arguments: command, cancellationToken: cancellationToken, fileName: fileName, workingDirectory: workingDirectory).ConfigureAwait(continueOnCapturedContext: false);
 
         // The cmd.exe launchers behind az and npm re-parse their arguments; their interpreters take a clean vector.
-        if (
-            OperatingSystem.IsWindows() &&
-            (fileName is "az" or "npm")
-        ) {
-            var home = Path.GetDirectoryName(path: ChildProcess.FindExecutable(name: (fileName + ".cmd")))!;
+        if (BypassesBatch(fileName: fileName)) {
+            var launcher = Path.GetFileNameWithoutExtension(path: fileName);
+            var home = Path.GetDirectoryName(path: (Path.IsPathRooted(path: fileName) ? fileName : ChildProcess.FindExecutable(name: (launcher + ".cmd"))))!;
 
-            if (fileName == "az") {
+            if (launcher == "az") {
                 fileName = Path.GetFullPath(path: Path.Combine(
                     path1: home,
                     path2: "../python.exe"

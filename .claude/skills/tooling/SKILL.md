@@ -10,16 +10,20 @@ description: >-
 
 ## Current terrain
 
-Run `puck` on PATH from the worktree. `build/puck.cs` and the MCP front
-share `CliSources` and `BuildArtifactStore`. `ProjectClosure` follows the live
-project graph. `build/cli.inputs` names the minimum launcher protocol and
-additional input roots. `CliResolver` publishes a missing build under the
-build lease. The launcher uses the published CLI the lease record names
-when it understands the checkout's protocol, otherwise its installed helper.
-On a read-only miss, `puck --version` in a writable session in that
-worktree populates the cache. While the sources do not build, the helper
-runs the worktree's last build (`CliSources.OpenLastBuild`). The store's
-`<key>.failed` record keeps it from rebuilding the same broken sources. See
+Run `puck` on PATH from the worktree. The protocol-3 launcher and MCP
+front use the `Puck.Cli.Tools` graph. Engine commands and MCP language
+requests resolve `Puck.Cli` separately. `ProjectClosure` follows both live
+graphs, ignoring conditions. The `Puck.Cli.Tools` profile in
+`build/Architecture.props` names every project the tools may reach. Adding one
+makes each edit to it rebuild the tools everywhere, so put engine work behind
+`Puck.Cli` first.
+Change command factories once and run `puck generate cli` after changing
+the engine command surface. `CliResolver` publishes under the build lease.
+The lease record's launcher protocol and resolver capability qualify a
+published helper independently of lease compatibility. On read-only misses,
+run `puck --version` for tools or `puck generate --check` for the engine in a
+writable session. Each image has its own last build. A source failure leaves
+a `<key>.failed` record to avoid rebuilding the same inputs. See
 [launcher installation](../../../docs/reference/cli.md#installing-the-checkouts-cli-on-path)
 for machine setup and launcher protocol changes.
 
@@ -41,6 +45,7 @@ for machine setup and launcher protocol changes.
 - **Hard-linked build outputs:** Root `Directory.Build.props` enables hard links on copy; never mutate copied build/output files in place—stage and replace atomically (`AtomicFile`).
 - **Launcher keys are frozen per protocol:** Installed launchers compile `CliSources`, `ProjectClosure` and `SourceTreeStamp.IsBuildInput`. A change to the key they compute for an existing protocol makes those launchers miss on every call. Keep that computation and raise the protocol in `build/cli.inputs` and `CliSources.Protocol`.
 - **A kept answer must follow everything it was read from:** a new input to a project's compiler command line belongs in `ProjectFactsSet.Stale`, and a new kind of edit in `CodeAnalysisLawTests`, or a warm answer parts from a cold one.
+- **Resolver fixes need a higher capability:** A machine serves misses with the live build its lease record names. Raise `CliSources.ResolverCapability` with a resolver fix. A published tools build offers its resolver at startup even when the command takes no lease. Only lease acquisition can raise the lease protocol.
 - **Locked NuGet restores:** `RestoreLockedMode=true` fails with `NU1004` on graph drift; refresh lockfiles via `puck locks`.
 
 ## Key verification verbs

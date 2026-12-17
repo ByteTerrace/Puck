@@ -78,3 +78,16 @@ source license either, and it carries conditions that must be honored on redistr
 portions **derived from dotnet/runtime** — the NativeAOT runtime ABI it must match and minimal
 `System.*` type shapes. dotnet/runtime is © .NET Foundation and contributors, **MIT**. Details in
 [`experimental/Puck.BareMetal/NOTICE.md`](experimental/Puck.BareMetal/NOTICE.md).
+
+Portions of the Steam Deck controller support and Steam Input environment rules are **adapted from
+Simple DirectMedia Layer (SDL)** (<https://github.com/libsdl-org/SDL>), **zlib**. Each adapted file
+carries the full zlib notice and marks itself as an altered version:
+
+- [`src/Puck.Input/Devices/SteamDeckController.cs`](src/Puck.Input/Devices/SteamDeckController.cs)
+  and [`src/Puck.Input/Devices/SteamDeckReport.cs`](src/Puck.Input/Devices/SteamDeckReport.cs) —
+  report layout, button bits, axis scales, lizard-mode release, watchdog and rumble command adapted
+  from SDL's `SDL_hidapi_steamdeck.c` and `controller_structs.h` (© 2023 Max Maisel, © 1997-2026
+  Sam Lantinga).
+- [`src/Puck.Platform.Linux/Gamepad/SteamInputEnvironment.cs`](src/Puck.Platform.Linux/Gamepad/SteamInputEnvironment.cs) —
+  Steam device-ignore and virtual-gamepad rules adapted from SDL's `SDL_gamepad.c`, `SDL_joystick.c`, `SDL_hints.c` and
+  `SDL_steam_virtual_gamepad.c` (© 1997-2026 Sam Lantinga).

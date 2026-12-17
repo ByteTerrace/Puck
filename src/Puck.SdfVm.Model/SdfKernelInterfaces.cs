@@ -200,12 +200,6 @@ public sealed class SdfKernelInterfaces {
     /// <summary>The directory, repository-relative, the kernels' module tree lives in: the generated interface includes
     /// in its <c>isa</c> directory and the pass entry points in <c>passes</c>.</summary>
     public const string KernelDirectory = "src/Puck.SdfVm/Assets/Shaders/Sdf";
-    /// <summary>Whether a deployed World carries the Vulkan mesh fragment stage. Both the host and
-    /// the launcher's build check use this stage to distinguish a DXIL-only build.</summary>
-    /// <param name="directory">The application's base directory.</param>
-    /// <returns>Whether the Vulkan stage exists in the deployed passes.</returns>
-    public static bool HasVulkanShaders(string directory) =>
-        File.Exists(Path.Combine(directory, "Assets", "Shaders", "Sdf", "passes", "sdf-mesh.frag.spv"));
     /// <summary>The lights table: the frame's active <see cref="SdfLight"/> records, read by the views and glass passes.</summary>
     public const string Lights = "sdfLights";
     /// <summary>The spatial light grid (<see cref="SdfLightGrid"/>) indexing <see cref="Lights"/> for tile and cluster

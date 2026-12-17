@@ -13,7 +13,8 @@ records say and its processes show, so any process reads and drives any run.
 | `AgentRunStore` | The store's layout and its records (`AgentRecords.cs`), each with one writer and published whole. |
 | `AgentTurns` | A turn's state, error and reading from its records and processes, on the one injected `TimeProvider`. |
 | `AgentEventStream` | Folding a turn's event stream from a byte offset, complete lines only, and the tail of a log. |
-| `AgentStatuses` | A brief status from the store alone; a full one with Git, the relay and log paths. |
+| `AgentStatuses` | A status from the store alone, as `list` prints it; a full one with Git, the relay and log paths. |
+| `AgentRunBrief` | A run's line in a probe, and the receipt of an operation on it: the hand-off after it and what to call next. |
 | `AgentRelays` | Relay requests, firing and holding them, plan legs, the chain of legs and the baton. |
 | `AgentStatistics` | `stats`: each run's figures, and the same summed by CLI, model and effort. |
 | `AgentPruning` | Age and liveness checks for whole relay chains, then deletion under the store's exclusive lock. |
@@ -22,20 +23,24 @@ records say and its processes show, so any process reads and drives any run.
 | `AgentLauncher`, `AgentSupervisor` | Starting a turn's detached supervisor (through `DetachedProcess` in `Puck.Cli.Core`), and running the turn to its end. |
 | `AgentCli` | Each CLI's arguments, prompt input, event fold, token count, sign-in and model listing. |
 | `AgentDefaults` | `.agents/puck-agents.json` and resolving a family to the newest listed model. |
-| `AgentProbe` | `probe`: the CLIs, the machine and the runs going. |
+| `AgentProbe` | `probe`: the CLIs, the machine, and the runs going and lately ended (`AgentRuns.Overview`). |
+| `AgentPage` | One page of a listing, newest first; the next is asked for by the id of its oldest entry. |
 | `AgentJson`, `AgentText` | The JSON contract and its schemas; the text a reader scans. |
 
 ## The contract
 
 Run states (`AgentRunState`), end reasons (`AgentEndReason`) and hold reasons
 (`AgentHoldReason`) are strict enums that cross the wire by name. Statuses
-(`AgentStatus`), probe reports (`AgentProbeReport`), stats (`AgentStatsReport`)
-and prune reports are records written by source-generated JSON
-(`AgentContractContext`). The Operator's output schemas are exported from the
-same metadata (`AgentJson.StatusSchema`, `ProbeSchema`, `StatsSchema`) and
+(`AgentStatus`), receipts (`AgentRunBrief`), probe reports (`AgentProbeReport`),
+stats (`AgentStatsAnswer`) and prune reports are records written by
+source-generated JSON (`AgentContractContext`). The Operator's output schemas are
+exported from the same metadata (`AgentJson.StatusSchema`, `ReceiptSchema`,
+`ProbeSchema`, `StatsSchema`) and
 handed to the adapter with its operations, so a tool's advertised schema and its
 answers come from one definition. `AgentContractLawTests` validates every kind
-of answer against its schema. The store's own records use a separate context
+of answer against its schema. No default answer grows with the store: a probe lists the running runs and a page
+of the rest, stats answer their groups, and the runs behind either come a page at
+a time (`AgentReplyBudgetLawTests`). The store's own records use a separate context
 (`AgentStoreContext`) that leaves nulls out and requires every constructor
 argument without a default. A run record must name its own directory.
 

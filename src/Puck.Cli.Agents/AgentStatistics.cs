@@ -9,7 +9,36 @@ namespace Puck.Cli.Agents;
 /// <param name="Store">The run store.</param>
 /// <param name="Runs">Each run, oldest first.</param>
 /// <param name="Groups">The runs summed by CLI, model and effort.</param>
-public sealed record AgentStatsReport(string Store, IReadOnlyList<AgentStatsRun> Runs, IReadOnlyList<AgentStatsGroup> Groups);
+public sealed record AgentStatsReport(string Store, IReadOnlyList<AgentStatsRun> Runs, IReadOnlyList<AgentStatsGroup> Groups) {
+    /// <summary>How many runs one <see cref="Page"/> holds.</summary>
+    public const int PageRuns = 10;
+
+    /// <summary>What a caller is answered with: the groups.</summary>
+    /// <returns>The answer.</returns>
+    public AgentStatsAnswer Summary() => new(Groups: Groups, Store: PuckPaths.Slashed(path: Store));
+    /// <summary>What a caller that asks for the runs is answered with: one page of them, newest first.</summary>
+    /// <param name="before">A run id: the page holds the runs older than it; <see langword="null"/> for the newest.</param>
+    /// <returns>The answer.</returns>
+    public AgentStatsAnswer Page(string? before = null) {
+        var page = AgentPage<AgentStatsRun>.Of(all: Runs, before: before, count: PageRuns, id: static run => run.Id);
+
+        return new AgentStatsAnswer(Before: page.Before, Older: page.Older, Runs: page.Items, Store: PuckPaths.Slashed(path: Store));
+    }
+}
+
+/// <summary>What <c>stats</c> answers: the groups, or one page of the runs they sum.</summary>
+/// <param name="Store">The run store, with forward slashes.</param>
+/// <param name="Groups">The runs summed by CLI, model and effort.</param>
+/// <param name="Runs">A page of runs, newest first.</param>
+/// <param name="Older">How many runs are older than the page.</param>
+/// <param name="Before">The run id to ask for the page before with, when there are older runs.</param>
+public sealed record AgentStatsAnswer(
+    string Store,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentStatsGroup>? Groups = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentStatsRun>? Runs = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Older = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Before = null
+);
 
 /// <summary>What one run did.</summary>
 /// <param name="Id">The run.</param>

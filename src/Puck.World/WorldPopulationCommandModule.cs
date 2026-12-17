@@ -266,7 +266,8 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
     // roster's tokens or renames a device it already knows.
     private string DescribeDevices() => roster.DescribeDevices(
         connectedGamepads: ConnectedGamepads(),
-        gamepadStatus: DescribeGamepadStatus
+        gamepadStatus: DescribeGamepadStatus,
+        notices: gamepads?.Notices.Select(selector: static notice => (notice.Controller, notice.Reason))
     );
     private IEnumerable<(InputDeviceId Device, string Name)> ConnectedGamepads() {
         if (gamepads is null) {
@@ -274,9 +275,9 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
         }
 
         foreach (var device in gamepads.ConnectedDevices()) {
-            gamepads.TryGetType(deviceId: device, type: out var type);
+            gamepads.TryGetName(deviceId: device, name: out var name);
 
-            yield return (device, type.ToString());
+            yield return (device, name);
         }
     }
     // The sequence and its row view, then each per-body selector in the order they are read as
@@ -880,7 +881,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.population",
-            description: $"Sets the simulated peer count and its between-tape source: {WorldPopulationForms.Spelling} (tokens are order-independent; no argument reads both).",
+            description: $"Reads how many bodies the world holds and what drives them, or sets the simulated peer count and its between-tape source: {WorldPopulationForms.Spelling} (tokens are order-independent; no argument reads).",
             forms: WorldPopulationForms,
             handler: (context, args) => {
                 if (args.Count == 0) {
@@ -1027,7 +1028,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.devices",
-            description: "Lists every input device seen this session by its stable token (keyboard1, keyboard2, …, mouse1, mouse2, …, gamepad1, gamepad2, …, camera1, camera2, …) in first-seen order, its name when known, and the player it currently drives (p<N> or unassigned; a slot-sharing device's marker * names the seat's resolved device of its own kind). A gamepad's entry ends with its power then its accessories when it reports them: 'battery N%' (unplugged), 'charging N%', 'not charging N%', 'charged', 'wired' (cable only, no battery), then 'headset' | 'headphones' | 'microphone'; power says nothing while unknown, and a keyboard, mouse or camera has no suffix. The reassignment verbs — player.assign / player.cycle / player.claim — move a device between players.",
+            description: "Lists every input device seen this session by its stable token (keyboard1, keyboard2, …, mouse1, mouse2, …, gamepad1, gamepad2, …, camera1, camera2, …) in first-seen order, its name when known, and the player it currently drives (p<N> or unassigned; a slot-sharing device's marker * names the seat's resolved device of its own kind). A gamepad's entry ends with its power then its accessories when it reports them: 'battery N%' (unplugged), 'charging N%', 'not charging N%', 'charged', 'wired' (cable only, no battery), then 'headset' | 'headphones' | 'microphone'; power says nothing while unknown, and a keyboard, mouse or camera has no suffix. A controller that is plugged in but not read, or read without its rumble or motion, follows the devices with the reason. The reassignment verbs — player.assign / player.cycle / player.claim — move a device between players.",
             valueKind: CommandValueKind.Digital,
             handler: _ => new CommandResult(Output: DescribeDevices())
         );

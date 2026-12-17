@@ -1,3 +1,4 @@
+using Puck.Input.Devices;
 using Puck.Input.Hid;
 
 namespace Puck.Platform.Windows.Hid;
@@ -19,7 +20,11 @@ public sealed class Win32HidDeviceSource(TimeProvider? timeProvider = null) : IH
             minor: 1,
             build: 2600
         )
-            ? Win32HumanInterfaceDevice.EnumerateInterfaces()
+            // Only the Linux source arbitrates the built-in Deck against Steam. Feeding it to the shared parser here
+            // would disable desktop mappings and start a watchdog with unrestricted writes.
+            ? Win32HumanInterfaceDevice.EnumerateInterfaces().Where(predicate: static info => (
+                GamepadFamilyCatalog.Classify(productId: info.ProductId, vendorId: info.VendorId) != GamepadType.SteamDeck
+            ))
             : []
         );
     }

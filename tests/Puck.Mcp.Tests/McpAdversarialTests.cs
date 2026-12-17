@@ -15,6 +15,7 @@ namespace Puck.Mcp.Tests;
 // The Operator adapter in process, over held stdio and a real control host. The adapter and the host each run every
 // deadline on their own VirtualClock, as the two processes do in production, so a deadline fires only when a test
 // advances that clock and each step waits only for the event it asserts on.
+[Collection("Operator test runs")]
 public sealed class McpAdversarialTests {
     // Bounds a wait that the test expects to end without any timer; it measures nothing.
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(seconds: 30);

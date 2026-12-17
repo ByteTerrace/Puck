@@ -54,6 +54,7 @@ public sealed class ArbiterTests {
     private sealed class TestAcquisitionSource : IGamepadAcquisitionSource {
         public TestConnection? PlayerOne { get; private set; }
         public TestConnection? PlayerZero { get; private set; }
+        public IReadOnlyList<GamepadNotice> Notices => [];
 
         public void Dispose() { }
         public void Start(IGamepadConnectionRegistry registry) {
@@ -83,6 +84,7 @@ public sealed class ArbiterTests {
         public bool IsFaulted => false;
         public IGamepadOutput Output => m_output;
         public GamepadType Type => GamepadType.Unknown;
+        public string Name => Type.ToString();
 
         public void Dispose() => m_output.Kill();
         public void Publish(GamepadState state) => Coalescer.Update(state: in state);

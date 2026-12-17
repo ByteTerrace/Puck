@@ -4,10 +4,10 @@ Normal builds generate the registered world JSON and shader bytecode from their
 tracked parents. See [generated assets](../../build/README.md) for build,
 source-control, and packaging rules.
 
-`Puck.Cli` provides `puck`, the repository's developer command line. Its
-commands share the System.CommandLine tree declared in `PuckRootCommand.cs`,
-which composes the verb assemblies under `src/Puck.Cli.*` through `CliRoot`;
-each assembly references only what its own verbs need.
+`Puck.Cli.Tools` and `Puck.Cli` provide `puck`, the repository's developer
+command line. `ToolsRoot` composes their shared System.CommandLine tree
+through `CliRoot`. `PuckRootCommand` supplies executable engine commands and
+generates the contract the tools use to describe them.
 `PuckRootCommand.Create` takes the CLI's one `TimeProvider`, and every deadline a
 verb puts on a process, a connection, a lease, or a request runs on it, so a law
 drives the verb's deadline with a virtual clock.
@@ -209,59 +209,68 @@ directory on PATH, ahead of any older .NET global tool. For example, in
 PowerShell:
 
 ```powershell
-dotnet run --project src/Puck.Cli -c Release -- setup --launcher "$HOME/.puck/bin"
+dotnet run --project src/Puck.Cli.Tools -c Release -- setup --launcher "$HOME/.puck/bin"
 $env:PATH = "$HOME/.puck/bin" + [IO.Path]::PathSeparator + $env:PATH
 puck --version
 ```
 
-Persist that PATH order for editors and terminals. The installer leaves the
-machine's .NET tools alone. It publishes the checkout's CLI and keeps a copy
-beside the launcher, in a `puck-cli` store that `puck-helper` names, as the
-build helper. Outside a checkout the launcher runs that helper. Repeat the
-installation command only when a checkout requires a newer launcher protocol.
-A running command can finish from its existing image and helper while setup
-refreshes them. On Windows setup lets every local user read and run the
-directory, because a sandboxed agent's token passes only where a group is
-admitted; a launcher installed before it did is refused there with "Access is
-denied" until the command runs again.
+Persist that PATH order for editors and terminals. Run the installation
+command once on each machine upgrading to **launcher protocol 3**. Setup
+publishes the checkout tools and installs a helper beside the native launcher.
+Outside a checkout the launcher runs that helper. A running command can finish
+from its existing image and helper during an upgrade.
+On Windows setup lets local users read and run the launcher directory.
+Rerun setup if a sandbox reports access denied on an older installation.
+
+The launcher follows the project graph of `Puck.Cli.Tools`. It serves source
+queries, docs checks, agents, leases, worktrees, setup, lock repair and Operator
+sessions. `Puck.Cli` supplies engine commands in a separate process. Their
+help and command paths come from the same factories through
+`puck generate cli`. Regenerate this contract when changing their surface.
+`puck generate --check` and the CLI composition suite check it for drift.
+A World launch resolves the selected checkout's World build directly.
+`puck docs citations` needs such launches unless given `--enumeration`.
 
 The first line of `build/cli.inputs` names the minimum launcher protocol.
-Starting with protocol 2, the launcher follows the CLI's project references
-and imports in the worktree on each invocation. The remaining lines add
-input roots such as `build`. Adding a project reference takes effect
-immediately, including edits to the referenced project before either is
-committed. An edit outside the inputs, such as to the World runtime or the
-dashboard, leaves the build current. For protocol 1 the file lists the
-complete set of roots. The launcher reads Git's index under the roots and
-overlays unstaged changes, deletions and untracked files. Markdown
-and ignored outputs have no effect. The key includes the runtime identifier
-and CI setting. Worktrees with the same inputs share
-a Release build in `puck-cli` under the common Git directory, including
-across commits. `puck --version` reports the version and commit that produced
-the build. A change outside the inputs can leave that commit behind HEAD.
+The remaining lines add input roots to each executable's live project graph.
+Protocol 2 follows the full CLI graph and protocol 1 lists its roots explicitly.
+Each key combines the Git index, unstaged changes, deletions, untracked inputs,
+runtime identifier and CI setting. Markdown, ignored outputs and the shader
+declarations a build regenerates from its model have no effect. Worktrees with the same inputs share a Release build in `puck-cli` under
+the common Git directory, including across commits. `puck --version` reports
+the running publication's source key, checkout, current HEAD and whether
+a fallback is serving. A directly installed package retains its package version
+and build revision for candidate verification.
 
-On a miss, a helper takes the shared build lease, checks the inputs again,
+On a miss the helper takes the shared build lease, checks the inputs again,
+forces a locked restore so changes to lock files alone take effect,
 publishes into a fresh directory and checks the inputs before making the
-entry visible. It never runs from `bin`. The launcher prefers the published
-CLI that `.claude/leases/protocol` names on its fourth line. That CLI speaks
-the recorded lease protocol. Line five gives its launcher protocol, which
-defaults to 1 in older records. If the named build is missing or its reader
-is too old for the worktree, the launcher uses the installed helper. If
-the installed helper is older than the lease directory, the refusal names the
-command that refreshes it. An MCP front (`puck mcp operator`) resolves the
-same build before each tool call and builds a miss itself, through the named
-CLI once the lease directory has moved past its own protocol.
+entry visible. The first three lines of `.claude/leases/protocol` name the
+lease protocol, writer and checkout. A published writer adds its directory,
+launcher protocol, resolver capability and entry assembly. The launcher uses
+that helper only while the store publishes it and both reader and resolver
+meet the requirements. An older record without the capability cannot supply
+a resolver. A newer tools build offers itself on startup, even for a command
+that takes no lease. It updates only a matching lease protocol, without
+waiting for a busy admission lock. A lease request also checks the record
+under that lock and can raise the lease protocol. The installed helper covers a missing or ineligible
+publication. An MCP front activates the tools build for session calls. Only
+compilation, library queries and tests activate the engine worker. A wait or a
+stop for something the session started reaches its own worker without activating
+either build.
 
 While a worktree's sources do not build, `puck` stays usable. The helper
 quotes the first errors and runs the worktree's last build, which
-`puck-cli.last` in the worktree's Git directory names. A notice says that
-the build lacks the changes since. When a build's errors are located in the
+`puck-tools.last` (engine commands use `puck-cli.last`) in the worktree's Git
+directory names. A notice says that the build lacks the changes since. When a build's errors are located in the
 checkout's own files, the store records them as `<key>.failed`. Later
 commands for the same sources quote the first error without the lease or a
 build. A locked file or another environmental failure is retried. An MCP
 front keeps serving its worker, and a new session starts on the last build.
-A worktree with no last build reports the errors and stops. The next edit
-is built again.
+In a worktree with no last tools build, both the command line and a new
+Operator session can use the launcher's helper. The helper reports the fallback
+and leaves the worktree's last-build record empty. An engine command there reports the errors and stops. The next
+edit is built again.
 
 `puck lease` wraps the builds that make edits current. On a miss it runs
 the worktree's last build without building the CLI first, with a notice.
@@ -269,7 +278,7 @@ That way an edit's build waits for the build lease once.
 
 The store retains the last sixteen publications and any older ones still
 held by running processes. A hit only reads files and holds a shared handle. If a read-only session reports a miss, run
-`puck --version` in that worktree from a writable session and retry. A verb
+`puck --version` for tools or `puck generate --check` for the engine in that worktree from a writable session and retry. A verb
 that writes files still needs its own permissions.
 
 Two explicit repairs can run before a full CLI builds. On a miss,
@@ -2272,11 +2281,8 @@ run still holds, and prunes the rest, under the per-user caches' one
 [retention policy](../contributing.md). A build directory left by a killed run is
 deleted after six hours.
 
-Every build restores first. NuGet's no-op check compares each closure
-project's restore inputs with the ones its last restore recorded. An unchanged
-closure therefore restores without another process, a written file, or a
-network request, while a closure that has gained a project or a package since
-its last restore is restored before it builds. A run that builds keeps the
+Every new World publication forces a locked restore, including when only
+a lock file changed. Reusing a stored build skips restore. A run that builds keeps the
 build's standard output and error in `Puck.World.build.log` in its own scratch
 run directory. A failed build's refusal quotes the output's first error lines,
 or its last lines when none is an error, and names that log. `puck test` keeps
@@ -6001,7 +6007,7 @@ can be found. The authoritative asset map and variant rationale live in
 
 ## puck lease—shared machine work
 
-Run `puck lease gpu [--holder <lane>] [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). `--holder` defaults to `--lane` or the checkout directory name (`CliLease.LaneOf`). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable receives the remaining argument vector without shell expansion. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
+Run `puck lease gpu [--holder <lane>] [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). `--holder` defaults to `--lane` or the checkout directory name (`CliLease.LaneOf`). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable is the first one the caller's `PATH` names, as the calling shell would choose it (`CommandPath`), never one Windows finds sooner in its system directory, and a name `PATH` does not hold is refused before the queue. It receives the remaining argument vector without shell expansion, so a batch file is refused an argument `cmd.exe` would parse again. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
 
 The GPU lease is shared with other admitted device holders unless `--exclusive` (a timing leg) keeps it to itself; the same disk, CPU and device admission applies to every holder. Full CPU-heavy suites still take the heavy lease too. A verb that starts a device World takes this same lease through its World launch, nesting under a `puck lease gpu` it runs beneath.
 
@@ -6424,14 +6430,15 @@ The latest turn has one of seven states (`AgentRunState`).
 
 ### `puck agents probe`—live machine and CLI report
 
-`puck agents probe [--cli <name>]... [--json]` reads everything live and decides
-nothing. `--cli` is repeatable (multiple values per token allowed; every CLI by
+`puck agents probe [--cli <name>]... [--models] [--json]` reads everything live and
+decides nothing. `--cli` is repeatable (multiple values per token allowed; every CLI by
 default). Each CLI is queried with a 30-second per-call timeout for `--version`,
 sign-in (`claude auth status` checking JSON `loggedIn`, `codex login status`,
-`agy login --status`), models where supported (`codex debug models` filtered to
+`agy login --status`) and, to resolve the repository's default, models where
+supported (`codex debug models` filtered to
 `visibility` null or `"list"`, `agy models` tab-separated slugs and names with
 no effort catalogue; Claude Code lists no models and accepts aliases such as
-`opus` or `sonnet` or full names). Individual CLI probe timeouts or errors do not fail the command; text
+`opus` or `sonnet` or full names). `--models` reports what they list. Individual CLI probe timeouts or errors do not fail the command; text
 output renders a null or false `signedIn` as `NOT signed in`.
 
 Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
@@ -6439,27 +6446,43 @@ Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
 `cpuPercent`, nullable `gpuMemoryGb`/`gpuMemoryUsedGb` even without a GPU
 holder—`gpuMemoryUsedGb` is null and omitted from text if the meter exceeds
 `gpuMemoryGb`—`gpuHolder`, and live admitted GPU/heavy `leases`). When run
-inside a git repository, `runs` reports `store` and `running` summaries (`id`,
-`"cli"`, `worktree`, `machine`); outside a repository `runs` is omitted.
+inside a git repository, `runs` reports `store`, every run whose turn is
+`running`, the eight newest of the rest in `recent` (`AgentRuns.RecentRuns`), how
+many are `older`, and, when any are, the id to ask for them with in `before`;
+outside a repository `runs` is omitted. `puck agents probe --before <id>` answers
+only the next eight ended runs in `runs.recent`, with the store and paging
+fields. It omits `running` and skips the machine and CLI probes.
+`puck agents list` prints every run. Each run is a brief (`AgentRunBrief`): `id`,
+`"cli"`, `state`, `turn` and `worktree`, with `quietMinutes` and the latest step
+in `activity` while it runs, and `endedUtc` and `error` once it ended, the step
+and error clipped to 120 characters. A member with nothing to say is left out.
 
 In `--json` output (`AgentProbeReport`), each CLI has `name`, `product`,
-`installed`, `path`, `version`, `signedIn`, `models` (`slug`, `name`,
-`efforts`, `defaultEffort`) and `default`, each null where it does not apply
-(an absent CLI has only its name, product and `installed: false`). `default`
+`installed`, `path`, `version`, `signedIn` and `default`, each null where it does
+not apply (an absent CLI has only its name, product and `installed: false`), and
+with `--models` its `models` (`slug`, `name`, `efforts`, `defaultEffort`), empty
+for a CLI that lists none. `default`
 gives `family`, `model` and `effort` resolved from `.agents/puck-agents.json`
 for the current checkout, shown in text as `; repository default ...`; a
 defaults file that cannot be read gives `error` instead, shown as
 `; repository default unreadable: ...`, and refuses any run that would take a
 default from it.
-Exit codes: **0** printed; **2** refused (an unknown `--cli`).
+Exit codes: **0** printed; **2** refused (an unknown `--cli`, or no run with the
+`--before` id).
 
 ### `puck agents start`—start a run
 
 `puck agents start --cli <claude|codex|agy> [--worktree <dir> | --new-worktree
 <name> [--base <ref>]] (--brief <file> | --prompt <text>) [--model <m>]
 [--effort <e>] [--name <id>] [--timeout-minutes <minutes>] [--wait] [--json]
-[-- <cli arguments>...]` launches turn 1 and prints status immediately, or after turn 1 ends
-with `--wait`.
+[-- <cli arguments>...]` launches turn 1 and prints a receipt immediately, or the
+full status after turn 1 ends with `--wait`.
+
+A receipt is the run's brief with two more members: `next`, the command to run
+next (`puck agents wait <id>`, with `--relay` while a hand-off follows, or
+`puck agents status <id>` once the turn has ended), and `relay`, the hand-off after
+this run: the `next` leg's id and whether it is still `waiting`, or why it is
+`held`. `start`, `send`, `relay` and `stop` print one; `status` prints the rest.
 
 - `--worktree` accepts any existing directory (current directory by default) and
   is mutually exclusive with `--new-worktree`. If `git rev-parse HEAD` succeeds
@@ -6468,10 +6491,12 @@ with `--wait`.
   under the main checkout's `.claude/worktrees/<name>` on a new branch `<name>`
   from `--base` (default `HEAD`; `--base` requires `--new-worktree`),
   refuses an existing directory, validates `--cli`, executable presence, blank
-  prompt and `--name` before `git worktree add` runs, gives `git worktree add`
-  5 minutes, and runs `puck setup`; failures after `git worktree add` (such as
-  `puck setup` or default resolution) do not roll back the created worktree or
-  branch. Setup diagnostics go to standard error.
+  prompt and `--name` before `git worktree add` runs. Git gets five minutes to
+  populate a private detached worktree. On timeout the launcher removes that
+  checkout and reports whether cleanup succeeded. Only a completed checkout
+  gets the requested branch and directory name. Later failures such as
+  `puck setup` or default resolution leave that worktree and branch in place.
+  Setup diagnostics go to standard error.
 - `--brief` (`-` for stdin) and `--prompt` are mutually exclusive (one required;
   whitespace-only prompts are refused). `--name` defaults to
   `<canonical-cli>-yyyyMMdd-HHmmss` in UTC (suffixed `-2`, `-3`, … on collision;
@@ -6556,7 +6581,7 @@ The reasons are `converged` (the leg made no commit and succeeded),
 (Git cannot establish the count), `max-legs`, or `not-started`. A new relay can replace a held request. A pending
 request or an existing successor rules out a second request.
 
-The command prints the source status and exits **0** on acceptance. With
+The command prints the source run's receipt and exits **0** on acceptance. With
 `--wait` it waits for the source turn, allows up to two minutes
 (`AgentRuns.NextLegLaunch`) for the next run to launch (`AgentRuns.NextLegAsync`),
 then waits for that run's first turn and prints its status.
@@ -6569,7 +6594,7 @@ request, an unavailable CLI or a taken name.
 
 `puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>]
 [--wait] [--json]` launches the next turn in the first session id recorded
-across prior turns once the latest turn ends and its relay is idle. If the
+across prior turns, and prints a receipt, once the latest turn ends and its relay is idle. If the
 turn has ended with a queued request, `send` settles it first, including
 starting the successor when due. A running leg or another leg's pending
 hand-off prevents continuation. An earlier session can resume once the
@@ -6685,8 +6710,11 @@ waiting was cancelled; **2** refused (outside a git repository, unknown
 
 ### `puck agents stats`—what runs did
 
-`puck agents stats [--runs] [--json]` reads every run in the store and
-recommends nothing. Each run counts under the model its CLI's stream reported
+`puck agents stats [--runs [--before <id>]] [--json]` reads every run in the store and
+recommends nothing. It answers the totals in `groups`; with `--runs` it answers a
+page of the runs behind them in `runs` instead, newest first, ten at a time
+(`AgentStatsReport.PageRuns`), with how many are `older` and the id to ask for the
+next page with in `before`. Each run counts under the model its CLI's stream reported
 (Claude Code and Antigravity name one; Codex does not), else the model it was
 asked for, else `default`, and under its asked effort or `default`. Each
 `runs` entry gives `id`, `"cli"`, `model`, `modelAsked`, `effort`, `relayOf`,
@@ -6739,16 +6767,17 @@ runs that reported no usage, which add to no class.
 The median uses unrounded durations and averages the two middle values
 for an even group. `followedRuns` counts every run with a successor.
 `linesChangedAfter` excludes pairs where either run shared its worktree.
-Text output prints one line per group, and with `--runs` one per run. Each
-line gives the four token classes, `?` for an unknown one, or says the run
+Text output prints one line per group, or with `--runs` one per run of the page.
+Each line gives the four token classes, `?` for an unknown one, or says the run
 reported no usage.
 
-Exit codes: **0** printed; **2** refused (outside a git repository).
+Exit codes: **0** printed; **2** refused (outside a git repository, or no run with
+the `--before` id).
 
 ### `puck agents stop`—stop a running turn
 
-`puck agents stop <id> [--json]` writes the `stopped` end record (with
-`endCommit`, without `peakCommitGb`) if the latest turn is `running`, then attempts best-effort
+`puck agents stop <id> [--json]` prints a receipt. It writes the `stopped` end record
+(with `endCommit`, without `peakCommitGb`) if the latest turn is `running`, then attempts best-effort
 process-tree kills of the supervisor (closing its Windows job object when
 assigned so remaining job members terminate) and the
 recorded agent process (matched by PID and start ticks), and holds a relay

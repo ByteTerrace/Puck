@@ -50,6 +50,19 @@ public sealed class PlayerRosterDeviceRosterLawTests {
         );
         Assert.Equal("[world.devices: gamepad1 'SteamControllerTriton'=unassigned]", roster.DescribeDevices());
     }
+    [Fact]
+    public void ASeatedPadKeepsItsName_AndAControllerThatDoesNotWorkFollowsWithItsReason() {
+        using var fixture = Fixtures.FreshServer(definition: SingleActiveSeatDocument());
+        var roster = BuildRoster(fixture: fixture);
+        var pad = InputDeviceId.FromKey(key: "steam:000000ff00000001");
+        roster.ObserveDeviceKind(device: pad, kind: InputDeviceKind.Gamepad);
+        roster.Confirm(device: pad, actingPrincipal: Principal.Console);
+
+        Assert.Equal(
+            "[world.devices: gamepad1 'SteamDeck'=p1* | 'XboxSeries' is not read: no pad for it yet]",
+            roster.DescribeDevices(connectedGamepads: [(pad, "SteamDeck")], notices: [("XboxSeries", "is not read: no pad for it yet")])
+        );
+    }
     private static PlayerRoster BuildRoster(WorldFixture fixture) => new(
         definition: fixture.Server.Definition,
         link: new LoopbackTransport(server: fixture.Server),

@@ -718,11 +718,11 @@ public sealed class CommandRegistryTests {
         // `[wire.reject: Required command was not provided. | Unrecognized command or argument 'nope'.]` has to get
         // past a sentence that answers nothing they asked.
         Assert.Equal(
-            expected: "[wire.reject: unknown command 'nope' — run `help` for the registered verbs]",
+            expected: "[wire.reject: unknown command 'nope' — no verb here is named for it or says it does it; `help --names` lists every verb]",
             actual: registry.Submit(line: "nope").Output
         );
         Assert.Equal(
-            expected: "[wire.reject: unknown command 'nope' — run `help` for the registered verbs]",
+            expected: "[wire.reject: unknown command 'nope' — no verb here is named for it or says it does it; `help --names` lists every verb]",
             actual: registry.Submit(line: "nope with args").Output
         );
 
@@ -901,7 +901,7 @@ public sealed class CommandRegistryTests {
         Assert.True(condition: unmatched.IsError);
         Assert.Equal(
             actual: unmatched.Output,
-            expected: "[help: no command is named 'world.sky' or starts with it]"
+            expected: "[help: no command is named 'world.sky' or starts with it — no verb here is named for it or says it does it; `help --names` lists every verb]"
         );
         Assert.True(condition: registry.Submit(line: "help wire. sum").IsError);
         Assert.True(condition: registry.Submit(line: "help --full --names").IsError);

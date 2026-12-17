@@ -322,6 +322,11 @@
              leases; Abstractions owns the flushed AtomicFile replacement shared with the updater. Maths is that
              leaf's dependency. Keeping one durable writer avoids a weaker independent stub implementation. -->
         <PuckArchitectureProfile Include="Puck.Launcher.Stub" Allow="Puck.Confinement;Puck.Abstractions;Puck.Maths" />
+        <!-- The checkout tools (`puck` on PATH and the Operator). An edit to any project listed here makes every worktree
+             holding it build the tools before its next command, so the list is what the tools really use. A verb or a
+             service that needs the model, the renderer, a shader tool or a launcher belongs to Puck.Cli, which the
+             tools start as its own process. CliResolverLawTests holds the launcher's whole build closure to this list. -->
+        <PuckArchitectureProfile Include="Puck.Cli.Tools" Allow="Puck.Abstractions;Puck.Assets;Puck.Attestation;Puck.Cli.Agents;Puck.Cli.Core;Puck.Cli.Harness;Puck.Cli.Source;Puck.Cli.Worktrees;Puck.Commands;Puck.Confinement;Puck.Hosting;Puck.Maths;Puck.Mcp;Puck.Networking" />
         <!-- The browser-wasm engine (docs/project-map.md's Puck.World.Browser row): Schema's closure plus
              Puck.World.Schema itself, since this project references it directly, the authoring toolchain
              (Puck.Transpiler, Puck.World.Transpiler) the studio edits .puck sources through, and a world's authority

@@ -24,6 +24,7 @@
         <Project Path="src/Puck.Cli.Runs/Puck.Cli.Runs.csproj" />
         <Project Path="src/Puck.Cli.Shaders/Puck.Cli.Shaders.csproj" />
         <Project Path="src/Puck.Cli.Source/Puck.Cli.Source.csproj" />
+        <Project Path="src/Puck.Cli.Tools/Puck.Cli.Tools.csproj" />
         <Project Path="src/Puck.Cli.Worktrees/Puck.Cli.Worktrees.csproj" />
         <Project Path="src/Puck.Cli.Worlds/Puck.Cli.Worlds.csproj" />
         <Project Path="src/Puck.Commands/Puck.Commands.csproj" />
@@ -135,6 +136,7 @@
         <Project Path="tests/Puck.Mcp.Tests/Puck.Mcp.Tests.csproj" />
         <Project Path="tests/Puck.Networking.Tests/Puck.Networking.Tests.csproj" />
         <Project Path="tests/Puck.Physics.Tests/Puck.Physics.Tests.csproj" />
+        <Project Path="tests/Puck.Platform.Linux.Tests/Puck.Platform.Linux.Tests.csproj" />
         <Project Path="tests/Puck.Platform.Windows.Tests/Puck.Platform.Windows.Tests.csproj" />
         <Project Path="tests/Puck.Recording.Tests/Puck.Recording.Tests.csproj" />
         <Project Path="tests/Puck.SdfVm.Tests/Puck.SdfVm.Tests.csproj" />

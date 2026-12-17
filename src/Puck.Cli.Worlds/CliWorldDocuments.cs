@@ -73,11 +73,16 @@ public static class CliWorldDocuments {
 
         return true;
     }
+    /// <summary>Resolves the directories of the baked-mesh store a World booted with <c>--cache-dir</c> reads and fills.</summary>
+    /// <param name="cacheRoot">The <c>--cache-dir</c> value, or <see langword="null"/> for the per-user store.</param>
+    /// <returns>The writable store and optional player package directories.</returns>
+    public static (string Writable, string? Package) MeshDirectories(string? cacheRoot) =>
+        Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot: cacheRoot, userMeshes: Puck.Abstractions.PuckUserDirectory.Resolve(name: "meshes"));
     /// <summary>Opens the same mesh directories as the World.</summary>
     /// <param name="cacheRoot">The <c>--cache-dir</c> value, or <see langword="null"/> for the per-user store.</param>
     /// <returns>The store, including a complete player's immutable package.</returns>
     public static Puck.SdfVm.SdfMeshStore MeshStore(string? cacheRoot) {
-        var (directory, package) = WorldDevices.MeshStore(cacheRoot);
+        var (directory, package) = MeshDirectories(cacheRoot: cacheRoot);
         return new Puck.SdfVm.SdfMeshStore(directory, packageDirectory: package);
     }
 }

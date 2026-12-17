@@ -1,3 +1,5 @@
+using Puck.Hosting;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.Cli.Agents.Tests;
@@ -105,11 +107,66 @@ public sealed class AgentsVerbLawTests {
         Assert.Contains(expectedSubstring: "--then no-such-cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: StoreRoot(), path2: Missing)));
     }
+    [Theory]
+    [InlineData("probe", "--before")]
+    [InlineData("stats", "--runs --before")]
+    public async Task A_page_before_a_run_that_does_not_exist_is_refused(string verb, string options) {
+        var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", verb, .. options.Split(separator: ' '), Missing]));
+
+        Assert.Equal(expected: 2, actual: exitCode);
+        Assert.Contains(expectedSubstring: $"--before: no run is named {Missing}.", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.NotEmpty(CliRoot.UsageErrors(result: SuiteRoot.Create().Parse(args: ["agents", "stats", "--before", Missing])));
+    }
     [Fact]
     public async Task Probe_refuses_a_CLI_no_agent_answers_to() {
         var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "probe", "--cli", "no-such-cli"]));
 
         Assert.Equal(expected: 2, actual: exitCode);
         Assert.Contains(expectedSubstring: "--cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+    }
+    [Fact]
+    public async Task Worktree_timeout_removes_the_partial_checkout_and_allows_the_same_name_again() {
+        using var checkout = new GitScratchCheckout();
+        checkout.Write(name: ".claude/skills/example", text: "skill");
+        checkout.Write(name: ".githooks/example", text: "hook");
+        checkout.Write(name: ".gitattributes", text: "file filter=stall\n");
+        checkout.Write(name: "file", text: "base");
+        var baseline = checkout.Commit(message: "base");
+        checkout.Write(name: "file", text: "later");
+        checkout.Commit(message: "later");
+        var other = checkout.AddWorktree(detached: true, name: "unrelated", revision: baseline);
+        var before = checkout.Git("worktree", "list", "--porcelain");
+        var clock = new VirtualClock();
+        var token = TestContext.Current.CancellationToken;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token);
+        limit.CancelAfter(delay: TimeSpan.FromSeconds(seconds: 30));
+        // Stop a real git add while it populates the index, after registration and before it unlocks.
+        checkout.Git("config", "filter.stall.smudge", "echo ready > \"$(git rev-parse --git-common-dir)/ready\" && exec sleep 60");
+        var common = Path.Combine(checkout.Root, ".git");
+        using var signal = new DirectoryChangeSignal(filter: "ready");
+        signal.Watch(directories: [common]);
+        var creating = AgentWorktree.CreateAsync(baseRef: baseline, cancellationToken: limit.Token, checkout: checkout.Root, clock: clock, name: "trial");
+
+        while (!File.Exists(Path.Combine(common, "ready"))) {
+            if (signal.TakeChanged()) { continue; }
+            await signal.WhenChanged().WaitAsync(limit.Token);
+        }
+        await clock.ExpireAsync(ct: limit.Token, dueTime: TimeSpan.FromMinutes(minutes: 5), pending: creating);
+        var (path, refusal) = await creating.WaitAsync(limit.Token);
+        Assert.Null(path);
+        Assert.StartsWith("git worktree add timed out after 5 minutes. No branch was created. No temporary worktree remains.", refusal);
+        Assert.Equal(before, checkout.Git("worktree", "list", "--porcelain"));
+        Assert.Empty(checkout.Git("branch", "--list", "trial"));
+        Assert.Empty(Directory.EnumerateFileSystemEntries(Path.Combine(checkout.Root, ".claude", "worktrees")));
+        Assert.True(Directory.Exists(other));
+
+        checkout.Git("config", "--unset", "filter.stall.smudge");
+        var retry = await AgentWorktree.CreateAsync(baseRef: baseline, cancellationToken: token, checkout: checkout.Root, name: "trial");
+        Assert.Null(retry.Refusal);
+        // Setup installed a junction/symlink. The scratch directory's teardown refuses links.
+        Directory.Delete(path: Path.Combine(retry.Path!, ".agents", "skills"));
+        Assert.Equal(Path.Combine(checkout.Root, ".claude", "worktrees", "trial"), retry.Path);
+        Assert.Equal(baseline, checkout.Git("-C", retry.Path!, "rev-parse", "HEAD").Trim());
+        Assert.Equal("trial", checkout.Git("-C", retry.Path!, "branch", "--show-current").Trim());
     }
 }

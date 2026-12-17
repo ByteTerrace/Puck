@@ -1,5 +1,6 @@
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
+using Puck.Abstractions;
 using Xunit;
 
 namespace Puck.Cli.Agents.Tests;
@@ -92,23 +93,23 @@ public sealed class AgentProbeLawTests {
                 cancellationToken: Token,
                 checkout: checkout.FullName,
                 clis: [AgentCli.Claude, AgentCli.Antigravity],
-                includeAllRuns: true,
+                models: true,
                 runs: runs
             );
 
-            Assert.Equal(2, all.Clis.Count);
+            Assert.Equal(2, all.Clis!.Count);
             var claude = all.Clis[0];
             var agy = all.Clis[1];
 
             Assert.True(claude.Installed);
-            Assert.Equal(claudeStub, claude.Path);
+            Assert.Equal(PuckPaths.Slashed(path: claudeStub), claude.Path);
             Assert.Equal("claude 2.1.0", claude.Version);
             Assert.True(claude.SignedIn);
-            Assert.Null(claude.Models);
+            Assert.Empty(claude.Models!);
             Assert.Equal(new AgentDefaultReport(Effort: "xhigh", Family: "opus", Model: "opus"), claude.Default);
 
             Assert.True(agy.Installed);
-            Assert.Equal(agyStub, agy.Path);
+            Assert.Equal(PuckPaths.Slashed(path: agyStub), agy.Path);
             Assert.Equal("agy 1.0.0", agy.Version);
             Assert.True(agy.SignedIn);
             var model = Assert.Single(agy.Models!);
@@ -117,22 +118,35 @@ public sealed class AgentProbeLawTests {
             Assert.Equal(new AgentDefaultReport(Effort: null, Family: "neon", Model: "gemini-4-neon-xhigh"), agy.Default);
 
             Assert.NotNull(all.Runs);
-            Assert.Equal(store.Root, all.Runs!.Store);
-            Assert.Equal("running", Assert.Single(all.Runs.Running).Id);
-            Assert.Equal(["finished", "running"], all.Runs.All!.Select(selector: static status => status.Id));
-            Assert.True(all.Machine.Cores > 0);
+            Assert.Equal(PuckPaths.Slashed(path: store.Root), all.Runs!.Store);
+            Assert.Equal("running", Assert.Single(all.Runs.Running!).Id);
+            Assert.Equal("finished", Assert.Single(all.Runs.Recent).Id);
+            Assert.True(all.Machine!.Cores > 0);
             Assert.True(all.Machine.MemoryGb > 0);
 
-            var runningOnly = await AgentProbe.ReadAsync(
+            // Models are left out unless asked for, and the default they resolve is reported all the same.
+            var brief = await AgentProbe.ReadAsync(
                 cancellationToken: Token,
                 checkout: checkout.FullName,
-                clis: [AgentCli.Claude],
-                includeAllRuns: false,
+                clis: [AgentCli.Antigravity],
                 runs: runs
             );
 
-            Assert.Null(runningOnly.Runs!.All);
-            Assert.Equal("running", Assert.Single(runningOnly.Runs.Running).Id);
+            Assert.Null(Assert.Single(brief.Clis!).Models);
+            Assert.Equal("gemini-4-neon-xhigh", brief.Clis![0].Default?.Model);
+
+            // The page before a run repeats neither the CLIs, the machine nor the running runs.
+            var older = await AgentProbe.ReadAsync(
+                before: "running",
+                cancellationToken: Token,
+                checkout: checkout.FullName,
+                runs: runs
+            );
+
+            Assert.Null(older.Clis);
+            Assert.Null(older.Machine);
+            Assert.Null(older.Runs!.Running);
+            Assert.Equal("finished", Assert.Single(older.Runs.Recent).Id);
 
             // A malformed defaults file populates Default.Error without failing the probe.
             File.WriteAllText(contents: "{ \"defaults\": ", path: Path.Combine(path1: agentsDir.FullName, path2: "puck-agents.json"));
@@ -140,12 +154,11 @@ public sealed class AgentProbeLawTests {
                 cancellationToken: Token,
                 checkout: checkout.FullName,
                 clis: [AgentCli.Claude],
-                includeAllRuns: false,
                 runs: null
             );
 
             Assert.Null(malformed.Runs);
-            Assert.NotNull(malformed.Clis[0].Default?.Error);
+            Assert.NotNull(malformed.Clis![0].Default?.Error);
         } finally {
             Environment.SetEnvironmentVariable(variable: "PATH", value: previousPath);
         }
@@ -164,10 +177,9 @@ public sealed class AgentProbeLawTests {
                 cancellationToken: Token,
                 checkout: scratch.Worktree,
                 clis: [AgentCli.Claude],
-                includeAllRuns: false,
                 runs: null
             );
-            var cli = Assert.Single(report.Clis);
+            var cli = Assert.Single(report.Clis!);
 
             Assert.False(cli.Installed);
             Assert.Null(cli.Path);

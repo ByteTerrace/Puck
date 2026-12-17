@@ -39,6 +39,13 @@ the composed grammars decide which running processes are GPU work
 (`HostGpuWorkLawTests`); and an ordinary verb refuses a
 misspelled option beside one that forwards its tokens (`MisspelledOptionLawTests`).
 `McpInteropTests` and `WorldReleaseRefusalLawTests` run the real `puck` process.
+The busy-builder law uses the native checkout launcher on PATH and a private
+checkout of HEAD. It builds only the tools, queues a compiler request and
+cancels a pending World start while a sibling holds the build lease.
+`CliConventionLawTests` compares every help page and command path in both images.
+`CliResolverLawTests` holds the projects the tools' build reads to the
+architecture ledger's list, and `LeaseCommandPathLawTests` holds `puck lease`
+to the program its caller's PATH names first.
 
 ## Verification
 

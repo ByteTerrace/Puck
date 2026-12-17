@@ -46,6 +46,25 @@ public sealed class DocsCheckCommandTests {
         ));
     }
 
+    // Law: the check answers alike in every image that carries it. A package's type is judged against the package's own
+    // assembly, though Puck alone declares a member of that name otherwise, and a referenced package's id needs none.
+    [Fact]
+    public void APackagesTypesAndIdsResolveWithoutAnEngineProjectBesideTheCheck() {
+        using var directory = new TemporaryDirectory();
+
+        directory.WriteText(name: "src/DocsCheckCommand.cs", text: "class DocsCheckCommand { void Run() {} }");
+        directory.WriteText(name: "src/Importer.cs", text: "class Importer { void ConvertText() {} void Vanished() {} }");
+        directory.WriteText(name: "src/One.csproj", text: """<Project><ItemGroup><PackageReference Include="Some.Package" Version="[1.0.0]" /></ItemGroup></Project>""");
+        directory.WriteText(name: "docs/document.md", text: "`Module.ConvertText` loads what `Some.Package` ships.\n");
+        (int ExitCode, string Output) Run() => ConsoleCapture.Run(run: () => DocsCheckCommand.Run(documents: ["docs/document.md"], repositoryRoot: directory.RootPath));
+        var (exitCode, output) = Run();
+
+        Assert.True(condition: (exitCode == 0), userMessage: output);
+        Assert.DoesNotContain(actualString: output, comparisonType: StringComparison.Ordinal, expectedSubstring: "Some.Package");
+        // A head no package and no source declares, ahead of a member only Puck declares, is a renamed type and still fails.
+        directory.WriteText(name: "docs/document.md", text: "`Exporter.Vanished` is gone.\n");
+        Assert.Equal(actual: Run().ExitCode, expected: 1);
+    }
     [Fact]
     public void AGoodAnchorResolves() {
         var (exitCode, output) = Check(document: """

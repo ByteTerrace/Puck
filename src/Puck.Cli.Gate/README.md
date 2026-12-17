@@ -1,6 +1,6 @@
 # Puck.Cli.Gate
 
-Puck.Cli.Gate holds the verbs that choose and run verification: `affected`, `gate`, `baselines`, `locks` and `deps`; and `profile`, which reads another .NET process's heap, allocation and thread time through its diagnostics port. They reference none of the verbs composed beside them and no World runtime.
+Puck.Cli.Gate holds the verbs that choose and run verification: `affected`, `gate`, `baselines` and `deps`; and `profile`, which reads another .NET process's heap, allocation and thread time through its diagnostics port. The gate shares `locks` with [Core](../Puck.Cli.Core/README.md). These verbs reference none of the verbs composed beside them and no World runtime.
 
 ## Documentation
 

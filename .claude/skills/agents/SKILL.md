@@ -1,12 +1,27 @@
 ---
 name: agents
 description: >-
-  Use when handing coding work to another agent, taking over a relay, or
-  operating runs through puck agents or the Operator's puck_agent_* tools.
-  World agents belong to puck-world.
+  Use when leading coding agents or taking over as lead, handing work to
+  another agent, taking over a relay, or operating runs through puck agents or
+  the Operator's puck_agent_* tools. World agents belong to puck-world.
 ---
 
 # Passing coding work by relay
+
+## Leading, or taking over as lead
+
+Where a machine has a lead plan, it is `plan.md` in the `lead` folder of the
+main checkout's `.claude`, untracked because it describes that machine: what is
+running, what is queued, what the owner decided, and how to pick up after a
+restart. Read it first, compare it with `puck agents probe`, `puck lease status` and
+`git worktree list`, and keep it current. Runs, their trees and their hand-offs
+outlive a session. After a reboot a running leg reads `lost`: `send` resumes
+its session, and a fresh `relay` continues from its tree.
+
+The lead chooses how to split and staff the work. What has paid off here is
+measuring a problem before briefing it, reading the work early and often
+rather than its status, and trying a result in the states people meet (clean,
+edited, broken and new worktrees) before landing it.
 
 A different model brings fresh judgment to the same goal. A relay puts that
 judgment and the means to act on it in the same hands. The next agent owns
@@ -41,8 +56,9 @@ reader failed after 30 seconds. Verified `wait` with a 40-second fixture.
 
 Run `puck` on PATH in the leg's worktree. It follows the worktree's sources
 across edits and hand-offs. Leave CLI builds and copies out of briefs.
-A read-only session reuses the same build. On a miss, run `puck --version`
-in the same tree from a writable session.
+A read-only session reuses the same tools build. On a miss, run
+`puck --version` in the same tree from a writable session. Engine commands
+use a separate build that `puck generate --check` can prepare.
 
 The CLI and Operator share `.claude/agents/<id>/` under the main checkout
 across sessions and worktrees.
@@ -60,17 +76,22 @@ reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
 
 | In `puck agents` | Operator | Effect |
 |---|---|---|
-| `probe --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
-| `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal. An existing directory works with `--worktree`. |
-| `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and returns the source status. `--brief` can supply the note. |
+| `probe [--models] [--before <id>] --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, host load, leases, every running run and the newest of the rest. `models` adds each CLI's models. Pass `runs.before` as `before` for older ended runs alone in `runs.recent`. |
+| `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal and answers a receipt. An existing directory works with `--worktree`. |
+| `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and answers the source run's receipt. `--brief` can supply the note. |
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
 | `wait <id> --relay` | `puck_wait` with `relay` | Follows every hand-off. A lost leg or a successor overdue by two minutes ends the wait even when the request is still queued. |
 | `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session once the turn ends and its relay is idle. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
-| `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
+| `stats [--runs [--before <id>]] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort, or with `runs` a page of the runs themselves. |
 | `prune --days <n> [--dry-run]` | — | Removes ended runs older than `<n>` days, relays whole, never a running run. |
+
+A receipt gives the run's id, state and worktree, the hand-off after it and, in
+`next`, what to call next. `status` holds the detail. An Operator error that
+begins `Refused:` or `Invalid argument:` started and changed no run; after any other,
+look at the run before retrying.
 
 Repository defaults live in `.agents/puck-agents.json` at each checkout's
 root, naming each CLI's model family and effort. Unset `--model` or `--effort`
@@ -125,7 +146,9 @@ A request made after the turn ends fires immediately regardless of outcome.
 Each source has at most one successor. A `send` that reaches the end before
 the supervisor settles the queued request does so itself. If the hand-off
 starts a new leg, wait for the relay to finish before resuming an earlier
-session. Separate runs started in the same directory can still overlap.
+session. A resumed earlier leg's receipt points to its own turn wait. A
+relay wait still reads the last leg. Separate runs started in the same
+directory can still overlap.
 If the result is uncertain, `status`
 shows what happened.
 `relayOf` points back one leg and `relay.legs` follows the chain forward.

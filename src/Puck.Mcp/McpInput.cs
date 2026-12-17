@@ -63,11 +63,14 @@ internal sealed record McpParameter(string Name, JsonObject Schema, Func<JsonEle
     /// <param name="default">The value a call that omits it means; <see cref="McpArguments.Flag"/> reads it with the same
     /// default.</param>
     /// <returns>The declaration.</returns>
-    public static McpParameter Flag(string name, string description, bool @default = false) => new(
-        Admits: static value => (value.ValueKind is JsonValueKind.True or JsonValueKind.False),
-        Name: name,
-        Schema: new JsonObject { ["type"] = "boolean", ["default"] = @default, ["description"] = description }
-    );
+    public static McpParameter Flag(string name, string description, bool @default = false) {
+        var schema = new JsonObject { ["type"] = "boolean" };
+
+        // An omitted flag reads as off, so only a flag that is on by default advertises it.
+        if (@default) { schema["default"] = true; }
+        schema["description"] = description;
+        return new(Admits: static value => (value.ValueKind is JsonValueKind.True or JsonValueKind.False), Name: name, Schema: schema);
+    }
     /// <summary>Declares an argument whose schema and rule are written out, for a shape the other forms do not cover.</summary>
     /// <param name="name">The argument's name.</param>
     /// <param name="schema">The argument's JSON Schema.</param>
@@ -249,45 +252,40 @@ internal sealed class McpInput {
     }
 }
 
-/// <summary>Builds a tool's output schema. Every object in it stays open to members it does not name, and every value to
-/// ones it does not list: a client keeps the tool list it read when it connected while the local adapter activates newer
-/// builds under it, and a closed schema would make that client refuse every answer of a build that adds a member or a
-/// value. The listed values stay readable in the description. Inputs stay closed (<see cref="McpInput"/>), since the
-/// server reads them.</summary>
+/// <summary>Builds a tool's output schema: the members an answer carries, one level deep. No client needs more to call a
+/// tool or read its answer, and every definition is in an agent's context whether it calls the tool or not; what nested
+/// members hold is documented in <c>src/Puck.Mcp/README.md</c> and read off the answer. Every object stays open to members
+/// it does not name, requires none, and holds values it does not list: a client keeps the tool list it read when it
+/// connected while the local adapter activates newer builds under it, and a closed schema would make that client refuse
+/// every answer of a build that adds a member or a value, or leaves one out. The listed values stay readable in the
+/// description. Inputs stay closed (<see cref="McpInput"/>), since the server reads them.</summary>
 internal static class McpOutput {
-    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed and every
-    /// <c>enum</c> turned into the end of its description.</summary>
-    /// <param name="schema">The output schema as written, naming every member a build answers with.</param>
+    /// <summary>Returns the outline of <paramref name="schema"/>.</summary>
+    /// <param name="schema">The output schema as written.</param>
     /// <returns>The schema clients are shown.</returns>
-    public static JsonElement Schema(string schema) => Schema(root: JsonNode.Parse(json: schema)!);
-    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed and every
-    /// <c>enum</c> turned into the end of its description.</summary>
-    /// <param name="schema">The output schema as exported, naming every member a build answers with.</param>
+    public static JsonElement Schema(string schema) => Schema(schema: JsonElement.Parse(json: schema));
+    /// <summary>Returns the outline of <paramref name="schema"/>: each member with its type, unless it may be null, and, for
+    /// a closed set of values, those it knows.</summary>
+    /// <param name="schema">The output schema as written or exported, naming every member a build answers with.</param>
     /// <returns>The schema clients are shown.</returns>
-    public static JsonElement Schema(JsonElement schema) => Schema(root: JsonNode.Parse(json: schema.GetRawText())!);
+    public static JsonElement Schema(JsonElement schema) {
+        var properties = new JsonObject();
 
-    private static JsonElement Schema(JsonNode root) {
-        Open(node: root);
-        return JsonElement.Parse(json: root.ToJsonString());
+        foreach (var member in schema.GetProperty(propertyName: "properties").EnumerateObject()) {
+            var outline = new JsonObject();
 
-        static void Open(JsonNode? node) {
-            switch (node) {
-                case JsonObject value:
-                    if (value["additionalProperties"] is JsonValue closed && closed.TryGetValue<bool>(value: out var allowed) && !allowed) { _ = value.Remove(propertyName: "additionalProperties"); }
-                    // A property that is itself named enum holds a schema, never an array.
-                    if (value["enum"] is JsonArray listed) {
-                        var known = $"One of: {string.Join(separator: ", ", values: listed.Select(selector: static entry => (entry?.ToString() ?? "null")))}.";
-
-                        _ = value.Remove(propertyName: "enum");
-                        value["description"] = ((value["description"] is JsonValue said) ? $"{said.GetValue<string>()} {known}" : known);
-                    }
-                    foreach (var (_, child) in value) { Open(node: child); }
-                    break;
-                case JsonArray items:
-                    foreach (var child in items) { Open(node: child); }
-                    break;
+            // A member of any shape (a CLI's own usage report) is exported as the schema true.
+            if (member.Value.ValueKind != JsonValueKind.Object) {
+                properties[member.Name] = outline;
+                continue;
             }
+            if (member.Value.TryGetProperty(propertyName: "type", value: out var type) && (type.ValueKind == JsonValueKind.String)) { outline["type"] = type.GetString(); }
+            if (member.Value.TryGetProperty(propertyName: "enum", value: out var values)) {
+                outline["description"] = $"One of: {string.Join(separator: ", ", values: values.EnumerateArray().Where(predicate: static value => (value.ValueKind != JsonValueKind.Null)).Select(selector: static value => value.ToString()))}.";
+            }
+            properties[member.Name] = outline;
         }
+        return JsonElement.Parse(json: new JsonObject { ["type"] = "object", ["properties"] = properties }.ToJsonString());
     }
 }
 
