@@ -20,5 +20,17 @@
             <HintPath>$(WindowsSdkNetRefRoot)/WinRT.Runtime.dll</HintPath>
             <Private>true</Private>
         </Reference>
+        <!-- The projection describes all of Windows and the capture calls a handful of its types, so it is compiled as it
+             is used: ahead of time it would be one of the largest parts of a player's download. -->
+        <PublishReadyToRunExclude Include="Microsoft.Windows.SDK.NET.dll" />
     </ItemGroup>
+    <!-- Published for Linux from a Windows machine, the two assemblies still arrive beside Puck.Platform.Windows.dll, where
+         the compiler's dependency search finds them. Nothing on Linux loads them. -->
+    <Target Name="PuckDropWindowsCaptureProjection" AfterTargets="ResolveAssemblyReferences" Condition="'$(OS)' == 'Windows_NT' AND '$(PuckNativeOs)' == 'linux'">
+        <ItemGroup>
+            <_PuckWindowsCaptureProjection Include="@(ReferenceCopyLocalPaths);@(ReferenceDependencyPaths)" Condition="'%(Filename)' == 'Microsoft.Windows.SDK.NET' OR '%(Filename)' == 'WinRT.Runtime'" />
+            <ReferenceCopyLocalPaths Remove="@(_PuckWindowsCaptureProjection)" />
+            <ReferenceDependencyPaths Remove="@(_PuckWindowsCaptureProjection)" />
+        </ItemGroup>
+    </Target>
 </Project>

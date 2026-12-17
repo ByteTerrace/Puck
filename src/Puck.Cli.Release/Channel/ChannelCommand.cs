@@ -9,7 +9,8 @@ namespace Puck.Cli.Channel;
 /// platform from this checkout; <c>publish</c> writes an unsigned tree from assembled folders; <c>push</c> signs the release a tree holds with a channel host's root key and writes the tree through
 /// that host, objects it lacks first and the manifest last, so consumers following the channel (the installer, a World
 /// running from an install) see the release only once every file it names is there; <c>install</c> installs a signed host
-/// release as a hosting machine does; <c>serve</c> serves a tree over HTTP, to this machine or its network; <c>key</c> reads a
+/// release as a hosting machine does; <c>serve</c> serves a tree over HTTP, to this machine or its network; <c>rehearse</c> takes a release through every scenario a
+/// player meets; <c>key</c> reads a
 /// channel's root key fingerprint; <c>caches</c> carries baked mesh cache sets through the same store.</summary>
 public static class ChannelCommand {
     private const string Verb = "channel push";
@@ -17,8 +18,8 @@ public static class ChannelCommand {
     /// <summary>Creates the <c>channel</c> verb.</summary>
     /// <param name="clock">The CLI host's clock, which a cache fetch's wait runs on.</param>
     /// <returns>The verb.</returns>
-    public static Command Create(TimeProvider clock) => new(description: "Write, sign, push, install and serve release-channel trees and the mesh cache sets they ship.", name: "channel") {
-        ChannelReleaseCommand.Create(clock: clock), ChannelPublishCommand.Create(), PushCommand(), ChannelKeyCommand.Create(), ChannelInstallCommand.Create(), ChannelServeCommand.Create(), ChannelCachesCommand.Create(clock: clock),
+    public static Command Create(TimeProvider clock) => new(description: "Write, sign, push, install, serve and rehearse release-channel trees and the mesh cache sets they ship.", name: "channel") {
+        ChannelReleaseCommand.Create(clock: clock), ChannelPublishCommand.Create(), PushCommand(), ChannelKeyCommand.Create(), ChannelInstallCommand.Create(), ChannelServeCommand.Create(), ChannelRehearseCommand.Create(), ChannelCachesCommand.Create(clock: clock),
     };
 
     private static Command PushCommand() {

@@ -3,16 +3,6 @@ using System.Globalization;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
-using System.Text.Json;
-using Microsoft.AspNetCore.Builder;
-using Microsoft.AspNetCore.Hosting;
-using Microsoft.AspNetCore.Http;
-using Microsoft.AspNetCore.Http.Features;
-using Microsoft.Extensions.Logging;
-using Puck.Abstractions;
-using Puck.Assets;
-using Puck.Assets.Documents;
-using Puck.Launcher.Release;
 
 namespace Puck.Cli.Channel;
 
@@ -26,31 +16,6 @@ public static class ChannelServeCommand {
     private const string Verb = "channel serve";
     private const int DefaultPort = 61102;
 
-    // Every object's Content-Type is decided by the manifest that names it, never sniffed from its extensionless path,
-    // collected once at startup from every channel manifest and every builds/*/manifest present under the tree.
-    private static Dictionary<string, string> LoadContentTypes(string root) {
-        var map = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-
-        foreach (var manifestPath in Directory.EnumerateFiles(path: root, searchOption: SearchOption.AllDirectories, searchPattern: ChannelSubscription.ManifestFileName)) {
-            OfficialManifest? manifest;
-
-            try {
-                manifest = JsonSerializer.Deserialize<OfficialManifest>(options: DocumentJsonOptions.Shared, utf8Json: File.ReadAllBytes(path: manifestPath));
-            } catch (JsonException) {
-                continue;
-            }
-            // A tree can also hold release channels: their manifest.json is another document, whose objects are served as
-            // octet streams.
-            if ((manifest is null) || !string.Equals(a: manifest.Schema, b: OfficialManifest.CurrentSchema, comparisonType: StringComparison.Ordinal)) { continue; }
-            map[PuckPaths.Slashed(path: manifest.WorldSchemaBundle.Path)] = manifest.WorldSchemaBundle.ContentType;
-            foreach (var file in manifest.Engine.Files) { map[PuckPaths.Slashed(path: file.Path)] = file.ContentType; }
-            foreach (var entry in manifest.Sources) { map[PuckPaths.Slashed(path: entry.Path)] = entry.ContentType; }
-            foreach (var entry in manifest.Documents) { map[PuckPaths.Slashed(path: entry.Path)] = entry.ContentType; }
-            foreach (var entry in manifest.Composed) { map[PuckPaths.Slashed(path: entry.Path)] = entry.ContentType; }
-            foreach (var entry in manifest.Assets) { map[PuckPaths.Slashed(path: entry.Path)] = entry.ContentType; }
-        }
-        return map;
-    }
     /// <summary>Returns the addresses a server listens on.</summary>
     /// <param name="lan">Whether the machines on this machine's network may connect.</param>
     /// <returns>The loopback address, and with <paramref name="lan"/> this machine's own network addresses.</returns>
@@ -65,65 +30,6 @@ public static class ChannelServeCommand {
         .Select(selector: static unicast => unicast.Address)
         .Where(predicate: static address => (address.AddressFamily == AddressFamily.InterNetwork))
         .Distinct();
-    // The signed release a channel directory holds, or null when it holds none.
-    private static (ReleaseManifest Manifest, ReleaseTrustAnchor Anchor)? Release(string root, string channel) {
-        try {
-            var manifest = JsonSerializer.Deserialize<ReleaseManifest>(options: DocumentJsonOptions.Shared, utf8Json: File.ReadAllBytes(path: Path.Combine(path1: root, path2: channel, path3: ChannelSubscription.ManifestFileName)));
-            var anchor = ChannelSubscription.ParseAnchor(bytes: File.ReadAllBytes(path: Path.Combine(path1: root, path2: channel, path3: ChannelSubscription.TrustFileName)));
-
-            return (((anchor is not null) && (manifest?.Schema == ReleaseManifest.CurrentSchema) && (manifest.Signature is not null)) ? (manifest, anchor) : null);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
-            return null;
-        }
-    }
-    private static async Task HandleAsync(HttpContext context, string root, IReadOnlyDictionary<string, string> contentTypes, RateLimit? limit) {
-        var request = context.Request;
-        var response = context.Response;
-
-        response.Headers.AccessControlAllowOrigin = "*";
-        response.Headers.AccessControlAllowMethods = "GET, HEAD, OPTIONS";
-        if (HttpMethods.IsOptions(method: request.Method)) { response.StatusCode = StatusCodes.Status204NoContent; return; }
-        if (!HttpMethods.IsGet(method: request.Method) && !HttpMethods.IsHead(method: request.Method)) { response.StatusCode = StatusCodes.Status405MethodNotAllowed; return; }
-
-        var relative = (request.Path.Value ?? string.Empty).TrimStart(trimChar: '/');
-
-        if ((relative.Length == 0) || relative.Contains(comparisonType: StringComparison.Ordinal, value: "..")) { response.StatusCode = StatusCodes.Status400BadRequest; return; }
-        // What a person downloads names the address they reached this server at, so it is written as it is asked for.
-        if ((relative.Split(separator: '/') is [var channel, var name]) && (Release(channel: channel, root: root) is { } release)) {
-            var downloads = new ChannelDownloads(Address: $"http://{new IPEndPoint(address: context.Connection.LocalIpAddress!.MapToIPv4(), port: context.Connection.LocalPort)}", Anchor: release.Anchor, Manifest: release.Manifest);
-
-            if (downloads.Write(name: ((name.Length == 0) ? ChannelDownloads.Page : name)) is { } download) {
-                response.ContentType = download.ContentType;
-                await response.WriteAsync(cancellationToken: context.RequestAborted, text: download.Text).ConfigureAwait(continueOnCapturedContext: false);
-                return;
-            }
-            if ((name == ChannelDownloads.Windows) && (downloads.Installer(rid: "win-x64") is { } installer)) {
-                var trailer = downloads.InstallerTrailer();
-
-                response.ContentLength = (installer.Size + trailer.LongLength);
-                response.ContentType = "application/octet-stream";
-                if (HttpMethods.IsHead(method: request.Method)) { return; }
-                await response.SendFileAsync(cancellationToken: context.RequestAborted, fileName: ContentAddressedStore.ObjectPath(pin: ContentPin.Parse(text: installer.Hash), root: root)).ConfigureAwait(continueOnCapturedContext: false);
-                await response.Body.WriteAsync(buffer: trailer, cancellationToken: context.RequestAborted).ConfigureAwait(continueOnCapturedContext: false);
-                return;
-            }
-        }
-
-        var path = Path.GetFullPath(path: Path.Combine(path1: root, path2: relative));
-
-        if (!PuckPaths.IsWithin(path: path, root: root) || !File.Exists(path: path)) { response.StatusCode = StatusCodes.Status404NotFound; return; }
-
-        var isManifest = (Path.GetFileName(path: path) == ChannelSubscription.ManifestFileName);
-
-        // A release replaces what stands at a channel's own paths; an object never changes.
-        response.Headers.CacheControl = (relative.StartsWith(comparisonType: StringComparison.Ordinal, value: "objects/") ? "public, max-age=31536000, immutable" : "max-age=60");
-        if (limit is not null) { context.Features.Set<IHttpResponseBodyFeature>(instance: new StreamResponseBodyFeature(stream: new LimitedStream(inner: response.Body, limit: limit))); }
-        await Results.File(
-            contentType: (contentTypes.TryGetValue(key: PuckPaths.Slashed(path: relative), value: out var contentType) ? contentType : (isManifest ? "application/json" : "application/octet-stream")),
-            enableRangeProcessing: true,
-            path: path
-        ).ExecuteAsync(httpContext: context).ConfigureAwait(continueOnCapturedContext: false);
-    }
     private static async Task<int> RunAsync(int port, string tree, bool lan, int? megabits, CancellationToken cancellationToken) {
         var root = Path.GetFullPath(path: tree);
 
@@ -134,37 +40,27 @@ public static class ChannelServeCommand {
 
         if (lan && (bound.Count == 1)) { return CliExit.Refuse(verb: Verb, what: "--lan", why: "found no network this machine can be reached from."); }
 
-        var contentTypes = LoadContentTypes(root: root);
-        var limit = ((megabits is { } rate) ? new RateLimit(bytesPerSecond: ((rate * 1_000_000L) / 8L)) : null);
-        var builder = WebApplication.CreateSlimBuilder(options: new WebApplicationOptions { ContentRootPath = root });
+        ChannelServer server;
 
-        builder.Logging.ClearProviders();
-        builder.WebHost.ConfigureKestrel(options: options => {
-            options.AddServerHeader = false;
-            foreach (var address in bound) { options.Listen(address: address, port: port); }
-        });
-        await using var server = builder.Build();
-
-        server.Run(handler: context => HandleAsync(contentTypes: contentTypes, context: context, limit: limit, root: root));
         try {
-            await server.StartAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is IOException or SocketException) {
+            server = await ChannelServer.StartAsync(addresses: bound, cancellationToken: cancellationToken, port: port, roots: [root]).ConfigureAwait(continueOnCapturedContext: false);
+        } catch (IOException exception) {
             return CliExit.Refuse(verb: Verb, what: $"port {port}", why: $"cannot listen: {exception.Message}");
         }
+        await using var stopped = server.ConfigureAwait(continueOnCapturedContext: false);
+
+        server.Megabits = megabits;
         Console.Out.WriteLine(value: $"{Verb}: serving {CliPaths.ToDisplay(fullPath: root)} at {string.Join(separator: ", ", values: bound.Select(selector: address => $"http://{address}:{port}"))}{((megabits is null) ? string.Empty : string.Create(provider: CultureInfo.InvariantCulture, handler: $", held to {megabits} Mbit/s"))} (Ctrl+C to stop).");
         Offer(address: $"http://{bound[^1]}:{port}", lan: lan, root: root);
         try {
             await Task.Delay(cancellationToken: cancellationToken, delay: Timeout.InfiniteTimeSpan).ConfigureAwait(continueOnCapturedContext: false);
         } catch (OperationCanceledException) { }
-        using var grace = new CancellationTokenSource(delay: TimeSpan.FromSeconds(seconds: 2));
-
-        await server.StopAsync(cancellationToken: grace.Token).ConfigureAwait(continueOnCapturedContext: false);
         return CliExit.Success;
     }
     // The lines a person types on another machine, for each signed release the tree holds.
     private static void Offer(string root, string address, bool lan) {
         foreach (var channel in Directory.EnumerateDirectories(path: root).Select(selector: static path => Path.GetFileName(path: path)).Order(comparer: StringComparer.Ordinal)) {
-            if (Release(channel: channel, root: root) is not { } release) { continue; }
+            if (ChannelServer.Release(channel: channel, root: root) is not { } release) { continue; }
             var downloads = new ChannelDownloads(Address: address, Anchor: release.Anchor, Manifest: release.Manifest);
 
             Console.Out.WriteLine(value: $"{Verb}: {release.Manifest.App} {release.Manifest.Version} on '{channel}', signed by {release.Anchor.Domain}.");
@@ -210,46 +106,5 @@ public static class ChannelServeCommand {
             tree: parseResult.GetRequiredValue(option: treeOption)
         ));
         return command;
-    }
-
-    // One line's capacity shared by every connection, as a home's is: each write takes its turn after the bytes before it.
-    private sealed class RateLimit(long bytesPerSecond) {
-        private readonly Lock m_gate = new();
-        private long m_free = System.Diagnostics.Stopwatch.GetTimestamp();
-
-        public TimeSpan Take(int bytes) {
-            lock (m_gate) {
-                var now = System.Diagnostics.Stopwatch.GetTimestamp();
-
-                m_free = (Math.Max(val1: m_free, val2: now) + ((bytes * System.Diagnostics.Stopwatch.Frequency) / bytesPerSecond));
-                return System.Diagnostics.Stopwatch.GetElapsedTime(endingTimestamp: m_free, startingTimestamp: now);
-            }
-        }
-    }
-    private sealed class LimitedStream(Stream inner, RateLimit limit) : Stream {
-        private const int Piece = 65536;
-
-        public override bool CanRead => false;
-        public override bool CanSeek => false;
-        public override bool CanWrite => true;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-
-        public override void Flush() => throw new NotSupportedException();
-        public override Task FlushAsync(CancellationToken cancellationToken) => inner.FlushAsync(cancellationToken: cancellationToken);
-        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) => WriteAsync(buffer: buffer.AsMemory(length: count, start: offset), cancellationToken: cancellationToken).AsTask();
-        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) {
-            while (!buffer.IsEmpty) {
-                var piece = buffer[..Math.Min(val1: Piece, val2: buffer.Length)];
-
-                await Task.Delay(cancellationToken: cancellationToken, delay: limit.Take(bytes: piece.Length)).ConfigureAwait(continueOnCapturedContext: false);
-                await inner.WriteAsync(buffer: piece, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-                buffer = buffer[piece.Length..];
-            }
-        }
     }
 }

@@ -31,8 +31,6 @@ concurrency:
 env:
   CI: true
   DOTNET_NOLOGO: true
-  # The deployment's release channel tree: the player channel's releases and the mesh cache sets they ship.
-  PLAYER_CHANNEL_URL: https://puck.byteterrace.com/official/releases
 
 jobs:
   artifacts:
@@ -161,9 +159,6 @@ jobs:
     # shards and the browser harness report on every push and neither hold nor skip it while test gates remain
     # advisory during active refactoring. The browser payload arrives through `applications`.
     needs: [applications, artifacts, containers, host-release, infrastructure]
-    # The player channel publishes only after a deploy of this commit, whose outputs it reads.
-    outputs:
-      deployed: ${{ steps.current.outputs.deploy }}
     permissions:
       contents: read
       id-token: write
@@ -321,119 +316,6 @@ jobs:
             artifacts/functions-scm-*.json
             artifacts/azcopy/*.log
     timeout-minutes: 120
-  # The player channel: the consumer build (what the RTX 2060 test machine installs) as a signed release in the
-  # deployment's own hosting. A hosted runner has no GPU, so the build is assembled without baking boots and takes its
-  # baked mesh store from the cache set a GPU machine wrote into the channel's own store for the same mesh bake identity
-  # (`puck channel caches produce --host azure`); the set's meshes are objects the release then shares, so the push copies
-  # none of them again. A player can bake, so a backend with no set for this identity, or a set missing groups the world
-  # needs, warns and the channel still ships. The build carries the deployment's sign-in (the deploy's
-  # world-authentication.json) and the provider extension it names, so a player joins with the files the channel
-  # installed. It runs after deploy and nothing waits on it.
-  player:
-    concurrency:
-      cancel-in-progress: false
-      group: azure-player-channel
-    environment: Puck
-    # The deploy job leaves the deployment's outputs only when it deployed this commit (a superseded commit skips it).
-    if: needs.deploy.outputs.deployed == 'true'
-    name: Publish the player channel
-    needs: [artifacts, deploy]
-    permissions:
-      contents: read
-      id-token: write
-    runs-on: windows-2025
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install the pinned .NET SDK
-        uses: ./.github/actions/setup-dotnet
-      - name: Install pinned DXC
-        uses: ./.github/actions/setup-dxc
-      - name: Restore the shader compiler cache
-        uses: ./.github/actions/shader-cache
-        with:
-          mode: restore
-      - name: Install Puck CLI
-        uses: ./.github/actions/setup-puck
-        with:
-          artifact: nuget-packages
-          azure: "true"
-      - name: Download the deployment's outputs
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: azure-production-release
-          path: artifacts
-      - name: Assemble the player build without baking boots
-        run: >-
-          puck assemble player worlds/official --output artifacts/player --no-bake --readme-channel "$PLAYER_CHANNEL_URL" --readme-channel-name player
-          --extension src/Puck.World.Azure --sign-in artifacts/world-authentication.json
-        shell: bash
-      # Anonymous reads through the deployment's public edge, as an install reads the channel: no identity needed.
-      # A player can bake (the owner's ruling), so a set is a warm start, never a precondition: a build whose set is
-      # missing still ships, and the player's machine derives what the channel did not carry.
-      - name: Take the mesh cache sets whose bake identity matches this build, when there are any
-        run: |
-          set -uo pipefail
-          if ! puck channel caches fetch artifacts/player --store "$PLAYER_CHANNEL_URL" --notes artifacts/player-notes.txt --wait 900; then
-            echo "::warning::No complete mesh cache set matches this build; the channel ships without it and players bake what they need."
-            [ -f artifacts/player-notes.txt ] || : > artifacts/player-notes.txt
-          fi
-        shell: bash
-      - name: Write the player release tree
-        run: >-
-          puck channel publish --app puck.world --channel player --rid win-x64 --input artifacts/player --output artifacts/player-channel
-          --release-version "0.1.${{ github.run_number }}" --notes "$(cat artifacts/player-notes.txt)"
-          --exclude player-logs cache/meshes-intermediates player-caches --bootstrap launcher
-        shell: bash
-      - name: Sign in to Azure with OIDC
-        uses: ./.github/actions/azure-login
-        with:
-          client-id: ${{ vars.AZURE_CLIENT_ID }}
-          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
-          tenant-id: ${{ vars.AZURE_TENANT_ID }}
-      - id: vault
-        name: Admit the runner to the signing-key vault
-        run: puck azure vault-access
-        shell: bash
-      - env:
-          AZCOPY_CONCURRENCY_VALUE: AUTO
-          AZCOPY_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
-        name: Sign the release and push the player channel
-        run: puck channel push --tree artifacts/player-channel --channel player --sequence ${{ github.run_number }} --host azure
-        shell: bash
-      - if: always() && steps.vault.outcome != 'skipped'
-        name: Restore signing-key vault restrictions
-        run: puck azure vault-access --restore
-        shell: bash
-    timeout-minutes: 135
-  # Reports, early and on every run, whether the GPU machine has produced this build's mesh cache sets, so the lead
-  # produces them before pushing main rather than learning from a held channel after the deploy. Holds nothing.
-  player-caches:
-    continue-on-error: true
-    name: Check the player channel's mesh cache sets
-    needs: artifacts
-    permissions:
-      contents: read
-    runs-on: windows-2025
-    steps:
-      - name: Check out source
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Install the pinned .NET SDK
-        uses: ./.github/actions/setup-dotnet
-      - name: Install Puck CLI
-        uses: ./.github/actions/setup-puck
-        with:
-          artifact: nuget-packages
-      # The World build this commit's artifacts hold: the same bake code and kernels a player build of it carries.
-      - name: Download the World build
-        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: world-windows-framework-dependent
-          path: artifacts/world
-      - name: Look for a whole cache set for this build's bake identity and world
-        run: puck channel caches status worlds/official --build artifacts/world --store "$PLAYER_CHANNEL_URL"
-        shell: bash
-    timeout-minutes: 15
   applications:
     name: Assemble the application bundle
     needs: [artifacts, browser, docs]
