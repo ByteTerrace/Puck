@@ -1273,7 +1273,7 @@
     },
     {
       "Name": "channel",
-      "Description": "Write, sign, push, install and serve release-channel trees and the mesh cache sets they ship.",
+      "Description": "Write, sign, push, install, serve and rehearse release-channel trees and the mesh cache sets they ship.",
       "Aliases": [],
       "Arguments": [],
       "Options": [],
@@ -1669,6 +1669,54 @@
             {
               "Name": "--tree",
               "Description": "The channel tree\u0027s root.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": [],
+              "Required": true
+            }
+          ],
+          "Children": []
+        },
+        {
+          "Name": "rehearse",
+          "Description": "Take a player release through every scenario a person meets, on a clean machine: install, offline, update, interruption, damage, sleep, a release that does not start, uninstall.",
+          "Detail": "Signs the tree\u0027s release again under a key and a channel of its own (\u0027rehearsal\u0027), with further versions made from\nit: ordinary updates, and one of a later state generation whose engine does not start. It serves them to the\nmachine and runs the release\u0027s own installer and launcher there, the engine headless. The machine\u0027s folder first\ngets a developer\u0027s data and a foreign \u0060puck\u0060 on the PATH, neither of which may be touched or run.\n\nWith --on the install goes where a person\u0027s does, icons included; use a machine made for it. Prints each\nscenario with what it measured, and writes them to \u003Coutput\u003E/rehearsal.json.\n\nExit codes: 0 every scenario passed; 1 one did not; 2 the tree holds no player release for the machine, or the\nmachine cannot be reached.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "tree",
+              "Description": "A release tree that holds a player release, signed or not, as \u0060puck channel release\u0060 writes it (\u003Coutput\u003E/channel).",
+              "Min": 1,
+              "Max": 1
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--on",
+              "Description": "A command that runs a shell on a clean Linux machine, such as \u0022wsl -d my-clean-linux --\u0022 or \u0022docker exec -i clean\u0022. Absent, this Windows machine, with nothing of its developer\u0027s environment and nothing written outside --output.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--reach",
+              "Description": "With --on: the address that machine reaches this one at, when something of yours relays it to --port here, such as a machine whose firewall lets only that relay listen. Absent, this machine listens on that machine\u0027s default gateway.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--port",
+              "Description": "The port to serve the releases on. Absent, a free one.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "0",
+              "Aliases": []
+            },
+            {
+              "Name": "--output",
+              "Description": "The folder for the rehearsal\u0027s releases, its measurements and, without --on, its install.",
               "Min": 1,
               "Max": 1,
               "Aliases": [],
