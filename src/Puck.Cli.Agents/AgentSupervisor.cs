@@ -92,7 +92,9 @@ public static class AgentSupervisor {
         private DateTimeOffset m_published = DateTimeOffset.MinValue;
         private bool m_publishFailed;
 
-        public void Note(string text) => log.WriteLine(value: $"{clock.GetUtcNow():O} {text}");
+        public void Note(string text) {
+            lock (m_lock) { log.WriteLine(value: $"{clock.GetUtcNow():O} {text}"); }
+        }
 
         public async Task<AgentEndRecord?> RunAsync() {
             // `stop` may end a turn while it is still being launched, before there is a process to end: a turn already ended
@@ -174,6 +176,9 @@ public static class AgentSupervisor {
             });
             var errors = PumpAsync(path: store.ErrorsOf(id: id, turn: turn), reader: ChildProcess.OpenOutputReader(reader: process.StandardError, release: release.Token), seen: null);
 
+            // A CLI can stall before it reads stdin. Supervise it independently of the write so that even a
+            // full pipe cannot keep it alive past the turn limit or the grace after its terminal event.
+            var watching = WatchAsync(finished: finished.Task, launch: launch, process: process);
             try {
                 await process.StandardInput.WriteAsync(value: cli.TurnInput(prompt: prompt)).ConfigureAwait(continueOnCapturedContext: false);
                 await process.StandardInput.FlushAsync().ConfigureAwait(continueOnCapturedContext: false);
@@ -181,25 +186,7 @@ public static class AgentSupervisor {
                 Note(text: $"the prompt was not written whole: {exception.Message}");
             }
             ChildProcess.CloseInput(input: process.StandardInput);
-            var limit = ((launch.TimeoutMinutes is { } minutes) ? TimeSpan.FromMinutes(minutes: minutes) : Timeout.InfiniteTimeSpan);
-            var (timedOut, lingered) = (false, false);
-
-            using (var waits = new CancellationTokenSource()) {
-                var exit = process.WaitForExitAsync(cancellationToken: CancellationToken.None);
-                var expiry = Task.Delay(cancellationToken: waits.Token, delay: limit, timeProvider: clock);
-                var linger = LingerAsync(finished: finished.Task, cancellationToken: waits.Token);
-
-                if (await Task.WhenAny(exit, expiry, linger).ConfigureAwait(continueOnCapturedContext: false) != exit) {
-                    timedOut = expiry.IsCompletedSuccessfully;
-                    lingered = !timedOut;
-                    Note(text: (timedOut
-                        ? $"timed out after {launch.TimeoutMinutes} minutes; stopping the process tree."
-                        : $"still running {EndGrace.TotalSeconds:0} s after its end-of-turn event; ending it and what it left running."));
-                    Kill(process: process);
-                    await exit.ConfigureAwait(continueOnCapturedContext: false);
-                }
-                await waits.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
-            }
+            var (timedOut, lingered) = await watching.ConfigureAwait(continueOnCapturedContext: false);
             await ChildProcess.DrainAfterExitAsync(clock: clock, pumps: [events, errors], release: release).ConfigureAwait(continueOnCapturedContext: false);
             Note(text: $"exited {process.ExitCode}{(timedOut ? " (timed out)" : (lingered ? " (ended after its turn)" : string.Empty))}");
             return new AgentEndRecord(
@@ -210,6 +197,24 @@ public static class AgentSupervisor {
                 ExitCode: process.ExitCode,
                 Reason: (timedOut ? AgentEndReason.TimedOut : AgentEndReason.Exited)
             );
+        }
+        private async Task<(bool TimedOut, bool Lingered)> WatchAsync(Process process, AgentTurnRecord launch, Task finished) {
+            var limit = ((launch.TimeoutMinutes is { } minutes) ? TimeSpan.FromMinutes(minutes: minutes) : Timeout.InfiniteTimeSpan);
+            using var waits = new CancellationTokenSource();
+            var exit = process.WaitForExitAsync(cancellationToken: CancellationToken.None);
+            var expiry = Task.Delay(cancellationToken: waits.Token, delay: limit, timeProvider: clock);
+            var linger = LingerAsync(finished: finished, cancellationToken: waits.Token);
+            var first = await Task.WhenAny(exit, expiry, linger).ConfigureAwait(continueOnCapturedContext: false);
+
+            await waits.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
+            if (first != exit) {
+                Note(text: ((first == expiry)
+                    ? $"timed out after {launch.TimeoutMinutes} minutes; stopping the process tree."
+                    : $"still running {EndGrace.TotalSeconds:0} s after its end-of-turn event; ending it and what it left running."));
+                Kill(process: process);
+            }
+            await exit.ConfigureAwait(continueOnCapturedContext: false);
+            return ((first == expiry), (first == linger));
         }
         private async Task LingerAsync(Task finished, CancellationToken cancellationToken) {
             await finished.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);

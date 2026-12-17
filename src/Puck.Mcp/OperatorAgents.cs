@@ -78,7 +78,7 @@ public sealed record OperatorAgents(
     private static readonly McpParameter Prompt = McpParameter.Text(name: "prompt", description: "The turn's prompt, delivered on standard input.", required: true);
     private static readonly McpParameter TimeoutMinutes = McpParameter.Integer(
         name: "timeoutMinutes",
-        description: "Stop the turn and its process tree after this many minutes. Applies to each leg of a relay plan. Omit for no limit. Status reports quietMinutes for the caller to judge.",
+        description: "Stop the turn and its process tree after this many minutes, including prompt delivery. Applies to each leg of a relay plan. Omit for no limit.",
         minimum: 1,
         maximum: ((uint.MaxValue - 1L) / 60_000)
     );

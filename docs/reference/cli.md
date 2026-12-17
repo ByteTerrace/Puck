@@ -6176,6 +6176,7 @@ command returns, the Operator running outside it can launch detached runs.
 `--wait` keeps a shell command alive for its wait.
 
 Turns run without a time limit unless the caller supplies `--timeout-minutes`.
+The limit includes prompt delivery, even when the CLI stalls before reading stdin.
 The supervisor folds each event into the turn's summary as it arrives and
 republishes it at most every 5 seconds while events arrive and every 30 seconds
 regardless (`AgentSupervisor.Publish`, `AgentSupervisor.Heartbeat`): the

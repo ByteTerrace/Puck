@@ -126,7 +126,8 @@ allows explicit breakaway, so a nested supervisor can outlive the turn when
 enclosing jobs permit; `DetachedProcess` reports `detached: false` when it
 cannot break away. A CLI still running 60 seconds after its end-of-turn event is
 ended with its tree. Turns have no time limit by default; an explicit
-`--timeout-minutes` records `timed-out` if it wins.
+`--timeout-minutes` records `timed-out` if it wins. The supervisor watches
+both deadlines while it delivers the prompt, even if the CLI never reads stdin.
 
 ## Documentation
 

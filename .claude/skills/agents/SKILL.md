@@ -73,7 +73,8 @@ Pruning selects a relay only if every leg qualifies. If a launch, stop,
 hand-off or another prune is in progress, deletion can report the store busy.
 Retry after the operation finishes. A dry run reads a snapshot without locking.
 
-Turns have no time limit by default. A long quiet can mean a stuck agent or
+Turns have no time limit by default. An explicit limit covers prompt delivery
+even if the CLI never reads stdin. A long quiet can mean a stuck agent or
 a slow build. `quietMinutes` in full and brief status measures the time since
 the running turn's latest event, as its supervisor recorded it. The heartbeat
 only says the supervisor lives.

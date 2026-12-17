@@ -530,7 +530,7 @@ public static class AgentsCommand {
         new Option<string?>(name: "--effort") { Description = $"The reasoning effort to ask {whose} for; when unset, the repository's default, else the CLI's configured default." }
     );
     private static Option<int?> TimeoutOption() => CliOptions.OptionalCount<int>(
-        description: "Stop the turn and its process tree after this many minutes. By default the turn has no limit. Its status reports quietMinutes for the caller to judge.",
+        description: "Stop the turn and its process tree after this many minutes, including prompt delivery. No limit by default. Status reports quietMinutes for the caller to judge.",
         maximum: (int)((uint.MaxValue - 1L) / 60_000),
         minimum: 1,
         name: "--timeout-minutes"

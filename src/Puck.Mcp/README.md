@@ -479,8 +479,8 @@ The session owns no agent runs. Closing it leaves them running.
 | `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Continues the same session after the turn ends. Settles any queued hand-off first and refuses to resume while the relay is busy. |
 | `puck_agent_stop` | Required `id`. | Stops the running turn and its process tree and returns the status. A relay queued on the turn holds as `stopped`. Completed turns, worktrees and logs are kept. |
 
-Turns have no time limit by default. An explicit `timeoutMinutes` bounds
-the requested turn, or the first turn of each leg a plan launches. A later
+Turns have no time limit by default. An explicit `timeoutMinutes` includes
+prompt delivery and bounds the requested turn or the first turn of each leg a plan launches. A later
 `puck_agent_send` has its own limit if supplied. The wait tool's `timeoutMs`
 only bounds the call. Full and brief status report `quietMinutes` since
 the latest event line the turn's supervisor saw arrive, counting from the
