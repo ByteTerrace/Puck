@@ -5,13 +5,14 @@ Needs only Python 3 and the player's own permissions. README.md beside this file
 settles. The session moves on by itself; nothing has to be typed.
 
 What it writes to the controller: the one setting that turns the motion sensors on, two trackpad pulses and one rumble
-through Steam's virtual pad. Nothing else, and never while a menu step runs.
+through the Deck's own Steam virtual pad in a Steam launch. Nothing else, and never while a menu step runs.
 
 Serial numbers, Bluetooth addresses and Steam's controller handles are replaced before anything is stored.
 """
 
 import argparse
 import array
+import configparser
 import errno
 import fcntl
 import json
@@ -56,9 +57,9 @@ STEPS = (
       "RightShoulder", "LeftStickPress", "RightStickPress", "Back", "Start"],
      ["ButtonSouth", "ButtonEast", "ButtonWest", "ButtonNorth", "DpadUp", "DpadRight", "DpadDown", "DpadLeft", "LeftShoulder",
       "RightShoulder", "LeftStickPress", "RightStickPress", "Back", "Start"], False),
-    ("sticks", 15, "Roll both sticks around their edge, then pull L2 and R2 all the way until they click.",
+    ("sticks", 15, "Roll both sticks around their edge, then pull L2 and R2 all the way.",
      ["LeftTriggerClick", "RightTriggerClick", "LeftStickTouch", "RightStickTouch"], [], False),
-    ("deck", 20, "Press each once: L4, L5, R4, R5. Then click the left trackpad, then the right one.",
+    ("deck", 20, "Press each once: L4, L5, R4, R5. Then slide across and click the left trackpad, then the right.",
      ["LeftUpperGrip", "LeftGrip", "RightUpperGrip", "RightGrip", "TouchpadLeft", "Touchpad"], [], False),
     ("turn", 10, "Turn the Deck a quarter turn to the left, flat on the table, and leave it there.", [], [], False),
     ("lift", 10, "Lift the far edge until the screen faces you, and hold it there.", [], [], False),
@@ -90,12 +91,16 @@ def read(path, default=""):
 
 
 class Session:
-    def __init__(self, path):
+    def __init__(self, path, steam_input_off=False):
         self.file = open(path, "w", encoding="utf-8", newline="\n")
         self.start = time.monotonic()
         self.names = {}
         self.hid = {}
         self.events = {}
+        self.deck_pad = None
+        self.setting_id = None
+        self.slot = None
+        self.steam_input_off = steam_input_off
         self.last = {}
         self.focus = None
         self.focus_due = 0.0
@@ -117,7 +122,8 @@ class Session:
     def clean(self, text):
         """Replaces every Bluetooth address and Steam handle in a text."""
         text = re.sub(r"(?i)\b(?:[0-9a-f]{2}:){5}[0-9a-f]{2}\b", lambda match: self.alias(match.group(), "address-"), text)
-        return re.sub(r"(?i)(?<=handle=0x)[0-9a-f]+", lambda match: f"{int(self.alias(match.group(), 'handle-')[7:]):016x}", text)
+        return re.sub(r"(?i)(?<=handle=)(?:0x[0-9a-f]+|[0-9]+)",
+                      lambda match: f"0x{int(self.alias(match.group(), 'handle-')[7:]):016x}", text)
 
     def describe(self):
         """Every controller node, and which of them this user may open. Opens the Deck's own and Steam's pads."""
@@ -130,11 +136,12 @@ class Session:
                     descriptor = source.read().hex()
             except OSError:
                 descriptor = ""
-            self.write("hidraw", path=path, sysfs=self.clean(place), id=facts.get("HID_ID", ""), name=facts.get("HID_NAME", ""),
+            self.write("hidraw", path=path, sysfs=self.clean(place), id=facts.get("HID_ID", ""), name=self.clean(facts.get("HID_NAME", "")),
                        unique=self.alias(facts.get("HID_UNIQ", ""), "serial-"), phys=self.clean(facts.get("HID_PHYS", "")),
                        descriptor=descriptor, read=os.access(path, os.R_OK), write=os.access(path, os.W_OK))
             if facts.get("HID_ID", "").upper().endswith("000028DE:00001205") and descriptor.startswith("06ffff0901"):
                 self.open(path, self.hid)
+        self.deck_pad = None
         for entry in sorted(os.listdir("/sys/class/input")) if os.path.isdir("/sys/class/input") else []:
             if not entry.startswith("event"):
                 continue
@@ -144,7 +151,10 @@ class Session:
             if not vendor:
                 continue  # it left while it was being read: hid-steam drops its own pad when the raw node is opened
             absolute = {}
-            if (vendor, product) == ("28de", "11ff") and self.open(path, self.events):
+            name = self.clean(read(f"{place}/name"))
+            if (self.slot is not None and (vendor, product) == ("28de", "11ff")
+                    and name.endswith(f"pad {self.slot}") and self.open(path, self.events)):
+                self.deck_pad = path
                 for axis in (0, 1, 2, 3, 4, 5, 16, 17):
                     info = array.array("i", [0] * 6)
                     try:
@@ -153,10 +163,13 @@ class Session:
                     except OSError:
                         pass
             self.write("event", path=path, sysfs=self.clean(place), vendor=vendor, product=product, bus=read(f"{place}/id/bustype"),
-                       name=read(f"{place}/name"), unique=self.alias(read(f"{place}/uniq"), "serial-"),
+                       name=name, unique=self.alias(read(f"{place}/uniq"), "serial-"),
                        phys=self.clean(read(f"{place}/phys")), key=read(f"{place}/capabilities/key"),
                        abs=read(f"{place}/capabilities/abs"), ff=read(f"{place}/capabilities/ff"), axes=absolute,
                        read=os.access(path, os.R_OK), write=os.access(path, os.W_OK))
+        for path in list(self.events):
+            if path != self.deck_pad:
+                os.close(self.events.pop(path))
 
     def open(self, path, into):
         if path in into:
@@ -176,7 +189,22 @@ class Session:
 
     def listing(self):
         path = os.environ.get("SteamVirtualGamepadInfo") or os.path.expanduser("~/.steam/steam/config/virtualgamepadinfo.txt")
-        self.write("listing", text=self.clean(read(path)))
+        text = self.clean(read(path))
+        self.write("listing", text=text)
+        self.slot = None
+        allowed = os.environ.get("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", "")
+        if self.steam_input_off or not allowed or allowed.startswith("0") or allowed.lower() == "false":
+            return
+        pads = configparser.ConfigParser(interpolation=None, strict=False)
+        try:
+            pads.read_string(text)
+            for section in pads.sections():
+                if (section.startswith("slot ") and int(pads[section].get("VID", "0"), 0) == 0x28de
+                        and int(pads[section].get("PID", "0"), 0) == 0x1205):
+                    self.slot = int(section[5:])
+                    return
+        except (configparser.Error, ValueError):
+            return
 
     def setting(self):
         """What Steam's settings file says about Steam Input for this game: 0 off, None when it says nothing."""
@@ -201,6 +229,7 @@ class Session:
         for candidate in candidates:
             found = re.search(STEAM_INPUT_SETTING % re.escape(candidate), text)
             if found:
+                self.setting_id = candidate
                 return found.group(1)
         return None
 
@@ -215,7 +244,9 @@ class Session:
                 self.write("write", what=what, path=path, ok=False, errno=errno.errorcode.get(error.errno))
 
     def rumble(self):
-        for path, descriptor in self.events.items():
+        if self.deck_pad in self.events:
+            path = self.deck_pad
+            descriptor = self.events[path]
             effect = bytearray(48)
             struct.pack_into("<Hh", effect, 0, 0x50, -1)
             struct.pack_into("<H", effect, 10, 600)
@@ -248,8 +279,9 @@ class Session:
             self.watch_focus()
             if self.missing and time.monotonic() >= self.look_due:
                 self.look_due = time.monotonic() + 0.5
+                self.listing()
                 self.describe()
-                self.missing = not (self.hid and self.events)
+                self.missing = not self.hid or (self.slot is not None and not self.events)
             descriptors = {**{fd: (path, self.hid) for path, fd in self.hid.items()},
                            **{fd: (path, self.events) for path, fd in self.events.items()}}
             waiting = list(descriptors) + ([self.keys] if self.keys is not None else [])
@@ -266,10 +298,12 @@ class Session:
                 except OSError as error:
                     self.lose(path, devices, error)
                     continue
-                if devices is self.events:
+                if not data:
+                    self.lose(path, devices, OSError(errno.ENODEV, "device closed"))
+                elif devices is self.events:
                     for offset in range(0, len(data), EVENT.size):
                         _, _, kind, code, value = EVENT.unpack_from(data, offset)
-                        self.write("pad", path=path, type=kind, code=code, value=value)
+                        self.write("pad", path=path, deck=path == self.deck_pad, type=kind, code=code, value=value)
                 elif len(data) >= 60 and data[2] == HID_STATE:
                     motion = any(data[MOTION])
                     # Every change of a button, and otherwise one report in eight: 32 ms apart.
@@ -297,7 +331,7 @@ def main():
     parser.add_argument("--pace", type=float, default=1.0, help="multiplies every step's time")
     arguments = parser.parse_args()
     arguments.short |= arguments.steam_input_off
-    session = Session(arguments.output)
+    session = Session(arguments.output, arguments.steam_input_off)
     restore = None
     if session.keys is not None:
         restore = termios.tcgetattr(session.keys)
@@ -305,10 +339,15 @@ def main():
         sys.stdout.write("\x1b[?1000h\x1b[?1006h")  # the terminal types mouse presses and the wheel too
     try:
         board = read("/sys/class/dmi/id/board_name")
+        setting = session.setting()
         session.write("session", format=1, source="hardware" if board in ("Jupiter", "Galileo") else "rehearsal", short=arguments.short,
-                      steam_input_off=arguments.steam_input_off, steam_input_setting=session.setting(),
+                      steam_input_off=arguments.steam_input_off, steam_input_setting=setting, setting_id=session.setting_id,
                       kernel=os.uname().release, board=board, system=read("/etc/os-release"),
                       variables={name: session.clean(os.environ[name]) for name in VARIABLES if name in os.environ})
+        # Steam can wait for the controller to speak before it assigns the virtual slot.
+        if not arguments.steam_input_off and os.environ.get("SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD"):
+            show("Press and release A to wake the Deck's Steam pad, then put the Deck flat on a table.")
+            time.sleep(5 * arguments.pace)
         session.listing()
         session.describe()
         for name, seconds, text, raw, pad, menu in STEPS:
@@ -330,12 +369,14 @@ def main():
                     session.write("step", name=f"pulse-{what}", raw=[], pad=[], menu=False)
                     session.feature(f"pulse-{what}", bytes([0, 0x8F, 8, side, 0x10, 0x27, 0x10, 0x27, 20, 0, 0]))
                     session.take(4 * arguments.pace)
-                show("The whole Deck shakes. Press A if it did, B if not.")
-                session.write("step", name="rumble", raw=[], pad=[], menu=False)
-                session.rumble()
-                session.take(4 * arguments.pace)
+                if session.slot is not None:
+                    show("The whole Deck shakes. Press A if it did, B if not.")
+                    session.write("step", name="rumble", raw=[], pad=[], menu=False)
+                    session.rumble()
+                    session.take(4 * arguments.pace)
             if name == "suspend":
                 session.listing()
+                session.describe()
                 session.write("step", name="after-suspend", raw=[], pad=[], menu=False)
                 motion = session.take(3)
                 session.write("motion-after-suspend", on=motion)

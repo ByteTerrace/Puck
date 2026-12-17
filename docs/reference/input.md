@@ -261,7 +261,7 @@ have the same effect at once.
 **What is written.** The transport decides it, not the parser
 (`HidWriteScope`). A controller the engine owns takes everything. One that Steam
 is managing while the game was started elsewhere, from a terminal for instance,
-is read without a write: no rumble, no lights. Steam also keeps sending that
+gets no rumble, lights or setup writes. Steam also keeps sending that
 controller's desktop keys and mouse to whatever window has focus; start the game
 from Steam for the whole controller. A Steam Deck that Steam manages takes two writes
 (`SteamSharedWrites`): the setting that turns its motion sensors on, and a
@@ -271,10 +271,10 @@ the parser's farewell writes are turned away.
 
 ### A Steam Deck under Steam
 
-A game that Steam starts on a Deck gets every press through Steam's virtual pad,
-after the player's own layout, and nothing while a Steam menu is open. The raw
-reports go on during a menu and know nothing of the layout, so the engine takes no
-button, stick or trackpad from them:
+With Steam Input on, Steam applies the player's layout and controls which
+buttons, sticks, keys and mouse events reach the game during a menu. The raw
+reports keep coming during a menu and know nothing of the layout. The engine
+uses their menu buttons only to pause motion and haptics.
 
 | Control | Where it comes from |
 |---|---|

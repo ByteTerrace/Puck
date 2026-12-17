@@ -1,3 +1,4 @@
+using System.Numerics;
 using System.Text.Json;
 using Puck.Input.Devices;
 using Puck.Input.Hid;
@@ -97,6 +98,8 @@ public sealed class DeckRecordingLawTests {
         var before = lines.TakeWhile(predicate: static line => (line.Kind != "step")).ToList();
         var session = before[0].Body;
         var variables = session.GetProperty(propertyName: "variables").EnumerateObject().ToDictionary(elementSelector: static variable => variable.Value.GetString(), keySelector: static variable => variable.Name);
+        var steam = Nodes.Environment(variables: variables);
+        var id = (session.TryGetProperty(propertyName: "setting_id", value: out var key) ? key.GetString() : steam.AppId);
 
         return LinuxGamepadRule.Decide(
             listing: SteamPadListing.Parse(text: Text(line: before.First(predicate: static line => (line.Kind == "listing")), property: "text")),
@@ -104,12 +107,19 @@ public sealed class DeckRecordingLawTests {
                 Events: [.. before.Where(predicate: static line => (line.Kind == "event")).Select(selector: EventNode)],
                 Hid: [.. before.Where(predicate: static line => (line.Kind == "hidraw")).Select(selector: HidNode)]
             ),
-            steam: Nodes.Environment(variables: variables).TurnedOffBy(settings: ((session.GetProperty(propertyName: "steam_input_setting").GetString() is { } setting)
-                ? $"\"UserLocalConfigStore\" {{ \"apps\" {{ \"{variables["SteamAppId"]}\" {{ \"UseSteamControllerConfig\" \"{setting}\" }} }} }}"
+            steam: steam.TurnedOffBy(settings: ((session.GetProperty(propertyName: "steam_input_setting").GetString() is { } setting)
+                ? $"\"UserLocalConfigStore\" {{ \"apps\" {{ \"{id}\" {{ \"UseSteamControllerConfig\" \"{setting}\" }} }} }}"
                 : null
             ))
         );
     }
+    private static EventGamepad? DeckPad(List<Line> lines) => Plan(lines: lines).Events.SingleOrDefault(
+        predicate: static pad => (pad.Node.IsSteamVirtualPad && (pad.Family == GamepadType.SteamDeck))
+    );
+    // The recorder follows the listed Deck even if resume changes its event number. Older recordings captured every pad.
+    private static bool FromPad(Line line, EventGamepad pad) => ((line.Kind == "pad") && (
+        line.Body.TryGetProperty(propertyName: "deck", value: out var deck) ? deck.GetBoolean() : (Text(line: line, property: "path") == pad.Node.Path)
+    ));
     // The virtual pad's map over the ranges the device reported, kept across the steps it spans.
     private static EvdevGamepadMap Map(List<Line> lines, LinuxEventNode node) {
         var axes = lines.First(predicate: line => ((line.Kind == "event") && (Text(line: line, property: "path") == node.Path))).Body.GetProperty(propertyName: "axes");
@@ -137,15 +147,22 @@ public sealed class DeckRecordingLawTests {
         var lines = Read(name: recording);
         var plan = Plan(lines: lines);
 
-        if (Flag(line: lines[0], property: "steam_input_off")) {
-            Assert.True(condition: (plan.Native.Count > 0), userMessage: "Steam Input was off and Steam's settings file did not say so yet, so the game would wait for a pad Steam no longer feeds");
-        } else if (lines[0].Body.GetProperty(propertyName: "variables").TryGetProperty(propertyName: "SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD", value: out _)) {
-            var pad = Assert.Single(collection: plan.Events, predicate: static pad => (pad.Family == GamepadType.SteamDeck));
+        var native = plan.Native.Where(predicate: static pad => (pad.Node.Family == GamepadType.SteamDeck)).ToArray();
+        var pad = DeckPad(lines: lines);
+        var off = Flag(line: lines[0], property: "steam_input_off");
 
+        var variables = lines[0].Body.GetProperty(propertyName: "variables").EnumerateObject().ToDictionary(elementSelector: static variable => variable.Value.GetString(), keySelector: static variable => variable.Name);
+
+        if (!off && Nodes.Environment(variables: variables).AllowsVirtualPads) {
+            Assert.NotNull(@object: pad);
             Assert.NotNull(@object: pad.Motion);
-            Assert.Empty(collection: plan.Native);
+            Assert.Empty(collection: native);
         } else {
-            Assert.Equal(expected: GamepadType.SteamDeck, actual: Assert.Single(collection: plan.Native).Node.Family);
+            Assert.True(condition: (native.Length == 1), userMessage: "Expected one native Deck. Check access and whether Steam's settings file reported Steam Input off in time.");
+            Assert.Null(@object: pad);
+            if (off) {
+                Assert.Equal(expected: HidWriteScope.All, actual: native[0].Scope);
+            }
         }
     }
     [MemberData(memberName: nameof(Recordings))]
@@ -167,10 +184,69 @@ public sealed class DeckRecordingLawTests {
     }
     [MemberData(memberName: nameof(Recordings))]
     [Theory]
+    public void The_hardware_sweeps_both_sticks_and_triggers_and_touches_both_pads(string recording) {
+        var lines = Read(name: recording);
+
+        // The kernel rehearsal sends switch bits only for these steps.
+        if (Text(line: lines[0], property: "source") != "hardware") {
+            return;
+        }
+
+        using var hid = new TestHidDevice { WriteScope = HidWriteScope.None };
+        using var parser = new SteamDeckController(device: hid);
+        var steps = Steps(lines: lines);
+        var touches = Assert.Single(collection: steps, predicate: static step => (step.Name == "deck"));
+        var raw = touches.Lines.Where(predicate: static line => (line.Kind == "hid")).Select(selector: Parse).ToArray();
+
+        Assert.Contains(collection: raw, filter: static state => state.Touch0.IsActive);
+        Assert.Contains(collection: raw, filter: static state => state.Touch1.IsActive);
+
+        if (Flag(line: lines[0], property: "short")) {
+            return;
+        }
+
+        var sticks = Assert.Single(collection: steps, predicate: static step => (step.Name == "sticks"));
+
+        Sweep(states: [.. sticks.Lines.Where(predicate: static line => (line.Kind == "hid")).Select(selector: Parse)], stream: "raw");
+
+        if (DeckPad(lines: lines) is { } pad) {
+            var map = Map(lines: lines, node: pad.Node);
+            var states = new List<GamepadState>();
+
+            foreach (var line in sticks.Lines) {
+                if (FromPad(line: line, pad: pad) && (map.Apply(input: Event(line: line)) == EvdevOutcome.Report)) {
+                    states.Add(item: map.Read());
+                }
+            }
+
+            Sweep(states: states, stream: "virtual");
+        }
+
+        GamepadState Parse(Line line) {
+            Assert.True(condition: parser.TryParse(report: Report(line: line), state: out var state));
+
+            return state;
+        }
+    }
+    private static void Sweep(IReadOnlyList<GamepadState> states, string stream) {
+        (string, Func<GamepadState, float>)[] axes = [
+            ("left X", static s => s.LeftStick.X), ("left Y", static s => s.LeftStick.Y),
+            ("right X", static s => s.RightStick.X), ("right Y", static s => s.RightStick.Y),
+        ];
+
+        foreach (var (name, axis) in axes) {
+            Assert.True(condition: (states.Any(predicate: s => (axis(s) < -0.8f)) && states.Any(predicate: s => (axis(s) > 0.8f))), userMessage: $"{stream}: {name} did not reach both ends");
+        }
+
+        Assert.True(condition: states.Any(predicate: static s => (s.LeftTrigger > 0.9f)), userMessage: $"{stream}: L2 did not reach full travel");
+        Assert.True(condition: states.Any(predicate: static s => (s.RightTrigger > 0.9f)), userMessage: $"{stream}: R2 did not reach full travel");
+    }
+    [MemberData(memberName: nameof(Recordings))]
+    [Theory]
     public void Steams_pad_carries_the_same_controls_and_nothing_while_a_menu_is_open(string recording) {
         var lines = Read(name: recording);
 
-        if (Plan(lines: lines).Events.FirstOrDefault(predicate: static pad => pad.Node.IsSteamVirtualPad) is not { } pad) {
+        if (DeckPad(lines: lines) is not { } pad) {
             return;
         }
 
@@ -183,12 +259,15 @@ public sealed class DeckRecordingLawTests {
             foreach (var line in step.Lines) {
                 if ((line.Kind == "hid") && HoldsMenuButton(line: line)) {
                     opened ??= line.Time;
-                } else if ((line.Kind == "pad") && (map.Apply(input: Event(line: line)) == EvdevOutcome.Report)) {
+                } else if (FromPad(line: line, pad: pad) && (map.Apply(input: Event(line: line)) == EvdevOutcome.Report)) {
                     var state = map.Read();
 
                     seen |= state.Buttons;
                     // Steam lets go of everything as its menu opens, which takes it a moment.
-                    Assert.False(condition: (step.IsMenu && (opened is { } since) && ((line.Time - since) > 1000) && (state.Buttons != GamepadButtons.None)), userMessage: $"{step.Name}: {state.Buttons} reached the game at {line.Time} ms");
+                    if (step.IsMenu && (opened is { } since) && ((line.Time - since) > 1000)) {
+                        Assert.Equal(expected: GamepadButtons.None, actual: state.Buttons);
+                        Assert.True(condition: ((state.LeftStick.Length() < 0.25f) && (state.RightStick.Length() < 0.25f) && (state.LeftTrigger == 0f) && (state.RightTrigger == 0f)), userMessage: $"{step.Name}: an axis reached the game at {line.Time} ms");
+                    }
                 }
             }
 
@@ -204,7 +283,7 @@ public sealed class DeckRecordingLawTests {
         var previous = 0u;
 
         foreach (var step in Steps(lines: lines)) {
-            var turned = System.Numerics.Vector3.Zero;
+            var turned = Vector3.Zero;
 
             foreach (var line in step.Lines.Where(predicate: static line => (line.Kind == "hid"))) {
                 _ = parser.TryParse(report: Report(line: line), state: out var state);
@@ -225,7 +304,7 @@ public sealed class DeckRecordingLawTests {
             }
         }
 
-        if (Plan(lines: lines).Events.FirstOrDefault(predicate: static pad => pad.Node.IsSteamVirtualPad) is not { } pad) {
+        if (DeckPad(lines: lines) is not { } pad) {
             return;
         }
 
@@ -257,7 +336,7 @@ public sealed class DeckRecordingLawTests {
             foreach (var line in menuLines) {
                 if (line.Kind == "hid") {
                     linkHid.EnqueueReport(report: Report(line: line));
-                } else if ((line.Kind == "pad") && (map.Apply(input: Event(line: line)) == EvdevOutcome.Report)) {
+                } else if (FromPad(line: line, pad: pad) && (map.Apply(input: Event(line: line)) == EvdevOutcome.Report)) {
                     await Laws.UntilAsync(condition: () => linkHid.IsDrained, what: $"{step.Name} hid drained before pad");
                     link.ObservePad(state: map.Read());
                 }
@@ -273,10 +352,44 @@ public sealed class DeckRecordingLawTests {
     }
     [MemberData(memberName: nameof(Recordings))]
     [Theory]
-    public void Every_write_the_session_tried_was_taken(string recording) {
-        var writes = Read(name: recording).Where(predicate: static line => (line.Kind == "write")).ToList();
+    public void The_Deck_accepted_the_writes_and_the_player_felt_them_on_the_requested_side(string recording) {
+        var lines = Read(name: recording);
+        var steps = Steps(lines: lines);
+        var writes = lines.Where(predicate: static line => (line.Kind == "write")).ToList();
+        var pad = DeckPad(lines: lines);
 
+        Assert.Equal(expected: "end", actual: lines[^1].Kind);
         Assert.All(action: static line => Assert.True(condition: Flag(line: line, property: "ok"), userMessage: line.Body.GetRawText()), collection: writes);
+        if (!Flag(line: lines[0], property: "short")) {
+            var resumed = Assert.Single(collection: lines, predicate: static line => (line.Kind == "motion-after-suspend"));
+
+            Assert.True(condition: (resumed.Body.GetProperty(propertyName: "on").ValueKind is JsonValueKind.True or JsonValueKind.False), userMessage: "No Deck state reports after suspend");
+        }
+
+        foreach (var result in lines.Where(predicate: static line => (line.Kind == "motion-enabled"))) {
+            Assert.True(condition: (result.Body.GetProperty(propertyName: "works").ValueKind == JsonValueKind.True), userMessage: result.Body.GetRawText());
+        }
+
+        using var hid = new TestHidDevice { WriteScope = HidWriteScope.None };
+        using var parser = new SteamDeckController(device: hid);
+        string[] effects = ((pad is null) ? ["pulse-left", "pulse-right"] : ["pulse-left", "pulse-right", "rumble"]);
+
+        foreach (var effect in effects) {
+            var step = Assert.Single(collection: steps, predicate: step => (step.Name == effect));
+            var write = Assert.Single(collection: step.Lines, predicate: line => ((line.Kind == "write") && (Text(line: line, property: "what") == effect)));
+            if (effect == "rumble") {
+                Assert.Equal(expected: pad!.Node.Path, actual: Text(line: write, property: "path"));
+            }
+
+            var answer = GamepadButtons.None;
+            foreach (var line in step.Lines.Where(predicate: line => ((line.Kind == "hid") && (line.Time >= write.Time)))) {
+                if (parser.TryParse(report: Report(line: line), state: out var state)) {
+                    answer |= (state.Buttons & (GamepadButtons.ButtonSouth | GamepadButtons.ButtonEast));
+                }
+            }
+
+            Assert.True(condition: (answer == GamepadButtons.ButtonSouth), userMessage: $"{effect}: expected A for yes, saw {answer} (B means no)");
+        }
     }
 
     private static bool HoldsMenuButton(Line line) {
