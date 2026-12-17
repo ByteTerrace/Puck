@@ -178,7 +178,7 @@ public sealed class WorldPointerRayCaptureLawTests {
     }
 
     [Fact]
-    public void A_bound_stick_casts_only_for_the_seat_that_still_owns_it() {
+    public void ABoundStickCastsOnlyForTheSeatThatStillOwnsIt() {
         using var rig = new Rig(withSink: false);
 
         rig.Roster.ObserveDeviceKind(device: Gamepad, kind: InputDeviceKind.Gamepad);

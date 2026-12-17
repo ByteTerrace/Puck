@@ -283,6 +283,7 @@ public static class WorldBootComposition {
         // identity.
         services.AddSingleton<IPrincipalResolver>(implementationFactory: static sp => sp.GetRequiredService<PlayerRoster>());
         services.AddSingleton<ICommandModule, PlayerCommandModule>();
+        services.AddSingleton<ICommandModule, WorldPointerCommandModule>();
         // The seat-routed document-write twins (player.row.set / player.state.cell.set) — a crossed traveler's
         // console door onto the forwarded-submission path.
         services.AddSingleton<ICommandModule, WorldRoutedRowCommandModule>();

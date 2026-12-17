@@ -83,8 +83,12 @@ public sealed class WorldSeatViewInput : IWorldPointerConsumer {
     public void OnPointer(int slot) => m_drag.OnPointer(slot: slot);
     /// <summary>Advances a seat cursor from a carried axis. A press can also seed it at the view centre.
     /// A camera drag consumes relative travel even at the viewport edge.</summary>
-    public void DrivePointer(int slot, InputDeviceId device, Vector2 stick, CommandPhase? button = null) {
+    internal void DrivePointer(int slot, InputDeviceId device, Vector2 stick, CommandPhase? button = null) {
         if (button is CommandPhase.Completed or CommandPhase.Canceled) {
+            if (!m_pointer.IsButtonDown(button: 0, slot: slot)) {
+                return;
+            }
+
             m_pointer.SetButton(button: 0, down: false, slot: slot);
             m_contacts.RecordPointer(
                 phase: ((button == CommandPhase.Completed) ? ContactPhase.Up : ContactPhase.Cancel),
