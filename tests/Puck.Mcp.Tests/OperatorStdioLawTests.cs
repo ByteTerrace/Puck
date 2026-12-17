@@ -57,6 +57,33 @@ public sealed class OperatorStdioLawTests {
         } finally { await stop(); }
     }
 
+    [Fact]
+    public async Task ToolDescriptionsGuideAClientThatDoesNotShowServerInstructions() {
+        var language = new OperatorLanguage(Check: (_, _) => throw new InvalidOperationException(),
+            Search: (_, _) => throw new InvalidOperationException(), Test: _ => throw new InvalidOperationException());
+        var (client, stop, _) = await WorkerAsync(agents: Operations(worker: "one"), token: Token, language: language);
+
+        try {
+            var descriptions = (await client.ListToolsAsync(cancellationToken: Token)).ToDictionary(tool => tool.Name, tool => tool.Description);
+
+            foreach (var tool in new[] { "puck_exec", "puck_capture_frame" }) {
+                Assert.Contains("world from puck_worlds", descriptions[tool]);
+                Assert.Contains("inspect state before retrying", descriptions[tool]);
+            }
+            foreach (var tool in new[] { "puck_worlds", "puck_world_start", "puck_world_start_wait", "puck_world_stop" }) {
+                Assert.Contains("across adapter updates", descriptions[tool]);
+            }
+            Assert.Contains("event log", descriptions["puck_worlds"]);
+            Assert.Contains("host.log", descriptions["puck_exec"]);
+            Assert.Contains("world.reload", descriptions["puck_exec"]);
+            Assert.Contains("stays warm", descriptions["puck_compile"]);
+            Assert.Contains("test blocks", descriptions["puck_test"]);
+            Assert.Contains("standard library", descriptions["puck_library"]);
+            Assert.Contains("puck_agent_wait", descriptions["puck_agent_start"]);
+            Assert.Contains("puck_agent_status", descriptions["puck_agent_send"]);
+        } finally { await stop(); }
+    }
+
     // Drive the current stateless protocol as the stdio clients do, including discovery and per-call metadata.
     private sealed class Wire(Pipe input, Pipe output) {
         private readonly StreamWriter m_writer = new(input.Writer.AsStream()) { AutoFlush = true };
