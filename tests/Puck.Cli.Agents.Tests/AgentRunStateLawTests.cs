@@ -156,6 +156,8 @@ public sealed class AgentRunStateLawTests {
         Assert.Equal(expected: reading.Message, actual: status.Message);
         Assert.Null(@object: status.Error);
         Assert.Equal(expected: 0, actual: status.ExitCode);
+        // A run that is no leg of a relay answers without one.
+        Assert.Null(@object: status.Relay);
     }
     // Exiting 0 is not success: a CLI that ends without its end-of-turn event failed, and its standard error's tail says
     // what it last complained of.

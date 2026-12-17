@@ -123,6 +123,9 @@ public sealed class LeaseCommandLawTests : IDisposable {
     [Fact]
     public void TheListSaysFirstThatTheDirectorySpeaksANewerProtocol() {
         _ = Directory.CreateDirectory(path: Root);
+        Assert.DoesNotContain("protocol: ", LeaseCommand.Render(clock: TimeProvider.System, root: Root), StringComparison.Ordinal);
+        File.WriteAllText(Path.Combine(path1: Root, path2: "protocol"), (CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture) + "\n"));
+        Assert.DoesNotContain("protocol: ", LeaseCommand.Render(clock: TimeProvider.System, root: Root), StringComparison.Ordinal);
         File.WriteAllText(Path.Combine(path1: Root, path2: "protocol"), ((CliLease.Protocol + 1).ToString(provider: CultureInfo.InvariantCulture) + "\n"));
 
         Assert.StartsWith("protocol: ", LeaseCommand.Render(clock: TimeProvider.System, root: Root), StringComparison.Ordinal);

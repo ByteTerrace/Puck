@@ -124,7 +124,7 @@ public sealed class CliProcessHandshakeTests {
         cancellation.Cancel();
 
         _ = Assert.ThrowsAny<OperationCanceledException>(testCode: () => CliProcess.RunCaptured("dotnet", ["--version"], "", TimeSpan.FromSeconds(seconds: 20),
-            cancellationToken: cancellation.Token));
+            cancellationToken: cancellation.Token, started: static _ => Assert.Fail(message: "An already cancelled call started its child.")));
     }
     // The timeout fires on a test clock once the child has echoed its first line and is blocked on the continuation,
     // so the kill always lands on a child that is provably waiting, however slowly the child started.

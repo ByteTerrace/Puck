@@ -282,6 +282,29 @@ public sealed class OperatorStdioLawTests {
         }
     }
 
+    // An agent tool's input schema is the contract its parser enforces: a call naming no argument is refused by the first
+    // argument the schema requires, or accepted when it requires none, and an argument the schema does not declare is
+    // refused by name.
+    [Fact]
+    public async Task EachAgentToolRefusesExactlyWhatItsInputSchemaRequiresOrDoesNotDeclare() {
+        var (client, stop, _) = await WorkerAsync(agents: Operations(worker: "one"), token: Token);
+
+        try {
+            var tools = (await client.ListToolsAsync(cancellationToken: Token)).Where(predicate: static tool => tool.Name.StartsWith(value: "puck_agent", comparisonType: StringComparison.Ordinal)).ToArray();
+
+            Assert.Equal(8, tools.Length);
+            foreach (var tool in tools) {
+                var schema = tool.ProtocolTool.InputSchema;
+                string[] required = (schema.TryGetProperty("required", out var list) ? [.. list.EnumerateArray().Select(selector: static item => item.GetString()!)] : []);
+                var bare = await client.CallToolAsync(tool.Name, new Dictionary<string, object?>(), cancellationToken: Token);
+                var undeclared = await client.CallToolAsync(tool.Name, new Dictionary<string, object?> { ["undeclared"] = 1 }, cancellationToken: Token);
+
+                Assert.Equal((tool.Name, (required.Length > 0) ? $"Invalid argument: {required[0]}." : null), (tool.Name, (bare.IsError == true) ? Assert.IsType<TextContentBlock>(Assert.Single(bare.Content)).Text : null));
+                Assert.Equal((tool.Name, "Invalid argument: undeclared."), (tool.Name, Assert.IsType<TextContentBlock>(Assert.Single(undeclared.Content)).Text));
+            }
+        } finally { await stop(); }
+    }
+
     [Fact]
     public async Task TheFrontRoutesRunsByIdToTheCurrentWorkerAcrossUpdates() {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: Token);

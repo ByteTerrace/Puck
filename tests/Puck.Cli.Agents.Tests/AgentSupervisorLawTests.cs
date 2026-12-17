@@ -56,17 +56,51 @@ public sealed class AgentSupervisorLawTests {
             Assert.Equal(fixture, store.Process(id: run.Id, turn: 1)?.Executable);
         } finally {
             Environment.SetEnvironmentVariable(variable: "PATH", value: path);
-            if ((turn is { IsCompleted: false }) && (store.Process(id: run.Id, turn: 1) is { } started)) {
-                try {
-                    using var child = System.Diagnostics.Process.GetProcessById(processId: started.ProcessId);
-                    if (child.StartTime.ToUniversalTime().Ticks == started.StartTicks) { child.Kill(entireProcessTree: true); }
-                } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
-                    // The fixture already exited.
-                }
-            }
+            Kill(store: store, id: run.Id, turn: turn);
         }
     }
 
+    // The prompt is the CLI's whole input: its exact UTF-8 bytes with no byte-order mark, then the end of input, which a
+    // CLI that reads to the end needs before it starts work. The fixture answers with the bytes it read, in hex.
+    [Fact]
+    public async Task The_CLI_reads_exactly_the_prompts_bytes_and_then_the_end_of_its_input() {
+        const string Prompt = "naïve ✓ prompt";
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var clock = new VirtualClock();
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var run = scratch.Run(created: clock.GetUtcNow(), id: "lane") with { Extra = ["echo"] };
+        Assert.True(store.TryCreate(run: run));
+        Assert.True(store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
+        Assert.True(store.TryWritePrompt(id: run.Id, prompt: Prompt, turn: 1));
+
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        Task<int>? turn = null;
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: (scratch.Worktree + Path.PathSeparator + path));
+            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
+            await clock.ExpireAsync(ct: Token, dueTime: AgentSupervisor.EndGrace, pending: turn).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
+
+            Assert.Equal(Convert.ToHexString(inArray: System.Text.Encoding.UTF8.GetBytes(s: Prompt)), store.Summary(id: run.Id, turn: 1)?.Reading.Message);
+        } finally {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+            Kill(store: store, id: run.Id, turn: turn);
+        }
+    }
+
+    // Ends a fixture the supervisor left running when a law failed.
+    private static void Kill(AgentRunStore store, string id, Task<int>? turn) {
+        if ((turn is { IsCompleted: false }) && (store.Process(id: id, turn: 1) is { } started)) {
+            try {
+                using var child = System.Diagnostics.Process.GetProcessById(processId: started.ProcessId);
+                if (child.StartTime.ToUniversalTime().Ticks == started.StartTicks) { child.Kill(entireProcessTree: true); }
+            } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+                // The fixture already exited.
+            }
+        }
+    }
     private static string CreateFixture(string directory) {
         if (!OperatingSystem.IsWindows()) {
             var script = Path.Combine(path1: directory, path2: "claude");
@@ -74,6 +108,7 @@ public sealed class AgentSupervisorLawTests {
                 #!/bin/sh
                 for arg do
                     if [ "$arg" = finish ]; then echo '{"type":"result","subtype":"success","is_error":false}'; fi
+                    if [ "$arg" = echo ]; then echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$(od -An -v -tx1 | tr -d ' \n' | tr a-f A-F)\"}"; fi
                 done
                 exec sleep 60
                 """);
@@ -92,6 +127,11 @@ public sealed class AgentSupervisorLawTests {
                     static void Main(string[] args) {
                         if (args[args.Length - 1] == "finish") {
                             System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false}");
+                        }
+                        if (args[args.Length - 1] == "echo") {
+                            var input = new System.IO.MemoryStream();
+                            System.Console.OpenStandardInput().CopyTo(input);
+                            System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"" + System.BitConverter.ToString(input.ToArray()).Replace("-", "") + "\"}");
                         }
                         System.Threading.Thread.Sleep(60000);
                     }

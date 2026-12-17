@@ -59,6 +59,8 @@ public sealed class AffectedSelectionLawTests {
 
         Assert.Equal(actual: plan.Tests, expected: ["worlds/garden/tested.puck"]);
         Assert.Empty(collection: plan.Suites);
+        // A world document is no documentation page.
+        Assert.False(condition: plan.DocsCheck);
     }
     // A disclosure fixture is a puck test path: chosen when it changes, or when the world beside it changes, so a leak
     // its world's change brings is found by the gate rather than by hand.

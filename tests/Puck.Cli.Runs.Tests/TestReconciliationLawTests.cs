@@ -84,13 +84,17 @@ public sealed class TestReconciliationLawTests {
         );
         Assert.Null(@object: reason);
     }
-    [Fact]
-    public void ARunThatStoppedShortOfTheAuthoredExportTickIsRefusedNamingBothTicks() {
+    // Either a run its host cut short or one that exported at another tick answers a different question.
+    [Theory]
+    [InlineData(2UL, true)]
+    [InlineData(2UL, false)]
+    [InlineData(56UL, true)]
+    public void ARunThatStoppedShortOfTheAuthoredExportTickIsRefusedNamingBothTicks(ulong exportTick, bool truncated) {
         var (verdict, reason) = Judge(
             name: "p-truncate",
             reading: Reading(
-                exportTick: 2UL,
-                truncated: true,
+                exportTick: exportTick,
+                truncated: truncated,
                 Recorded(
                 command: "world.state.cell.set counter n 7",
                 outcome: WorldScheduleSection.OutcomeUnreached,
@@ -113,7 +117,7 @@ public sealed class TestReconciliationLawTests {
         Assert.Contains(
             actualString: reason!,
             comparisonType: StringComparison.Ordinal,
-            expectedSubstring: "p-truncate exported at tick 2, authored 56"
+            expectedSubstring: $"p-truncate exported at tick {exportTick}, authored 56"
         );
     }
     [Fact]
