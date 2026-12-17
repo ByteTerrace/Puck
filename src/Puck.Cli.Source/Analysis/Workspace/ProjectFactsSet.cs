@@ -63,7 +63,6 @@ public sealed partial class ProjectFactsSet {
         _ = named.Add(item: Target.Path);
         return named;
     }
-
     /// <summary>Reads every project of a target.</summary>
     public static async Task<ProjectFactsSet> LoadAsync(CodeTarget target, CodeTree tree, CancellationToken cancellationToken) =>
         await ReadAsync(cancellationToken: cancellationToken, previous: null, projects: null, target: target, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
@@ -132,7 +131,7 @@ public sealed partial class ProjectFactsSet {
             if (held.ContainsKey(key: file)) { return; }
             try {
                 held[file] = Sha256Digest.Compute(content: File.ReadAllBytes(path: file));
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 // Absent, or being written: the next state shows it, and the project is read again.
             }
         }
@@ -239,7 +238,7 @@ public sealed partial class ProjectFactsSet {
             // MSBuild imports these into the projects beneath them alone.
             if (Path.GetFileName(path: file.Path).StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "Directory.Build.") && !Projects.Any(predicate: candidate => PuckPaths.IsWithin(path: candidate.Path, root: directory))) { continue; }
             foreach (Match match in Pattern().Matches(input: CodeText.Of(file: file).ToString())) {
-                foreach (var part in match.Groups["value"].Value.Split(options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), separator: ';')) {
+                foreach (var part in match.Groups["value"].Value.Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: ';')) {
                     var wildcard = part.IndexOfAny(anyOf: ['*', '?']);
 
                     if (wildcard < 0) { continue; }
@@ -311,7 +310,7 @@ public sealed partial class ProjectFactsSet {
             writer.Write(value: Format);
             writer.Write(value: strings.Count);
             foreach (var text in strings.Keys) { writer.Write(value: text); }
-            writer.Write(buffer: body.GetBuffer(), count: (int)body.Length, index: 0);
+            writer.Write(buffer: body.GetBuffer(), count: ((int)body.Length), index: 0);
         }
         var content = buffer.ToArray();
 
@@ -328,7 +327,7 @@ public sealed partial class ProjectFactsSet {
 
         try {
             content = File.ReadAllBytes(path: path);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return null;
         }
         if ((content.Length <= Sha256Digest.SizeInBytes) || (Sha256Digest.Compute(content: content.AsSpan(length: (content.Length - Sha256Digest.SizeInBytes), start: 0)) != Sha256Digest.Of(digest: content.AsSpan(start: (content.Length - Sha256Digest.SizeInBytes))))) { return null; }
@@ -365,7 +364,6 @@ public sealed partial class ProjectFactsSet {
         }
     }
 }
-
 /// <summary>The projects whose facts a state of the tree may have changed, and the file that says so.</summary>
 public sealed class StaleProjects {
     private readonly SortedDictionary<string, string> m_projects = new(comparer: PuckPaths.Comparer);
@@ -376,6 +374,7 @@ public sealed class StaleProjects {
     public bool None => (!Every && (m_projects.Count == 0));
     /// <summary>Gets the stale project files, when not <see cref="Every"/>.</summary>
     public IReadOnlyCollection<string> Projects => m_projects.Keys;
+
     /// <summary>Gets a file that made a project stale, for a message.</summary>
     public string Why { get; private set; } = string.Empty;
 

@@ -29,13 +29,14 @@ public static class CodeQueries {
         if (outcome.Trouble is { } trouble) { messages.Add(item: $"{trouble}."); }
         messages.AddRange(collection: answer.Messages);
         if ((answer.ExitCode == CliExit.Refused) && (query.Declarations is null) && (PipeTrust.Confined || (outcome.NeedsBuild is not null))) {
-            messages.Add(item: $"this session is confined{((outcome.NeedsBuild is { } needed) ? $", and {needed}" : "")}. Run `puck references {(query.References?.Name ?? query.Anatomy?.Names.FirstOrDefault() ?? "<name>")}` once in {PuckPaths.Slashed(path: target.Root)} from a session outside the sandbox: it reads the projects and leaves a service running that answers here too.");
+            messages.Add(item: $"this session is confined{((outcome.NeedsBuild is { } needed) ? $", and {needed}" : "")}. Run `puck references {(query.References?.Name ?? (query.Anatomy?.Names.FirstOrDefault() ?? "<name>"))}` once in {PuckPaths.Slashed(path: target.Root)} from a session outside the sandbox: it reads the projects and leaves a service running that answers here too.");
         }
         return answer with { Messages = messages };
     }
 
     /// <summary>Makes the option that keeps a verb's question in its own process.</summary>
     internal static System.CommandLine.Option<bool> InProcessOption() => new(name: "--in-process") { Description = "Answer in this process instead of asking the checkout's analysis service." };
+
     /// <summary>Finds the solution a question in a directory is about: the nearest one at or above it.</summary>
     /// <param name="start">The directory.</param>
     /// <returns>Its full path, or <see langword="null"/>.</returns>
@@ -81,15 +82,15 @@ public static class CodeQueries {
         var near = (Directory.Exists(path: full) ? full : (Path.GetDirectoryName(path: full) ?? start));
         var project = (isProject ? full : (Directory.Exists(path: near) ? CliProjects.FindOwningProject(start: near) : null));
 
-        return $"{shown} is a path, and {verb} takes a symbol's name. To list what is declared there, run 'puck declarations {listed}'." +
-            ((File.Exists(path: project) && PuckPaths.IsWithin(path: project, root: (CodeTree.CheckoutOf(start: start) ?? start))) ? $" To ask about a symbol in that project alone, run 'puck {verb} <name> --project {CliPaths.ToDisplay(fullPath: project, relativeTo: start)}'." : "");
+        return ($"{shown} is a path, and {verb} takes a symbol's name. To list what is declared there, run 'puck declarations {listed}'." +
+            ((File.Exists(path: project) && PuckPaths.IsWithin(path: project, root: (CodeTree.CheckoutOf(start: start) ?? start))) ? $" To ask about a symbol in that project alone, run 'puck {verb} <name> --project {CliPaths.ToDisplay(fullPath: project, relativeTo: start)}'." : ""));
     }
 
     // Extensions are compared exactly rather than by wildcard, because a "*.sln" pattern also matches ".slnx" on Windows.
     private static string? FirstWith(DirectoryInfo directory, string extension) {
         try {
             return directory.EnumerateFiles().Select(selector: static file => file.FullName).Where(predicate: file => Path.GetExtension(path: file).Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: extension)).Order(comparer: StringComparer.Ordinal).FirstOrDefault();
-        } catch (Exception exception) when (exception is UnauthorizedAccessException or IOException) {
+        } catch (Exception exception) when ((exception is UnauthorizedAccessException or IOException)) {
             // A directory on the way up that cannot be listed is not this walk's problem; keep ascending.
             return null;
         }

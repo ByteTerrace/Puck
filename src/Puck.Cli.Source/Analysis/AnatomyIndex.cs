@@ -16,7 +16,6 @@ internal enum AnatomyUse {
     Write = 2,
     Lock = 4,
 }
-
 /// <summary>A piece of state a type holds: a field or an automatic property, unless it is a constant or set once for the
 /// whole process.</summary>
 /// <param name="Name">The simple name.</param>
@@ -26,7 +25,6 @@ internal enum AnatomyUse {
 /// <param name="Fixed">Whether only a constructor or an initializer may set it.</param>
 /// <param name="Static">Whether the type holds it and not an instance.</param>
 internal sealed record AnatomyState(string Name, string Type, string Path, int Line, bool Fixed, bool Static);
-
 /// <summary>A member with a body, and what that body reaches.</summary>
 internal sealed class AnatomyMember(string id, string name, string path, int line, int lines, bool construction, bool exposed) {
     /// <summary>Gets whether the member is a constructor or an initializer, whose writes set state up and say nothing
@@ -45,11 +43,9 @@ internal sealed class AnatomyMember(string id, string name, string path, int lin
     /// <summary>Gets the state of its own type its body uses, by name.</summary>
     public SortedDictionary<string, AnatomyUse> Touches { get; } = new(comparer: StringComparer.Ordinal);
 }
-
 /// <summary>A member, of any type, that uses some of a type's state: how much of it says whether the member handles the type
 /// whole, so that state added to the type belongs in the member too.</summary>
 internal sealed record AnatomyHandler(string Name, string Path, int Line, SortedSet<string> State);
-
 /// <summary>A type measured whole, whatever number of files declares it.</summary>
 internal sealed class AnatomyType(string id, string name, string kind, string? outer) {
     public SortedSet<string> Files { get; } = new(comparer: StringComparer.Ordinal);
@@ -57,8 +53,10 @@ internal sealed class AnatomyType(string id, string name, string kind, string? o
     public SortedDictionary<string, AnatomyHandler> Handlers { get; } = new(comparer: StringComparer.Ordinal);
     public string Id { get; } = id;
     public string Kind { get; } = kind;
+
     /// <summary>Gets or sets the lines that hold code, its nested types' included.</summary>
     public int Lines { get; set; }
+
     public List<AnatomyMember> Members { get; private set; } = [];
     public string Name { get; } = name;
     /// <summary>Gets the outermost type that declares it, or <see langword="null"/> when none does.</summary>
@@ -81,7 +79,6 @@ internal sealed class AnatomyType(string id, string name, string kind, string? o
         State = [.. State.OrderBy(comparer: StringComparer.Ordinal, keySelector: static state => state.Path).ThenBy(keySelector: static state => state.Line).ThenBy(comparer: StringComparer.Ordinal, keySelector: static state => state.Name)];
     }
 }
-
 /// <summary>
 /// Reads, with the compiler, what types hold and which member uses what: every type of a solution, or the ones named.
 /// <para>
@@ -97,7 +94,6 @@ internal sealed class AnatomyIndex {
 
     /// <summary>Gets how many names resolved to no one symbol, so that a use of some member went uncounted.</summary>
     public int Ambiguous => m_ambiguous;
-
     public IReadOnlyDictionary<string, AnatomyType> Types => m_types;
 
     internal static string IdOf(ISymbol symbol) =>
@@ -107,6 +103,7 @@ internal sealed class AnatomyIndex {
 
         return type.OriginalDefinition;
     }
+
     private static bool InSource(ISymbol symbol) =>
         symbol.Locations.Any(predicate: static location => location.IsInSource);
     private static int CodeLines(SyntaxNode node) {
@@ -134,8 +131,8 @@ internal sealed class AnatomyIndex {
         if ((name.Parent is MemberAccessExpressionSyntax access) && (access.Name == name)) { expression = access; }
         while (true) {
             if ((expression.Parent is ElementAccessExpressionSyntax element) && (element.Expression == expression)) { expression = element; continue; }
-            if ((expression.Parent is ParenthesizedExpressionSyntax) || (expression.Parent is PostfixUnaryExpressionSyntax { RawKind: (int)SyntaxKind.SuppressNullableWarningExpression })) {
-                expression = (ExpressionSyntax)expression.Parent;
+            if ((expression.Parent is ParenthesizedExpressionSyntax) || (expression.Parent is PostfixUnaryExpressionSyntax { RawKind: ((int)SyntaxKind.SuppressNullableWarningExpression) })) {
+                expression = ((ExpressionSyntax)expression.Parent);
 
                 continue;
             }
@@ -150,15 +147,15 @@ internal sealed class AnatomyIndex {
 
         switch (target.Parent) {
             case AssignmentExpressionSyntax assignment when (assignment.Left == target):
-                return (assignment.IsKind(kind: SyntaxKind.SimpleAssignmentExpression) ? AnatomyUse.Write : (AnatomyUse.Read | AnatomyUse.Write));
+                return (assignment.IsKind(kind: SyntaxKind.SimpleAssignmentExpression) ? AnatomyUse.Write : AnatomyUse.Read | AnatomyUse.Write);
             case PrefixUnaryExpressionSyntax prefix when (prefix.IsKind(kind: SyntaxKind.PreIncrementExpression) || prefix.IsKind(kind: SyntaxKind.PreDecrementExpression)):
             case PostfixUnaryExpressionSyntax postfix when (postfix.IsKind(kind: SyntaxKind.PostIncrementExpression) || postfix.IsKind(kind: SyntaxKind.PostDecrementExpression)):
-                return (AnatomyUse.Read | AnatomyUse.Write);
+                return AnatomyUse.Read | AnatomyUse.Write;
             case ArgumentSyntax argument when argument.RefKindKeyword.IsKind(kind: SyntaxKind.OutKeyword):
                 return AnatomyUse.Write;
             case ArgumentSyntax argument when argument.RefKindKeyword.IsKind(kind: SyntaxKind.RefKeyword):
             case RefExpressionSyntax:
-                return (AnatomyUse.Read | AnatomyUse.Write);
+                return AnatomyUse.Read | AnatomyUse.Write;
             case ArgumentSyntax { Parent: TupleExpressionSyntax { Parent: AssignmentExpressionSyntax deconstruction } tuple } when (deconstruction.Left == tuple):
                 return AnatomyUse.Write;
             case LockStatementSyntax:
@@ -167,7 +164,6 @@ internal sealed class AnatomyIndex {
                 return AnatomyUse.Read;
         }
     }
-
     private AnatomyType TypeOf(INamedTypeSymbol type) {
         type = type.OriginalDefinition;
 
@@ -305,7 +301,7 @@ internal sealed class AnatomyIndex {
                 Handle(container: container, member: result, names: [used.Name], user: own);
 
                 if (same) {
-                    result.Touches[used.Name] = (result.Touches.GetValueOrDefault(key: used.Name) | use);
+                    result.Touches[used.Name] = result.Touches.GetValueOrDefault(key: used.Name) | use;
                 } else {
                     Reach(container: container, member: used.Name, state: true, user: own);
                 }
@@ -355,7 +351,7 @@ internal sealed class AnatomyIndex {
             var known = type.Handlers.TryGetValue(key: member.Id, value: out var handler);
 
             // Overloads share no identity, but a member can be spelled in two projects; the first place in path order names it.
-            if (!known || (string.CompareOrdinal(strA: member.Path, strB: handler!.Path) is var order && ((order < 0) || ((order == 0) && (member.Line < handler.Line))))) {
+            if (!known || ((string.CompareOrdinal(strA: member.Path, strB: handler!.Path) is var order) && ((order < 0) || ((order == 0) && (member.Line < handler.Line))))) {
                 type.Handlers[member.Id] = (handler = new AnatomyHandler(Line: member.Line, Name: $"{user.Name}.{member.Name}", Path: member.Path, State: (handler?.State ?? new SortedSet<string>(comparer: StringComparer.OrdinalIgnoreCase))));
             }
 
@@ -410,7 +406,6 @@ internal sealed class AnatomyIndex {
             return plain.ToString();
         }
     }
-
     /// <summary>Reads the source files of a solution that lie under one folder.</summary>
     /// <param name="solution">The solution.</param>
     /// <param name="tree">The state it was built from.</param>
@@ -458,7 +453,7 @@ internal sealed class AnatomyIndex {
             .Where(predicate: pair => (pair.Path.StartsWith(comparisonType: StringComparison.Ordinal, value: under) && !$"/{pair.Path}".Contains(comparisonType: StringComparison.Ordinal, value: "/obj/")))
             .GroupBy(comparer: PuckPaths.Comparer, keySelector: static pair => pair.File)
             .Select(selector: static same => same
-                .OrderByDescending(keySelector: static pair => ((Path.GetDirectoryName(path: pair.Document.Project.FilePath) is { } directory && PuckPaths.IsWithin(path: pair.File, root: directory)) ? directory.Length : 0))
+                .OrderByDescending(keySelector: static pair => (((Path.GetDirectoryName(path: pair.Document.Project.FilePath) is { } directory) && PuckPaths.IsWithin(path: pair.File, root: directory)) ? directory.Length : 0))
                 .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.Project.FilePath)
                 .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.FilePath)
                 .First())
@@ -475,6 +470,7 @@ internal sealed class AnatomyIndex {
 
             return Target(info: new FileInfo(fileName: place));
         }
+
         private string Directory(string path) {
             if (m_directories.TryGetValue(key: path, value: out var known)) { return known; }
             var real = ((Path.GetDirectoryName(path: path) is { } parent)
@@ -486,16 +482,14 @@ internal sealed class AnatomyIndex {
         private static string Target(FileSystemInfo info) {
             try {
                 return ((info.Exists && ((info.Attributes & FileAttributes.ReparsePoint) != 0)) ? (info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? info.FullName) : info.FullName);
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 return info.FullName;
             }
         }
     }
 }
-
 /// <summary>One file to read and the document that stands for it.</summary>
 internal sealed record AnatomyFile(Document Document, string Path);
-
 /// <summary>
 /// What reading only some types takes. A use of a type spells its name, a nested type's or a member's, or constructs it
 /// with a bare <c>new(…)</c>, so a file that does none of these says nothing about it.

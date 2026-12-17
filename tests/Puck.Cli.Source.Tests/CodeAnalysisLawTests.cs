@@ -87,7 +87,6 @@ public sealed class CodeAnalysisLawTests {
         // Each edit made another state, except the two switches, which went back to the first and to the last before them.
         Assert.Equal(actual: states.Count, expected: (edits.Length - 2));
     }
-
     [Fact]
     public async Task AGeneratorIsCompiledFromTheStatesOwnSourcesAndNeverFromABuildOutput() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -106,7 +105,6 @@ public sealed class CodeAnalysisLawTests {
         Assert.Equal(actual: broken.ExitCode, expected: 2);
         Assert.Contains(collection: broken.Coverage!.Gaps, filter: static gap => gap.StartsWith(comparisonType: StringComparison.Ordinal, value: "Gen does not compile, so what it generates is missing"));
     }
-
     [Fact]
     public async Task AStateGitIsRewritingIsNeverAnsweredFor() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -141,7 +139,6 @@ public sealed class CodeAnalysisLawTests {
         }
         Assert.All(action: state => Assert.True(condition: (states.Contains(item: state) || state.Contains(comparisonType: StringComparison.Ordinal, value: "kept changing")), userMessage: $"{state} is neither branch ({string.Join(separator: ", ", values: states)})"), collection: seen);
     }
-
     [Fact]
     public async Task AProjectThatDoesNotLoadIsNamedAndAPartialAnswerSaysSo() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -188,7 +185,6 @@ public sealed class CodeAnalysisLawTests {
         // A question about projects that did load has nothing missing from its answer.
         Assert.Equal(actual: (await AnswerAsync(query: scratch.References(name: "One", project: "src/Lib/Lib.csproj"), scratch: scratch)).ExitCode, expected: 0);
     }
-
     [Fact]
     public async Task OnlyTheProjectsAChangeReachesAreReadAgain() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -260,8 +256,8 @@ public sealed class CodeAnalysisLawTests {
         { "#nullable disable\npublic string A;", "#nullable enable\npublic string A;", true },
     };
 
-    [Theory]
     [MemberData(memberName: nameof(Changes))]
+    [Theory]
     public void AReferencingProjectsGeneratorsSeeWhatItsReferenceAssemblyShows(string from, string to, bool seen) {
         static string? Shape(string member, bool hasFriends = false, bool values = true, string type = "public class T") => SourceGeneration.ShapeOf(
             hasFriends: hasFriends,

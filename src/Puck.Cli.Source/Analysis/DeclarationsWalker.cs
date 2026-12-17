@@ -17,7 +17,6 @@ namespace Puck.Cli.Analysis;
 /// <param name="Bases">The base list, or <see langword="null"/>.</param>
 /// <param name="Attributes">The names of its attributes.</param>
 internal sealed record Declaration(int Line, int Column, string Kind, string SimpleName, string Name, string? Bases, IReadOnlyList<string> Attributes);
-
 // The syntax tier of the analysis verbs: what a parsed file declares, read straight off the tree with no
 // compilation, no project load and no restore. It therefore sees every .cs file on disk — including the ones
 // no project compiles, which the semantic tier is blind to — and in exchange it knows names, not symbols.

@@ -36,7 +36,6 @@ internal static class NearbyNames {
         }
         return offered;
     }
-
     /// <summary>Every word of a file that could be a name, in code, comments and strings alike.</summary>
     public static HashSet<string> WordsOf(byte[] content) {
         var words = new HashSet<string>(comparer: StringComparer.Ordinal);
@@ -48,7 +47,7 @@ internal static class NearbyNames {
             var end = start;
 
             while ((end < content.Length) && IsWord(value: content[end])) { end++; }
-            if (((end - start) <= buffer.Length) && !char.IsAsciiDigit(c: (char)content[start]) && Ascii.IsValid(value: content.AsSpan(length: (end - start), start: start))) {
+            if (((end - start) <= buffer.Length) && !char.IsAsciiDigit(c: ((char)content[start])) && Ascii.IsValid(value: content.AsSpan(length: (end - start), start: start))) {
                 var length = Encoding.ASCII.GetChars(bytes: content.AsSpan(length: (end - start), start: start), chars: buffer);
 
                 _ = lookup.Add(item: buffer[..length]);
@@ -57,7 +56,8 @@ internal static class NearbyNames {
         }
         return words;
     }
-    private static bool IsWord(byte value) => (char.IsAsciiLetterOrDigit(c: (char)value) || (value is (byte)'_' or >= 0x80));
+
+    private static bool IsWord(byte value) => (char.IsAsciiLetterOrDigit(c: ((char)value)) || (value is ((byte)'_') or >= 0x80));
     // How far a word is from the name: nothing but case, then a few edits (one for each three letters, and one more), then a
     // word holding the name or held in it. Null when it is none of these.
     private static int? Distance(string left, string right) {

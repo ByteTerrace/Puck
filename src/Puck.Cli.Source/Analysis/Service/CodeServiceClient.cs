@@ -12,7 +12,6 @@ namespace Puck.Cli.Analysis;
 /// <param name="Trouble">What went wrong with the service, for the reader; <see langword="null"/> when there simply is
 /// none.</param>
 public readonly record struct CodeServiceOutcome(CodeAnswer? Answer, string? NeedsBuild = null, string? Trouble = null);
-
 /// <summary>Asks a checkout's service, starting one when there is none. Nothing that goes wrong here costs the caller its
 /// answer: a service that cannot be started, dies or stops answering leaves the caller to answer for itself.</summary>
 public sealed class CodeServiceClient {
@@ -42,7 +41,6 @@ public sealed class CodeServiceClient {
         !target.IsProject && (target.Configuration == "Release") &&
         (CodeTree.CheckoutOf(start: target.Root) is { } checkout) && PuckPaths.Comparer.Equals(x: checkout, y: Path.GetDirectoryName(path: target.Path))
     );
-
     /// <summary>Asks one question.</summary>
     public async Task<CodeServiceOutcome> AskAsync(CodeQuery query, CancellationToken cancellationToken) {
         var pipe = await ConnectAsync(cancellationToken: cancellationToken, patience: TimeSpan.Zero).ConfigureAwait(continueOnCapturedContext: false);
@@ -89,7 +87,7 @@ public sealed class CodeServiceClient {
             }
         } catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested) {
             return (null, true);
-        } catch (Exception exception) when (exception is IOException or InvalidDataException) {
+        } catch (Exception exception) when ((exception is IOException or InvalidDataException)) {
             return (null, false);
         }
     }
@@ -103,7 +101,7 @@ public sealed class CodeServiceClient {
                 // No pipe answers at once; a busy one opens its next end within a moment.
                 await pipe.ConnectAsync(cancellationToken: cancellationToken, timeout: 100).ConfigureAwait(continueOnCapturedContext: false);
                 return pipe;
-            } catch (Exception exception) when (exception is TimeoutException or IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is TimeoutException or IOException or UnauthorizedAccessException)) {
                 await pipe.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
                 if ((exception is UnauthorizedAccessException) || (TimeProvider.System.GetElapsedTime(startingTimestamp: started) >= patience)) { return null; }
             } catch {
@@ -128,7 +126,7 @@ public sealed class CodeServiceClient {
                 workingDirectory: AppContext.BaseDirectory
             );
             return true;
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or Win32Exception) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or Win32Exception)) {
             trouble = $"the analysis service could not be started ({exception.Message}); answering without it";
             return false;
         }

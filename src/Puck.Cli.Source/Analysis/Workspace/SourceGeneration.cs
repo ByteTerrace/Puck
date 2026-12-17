@@ -19,7 +19,6 @@ namespace Puck.Cli.Analysis;
 /// <param name="Files">The generated files, by the path they are shown under.</param>
 /// <param name="Problems">What went wrong.</param>
 public sealed record GeneratedProject(string Own, string Whole, string Seen, string Surface, IReadOnlyList<CodeFile> Files, IReadOnlyList<string> Problems);
-
 /// <summary>
 /// Runs the source generators of a target's projects and keeps what they made, in memory and in the checkout's store. A
 /// generator is most of what a compilation costs, and an edit seldom changes what one makes: it runs again only when its
@@ -33,6 +32,7 @@ public sealed class SourceGeneration(string directory) {
     private const int Format = 2;
     // An edit that is undone, or a branch switched back to, finds its result again.
     private const int KeptPerProject = 3;
+
     /// <summary>The folder of a project that generated files are shown in. No file is there.</summary>
     public const string Folder = "obj/generated";
 
@@ -124,14 +124,12 @@ public sealed class SourceGeneration(string directory) {
             var kept = names.Values.SelectMany(selector: static results => results).Select(selector: static named => named.Made).Append(element: "names").ToHashSet(comparer: StringComparer.Ordinal);
 
             foreach (var file in System.IO.Directory.EnumerateFiles(path: FilesFolder).Where(predicate: file => (!kept.Contains(item: Path.GetFileName(path: file)) && !AtomicFile.IsTemporary(path: file)))) { _ = FileRemoval.TryDelete(path: file); }
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or AggregateException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or AggregateException)) {
             // A session that cannot write the store runs the generators again next time.
         }
     }
-
     /// <summary>Names what two or more names name together.</summary>
     public static string Join(IEnumerable<string> names) => Convert.ToHexStringLower(inArray: SHA256.HashData(source: Encoding.UTF8.GetBytes(s: string.Join(separator: '\n', values: names))))[..32];
-
     /// <summary>Runs a project's generators.</summary>
     /// <param name="project">The project, its references compiled with what their generators made.</param>
     /// <param name="facts">The project's facts.</param>
@@ -141,7 +139,7 @@ public sealed class SourceGeneration(string directory) {
     public static async Task<(IReadOnlyList<CodeFile> Files, IReadOnlyList<string> Problems)> RunAsync(Project project, ProjectFacts facts, IReadOnlyList<ISourceGenerator> generators, CancellationToken cancellationToken) {
         if ((generators.Count == 0) || (await project.GetCompilationAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false) is not { } compilation)) { return ([], []); }
         var options = project.AnalyzerOptions;
-        var results = CSharpGeneratorDriver.Create(additionalTexts: options.AdditionalFiles, generators: generators, optionsProvider: options.AnalyzerConfigOptionsProvider, parseOptions: (CSharpParseOptions)project.ParseOptions!)
+        var results = CSharpGeneratorDriver.Create(additionalTexts: options.AdditionalFiles, generators: generators, optionsProvider: options.AnalyzerConfigOptionsProvider, parseOptions: ((CSharpParseOptions)project.ParseOptions!))
             .RunGenerators(cancellationToken: cancellationToken, compilation: compilation).GetRunResult().Results;
         var files = new List<CodeFile>();
         var problems = new List<string>();
@@ -167,7 +165,7 @@ public sealed class SourceGeneration(string directory) {
     /// <param name="generated">What its generators made.</param>
     /// <param name="cancellationToken">Cancels the reading.</param>
     public static async Task<string> SurfaceOfAsync(Project project, IReadOnlyDictionary<string, CodeFile> texts, IReadOnlyList<CodeFile> generated, CancellationToken cancellationToken) {
-        var options = (CSharpParseOptions)project.ParseOptions!;
+        var options = ((CSharpParseOptions)project.ParseOptions!);
         var documents = project.Documents.ToArray();
         var hasFriends = documents.AsParallel().Any(predicate: document => CodeText.Spells(file: texts[document.FilePath!], text: "InternalsVisibleTo"));
         var context = $"{hasFriends} {options.LanguageVersion} {string.Join(separator: ' ', values: options.PreprocessorSymbolNames)}";
@@ -211,6 +209,7 @@ public sealed class SourceGeneration(string directory) {
         }
         return (shows ? Join(names: [buffer.ToString()]) : null);
     }
+
     // What no reference assembly would carry.
     private static bool IsHidden(SyntaxNode node, bool hasFriends, bool values) => node switch {
         BlockSyntax => (node.Parent is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax),
@@ -218,7 +217,7 @@ public sealed class SourceGeneration(string directory) {
         AttributeArgumentListSyntax => !values,
         EqualsValueClauseSyntax { Parent.Parent.Parent: FieldDeclarationSyntax } => !values,
         // A structure's fields decide how it is laid out and used, whoever may name them.
-        FieldDeclarationSyntax { Parent: StructDeclarationSyntax or RecordDeclarationSyntax { RawKind: (int)SyntaxKind.RecordStructDeclaration } } => false,
+        FieldDeclarationSyntax { Parent: StructDeclarationSyntax or RecordDeclarationSyntax { RawKind: ((int)SyntaxKind.RecordStructDeclaration) } } => false,
         MemberDeclarationSyntax member and not (BaseNamespaceDeclarationSyntax or EnumMemberDeclarationSyntax or GlobalStatementSyntax) => IsUnseen(hasFriends: hasFriends, member: member),
         _ => false,
     };
@@ -231,11 +230,10 @@ public sealed class SourceGeneration(string directory) {
         // Another part of a partial declaration can say who sees it, and an interface's members are public unsaid.
         if (modifiers.Any(kind: SyntaxKind.PartialKeyword) || (member.Parent is InterfaceDeclarationSyntax)) { return false; }
         // Unsaid, a type outside any other is internal and a member is private, but for an explicit implementation.
-        return ((member is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax) && (member.Parent is not TypeDeclarationSyntax)
+        return (((member is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax) && (member.Parent is not TypeDeclarationSyntax))
             ? !hasFriends
             : (member is not (MethodDeclarationSyntax { ExplicitInterfaceSpecifier: not null } or BasePropertyDeclarationSyntax { ExplicitInterfaceSpecifier: not null } or DestructorDeclarationSyntax)));
     }
-
     private static string KeyOf(ProjectFacts project) => $"{project.Path}|{project.Framework}";
     private IReadOnlyList<CodeFile>? FilesOf(string made) {
         if (made.Length == 0) { return []; }
@@ -298,7 +296,7 @@ public sealed class SourceGeneration(string directory) {
             if (reader.ReadInt32() == Format) { return reader; }
             reader.Dispose();
             return null;
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return null;
         }
     }

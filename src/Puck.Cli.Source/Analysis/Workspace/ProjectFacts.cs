@@ -21,7 +21,6 @@ public sealed record CodeTarget(string Path, string Configuration) {
         }
     }
 }
-
 /// <summary>One project as its build hands it to the compiler.</summary>
 /// <param name="Path">The project file's full path.</param>
 /// <param name="Framework">The target framework.</param>
@@ -60,11 +59,9 @@ public sealed record ProjectFacts(
         Arguments.SequenceEqual(second: other.Arguments)
     );
 }
-
 /// <summary>Why a project did not load, or did not load whole.</summary>
 /// <param name="Project">The project file's full path.</param>
 /// <param name="Message">What the build said.</param>
 public sealed record ProjectProblem(string Project, string Message);
-
 /// <summary>No project could be read at all: a target that is no solution or project, or a build that does not start.</summary>
 public sealed class ProjectLoadException(string message) : IOException(message: message);

@@ -10,7 +10,6 @@ namespace Puck.Cli.Analysis;
 
 /// <summary>A session that may not run the checkout's build found that the answer needs one.</summary>
 public sealed class CodeBuildNeededException(string message) : InvalidOperationException(message: message);
-
 /// <summary>A target's projects compiled from one state of its tree.</summary>
 /// <param name="Commit">The commit checked out, or <see langword="null"/>.</param>
 /// <param name="Facts">The projects' facts.</param>
@@ -60,7 +59,6 @@ public sealed record CodeSnapshot(
         ));
     }
 }
-
 /// <summary>
 /// The compiler's view of a target, moved from one state of its tree to the next. A new instance and one that has followed
 /// the tree through any number of edits hold the same projects, documents and options for the same state, so an answer does
@@ -70,6 +68,7 @@ public sealed class CodeWorkspace : IDisposable {
     // Facts are read again when the tree changed while a build read them; a tree edited through this many builds in a row
     // is still being written.
     private const int LoadAttempts = 5;
+
     /// <summary>What a project lacks whose packages were never resolved.</summary>
     public const string NotRestored = "it is not restored";
 
@@ -79,11 +78,15 @@ public sealed class CodeWorkspace : IDisposable {
     private readonly Dictionary<ProjectId, IReadOnlyList<CodeFile>> m_attached = [];
     private readonly Dictionary<string, (Sha256Digest? Digest, MetadataReference Reference)> m_metadata = new(comparer: PuckPaths.Comparer);
     private readonly SemaphoreSlim m_gate = new(initialCount: 1);
+
     private readonly string m_factsPath;
+
     private readonly AdhocWorkspace m_host = new(host: MefHostServices.DefaultHost);
+
     private readonly bool m_keeps;
 
     private Dictionary<(string Path, string Framework), ProjectFacts> m_built = [];
+
     private CodeSnapshot? m_current;
 
     /// <summary>Initializes the view of a target. Nothing is read until <see cref="MoveAsync"/>.</summary>
@@ -115,7 +118,6 @@ public sealed class CodeWorkspace : IDisposable {
     /// <param name="root">The checkout's root.</param>
     /// <returns>The directory's full path.</returns>
     public static string StoreOf(string root) => Path.Combine(path1: (CodeTree.GitDirectory(start: root) ?? Path.Combine(path1: Path.GetTempPath(), path2: "puck-analysis-unkept")), path2: "puck-analysis");
-
     /// <summary>Moves to the state the tree is in now.</summary>
     /// <param name="mayBuild">Whether the checkout's build may run, which executes what its project files say.</param>
     /// <param name="cancellationToken">Cancels the move; the workspace then stays where it was.</param>
@@ -202,11 +204,10 @@ public sealed class CodeWorkspace : IDisposable {
     private void Keep(ProjectFactsSet facts) {
         try {
             facts.Save(path: m_factsPath);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             // A session that cannot write the git directory answers all the same; the next one reads the projects again.
         }
     }
-
     private async Task<CodeSnapshot> BuildAsync(CodeTree tree, ProjectFactsSet facts, bool mayBuild, CancellationToken cancellationToken) {
         var gaps = new List<(string Project, string Gap)>();
         var missing = new List<(string Analyzer, string Project)>();
@@ -339,7 +340,6 @@ public sealed class CodeWorkspace : IDisposable {
             return documents;
         }
     }
-
     // A package's or the SDK's assembly never changes in place. One under the checkout does when it is built, so the state
     // holds its bytes, and a reference made from them holds no file the next build replaces.
     private MetadataReference? Metadata(string path, CodeTree tree) {
@@ -354,7 +354,6 @@ public sealed class CodeWorkspace : IDisposable {
         m_metadata[path] = (file?.Digest, reference);
         return reference;
     }
-
     // Adds what each project's generators make. A generator sees what the projects its own references declare, generated or
     // not, so one waiting for the next would take as long as the longest chain. Instead each is taken to make what it made
     // last time, all that must run do so at once, and only where what a project shows turns out different are the projects
@@ -477,6 +476,7 @@ public sealed class CodeWorkspace : IDisposable {
             if (reference is not null) { loaded.AddRange(collection: reference.GetGenerators(language: LanguageNames.CSharp)); }
         }
         var bare = Bare(id: m_ids[(project.Path, project.Framework)], solution: solution);
+
         var (files, failed) = await SourceGeneration.RunAsync(cancellationToken: cancellationToken, facts: project, generators: loaded, project: bare).ConfigureAwait(continueOnCapturedContext: false);
 
         files = Generation.Reuse(files: files, project: project);
@@ -504,7 +504,7 @@ public sealed class CodeWorkspace : IDisposable {
         var held = GeneratedIn(project: solution.GetProject(projectId: id)!);
 
         // The same texts leave the project, and all that compiled against it, as they were.
-        if ((held.Length == files.Count) && ((held.Length == 0) || (m_attached.GetValueOrDefault(key: id) is { } attached) && (ReferenceEquals(objA: attached, objB: files) || attached.Select(selector: static file => (file.Path, file.Digest)).SequenceEqual(second: files.Select(selector: static file => (file.Path, file.Digest)))))) { return solution; }
+        if ((held.Length == files.Count) && ((held.Length == 0) || ((m_attached.GetValueOrDefault(key: id) is { } attached) && (ReferenceEquals(objA: attached, objB: files) || attached.Select(selector: static file => (file.Path, file.Digest)).SequenceEqual(second: files.Select(selector: static file => (file.Path, file.Digest))))))) { return solution; }
         // At once: every change to a solution copies it, and a project can hold thousands of these.
         if (!held.IsEmpty) { solution = solution.RemoveDocuments(documentIds: held); }
         m_attached[id] = files;

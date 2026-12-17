@@ -34,6 +34,7 @@ public sealed record DeclarationsQuery {
         ((Base is not { } bases) || (declaration.Bases?.Contains(comparisonType: StringComparison.Ordinal, value: bases) is true)) &&
         ((Attribute is not { } attribute) || declaration.Attributes.Any(predicate: candidate => candidate.Contains(comparisonType: StringComparison.Ordinal, value: attribute)))
     );
+
     /// <summary>Whether a file could declare something the query asks for, judged by its text alone: what is matched is
     /// spelled in the file, except where case is ignored.</summary>
     public bool MaySelectFrom(CodeFile file) => (

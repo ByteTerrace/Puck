@@ -55,7 +55,6 @@ public sealed partial class CodeServiceLawTests {
         Assert.Null(@object: CodeServiceRecord.Read(store: CodeWorkspace.StoreOf(root: scratch.Root)));
         Assert.Null(@object: await client.StatusAsync(cancellationToken: Token, stop: false));
     }
-
     [Fact]
     public async Task AServiceHoldsNothingOfItsCheckoutAndEndsWhenTheCheckoutGoes() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -71,7 +70,6 @@ public sealed partial class CodeServiceLawTests {
         Assert.False(condition: Directory.Exists(path: scratch.Root), userMessage: "the service wrote into a checkout that was gone");
         _ = Directory.CreateDirectory(path: scratch.Root);
     }
-
     [Fact]
     public async Task AServiceThatAnotherReplacedEnds() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -83,10 +81,9 @@ public sealed partial class CodeServiceLawTests {
         Assert.Equal(actual: CodeServiceRecord.Read(store: CodeWorkspace.StoreOf(root: scratch.Root))!.Pipe, expected: "another");
         Assert.NotEqual(actual: CodeServiceWire.PipeOf(build: "one", target: scratch.Target), expected: CodeServiceWire.PipeOf(build: "two", target: scratch.Target));
     }
-
-    [Theory]
     [InlineData(false)]
     [InlineData(true)]
+    [Theory]
     public async Task AServiceThatDiesOrFallsSilentLeavesTheAskerToAnswer(bool dies) {
         using var scratch = await CodeScratchSolution.CreateAsync();
         var target = scratch.Target;
@@ -105,7 +102,6 @@ public sealed partial class CodeServiceLawTests {
         Assert.Contains(actualString: outcome.Trouble, expectedSubstring: (dies ? "ended before it answered" : "stopped answering"));
         Assert.Equal(actual: (await CodeQueries.AskAsync(cancellationToken: Token, inProcess: true, query: scratch.References(name: "Counter"))).ExitCode, expected: 0);
     }
-
     [Fact]
     public async Task AClientWithFewerRightsIsAnsweredButNeverBuiltFor() {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Elsewhere only the service's own user can reach its pipe."); }
@@ -162,11 +158,10 @@ public sealed partial class CodeServiceLawTests {
         { 1, nameof(CodeServiceHolding.Compiled), 1, false, false, nameof(CodeServiceStep.Exit) },
     };
 
-    [Theory]
     [MemberData(memberName: nameof(Conditions))]
+    [Theory]
     public void AServiceYieldsToTheMachineAndToNobodyAsking(int idleSeconds, string holding, long held, bool strained, bool wanted, string step) =>
         Assert.Equal(actual: CodeServiceLifetime.Next(condition: new CodeServiceCondition(Held: held, Holding: Enum.Parse<CodeServiceHolding>(value: holding), Idle: TimeSpan.FromSeconds(seconds: idleSeconds), Limit: 100, Strained: strained, Wanted: wanted)).ToString(), expected: step);
-
     [Fact]
     public void AServiceCompilesAheadOnlyWhatItMayKeep() {
         Assert.True(condition: CodeServiceLifetime.MayWarm(limit: 1, strained: false, warm: 0));
@@ -174,7 +169,6 @@ public sealed partial class CodeServiceLawTests {
         Assert.False(condition: CodeServiceLifetime.MayWarm(limit: 100, strained: false, warm: 101));
         Assert.False(condition: CodeServiceLifetime.MayWarm(limit: 100, strained: true, warm: 0));
     }
-
     [Fact]
     public void ServicesOfSeveralCheckoutsShareWhatTheMachineCanSpare() {
         const long Gigabyte = (1L << 30);
@@ -206,7 +200,7 @@ public sealed partial class CodeServiceLawTests {
     }
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
     private static NamedPipeClientStream ConnectConfined(string name) {
-        using var identity = WindowsIdentity.GetCurrent(desiredAccess: (TokenAccessLevels.Duplicate | TokenAccessLevels.Query));
+        using var identity = WindowsIdentity.GetCurrent(desiredAccess: TokenAccessLevels.Duplicate | TokenAccessLevels.Query);
 
         Assert.True(condition: DuplicateTokenEx(access: 0x02000000, attributes: 0, duplicate: out var token, existing: identity.AccessToken, level: 2, type: 2));
         using (token) {
@@ -216,7 +210,7 @@ public sealed partial class CodeServiceLawTests {
             sid.GetBinaryForm(binaryForm: bytes, offset: 0);
             unsafe {
                 fixed (byte* pointer = bytes) {
-                    var label = new MandatoryLabel { Attributes = 0x20, Sid = (nint)pointer };
+                    var label = new MandatoryLabel { Attributes = 0x20, Sid = ((nint)pointer) };
 
                     Assert.True(condition: SetTokenInformation(information: &label, kind: 25, length: sizeof(MandatoryLabel), token: token));
                 }
@@ -224,7 +218,7 @@ public sealed partial class CodeServiceLawTests {
             return WindowsIdentity.RunImpersonated(func: () => {
                 var pipe = PipeTrust.Connect(name: name);
 
-                pipe.Connect(timeout: (int)TestLiveness.Bound.TotalMilliseconds);
+                pipe.Connect(timeout: ((int)TestLiveness.Bound.TotalMilliseconds));
                 return pipe;
             }, safeAccessTokenHandle: token);
         }

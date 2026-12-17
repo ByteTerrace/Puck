@@ -35,14 +35,13 @@ public sealed partial class DetachedProcessQuoteLawTests {
     private static string[] Parse(string commandLine) {
         var argv = CommandLineToArgvW(commandLine: commandLine, count: out var count);
 
-        Assert.NotEqual(expected: 0, actual: argv);
+        Assert.NotEqual(actual: argv, expected: 0);
         try {
-            return [.. Enumerable.Range(start: 0, count: count).Select(selector: index => Marshal.PtrToStringUni(ptr: Marshal.ReadIntPtr(ptr: argv, ofs: (index * IntPtr.Size)))!)];
+            return [.. Enumerable.Range(count: count, start: 0).Select(selector: index => Marshal.PtrToStringUni(ptr: Marshal.ReadIntPtr(ptr: argv, ofs: (index * IntPtr.Size)))!)];
         } finally {
             _ = LocalFree(memory: argv);
         }
     }
-
     [LibraryImport(libraryName: "shell32.dll", EntryPoint = "CommandLineToArgvW", StringMarshalling = StringMarshalling.Utf16)]
     private static partial nint CommandLineToArgvW(string commandLine, out int count);
     [LibraryImport(libraryName: "kernel32.dll")]

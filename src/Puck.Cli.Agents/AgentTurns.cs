@@ -14,7 +14,6 @@ namespace Puck.Cli.Agents;
 /// <param name="Refusal">What the provider said when it refused the turn for its account, for an exhausted turn.</param>
 internal sealed record AgentTurnView(AgentRunRecord Run, int Number, AgentTurnRecord? Launch, AgentSupervisorRecord? Supervisor, AgentEndRecord? End,
     AgentRunState State, AgentTurnReading Reading, DateTimeOffset? BeatUtc, DateTimeOffset? LastEventUtc, string? Error, string? Refusal);
-
 /// <summary>
 /// Derives the state of a run's turns from the store and the processes it names, on one clock. A turn with no end record is
 /// running while something shows it alive (a fresh heartbeat in its supervisor's summary, its supervisor or agent process,
@@ -36,18 +35,16 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         // Read the turn claim first so an unsupported turn format always refuses before any liveness check.
         var launch = store.Turn(id: run.Id, turn: number);
 
-        return (store.End(id: run.Id, turn: number) is null) && IsLive(launch: launch, number: number, run: run);
+        return ((store.End(id: run.Id, turn: number) is null) && IsLive(launch: launch, number: number, run: run));
     }
-
     // Stop publishes the end first. Until cleanup finishes, a new writer or a prune could race the old
     // agent. A beat can outlive the process by 90 seconds, so only direct evidence of life counts here.
     public bool HasWriter(string id, int number) {
         if (number > 0) { _ = store.Turn(id: id, turn: number); }
-        return store.HasSupervisorWriter(id: id, turn: number) ||
+        return (store.HasSupervisorWriter(id: id, turn: number) ||
             ((store.Process(id: id, turn: number) is { } agent) && RecordedProcess.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) ||
-            ((store.Supervisor(id: id, turn: number) is { } supervisor) && RecordedProcess.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks));
+            ((store.Supervisor(id: id, turn: number) is { } supervisor) && RecordedProcess.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks)));
     }
-
     // The caller has already checked for an end.
     public bool IsLive(AgentRunRecord run, int number) =>
         IsLive(launch: ((number > 0) ? store.Turn(id: run.Id, turn: number) : null), number: number, run: run);
@@ -63,11 +60,13 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
             summary: store.Summary(id: run.Id, turn: number)
         );
     }
+
     /// <summary>The run's latest turn as it is now.</summary>
     public AgentTurnView Latest(AgentRunRecord run) => View(number: store.LastTurn(id: run.Id), run: run);
     /// <summary>One turn of a run as it is now.</summary>
     public AgentTurnView View(AgentRunRecord run, int number) {
         var id = run.Id;
+
         if (number == 0) {
             var launching = ((clock.GetUtcNow() - run.CreatedUtc) < AgentRuns.LaunchGrace);
 
@@ -88,6 +87,7 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
 
         var supervisorLoaded = false;
         AgentSupervisorRecord? supervisor = null;
+
         AgentSupervisorRecord? GetSupervisor() {
             if (!supervisorLoaded) {
                 supervisor = store.Supervisor(id: id, turn: number);
@@ -98,6 +98,7 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
 
         var processLoaded = false;
         AgentProcessRecord? process = null;
+
         AgentProcessRecord? GetProcess() {
             if (!processLoaded) {
                 process = store.Process(id: id, turn: number);
@@ -130,8 +131,9 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         var beat = store.BeatUtc(id: id, launch: launch, summary: summary, turn: number);
         var lastEvent = (summary?.LastEventUtc ?? (store.IsLegacyTurn(id: id, launch: launch, turn: number) ? store.LegacyLastEventUtc(id: id, turn: number) : null));
         string? tail = null;
+
         string? Tail() => (tail ??= (AgentEventStream.Tail(path: store.ErrorsOf(id: id, turn: number)) ?? string.Empty));
-        var refusal = ((end is { Reason: AgentEndReason.Exited } && !reading.Succeeded) ? (reading.Refusal ?? AgentCli.ExhaustionIn(text: Tail())) : null);
+        var refusal = (((end is { Reason: AgentEndReason.Exited }) && !reading.Succeeded) ? (reading.Refusal ?? AgentCli.ExhaustionIn(text: Tail())) : null);
         var state = (end?.Reason, running) switch {
             (null, true) => AgentRunState.Running,
             (null, false) => AgentRunState.Lost,
@@ -148,9 +150,9 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
             AgentRunState.Lost when ((recordedSupervisor is null) && (GetProcess() is null)) =>
                 "the turn's launch never recorded a supervisor: whoever launched it was ended mid-launch.",
             AgentRunState.Lost => "the turn's supervisor is gone and recorded no end: the machine restarted, or its process was ended from outside.",
-            AgentRunState.Failed when (reading.Error is null) && end is { Reason: AgentEndReason.Exited } =>
+            AgentRunState.Failed when ((reading.Error is null) && (end is { Reason: AgentEndReason.Exited })) =>
                 $"{run.Cli.Name} exited {end.ExitCode} without ending its turn{((Tail() is { Length: > 0 } said) ? $": {said}" : ".")}",
-            AgentRunState.Failed when (reading.Error is null) && end is { Reason: AgentEndReason.NotStarted } => end.Detail,
+            AgentRunState.Failed when ((reading.Error is null) && (end is { Reason: AgentEndReason.NotStarted })) => end.Detail,
             _ => reading.Error,
         };
 
@@ -176,7 +178,7 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         var run = latest.Run;
         var tokens = new AgentTokens();
 
-        for (var turn = 1; turn < latest.Number; turn++) { tokens = run.Cli.CountTokens(previous: tokens, usage: Reading(number: turn, run: run).Usage); }
+        for (var turn = 1; (turn < latest.Number); turn++) { tokens = run.Cli.CountTokens(previous: tokens, usage: Reading(number: turn, run: run).Usage); }
         return run.Cli.CountTokens(previous: tokens, usage: latest.Reading.Usage);
     }
     /// <summary>How long a running turn has said nothing: since its stream's latest line, or since its launch before the

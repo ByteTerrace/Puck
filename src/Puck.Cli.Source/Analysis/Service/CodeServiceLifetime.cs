@@ -9,7 +9,6 @@ public enum CodeServiceHolding {
     /// <summary>The compiled projects as well.</summary>
     Compiled,
 }
-
 /// <summary>What a service does next about its own life.</summary>
 public enum CodeServiceStep {
     /// <summary>Goes on as it is.</summary>
@@ -21,7 +20,6 @@ public enum CodeServiceStep {
     /// <summary>Ends.</summary>
     Exit,
 }
-
 /// <summary>What a service knows when it decides.</summary>
 /// <param name="Idle">How long no question has been asked or answered.</param>
 /// <param name="Holding">What it holds ready.</param>
@@ -30,7 +28,6 @@ public enum CodeServiceStep {
 /// <param name="Strained">Whether the machine is short of memory.</param>
 /// <param name="Wanted">Whether the checkout is still there and still names this service as its own.</param>
 public readonly record struct CodeServiceCondition(TimeSpan Idle, CodeServiceHolding Holding, long Held, long Limit, bool Strained, bool Wanted);
-
 /// <summary>When a service lets go and when it ends. It is never needed, so it yields early: to the machine, to a newer
 /// service, and to nobody asking.</summary>
 public static class CodeServiceLifetime {

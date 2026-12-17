@@ -7,9 +7,9 @@ namespace Puck.Cli.Analysis;
 // `namespace`. Nothing here names a compiler type, so building either verb's help loads no compiler; the semantic tier
 // maps a symbol onto these words itself (ReferencesCommand.KindOf).
 public static class AnalysisKinds {
+    public const string MemberGroup = "member";
     public const string Namespace = "namespace";
     public const string TypeGroup = "type";
-    public const string MemberGroup = "member";
 
     public static readonly IReadOnlySet<string> TypeKinds = new HashSet<string>(
         collection: ["class", "delegate", "enum", "interface", "record", "struct"],
@@ -41,7 +41,7 @@ public static class AnalysisKinds {
 
         var kinds = new HashSet<string>(comparer: StringComparer.Ordinal);
 
-        foreach (var token in raw.Split(options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), separator: ',').Select(selector: static token => token.ToLowerInvariant())) {
+        foreach (var token in raw.Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: ',').Select(selector: static token => token.ToLowerInvariant())) {
             if (token == TypeGroup) {
                 kinds.UnionWith(other: TypeKinds);
             } else if (token == MemberGroup) {

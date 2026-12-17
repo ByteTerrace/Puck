@@ -21,7 +21,6 @@ public sealed class SourceGenerators(string directory) {
     private readonly ConcurrentDictionary<(string Path, string Version), AnalyzerFileReference?> m_references = new();
     // One for each directory: two packs can each carry an assembly of one name, beside the dependencies it was built with.
     private readonly ConcurrentDictionary<string, Loader> m_shared = new(comparer: PuckPaths.Comparer);
-
     private readonly SemaphoreSlim m_compiling = new(initialCount: 1);
 
     /// <summary>The reference to an analyzer assembly, when it holds a generator for C#.</summary>
@@ -51,6 +50,7 @@ public sealed class SourceGenerators(string directory) {
             _ = m_compiling.Release();
         }
     }
+
     private async Task<(AnalyzerFileReference? Reference, string? Problem)> CompileOneAsync(Project project, string key, CancellationToken cancellationToken) {
         foreach (var ((_, version), held) in m_references) { if (version == key) { return (held, null); } }
         var folder = Path.Combine(path1: directory, path2: "generators", path3: key);
@@ -65,14 +65,14 @@ public sealed class SourceGenerators(string directory) {
             try {
                 _ = Directory.CreateDirectory(path: folder);
                 AtomicFile.WriteAllBytes(bytes: image.ToArray(), path: path);
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 // A session that cannot write the checkout's store keeps its own copy.
                 folder = Path.Combine(path1: Path.GetTempPath(), path2: "puck-generators", path3: key);
                 path = Path.Combine(path1: folder, path2: Path.GetFileName(path: path));
                 try {
                     _ = Directory.CreateDirectory(path: folder);
                     AtomicFile.WriteAllBytes(bytes: image.ToArray(), path: path);
-                } catch (Exception second) when (second is IOException or UnauthorizedAccessException) {
+                } catch (Exception second) when ((second is IOException or UnauthorizedAccessException)) {
                     return (null, $"its assembly cannot be written: {exception.Message}");
                 }
             }
@@ -80,11 +80,10 @@ public sealed class SourceGenerators(string directory) {
         }
         return (Load(loader: new Loader(), path: path, problem: out var problem, version: key), problem);
     }
-
     private static void Prune(string kept) {
         try {
             foreach (var old in new DirectoryInfo(path: Path.GetDirectoryName(path: kept)!).EnumerateDirectories().OrderByDescending(keySelector: static folder => folder.LastWriteTimeUtc).Skip(count: KeptBuilds).Where(predicate: folder => !PuckPaths.Comparer.Equals(x: folder.FullName, y: kept))) { old.Delete(recursive: true); }
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             // Another process is reading or pruning it; the next compile prunes again.
         }
     }
@@ -123,9 +122,9 @@ public sealed class SourceGenerators(string directory) {
         protected override Assembly? Load(AssemblyName assemblyName) {
             try {
                 return Default.LoadFromAssemblyName(assemblyName: assemblyName);
-            } catch (Exception exception) when (exception is FileNotFoundException or FileLoadException) {
+            } catch (Exception exception) when ((exception is FileNotFoundException or FileLoadException)) {
                 foreach (var folder in m_directories.Keys) {
-                    if (Path.Combine(path1: folder, path2: $"{assemblyName.Name}.dll") is { } path && File.Exists(path: path)) { return LoadFromPath(fullPath: path); }
+                    if ((Path.Combine(path1: folder, path2: $"{assemblyName.Name}.dll") is { } path) && File.Exists(path: path)) { return LoadFromPath(fullPath: path); }
                 }
                 return null;
             }

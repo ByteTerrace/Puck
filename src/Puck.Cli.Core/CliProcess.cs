@@ -129,6 +129,7 @@ public static class CliProcess {
 
         return text.ToString();
     }
+
     public static async Task<CliProcessResult> RunCapturedAsync(string fileName, IReadOnlyList<string> arguments, string input, TimeSpan timeout,
         Func<CliProcessOutputLine, bool>? continueWhen = null, string continuationInput = "", Task? continuationGate = null, TimeProvider? clock = null, CancellationToken cancellationToken = default, string? workingDirectory = null,
         IReadOnlyDictionary<string, string?>? environment = null, Action<CliProcessOutputLine>? onOutput = null, bool retainOutput = true, Action<Process>? started = null,
@@ -263,7 +264,6 @@ public static class CliProcess {
             TimedOut: timedOut
         );
     }
-
     // Writes the input's first characters synchronously and returns the rest. The head stays under a pipe buffer, so the
     // write never blocks on a child that has not started reading; a child that has already exited or closed its input
     // fails it, and the rest of the input meets the same pipe.

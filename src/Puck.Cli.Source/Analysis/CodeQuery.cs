@@ -17,12 +17,10 @@ public sealed record CodeQuery(string Solution, string Configuration, string Bas
     public AnatomyQuery? Anatomy { get; init; }
     /// <summary>Gets the question, when it asks for declarations read off syntax, which needs no project.</summary>
     public DeclarationsQuery? Declarations { get; init; }
-
     /// <summary>Gets the verb that asks it.</summary>
     [JsonIgnore]
     public string Verb => ((References is not null) ? "references" : ((Anatomy is not null) ? "anatomy" : "declarations"));
 }
-
 /// <summary>The answer to one <see cref="CodeQuery"/>.</summary>
 /// <param name="ExitCode">The verdict, as the verb exits: found, not found, or refused.</param>
 /// <param name="Output">The lines of the answer.</param>
@@ -36,7 +34,6 @@ public sealed record CodeAnswer(int ExitCode, IReadOnlyList<string> Output, IRea
     /// <param name="message">Why, and what to do instead.</param>
     /// <returns>The refusal.</returns>
     public static CodeAnswer Refuse(string message) => new(Coverage: null, ExitCode: CliExit.Refused, Messages: [message], Output: []);
-
     /// <summary>Writes the answer the way a verb does: its lines on standard output, everything else on standard error.</summary>
     /// <param name="verb">The verb that asked.</param>
     /// <param name="quiet">Whether to leave everything but a refusal to the exit code.</param>

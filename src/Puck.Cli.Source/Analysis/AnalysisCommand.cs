@@ -20,7 +20,6 @@ public static class AnalysisCommand {
         Console.Out.WriteLine(value: $"{(stop ? "stopped" : "running")}: process {status.ProcessId} for {PuckPaths.Slashed(path: status.Target)}, {status.Answered} answers since {status.StartedUtc.ToLocalTime():HH:mm:ss}, idle {status.IdleSeconds}s, holding {Ready(holding: status.Holding)} in {status.HeldMb} MiB ({status.MemoryMb} MiB of the machine's; it may keep {status.LimitMb} MiB now), build {status.Build}");
         return CliExit.Success;
     }
-
     private static string Ready(CodeServiceHolding holding) => holding switch {
         CodeServiceHolding.Compiled => "compiled projects",
         CodeServiceHolding.Parsed => "parsed sources",

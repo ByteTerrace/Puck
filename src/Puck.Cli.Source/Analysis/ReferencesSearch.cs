@@ -30,7 +30,7 @@ internal static class ReferencesSearch {
         // Declarations ordered by display string then documentation-comment id, so groups are stable across runs.
         foreach (var same in found.GroupBy(keySelector: static symbol => (Display: symbol.ToDisplayString(), Identity: Identity(symbol: symbol)))
             .OrderBy(comparer: StringComparer.Ordinal, keySelector: static same => same.Key.Display).ThenBy(comparer: StringComparer.Ordinal, keySelector: static same => same.Key.Identity)) {
-            Emit(hits: same.Select(selector: static symbol => (symbol, Locations: (IEnumerable<Location>)symbol.Locations)), relation: "decl", source: false);
+            Emit(hits: same.Select(selector: static symbol => (symbol, Locations: ((IEnumerable<Location>)symbol.Locations))), relation: "decl", source: false);
             if (query.Relation == ReferencesRelation.Decl) { continue; }
             if (query.Relation == ReferencesRelation.Ref) {
                 foreach (var (_, hits) in await ReferencesToAsync(symbols: [.. same]).ConfigureAwait(continueOnCapturedContext: false)) { Emit(hits: hits, relation: "ref", source: true); }
@@ -40,7 +40,7 @@ internal static class ReferencesSearch {
                 foreach (var group in related.SelectMany(selector: static symbols => symbols).Distinct(comparer: SymbolEqualityComparer.Default).OfType<ISymbol>()
                     .GroupBy(keySelector: static symbol => (Display: symbol.ToDisplayString(), Identity: Identity(symbol: symbol)))
                     .OrderBy(comparer: StringComparer.Ordinal, keySelector: static group => group.Key.Display).ThenBy(comparer: StringComparer.Ordinal, keySelector: static group => group.Key.Identity)) {
-                    Emit(hits: group.Select(selector: static symbol => (symbol, Locations: (IEnumerable<Location>)symbol.Locations)), relation: query.Relation.ToString().ToLowerInvariant(), source: false);
+                    Emit(hits: group.Select(selector: static symbol => (symbol, Locations: ((IEnumerable<Location>)symbol.Locations))), relation: query.Relation.ToString().ToLowerInvariant(), source: false);
                 }
             }
         }
@@ -63,7 +63,7 @@ internal static class ReferencesSearch {
             }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4 }, source: symbols).ConfigureAwait(continueOnCapturedContext: false);
             return [.. groups.GroupBy(keySelector: static group => (Display: group.Definition.ToDisplayString(), Identity: Identity(symbol: group.Definition)))
                 .OrderBy(comparer: StringComparer.Ordinal, keySelector: static group => group.Key.Display).ThenBy(comparer: StringComparer.Ordinal, keySelector: static group => group.Key.Identity)
-                .Select(selector: static group => (((string, string))group.Key, group.Select(selector: static hit => (hit.Definition, (IEnumerable<Location>)hit.Locations)).ToList()))];
+                .Select(selector: static group => ((((string, string))group.Key), group.Select(selector: static hit => (hit.Definition, ((IEnumerable<Location>)hit.Locations))).ToList()))];
         }
         // Adds one record for each place, in position order. A symbol from a referenced assembly has no place in the
         // source; it is still a declaration, reported at line 0 of its assembly so the record shape stays uniform.
@@ -111,7 +111,7 @@ internal static class ReferencesSearch {
                 ? await SymbolFinder.FindDeclarationsAsync(cancellationToken: token, filter: SymbolFilter.All, ignoreCase: query.IgnoreCase, name: query.Name, project: project).ConfigureAwait(continueOnCapturedContext: false)
                 : compilation.GetSymbolsWithName(cancellationToken: token, filter: SymbolFilter.All, predicate: query.Selects))) { lock (found) { found.Add(item: symbol); } }
             if (entries && (compilation.GetEntryPoint(cancellationToken: token) is { } entry)) {
-                foreach (var symbol in (ISymbol[])[entry, entry.ContainingType]) {
+                foreach (var symbol in ((ISymbol[])[entry, entry.ContainingType])) {
                     if (symbol.Locations.Any(predicate: static location => location.IsInSource) && query.Selects(candidate: symbol.Name)) { lock (found) { found.Add(item: symbol); } }
                 }
             }
@@ -130,7 +130,6 @@ internal static class ReferencesSearch {
             _ => [],
         }),
     };
-
     // A stable identity key for a definition, used to tell two same-position records apart.
     private static string Identity(ISymbol symbol) =>
         (symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString());

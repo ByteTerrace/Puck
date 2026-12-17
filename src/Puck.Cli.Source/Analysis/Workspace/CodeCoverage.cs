@@ -17,9 +17,8 @@ public sealed record CodeCoverage(string State, string? Commit, int Files, int P
     public bool Whole => ((Gaps.Count == 0) && (Loaded == Projects));
 
     /// <summary>Says it in one line.</summary>
-    public string Describe() => $"{((Files > 0) ? $"{Files} files" : (Loaded == Projects) ? $"{Projects} projects" : $"only {Loaded} of {Projects} projects")}{(Whole ? "" : ", incomplete")}, source state {State}{((Commit is null) ? "" : $" on {Commit[..Math.Min(val1: 10, val2: Commit.Length)]}")}";
+    public string Describe() => $"{((Files > 0) ? $"{Files} files" : ((Loaded == Projects) ? $"{Projects} projects" : $"only {Loaded} of {Projects} projects"))}{(Whole ? "" : ", incomplete")}, source state {State}{((Commit is null) ? "" : $" on {Commit[..Math.Min(val1: 10, val2: Commit.Length)]}")}";
 }
-
 /// <summary>The commit a checkout is at, read from its git directory without starting git.</summary>
 public static class GitHead {
     /// <summary>Reads the commit checked out where <paramref name="start"/> lies.</summary>
@@ -36,16 +35,17 @@ public static class GitHead {
             var common = (File.Exists(path: shared) ? Path.GetFullPath(basePath: git, path: File.ReadAllText(path: shared).Trim()) : git);
 
             foreach (var directory in new[] { git, common }) {
-                if (Path.Combine(path1: directory, path2: reference) is { } loose && File.Exists(path: loose)) { return Commit(text: File.ReadAllText(path: loose).Trim()); }
+                if ((Path.Combine(path1: directory, path2: reference) is { } loose) && File.Exists(path: loose)) { return Commit(text: File.ReadAllText(path: loose).Trim()); }
             }
             var packed = Path.Combine(path1: common, path2: "packed-refs");
 
             return (File.Exists(path: packed)
                 ? Commit(text: File.ReadLines(path: packed).FirstOrDefault(predicate: line => line.EndsWith(comparisonType: StringComparison.Ordinal, value: $" {reference}"))?.Split(separator: ' ')[0])
                 : null);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return null;
         }
     }
+
     private static string? Commit(string? text) => (((text is { Length: >= 40 }) && ContentDigest.IsLowerHexDigits(length: text.Length, text: text)) ? text : null);
 }

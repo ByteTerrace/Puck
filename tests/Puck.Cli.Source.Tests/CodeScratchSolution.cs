@@ -86,7 +86,6 @@ internal sealed class CodeScratchSolution : IDisposable {
         await scratch.RestoreAsync();
         return scratch;
     }
-
     public string Commit(string message) => m_checkout.Commit(message: message);
     public void Delete(string name) => File.Delete(path: PathOf(name: name));
     public void Dispose() => m_checkout.Dispose();
@@ -110,14 +109,12 @@ internal sealed class CodeScratchSolution : IDisposable {
         _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: PathOf(name: name))!);
         File.WriteAllText(contents: text, path: PathOf(name: name));
     }
-
     /// <summary>Every file of the kept facts and generators, removed, so the next question starts from nothing.</summary>
     public void Forget() {
         var store = CodeWorkspace.StoreOf(root: Root);
 
         if (Directory.Exists(path: store)) { Directory.Delete(path: store, recursive: true); }
     }
-
     public CodeQuery References(string name, ReferencesRelation relation = ReferencesRelation.Ref, bool partial = false, string? project = null, IReadOnlySet<string>? kinds = null) => new(AllowPartial: partial, Base: Root, Configuration: "Release", Solution: Solution) {
         Project = ((project is null) ? null : PathOf(name: project)),
         References = new ReferencesQuery { Kinds = (kinds ?? AnalysisKinds.TypeKinds.Concat(second: AnalysisKinds.MemberKinds).ToHashSet(comparer: StringComparer.Ordinal)), Name = name, Relation = relation },

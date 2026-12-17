@@ -11,10 +11,8 @@ namespace Puck.Cli.Analysis;
 /// <param name="Digest">The digest of its bytes.</param>
 /// <param name="Content">Its bytes.</param>
 public sealed record CodeFile(string Path, Sha256Digest Digest, byte[] Content);
-
 /// <summary>The tree kept changing while it was read, so no one state of it can be answered for.</summary>
 public sealed class CodeTreeChangingException(string message) : IOException(message: message);
-
 /// <summary>
 /// One state of a source tree: the bytes of every C# and MSBuild file under a root, and of the files named beside them.
 /// <para>
@@ -63,7 +61,6 @@ public sealed class CodeTree {
         directory.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, other: "obj") ||
         directory.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, other: "node_modules")
     );
-
     /// <summary>Reads one state of the tree.</summary>
     /// <param name="root">The directory to read.</param>
     /// <param name="named">Full paths read beside the walk: files it leaves out or that lie elsewhere. One that does not
@@ -97,13 +94,12 @@ public sealed class CodeTree {
                 }
             }
             if (late) {
-                throw new CodeTreeChangingException(message: $"{CliPaths.ToDisplay(fullPath: root)} kept changing for {Patience.TotalSeconds:0} seconds while it was read ({blocked ?? "files are still being written"}). Run the command again once it stands still.");
+                throw new CodeTreeChangingException(message: $"{CliPaths.ToDisplay(fullPath: root)} kept changing for {Patience.TotalSeconds:0} seconds while it was read ({(blocked ?? "files are still being written")}). Run the command again once it stands still.");
             }
             await Task.Delay(cancellationToken: cancellationToken, delay: delay).ConfigureAwait(continueOnCapturedContext: false);
             delay = TimeSpan.FromTicks(value: Math.Min(val1: TimeSpan.FromMilliseconds(milliseconds: 500).Ticks, val2: (delay.Ticks * 2)));
         }
     }
-
     /// <summary>Finds the git directory of the checkout holding a directory: a linked worktree's own, not the one it shares.</summary>
     /// <param name="start">The directory to start from.</param>
     /// <returns>Its full path, or <see langword="null"/> outside a checkout.</returns>
@@ -173,7 +169,7 @@ public sealed class CodeTree {
         _ = Parallel.ForEach(body: (path, state) => {
             try {
                 read[path] = Read(path: path, previous: previous(arg: path));
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 // Deleted or held since it was listed: the caller reads the tree again.
                 failure = exception.Message;
                 state.Stop();
@@ -184,8 +180,8 @@ public sealed class CodeTree {
         return (failure is null);
     }
     private static CodeFile Read(string path, CodeFile? previous) {
-        using var handle = File.OpenHandle(mode: FileMode.Open, options: FileOptions.SequentialScan, path: path, share: (FileShare.ReadWrite | FileShare.Delete));
-        var buffer = ArrayPool<byte>.Shared.Rent(minimumLength: (int)Math.Max(val1: 1, val2: checked(RandomAccess.GetLength(handle: handle) + 1)));
+        using var handle = File.OpenHandle(mode: FileMode.Open, options: FileOptions.SequentialScan, path: path, share: FileShare.ReadWrite | FileShare.Delete);
+        var buffer = ArrayPool<byte>.Shared.Rent(minimumLength: ((int)Math.Max(val1: 1, val2: checked((RandomAccess.GetLength(handle: handle) + 1)))));
 
         try {
             var length = 0;
@@ -196,7 +192,7 @@ public sealed class CodeTree {
                 if (count == 0) { break; }
                 length += count;
                 if (length == buffer.Length) {
-                    var larger = ArrayPool<byte>.Shared.Rent(minimumLength: checked(buffer.Length * 2));
+                    var larger = ArrayPool<byte>.Shared.Rent(minimumLength: checked((buffer.Length * 2)));
 
                     buffer.AsSpan().CopyTo(destination: larger);
                     ArrayPool<byte>.Shared.Return(array: buffer);

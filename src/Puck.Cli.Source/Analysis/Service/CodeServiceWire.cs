@@ -14,7 +14,6 @@ public sealed record CodeServiceRequest {
     public bool Status { get; init; }
     public bool Stop { get; init; }
 }
-
 /// <summary>What the service sends back: any number of signs that it is working, then one of the others.</summary>
 public sealed record CodeServiceReply {
     public CodeAnswer? Answer { get; init; }
@@ -23,7 +22,6 @@ public sealed record CodeServiceReply {
     public CodeServiceStatus? Status { get; init; }
     public bool Working { get; init; }
 }
-
 /// <summary>What a running service says of itself.</summary>
 /// <param name="ProcessId">Its process.</param>
 /// <param name="Build">The CLI build it runs.</param>
@@ -36,7 +34,6 @@ public sealed record CodeServiceReply {
 /// <param name="MemoryMb">The memory the process has from the machine, in MiB.</param>
 /// <param name="LimitMb">What its heap may hold between questions, in MiB, as the machine's free memory now has it.</param>
 public sealed record CodeServiceStatus(int ProcessId, string Build, string Target, DateTimeOffset StartedUtc, int IdleSeconds, int Answered, CodeServiceHolding Holding, long HeldMb, long MemoryMb, long LimitMb);
-
 /// <summary>The process serving a checkout, as it names itself in the checkout's store. Where two builds of the CLI each
 /// start one, the later is the checkout's and the earlier ends.</summary>
 public sealed record CodeServiceRecord(int ProcessId, long StartTicks, string Pipe) {
@@ -46,7 +43,7 @@ public sealed record CodeServiceRecord(int ProcessId, long StartTicks, string Pi
     public static CodeServiceRecord? Read(string store) {
         try {
             return JsonSerializer.Deserialize<CodeServiceRecord>(json: File.ReadAllText(path: Path.Combine(path1: store, path2: Name)));
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException)) {
             return null;
         }
     }
@@ -60,10 +57,9 @@ public sealed record CodeServiceRecord(int ProcessId, long StartTicks, string Pi
         if (Read(store: store) == this) { _ = FileRemoval.TryDelete(path: Path.Combine(path1: store, path2: Name)); }
     }
 }
-
 /// <summary>The messages of one connection: a length, then that many bytes of JSON.</summary>
 public static class CodeServiceWire {
-    private const int Longest = (256 * 1024 * 1024);
+    private const int Longest = ((256 * 1024) * 1024);
 
     /// <summary>Gets the identity of the running CLI build: the key it was published under, else the build itself.</summary>
     public static string Build => (CliRevision.ResolvedKey ?? typeof(CodeServiceWire).Module.ModuleVersionId.ToString(format: "N"));

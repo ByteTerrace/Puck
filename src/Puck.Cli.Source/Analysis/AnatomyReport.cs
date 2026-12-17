@@ -16,8 +16,8 @@ internal static class AnatomyReport {
         .OrderByDescending(keySelector: static handler => handler.State.Count)
         .ThenBy(comparer: StringComparer.Ordinal, keySelector: static handler => handler.Path)
         .ThenBy(keySelector: static handler => handler.Line)];
-
     private static string Place(AnatomyMember member) => $"{member.Name} ({Path.GetFileName(path: member.Path)}:{member.Line})";
+
     /// <summary>Describes one type for a reader.</summary>
     public static void Describe(AnatomyType type, TextWriter output) {
         var parted = AnatomyGroups.Of(type: type);
@@ -50,15 +50,16 @@ internal static class AnatomyReport {
             output.WriteLine();
             output.WriteLine(value: $"  group {++number}: {group.State.Count} pieces of state, {group.Members.Count} members of its own ({group.Lines} lines), {group.Ties} ties to the rest");
             output.WriteLine(value: $"    state: {string.Join(separator: ", ", values: group.State)}");
-            if (group.Members.Count > 0) { output.WriteLine(value: $"    its own: {string.Join(separator: ", ", values: group.Members.Take(count: ListedMembers).Select(selector: Place))}{((group.Members.Count > ListedMembers) ? $", and {group.Members.Count - ListedMembers} more" : "")}"); }
-            if (group.Bridges.Count > 0) { output.WriteLine(value: $"    shared: {string.Join(separator: ", ", values: group.Bridges.Take(count: ListedMembers).Select(selector: Place))}{((group.Bridges.Count > ListedMembers) ? $", and {group.Bridges.Count - ListedMembers} more" : "")}"); }
+            if (group.Members.Count > 0) { output.WriteLine(value: $"    its own: {string.Join(separator: ", ", values: group.Members.Take(count: ListedMembers).Select(selector: Place))}{((group.Members.Count > ListedMembers) ? $", and {(group.Members.Count - ListedMembers)} more" : "")}"); }
+            if (group.Bridges.Count > 0) { output.WriteLine(value: $"    shared: {string.Join(separator: ", ", values: group.Bridges.Take(count: ListedMembers).Select(selector: Place))}{((group.Bridges.Count > ListedMembers) ? $", and {(group.Bridges.Count - ListedMembers)} more" : "")}"); }
             if (group.Needs.Count > 0) { output.WriteLine(value: $"    needs: {string.Join(separator: ", ", values: group.Needs)}"); }
-            if (group.CallsOut.Count > 0) { output.WriteLine(value: $"    calls: {string.Join(separator: ", ", values: group.CallsOut.Take(count: ListedMembers))}{((group.CallsOut.Count > ListedMembers) ? $", and {group.CallsOut.Count - ListedMembers} more" : "")}"); }
-            if (group.CalledBy.Count > 0) { output.WriteLine(value: $"    called inside by: {string.Join(separator: ", ", values: group.CalledBy.Take(count: ListedMembers))}{((group.CalledBy.Count > ListedMembers) ? $", and {group.CalledBy.Count - ListedMembers} more" : "")}"); }
-            if (group.ReadBy.Count > 0) { output.WriteLine(value: $"    state used directly by: {string.Join(separator: ", ", values: group.ReadBy.Take(count: ListedMembers))}{((group.ReadBy.Count > ListedMembers) ? $", and {group.ReadBy.Count - ListedMembers} more" : "")}"); }
-            if (outside.Count > 0) { output.WriteLine(value: $"    called by: {string.Join(separator: ", ", values: outside.Take(count: ListedMembers))}{((outside.Count > ListedMembers) ? $", and {outside.Count - ListedMembers} more" : "")}"); }
+            if (group.CallsOut.Count > 0) { output.WriteLine(value: $"    calls: {string.Join(separator: ", ", values: group.CallsOut.Take(count: ListedMembers))}{((group.CallsOut.Count > ListedMembers) ? $", and {(group.CallsOut.Count - ListedMembers)} more" : "")}"); }
+            if (group.CalledBy.Count > 0) { output.WriteLine(value: $"    called inside by: {string.Join(separator: ", ", values: group.CalledBy.Take(count: ListedMembers))}{((group.CalledBy.Count > ListedMembers) ? $", and {(group.CalledBy.Count - ListedMembers)} more" : "")}"); }
+            if (group.ReadBy.Count > 0) { output.WriteLine(value: $"    state used directly by: {string.Join(separator: ", ", values: group.ReadBy.Take(count: ListedMembers))}{((group.ReadBy.Count > ListedMembers) ? $", and {(group.ReadBy.Count - ListedMembers)} more" : "")}"); }
+            if (outside.Count > 0) { output.WriteLine(value: $"    called by: {string.Join(separator: ", ", values: outside.Take(count: ListedMembers))}{((outside.Count > ListedMembers) ? $", and {(outside.Count - ListedMembers)} more" : "")}"); }
         }
     }
+
     private static object Detail(AnatomyType type) {
         var parted = AnatomyGroups.Of(type: type);
 
@@ -88,6 +89,7 @@ internal static class AnatomyReport {
             unused = parted.Unused,
         };
     }
+
     /// <summary>Reports every type as a JSON array, one type a line.</summary>
     public static IEnumerable<string> Every(AnatomyIndex index, int detail) {
         var types = index.Types.Values.OrderBy(comparer: StringComparer.Ordinal, keySelector: static type => type.Id).ToList();

@@ -39,7 +39,7 @@ public static class CliLauncher {
         // The helper is the checkout's own published CLI, never the directory this command happens to run from.
         using var source = await CliResolver.ResolveAsync(cancellationToken: cancellationToken, checkout: root).ConfigureAwait(continueOnCapturedContext: false);
         using var slot = await CliLease.AcquireAsync(name: "build", ancestor: ProcessInspection.IsAncestor, checkout: root, holder: "puck setup",
-            root: await CliLease.RootAsync(checkout: root, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false),
+            root: await CliLease.RootAsync(cancellationToken: cancellationToken, checkout: root).ConfigureAwait(continueOnCapturedContext: false),
             cancellationToken: cancellationToken, clock: TimeProvider.System, wait: CliLease.DefaultWait).ConfigureAwait(continueOnCapturedContext: false);
         using var staging = RunDirectory.Create(prefix: "puck-launcher-", keepOnFailure: false);
 
@@ -53,14 +53,15 @@ public static class CliLauncher {
         var clock = Stopwatch.StartNew();
         var budget = TimeSpan.FromMinutes(minutes: 1);
 
-        using (var claim = store.AcquireBuild(budget: budget, cancellationToken: cancellationToken, clock: clock, key: key, waited: out _)
-            ?? throw new TimeoutException(message: $"Timed out claiming helper {key} in {store.Root}.")) {
+        using (var claim = (store.AcquireBuild(budget: budget, cancellationToken: cancellationToken, clock: clock, key: key, waited: out _)
+            ?? throw new TimeoutException(message: $"Timed out claiming helper {key} in {store.Root}."))) {
             var helper = store.CreateStaging(claim: claim);
 
             try {
                 _ = CliFiles.CopyDirectory(destination: helper, intoEmpty: true, source: Path.GetDirectoryName(path: source.Path)!);
-                using var published = store.Publish(artifactName: CliSources.Entry, budget: budget, cancellationToken: cancellationToken, claim: claim, clock: clock, staging: helper)
-                    ?? throw new TimeoutException(message: $"Timed out publishing helper {key} in {store.Root}.");
+                using var published = (store.Publish(artifactName: CliSources.Entry, budget: budget, cancellationToken: cancellationToken, claim: claim, clock: clock, staging: helper)
+                    ?? throw new TimeoutException(message: $"Timed out publishing helper {key} in {store.Root}."));
+
                 AtomicFile.WriteAllText(contents: key, path: pointer);
             } finally {
                 store.Discard(claim: claim, staging: helper);
@@ -71,7 +72,6 @@ public static class CliLauncher {
         Console.Out.WriteLine(value: $"setup: installed {destination}. Put {target} first on PATH.");
         return CliExit.Success;
     }
-
     /// <summary>Lets every local user read and run what a directory holds, as they may the .NET host. A directory in a user's
     /// profile admits that user alone, and a sandboxed agent runs with a token that passes only where a group is admitted, so
     /// without this it cannot start <c>puck</c> at all. Elsewhere than Windows nothing changes.</summary>
@@ -84,7 +84,7 @@ public static class CliLauncher {
         security.AddAccessRule(rule: new FileSystemAccessRule(
             fileSystemRights: FileSystemRights.ReadAndExecute,
             identity: new SecurityIdentifier(domainSid: null, sidType: WellKnownSidType.BuiltinUsersSid),
-            inheritanceFlags: (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit),
+            inheritanceFlags: InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             propagationFlags: PropagationFlags.None,
             type: AccessControlType.Allow
         ));

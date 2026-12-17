@@ -10,11 +10,11 @@ namespace Puck.Cli.Source.Tests;
 /// <c>--quiet</c> and the exit codes say to a script what they always said: 0 found, 1 not found, 2 refused.
 /// </summary>
 public sealed class CodeQuestionLawTests {
-    [Theory]
     [InlineData("references", "src/Puck.World")]
     [InlineData("references", "src\\Puck.World\\WorldClient.cs")]
     [InlineData("anatomy", "WorldClient.cs")]
     [InlineData("anatomy", "src/Puck.World/Puck.World.csproj")]
+    [Theory]
     public async Task APathGivenForASymbolIsRefusedWithTheCommandThatTakesIt(string verb, string path) {
         var (exit, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: [verb, path]));
 
@@ -23,7 +23,6 @@ public sealed class CodeQuestionLawTests {
         Assert.StartsWith(actualString: error, expectedStartString: $"{verb}: {path.Replace(newChar: '/', oldChar: '\\')} is a path, and {verb} takes a symbol's name.");
         Assert.Contains(actualString: error, expectedSubstring: "'puck declarations ");
     }
-
     [Fact]
     public async Task ANameThatMatchesNothingNamesWhatIsDeclaredNearIt() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -48,7 +47,6 @@ public sealed class CodeQuestionLawTests {
         scratch.Write(name: "src/App/Mention.cs", text: "// Conters\npublic static class Mention { public const string Text = \"Contert\"; }\n");
         Assert.DoesNotContain(actualString: (await AskAsync(query: scratch.References(name: "Conter"))).Messages[0], expectedSubstring: "Contert");
     }
-
     [Fact]
     public void AnAnswerIsWrittenAsAVerbWritesIt() {
         var coverage = new CodeCoverage(Commit: null, Files: 0, Gaps: [], Loaded: 3, Notices: [], Projects: 3, State: "abc");

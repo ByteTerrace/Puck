@@ -14,7 +14,6 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     // How often a working service says so, and how often it looks at its own life.
     private static readonly TimeSpan Beat = TimeSpan.FromSeconds(seconds: 1);
     private static readonly TimeSpan Look = TimeSpan.FromSeconds(seconds: 2);
-
     private readonly CodeAnalysis m_analysis = new(target: target);
     private readonly Lock m_lock = new();
     private readonly CancellationTokenSource m_stop = new();
@@ -23,11 +22,14 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
     private int m_answered;
     private int m_busy;
+
     private long m_quietSince = clock.GetTimestamp();
     private bool m_settled = true;
     private CodeServiceHolding m_holding = CodeServiceHolding.Facts;
+
     private long m_held;
     private long m_warm;
+
     private Task m_warming = Task.CompletedTask;
 
     // The collector sees the machine's memory, or a container's share of it, as it was at the last collection.
@@ -47,7 +49,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
         try {
             next = PipeTrust.Listen(first: true, name: pipe, root: target.Root);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return CliExit.Success;
         }
         using var process = System.Diagnostics.Process.GetCurrentProcess();
@@ -91,7 +93,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                     await CodeServiceWire.SendAsync(cancellationToken: m_stop.Token, message: new CodeServiceReply { Status = Describe() }, stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
                     await m_stop.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
                 }
-            } catch (Exception exception) when (exception is IOException or InvalidDataException or OperationCanceledException or ObjectDisposedException) {
+            } catch (Exception exception) when ((exception is IOException or InvalidDataException or OperationCanceledException or ObjectDisposedException)) {
                 // The client went away, sent something else, or the service is ending: the client answers for itself.
             } finally {
                 lock (m_lock) {
@@ -144,7 +146,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                 Build: m_build,
                 HeldMb: (m_held >> 20),
                 Holding: m_holding,
-                IdleSeconds: (int)clock.GetElapsedTime(startingTimestamp: m_quietSince).TotalSeconds,
+                IdleSeconds: ((int)clock.GetElapsedTime(startingTimestamp: m_quietSince).TotalSeconds),
                 LimitMb: (Room(held: m_held).Limit >> 20),
                 MemoryMb: (System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 >> 20),
                 ProcessId: Environment.ProcessId,
@@ -153,7 +155,6 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
             );
         }
     }
-
     private void LetGo(CodeServiceHolding to) {
         // A question that came meanwhile compiled again what it needed.
         lock (m_lock) { if (m_busy == 0) { m_holding = to; } }

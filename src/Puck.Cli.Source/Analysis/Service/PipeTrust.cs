@@ -69,10 +69,10 @@ public static partial class PipeTrust {
     /// <exception cref="IOException">The pipe exists and <paramref name="first"/> is on.</exception>
     /// <exception cref="UnauthorizedAccessException">As for <see cref="IOException"/>, or another user owns the name.</exception>
     public static NamedPipeServerStream Listen(string name, string root, bool first) {
-        var options = (PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None));
+        var options = PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None);
 
         if (!OperatingSystem.IsWindows()) {
-            return new NamedPipeServerStream(direction: PipeDirection.InOut, maxNumberOfServerInstances: NamedPipeServerStream.MaxAllowedServerInstances, options: (options | PipeOptions.CurrentUserOnly), pipeName: name, transmissionMode: PipeTransmissionMode.Byte);
+            return new NamedPipeServerStream(direction: PipeDirection.InOut, maxNumberOfServerInstances: NamedPipeServerStream.MaxAllowedServerInstances, options: options | PipeOptions.CurrentUserOnly, pipeName: name, transmissionMode: PipeTransmissionMode.Byte);
         }
         var pipe = NamedPipeServerStreamAcl.Create(additionalAccessRights: (first ? PipeAccessRights.TakeOwnership : default), direction: PipeDirection.InOut, inBufferSize: 0, maxNumberOfServerInstances: NamedPipeServerStream.MaxAllowedServerInstances, options: options, outBufferSize: 0, pipeName: name, pipeSecurity: ReadersOf(root: root), transmissionMode: PipeTransmissionMode.Byte);
 
@@ -90,7 +90,7 @@ public static partial class PipeTrust {
         // Reading and writing alone: asking for more would need the right to serve the pipe, which only its owner has. The
         // service may look at who asks, never act as them.
         ? new NamedPipeClientStream(desiredAccessRights: PipeAccessRights.ReadWrite, impersonationLevel: TokenImpersonationLevel.Identification, inheritability: HandleInheritability.None, options: PipeOptions.Asynchronous, pipeName: name, serverName: ".")
-        : new NamedPipeClientStream(direction: PipeDirection.InOut, options: (PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly), pipeName: name, serverName: "."));
+        : new NamedPipeClientStream(direction: PipeDirection.InOut, options: PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, pipeName: name, serverName: "."));
     /// <summary>Whether a connected client has the service's own rights, so that the service may build for it.</summary>
     public static bool MayBuild(NamedPipeServerStream pipe) {
         if (!OperatingSystem.IsWindows()) { return true; }
@@ -142,7 +142,7 @@ public static partial class PipeTrust {
 
         try {
             pipe.RunAsClient(impersonationWorker: () => client = Impersonated());
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException)) {
             // It left, or does not let itself be looked at.
         }
         return client;
@@ -162,7 +162,7 @@ public static partial class PipeTrust {
         // TOKEN_MANDATORY_LABEL: a pointer to the label's SID, whose last part is the level, then the SID itself.
         var buffer = stackalloc byte[128];
         var level = (GetTokenInformation(information: buffer, kind: TokenIntegrityLevel, length: 128, needed: out _, token: token)
-            ? int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: new SecurityIdentifier(binaryForm: *(nint*)buffer).Value.Split(separator: '-')[^1])
+            ? int.Parse(provider: System.Globalization.CultureInfo.InvariantCulture, s: new SecurityIdentifier(binaryForm: *((nint*)buffer)).Value.Split(separator: '-')[^1])
             : 0);
         using var identity = new WindowsIdentity(userToken: token.DangerousGetHandle());
 

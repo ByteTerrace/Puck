@@ -11,8 +11,8 @@ namespace Puck.Cli.Source.Tests;
 // Synthetic child allocators and a reduced recorded TRX prove that a runaway mutant host stops promptly within its memory
 // bound while normal hosts finish cleanly and keep headroom.
 public sealed class MutationMemoryLawTests {
-    private const long LimitBytes = (256L * 1024 * 1024);
     private const int LargeMebibytes = 700;
+    private const long LimitBytes = ((256L * 1024) * 1024);
 
     [Fact]
     public async Task ARunawayManagedMutantEndsPromptlyWithMemoryLimitWhileKeepingHeadroom() {
@@ -21,20 +21,19 @@ public sealed class MutationMemoryLawTests {
             memoryLimitBytes: LimitBytes,
             method: nameof(RunawayManagedAllocatorChild)
         ));
+
         watch.Stop();
 
         Assert.True(condition: (watch.Elapsed < TimeSpan.FromSeconds(seconds: 15)), userMessage: $"took {watch.Elapsed}");
         Assert.NotEmpty(collection: refused.Message);
     }
-
     [Fact]
     public void TheLimitIsWhatTheHealthySuiteHeldTwiceOverAndNeverLess() {
         Assert.Null(@object: MutateCommand.MemoryLimitFor(peakCommitMb: null));
-        Assert.Equal(actual: MutateCommand.MemoryLimitFor(peakCommitMb: 100), expected: (456L * 1024 * 1024));
+        Assert.Equal(actual: MutateCommand.MemoryLimitFor(peakCommitMb: 100), expected: ((456L * 1024) * 1024));
         // No ceiling stands above it: a suite that holds much is given more.
-        Assert.Equal(actual: MutateCommand.MemoryLimitFor(peakCommitMb: 30_000), expected: (60_256L * 1024 * 1024));
+        Assert.Equal(actual: MutateCommand.MemoryLimitFor(peakCommitMb: 30_000), expected: ((60_256L * 1024) * 1024));
     }
-
     // The measure, the same suite under the limit it gives, and an edit that runs away under that same limit.
     [Fact]
     public async Task ASuiteThatHoldsMuchPassesUnderItsOwnLimitAndARunawayStillEndsAlone() {
@@ -50,7 +49,6 @@ public sealed class MutationMemoryLawTests {
         // This process held none of it.
         Assert.True(condition: (Process.GetCurrentProcess().PrivateMemorySize64 < limit));
     }
-
     [Fact]
     public async Task ARunawayNativeMutantEndsPromptlyAtTheJobMemoryLimit() {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows job memory limits enforce unmanaged commit caps."); }
@@ -60,12 +58,12 @@ public sealed class MutationMemoryLawTests {
             memoryLimitBytes: LimitBytes,
             method: nameof(RunawayNativeAllocatorChild)
         ));
+
         watch.Stop();
 
         Assert.True(condition: (watch.Elapsed < TimeSpan.FromSeconds(seconds: 15)), userMessage: $"took {watch.Elapsed}");
         Assert.Contains(expectedSubstring: "exceeded memory limit", actualString: refused.Message);
     }
-
     [Fact]
     public async Task AHostCanUseItsOwnGitRepositoryButDroppingTheRepositoryCannotReachTheCaller() {
         using var outer = new TemporaryDirectory();
@@ -97,7 +95,6 @@ public sealed class MutationMemoryLawTests {
             Assert.InRange(actual: run.PeakCommitMb!.Value, high: 256.0, low: 1.0);
         }
     }
-
     // The report a host was writing when its memory ran out is no report: reading it as one blamed the XML, and the edit
     // that ran away was counted as a host error.
     [Theory]
@@ -110,10 +107,9 @@ public sealed class MutationMemoryLawTests {
         Assert.Null(@object: MutationRun.ReadReport(path: directory.PathOf(name: "absent.trx")));
         Assert.NotNull(@object: MutationRun.ReadReport(path: directory.WriteText(name: "whole.trx", text: "<TestRun />")));
     }
-
-    [Theory]
     [InlineData(CliTestRun.TestsFailed)]
     [InlineData(CliTestRun.ZeroTests)]
+    [Theory]
     public void AnOutOfMemoryFailureInTrxIsRecordedAsMemoryLimit(int exit) {
         // Reduced from RunawayManagedAllocatorChild on .NET 11. MTP printed "Zero tests ran" and exited 8.
         var report = XDocument.Parse(text: """
@@ -142,34 +138,31 @@ public sealed class MutationMemoryLawTests {
         report.Descendants().Single(predicate: node => (node.Name.LocalName == "Message")).Value = "Assert.Throws() Failure: Expected System.OutOfMemoryException";
         Assert.Throws<InvalidDataException>(testCode: () => MutationRun.Read(exit: CliTestRun.ZeroTests, milliseconds: 10, report: report));
     }
-
     [Fact(Explicit = true)]
     public void LargeHealthyChild() {
-        var held = new byte[(LargeMebibytes * 1024 * 1024)];
+        var held = new byte[((LargeMebibytes * 1024) * 1024)];
 
         for (var offset = 0; (offset < held.Length); offset += 4096) { held[offset] = 1; }
         Assert.Equal(actual: held[0], expected: 1);
         GC.KeepAlive(obj: held);
     }
-
     // Past any limit a healthy fixture here gives.
     [Fact(Explicit = true)]
     public void RunawayManagedAllocatorChild() {
         var chunks = new List<byte[]>();
 
         for (var index = 0; (index < 16_384); index++) {
-            var chunk = new byte[1024 * 1024];
+            var chunk = new byte[(1024 * 1024)];
 
-            chunk[0] = (byte)index;
+            chunk[0] = ((byte)index);
             chunk[^1] = 1;
             chunks.Add(item: chunk);
         }
         GC.KeepAlive(obj: chunks);
     }
-
     [Fact(Explicit = true)]
     public void RunawayNativeAllocatorChild() {
-        const int ChunkBytes = (4 * 1024 * 1024);
+        const int ChunkBytes = ((4 * 1024) * 1024);
         var allocations = new List<nint>();
 
         for (var index = 0; (index < 1024); index++) {
@@ -187,7 +180,6 @@ public sealed class MutationMemoryLawTests {
         }
         GC.KeepAlive(obj: allocations);
     }
-
     [Fact(Explicit = true)]
     public async Task BoundedControlChild() {
         var token = TestContext.Current.CancellationToken;
@@ -195,10 +187,12 @@ public sealed class MutationMemoryLawTests {
         // broken runner cannot write to the developer's checkout when the law is run by itself.
         var probe = await ChildProcess.RunAsync(fileName: "git", arguments: ["rev-parse", "--git-dir"], cancellationToken: token);
 
-        Assert.True(probe.ExitCode != 0, $"git in {Environment.CurrentDirectory} reached {probe.Stdout}");
+        Assert.True(condition: (probe.ExitCode != 0), userMessage: $"git in {Environment.CurrentDirectory} reached {probe.Stdout}");
         var write = await ChildProcess.RunAsync(fileName: "git", arguments: ["config", "--local", "core.hooksPath", "wrong"], cancellationToken: token);
+
         Assert.NotEqual(0, write.ExitCode);
         using var scratch = new TemporaryDirectory();
+
         Assert.Equal(0, CliGit.Run(scratch.RootPath, "init", "--quiet").ExitCode);
         Assert.Equal(1, CliGit.Run(scratch.RootPath, "config", "--get-regexp", "^fixture\\.").ExitCode);
         Assert.Equal(0, CliGit.Run(scratch.RootPath, "config", "--local", "core.hooksPath", ".githooks").ExitCode);
@@ -212,7 +206,7 @@ public sealed class MutationMemoryLawTests {
         var fullName = $"{typeof(MutationMemoryLawTests).FullName}.{method}";
         var environment = MutateCommand.HostEnvironment(active: null, hits: null, memoryLimitBytes: memoryLimitBytes);
 
-        foreach (var (key, value) in inherited ?? []) { environment[key] = value; }
+        foreach (var (key, value) in (inherited ?? [])) { environment[key] = value; }
 
         return MutationRun.ReadAsync(
             cancellationToken: TestContext.Current.CancellationToken,

@@ -43,7 +43,6 @@ public sealed class AnatomyIndexLawTests {
         scratch.Replace(from: "Mark(2.5)", name: "src/App/Marks.cs", to: "Mark(\"2\")");
         Assert.Contains(actualString: string.Join(separator: '\n', values: (await AskAsync(scratch: scratch, "Beta")).Output), expectedSubstring: "used by 1 types");
     }
-
     [Fact]
     public async Task AFileReachedByTwoPathsOrCompiledTwiceIsCountedOnce() {
         using var scratch = await CodeScratchSolution.CreateAsync();
@@ -67,7 +66,6 @@ public sealed class AnatomyIndexLawTests {
             Directory.Delete(path: scratch.PathOf(name: "src/App/Linked"));
         }
     }
-
     [Fact]
     public async Task ReadingOnlyTheTypesAskedAboutSaysWhatReadingAllOfThemDoes() {
         using var scratch = await CodeScratchSolution.CreateAsync();

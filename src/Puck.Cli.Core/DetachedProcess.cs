@@ -10,7 +10,6 @@ namespace Puck.Cli;
 /// <param name="StartTicks">Its start time in UTC ticks.</param>
 /// <param name="Detached">Whether ending the launcher, or closing a job the launcher runs in, cannot end it.</param>
 public readonly record struct DetachedStart(int ProcessId, long StartTicks, bool Detached);
-
 /// <summary>
 /// Starts a process that outlives the one starting it and holds none of its handles. A coding agent's shell often runs
 /// inside a job that ends every process in it when the command returns (Codex's Windows sandbox does), and a caller that
@@ -85,9 +84,9 @@ public static partial class DetachedProcess {
         if (OperatingSystem.IsWindows()) {
             var commandLine = string.Join(separator: ' ', values: [Quote(argument: fileName), .. arguments.Select(selector: Quote)]);
 
-            const uint Detaching = (CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment);
+            const uint Detaching = CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment;
 
-            var flags = (Detaching | CreateBreakawayFromJob);
+            var flags = Detaching | CreateBreakawayFromJob;
             var block = EnvironmentBlock(overrides: environment);
 
             if (TryCreate(commandLine: commandLine, environment: block, error: out var error, fileName: fileName, flags: flags, started: out var started, workingDirectory: workingDirectory)) {
@@ -146,7 +145,7 @@ public static partial class DetachedProcess {
                 commandLine: line,
                 creationFlags: flags,
                 currentDirectory: workingDirectory,
-                environment: (nint)variables,
+                environment: ((nint)variables),
                 inheritHandles: false,
                 processAttributes: 0,
                 processInformation: out information,
@@ -177,7 +176,7 @@ public static partial class DetachedProcess {
     /// <param name="argument">The argument.</param>
     /// <returns>Its spelling.</returns>
     public static string Quote(string argument) {
-        if ((argument.Length > 0) && !argument.Any(predicate: static c => (char.IsWhiteSpace(c: c) || c == '"'))) { return argument; }
+        if ((argument.Length > 0) && !argument.Any(predicate: static c => (char.IsWhiteSpace(c: c) || (c == '"')))) { return argument; }
         var quoted = new StringBuilder(value: "\"");
         var slashes = 0;
 

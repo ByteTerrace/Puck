@@ -29,7 +29,7 @@ public sealed class LauncherAccessLawTests {
         security.AddAccessRule(rule: new FileSystemAccessRule(
             fileSystemRights: FileSystemRights.FullControl,
             identity: WindowsIdentity.GetCurrent().User!,
-            inheritanceFlags: (InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit),
+            inheritanceFlags: InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             propagationFlags: PropagationFlags.None,
             type: AccessControlType.Allow
         ));
@@ -41,7 +41,6 @@ public sealed class LauncherAccessLawTests {
 
         foreach (var path in new[] { launcher, later }) { Assert.Equal(actual: UsersRights(path: path), expected: [(FileSystemRights.ReadAndExecute | FileSystemRights.Synchronize)]); }
     }
-
     [SupportedOSPlatform("windows")]
     private static FileSystemRights[] UsersRights(string path) {
         var users = new SecurityIdentifier(domainSid: null, sidType: WellKnownSidType.BuiltinUsersSid);

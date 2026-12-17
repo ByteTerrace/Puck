@@ -20,6 +20,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
     private CodeTree? m_files;
     private string? m_state;
     private CodeTree? m_tree;
+
     private CodeWorkspace m_workspace = new(target: target);
 
     /// <summary>Gets what semantic questions are answered from.</summary>
@@ -47,7 +48,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
                 : await AnatomyAsync(anatomy: query.Anatomy!, cancellationToken: cancellationToken, coverage: coverage, query: query, snapshot: snapshot, solution: solution).ConfigureAwait(continueOnCapturedContext: false));
 
             return Keep(answer: answer, query: query, state: snapshot.Tree.State);
-        } catch (Exception exception) when (exception is CodeTreeChangingException or ProjectLoadException) {
+        } catch (Exception exception) when ((exception is CodeTreeChangingException or ProjectLoadException)) {
             return CodeAnswer.Refuse(message: exception.Message);
         }
     }
@@ -70,7 +71,6 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
     private static string Incomplete(CodeCoverage coverage) => (coverage.Gaps.Any(predicate: static gap => (gap.EndsWith(comparisonType: StringComparison.Ordinal, value: CodeWorkspace.NotRestored) || gap.Contains(comparisonType: StringComparison.Ordinal, value: "NETSDK1004")))
         ? "this tree is not restored, so the answer would be incomplete. Run `dotnet restore` at its root and ask again; --allow-partial accepts an incomplete answer instead."
         : "some projects did not load whole, so the answer would be incomplete. Fix what is missing and ask again, or pass --allow-partial to accept an incomplete answer.");
-
     private CodeAnswer? Kept(CodeQuery query, string state) {
         lock (m_lock) {
             if (m_state != state) {
@@ -90,7 +90,6 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
         }
         return answer;
     }
-
     private async Task<CodeAnswer> DeclarationsAsync(CodeQuery query, DeclarationsQuery declarations, CancellationToken cancellationToken) {
         var files = m_files;
         var sources = m_tree;
@@ -127,7 +126,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
     }
     private static async Task<CodeAnswer> AnatomyAsync(CodeQuery query, AnatomyQuery anatomy, CodeSnapshot snapshot, Microsoft.CodeAnalysis.Solution solution, CodeCoverage coverage, CancellationToken cancellationToken) {
         // Types are described with paths from the project's directory, or from the checkout's, whose src holds the engine.
-        var root = ((query.Project ?? (snapshot.Facts.Target.IsProject ? query.Solution : null)) is { } project ? Path.GetDirectoryName(path: project)! : snapshot.Tree.Root);
+        var root = (((query.Project ?? (snapshot.Facts.Target.IsProject ? query.Solution : null)) is { } project) ? Path.GetDirectoryName(path: project)! : snapshot.Tree.Root);
         var under = ((PuckPaths.Comparer.Equals(x: root, y: snapshot.Tree.Root) && !snapshot.Facts.Target.IsProject) ? "src/" : string.Empty);
         var index = await AnatomyIndex.ReadAsync(cancellationToken: cancellationToken, names: (anatomy.Every ? null : anatomy.Names), root: root, solution: solution, tree: snapshot.Tree, under: under).ConfigureAwait(continueOnCapturedContext: false);
         var output = new StringWriter { NewLine = "\n" };
@@ -152,7 +151,6 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
         ) { Document = (anatomy.Every ? [.. AnatomyReport.Every(detail: anatomy.Detail, index: index)] : null) };
     }
     private static IReadOnlyList<CodeFile> Sources(CodeTree tree) => [.. tree.Files.Values.Where(predicate: static file => file.Path.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: ".cs"))];
-
     // Why a name found nothing: it is declared but something else leaves it out, or it is not declared and a near one is.
     private static IReadOnlyList<string> Nothing(string name, IReadOnlyList<CodeFile> files, IReadOnlySet<string> kinds, string where, string left, string relativeTo) {
         var simple = name.Split(separator: '.')[^1].Trim();

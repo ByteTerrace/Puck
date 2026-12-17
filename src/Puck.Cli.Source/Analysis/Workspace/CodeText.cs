@@ -22,14 +22,14 @@ public static class CodeText {
             ? new AsciiText(content: file.Content, start: start)
             : SourceText.From(buffer: file.Content, checksumAlgorithm: SourceHashAlgorithm.Sha256, encoding: Encoding.UTF8, length: file.Content.Length));
     }, key: file);
-
     /// <summary>Whether a file's bytes hold a text, wherever it stands: in code, a comment or a string.</summary>
     public static bool Spells(CodeFile file, string text) => (file.Content.AsSpan().IndexOf(value: Encoding.UTF8.GetBytes(s: text)) >= 0);
 
     private sealed class AsciiText(byte[] content, int start) : SourceText(checksumAlgorithm: SourceHashAlgorithm.Sha256) {
         public override Encoding Encoding => Encoding.UTF8;
         public override int Length { get; } = (content.Length - start);
-        public override char this[int position] => (char)content[(start + position)];
+
+        public override char this[int position] => ((char)content[(start + position)]);
 
         public override void CopyTo(int sourceIndex, char[] destination, int destinationIndex, int count) =>
             Encoding.ASCII.GetChars(bytes: content.AsSpan(length: count, start: (start + sourceIndex)), chars: destination.AsSpan(length: count, start: destinationIndex));

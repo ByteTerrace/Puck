@@ -54,6 +54,7 @@ public static partial class ProjectFactsLoader {
 
     /// <summary>Gets what tells facts read this way from facts another version of this loader read.</summary>
     public static string Version { get; } = Convert.ToHexStringLower(inArray: System.Security.Cryptography.SHA256.HashData(source: System.Text.Encoding.UTF8.GetBytes(s: $"{Targets}{CrossTargets}{string.Join(separator: ';', values: Properties(configuration: "", cross: "", output: "", targets: ""))}")))[..16];
+
     /// <summary>Whether a file is one this run's build writes beside a project.</summary>
     /// <param name="path">The file's full path.</param>
     public static bool Wrote(string path) => PuckPaths.Slashed(path: path).Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: $"/{Intermediate}/");
@@ -73,7 +74,7 @@ public static partial class ProjectFactsLoader {
                 .Select(selector: path => Path.GetFullPath(basePath: Path.GetDirectoryName(path: solution)!, path: path.Replace(newChar: '/', oldChar: '\\')))
                 .Distinct(comparer: PuckPaths.Comparer)
                 .Order(comparer: StringComparer.Ordinal)];
-        } catch (Exception exception) when (exception is System.Xml.XmlException or IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is System.Xml.XmlException or IOException or UnauthorizedAccessException)) {
             throw new ProjectLoadException(message: $"cannot read {CliPaths.ToDisplay(fullPath: solution)}: {exception.Message}");
         }
     }
@@ -116,7 +117,7 @@ public static partial class ProjectFactsLoader {
                 input: string.Empty,
                 workingDirectory: directory
             ).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException) {
+        } catch (Exception exception) when ((exception is System.ComponentModel.Win32Exception or InvalidOperationException)) {
             throw new ProjectLoadException(message: $"dotnet did not start: {exception.Message}");
         }
 
@@ -191,7 +192,7 @@ public static partial class ProjectFactsLoader {
     private static List<ProjectProblem> Problems(string text, IReadOnlyCollection<string> projects) {
         var problems = new List<ProjectProblem>();
 
-        foreach (var line in text.Split(options: (StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries), separator: '\n')) {
+        foreach (var line in text.Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: '\n')) {
             if (ErrorLine().Match(input: line) is not { Success: true } match) { continue; }
             var code = match.Groups["code"].Value;
             var named = (match.Groups["project"].Success ? match.Groups["project"].Value : match.Groups["where"].Value);

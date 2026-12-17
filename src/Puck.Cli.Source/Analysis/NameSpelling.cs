@@ -23,7 +23,7 @@ internal sealed class NameSpelling(Solution solution, IReadOnlyDictionary<string
         "UnsafeOnCompleted", "Where",
     ], comparer: StringComparer.Ordinal);
 
-    private readonly Lazy<ImmutableHashSet<Document>> m_spelled = new(valueFactory: () => Holding(solution: solution, texts: texts, words: ((name.Length > AttributeSuffix.Length) && name.EndsWith(comparisonType: StringComparison.Ordinal, value: AttributeSuffix)) ? [name[..^AttributeSuffix.Length]] : [name]));
+    private readonly Lazy<ImmutableHashSet<Document>> m_spelled = new(valueFactory: () => Holding(solution: solution, texts: texts, words: (((name.Length > AttributeSuffix.Length) && name.EndsWith(comparisonType: StringComparison.Ordinal, value: AttributeSuffix)) ? [name[..^AttributeSuffix.Length]] : [name])));
     private readonly Lazy<ImmutableHashSet<Document>> m_constructing = new(valueFactory: () => Holding(solution: solution, texts: texts, words: ["new(", "new (", "base(", "base (", "this(", "this (", "new\n", "new\r"]));
 
     private const string AttributeSuffix = "Attribute";
@@ -40,7 +40,7 @@ internal sealed class NameSpelling(Solution solution, IReadOnlyDictionary<string
     /// <returns>The documents, or <see langword="null"/> for any document at all.</returns>
     public IImmutableSet<Document>? UsersOf(ISymbol symbol) {
         // `using B = A;` for a whole project lets its files say B; so can a name written with an escape.
-        if (!IsWritten || (symbol.Name != name) || (symbol is INamespaceSymbol) || (symbol.Kind is not SymbolKind.NamedType && CalledUnspelled.Contains(item: name)) || m_spelled.Value.Any(predicate: document => IsAliasedGlobally(document: document))) { return null; }
+        if (!IsWritten || (symbol.Name != name) || (symbol is INamespaceSymbol) || ((symbol.Kind is not SymbolKind.NamedType) && CalledUnspelled.Contains(item: name)) || m_spelled.Value.Any(predicate: document => IsAliasedGlobally(document: document))) { return null; }
         return (symbol switch {
             // A type is constructed by a bare `new(…)`, and its constructor by `base(…)` in a file that names the type nowhere.
             INamedTypeSymbol { IsStatic: false, TypeKind: (TypeKind.Class or TypeKind.Struct or TypeKind.Enum) } or IMethodSymbol { MethodKind: MethodKind.Constructor } => m_spelled.Value.Union(other: m_constructing.Value),
@@ -51,7 +51,7 @@ internal sealed class NameSpelling(Solution solution, IReadOnlyDictionary<string
     private bool IsAliasedGlobally(Document document) =>
         ((texts.TryGetValue(key: document.FilePath!, value: out var file)) && CodeText.Spells(file: file, text: "global using") && CodeText.Spells(file: file, text: "="));
     private static ImmutableHashSet<Document> Holding(Solution solution, IReadOnlyDictionary<string, CodeFile> texts, string[] words) {
-        var holding = texts.Values.AsParallel().Where(predicate: file => (words.Any(predicate: word => CodeText.Spells(file: file, text: word)) || CodeText.Spells(file: file, text: "\\u00") && words.Any(predicate: static word => SyntaxFacts.IsValidIdentifier(name: word))))
+        var holding = texts.Values.AsParallel().Where(predicate: file => (words.Any(predicate: word => CodeText.Spells(file: file, text: word)) || (CodeText.Spells(file: file, text: "\\u00") && words.Any(predicate: static word => SyntaxFacts.IsValidIdentifier(name: word)))))
             .Select(selector: static file => file.Path).ToList();
 
         return [.. holding.SelectMany(selector: path => solution.GetDocumentIdsWithFilePath(filePath: path)).Select(selector: id => solution.GetDocument(documentId: id)).OfType<Document>()];

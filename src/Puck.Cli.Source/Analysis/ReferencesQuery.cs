@@ -13,7 +13,6 @@ public enum ReferencesRelation {
     /// <summary>Derived types.</summary>
     Derived,
 }
-
 /// <summary>Which symbols to find, by name, and what to report about each.</summary>
 public sealed record ReferencesQuery {
     /// <summary>Gets a fragment the symbol's display string must hold, or <see langword="null"/>.</summary>
