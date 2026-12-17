@@ -7,7 +7,9 @@ namespace Puck.Cli;
 
 /// <summary>The bake identity a World build keys its stored meshes by, read from the build's own assemblies and bake
 /// kernels in a collectible context: <c>puck mesh identity</c> prints it, and a player build's mesh cache set is named by it.
-/// Only shared-runtime values cross the boundary; neither a target object nor a reflected member survives unloading.</summary>
+/// Only shared-runtime values cross the boundary; neither a target object nor a reflected member survives unloading. A build
+/// published for another system, whose assemblies this one cannot load, is read with this tool's own code, which is the
+/// build's when both come from one checkout.</summary>
 /// <param name="Value">The identity: the name of the store set the build's meshes land in.</param>
 /// <param name="EntryVersion">The entry format's version tag.</param>
 /// <param name="Code">The hash of the code the bake runs.</param>
@@ -58,27 +60,29 @@ public sealed record MeshBuildIdentity(
     /// of the build remembered the code hash, so a caller that only asks which set the build reads and fills uses this.</summary>
     /// <param name="buildDirectory">The build's directory (its <c>Puck.SdfVm.dll</c>'s).</param>
     /// <param name="extension">The backend's shader bytecode extension (<c>CliWorldDocuments.TryExtension</c>).</param>
-    /// <param name="readWith">A build whose code this machine can run, for a build directory published for another system,
-    /// whose own assemblies only that system loads; absent, the build's own.</param>
     /// <returns>The identity's value.</returns>
     /// <exception cref="InvalidOperationException">The build refused inspection or lacks the inspection API.</exception>
     /// <exception cref="IOException">A file of the build cannot be read, such as a backend's bake kernel the build does not
     /// ship.</exception>
-    public static UInt128 ValueOf(string buildDirectory, string extension, string? readWith = null) => Inspect(buildDirectory, extension, static (target, code, kernels) =>
-        (UInt128)Invoke(RequiredMethod(target.Identity, "ValueOf", target.Closure, target.Kernels), code, kernels), readWith);
+    public static UInt128 ValueOf(string buildDirectory, string extension) => Inspect(buildDirectory, extension, static (target, code, kernels) =>
+        (UInt128)Invoke(RequiredMethod(target.Identity, "ValueOf", target.Closure, target.Kernels), code, kernels));
 
     // The target build's bake types, each its own type in the build's load context.
     private readonly record struct TargetTypes(Type Closure, Type Kernels, Type Identity);
 
-    // The one door into a target build: loads its bake code (or a reading build's, which then walks the target's files) and one
+    // The one door into a target build: loads its bake code (or this tool's, which then walks the target's files) and one
     // backend's kernels in a collectible context, hands them to the read, and unloads the context whatever the read does. The read returns shared-runtime values only, and a
     // failure leaves as text, since a target exception or member would keep the context alive.
-    private static T Inspect<T>(string buildDirectory, string extension, Func<TargetTypes, object, object, T> read, string? readWith = null) {
+    private static T Inspect<T>(string buildDirectory, string extension, Func<TargetTypes, object, object, T> read) {
         var directory = Path.GetFullPath(buildDirectory);
-        var reader = Path.GetFullPath(readWith ?? directory);
-        var context = new TargetBuildContext(reader);
+        var context = new TargetBuildContext(directory);
         try {
-            var assembly = context.LoadFromAssemblyPath(Path.Combine(reader, "Puck.SdfVm.dll"));
+            Assembly assembly;
+            try { assembly = context.LoadFromAssemblyPath(Path.Combine(directory, "Puck.SdfVm.dll")); } catch (BadImageFormatException) {
+                context.Unload();
+                context = new TargetBuildContext(AppContext.BaseDirectory);
+                assembly = context.LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, "Puck.SdfVm.dll"));
+            }
             var target = new TargetTypes(
                 Closure: RequiredType(assembly, "Puck.SdfVm.SdfMeshBakeClosure"),
                 Kernels: RequiredType(assembly, "Puck.SdfVm.SdfKernelSet"),

@@ -427,8 +427,11 @@ public static class AssemblePlayerCommand {
 
                 var backend = WorldBackendTokens.Token(backend: PlayerAssembly.BackendOf(rid: rid));
 
-                if (!ChannelCachesCommand.TryIdentity(backend: backend, folder: from, identity: out var baked, why: out var why)) { throw new InvalidOperationException(message: $"{CliPaths.ToDisplay(fullPath: from)} {why}."); }
-                if (!ChannelCachesCommand.TryIdentity(backend: backend, folder: output, identity: out var drawn, readWith: from, why: out why)) { throw new InvalidOperationException(message: $"{CliPaths.ToDisplay(fullPath: output)} {why}."); }
+                foreach (var folder in (string[])[from, output]) {
+                    if (!ChannelCachesCommand.TryIdentity(backend: backend, folder: folder, identity: out _, why: out var why)) { throw new InvalidOperationException(message: $"{CliPaths.ToDisplay(fullPath: folder)} {why}."); }
+                }
+                _ = ChannelCachesCommand.TryIdentity(backend: backend, folder: from, identity: out var baked, why: out _);
+                _ = ChannelCachesCommand.TryIdentity(backend: backend, folder: output, identity: out var drawn, why: out _);
                 if (baked != drawn) { throw new InvalidOperationException(message: $"the {rid} build bakes {backend} meshes under another identity than this machine's build of the same sources, so one of the two was not built from them."); }
 
                 var set = ChannelCachesCommand.SetDirectory(folder: from, identity: baked);
