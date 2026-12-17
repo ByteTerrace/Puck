@@ -40,6 +40,7 @@ public sealed class CodeAnalysisLawTests {
     [Fact]
     public async Task AGeneratorSeesTheCurrentGeneratedConstantsOfItsDependency() {
         using var scratch = await CodeScratchSolution.CreateAsync();
+
         scratch.Write(name: "src/Lib/Lib.csproj", text: """
             <Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
               <ProjectReference Include="../Gen/Gen.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
@@ -65,6 +66,7 @@ public sealed class CodeAnalysisLawTests {
         await scratch.RestoreAsync();
         using var analysis = new CodeAnalysis(target: scratch.Target);
         var token = TestContext.Current.CancellationToken;
+
         Assert.Equal(actual: (await analysis.AnswerAsync(cancellationToken: token, mayBuild: true, query: scratch.References(name: "Read0"))).ExitCode, expected: 0);
         scratch.Replace(from: "Zero = 0", name: "src/Lib/Counter.cs", to: "Zero = 1");
         var query = scratch.References(name: "Read1");
@@ -72,12 +74,14 @@ public sealed class CodeAnalysisLawTests {
 
         scratch.Forget();
         var cold = await AnswerAsync(query: query, scratch: scratch);
+
         Assert.Equal(actual: cold.ExitCode, expected: 0);
         Assert.Equal(actual: Spell(answer: warm), expected: Spell(answer: cold));
     }
     [Fact]
     public async Task UnicodeIdentifiersSurviveEveryCandidateFilter() {
         using var scratch = await CodeScratchSolution.CreateAsync();
+
         File.WriteAllText(path: scratch.PathOf(name: "src/Lib/Escaped.cs"), contents: """public class \U00000045scaped { }""", encoding: System.Text.Encoding.Unicode);
         scratch.Write(name: "src/App/Caller.cs", text: "public class Caller { public void Call() { _ = new Es\u200Dcaped(); } }");
         using var analysis = new CodeAnalysis(target: scratch.Target);

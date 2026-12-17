@@ -125,7 +125,6 @@ internal sealed class TypeReach {
             }
         }
     }
-
     public bool MayReach(ProjectId projectId, CodeFile file, Func<CodeFile, bool> usesCarrier) {
         if (FellBack || m_fallbackProjects.Contains(item: projectId) || m_directPaths.Contains(item: file.Path)) { return true; }
         if (m_carrierNames.Count == 0) { return false; }
@@ -138,7 +137,7 @@ internal sealed class TypeReach {
 
         foreach (var doc in docs) {
             var symbols = ((doc.Project.ParseOptions as CSharpParseOptions)?.PreprocessorSymbolNames ?? []);
-            var match = seen.Find(entry => entry.Symbols.SetEquals(other: symbols));
+            var match = seen.Find(match: entry => entry.Symbols.SetEquals(other: symbols));
 
             if (match.Doc is not null) {
                 match.Projects.Add(item: doc.Project.Id);
@@ -159,13 +158,13 @@ internal sealed class TypeReach {
         HashSet<string>? localCarrierTypes = null;
 
         foreach (var directive in root.DescendantNodes(descendIntoChildren: static node => (node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax)).OfType<UsingDirectiveSyntax>()) {
-            var target = ((SyntaxNode?)directive.NamespaceOrType ?? directive.Name);
+            var target = (((SyntaxNode?)directive.NamespaceOrType) ?? directive.Name);
 
-            if (!SpellsAny(node: target, names: carrierTypes)) { continue; }
+            if (!SpellsAny(names: carrierTypes, node: target)) { continue; }
             if (directive.GlobalKeyword.IsKind(kind: SyntaxKind.GlobalKeyword)) {
                 if (directive.StaticKeyword.IsKind(kind: SyntaxKind.StaticKeyword)) {
                     foreach (var id in variantProjects) { _ = nextFallbacks.TryAdd(key: id, value: 0); }
-                } else if (directive.Alias is { Name.Identifier.ValueText: { } alias } && !carrierTypes.Contains(item: alias)) {
+                } else if ((directive.Alias is { Name.Identifier.ValueText: { } alias }) && !carrierTypes.Contains(item: alias)) {
                     _ = nextTypes.TryAdd(key: alias, value: 0);
                 }
             } else if (!staticOnly && (directive.Alias is { Name.Identifier.ValueText: { } localAlias }) && !carrierTypes.Contains(item: localAlias)) {
@@ -180,7 +179,7 @@ internal sealed class TypeReach {
             if (node is DelegateDeclarationSyntax del) {
                 if (SpellsAny(node: del.ReturnType, names: effectiveTypes) ||
                     SpellsAny(node: del.ParameterList, names: effectiveTypes) ||
-                    del.ConstraintClauses.Any(predicate: clause => SpellsAny(node: clause, names: effectiveTypes))) {
+                    del.ConstraintClauses.Any(predicate: clause => SpellsAny(names: effectiveTypes, node: clause))) {
                     _ = nextTypes.TryAdd(key: del.Identifier.ValueText, value: 0);
                 }
                 continue;
@@ -188,8 +187,8 @@ internal sealed class TypeReach {
             if (node is not BaseTypeDeclarationSyntax typeDecl) { continue; }
             var isPartial = ((typeDecl is TypeDeclarationSyntax partialCheck) && partialCheck.Modifiers.Any(kind: SyntaxKind.PartialKeyword));
             var typeMatches = (SpellsAny(node: typeDecl.BaseList, names: effectiveTypes) ||
-                ((typeDecl is TypeDeclarationSyntax td) && (SpellsAny(node: td.ParameterList, names: effectiveTypes) || td.ConstraintClauses.Any(predicate: clause => SpellsAny(node: clause, names: effectiveTypes)))) ||
-                (isPartial && SpellsAny(node: typeDecl, names: effectiveTypes)));
+                ((typeDecl is TypeDeclarationSyntax td) && (SpellsAny(node: td.ParameterList, names: effectiveTypes) || td.ConstraintClauses.Any(predicate: clause => SpellsAny(names: effectiveTypes, node: clause)))) ||
+                (isPartial && SpellsAny(names: effectiveTypes, node: typeDecl)));
 
             if (typeMatches) { _ = nextTypes.TryAdd(key: typeDecl.Identifier.ValueText, value: 0); }
             if ((typeDecl is RecordDeclarationSyntax { ParameterList: { } recParams }) && !IsPrivateType(type: typeDecl)) {
@@ -235,13 +234,13 @@ internal sealed class TypeReach {
         }
     }
     private static bool SpellsAny(SyntaxNode? node, HashSet<string> names) =>
-        (node is not null) && node.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().Any(predicate: name => names.Contains(item: name.Identifier.ValueText));
+        ((node is not null) && node.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().Any(predicate: name => names.Contains(item: name.Identifier.ValueText)));
     private static bool SignatureHasType(MemberDeclarationSyntax member, HashSet<string> names) => member
         .DescendantNodes(descendIntoChildren: static node => (node is not (BlockSyntax or ArrowExpressionClauseSyntax or AccessorListSyntax or EqualsValueClauseSyntax)))
         .OfType<SimpleNameSyntax>()
         .Any(predicate: name => names.Contains(item: name.Identifier.ValueText));
     private static bool IsPrivateType(BaseTypeDeclarationSyntax type) =>
-        type.Modifiers.Any(kind: SyntaxKind.PrivateKeyword) && !type.Modifiers.Any(kind: SyntaxKind.ProtectedKeyword);
+        (type.Modifiers.Any(kind: SyntaxKind.PrivateKeyword) && !type.Modifiers.Any(kind: SyntaxKind.ProtectedKeyword));
     private static bool IsPrivateMember(MemberDeclarationSyntax member) {
         var modifiers = member.Modifiers;
 

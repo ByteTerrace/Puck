@@ -264,7 +264,6 @@ public sealed partial class ProjectFactsSet {
         }
         return globs;
     }
-
     private static Regex? LeafPattern(string leaf) {
         var prefixed = false;
 

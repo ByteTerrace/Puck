@@ -33,8 +33,8 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
     private long m_held;
     private long m_warm;
-
     private CancellationTokenSource? m_warmStop;
+
     private Task m_warming = Task.CompletedTask;
 
     private static long PrivateBytes() {
@@ -42,14 +42,13 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
         return process.PrivateMemorySize64;
     }
-
     // An idle service can see no collections for minutes. Use live host readings as well.
     private static (long Limit, bool Strained) Room(long held) {
         var memory = GC.GetGCMemoryInfo();
 
         var free = (Puck.Hosting.HostMemory.AdmissibleBytes() ?? Math.Max(val1: 0, val2: (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes)));
 
-        return (CodeServiceLifetime.LimitOf(free: free, held: held), Puck.Hosting.HostMemory.LowMemorySignaled() || (memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes));
+        return (CodeServiceLifetime.LimitOf(free: free, held: held), (Puck.Hosting.HostMemory.LowMemorySignaled() || (memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes)));
     }
 
     /// <summary>Serves until its life ends.</summary>
@@ -137,9 +136,10 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                         }
                         if (trim) {
                             var held = PrivateBytes();
+
                             var (limit, strained) = Room(held: held);
 
-                            if ((strained || (held > limit)) && (Interlocked.CompareExchange(location1: ref m_collecting, value: 1, comparand: 0) == 0)) {
+                            if ((strained || (held > limit)) && (Interlocked.CompareExchange(comparand: 0, location1: ref m_collecting, value: 1) == 0)) {
                                 _ = Task.Run(action: () => {
                                     try {
                                         GiveBack();
@@ -190,6 +190,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     private void Warm() {
         lock (m_lock) {
             var held = PrivateBytes();
+
             var (limit, strained) = Room(held: held);
 
             m_holding = CodeServiceHolding.Compiled;
@@ -204,6 +205,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                             jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)),
                             mayContinue: () => {
                                 var current = PrivateBytes();
+
                                 var (budget, pressure) = Room(held: current);
 
                                 return (!pressure && (current < ((budget * 3) / 4)));
@@ -224,6 +226,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     private CodeServiceStatus Describe() {
         lock (m_lock) {
             using var process = System.Diagnostics.Process.GetCurrentProcess();
+
             return new CodeServiceStatus(
                 Answered: m_answered,
                 Build: m_build,
@@ -287,6 +290,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                 // Do not discard an answer for its temporary allocations before settling it.
                 if (!settled && (idle <= Look)) { continue; }
                 var held = PrivateBytes();
+
                 var (limit, strained) = Room(held: held);
 
                 switch (CodeServiceLifetime.Next(condition: new CodeServiceCondition(

@@ -29,12 +29,13 @@ public static partial class CodeText {
     public static bool Spells(CodeFile file, string text) {
         Span<byte> buffer = stackalloc byte[256];
 
-        var literal = (Encoding.UTF8.TryGetBytes(chars: text, bytes: buffer, bytesWritten: out var length)
+        var literal = (Encoding.UTF8.TryGetBytes(bytes: buffer, bytesWritten: out var length, chars: text)
             ? file.Content.AsSpan().IndexOf(value: buffer[..length])
             : file.Content.AsSpan().IndexOf(value: Encoding.UTF8.GetBytes(s: text)));
 
         return ((literal >= 0) || Spellings.GetValue(derive: Alternate, key: file).Contains(comparisonType: StringComparison.Ordinal, value: text));
     }
+
     // Match inside inactive branches and documentation too. Retain another spelling only for files
     // that need it. An escape in a string need not make the project a candidate for every name.
     [GeneratedRegex(pattern: @"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})|\p{Cf}")]
@@ -49,7 +50,7 @@ public static partial class CodeText {
             if (match.Length == 1) { return string.Empty; }
             var code = uint.Parse(s: match.ValueSpan[2..], style: NumberStyles.HexNumber, provider: CultureInfo.InvariantCulture);
 
-            if (!Rune.TryCreate(value: code, result: out var rune)) { return match.Value; }
+            if (!Rune.TryCreate(result: out var rune, value: code)) { return match.Value; }
             return ((Rune.GetUnicodeCategory(value: rune) == UnicodeCategory.Format) ? string.Empty : rune.ToString());
         });
 
@@ -60,11 +61,11 @@ public static partial class CodeText {
         if (bytes.StartsWith(value: Encoding.UTF8.Preamble)) { bytes = bytes[Encoding.UTF8.Preamble.Length..]; }
         if (!System.Text.Unicode.Utf8.IsValid(value: bytes)) { return false; }
         while (!bytes.IsEmpty) {
-            var next = bytes.IndexOfAnyInRange(lowInclusive: ((byte)0x80), highInclusive: byte.MaxValue);
+            var next = bytes.IndexOfAnyInRange(highInclusive: byte.MaxValue, lowInclusive: ((byte)0x80));
 
             if (next < 0) { return true; }
             bytes = bytes[next..];
-            if ((Rune.DecodeFromUtf8(source: bytes, result: out var rune, bytesConsumed: out var consumed) != System.Buffers.OperationStatus.Done) ||
+            if ((Rune.DecodeFromUtf8(bytesConsumed: out var consumed, result: out var rune, source: bytes) != System.Buffers.OperationStatus.Done) ||
                 (Rune.GetUnicodeCategory(value: rune) == UnicodeCategory.Format)) { return false; }
             bytes = bytes[consumed..];
         }

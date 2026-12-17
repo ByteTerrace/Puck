@@ -118,11 +118,13 @@ internal sealed class AnatomyIndex {
 
         return lines.Count;
     }
+
     internal static bool IsState(ISymbol symbol) => symbol switch {
         IFieldSymbol field => (!field.IsConst && !(field.IsStatic && field.IsReadOnly) && !field.IsImplicitlyDeclared && (field.ContainingType?.TypeKind != TypeKind.Enum)),
         IPropertySymbol property => (!(property.IsStatic && (property.SetMethod is null)) && (property.ContainingType is { } type) && type.GetMembers().OfType<IFieldSymbol>().Any(predicate: field => SymbolEqualityComparer.Default.Equals(x: field.AssociatedSymbol, y: property))),
         _ => false,
     };
+
     // The use one name makes of the state it names. An element or a member of it that is assigned counts as a write of it:
     // the state is what changed, whichever part was named.
     private static AnatomyUse UseOf(SimpleNameSyntax name) {
@@ -574,12 +576,13 @@ internal sealed class AnatomyScope {
         }));
 
     private static bool IsAllStatic(INamedTypeSymbol type) =>
-        type.IsStatic && type.GetTypeMembers().Where(predicate: static nested => (nested.DeclaredAccessibility != Accessibility.Private)).All(predicate: IsAllStatic);
+        (type.IsStatic && type.GetTypeMembers().Where(predicate: static nested => (nested.DeclaredAccessibility != Accessibility.Private)).All(predicate: IsAllStatic));
     private void AddNames(INamedTypeSymbol type) {
         _ = m_types.Add(item: type.Name);
         _ = Names.Add(item: type.Name);
         if (type.Name.EndsWith(comparisonType: StringComparison.Ordinal, value: "Attribute")) { _ = Names.Add(item: type.Name[..^"Attribute".Length]); }
         var held = type.GetMembers().Where(predicate: AnatomyIndex.IsState).Select(selector: static member => member.Name).ToHashSet(comparer: StringComparer.OrdinalIgnoreCase);
+
         foreach (var member in type.GetMembers()) {
             // Callers outside the family cannot name private members or private nested types; the family itself reads whole.
             if (member.DeclaredAccessibility == Accessibility.Private) { continue; }

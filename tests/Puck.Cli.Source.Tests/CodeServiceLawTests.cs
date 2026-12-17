@@ -128,7 +128,7 @@ public sealed partial class CodeServiceLawTests {
         var running = await StartAsync(scratch: scratch, stop: stop.Token);
 
         // Being able to list pipe names does not prove access to a checkout's service record.
-        await using (var unknown = OperatingSystem.IsWindows() ? ConnectConfined(name: CodeServiceWire.PipeOf(build: CodeServiceWire.Build, target: scratch.Target)) : throw new PlatformNotSupportedException()) {
+        await using (var unknown = (OperatingSystem.IsWindows() ? ConnectConfined(name: CodeServiceWire.PipeOf(build: CodeServiceWire.Build, target: scratch.Target)) : throw new PlatformNotSupportedException())) {
             await CodeServiceWire.SendAsync(cancellationToken: Token, message: new CodeServiceRequest { Reader = "wrong", Status = true }, stream: unknown);
             _ = await Assert.ThrowsAnyAsync<IOException>(testCode: () => CodeServiceWire.ReceiveAsync<CodeServiceReply>(cancellationToken: Token, stream: unknown));
         }
@@ -261,6 +261,7 @@ public sealed partial class CodeServiceLawTests {
         await using var pipe = (OperatingSystem.IsWindows() ? ConnectConfined(name: CodeServiceWire.PipeOf(build: CodeServiceWire.Build, target: scratch.Target)) : throw new PlatformNotSupportedException());
 
         var record = CodeServiceRecord.Read(store: CodeWorkspace.StoreOf(root: scratch.Root))!;
+
         await CodeServiceWire.SendAsync(cancellationToken: Token, message: request with { Reader = record.Reader }, stream: pipe);
         while (true) {
             var reply = await CodeServiceWire.ReceiveAsync<CodeServiceReply>(cancellationToken: Token, stream: pipe);

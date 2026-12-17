@@ -14,14 +14,14 @@ public sealed record CodeFile(string Path, Sha256Digest Digest, byte[] Content) 
     private long m_verifiedUtcTicks;
 
     internal long Length { get; init; } = -1;
-    internal long WrittenTicks { get; init; }
     internal long VerifiedUtcTicks => Volatile.Read(location: ref m_verifiedUtcTicks);
+    internal long WrittenTicks { get; init; }
 
     internal void MarkVerified(long utcTicks) => Volatile.Write(location: ref m_verifiedUtcTicks, value: utcTicks);
 
     public bool Equals(CodeFile? other) =>
-        ReferenceEquals(objA: this, objB: other) ||
-        ((other is not null) && (Path == other.Path) && (Digest == other.Digest) && ReferenceEquals(objA: Content, objB: other.Content));
+        (ReferenceEquals(objA: this, objB: other) ||
+        ((other is not null) && (Path == other.Path) && (Digest == other.Digest) && ReferenceEquals(objA: Content, objB: other.Content)));
     public override int GetHashCode() => HashCode.Combine(value1: Path, value2: Digest);
 }
 /// <summary>The tree kept changing while it was read, so no one state of it can be answered for.</summary>
@@ -249,7 +249,7 @@ public sealed class CodeTree {
             }
             var digest = Sha256Digest.Compute(content: buffer.AsSpan(length: total, start: 0));
 
-            if (previous is not null && (previous.Digest == digest)) {
+            if ((previous is not null) && (previous.Digest == digest)) {
                 if ((previous.Length == length) && (previous.WrittenTicks == written)) {
                     previous.MarkVerified(utcTicks: readStartedUtcTicks);
                     return previous;
@@ -293,6 +293,7 @@ public sealed class CodeTree {
 
             return m_directories[path] = real;
         }
+
         private static string Target(FileSystemInfo info) {
             try {
                 return ((info.Exists && ((info.Attributes & FileAttributes.ReparsePoint) != 0)) ? (info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? info.FullName) : info.FullName);
