@@ -10,6 +10,7 @@ using Xunit;
 namespace Puck.Mcp.Tests;
 
 // The real front and worker speak MCP on pipes. Only the checkout operations are substituted.
+[Collection("Operator test runs")]
 public sealed class OperatorStdioLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(seconds: 30);
