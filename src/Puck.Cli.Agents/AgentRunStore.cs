@@ -60,9 +60,10 @@ public sealed record AgentLegSpec(string Cli, string? Model = null, string? Effo
     public override string ToString() => ((Effort is not null) ? $"{Cli}:{Model}:{Effort}" : ((Model is not null) ? $"{Cli}:{Model}" : Cli));
 }
 
-/// <summary>Why a run's relay did not fire: the run's leg changed nothing (the relay converged) or the relay ran its most
-/// legs. Written once, by the supervisor that held it.</summary>
-/// <param name="Reason"><c>converged</c> or <c>max-legs</c>.</param>
+/// <summary>Why a run's relay did not fire: the run's leg changed nothing (the relay converged, when the leg succeeded), or
+/// the relay ran its most legs. Written once, by whoever held it.</summary>
+/// <param name="Reason"><c>converged</c>; <c>failed</c> or <c>timed-out</c> for a leg that changed nothing without
+/// succeeding; or <c>max-legs</c>.</param>
 /// <param name="HeldUtc">When it was held.</param>
 public sealed record AgentRelayHold(string Reason, DateTimeOffset HeldUtc);
 

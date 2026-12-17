@@ -271,9 +271,9 @@ public static class AgentsCommand {
 
         command.Detail(detail: """
             Use: puck agents stats [--runs] [--json]
-            Reads every run in the store. Each run is counted under the model and effort it was asked for, or
-            under default (with the model its CLI's stream reported, where it reports one) when it was asked for
-            none. Tokens are the CLI's own counts, cache reads included. A run's changes are the commits and lines
+            Reads every run in the store. Each run is counted under the model its CLI's stream reported running
+            (Claude Code's and Antigravity's do; Codex's does not), else the one it was asked for, else default;
+            and under the effort it was asked for, or default. Tokens are the CLI's own counts, cache reads included. A run's changes are the commits and lines
             from its start to the start of the next run in its worktree (or its head); "taken over after" counts
             the runs some later run in the same worktree followed, and how many lines that later run changed; a
             converged leg is a relay leg that ended succeeded without a commit. It recommends nothing and reads no
@@ -320,9 +320,11 @@ public static class AgentsCommand {
             can be relayed in turn.
             A plan relays on by itself: each --then leg follows the one before it, and fires only if that leg
             changed something (made a commit); --cycle repeats the legs until one changes nothing, bounded by
-            --max-legs. The relay's status says why it stopped (held: converged or max-legs). The baton tells
-            each leg its run's name and what its CLI's environment needs (Antigravity's sandbox bypass, Codex's
-            sandbox and its puck_agent_* tools).
+            --max-legs. Every plan leg gets the note and the timeout; arguments after -- reach the next leg
+            only. The relay's status says why it stopped: held converged (a leg succeeded without a commit),
+            failed or timed-out (a leg ended so without a commit), or max-legs. The baton tells each leg its
+            run's name and what its CLI's environment needs (Antigravity's sandbox bypass, Codex's sandbox and
+            its puck_agent_* tools).
             Exit codes: 0 relayed (with --wait: the next leg's first turn succeeded); 1 with --wait, it ended
             without succeeding; 2 refused (no such run, an unknown or missing CLI, a relay already asked, or a
             run already named --name).

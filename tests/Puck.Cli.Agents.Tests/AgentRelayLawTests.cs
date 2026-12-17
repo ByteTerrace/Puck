@@ -9,33 +9,15 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentRelayLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private sealed class Launcher(AgentRunStore store) : IAgentLauncher {
-        public bool Installed(AgentCli cli) => true;
-        public Task LaunchAsync(AgentRunRecord run, int turn, string? session, int? timeoutMinutes) {
-            Assert.True(store.TryWriteTurn(id: run.Id, turn: new AgentTurnRecord(Turn: turn, CreatedUtc: DateTimeOffset.UtcNow,
-                Session: session, TimeoutMinutes: timeoutMinutes, SupervisorId: int.MaxValue, SupervisorStartTicks: 0, Detached: true)));
-            store.Beat(id: run.Id, turn: turn, at: DateTimeOffset.UtcNow);
-            return Task.CompletedTask;
-        }
-    }
-
-    private static void End(AgentRunStore store, string id, string stream = "first") {
-        var turn = store.LastTurn(id: id);
-
-        File.WriteAllText(path: store.EventsOf(id: id, turn: turn), contents: AgentStreams.Text(cli: store.Run(id: id)!.Cli, name: stream));
-        Assert.True(store.TryWriteEnd(id: id, turn: turn, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null)));
-    }
-    private static JsonObject Status(AgentAnswer answer) {
-        Assert.Null(answer.Refusal);
-        return Assert.IsType<JsonObject>(answer.Status);
-    }
+    private static void End(AgentRunStore store, string id, string stream = "first") => StandInLauncher.End(store: store, id: id, stream: stream);
+    private static JsonObject Status(AgentAnswer answer) => StandInLauncher.Status(answer: answer);
 
     [Fact]
     public async Task A_relay_waits_for_the_turn_and_fires_once_with_the_finished_work() {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
         var store = scratch.Store;
-        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new Launcher(store: store));
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
 
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "before the goal");
@@ -87,7 +69,7 @@ public sealed class AgentRelayLawTests {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
         var store = scratch.Store;
-        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new Launcher(store: store));
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
 
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "baseline");
@@ -123,5 +105,113 @@ public sealed class AgentRelayLawTests {
         Assert.Equal(["one", "two", "two-agy"], legs.Select(leg => leg!["id"]!.GetValue<string>()));
         Assert.Equal([0, 1, commit ? 1 : 0], legs.Select(leg => leg!["commits"]!.GetValue<int>()));
         Assert.Equal(converged, relay["converged"]!.GetValue<bool>());
+    }
+
+    [Theory]
+    [InlineData("first", "converged", true)]
+    [InlineData("failed", "failed", false)]
+    public async Task A_plan_relays_each_leg_only_while_the_leg_before_it_made_a_commit(string stream, string held, bool converged) {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Make waits scriptable."), cancellationToken: Token));
+        var asked = Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Note: "Keep stdout one JSON object.", TimeoutMinutes: 9, Extra: ["--flag"], Then: [new AgentLegSpec(Cli: "agy", Model: "m", Effort: "e"), new AgentLegSpec(Cli: "claude")]), cancellationToken: Token));
+        var next = asked["relay"]!["next"]!;
+
+        Assert.Equal(["agy:m:e", "claude"], next["then"]!.AsArray().Select(leg => leg!.GetValue<string>()));
+        Assert.False(next["onlyIfChanged"]!.GetValue<bool>());
+        checkout.Write(name: "file", text: "progress on stderr");
+        checkout.Commit(message: "print wait progress on stderr");
+        End(store: store, id: "one");
+        Status((await runs.FireRelayAsync(id: "one", cancellationToken: Token))!);
+        var planned = store.Relay(id: "two")!;
+
+        Assert.Equal(("agy", "m", "e", "two-agy", true), (planned.Cli, planned.Model, planned.Effort, planned.Next, planned.WhenChanged));
+        Assert.Equal([new AgentLegSpec(Cli: "claude")], planned.Then);
+        Assert.Empty(planned.Extra);
+        var baton = File.ReadAllText(path: store.PromptOf(id: "two", turn: 1));
+
+        Assert.Contains("as run two.", baton);
+        Assert.Contains(AgentCli.Codex.BatonHint!, baton);
+        Assert.Contains("Keep stdout one JSON object.", baton);
+        checkout.Write(name: "file", text: "parsed by json readers");
+        checkout.Commit(message: "keep stdout one status object");
+        End(store: store, id: "two");
+        Status((await runs.FireRelayAsync(id: "two", cancellationToken: Token))!);
+        var third = store.Run(id: "two-agy")!;
+
+        Assert.Equal(("agy", "m", "e"), (third.Cli, third.Model, third.Effort));
+        Assert.Empty(third.Extra);
+        Assert.Equal(9, store.Turn(id: "two-agy", turn: 1)!.TimeoutMinutes);
+        baton = File.ReadAllText(path: store.PromptOf(id: "two-agy", turn: 1));
+        Assert.Contains("You are leg 3 of a relay, as run two-agy.", baton);
+        Assert.Contains(AgentCli.Antigravity.BatonHint!, baton);
+        Assert.Contains("Keep stdout one JSON object.", baton);
+        Assert.Contains("keep stdout one status object", baton);
+        Assert.Equal("two-agy-claude", store.Relay(id: "two-agy")!.Next);
+        End(store: store, id: "two-agy", stream: stream);
+        Assert.Null(await runs.FireRelayAsync(id: "two-agy", cancellationToken: Token));
+        Assert.Null(store.Run(id: "two-agy-claude"));
+        Assert.Equal(held, store.RelayHold(id: "two-agy")?.Reason);
+        var status = (await runs.StatusAsync(id: "one", cancellationToken: Token))!;
+        var relay = status["relay"]!;
+
+        Assert.Equal(["one", "two", "two-agy"], relay["legs"]!.AsArray().Select(leg => leg!["id"]!.GetValue<string>()));
+        Assert.Null(relay["next"]);
+        Assert.Equal(held, relay["held"]!.GetValue<string>());
+        Assert.Equal(converged, relay["converged"]!.GetValue<bool>());
+        Assert.Null(await runs.FireRelayAsync(id: "two-agy", cancellationToken: Token));
+    }
+
+    [Fact]
+    public async Task A_cycle_needs_a_bound_and_holds_at_its_most_legs() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Cover every verb."), cancellationToken: Token));
+        End(store: store, id: "one");
+        var unbounded = await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Cycle: true), cancellationToken: Token);
+
+        Assert.Contains("--max-legs", unbounded.Refusal);
+        Assert.Null(store.Relay(id: "one"));
+        Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Cycle: true, MaxLegs: 3), cancellationToken: Token));
+        Assert.NotNull(store.Turn(id: "two", turn: 1));
+        Assert.Equal(("codex", "two-codex", true, true), (store.Relay(id: "two")!.Cli, store.Relay(id: "two")!.Next, store.Relay(id: "two")!.Cycle, store.Relay(id: "two")!.WhenChanged));
+        checkout.Write(name: "file", text: "status covered");
+        checkout.Commit(message: "cover status");
+        End(store: store, id: "two");
+        Status((await runs.FireRelayAsync(id: "two", cancellationToken: Token))!);
+        checkout.Write(name: "file", text: "wait covered");
+        checkout.Commit(message: "cover wait");
+        End(store: store, id: "two-codex");
+        Assert.Null(await runs.FireRelayAsync(id: "two-codex", cancellationToken: Token));
+        Assert.Null(store.Run(id: "two-codex-codex"));
+        var relay = (await runs.StatusAsync(id: "two-codex", cancellationToken: Token))!["relay"]!;
+
+        Assert.Equal(3, relay["legs"]!.AsArray().Count);
+        Assert.Equal("max-legs", relay["held"]!.GetValue<string>());
+        Assert.False(relay["converged"]!.GetValue<bool>());
+        Assert.Contains("ended: max-legs", AgentRuns.Describe(status: (await runs.StatusAsync(id: "two-codex", cancellationToken: Token))!));
+    }
+
+    [Theory]
+    [InlineData("codex", "codex", null, null)]
+    [InlineData("openai-codex:gpt", "codex", "gpt", null)]
+    [InlineData("agy::high", "agy", null, "high")]
+    [InlineData("claude:opus:max", "claude", "opus", "max")]
+    public void A_plan_leg_reads_and_writes_as_cli_model_effort(string text, string cli, string? model, string? effort) {
+        var leg = Assert.IsType<AgentLegSpec>(AgentLegSpec.Parse(text: text));
+
+        Assert.Equal(new AgentLegSpec(Cli: cli, Model: model, Effort: effort), leg);
+        Assert.Equal(leg, AgentLegSpec.Parse(text: leg.ToString()));
+        Assert.Null(AgentLegSpec.Parse(text: "nope:model"));
     }
 }

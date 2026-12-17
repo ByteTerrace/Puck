@@ -53,6 +53,19 @@ public sealed class AgentsVerbLawTests {
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: StoreRoot(), path2: Missing)));
     }
     [Fact]
+    public async Task Relay_reads_a_plan_and_refuses_a_leg_no_agent_answers_to_before_it_records_anything() {
+        var root = SuiteRoot.Create();
+        string[] relay = ["agents", "relay", Missing, "--cli", "codex"];
+
+        Assert.Empty(CliRoot.UsageErrors(result: root.Parse(args: [.. relay, "--then", "agy:m:e", "--then", "claude", "--cycle", "--max-legs", "4"])));
+        Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: [.. relay, "--cycle", "--max-legs", "1"])));
+        var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: [.. relay, "--then", "no-such-cli"]));
+
+        Assert.Equal(expected: 2, actual: exitCode);
+        Assert.Contains(expectedSubstring: "--then no-such-cli: names no CLI; one of agy, claude, codex.", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: StoreRoot(), path2: Missing)));
+    }
+    [Fact]
     public async Task Probe_refuses_a_CLI_no_agent_answers_to() {
         var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "probe", "--cli", "no-such-cli"]));
 

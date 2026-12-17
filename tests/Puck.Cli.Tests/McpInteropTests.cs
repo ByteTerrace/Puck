@@ -177,7 +177,7 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
+            ["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_stats", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
              "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );

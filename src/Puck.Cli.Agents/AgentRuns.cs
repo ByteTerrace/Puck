@@ -120,9 +120,12 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
     /// <returns>The next leg's answer, or <see langword="null"/> when there is no relay or it has already started.</returns>
     public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default) {
         if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is not { } relay) || (store.Run(id: relay.Next) is not null) || (store.RelayHold(id: id) is not null)) { return null; }
-        // A plan's leg fires only while the leg before it changed something, and never past the plan's most legs.
+        // A plan's leg fires only while the leg before it changed something, and never past the plan's most legs. A leg
+        // that changed nothing converged only if it succeeded; otherwise the hold names how it ended.
         if (relay.WhenChanged && (await LegCommitsAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false) == 0)) {
-            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "converged"), id: id);
+            var (ended, _) = State(id: id, turn: store.LastTurn(id: id));
+
+            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: ((ended == "succeeded") ? "converged" : ended)), id: id);
             return null;
         }
         if ((relay.MaxLegs is { } most) && (Legs(id: id).Count >= most)) {

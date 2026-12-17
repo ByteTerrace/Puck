@@ -9,8 +9,10 @@ namespace Puck.Mcp;
 /// <summary>One coding-agent turn to start in an existing directory or a new worktree.</summary>
 public sealed record OperatorAgentStart(string Cli, string Prompt, string? Worktree, string? NewWorktree, string? Base, string? Model, string? Effort, string? Name, int? TimeoutMinutes, IReadOnlyList<string> Args);
 
-/// <summary>The next run to take over a worktree and its goal.</summary>
-public sealed record OperatorAgentRelay(string Cli, string? Model, string? Effort, string? Name, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Args);
+/// <summary>The next run to take over a worktree and its goal, and the plan of legs after it: <c>Then</c> holds
+/// <c>cli[:model[:effort]]</c> legs, each fired only if the leg before it made a commit; <c>Cycle</c> repeats them, bounded
+/// by <c>MaxLegs</c>.</summary>
+public sealed record OperatorAgentRelay(string Cli, string? Model, string? Effort, string? Name, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Args, IReadOnlyList<string> Then, bool Cycle, int? MaxLegs);
 
 /// <summary>The shared service's JSON and description, or a refusal in Text when Data is null.</summary>
 public sealed record OperatorAgentAnswer(JsonObject? Data, string Text);
@@ -21,6 +23,7 @@ public sealed record OperatorAgents(
     Func<OperatorAgentStart, CancellationToken, Task<OperatorAgentAnswer>> Start,
     Func<string, OperatorAgentRelay, CancellationToken, Task<OperatorAgentAnswer>> Relay,
     Func<string, CancellationToken, Task<OperatorAgentAnswer>> Status,
+    Func<CancellationToken, Task<OperatorAgentAnswer>> Stats,
     Func<string, TimeSpan, CancellationToken, Task<OperatorAgentAnswer>> Wait,
     Func<string, string, int?, CancellationToken, Task<OperatorAgentAnswer>> Send,
     Func<string, Task<OperatorAgentAnswer>> Stop
@@ -64,7 +67,11 @@ public sealed record OperatorAgents(
             "legs":{"type":"array","items":{"type":"object","properties":{
               "id":{"type":"string"},"cli":{"type":"string"},"state":{"type":"string"},"commits":{"type":["integer","null"]}
             },"required":["id","cli","state","commits"]}},
-            "next":{"type":["object","null"],"properties":{"id":{"type":"string"},"cli":{"type":"string"},"waiting":{"type":"boolean"}},"required":["id","cli","waiting"]},
+            "next":{"type":["object","null"],"properties":{
+              "id":{"type":"string"},"cli":{"type":"string"},"waiting":{"type":"boolean"},"onlyIfChanged":{"type":"boolean"},
+              "then":{"type":"array","items":{"type":"string"}},"cycle":{"type":"boolean"},"maxLegs":{"type":["integer","null"]}
+            },"required":["id","cli","waiting"]},
+            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","max-legs",null]},
             "converged":{"type":"boolean"}
           },"required":["legs","next","converged"]},
           "files":{"type":"object","properties":{"prompt":{"type":"string"},"events":{"type":"string"},"stderr":{"type":"string"},"supervisor":{"type":"string"}},"required":["prompt","events","stderr","supervisor"]}
@@ -92,6 +99,28 @@ public sealed record OperatorAgents(
         },"required":["machine","clis","runs"]}
         """);
 
+    // Stats counts each run under the model and effort it was asked for, or default; tokens are each CLI's own counts.
+    private static readonly JsonElement StatsOutput = McpOutput.Schema(schema: """
+        {"type":"object","properties":{
+          "store":{"type":"string"},
+          "runs":{"type":"array","items":{"type":"object","properties":{
+            "id":{"type":"string"},"cli":{"type":"string"},"model":{"type":"string"},"modelAsked":{"type":["string","null"]},
+            "effort":{"type":"string"},"relayOf":{"type":["string","null"]},"state":{"type":"string"},"turns":{"type":"integer"},
+            "minutes":{"type":"number"},"inputTokens":{"type":"integer"},"outputTokens":{"type":"integer"},
+            "commits":{"type":["integer","null"]},"linesChanged":{"type":["integer","null"]},"converged":{"type":"boolean"},
+            "sharedWorktree":{"type":"boolean"},"createdUtc":{"type":"string"},
+            "followedBy":{"type":"object","properties":{"id":{"type":"string"},"cli":{"type":"string"},"commits":{"type":["integer","null"]},"linesChanged":{"type":["integer","null"]}},"required":["id","cli"]}
+          },"required":["id","cli","model","effort","state","turns","minutes","converged","sharedWorktree"]}},
+          "groups":{"type":"array","items":{"type":"object","properties":{
+            "cli":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"runs":{"type":"integer"},
+            "states":{"type":"object","additionalProperties":{"type":"integer"}},"medianMinutes":{"type":"number"},
+            "inputTokens":{"type":"integer"},"outputTokens":{"type":"integer"},"commits":{"type":"integer"},
+            "linesChanged":{"type":"integer"},"sharedWorktreeRuns":{"type":"integer"},"followedRuns":{"type":"integer"},
+            "linesChangedAfter":{"type":"integer"},"convergedLegs":{"type":"integer"}
+          },"required":["cli","model","effort","runs","states"]}}
+        },"required":["store","runs","groups"]}
+        """);
+
     private sealed record Operation(string Name, string Title, string Description, McpInput Input, bool ReadOnly, Func<OperatorAgents, McpArguments, CancellationToken, Task<OperatorAgentAnswer>> Invoke);
     private static readonly Operation[] Operations = [
         new("puck_agents", "List coding agents and runs", "Probe this machine's coding CLIs, models, hardware and load. runs.all lists every run's brief status.", new(
@@ -111,18 +140,24 @@ public sealed record OperatorAgents(
             Effort: read.Text(name: "effort"), Name: read.Text(name: "name"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
             Args: Strings(read: read, name: "args")
         ), token)),
-        new("puck_agent_relay", "Relay an agent run", "Hand the work to a new run in the same worktree when this turn ends, or immediately if it has ended. Returns the source run's status and relay chain. Each run accepts one relay. If the outcome is unknown, check puck_agent_status before retrying.", new(
+        new("puck_agent_relay", "Relay an agent run", "Hand the work to a new run in the same worktree when this turn ends, or immediately if it has ended. A plan (then, cycle, maxLegs) relays on by itself while each leg makes a commit. Returns the source run's status and relay chain. Each run accepts one relay. If the outcome is unknown, check puck_agent_status before retrying.", new(
             Id, Cli, Model, Effort,
             McpParameter.Text(name: "name", description: "Unique next run id. Defaults to a name derived from this run and the next CLI."),
             McpParameter.Text(name: "note", description: "Add a note to the goal, previous hand-off and commits in the next leg's prompt."),
-            TimeoutMinutes, Args
+            TimeoutMinutes, Args,
+            Strings(name: "then", description: "Further legs after the next one, in order, each cli[:model[:effort]]. Each fires only if the leg before it made a commit."),
+            McpParameter.Flag(name: "cycle", description: "Repeat the next leg and every then leg until a leg makes no commit. Requires maxLegs."),
+            McpParameter.Integer(name: "maxLegs", description: "The most legs the relay runs, its first included.", minimum: 2, maximum: int.MaxValue)
         ), false, static (agents, read, token) => agents.Relay(read.Text(name: "id")!, new OperatorAgentRelay(
             Cli: read.Text(name: "cli")!, Model: read.Text(name: "model"), Effort: read.Text(name: "effort"),
             Name: read.Text(name: "name"), Note: read.Text(name: "note"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
-            Args: Strings(read: read, name: "args")
+            Args: Strings(read: read, name: "args"), Then: Strings(read: read, name: "then"), Cycle: read.Flag(name: "cycle"),
+            MaxLegs: (int?)read.Integer(name: "maxLegs")
         ), token)),
         new("puck_agent_status", "Read agent status", "Read the latest turn's state, message, usage, commits, relay chain and log paths.", new(Id), true,
             static (agents, read, token) => agents.Status(read.Text(name: "id")!, token)),
+        new("puck_agent_stats", "Report agent run outcomes", "Report what every run in the store did, by CLI, model and effort: how runs ended, time, tokens, commits and lines changed, what the run that took over after them changed, and converged relay legs. Runs that shared a worktree at once are left out of change totals. It recommends nothing.", new(), true,
+            static (agents, _, token) => agents.Stats(token)),
         new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end. If state is running, call again with the same id.", new(
             Id, McpParameter.Integer(name: "timeoutMs", description: "How long this call waits in milliseconds. Expiry leaves the agent running.", minimum: 1, maximum: OperatorWorlds.MaxWaitMilliseconds, @default: DefaultWaitMilliseconds)
         ), true, static (agents, read, token) => agents.Wait(read.Text(name: "id")!, TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultWaitMilliseconds)), token)),
@@ -137,7 +172,7 @@ public sealed record OperatorAgents(
         Title = operation.Title,
         Description = $"{operation.Description} {Lifetime}",
         InputSchema = operation.Input.Schema,
-        OutputSchema = ((operation.Name == "puck_agents") ? ProbeOutput : StatusOutput),
+        OutputSchema = (operation.Name switch { "puck_agents" => ProbeOutput, "puck_agent_stats" => StatsOutput, _ => StatusOutput }),
         Annotations = new() {
             ReadOnlyHint = operation.ReadOnly,
             IdempotentHint = operation.ReadOnly,
