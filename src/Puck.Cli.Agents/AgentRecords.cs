@@ -40,6 +40,27 @@ public enum AgentHoldReason {
     [JsonStringEnumMemberName(name: "not-started")] NotStarted,
 }
 
+/// <summary>Identifies the CLI build that wrote a store record, so an older reader that does not understand a newer
+/// format names which checkout and revision to read it with instead of misreading it.</summary>
+/// <param name="Revision">The writer's build revision (with <c>dirty:&lt;tree&gt;</c> when dirty), or
+/// <see langword="null"/> when unstamped.</param>
+/// <param name="Checkout">The checkout directory the writer ran from, where <c>puck</c> runs a build speaking the
+/// format.</param>
+/// <param name="Build">The writer's published CLI directory, source key, or build revision.</param>
+public sealed record AgentStoreWriter(string? Revision = null, string? Checkout = null, string? Build = null);
+
+/// <summary>What the store root's <c>format</c> file records: the highest format version any writer has written there,
+/// and which build wrote it.</summary>
+/// <param name="Format">The store format version (<see cref="AgentRunStore.Format"/>).</param>
+/// <param name="Revision">The writer's build revision.</param>
+/// <param name="Checkout">The writer's checkout directory.</param>
+/// <param name="Build">The writer's published CLI directory, source key, or build revision.</param>
+public sealed record AgentStoreFormatRecord(int Format, string? Revision = null, string? Checkout = null, string? Build = null) {
+    /// <summary>Gets the writer named by this record.</summary>
+    [JsonIgnore]
+    public AgentStoreWriter Writer => new(Build: Build, Checkout: Checkout, Revision: Revision);
+}
+
 /// <summary>What a run is: written once when it starts and never changed.</summary>
 /// <param name="Id">The run's name, unique in the store.</param>
 /// <param name="Cli">The CLI.</param>
@@ -54,8 +75,11 @@ public enum AgentHoldReason {
 /// <param name="RelayOf">The run this one took the work over from, as the next leg of a relay; <see langword="null"/> for a
 /// run that began its own work.</param>
 /// <param name="Defaulted">Whether the model or effort came from the repository's defaults rather than the request.</param>
+/// <param name="Format">The store format version that wrote this run, or <see langword="null"/> for unversioned runs.</param>
+/// <param name="Writer">The CLI build that wrote this run.</param>
 public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IReadOnlyList<string> Extra, DateTimeOffset CreatedUtc, string Machine,
-    string? Model = null, string? Effort = null, string? BaseCommit = null, string? RelayOf = null, bool Defaulted = false);
+    string? Model = null, string? Effort = null, string? BaseCommit = null, string? RelayOf = null, bool Defaulted = false,
+    int? Format = null, AgentStoreWriter? Writer = null);
 
 /// <summary>One turn, claimed by whoever launches it before anything else of the turn is written. Its existence is the
 /// turn's: a second launcher of the same turn finds it taken.</summary>
@@ -63,7 +87,14 @@ public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IR
 /// <param name="CreatedUtc">When it was claimed, on the launcher's clock.</param>
 /// <param name="Session">The CLI session the turn continues, or <see langword="null"/> for the first turn.</param>
 /// <param name="TimeoutMinutes">The minutes after which its supervisor stops it, or <see langword="null"/> for none.</param>
-public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session = null, int? TimeoutMinutes = null);
+/// <param name="Format">The store format version that wrote this turn, or <see langword="null"/> for unversioned turns.</param>
+/// <param name="Writer">The CLI build that wrote this turn.</param>
+/// <param name="SupervisorId">Legacy format-1 supervisor process id, when stored inline in <c>turn-&lt;n&gt;.json</c>.</param>
+/// <param name="SupervisorStartTicks">Legacy format-1 supervisor start ticks.</param>
+/// <param name="Detached">Legacy format-1 supervisor detachment flag.</param>
+public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session = null, int? TimeoutMinutes = null,
+    int? Format = null, AgentStoreWriter? Writer = null,
+    int? SupervisorId = null, long? SupervisorStartTicks = null, bool? Detached = null);
 
 /// <summary>A turn's supervisor, written once by the launcher that started it.</summary>
 /// <param name="ProcessId">The supervisor process's id.</param>

@@ -6179,8 +6179,17 @@ continued and time limit), `turn-<n>.prompt.md`, `turn-<n>.supervisor.json`,
 `turn-<n>.process.json`, `turn-<n>.summary.json`, `turn-<n>.end.json`,
 `turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and `turn-<n>.supervisor.log`.
 The JSON records omit null members and name states and reasons by their wire
-names (`AgentEndReason`, `AgentHoldReason`). A torn record, a missing required
-field or an unknown enum value makes the record read as absent. A run's id
+names (`AgentEndReason`, `AgentHoldReason`). `run.json` and `turn-<n>.json`
+stamp `format` (`AgentRunStore.Format`, currently `2`) and `writer`
+(`AgentStoreWriter`: revision, checkout and build), and the store root records
+the highest written format in `.claude/agents/format` without downgrading a
+newer stamp. Format-1 runs (inline supervisor fields in `turn-<n>.json`,
+`turn-<n>.heartbeat` and `turn-<n>.events.jsonl` write time) and unversioned
+format-2 runs remain readable; any record or store with a newer or unrecognized
+format is refused (`AgentStoreFormatException`) and names the writer's checkout
+and revision instead of judging liveness or quiet time from an unfamiliar layout.
+A torn record, a missing required field or an unknown enum value makes the
+record read as absent. A run's id
 must match its directory name. Each record has one writer and is published
 whole with `AtomicFile`. The launcher writes `run.json`, claims the turn by
 writing `turn-<n>.json` exclusively (so two launchers of one turn cannot both
@@ -6257,7 +6266,9 @@ ends its process tree and records `exited`, so the event still decides
 success. The separate turn timeout can expire first.
 
 Every time the state derivation compares comes from the records, measured on
-the caller's injected clock (`TimeProvider`); no file time is read.
+the caller's injected clock (`TimeProvider`); format-2 turns read no file time,
+while legacy format-1 turns fall back to `turn-<n>.heartbeat` and
+`turn-<n>.events.jsonl` write time.
 `AgentRunStore.LastTurn` counts consecutive turn claims starting at turn 1.
 The latest turn has one of seven states (`AgentRunState`).
 

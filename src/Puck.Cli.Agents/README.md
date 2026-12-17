@@ -38,6 +38,15 @@ of answer against its schema. The store's own records use a separate context
 (`AgentStoreContext`) that leaves nulls out and requires every constructor
 argument without a default. A run record must name its own directory.
 
+The store writes `.claude/agents/format` (`AgentStoreFormatRecord`) and stamps
+`format` (`AgentRunStore.Format`) and `writer` (`AgentStoreWriter`) on the run
+record (`AgentRunRecord`) and turn claim (`AgentTurnRecord`), without ever
+downgrading a newer store stamp. Format 1 turns (inline supervisor in the turn
+claim, legacy heartbeat file, and event stream write time) and unversioned
+format-2 turns remain readable; any record or store carrying a newer or
+unrecognized format refuses with `AgentStoreFormatException`, naming the
+writer's checkout and revision so liveness and quiet time are never misread.
+
 ## Reading a turn
 
 The turn's claim (`turn-<n>.json`) is the first record its launcher writes, with
@@ -49,7 +58,9 @@ is the heartbeat, the reading so far, the byte offset it covers and when the
 latest line arrived. A reader folds only the lines after that offset, so a
 status, a list line or a wait's progress costs the same at a turn's twentieth
 hour as at its first minute. The final summary is published before the end
-record. Quiet time and liveness are measured on the caller's `TimeProvider`.
+record. Quiet time and liveness are measured on the caller's `TimeProvider`
+from the records for format 2; legacy format-1 turns fall back to
+`turn-<n>.heartbeat` and `turn-<n>.events.jsonl` write time.
 
 A turn with no end record is running while its summary is younger than
 `AgentRuns.HeartbeatFresh`, its supervisor or agent process lives, or its launch

@@ -181,6 +181,10 @@ A pending request or an existing successor rules out another relay.
 - Linked worktrees can need write access to the main checkout's common `.git`,
   `.claude/agents` and `.claude/leases`. Runs acquire no build or GPU lease for
   their work. A brief can capture the machine's permission and lease constraints.
+- The run store stamps `format` and `writer` in `run.json`, `turn-<n>.json` and
+  `.claude/agents/format`. Format-1 and format-2 runs both read accurately, while
+  any newer or unrecognized format refuses with the writer's checkout and
+  revision instead of misjudging liveness or quiet time.
 
 ## References and routing
 

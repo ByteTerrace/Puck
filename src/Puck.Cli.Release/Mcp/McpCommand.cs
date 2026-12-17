@@ -310,7 +310,14 @@ public static class McpCommand {
 
         static OperatorAgentAnswer Refused(string why) => new(Data: null, Text: why);
         static OperatorAgentAnswer Answer(AgentAnswer answer) => (answer.Refused ? Refused(why: answer.Refusal) : new(Data: AgentJson.Element(status: answer.Status), Text: AgentText.Describe(status: answer.Status)));
-        Task<OperatorAgentAnswer> With(Func<AgentRuns, Task<OperatorAgentAnswer>> act) => ((runs is null) ? Task.FromResult(result: unavailable) : act(arg: runs));
+        async Task<OperatorAgentAnswer> With(Func<AgentRuns, Task<OperatorAgentAnswer>> act) {
+            if (runs is null) { return unavailable; }
+            try {
+                return await act(arg: runs).ConfigureAwait(continueOnCapturedContext: false);
+            } catch (AgentStoreFormatException error) {
+                return Refused(why: error.Message);
+            }
+        }
 
         return new OperatorAgents(
             Probe: (names, token) => With(act: async runs => {
