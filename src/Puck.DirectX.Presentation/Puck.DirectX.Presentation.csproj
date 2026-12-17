@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <PuckKind>Production</PuckKind>
+        <PuckOperatingSystem>windows</PuckOperatingSystem>
         <PuckLayer>Presentation</PuckLayer>
         <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>
