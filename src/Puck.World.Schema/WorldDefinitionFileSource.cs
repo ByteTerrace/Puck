@@ -727,6 +727,11 @@ public static partial class WorldDefinitionFileSource {
         )) {
             return false;
         }
+        // The one rule for a path a document authors (WorldDocumentPaths): a document name never reaches another computer
+        // the document itself was not opened from.
+        if (PuckPaths.IsNetwork(path: name) && !WorldDocumentPaths.TryResolve(documentDirectory: directory, path: name, reason: out reason, resolved: out _)) {
+            return false;
+        }
 
         try {
             var named = PuckPaths.Normalize(path: Path.Combine(

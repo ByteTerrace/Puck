@@ -37,6 +37,26 @@ public static class ChildProcess {
         throw new FileNotFoundException($"Cannot find {name} in the selected toolchain, PATH or standard install locations.");
     }
 
+    // The program a child is started from. A bare name is found beside this process's own executable, then on PATH, as the
+    // operating system would, except that the current directory is never searched: Windows and .NET both look there before
+    // PATH, so a git.exe or dotnet.exe inside a downloaded folder would run in place of the installed one. A path the
+    // caller spelled out is used as it stands.
+    private static string Program(string name) {
+        if (Path.IsPathRooted(path: name) || name.Contains(value: '/') || name.Contains(value: '\\')) { return name; }
+
+        var file = ((OperatingSystem.IsWindows() && !Path.HasExtension(path: name)) ? (name + ".exe") : name);
+        var directories = (Environment.GetEnvironmentVariable(variable: "PATH") ?? string.Empty).Split(options: StringSplitOptions.RemoveEmptyEntries, separator: Path.PathSeparator)
+            .Select(selector: static entry => entry.Trim(trimChar: '"'))
+            .Prepend(element: (Path.GetDirectoryName(path: Environment.ProcessPath) ?? string.Empty));
+
+        foreach (var candidate in directories.Where(predicate: Path.IsPathFullyQualified).Select(selector: directory => Path.Combine(path1: directory, path2: file))) {
+            if (File.Exists(path: candidate) && (OperatingSystem.IsWindows() || ((File.GetUnixFileMode(path: candidate) & (UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute)) != 0))) {
+                return candidate;
+            }
+        }
+        // The operating system's own "no such file" failure, which every caller already reports.
+        throw new System.ComponentModel.Win32Exception(error: 2, message: $"Cannot find '{name}' on PATH.");
+    }
     private static IEnumerable<string> ExecutableDirectories(string name, string? directory) {
         var tool = name.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) ? name[..^4] : name;
         var llvm = tool is "clang" or "ld.lld";
@@ -114,7 +134,7 @@ public static class ChildProcess {
 
         // A child that does not capture shares the caller's console. Given a hidden console of its own instead, a tool
         // that probes its console input with stdin inherited (dotnet project convert) waits on that console forever.
-        var info = new ProcessStartInfo(fileName: fileName) {
+        var info = new ProcessStartInfo(fileName: Program(name: fileName)) {
             CreateNoWindow = capture,
             RedirectStandardError = capture,
             RedirectStandardInput = (input is not null),
@@ -285,7 +305,7 @@ public static class ChildProcess {
     /// console; the caller must drain each output stream, or the child blocks once a pipe buffer fills.</returns>
     /// <exception cref="InvalidOperationException">The child could not be started.</exception>
     public static Process StartRedirected(string fileName, IEnumerable<string> arguments, string? workingDirectory = null, IReadOnlyDictionary<string, string?>? environment = null, Encoding? encoding = null) {
-        var info = new ProcessStartInfo(fileName: fileName) {
+        var info = new ProcessStartInfo(fileName: Program(name: fileName)) {
             CreateNoWindow = true,
             RedirectStandardError = true,
             RedirectStandardInput = true,

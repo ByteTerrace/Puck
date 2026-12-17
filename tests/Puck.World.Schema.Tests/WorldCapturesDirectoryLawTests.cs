@@ -79,6 +79,18 @@ public sealed class WorldCapturesDirectoryLawTests {
             path: authored
         ));
     }
+    // Captures are written by a running world that nobody asked for one, so a document's folder never leaves its own: each of
+    // these once wrote PNGs, and replaced a manifest.json, wherever it pointed.
+    [Fact]
+    public void ADirectoryOutsideTheDocumentsOwnIsRefused() {
+        var root = Path.GetFullPath(path: Path.Combine(path1: Path.GetTempPath(), path2: "puck-document"));
+
+        foreach (var directory in new[] { "..", "../elsewhere", "captures/../../elsewhere", Path.Combine(path1: Path.GetTempPath(), path2: "elsewhere") }) {
+            var refused = Assert.Throws<InvalidOperationException>(testCode: () => Section(directory: directory).ResolveDirectory(documentDirectory: root, stateRoot: root));
+
+            Assert.Contains(actualString: refused.Message, expectedSubstring: "pass --capture-dir");
+        }
+    }
     [Fact]
     public void AnAbsentDirectoryValidatesAndABlankOneIsRefusedByName() {
         Assert.DoesNotContain(

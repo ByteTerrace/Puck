@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Abstractions.Documents;
 
 namespace Puck.World;
@@ -94,8 +95,9 @@ public sealed record WorldCapturesSection(IReadOnlyList<WorldCaptureRow> Rows, [
     /// <see langword="null"/> for a document that has none.</param>
     /// <returns>The rooted capture directory.</returns>
     /// <exception cref="ArgumentException"><paramref name="stateRoot"/> is empty or not rooted.</exception>
-    /// <exception cref="InvalidOperationException">An authored <see cref="Directory"/> is relative and the document
-    /// has no directory to resolve it beside.</exception>
+    /// <exception cref="InvalidOperationException">An authored <see cref="Directory"/> leaves the document's own
+    /// directory, or the document has no directory to resolve it beside. Captures are written without anyone asking for
+    /// one, so a document never chooses a directory outside its own; <c>--capture-dir</c> names any.</exception>
     public string ResolveDirectory(string stateRoot, string? documentDirectory) {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: stateRoot);
 
@@ -106,16 +108,21 @@ public sealed record WorldCapturesSection(IReadOnlyList<WorldCaptureRow> Rows, [
             );
         }
 
-        return ((Directory is null)
-            ? Path.Combine(
+        if (Directory is null) {
+            return Path.Combine(
                 path1: stateRoot,
                 path2: DefaultDirectoryName
-            )
-            : WorldDocumentPaths.Resolve(
-                documentDirectory: documentDirectory,
-                path: Directory
-            )
+            );
+        }
+
+        var resolved = WorldDocumentPaths.Resolve(
+            documentDirectory: documentDirectory,
+            path: Directory
         );
+
+        return (((documentDirectory is not null) && PuckPaths.IsWithin(path: resolved, root: documentDirectory))
+            ? resolved
+            : throw new InvalidOperationException(message: $"captures.directory '{Directory}' is outside the world's own folder; name a folder inside it, or pass --capture-dir"));
     }
 }
 /// <summary>The <c>captures</c> section's capacity ceilings — small and fixed, since a capture schedule is authored

@@ -13,25 +13,23 @@ public sealed class DerivedBytes {
     /// <summary>The name of a player's shipping cache directory, which a packaging step writes beside the player.</summary>
     public const string ShippingDirectoryName = "derived";
 
-    /// <summary>Returns the shipping caches a player reads prewarmed derived products from, in order: the one beside the
-    /// executable, then the one beside the working directory. Either may be absent.</summary>
-    /// <returns>The directories' full paths.</returns>
-    public static string[] ShippingDirectories() => [
-        Path.Combine(path1: AppContext.BaseDirectory, path2: ShippingDirectoryName),
-        Path.Combine(path1: Environment.CurrentDirectory, path2: ShippingDirectoryName),
-    ];
-    /// <summary>Reads the derived entry of a kind and input that the shipping caches hold (<see cref="ShippingDirectories"/>,
-    /// in order). The store verifies the entry's bytes; an absent, damaged or unreadable entry is an ordinary miss, never a
+    /// <summary>Gets the shipping cache a player reads prewarmed derived products from, which may be absent: the one beside
+    /// the engine's own assemblies, and no other. Its entries prove only that they are whole, not who made them, and they
+    /// include code the GPU driver runs, so a cache found anywhere else (the working directory, a world's folder) is never
+    /// read.</summary>
+    public static string ShippingDirectory { get; } = Path.Combine(path1: AppContext.BaseDirectory, path2: ShippingDirectoryName);
+
+    /// <summary>Reads the derived entry of a kind and input that the shipping cache holds (<see cref="ShippingDirectory"/>).
+    /// The store verifies the entry's bytes; an absent, damaged or unreadable entry is an ordinary miss, never a
     /// refusal.</summary>
     /// <param name="kind">The derived artifact kind the entry was set under (<see cref="ContentAddressedStore.SetDerived"/>).</param>
     /// <param name="input">The input's pin.</param>
     /// <param name="content">When this method returns <see langword="true"/>, the entry's bytes; otherwise empty.</param>
-    /// <returns><see langword="true"/> when a shipping cache holds a verified entry.</returns>
+    /// <returns><see langword="true"/> when the shipping cache holds a verified entry.</returns>
     public static bool TryReadShipped(string kind, ContentPin input, out byte[] content) {
-        foreach (var directory in ShippingDirectories()) {
-            if (!Directory.Exists(path: directory)) { continue; }
+        if (Directory.Exists(path: ShippingDirectory)) {
             try {
-                var store = new ContentAddressedStore(root: directory);
+                var store = new ContentAddressedStore(root: ShippingDirectory);
 
                 if (store.TryResolveDerived(hash: out var pin, inputHash: input, kind: kind) && store.TryGet(content: out content, pin: pin)) {
                     return true;
@@ -86,7 +84,7 @@ public sealed class DerivedBytes {
         GetCore(derive: derive, directory: directory, inputs: inputs, packageDirectory: packageDirectory, prewarm: prewarm, toolchain: toolchain);
     /// <summary>Reads the bytes an earlier <see cref="Get"/>, <see cref="Write"/> or <see cref="Ship"/> derived from the
     /// same inputs and code, for a product its owner derives in pieces and shows as they land, so it cannot hand
-    /// <see cref="Get"/> one derivation. The shipping caches beside a player (<see cref="ShippingDirectories"/>) are read
+    /// <see cref="Get"/> one derivation. The shipping cache beside a player (<see cref="ShippingDirectory"/>) is read
     /// first, then the local cache.</summary>
     /// <param name="inputs">The canonical inputs to the generator.</param>
     /// <param name="bytes">When this returns <see langword="true"/>, a private copy of the verified entry; otherwise
@@ -97,12 +95,10 @@ public sealed class DerivedBytes {
     public bool TryRead(string inputs, out byte[] bytes, string? directory = null) {
         var identity = IdentityOf(source: SourceOf(inputs: inputs));
 
-        foreach (var shipped in ShippingDirectories()) {
-            if (Directory.Exists(path: shipped) && TryReadFrom(bytes: out bytes, identity: identity, open: () => new ContentAddressedStore(root: shipped))) {
-                Hit(inputs: inputs);
+        if (Directory.Exists(path: ShippingDirectory) && TryReadFrom(bytes: out bytes, identity: identity, open: static () => new ContentAddressedStore(root: ShippingDirectory))) {
+            Hit(inputs: inputs);
 
-                return true;
-            }
+            return true;
         }
         if (TryReadFrom(bytes: out bytes, identity: identity, open: () => LocalStore(directory: directory))) {
             Hit(inputs: inputs);
@@ -176,11 +172,11 @@ public sealed class DerivedBytes {
         var sourcePin = ContentPin.OfText(text: source);
         // Provenance is a content-addressed shipping input, never an expected output or a repository ledger.
         ContentAddressedStore? package = null;
-        var packages = ((packageDirectory is not null) ? [packageDirectory] : ((toolchain is not null) ? ShippingDirectories() : []));
+        var shipped = (packageDirectory ?? ((toolchain is null) ? null : ShippingDirectory));
 
-        foreach (var candidate in packages.Where(predicate: candidate => (prewarm || Directory.Exists(path: candidate)))) {
+        if ((shipped is not null) && (prewarm || Directory.Exists(path: shipped))) {
             try {
-                package = new ContentAddressedStore(candidate);
+                package = new ContentAddressedStore(shipped);
                 if (!prewarm && package.TryResolveDerived(hash: out var compilerPin, inputHash: sourcePin, kind: $"{m_name}-toolchain")
                     && package.TryGet(content: out var compiler, pin: compilerPin)) {
                     var packagedIdentity = ContentPin.OfText(text: $"{source}\n{Encoding.UTF8.GetString(bytes: compiler)}");

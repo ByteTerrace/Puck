@@ -6,7 +6,7 @@ namespace Puck.Shaders;
 
 /// <summary>
 /// The descriptor bindings a build reflected from compiled bytecode, shipped beside a player in its shipping cache
-/// (<see cref="DerivedBytes.ShippingDirectories"/>) so a player reflects a prewarmed DXIL container without
+/// (<see cref="DerivedBytes.ShippingDirectory"/>) so a player reflects a prewarmed DXIL container without
 /// <c>dxcompiler.dll</c>. An entry is named by the bytecode's own SHA-256 and this codec's version, so it can only ever
 /// describe the exact bytes it was reflected from; it is a cache like the bytecode it rides with, never the truth: an
 /// absent, damaged or unreadable entry is a miss, and the reader then reflects through the compiler library as before.
