@@ -39,7 +39,9 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
             var snapshot = await workspace.MoveAsync(cancellationToken: cancellationToken, mayBuild: mayBuild).ConfigureAwait(continueOnCapturedContext: false);
 
             m_tree = snapshot.Tree;
-            if (Kept(query: query, state: snapshot.Tree.State) is { } kept) { return kept; }
+            if (Kept(query: query, state: snapshot.Tree.State) is { Coverage: { } prior } kept) {
+                return kept with { Coverage = prior with { Commit = snapshot.Tree.Commit } };
+            }
             var (solution, coverage) = snapshot.Confine(project: query.Project);
 
             if (!coverage.Whole && !query.AllowPartial) { return new CodeAnswer(Coverage: coverage, ExitCode: CliExit.Refused, Messages: [Incomplete(coverage: coverage)], Output: []); }
@@ -97,7 +99,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
 
         m_files = tree;
         var coverage = new CodeCoverage(
-            Commit: GitHead.Of(start: query.Base),
+            Commit: tree.Commit,
             Files: tree.Files.Count,
             Gaps: [.. declarations.Files.Where(predicate: path => !tree.Files.ContainsKey(key: path)).Select(selector: path => $"{CliPaths.ToDisplay(fullPath: path, relativeTo: query.Base)} no longer exists")],
             Loaded: 0,

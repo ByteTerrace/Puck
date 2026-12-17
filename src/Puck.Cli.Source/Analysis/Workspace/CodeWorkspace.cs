@@ -11,7 +11,6 @@ namespace Puck.Cli.Analysis;
 /// <summary>A session that may not run the checkout's build found that the answer needs one.</summary>
 public sealed class CodeBuildNeededException(string message) : InvalidOperationException(message: message);
 /// <summary>A target's projects compiled from one state of its tree.</summary>
-/// <param name="Commit">The commit checked out, or <see langword="null"/>.</param>
 /// <param name="Facts">The projects' facts.</param>
 /// <param name="Gaps">What each project lacks, by project file; what belongs to no one project is under the empty name.</param>
 /// <param name="Links">The projects whose assemblies each project compiles against, by project file.</param>
@@ -25,7 +24,6 @@ public sealed record CodeSnapshot(
     ProjectFactsSet Facts,
     Solution Solution,
     IReadOnlyDictionary<string, CodeFile> Texts,
-    string? Commit,
     ILookup<string, string> Gaps,
     ILookup<string, string> Links,
     ILookup<string, string> MissingAnalyzers
@@ -48,7 +46,7 @@ public sealed record CodeSnapshot(
             foreach (var outside in solution.Projects.Where(predicate: candidate => !within.Contains(item: candidate.FilePath!)).Select(selector: static candidate => candidate.Id).ToList()) { solution = solution.RemoveProject(projectId: outside); }
         }
         return (solution, new CodeCoverage(
-            Commit: Commit,
+            Commit: Tree.Commit,
             Files: 0,
             Gaps: [.. within.Append(element: string.Empty).SelectMany(selector: path => Gaps[path]).Distinct().Order(comparer: StringComparer.Ordinal)],
             Loaded: solution.Projects.Select(selector: static loaded => loaded.FilePath!).Distinct(comparer: PuckPaths.Comparer).Count(),
@@ -149,6 +147,8 @@ public sealed class CodeWorkspace : IDisposable {
             if (!ReferenceEquals(objA: facts, objB: kept) && m_keeps) { Keep(facts: facts!); }
             if ((m_current is null) || !ReferenceEquals(objA: facts, objB: m_current.Facts) || (tree.State != m_current.Tree.State) || (m_current.Gaps.Count > 0)) {
                 m_current = await BuildAsync(cancellationToken: cancellationToken, facts: facts!, mayBuild: mayBuild, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+            } else if (tree.Commit != m_current.Tree.Commit) {
+                m_current = m_current with { Tree = tree };
             }
             return m_current;
         } finally {
@@ -247,7 +247,6 @@ public sealed class CodeWorkspace : IDisposable {
         solution = await WithGeneratedAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, outputs: outputs, solution: solution, texts: texts, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
         m_built = built;
         return new CodeSnapshot(
-            Commit: GitHead.Of(start: tree.Root),
             Facts: facts,
             Gaps: gaps.ToLookup(comparer: PuckPaths.Comparer, elementSelector: static pair => pair.Gap, keySelector: static pair => pair.Project),
             Links: facts.Projects.SelectMany(selector: project => ProjectCommandLine.Of(project: project).References.Where(predicate: reference => outputs.ContainsKey(key: reference.Path)).Select(selector: reference => (From: project.Path, To: outputs[reference.Path].Path)))

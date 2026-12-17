@@ -38,6 +38,21 @@ public sealed class CodeAnalysisLawTests {
     }
 
     [Fact]
+    public async Task CommittingTheSameBytesUpdatesEvenACachedAnswersCommit() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+        using var analysis = new CodeAnalysis(target: scratch.Target);
+        var question = scratch.References(name: "Counter");
+        var before = await analysis.AnswerAsync(cancellationToken: TestContext.Current.CancellationToken, mayBuild: true, query: question);
+
+        _ = scratch.Git("commit", "--allow-empty", "-m", "same sources");
+        foreach (var query in new[] { question, scratch.References(name: "Next"), scratch.Declarations() }) {
+            var after = await analysis.AnswerAsync(cancellationToken: TestContext.Current.CancellationToken, mayBuild: true, query: query);
+
+            Assert.NotEqual(actual: after.Coverage!.Commit, expected: before.Coverage!.Commit);
+            Assert.Equal(actual: after.Coverage.Commit, expected: scratch.Git("rev-parse", "HEAD").Trim());
+        }
+    }
+    [Fact]
     public async Task AnAnalysisThatFollowedEveryEditAnswersAsOneThatNeverSawTheTree() {
         using var scratch = await CodeScratchSolution.CreateAsync();
         using var followed = new CodeAnalysis(target: scratch.Target);

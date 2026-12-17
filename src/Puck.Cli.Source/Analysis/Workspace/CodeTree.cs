@@ -29,7 +29,8 @@ public sealed class CodeTree {
 
     private readonly Lazy<string> m_state;
 
-    private CodeTree(string root, Dictionary<string, CodeFile> files) {
+    private CodeTree(string root, Dictionary<string, CodeFile> files, string? commit) {
+        Commit = commit;
         Files = files;
         Root = root;
         m_state = new Lazy<string>(valueFactory: () => {
@@ -45,6 +46,8 @@ public sealed class CodeTree {
         });
     }
 
+    /// <summary>Gets the commit that was checked out during the read, if known.</summary>
+    public string? Commit { get; }
     /// <summary>Gets every file of the state, by full path.</summary>
     public IReadOnlyDictionary<string, CodeFile> Files { get; }
     /// <summary>Gets the directory the state was read under.</summary>
@@ -85,12 +88,13 @@ public sealed class CodeTree {
             var blocked = (rewriting ? "git is rewriting it" : null);
 
             if (!rewriting) {
+                var commit = GitHead.Of(start: root);
                 var before = List(named: named, root: (walk ? root : null));
 
                 if (TryRead(blocked: out blocked, files: out var files, listing: before, previous: previous) &&
                     Same(left: before, right: List(named: named, root: (walk ? root : null))) &&
-                    ((indexLock is null) || late || !File.Exists(path: indexLock))) {
-                    return new CodeTree(files: files, root: root);
+                    ((indexLock is null) || late || !File.Exists(path: indexLock)) && (commit == GitHead.Of(start: root))) {
+                    return new CodeTree(commit: commit, files: files, root: root);
                 }
             }
             if (late) {
