@@ -87,7 +87,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         if (Conflict(run: source) is { } why) { return why; }
         var next = (request.Id ?? NextLegName(cli: cli, id: id));
 
-        if (store.Run(id: next) is not null) { return $"a run named {next} already exists; name the next leg."; }
+        if (store.Exists(id: next)) { return $"a run named {next} already exists; name the next leg."; }
         if (request.Cycle && (request.MaxLegs is not >= 2)) { return "a cycling relay needs --max-legs of 2 or more, so it ends even if no leg converges."; }
         // A held request is replaced only once the new one is valid. Whether the caller could already see the outcome is
         // recorded, so the supervisor and the asker decide alike if they race to fire it.
@@ -271,7 +271,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         for (var suffix = 2; ; suffix++) {
             var name = ((suffix == 2) ? stem : $"{stem}{suffix}");
 
-            if (store.Run(id: name) is null) { return name; }
+            if (!store.Exists(id: name)) { return name; }
         }
     }
     // The prompt the next leg of a relay starts from: the relay's protocol, its goal, the previous leg's hand-off, the

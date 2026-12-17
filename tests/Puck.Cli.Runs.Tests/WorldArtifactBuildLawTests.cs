@@ -43,7 +43,7 @@ public sealed class WorldArtifactBuildLawTests {
                 text: "<Project />\n"
             );
             Write(
-                name: WorldArtifactClosure.WorldProject,
+                name: ProjectClosure.WorldProject,
                 text: """
                 <Project Sdk="Microsoft.NET.Sdk">
                   <ItemGroup>
@@ -80,7 +80,7 @@ public sealed class WorldArtifactBuildLawTests {
 
         public string LogDirectory => m_directory.PathOf(name: "run");
         public string Root => m_directory.RootPath;
-        public WorldArtifactStore Store => new(root: m_directory.PathOf(name: "store"));
+        public BuildArtifactStore Store => new(root: m_directory.PathOf(name: "store"));
 
         public void Commit(string message) =>
             Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "-c", "commit.gpgsign=false", "commit", "--quiet", "--all", "--message", message);
@@ -111,7 +111,7 @@ public sealed class WorldArtifactBuildLawTests {
             );
         }
         public string Key() {
-            var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: Root);
+            var (roots, _) = ProjectClosure.Walk(repositoryRoot: Root);
 
             Assert.True(
                 condition: WorldArtifactKey.TryCompute(
@@ -165,7 +165,7 @@ public sealed class WorldArtifactBuildLawTests {
         }
     }
 
-    private static WorldArtifact Resolve(Checkout checkout, WorldArtifactStore store, CountingBuilder builder, Action? waiting = null, bool agility = false, bool spirv = false) {
+    private static BuildArtifact Resolve(Checkout checkout, BuildArtifactStore store, CountingBuilder builder, Action? waiting = null, bool agility = false, bool spirv = false) {
         Assert.True(
             condition: WorldArtifactBuild.TryResolve(
             agility: agility,
@@ -254,7 +254,7 @@ public sealed class WorldArtifactBuildLawTests {
         using var checkout = new Checkout();
         var store = checkout.Store;
 
-        var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: checkout.Root);
+        var (roots, _) = ProjectClosure.Walk(repositoryRoot: checkout.Root);
         Assert.True(condition: WorldArtifactKey.TryCompute(
             buildArguments: WorldArtifactBuild.Command(spirv: false),
             key: out var key, reason: out var reason, repositoryRoot: checkout.Root, roots: roots), userMessage: reason);
@@ -277,7 +277,7 @@ public sealed class WorldArtifactBuildLawTests {
         var generated = Puck.SdfVm.ShaderDeclarations.Of(files: [], packages: Puck.Shaders.RenderGraphPackageCatalog.Engine, problems: []);
 
         checkout.Write(name: "src/Puck.SdfVm/Puck.SdfVm.csproj", text: "<Project />");
-        checkout.Write(name: WorldArtifactClosure.WorldProject, text: "<Project><ItemGroup><ProjectReference Include=\"../Puck.SdfVm/Puck.SdfVm.csproj\" /></ItemGroup></Project>");
+        checkout.Write(name: ProjectClosure.WorldProject, text: "<Project><ItemGroup><ProjectReference Include=\"../Puck.SdfVm/Puck.SdfVm.csproj\" /></ItemGroup></Project>");
         foreach (var declaration in generated) { checkout.Write(name: declaration.Path, text: "old generated text"); }
         checkout.Git("add", "--all");
         checkout.Commit(message: "generated outputs");
@@ -332,7 +332,7 @@ public sealed class WorldArtifactBuildLawTests {
 
         void Change() => checkout.Write(name: LibrarySource, text: "namespace Changed;\n");
         var builder = new CountingBuilder(entered: (duringBuild ? Change : null));
-        WorldArtifact? artifact = null;
+        BuildArtifact? artifact = null;
 
         try {
             Assert.False(condition: WorldArtifactBuild.TryResolve(
@@ -550,7 +550,7 @@ public sealed class WorldArtifactBuildLawTests {
         foreach (var (tree, library) in new[] { ("archive-a", "namespace Library;\n"), ("archive-b", "namespace Librarz;\n") }) {
             checkout.Write(name: $"{tree}/Directory.Build.props", text: "<Project />\n");
             checkout.Write(
-                name: $"{tree}/{WorldArtifactClosure.WorldProject}",
+                name: $"{tree}/{ProjectClosure.WorldProject}",
                 text: "<Project Sdk=\"Microsoft.NET.Sdk\"><ItemGroup><ProjectReference Include=\"../Puck.Library/Puck.Library.csproj\" /></ItemGroup></Project>\n"
             );
             checkout.Write(name: $"{tree}/src/Puck.World/Program.cs", text: "return 0;\n");
@@ -561,7 +561,7 @@ public sealed class WorldArtifactBuildLawTests {
         string KeyOf(string tree) {
             var root = Path.Combine(path1: checkout.Root, path2: tree);
 
-            var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: root);
+            var (roots, _) = ProjectClosure.Walk(repositoryRoot: root);
 
             Assert.True(
                 condition: WorldArtifactKey.TryCompute(buildArguments: ["build"], key: out var key, reason: out var reason, repositoryRoot: root, roots: roots),
@@ -589,7 +589,7 @@ public sealed class WorldArtifactBuildLawTests {
         const int Resolvers = 6;
         using var waiting = new CountdownEvent(initialCount: (Resolvers - 1));
         var builder = new CountingBuilder(entered: () => Assert.True(condition: waiting.Wait(timeout: TestLiveness.Bound), userMessage: "The other resolvers never contended on the in-flight build."));
-        var artifacts = new WorldArtifact[Resolvers];
+        var artifacts = new BuildArtifact[Resolvers];
         using var start = new Barrier(participantCount: Resolvers);
 
         var tasks = Enumerable.Range(
@@ -646,7 +646,7 @@ public sealed class WorldArtifactBuildLawTests {
 
             return new CliProcessResult(ExitCode: 0, OutputLines: [], Stderr: string.Empty, Stdout: "Build succeeded.", TimedOut: false);
         }
-        WorldArtifact Resolve(bool spirv) {
+        BuildArtifact Resolve(bool spirv) {
             Assert.True(
                 condition: WorldArtifactBuild.TryResolve(
                 cancellationToken: TestContext.Current.CancellationToken,
@@ -699,7 +699,7 @@ public sealed class WorldArtifactBuildLawTests {
         var clock = Stopwatch.StartNew();
         var key = checkout.Key();
 
-        (WorldArtifact? Artifact, string Staging) Build(string contents) {
+        (BuildArtifact? Artifact, string Staging) Build(string contents) {
             using var claim = store.AcquireBuild(budget: TimeSpan.FromSeconds(value: 30), clock: clock, key: key, waited: out _);
             var staging = store.CreateStaging(claim: claim!);
 
@@ -746,8 +746,8 @@ public sealed class WorldArtifactBuildLawTests {
         using var checkout = new Checkout();
         var store = checkout.Store;
         var builder = new CountingBuilder();
-        var edits = (WorldArtifactStore.KeepCount + 2);
-        WorldArtifact? held = null;
+        var edits = (BuildArtifactStore.KeepCount + 2);
+        BuildArtifact? held = null;
 
         try {
             for (var edit = 0; (edit < edits); edit++) {
@@ -778,7 +778,7 @@ public sealed class WorldArtifactBuildLawTests {
             );
             Assert.Equal(
                 actual: entries.Length,
-                expected: (WorldArtifactStore.KeepCount + 1)
+                expected: (BuildArtifactStore.KeepCount + 1)
             );
             Assert.True(condition: File.Exists(path: held!.Path));
         } finally {
@@ -882,11 +882,11 @@ public sealed class WorldArtifactBuildLawTests {
     public void TheRepositoryKeyIsStableAcrossResolutions() {
         var root = RepositoryPaths.RequireRoot();
 
-        var (roots, projects) = WorldArtifactClosure.Walk(repositoryRoot: root);
+        var (roots, projects) = ProjectClosure.Walk(repositoryRoot: root);
 
         Assert.Contains(
             collection: projects,
-            expected: WorldArtifactClosure.WorldProject
+            expected: ProjectClosure.WorldProject
         );
         // The engine's build compiles no world, so no verb assembly is in its closure.
         Assert.DoesNotContain(
@@ -968,7 +968,7 @@ public sealed class WorldArtifactBuildLawTests {
             verb: "law"
         ));
 
-        var log = Path.Combine(path1: checkout.LogDirectory, path2: CliProjectBuild.LogName(project: WorldArtifactClosure.WorldProject));
+        var log = Path.Combine(path1: checkout.LogDirectory, path2: CliProjectBuild.LogName(project: ProjectClosure.WorldProject));
 
         Assert.Equal(
             actual: refusal,

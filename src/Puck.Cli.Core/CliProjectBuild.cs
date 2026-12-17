@@ -21,6 +21,28 @@ public static partial class CliProjectBuild {
     [GeneratedRegex(pattern: @"^(?:(?:(?!\b(?:warning|error)(?: [A-Za-z]+[0-9]+)?\s*:).)+:\s*)?error(?: [A-Za-z]+[0-9]+)?\s*:")]
     private static partial Regex ErrorLine();
 
+    // An error MSBuild locates at a line of a file: the remainder of the line after that file's path.
+    [GeneratedRegex(pattern: @"^[^(:]*\(\d+(?:,\d+){0,3}\)\s*:\s*error\b")]
+    private static partial Regex LocatedError();
+
+    /// <summary>Whether a failed build blames a line of a file inside <paramref name="repositoryRoot"/>: a compiler,
+    /// analyzer or project error the same sources reproduce. A locked file, a full disk or a killed node is reported
+    /// at the SDK's targets or at no location, so a retry of the same sources may succeed.</summary>
+    /// <param name="build">The captured failed build.</param>
+    /// <param name="repositoryRoot">The checkout the build ran in.</param>
+    /// <returns><see langword="true"/> when at least one error line is located in the checkout.</returns>
+    public static bool BlamesSources(CliProcessResult build, string repositoryRoot) {
+        var root = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: repositoryRoot));
+
+        foreach (var line in OutputLines(build: build)) {
+            if ((line.Length > (root.Length + 1)) && line.StartsWith(value: root, comparisonType: Puck.Confinement.FileSystemCase.Comparison) &&
+                (line[root.Length] is '\\' or '/') && ErrorLine().IsMatch(input: line) && LocatedError().IsMatch(input: line[(root.Length + 1)..])) {
+                return true;
+            }
+        }
+        return false;
+    }
+
     /// <summary>The build or publish command without its output directory. A publish builds the closure into each
     /// project's own output in the checkout, as an ordinary <c>dotnet build</c> of it does, and publishes from there.</summary>
     /// <param name="project">The project file to build.</param>

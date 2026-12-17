@@ -280,7 +280,7 @@ public sealed class AgentRunStoreLawTests {
         Assert.Equal(expected: 0, actual: store.LastTurn(id: "no-such-run"));
     }
     // The store's runs are its run directories that hold a run record, oldest first by the record's own time: the
-    // supervisors' private CLI copies (.cli) and a directory a failed create left behind are no runs.
+    // store's hidden directories and a directory a failed create left behind are no runs.
     [Fact]
     public void Runs_are_listed_oldest_first() {
         using var scratch = new ScratchStore();
@@ -289,7 +289,7 @@ public sealed class AgentRunStoreLawTests {
 
         Assert.True(condition: store.TryCreate(run: scratch.Run(created: now, id: "newer")));
         Assert.True(condition: store.TryCreate(run: scratch.Run(created: now.AddMinutes(minutes: -1), id: "older")));
-        _ = Directory.CreateDirectory(path: Path.Combine(path1: store.Builds, path2: "0-0"));
+        _ = Directory.CreateDirectory(path: Path.Combine(path1: store.Root, path2: ".hidden"));
         _ = Directory.CreateDirectory(path: store.RunDirectory(id: "no-record"));
         Assert.Equal(expected: ["older", "newer"], actual: store.Runs().Select(selector: static run => run.Id));
     }

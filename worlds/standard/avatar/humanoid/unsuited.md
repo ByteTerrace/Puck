@@ -101,5 +101,5 @@ rig reads the rows of `humanoidRig()`, so check it through a world that seats a 
 never alone. What the form bakes:
 
 ```powershell
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll creation stats --world worlds/debug/labs/humanoid.puck --prototype default-unsuited
+puck creation stats --world worlds/debug/labs/humanoid.puck --prototype default-unsuited
 ```

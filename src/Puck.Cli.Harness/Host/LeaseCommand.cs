@@ -75,7 +75,7 @@ public static class LeaseCommand {
         var text = new System.Text.StringBuilder();
 
         if ((CliLease.RecordedProtocol(root: root) is var recorded) && (recorded > CliLease.Protocol)) {
-            _ = text.Append(value: $"protocol: the lease directory records lease protocol {recorded}, and this CLI speaks {CliLease.Protocol}; rebuild this CLI before queuing\n");
+            _ = text.Append(value: $"protocol: the lease directory records lease protocol {recorded}, and this CLI speaks {CliLease.Protocol}. {CliLease.ProtocolAdvice(root: root, recorded: recorded)}\n");
         }
         foreach (var name in new[] { "quiet", "build", "gpu", "heavy" }) {
             var state = CliLease.Inspect(name: name, now: now, root: root);

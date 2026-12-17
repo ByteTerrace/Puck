@@ -66,7 +66,12 @@ public sealed class McpInteropTests {
 
             Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
         }
+        using var build = await CliResolver.ResolveAsync(checkout: RepositoryPaths.RequireRoot(), cancellationToken: Token);
+
         void Configure(ProcessStartInfo start) {
+            // The fixture's scratch checkout has no Puck project. Run the real resolved adapter there, as a worker
+            // starting an agent in a different worktree would.
+            start.ArgumentList[0] = build.Path;
             start.ArgumentList.Add("--checkout");
             start.ArgumentList.Add(checkout.Root);
             start.Environment["PATH"] = directory.RootPath + Path.PathSeparator + start.Environment["PATH"];
@@ -77,27 +82,15 @@ public sealed class McpInteropTests {
         var store = AgentRunStore.Of(checkout: checkout.Root)!;
 
         try {
-            // The first launch of a build collects unused copies. Even a supervisor hidden from this process
-            // needs its copy for the lifetime of the turn.
-            var unused = Directory.CreateDirectory(Path.Combine(store.Builds, "unused"));
-            var live = Directory.CreateDirectory(Path.Combine(store.Builds, "live"));
-            var now = DateTimeOffset.UtcNow;
-            Assert.True(store.TryCreate(run: new AgentRunRecord(
-                Id: "other", Cli: AgentCli.Codex, Worktree: directory.RootPath, Extra: [], CreatedUtc: now, Machine: Environment.MachineName
-            )));
-            Assert.True(store.TryClaimTurn(id: "other", turn: new AgentTurnRecord(Turn: 1, CreatedUtc: now)));
-            Assert.True(store.TryWriteSupervisor(id: "other", turn: 1, supervisor: new AgentSupervisorRecord(
-                Build: live.Name, Detached: true, ProcessId: int.MaxValue, StartTicks: 0
-            )));
-            store.WriteSummary(id: "other", turn: 1, summary: new AgentTurnSummary(BeatUtc: now, Through: 0, Reading: AgentTurnReading.Empty));
             var started = await client.CallToolAsync("puck_agent_start", new Dictionary<string, object?> {
                 ["cli"] = "claude", ["name"] = "fixture", ["prompt"] = "Finish the work.", ["worktree"] = ".",
                 ["args"] = new[] { "--release", signal },
             }, cancellationToken: Token);
 
             Assert.NotEqual(true, started.IsError);
-            Assert.False(Directory.Exists(unused.FullName));
-            Assert.True(Directory.Exists(live.FullName));
+            Assert.False(Directory.Exists(Path.Combine(store.Root, ".cli")));
+            Assert.Equal(build.Key, store.Supervisor(id: "fixture", turn: 1)?.Build);
+            Assert.True(File.Exists(store.SupervisorLogOf(id: "fixture", turn: 1)));
             Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
             using var supervisor = Process.GetProcessById(store.Supervisor(id: "fixture", turn: 1)!.ProcessId);
             var queued = await client.CallToolAsync("puck_agent_relay", new Dictionary<string, object?> {
@@ -126,6 +119,7 @@ public sealed class McpInteropTests {
             Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
             Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
 
+            Assert.Equal(build.Key, store.Supervisor(id: "successor", turn: 1)?.Build);
             using var successor = Process.GetProcessById(store.Supervisor(id: "successor", turn: 1)!.ProcessId);
 
             releaseSuccessor.Set();
@@ -162,10 +156,9 @@ public sealed class McpInteropTests {
     // The harness launcher leaves the adapter reading a real, open MCP stdin pipe. A different checkout forces the
     // Git query even on CI with no linked worktrees; a foreign-checkout refusal proves Git finished without booting.
     [Fact]
-    public async Task HookLaunchListsWorktreesWhileMcpInputRemainsOpen() {
-        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The session launcher uses PowerShell on Windows."); return; }
+    public async Task FrontListsWorktreesWhileMcpInputRemainsOpen() {
         using var directory = new TemporaryDirectory();
-        await using var adapter = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", hook: true);
+        await using var adapter = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", front: true);
         var result = await adapter.Client.CallToolAsync(
             "puck_world_start",
             new Dictionary<string, object?> { ["checkout"] = directory.RootPath, ["windowed"] = false },
@@ -452,29 +445,26 @@ public sealed class McpInteropTests {
             )).Output
         );
     }
-    private static Process Start(string attach, TemporaryDirectory directory, bool hook = false, Action<ProcessStartInfo>? configure = null) {
-        // Direct launches run outside any checkout so their revision check reads nothing. The hook uses the session's
-        // checkout and launch path, including its copied CLI and inherited MCP streams.
+    private static Process Start(string attach, TemporaryDirectory directory, bool front = false, Action<ProcessStartInfo>? configure = null) {
+        // A direct launch outside a checkout serves a single backend. Inside the checkout, exercise
+        // the actual front, its resolver and the worker's inherited MCP streams.
         var start = new ProcessStartInfo(fileName: "dotnet") { CreateNoWindow = true, RedirectStandardError = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), UseShellExecute = false, WorkingDirectory = directory.RootPath };
 
-        if (hook) {
-            start.FileName = "pwsh";
+        if (front) {
             start.WorkingDirectory = RepositoryPaths.RequireRoot();
-            foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(path1: start.WorkingDirectory, path2: "build/mcp/puck-mcp.ps1") }) { start.ArgumentList.Add(item: argument); }
-        } else {
-            foreach (var argument in new[] { Cli, "mcp", "operator", "--attach", attach }) { start.ArgumentList.Add(item: argument); }
         }
+        foreach (var argument in new[] { Cli, "mcp", "operator", "--attach", attach }) { start.ArgumentList.Add(item: argument); }
         start.Environment["TEMP"] = directory.RootPath;
         start.Environment["TMP"] = directory.RootPath;
         configure?.Invoke(obj: start);
         return Process.Start(startInfo: start)!;
     }
-    private static async Task<OperatorAdapter> ConnectAsync(string attach, TemporaryDirectory directory, string revision, bool hook = false, Action<ProcessStartInfo>? configure = null) {
+    private static async Task<OperatorAdapter> ConnectAsync(string attach, TemporaryDirectory directory, string revision, bool front = false, Action<ProcessStartInfo>? configure = null) {
         var process = Start(
             attach: attach,
             configure: configure,
             directory: directory,
-            hook: hook
+            front: front
         );
         var errors = process.StandardError.ReadToEndAsync(cancellationToken: Token);
 
@@ -490,7 +480,7 @@ public sealed class McpInteropTests {
                 new() {
                     DiscoverProbeTimeout = Timeout.InfiniteTimeSpan,
                     ProtocolVersion = revision,
-                    InitializationTimeout = (hook ? TimeSpan.FromMinutes(minutes: 10) : TimeSpan.FromSeconds(seconds: 60)),
+                    InitializationTimeout = (front ? TimeSpan.FromMinutes(minutes: 10) : TimeSpan.FromSeconds(seconds: 60)),
                 },
                 cancellationToken: Token
             );

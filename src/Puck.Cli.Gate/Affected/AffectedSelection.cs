@@ -76,7 +76,7 @@ public static class AffectedSelection {
     /// data directory; empty when none do.</param>
     /// <param name="worldClosure">The projects the World executable is built from, itself included.</param>
     /// <param name="worldInput">Whether a build-infrastructure path is an input of the World build (one of the roots
-    /// <see cref="WorldArtifactClosure"/> walks and the World build key hashes): a change to it may change every World
+    /// <see cref="ProjectClosure"/> walks and the World build key hashes): a change to it may change every World
     /// a canary boots, so it selects every canary, and a change to any other such path selects none.</param>
     /// <param name="testPaths">The <c>puck test</c> paths a changed, present file selects
     /// (<see cref="AffectedCommand.TestPaths"/>): itself when it is a <c>.puck</c> source declaring <c>test</c> blocks or

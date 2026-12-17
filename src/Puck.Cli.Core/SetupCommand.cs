@@ -17,13 +17,18 @@ public static partial class SetupCommand {
     public const string HooksPath = ".githooks";
 
     /// <summary>Creates <c>puck setup</c>.</summary>
+    /// <param name="installLauncher">Installs the PATH launcher from the checkout into a directory: the checkout, the
+    /// directory and the cancellation token in, the exit code out.</param>
     /// <returns>The command.</returns>
-    public static Command Create() {
+    public static Command Create(Func<string, string, CancellationToken, Task<int>> installLauncher) {
         var check = CliOptions.Check(description: "Inspect the skills link and core.hooksPath without changing either; exit 1 when one is not set up.");
-        var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills and point core.hooksPath at .githooks.", name: Verb) { check };
+        var launcher = new Option<string?>("--launcher") { Description = "Install or refresh the native puck launcher in this PATH directory." };
+        var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills and point core.hooksPath at .githooks.", name: Verb) { check, launcher };
 
         command.Detail(detail: """
-            Use: puck setup [--check]
+            Use: puck setup [--check | --launcher <directory>]
+            --launcher installs the PATH command only: the native reader, and beside it this CLI as the build
+            helper a cache miss falls back to. Repeat only when the launcher protocol changes.
             Run it once in each checkout or worktree. It creates .agents/skills pointing at the checkout's
             .claude/skills (a junction on Windows, made without a shell; a directory symbolic link elsewhere),
             so Codex discovers the skills Claude Code and Antigravity read, and sets the repository's local
@@ -37,11 +42,14 @@ public static partial class SetupCommand {
             Exit codes: 0 set up (with --check: already set up); 1 --check found the link or the setting
             missing or wrong; 2 refused (something was in the way, or git could not be asked).
             """);
-        command.SetAction(action: (parse, cancellationToken) => RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot()));
+        command.SetAction(action: (parse, cancellationToken) => (parse.GetValue(option: launcher) is { } directory)
+            ? (parse.GetValue(option: check)
+                ? Task.FromResult(result: CliExit.Refuse(verb: Verb, what: "--launcher", why: "cannot be combined with --check"))
+                : installLauncher(arg1: RepositoryPaths.RequireRoot(), arg2: directory, arg3: cancellationToken))
+            : RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot()));
 
         return command;
     }
-
     /// <summary>Sets up, or with <paramref name="check"/> inspects, the skills link and the hooks path of one checkout.</summary>
     /// <param name="root">The checkout's top level.</param>
     /// <param name="check">Whether to inspect without writing.</param>

@@ -282,7 +282,7 @@ internal static class SourceTreeStamp {
         return (int.TryParse(count.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var behind) ? behind : null);
     }
 
-    private static bool TryGit(string checkout, string[] arguments, out string stdout, out string reason) => TryGit(checkout, arguments, null, out stdout, out reason);
+    internal static bool TryGit(string checkout, string[] arguments, out string stdout, out string reason) => TryGit(checkout, arguments, null, out stdout, out reason);
 
     // Runs one read-only git query in the checkout: no optional locks (a status never rewrites the index another process
     // may hold), standard input written and closed before either stream is read, both streams read as git writes them,

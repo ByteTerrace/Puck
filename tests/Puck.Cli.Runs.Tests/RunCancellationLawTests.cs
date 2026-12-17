@@ -24,7 +24,7 @@ public sealed class RunCancellationLawTests {
     [Fact]
     public void ABuildClaimWaitHonoursCallerCancellationAndReleasesItsWaiter() {
         using var scratch = new TemporaryDirectory();
-        var store = new WorldArtifactStore(root: scratch.RootPath);
+        var store = new BuildArtifactStore(root: scratch.RootPath);
         const string Key = "cancelled-build";
         using var holder = store.AcquireBuild(key: Key, clock: Stopwatch.StartNew(), budget: TimeSpan.FromMinutes(minutes: 1), waited: out _, cancellationToken: TestContext.Current.CancellationToken);
 

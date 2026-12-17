@@ -31,7 +31,7 @@ public sealed class AffectedSelectionLawTests {
         projects: Projects,
         canariesReaching: (canariesReaching ?? (static _ => new HashSet<string>())),
         worldClosure: WorldClosure,
-        // As WorldArtifactClosure walks it: every repository-root file is an input of the World build, and build/ is
+        // As ProjectClosure walks it: every repository-root file is an input of the World build, and build/ is
         // one only where the World imports it.
         worldInput: (worldInput ?? (static path => !path.Contains(value: '/'))),
         deleted: deleted

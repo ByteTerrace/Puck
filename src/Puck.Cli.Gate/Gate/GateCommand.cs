@@ -17,8 +17,8 @@ public static class GateCommand {
         var running = Path.GetDirectoryName(path: typeof(GateCommand).Assembly.Location)!;
         var relative = Path.GetRelativePath(path: running, relativeTo: repositoryRoot);
 
-        if (!Path.IsPathRooted(path: relative) && !relative.StartsWith(comparisonType: StringComparison.Ordinal, value: "..")) {
-            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: running), why: "the gate rebuilds the checkout this CLI runs from; run it from a copy of the CLI outside the checkout.");
+        if (Puck.Abstractions.PuckPaths.Slashed(path: relative).StartsWith(value: "src/", comparisonType: Puck.Abstractions.PuckPaths.Comparison)) {
+            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: running), why: "the gate rebuilds the checkout this CLI runs from. Run puck gate on PATH.");
         }
 
         var directory = RunDirectory.CreatePath(prefix: "puck-gate-");
@@ -64,10 +64,10 @@ public static class GateCommand {
             validating the ancestor holder, so they never wait on their own enclosing lease.
             A step waits at most {HostAdmission.Timeout.TotalMinutes:0} minutes and a heavy suite {CliLease.DefaultWait.TotalHours:0} hours, reporting when waiting
             starts, each new holder, a still-waiting line every {HostAdmission.Heartbeat.TotalMinutes:0} minutes, and when capacity returns.
-            The locks check runs first, from this CLI rather than the copy it builds, and the solution build restores nothing.
-            A failed locked restore, build or CLI copy stops the run. Other failures allow later checks.
+            The locks check runs first, from the same CLI as all subsequent verbs, and the solution build restores nothing.
+            A failed locked restore or build stops the run. Other failures allow later checks.
             gate.log holds full output; gate.steps records each start and exit with UTC time and whole seconds.
-            Both files are kept and named in the summary. Run from a CLI copy outside the checkout.
+            Both files are kept and named in the summary. Run puck gate on PATH.
 
             Exit codes: 0 every step passed; 1 a step failed; 2 refused (no merge base,
             admission timeout, or a CLI running from the checkout it would rebuild).

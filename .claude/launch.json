@@ -42,9 +42,8 @@
     },
     {
       "name": "channel-serve",
-      "runtimeExecutable": "dotnet",
+      "runtimeExecutable": "puck",
       "runtimeArgs": [
-        "src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll",
         "channel",
         "serve",
         "--tree",

@@ -487,13 +487,14 @@ names the type it was looked up in and where it was written.
 Example:
 
 ```text
-error PUCK136: 'passes' is not a member of WorldRenderGraph in this build's schema, at 'render.graph'. If the member is
-new, this build of the compiler or the engine may be older than the document: rebuild the CLI and the engine from the
-same source and compile again.
+error PUCK136: 'secondz' is not a member of 'views.layouts[0].transition' (WorldViewTransition) in this build's schema.
+Did you mean 'seconds'? If the member is new, this compiler may be older than the document. Run puck compile in the
+worktree that defines the member.
 ```
 
-Fix: check the spelling against the nearest names the message suggests. If the name is right and new, rebuild the `puck`
-CLI and the engine from the same checkout.
+Check the spelling against the suggested names. If the name is right and new, run `puck compile <file>`
+from the checkout with that schema. The [PATH launcher](cli.md#installing-the-checkouts-cli-on-path)
+selects the checkout's CLI.
 
 ### PUCK140
 
