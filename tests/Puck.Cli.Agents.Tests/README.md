@@ -18,12 +18,15 @@ turn, and the prompt always goes on standard input. Codex and Antigravity model 
 sign-in report. An unreadable defaults file refuses a run that would use it.
 
 The contract laws validate every kind of answer (a full status with its relay, brief statuses, stats and a probe report)
-against the schema the Operator advertises for it, and check that states and reasons cross the wire by name.
+against the schema the Operator advertises for it, check that states and reasons cross the wire by name, and keep the
+probe's text to a line a run.
 
 The relay laws use a scratch Git checkout and substitute a launcher that records a supervisor and a beat. They exercise
 immediate and deferred hand-offs, the baton, per-leg commit counts, held requests and convergence without starting a
-coding CLI. Synthetic provider failures in `AgentRelayEndLawTests` exercise cross-CLI handoff and same-CLI holds. The
-stats laws include a first count after linked worktree removal and a cached range kept after Git can no longer answer.
+coding CLI, and the next leg `relay --wait` follows. Synthetic provider failures in `AgentRelayEndLawTests` exercise
+cross-CLI handoff and same-CLI holds. The stats laws include a first count after linked worktree removal, a range kept
+when a turn ends (by its supervisor's settlement or by `stop`) that a report reads once Git can no longer answer, and a
+cached range kept after Git can no longer answer.
 The prune laws remove ended runs by age on a virtual clock, keep active chains, and interleave deletion with launches
 and sends. The verb laws check argument forwarding after `--` and
 leave the shared run store untouched.
