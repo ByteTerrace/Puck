@@ -1,4 +1,5 @@
 using System.Numerics;
+using System.Text;
 using Puck.Maths;
 using Puck.Networking;
 using Puck.Physics.Motion;
@@ -126,13 +127,28 @@ internal sealed class WorldBodySamples(WorldBodySample[] rows, WorldBodyNames na
 
     // Covers every reconstructed slot, including those the change list omitted. The scratch buffer holds one
     // encoded record at a time. The digest of the table is independent of the baseline and of the sparse layout.
-    private ulong Digest(in WorldBodyEvents events) {
+    public ulong Digest(in WorldBodyEvents events) {
         var scratch = new WireWriter();
         var hash = ProbeHash.Create();
         hash.Add(WorldBodyNames.Digest(scratch, Names));
         foreach (ref readonly var sample in Rows.AsSpan()) { hash.Add(WorldBodySample.Digest(scratch, sample)); }
         hash.Add(WorldBodyEvents.Digest(scratch, events));
         return hash.Value;
+    }
+
+    public void AppendText(StringBuilder text, in WorldBodyEvents events) {
+        if (Names.Items.Length != 0) {
+            text.Append(" | placements ");
+            WorldBodyNames.AppendText(text, Names);
+        }
+        foreach (ref readonly var sample in Rows.AsSpan()) {
+            text.Append(" | body ");
+            WorldBodySample.AppendText(text, sample);
+        }
+        if (events.Items.Length != 0) {
+            text.Append(" | continuity ");
+            WorldBodyEvents.AppendText(text, events);
+        }
     }
 
     public int Write(WireWriter writer, WorldBodySamples? baseline, in WorldBodyEvents events) {

@@ -1009,31 +1009,11 @@ public static partial class WorldFederationCodec {
     /// <param name="snapshot">The delivered snapshot.</param>
     /// <returns>The probe for this delivery.</returns>
     public static ulong SnapshotEntriesDigest(in WorldSnapshot snapshot) {
+        var samples = WorldBodySamples.Capture(snapshot.Entries.Span, out var events, retain: false);
         var hash = Puck.Maths.ProbeHash.Create();
-
-        hash.Add(value: snapshot.Tick);
-        hash.Add(value: (uint)snapshot.Entries.Length);
-        foreach (ref readonly var entry in snapshot.Entries.Span) {
-            hash.Add(value: (uint)entry.Index);
-            hash.AddBits(value: entry.Position);
-            hash.AddBits(value: entry.Orientation);
-            hash.AddBits(value: entry.BodyColor);
-            hash.Add(value: (byte)(entry.Active ? 1 : 0));
-            hash.Add(value: entry.Kit);
-            hash.Add(value: entry.Look);
-            hash.Add(value: (uint)entry.Continuity.Kind);
-            hash.AddBits(value: entry.Continuity.Seconds);
-            if (entry.Continuity.Carried is { } carried) {
-                hash.AddBits(value: carried.Rotation);
-                hash.AddBits(value: carried.Translation);
-                hash.AddBits(value: carried.Scale);
-            }
-            hash.Add(value: (uint)entry.Generation);
-            hash.Add(value: entry.PlacementId);
-            hash.AddBits(value: entry.Heading);
-            hash.Add(value: (ulong)entry.Facts);
-            foreach (var cell in entry.State.Span) { hash.Add(value: cell); }
-        }
+        hash.Add(snapshot.Tick);
+        hash.Add((uint)snapshot.Entries.Length);
+        hash.Add(samples.Digest(events));
         return hash.Value;
     }
     /// <summary>Digests one tick's whole image as the wire writes it: the authority seals a snapshot it sends with the
