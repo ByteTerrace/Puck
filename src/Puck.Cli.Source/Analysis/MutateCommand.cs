@@ -200,22 +200,24 @@ public static class MutateCommand {
             WriteTests(hosts: hosts, outcomes: outcomes, report: report, schema: schema);
 
             var killed = outcomes.Count(predicate: static outcome => (outcome.Status == "killed"));
+            var crashed = outcomes.Count(predicate: static outcome => (outcome.Status == "crashed"));
             var timedOut = outcomes.Count(predicate: static outcome => (outcome.Status == "timeout"));
             var survived = outcomes.Count(predicate: static outcome => (outcome.Status == "survived"));
             var errors = outcomes.Count(predicate: static outcome => (outcome.Status == "error"));
-            var scored = (killed + timedOut + survived);
-            var (low, high) = Wilson(count: scored, hits: (killed + timedOut));
+            var detected = (killed + timedOut + crashed);
+            var scored = (detected + survived);
+            var (low, high) = Wilson(count: scored, hits: detected);
             var reachedShare = (schema.Compiled.Count == 0) ? 0 : ((double)reached.Length / schema.Compiled.Count);
 
             report.Write(
                 record: new {
                     kind = "summary", candidates = candidates.Length, compiled = schema.Compiled.Count, invalid = schema.Invalid.Count, unrepresented = schema.Unrepresented.Count, reached = reached.Length, unreached = unreached.Length,
-                    sampled = sampled.Length, killed, timeout = timedOut, survived, errors, scored,
-                    detected = new { rate = (scored == 0) ? 0 : ((double)(killed + timedOut) / scored), low, high },
-                    score = new { estimate = (scored == 0) ? 0 : (reachedShare * (killed + timedOut) / scored), low = (reachedShare * low), high = (reachedShare * high) },
+                    sampled = sampled.Length, killed, timeout = timedOut, crashed, survived, errors, scored,
+                    detected = new { rate = (scored == 0) ? 0 : ((double)detected / scored), low, high },
+                    score = new { estimate = (scored == 0) ? 0 : (reachedShare * detected / scored), low = (reachedShare * low), high = (reachedShare * high) },
                     ms = started.ElapsedMilliseconds,
                 },
-                text: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{reached.Length}/{schema.Compiled.Count} edits reached by a test. Of {scored} sampled: {killed} killed, {timedOut} timed out, {survived} survived, {errors} host errors; detected {(scored == 0 ? 0 : 100.0 * (killed + timedOut) / scored):0.#}% (95% {100 * low:0.#}-{100 * high:0.#}%). Estimated score {100 * reachedShare * low:0.#}-{100 * reachedShare * high:0.#}%.")
+                text: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{reached.Length}/{schema.Compiled.Count} edits reached by a test. Of {scored} sampled: {killed} killed, {timedOut} timed out, {crashed} crashed, {survived} survived, {errors} host errors; detected {(scored == 0 ? 0 : 100.0 * detected / scored):0.#}% (95% {100 * low:0.#}-{100 * high:0.#}%). Estimated score {100 * reachedShare * low:0.#}-{100 * reachedShare * high:0.#}%.")
             );
 
             return ((errors > 0) || (scored == 0)) ? CliExit.Refused : CliExit.Success;
@@ -233,8 +235,11 @@ public static class MutateCommand {
             var reach = host.Reach!;
 
             if (!allTests && !reach.Reaches(id: mutation.Id)) { continue; }
-            // A check reached outside any test, or during type initialization, can change what every later test sees.
-            var methods = (allTests || mutation.Static || reach.Unattributed(id: mutation.Id)) ? null : reach.Methods(id: mutation.Id);
+            // A check reached outside any test, or during type initialization, can change what every later test sees. A
+            // method the control never ran (a helper a test starts in a child process) can only be reached through
+            // another test, so it too needs the whole suite.
+            var known = host.Control!.Methods.Values.ToHashSet(comparer: StringComparer.Ordinal);
+            var methods = (allTests || mutation.Static || reach.Unattributed(id: mutation.Id) || !reach.Methods(id: mutation.Id).All(predicate: known.Contains)) ? null : reach.Methods(id: mutation.Id);
 
             try {
                 var run = await MutationRun.ReadAsync(
@@ -254,8 +259,10 @@ public static class MutateCommand {
                 selected += run.Executed.Length;
                 milliseconds += run.Milliseconds;
                 failed.AddRange(collection: run.FailedMethods);
-            } catch (TimeoutException exception) {
-                return new MutationOutcome(Error: exception.Message, Failed: [.. failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "timeout");
+            } catch (MutationTimeoutException exception) {
+                return new MutationOutcome(Error: exception.Message, Failed: [.. failed, .. exception.Hung], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "timeout");
+            } catch (MutationCrashException exception) {
+                return new MutationOutcome(Error: exception.Message, Failed: [.. failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "crashed");
             } catch (Exception exception) when (exception is InvalidDataException or InvalidOperationException or System.Xml.XmlException) {
                 return new MutationOutcome(Error: exception.Message, Failed: [.. failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "error");
             }

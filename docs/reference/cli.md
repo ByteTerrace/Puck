@@ -2426,15 +2426,17 @@ test against every sampled edit, to check that selection loses nothing. `--jobs`
 
 Use `--suite` once per suite that carries the source assembly (default `<project>.Tests`), `--file` once per
 source file or directory, and `--line` with a single `--file` to revisit one line. Each control must pass and each
-scored run must execute the same cases as the control did for its tests. A run that exceeds its deadline (default
-four times the slowest control plus a minute, or `--timeout-seconds`) counts as detected: the change stopped the
-suite. Only the selected assembly is recompiled, so a constant copied into another assembly or a separate
+scored run must execute the same cases as the control did for its tests. A reach recorded by a test the control
+never ran (a helper another test starts in a child process) also runs the whole suite. A run that exceeds its
+deadline (default four times the slowest control plus a minute, or `--timeout-seconds`) or whose host the operating
+system ends (a stack overflow) counts as detected: the change stopped the suite. A hung run is laid at the tests
+xUnit names as still running. Only the selected assembly is recompiled, so a constant copied into another assembly or a separate
 executable started from its usual build location never sees the edit.
 
 The summary reports how many edits a test reaches, and of the sample the share detected with its 95% Wilson
 interval, and the estimated score (reached share times detected share). `--json` writes one record per schema,
-control, edit (`killed`, `timeout`, `survived`, `error`, `unreached`, `invalid` or `unrepresented`, with the
-failing test methods), test method (edits it reaches, sampled edits it ran against, edits it failed on, and those
+control, edit (`killed`, `timeout`, `crashed`, `survived`, `error`, `unreached`, `invalid` or `unrepresented`, with
+the failing test methods), test method (edits it reaches, sampled edits it ran against, edits it failed on, and those
 it alone failed on) and summary. A surviving edit can be equivalent or a gap; inspect it before changing a law.
 Exit 0 reports a completed measurement even with survivors. A failed control, a host error or no scorable edit
 exits 2.

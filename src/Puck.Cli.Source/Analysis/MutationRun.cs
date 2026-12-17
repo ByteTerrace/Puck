@@ -22,6 +22,10 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         var arguments = new List<string> { "exec", Path.Combine(path1: directory, path2: $"{suite}.dll") };
 
         arguments.AddRange(collection: CliTestRun.SomeTestExecutes());
+        if (!control) {
+            // A host that hangs names the tests still running, so a hang can be laid at the tests it stopped.
+            arguments.AddRange(collection: ["--long-running", Math.Max(val1: 5, val2: (int)(timeout.TotalSeconds / 3)).ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--xunit-diagnostics", "on"]);
+        }
         arguments.AddRange(collection: CliTestRun.Report(directory: directory, fileName: report));
         if (methods is not null) {
             // A response file carries any number of methods past the command line's length limit.
@@ -42,7 +46,18 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         watch.Stop();
         var path = Path.Combine(path1: directory, path2: report);
 
-        if (run.TimedOut) { throw new TimeoutException(message: $"{suite} exceeded {timeout}."); }
+        if (run.TimedOut) {
+            throw new MutationTimeoutException(
+                hung: [.. System.Text.RegularExpressions.Regex.Matches(input: run.Stdout, pattern: @"\[Long Running Test\] '([^'(]+)")
+                    .Select(selector: static match => match.Groups[1].Value).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)],
+                message: $"{suite} exceeded {timeout}."
+            );
+        }
+        // A host the operating system ended (a stack overflow, an unhandled exception on another thread) or whose session
+        // aborted wrote no report of its own: the run crashed.
+        if ((run.ExitCode < 0) || (run.ExitCode == CliTestRun.SessionAborted)) {
+            throw new MutationCrashException(message: $"{suite} crashed (exit {run.ExitCode}). {Clip(text: run.Stderr)} {Clip(text: run.Stdout)}");
+        }
         if ((run.ExitCode is not (0 or CliTestRun.TestsFailed)) || !File.Exists(path: path)) {
             throw new InvalidOperationException(message: $"{suite} did not finish with a report (exit {run.ExitCode}). {run.Stderr} {run.Stdout}");
         }
@@ -58,6 +73,8 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
 
         return result;
     }
+
+    private static string Clip(string text) => ((text.Length <= 2000) ? text : text[..2000]);
 
     /// <summary>Reads the completed cases of a Puck xUnit TRX report and reconciles them with the host exit.</summary>
     public static MutationRun Read(int exit, long milliseconds, XDocument report) {
@@ -116,4 +133,13 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             throw new InvalidDataException(message: $"Different tests from the control ({expected.Length} vs {Executed.Length}). Missing: {missing}. Extra: {extra}.");
         }
     }
+}
+
+/// <summary>A test host that ended without finishing its run: the operating system ended it or its session aborted.</summary>
+public sealed class MutationCrashException(string message) : Exception(message: message);
+
+/// <summary>A test host that ran past its deadline, and the test methods it named as still running.</summary>
+public sealed class MutationTimeoutException(string message, string[] hung) : TimeoutException(message: message) {
+    /// <summary>The test methods still running when the host was ended.</summary>
+    public string[] Hung { get; } = hung;
 }

@@ -9,6 +9,8 @@ public static class CliTestRun {
     /// <summary>The exit code of a run in which at least one test failed; any other nonzero code means the run itself
     /// did not finish or selected nothing.</summary>
     public const int TestsFailed = 2;
+    /// <summary>The exit code of a run whose session aborted before it finished.</summary>
+    public const int SessionAborted = 3;
     /// <summary>The <c>Category</c> trait of a law that reads the build tree itself: the <c>bin</c> and <c>obj</c> files a
     /// build of this checkout laid out, and how they share storage. Only a build's own checkout holds one; a restored
     /// archive of compiled outputs carries no <c>obj</c> and writes each file on its own.</summary>
