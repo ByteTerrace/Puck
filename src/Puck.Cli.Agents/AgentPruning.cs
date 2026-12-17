@@ -33,7 +33,12 @@ internal sealed class AgentPruning(AgentRunStore store, AgentTurns turns) {
             var end = store.End(id: run.Id, turn: turn);
 
             // Stop can publish the end before the process has released the log. Keep that chain too.
-            if ((end is null) ? turns.IsRunning(run: run) : store.HasSupervisorWriter(id: run.Id, turn: turn)) {
+            var busy = end switch {
+                null => turns.IsLive(number: turn, run: run),
+                { Reason: AgentEndReason.Stopped } => turns.HasWriter(id: run.Id, number: turn),
+                _ => store.HasSupervisorWriter(id: run.Id, turn: turn),
+            };
+            if (busy) {
                 running.Add(item: run.Id);
                 continue;
             }

@@ -53,7 +53,12 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
     public string? Conflict(AgentRunRecord run) {
         var legs = Legs(run: run);
         foreach (var leg in legs) {
-            if ((leg.Id != run.Id) && turns.IsRunning(run: leg)) {
+            var number = store.LastTurn(id: leg.Id);
+            var end = store.End(id: leg.Id, turn: number);
+            if ((end?.Reason == AgentEndReason.Stopped) && turns.HasWriter(id: leg.Id, number: number)) {
+                return $"{leg.Id} is still stopping; retry after its processes exit.";
+            }
+            if ((leg.Id != run.Id) && (end is null) && turns.IsLive(number: number, run: leg)) {
                 return $"{leg.Id} is still running in this relay; wait for it or stop it first.";
             }
         }

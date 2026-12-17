@@ -81,7 +81,9 @@ only says the supervisor lives.
 The caller can compare activity and logs with the work in progress before
 deciding whether to stop it. A bounded wait leaves the turn alone. Stopping
 a leg holds its queued relay as `stopped`, so a fresh `relay` can pass the
-work on.
+work on. If the caller cannot reach the processes, the supervisor checks
+for the stop every five seconds. A refusal saying the leg is still stopping
+means cleanup is in progress. Retry after the processes exit.
 
 For large work, Codex's `gpt-6.3-astra` offers `--effort persistent` as an
 explicit choice. It costs more tokens and can spend up to 24 hours in one

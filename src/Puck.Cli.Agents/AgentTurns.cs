@@ -32,9 +32,20 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
     public bool IsRunning(AgentRunRecord run) {
         var number = store.LastTurn(id: run.Id);
 
-        if (number == 0) { return ((clock.GetUtcNow() - run.CreatedUtc) < AgentRuns.LaunchGrace); }
         // Read end before summary so a final summary published just before end is never missed, and an ended turn needs no summary read.
-        if (store.End(id: run.Id, turn: number) is not null) { return false; }
+        return ((number == 0) || (store.End(id: run.Id, turn: number) is null)) && IsLive(run: run, number: number);
+    }
+
+    // Stop publishes the end first. Until cleanup finishes, a new writer or a prune could race the old
+    // agent. A beat can outlive the process by 90 seconds, so only direct evidence of life counts here.
+    public bool HasWriter(string id, int number) =>
+        store.HasSupervisorWriter(id: id, turn: number) ||
+        ((store.Process(id: id, turn: number) is { } agent) && AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) ||
+        ((store.Supervisor(id: id, turn: number) is { } supervisor) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks));
+
+    // The caller has already checked for an end.
+    public bool IsLive(AgentRunRecord run, int number) {
+        if (number == 0) { return ((clock.GetUtcNow() - run.CreatedUtc) < AgentRuns.LaunchGrace); }
         return IsLive(
             number: number,
             run: run,
@@ -179,7 +190,6 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
     ) {
         var now = clock.GetUtcNow();
 
-        if (number == 0) { return ((now - run.CreatedUtc) < AgentRuns.LaunchGrace); }
         if ((summary is not null) && ((now - summary.BeatUtc) < AgentRuns.HeartbeatFresh)) { return true; }
         var supervisor = getSupervisor();
 

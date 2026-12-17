@@ -17,6 +17,25 @@ public sealed class AgentRunStateLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public async Task A_stop_record_alone_cannot_release_a_live_agents_worktree_or_logs() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+        var (self, ticks) = Self();
+        scratch.Claim(id: "lane", turn: 1);
+        scratch.Events(cli: "claude", id: "lane", stream: "first", turn: 1);
+        Assert.True(store.TryWriteProcess(id: "lane", process: new AgentProcessRecord(Executable: "fixture", ProcessId: self, StartTicks: ticks), turn: 1));
+        scratch.End(id: "lane", reason: AgentEndReason.Stopped, turn: 1);
+
+        Assert.Equal(AgentRunState.Stopped, (await StatusAsync(runs: runs, id: "lane")).State);
+        Assert.Contains("stopping", (await runs.SendAsync(cancellationToken: Token, id: "lane", prompt: "Continue.")).Refusal);
+        Assert.Contains("stopping", (await runs.RelayAsync(cancellationToken: Token, id: "lane", request: new AgentRelayRequest(Cli: "codex"))).Refusal);
+        Assert.Null(store.Relay(id: "lane"));
+        Assert.Equal(["lane"], runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false).Running);
+        Assert.NotNull(store.Process(id: "lane", turn: 1));
+    }
+
+    [Fact]
     public void A_live_agent_keeps_its_run_even_after_its_supervisor_is_gone() {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);

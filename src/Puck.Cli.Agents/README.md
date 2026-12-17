@@ -128,6 +128,10 @@ cannot break away. A CLI still running 60 seconds after its end-of-turn event is
 ended with its tree. Turns have no time limit by default; an explicit
 `--timeout-minutes` records `timed-out` if it wins. The supervisor watches
 both deadlines while it delivers the prompt, even if the CLI never reads stdin.
+On each five-second publication check the supervisor also reads the end
+record. It stops the CLI itself if a caller recorded a stop but could not
+reach the processes. A stopped turn with a live agent, supervisor or Windows
+log writer prevents another writer in that chain and keeps it from pruning.
 
 ## Documentation
 

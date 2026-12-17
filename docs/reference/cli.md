@@ -6509,6 +6509,12 @@ recorded agent process (matched by PID and start ticks), and holds a relay
 queued on the turn as `stopped`, so a new `relay` request can replace it. A
 run whose latest turn has already ended is left untouched. Worktree, commits, and logs are kept.
 
+If a sandbox allows the write but hides the processes, the supervisor also
+checks for the stop every five seconds and ends the CLI itself. Status shows
+`stopped` as soon as the record exists. While the processes are still visible
+or the supervisor still writes its log on Windows, `send` and `relay` refuse
+another writer and `prune` keeps the chain. Retry after cleanup.
+
 Exit codes: **0** stopped (or already ended); **2** refused (outside a git
 repository, unknown `<id>` or no turn launched).
 

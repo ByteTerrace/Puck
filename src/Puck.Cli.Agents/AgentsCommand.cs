@@ -307,6 +307,8 @@ public static class AgentsCommand {
             Use: puck agents stop <id> [--json]
             Ends the CLI's process tree (builds and tools it started included) and the turn's supervisor. A run
             whose turn has already ended is left as it is. Its worktree, commits and logs are kept.
+            If the caller cannot reach the processes, the supervisor checks for the stop every five seconds.
+            Send and relay can refuse until cleanup finishes.
             Exit codes: 0 stopped (or already ended); 2 refused (no such run).
             """);
         command.SetAction(action: WithRuns(clock: clock, verb: "stop", act: async (result, runs, cancellationToken) => {

@@ -85,6 +85,7 @@ public static class AgentSupervisor {
     // One turn under supervision: its CLI, its streams, its summary and its end.
     private sealed class Supervision(AgentRunStore store, string id, int turn, TimeProvider clock, StreamWriter log) {
         private readonly Lock m_lock = new();
+        private readonly TaskCompletionSource<AgentEndRecord> m_stopped = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         private AgentTurnReading m_reading = AgentTurnReading.Empty;
         private long m_through;
         private DateTimeOffset? m_lastEvent;
@@ -178,7 +179,7 @@ public static class AgentSupervisor {
 
             // A CLI can stall before it reads stdin. Supervise it independently of the write so that even a
             // full pipe cannot keep it alive past the turn limit or the grace after its terminal event.
-            var watching = WatchAsync(finished: finished.Task, launch: launch, process: process);
+            var watching = WatchAsync(cli: cli, finished: finished.Task, launch: launch, process: process);
             try {
                 await process.StandardInput.WriteAsync(value: cli.TurnInput(prompt: prompt)).ConfigureAwait(continueOnCapturedContext: false);
                 await process.StandardInput.FlushAsync().ConfigureAwait(continueOnCapturedContext: false);
@@ -186,35 +187,38 @@ public static class AgentSupervisor {
                 Note(text: $"the prompt was not written whole: {exception.Message}");
             }
             ChildProcess.CloseInput(input: process.StandardInput);
-            var (timedOut, lingered) = await watching.ConfigureAwait(continueOnCapturedContext: false);
+            var end = await watching.ConfigureAwait(continueOnCapturedContext: false);
             await ChildProcess.DrainAfterExitAsync(clock: clock, pumps: [events, errors], release: release).ConfigureAwait(continueOnCapturedContext: false);
-            Note(text: $"exited {process.ExitCode}{(timedOut ? " (timed out)" : (lingered ? " (ended after its turn)" : string.Empty))}");
-            return new AgentEndRecord(
-                Detail: (timedOut
-                    ? $"stopped after {launch.TimeoutMinutes} minutes"
-                    : (lingered ? $"{cli.Name} kept running {EndGrace.TotalSeconds:0} s after its end-of-turn event; it and what it left running were ended" : null)),
-                EndedUtc: clock.GetUtcNow(),
-                ExitCode: process.ExitCode,
-                Reason: (timedOut ? AgentEndReason.TimedOut : AgentEndReason.Exited)
-            );
+            Note(text: $"exited {process.ExitCode}");
+            return end;
         }
-        private async Task<(bool TimedOut, bool Lingered)> WatchAsync(Process process, AgentTurnRecord launch, Task finished) {
+        private async Task<AgentEndRecord> WatchAsync(AgentCli cli, Process process, AgentTurnRecord launch, Task finished) {
             var limit = ((launch.TimeoutMinutes is { } minutes) ? TimeSpan.FromMinutes(minutes: minutes) : Timeout.InfiniteTimeSpan);
             using var waits = new CancellationTokenSource();
             var exit = process.WaitForExitAsync(cancellationToken: CancellationToken.None);
             var expiry = Task.Delay(cancellationToken: waits.Token, delay: limit, timeProvider: clock);
             var linger = LingerAsync(finished: finished, cancellationToken: waits.Token);
-            var first = await Task.WhenAny(exit, expiry, linger).ConfigureAwait(continueOnCapturedContext: false);
+            var first = await Task.WhenAny(exit, expiry, linger, m_stopped.Task).ConfigureAwait(continueOnCapturedContext: false);
 
             await waits.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
+            string? detail = null;
             if (first != exit) {
-                Note(text: ((first == expiry)
-                    ? $"timed out after {launch.TimeoutMinutes} minutes; stopping the process tree."
-                    : $"still running {EndGrace.TotalSeconds:0} s after its end-of-turn event; ending it and what it left running."));
+                detail = first switch {
+                    _ when (first == expiry) => $"timed out after {launch.TimeoutMinutes} minutes",
+                    _ when (first == linger) => $"{cli.Name} kept running {EndGrace.TotalSeconds:0} s after its end-of-turn event",
+                    _ => "stop recorded by another process",
+                };
+                Note(text: $"{detail}; stopping the process tree.");
                 Kill(process: process);
             }
             await exit.ConfigureAwait(continueOnCapturedContext: false);
-            return ((first == expiry), (first == linger));
+            if (first == m_stopped.Task) { return await m_stopped.Task.ConfigureAwait(continueOnCapturedContext: false); }
+            return new AgentEndRecord(
+                Detail: detail,
+                EndedUtc: clock.GetUtcNow(),
+                ExitCode: process.ExitCode,
+                Reason: ((first == expiry) ? AgentEndReason.TimedOut : AgentEndReason.Exited)
+            );
         }
         private async Task LingerAsync(Task finished, CancellationToken cancellationToken) {
             await finished.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
@@ -241,6 +245,12 @@ public static class AgentSupervisor {
         // Republishes the summary while events arrive, at most once a Publish, and at least once a Heartbeat.
         private async Task PublishAsync(CancellationToken cancellationToken) {
             while (!cancellationToken.IsCancellationRequested) {
+                // A sandboxed caller can sometimes write the stop without being able to open our process.
+                // Check on the publication cadence, even during a quiet turn with a blocked input pipe.
+                if (store.End(id: id, turn: turn) is { Reason: AgentEndReason.Stopped } stopped) {
+                    m_stopped.TrySetResult(result: stopped);
+                    return;
+                }
                 bool due;
 
                 lock (m_lock) { due = (m_changed || ((clock.GetUtcNow() - m_published) >= Heartbeat)); }

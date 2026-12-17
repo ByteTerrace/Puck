@@ -17,35 +17,53 @@ public sealed class AgentSupervisorLawTests {
     // A CLI can stall before it reads a single byte. A prompt larger than the pipe must not prevent
     // either deadline from ending the process. Only the virtual clock can expire the deadlines.
     [Theory]
-    [InlineData(false)]
-    [InlineData(true)]
-    public async Task A_full_prompt_pipe_cannot_keep_a_turn_alive_past_its_deadline(bool reportsEnd) {
+    [InlineData(AgentEndReason.Exited)]
+    [InlineData(AgentEndReason.TimedOut)]
+    [InlineData(AgentEndReason.Stopped)]
+    public async Task A_full_prompt_pipe_cannot_keep_a_turn_alive_past_its_deadline_or_a_stop(AgentEndReason reason) {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var clock = new VirtualClock();
-        var deadline = (reportsEnd ? AgentSupervisor.EndGrace : TimeSpan.FromMinutes(minutes: 3));
+        var reportsEnd = (reason == AgentEndReason.Exited);
+        var limit = TimeSpan.FromMinutes(minutes: 3);
         var fixture = CreateFixture(directory: scratch.Worktree);
         var run = scratch.Run(created: clock.GetUtcNow(), id: "lane") with { Extra = [reportsEnd ? "finish" : "stall"] };
         Assert.True(store.TryCreate(run: run));
-        Assert.True(store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: (reportsEnd ? null : 3))));
+        Assert.True(store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: (reportsEnd ? null : (int)limit.TotalMinutes))));
         Assert.True(store.TryWritePrompt(id: run.Id, prompt: new string(c: 'x', count: 2_000_000), turn: 1));
 
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        Task<int>? turn = null;
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: (scratch.Worktree + Path.PathSeparator + path));
             Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            var turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
+            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
+            var deadline = (reportsEnd ? AgentSupervisor.EndGrace : limit);
+            if (reason == AgentEndReason.Stopped) {
+                // The caller can write the end but cannot reach either process. Wait until the supervisor
+                // is past its startup checks, then leave it to notice the stop itself.
+                await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: limit).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+                scratch.End(at: clock.GetUtcNow(), id: run.Id, reason: reason, turn: 1);
+                deadline = AgentSupervisor.Publish;
+            }
             await clock.ExpireAsync(ct: Token, dueTime: deadline, pending: turn).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
             var end = Assert.IsType<AgentEndRecord>(store.End(id: run.Id, turn: 1));
-            Assert.Equal(reportsEnd ? AgentEndReason.Exited : AgentEndReason.TimedOut, end.Reason);
-            Assert.Equal(clock.GetUtcNow(), end.EndedUtc);
+            Assert.Equal(reason, end.Reason);
+            Assert.Equal((reason == AgentEndReason.Stopped) ? run.CreatedUtc : clock.GetUtcNow(), end.EndedUtc);
             Assert.Equal(reportsEnd, store.Summary(id: run.Id, turn: 1)?.Reading.Succeeded);
             Assert.Equal(fixture, store.Process(id: run.Id, turn: 1)?.Executable);
         } finally {
             Environment.SetEnvironmentVariable(variable: "PATH", value: path);
-            await new AgentRuns(clock: clock, store: store).StopAsync(id: run.Id, cancellationToken: CancellationToken.None);
+            if ((turn is { IsCompleted: false }) && (store.Process(id: run.Id, turn: 1) is { } started)) {
+                try {
+                    using var child = System.Diagnostics.Process.GetProcessById(processId: started.ProcessId);
+                    if (child.StartTime.ToUniversalTime().Ticks == started.StartTicks) { child.Kill(entireProcessTree: true); }
+                } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+                    // The fixture already exited.
+                }
+            }
         }
     }
 

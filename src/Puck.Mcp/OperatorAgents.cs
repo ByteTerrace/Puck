@@ -172,8 +172,8 @@ public sealed record OperatorAgents(
             new(Id, Prompt, TimeoutMinutes), false, true, StatusSchema,
             static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
         new("puck_agent_stop", "Stop an agent turn",
-            "Stop the current turn and its process tree. A relay queued on it holds as stopped and can be asked again. Keeps the " +
-            "worktree, commits and logs.",
+            "Stop the current turn and its process tree. A queued relay holds as stopped. Wait for cleanup before " +
+            "resuming or relaying. Keeps the worktree, commits and logs.",
             new(Id), false, false, StatusSchema,
             static (agents, read, token) => agents.Stop(read.Text(name: "id")!, token)),
     ];
