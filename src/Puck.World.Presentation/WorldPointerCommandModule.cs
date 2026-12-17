@@ -9,28 +9,30 @@ public sealed class WorldPointerCommandModule(PlayerRoster roster, WorldSeatView
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
         yield return CommandDefinition.Verb(
-            routing: CommandRouting.Simulation,
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
-            bindingOnly: true,
             name: "player.pointer.move",
             description: "Moves the seat cursor from a held two-axis control. Positive Y moves up.",
             valueKind: CommandValueKind.Axis2D,
             handler: context => {
+                if (context.Origin != CommandOrigin.Binding) {
+                    return CommandResult.Error(output: "[player.pointer.move: requires a bound two-axis control]");
+                }
                 viewInput?.DrivePointer(device: context.DeviceId, slot: context.Slot, stick: context.Value.AsAxis2D);
                 return CommandResult.None;
             }
         );
         yield return CommandDefinition.Verb(
-            routing: CommandRouting.Simulation,
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
-            bindingOnly: true,
             name: "player.pointer.press",
             description: "Holds the primary pointer button at the seat cursor for drag and surface capture.",
             valueKind: CommandValueKind.Digital,
             held: true,
             handler: context => {
+                if (context.Origin != CommandOrigin.Binding) {
+                    return CommandResult.Error(output: "[player.pointer.press: requires a bound button]");
+                }
                 viewInput?.DrivePointer(
                     device: context.DeviceId,
                     button: context.Phase,

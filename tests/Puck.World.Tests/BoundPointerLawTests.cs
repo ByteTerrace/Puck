@@ -66,6 +66,21 @@ public sealed class BoundPointerLawTests {
         );
         var input = new WorldSeatViewInput(client: client, contacts: contacts, pointer: pointer, roster: roster, seatRouter: routes, viewports: views);
         var registry = new CommandRegistry(modules: [new WorldPointerCommandModule(roster: roster, viewInput: input)]);
+        // Check the live registry even when a boot in this process defers admission until its own registry exists.
+        var errors = new List<string>();
+        WorldAffordances.ValidateAgainst(
+            channels: WorldChannelTable.For(definition: definition),
+            commands: null,
+            document: bindings.ComposedDocument(slot: Slot),
+            errors: errors,
+            registry: registry,
+            seatModes: definition.SeatModes
+        );
+        Assert.Empty(collection: errors);
+        foreach (var name in (string[])["player.pointer.move", "player.pointer.press"]) {
+            Assert.Equal(expected: CommandBindability.Bindable, actual: WorldConsoleVerbCatalog.Lookup(name: name)?.Bindability);
+            Assert.True(condition: registry.Submit(line: name).IsError);
+        }
         using var router = new InputRouter(bindings: bindings, principalResolver: roster, registry: registry);
         var tick = 0UL;
 
