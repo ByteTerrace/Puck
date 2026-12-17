@@ -31,6 +31,8 @@ internal static class CommandNearestVerbs {
     internal const int ListedPerPrefix = 4;
     // The longest one suggestion's text, its forms included, before it is cut.
     private const int SuggestionCharacters = 200;
+    // The longest run of a verb's forms a suggestion spells out; the forms past it are named by `help <verb>`.
+    private const int FormCharacters = 80;
 
     /// <summary>One verb a suggestion may name.</summary>
     /// <param name="Name">The verb's canonical name.</param>
@@ -141,8 +143,21 @@ internal static class CommandNearestVerbs {
             .Select(selector: static entry => entry.Key)];
     }
 
-    // A verb as a suggestion names it: with the forms it declares, so the line can be written from the refusal.
-    private static string Describe(Candidate verb) => ((verb.Forms is { } forms) ? forms.Spelling : verb.Name);
+    // A verb as a suggestion names it: with the forms it declares, so the line can be written from the refusal, as many
+    // whole forms as fit a short run and `| …` for the rest, which `help <verb>` spells.
+    private static string Describe(Candidate verb) {
+        if (verb.Forms is not { } forms) { return verb.Name; }
+        var shown = new List<string>();
+        var length = 0;
+
+        foreach (var form in forms.Forms) {
+            if ((shown.Count > 0) && ((length + form.Length) > FormCharacters)) { return $"{verb.Name} {string.Join(separator: " | ", values: shown)} | …"; }
+            if ((shown.Count == 0) && (form.Length > FormCharacters)) { return $"{verb.Name} …"; }
+            shown.Add(item: form);
+            length += (form.Length + 3);
+        }
+        return $"{verb.Name} {string.Join(separator: " | ", values: shown)}";
+    }
     // A word and its singular readings, lower-cased (bodies, body; instances, instance; boxes, box), so the plural a
     // line guessed meets the singular a verb is spelled with; one-letter readings are dropped.
     private static IEnumerable<string> Stems(string word) {

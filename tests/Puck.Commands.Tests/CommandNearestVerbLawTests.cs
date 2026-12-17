@@ -24,8 +24,8 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.bodies", "body.* (5 verbs; help body)")]
     // The own namespace ranks first, with its declared form.
     [InlineData("world.step", "world.row.step <section> <row> <member> <delta>; gallery.step; pipeline.step")]
-    // A slip in one segment, with the forms it takes.
-    [InlineData("world.wiat", "world.wait <ticks> | until <tick> | ready <seconds> | bakes <seconds> | residency <seconds> | captures <seconds> | iteration <seconds>")]
+    // A slip in one segment, with the forms it takes: as many whole forms as fit a short run, the rest left to help.
+    [InlineData("world.wiat", "world.wait <ticks> | until <tick> | ready <seconds> | bakes <seconds> | residency <seconds> | …")]
     [InlineData("world.stat", "world.state")]
     public void AnUnknownVerbNamesTheNearestRegisteredVerbsWithTheirForms(string typed, string nearest) {
         var result = World().Submit(line: typed);
