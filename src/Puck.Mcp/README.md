@@ -97,8 +97,11 @@ and the persistent stdio front follow the checkout tools, independently of
 the full CLI. A tools cache miss can include a leased Release publish.
 The tools worker owns sessions, operations, agent services and World launches.
 Each launch resolves the checkout's World build. Only `puck_compile`,
-`puck_library` and `puck_test` select a full CLI worker. Its build waits
-outside the session routing lock, so a busy builder leaves the tools available.
+`puck_library` and `puck_test` select a full CLI worker, the worktree's last
+one while the engine does not build. A `puck_wait` or `puck_world_stop` for
+something this session started goes straight to the worker that owns it.
+No build runs under the session's routing lock, so a busy builder delays only
+the calls that need the build.
 
 If the tools no longer build, the adapter logs the failure and keeps its
 live worker available. A new session can use the worktree's last tools build.
