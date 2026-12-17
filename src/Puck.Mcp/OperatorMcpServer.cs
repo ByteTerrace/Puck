@@ -18,16 +18,14 @@ public static class OperatorMcpServer {
     private const string WorldTarget = "Pass world from puck_worlds (attachmentId or processId) on every call. The default attachment can change across updates. After an unknown outcome, ask again with puck_wait and the operationId before retrying. ";
     private const string Ownership = "This session owns its pending starts and started Worlds across adapter updates. ";
     // How a local console call waits, which every console-backed tool's description states.
-    private const string Waiting = "Wait for a condition with world.wait (bakes, residency, ready, captures, iteration, until <tick>, or <ticks>): with no seconds a keyword wait holds until its condition holds. The call answers when the operation ends, or answers pending with operationId once its own wait (waitMs, by default just under this client's tool-call limit) ends first; the operation keeps running in order on its World, and puck_wait answers it the moment it ends. timeoutMs is the operation's own deadline (default 600000). ";
+    private const string Waiting = "Wait for a condition with world.wait (bakes, residency, ready, captures, iteration, until <tick>, or <ticks>): with no seconds a keyword wait holds until its condition holds. The call answers when the operation ends, or answers pending with operationId once its own wait (waitMs, by default just under this client's tool-call limit) ends first; the operation keeps running in order on its World, and puck_wait answers it the moment it ends. Omit timeoutMs to run until completion or cancellation. ";
     internal const string StatusMeanings = "status is completed (returned output or data), submitted (accepted with no output; not an authoritative mutation receipt), refused (error), unknown (a line has not settled, or the World that ran it has exited; puck_wait with its operationId asks the World again), or pending (this call's wait ended first: the operation continues in order on its World, and puck_wait with its operationId answers the moment it ends). closed, when present, says why the operation's session closed before its last line: the World then reports what each line came to, and a line it had not reached never ran. truncated marks output cut at the 1048576-character limit or at the maxBytes of a puck_exec filter. Native JSON returns in data instead of output. A script's commands carry each line by its one-based source line number (the command text is not echoed), and the result names the World (world) only when the call named none.";
     // The longest deadline a remote console-backed call takes, inside the HTTP request's own ceiling.
     internal const int RemoteCallMilliseconds = 120_000;
     // The deadline a remote console-backed call takes: the call is the operation, and its HTTP request bounds both.
     internal static readonly McpParameter RemoteTimeout = McpParameter.Integer(name: "timeoutMs", description: "Deadline in milliseconds; expiry closes the attachment and reports status unknown.", minimum: 1, maximum: RemoteCallMilliseconds, @default: 30_000);
-    /// <summary>The longest a local operation's own deadline runs by default, in milliseconds.</summary>
-    internal const int DefaultOperationMilliseconds = 600_000;
     // The deadline a local console operation takes: the operation's own, which no call's wait shortens.
-    internal static readonly McpParameter OperationTimeout = McpParameter.Integer(name: "timeoutMs", description: "The operation's own deadline in milliseconds, which no call's wait shortens: a hold (world.wait) still standing then ends with a refusal naming what stands; with other work still running then, the session closes and the answer says what each line came to.", minimum: 1, maximum: ControlLimits.TimeoutMilliseconds, @default: DefaultOperationMilliseconds);
+    internal static readonly McpParameter OperationTimeout = McpParameter.Integer(name: "timeoutMs", description: "The operation's optional deadline in milliseconds. Omit to run until completion or cancellation. At expiry a hold (world.wait) answers what stands. Other unfinished work closes the session and reports each line's outcome.", minimum: 1, maximum: ControlLimits.TimeoutMilliseconds);
     /// <summary>How long a call waits for its operation's answer before answering pending.</summary>
     internal static readonly McpParameter Wait = McpParameter.Integer(name: "waitMs", description: "How long this call waits for the outcome before answering pending with operationId (the operation continues; puck_wait answers the moment it ends). Omitted, just under as long as this client waits for a tool call; 0 answers at once.", minimum: 0, maximum: OperatorCallWindow.MaxMilliseconds);
     // The local selector naming the World a call reaches; a remote call names its attachment instead.
@@ -117,7 +115,7 @@ public static class OperatorMcpServer {
                 unknown: false
             );
         }
-        var timeout = (int)(read.Integer(name: "timeoutMs") ?? (selectsWorld ? DefaultOperationMilliseconds : 30_000));
+        var timeout = (int)(read.Integer(name: "timeoutMs") ?? (selectsWorld ? Timeout.Infinite : 30_000));
         var command = read.Text(name: "command");
         var mode = read.Text(name: "mode");
         var frames = (int?)read.Integer(name: "frames");
@@ -139,6 +137,7 @@ public static class OperatorMcpServer {
             Capture: captureOptions,
             Command: command,
             Id: 1,
+            Key: key,
             Operation: (exec
             ? "exec"
             : "capture"),

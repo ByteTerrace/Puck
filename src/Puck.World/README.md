@@ -1080,10 +1080,9 @@ Facts a script needs:
   (`world.row.set` then `world.status`, `player.bind` then
   `player.bindings`) needs no polling. `WorldConsoleWaitGate.cs` and
   `world.wait` are the explicit waits. Each keyword form (`ready`, `bakes`,
-  `residency`, `captures`, `iteration`) takes optional seconds (1–3600): named,
-  they bound the hold; omitted, the hold lasts until its condition holds, bounded
-  by the session's answer deadline (an operator call's operation deadline) or an
-  hour. `world.wait ready` waits for
+  `residency`, `captures`, `iteration`) takes optional seconds (1–3600).
+  Omit seconds to hold until the condition is met. An optional operation
+  deadline (`timeoutMs` on the local Operator) bounds the whole script. `world.wait ready` waits for
   the rendering engine instead of a tick count: it holds the session until
   the world's SDF residency has built its tables (its pipeline set installed
   and its first frame captured), the render graph's root has rendered over

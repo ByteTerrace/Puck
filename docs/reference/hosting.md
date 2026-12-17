@@ -948,7 +948,7 @@ Client-side admission refusals carry ID zero and do not advance that sequence.
 | Console output | 1048576 UTF-16 code units, delivered whole; longer output is cut with a marker |
 | Completed PNG | 16 MiB |
 | Response JSON payload | 24 MiB |
-| Request deadline | 1–3600000 milliseconds (one hour); client default 30000 |
+| Request deadline | 1–3600000 milliseconds, client default 30000. A keyed operation accepts `-1` for no deadline. |
 
 Every deadline runs on a `TimeProvider`, the system clock unless one is passed.
 The clock given to `LocalControlClient.ConnectAsync` bounds connecting and
@@ -984,7 +984,7 @@ deadlines; disposing it cancels an accepted capture wait promptly.
 A `ConsoleControlSession` settles each line, and its simulation lines are due
 in the next step that takes input, as stdin's are. A line that holds the
 session (`world.wait`, a shader reload, a pipeline wait) answers when its hold
-ends, so the call waits out the hold and the next call runs at once. Each call
+ends, so the call waits out the hold and the next call runs at once. Only a call with a deadline
 sets the session's `AnswerDeadline` to the request deadline less a tenth of
 it, at most `ConsoleControlSession.AnswerMargin` (two seconds), which leaves
 the answer time to travel back. A verb can refuse a hold that cannot end by

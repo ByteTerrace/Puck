@@ -33,7 +33,7 @@ For repeatable headless automation outside MCP (note windowed CLI launches requi
 dotnet run --project src/Puck.World -c Release -- --world <world.puck> --devices none --headless --exit-after-seconds N --state-dir <tmp> < script.txt > out.log 2> err.log
 ```
 
-Encode `script.txt` as UTF-8 without a BOM, end with `quit`, and check both stdout (command answers) and stderr (refusals, narration, capture logs). Use `world.wait` for the condition you mean inside stdin scripts rather than sleeping; a keyword wait with no seconds holds until it holds (at most an hour).
+Encode `script.txt` as UTF-8 without a BOM, end with `quit`, and check both stdout (command answers) and stderr (refusals, narration, capture logs). Use `world.wait` for the condition you mean inside stdin scripts. Omit seconds to wait until the condition holds, or name a limit of 1–3600 seconds.
 
 ## Live-edit and performance measurement recipes
 

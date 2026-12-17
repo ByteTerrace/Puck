@@ -316,7 +316,10 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
         ArgumentNullException.ThrowIfNull(request);
         string? error = null;
 
-        if (request.TimeoutMilliseconds is < 1 or > ControlLimits.TimeoutMilliseconds) { error = $"Deadline must be 1..{ControlLimits.TimeoutMilliseconds} milliseconds."; } else if (
+        if ((request.TimeoutMilliseconds is < 1 or > ControlLimits.TimeoutMilliseconds) &&
+            !((request.TimeoutMilliseconds == Timeout.Infinite) && (request.Key is not null))) {
+            error = $"Deadline must be 1..{ControlLimits.TimeoutMilliseconds} milliseconds, or -1 for a keyed operation with no deadline.";
+        } else if (
             (request.Key is { } key) &&
             ((key.Length is 0 or > ControlLimits.KeyCharacters) || !key.All(predicate: static character => (char.IsAsciiLetterOrDigit(c: character) || (character == '-'))))
         ) { error = $"A key is 1..{ControlLimits.KeyCharacters} ASCII letters, digits and hyphens."; } else if (request.Operation == "outcome") { error = (((request.Key is null) || (request.Command is not null) || (request.Capture is not null)) ? "Outcome takes the key of an earlier request and nothing else." : null); } else if (request.Operation == "capture") { error = ((request.Command is not null) ? "Capture accepts no command or path." : request.Capture?.RefusalOf()); } else if (request.Operation != "exec") { error = "Unknown control operation."; } else if (request.Capture is not null) { error = "Exec takes no capture options."; } else if (

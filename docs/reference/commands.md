@@ -540,8 +540,9 @@ settling session holds each line until its predecessor answers, including an
 authority verdict or a `world.wait` release; successive Simulation lines apply
 on adjacent ticks. Scripts continue after refusals and report each command's
 status and output with its one-based source line number in `commands`. A
-single output budget is shared across the script. A deadline covers the whole
-call, and cancellation discards queued lines, without undoing dispatched work.
+single output budget is shared across the script. An explicit `timeoutMs` covers the whole
+script. Omit it on the local Operator to wait until completion or cancellation.
+Cancelling the operation discards queued lines without undoing dispatched work.
 Every line a settling session took still settles after it closes, so its caller
 can learn [what each one came to](hosting.md#outcomes).
 Native JSON object or array output is available as `data` alongside the text,
@@ -1287,7 +1288,7 @@ while other sessions keep draining. A line whose handler holds the session
 (`HoldWhile`) answers when the hold ends, with the hold's release report, so
 a caller awaiting the answer waits out the hold rather than finding it in front
 of its next command. A session's `AnswerDeadline`, which a control attachment
-sets from each call's deadline, bounds a hold armed under it: a verb can refuse
+sets only for a request with a deadline, bounds a hold armed under it: a verb can refuse
 a hold that cannot end in time, and a hold still standing when the deadline
 passes ends with a refusal instead of with the caller's transport. Sessions
 using only `onResult` retain their submit-time batching. Quiet acknowledgements suppress text without discarding

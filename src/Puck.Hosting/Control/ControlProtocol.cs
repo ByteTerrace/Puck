@@ -19,7 +19,7 @@ public static class ControlLimits {
     public const int RequestBytes = (16 * 1024);
     /// <summary>Maximum UTF-8 response JSON payload, including base64 image data but excluding the shared frame prefix.</summary>
     public const int ResponseBytes = ((24 * 1024) * 1024);
-    /// <summary>Maximum request deadline in wall-clock milliseconds: one hour. A request is one operation, and its
+    /// <summary>Maximum explicit request deadline in wall-clock milliseconds: one hour. A request is one operation, and its
     /// deadline is the operation's own, never a caller's patience: a caller that stops waiting sooner keeps the
     /// operation and its connection, so a long hold (a bake, a far tick) answers when it ends.</summary>
     public const int TimeoutMilliseconds = 3_600_000;
@@ -31,7 +31,8 @@ public static class ControlLimits {
 /// <param name="Id">Positive decimal sequence, starting at one.</param>
 /// <param name="Operation">The operation discriminator.</param>
 /// <param name="Command">A console line or newline-separated script for exec; otherwise null.</param>
-/// <param name="TimeoutMilliseconds">Deadline on the serving host's clock, from one through the transport ceiling.</param>
+/// <param name="TimeoutMilliseconds">Deadline on the serving host's clock, from one through the transport ceiling,
+/// or <see cref="Timeout.Infinite"/> for a keyed operation that lasts until completion or disconnect.</param>
 /// <param name="Capture">How a capture reads the frame, or <see langword="null"/> for one settled frame; always
 /// <see langword="null"/> for other operations.</param>
 /// <param name="Key">The caller's own name for this exec or capture, unique across connections, or

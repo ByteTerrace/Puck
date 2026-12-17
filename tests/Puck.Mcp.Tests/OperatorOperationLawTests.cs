@@ -45,6 +45,28 @@ public sealed class OperatorOperationLawTests {
         Assert.Equal("completed", Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["world"] = host.Info.Id }, tool: "puck_exec"), "status"));
         Assert.Equal(1, world.Sessions);
     }
+    [Fact]
+    public async Task AConditionOutlastsAnyCallAndTheLongestExplicitDeadline() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-unbounded-");
+        using var world = new ConsoleWorld(directory: directory.RootPath);
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath);
+        var pending = await adapter.CallAsync("puck_exec", new() { ["command"] = "hold\nnow 1", ["world"] = world.Id, ["waitMs"] = 0 });
+        await world.Holding.Task.WaitAsync(Guard, Token);
+        var reader = OperatorMcpServer.WaitForRecordAsync(record: Text(pending, "record")!, cancellationToken: Token);
+
+        adapter.Clock.Advance(TimeSpan.FromDays(1));
+        world.Clock.Advance(TimeSpan.FromDays(1));
+        Assert.False(reader.IsCompleted);
+        world.Release.TrySetResult();
+        var answer = (await reader.WaitAsync(Guard, Token))!.Value;
+
+        Assert.Equal(["completed", "completed"], Statuses(answer));
+        Assert.Equal(1, world.Ran);
+        var recalled = await adapter.CallAsync("puck_wait", new() { ["operationId"] = Text(pending, "operationId") });
+        Assert.True(JsonElement.DeepEquals(answer.GetProperty("commands"), recalled.GetProperty("commands")));
+    }
+
     // Law: each World's attachment is one ordered lane. A call on a World whose earlier operation still runs waits
     // behind it (pending names that operation), while a call on another World answers at once.
     [Fact]
@@ -385,7 +407,7 @@ public sealed class OperatorOperationLawTests {
         using var directory = new TemporaryDirectory(prefix: "puck-teach-");
         await using var adapter = await Adapter.StartAsync(directory: directory.RootPath);
 
-        Assert.StartsWith("Invalid argument: timeoutSeconds. puck_exec takes no argument named 'timeoutSeconds'. Nearest: timeoutMs (an integer in 1..3600000, default 600000)",
+        Assert.StartsWith("Invalid argument: timeoutSeconds. puck_exec takes no argument named 'timeoutSeconds'. Nearest: timeoutMs (an integer in 1..3600000)",
             Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["timeoutSeconds"] = 5 }, tool: "puck_exec"), "output"));
         Assert.Contains("Nearest: waitMs (an integer in 0..3600000)",
             Text(await adapter.CallAsync(arguments: new() { ["waitSeconds"] = 5 }, tool: "puck_world_start"), "output"));
@@ -444,6 +466,7 @@ public sealed class OperatorOperationLawTests {
         public readonly VirtualClock Clock = new();
         public readonly TaskCompletionSource Editing = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly TaskCompletionSource Holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public readonly CommandSettlement Verdict = new();
         public int Ran;
 
@@ -463,7 +486,7 @@ public sealed class OperatorOperationLawTests {
 
         public IEnumerable<CommandDefinition> GetCommands() {
             yield return Line("now", (_, args) => { Interlocked.Increment(ref Ran); return new($"[now {args[0]}]"); });
-            yield return Line("hold", (context, _) => { context.TextSession!.HoldWhile(static () => true); Holding.TrySetResult(); return new("[held]"); });
+            yield return Line("hold", (context, _) => { context.TextSession!.HoldWhile(() => !Release.Task.IsCompleted); Holding.TrySetResult(); return new("[held]"); });
             yield return Line("edit", (_, _) => { Editing.TrySetResult(); return CommandResult.Settling(Verdict); });
         }
         private static CommandDefinition Line(string name, Func<CommandContext, WireArgs, CommandResult> handler) => CommandDefinition.WithWireArgs(

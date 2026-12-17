@@ -68,6 +68,27 @@ public sealed class ControlOutcomeLawTests {
 
     private static (string, string)[] Answers(ControlResponse response) => [.. response.Commands!.Select(selector: static line => (line.Status, line.Output))];
 
+    [Fact]
+    public async Task OnlyAKeyedRequestCanWaitWithoutADeadline() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var world = new World();
+        using var caller = await world.AttachAsync();
+
+        var refused = await caller.ExecuteAsync(cancellationToken: Token, command: "now 0", operation: "exec", timeoutMilliseconds: Timeout.Infinite);
+        Assert.Equal("refused", refused.Status);
+        var script = caller.ExecuteAsync(cancellationToken: Token, command: "now 1\nhold\nnow 2", key: Key, operation: "exec", timeoutMilliseconds: Timeout.Infinite);
+        await world.PumpUntil(done: () => (world.Lines.Ran == 1));
+        using var observer = await world.AttachAsync();
+        var follow = observer.ExecuteAsync(cancellationToken: Token, command: null, key: Key, operation: "outcome", timeoutMilliseconds: Timeout.Infinite);
+        world.Clock.Advance(by: TimeSpan.FromDays(days: 1));
+        world.Lines.Held = false;
+        var answer = await world.Pump(task: script);
+
+        Assert.Equal("completed", answer.Status);
+        Assert.Equal(Answers(response: answer), Answers(response: await follow.WaitAsync(Guard, Token)));
+        Assert.Equal(2, world.Lines.Ran);
+    }
+
     // Law: a caller that leaves mid-script closes its session, and the host then accounts for every line: the ones that
     // ran keep their answers, the hold ends, and the lines behind it never run.
     [Fact]

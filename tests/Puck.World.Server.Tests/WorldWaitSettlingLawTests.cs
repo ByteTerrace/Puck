@@ -42,6 +42,7 @@ public sealed class WorldWaitSettlingLawTests {
                 new WorldWaitCommandModule(
                     authority: new FixedAuthority(instance: m_row.Instance),
                     gates: new FixedGate(gate: Gate),
+                    clock: Clock,
                     readiness: readiness
                 ),
                 new ProbeModule(),
@@ -79,6 +80,38 @@ public sealed class WorldWaitSettlingLawTests {
         var slot = answer.Output[before.Length..^after.Length];
 
         Assert.True(condition: (string.Equals(a: slot, b: bare, comparisonType: StringComparison.Ordinal) || slot.StartsWith(value: door, comparisonType: StringComparison.Ordinal)), userMessage: $"unexpected text where the engine's reason or the door's clause stands: '{slot}'");
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void OnlyAnExplicitDurationEndsAReadyWaitBeforeReadiness(bool timed) {
+        var ready = new FlagReadiness();
+        using var console = new SettlingConsole(readiness: ready);
+
+        console.Session.Enqueue(line: (timed ? "world.wait ready 3600" : "world.wait ready"));
+        console.Source.Collect();
+        console.Clock.Advance(by: TimeSpan.FromDays(days: 1));
+        console.Source.Collect();
+        if (!timed) {
+            Assert.Empty(console.Answered);
+            ready.IsReady = true;
+            console.Source.Collect();
+        }
+        var answer = Assert.Single(console.Answered);
+        Assert.Equal(timed, answer.IsError);
+        Assert.Contains((timed ? "after 3600 seconds" : "ready at tick"), answer.Output);
+    }
+
+    [Fact]
+    public void ARemoteTickCannotOverflowItsDurationOrRequireAnImpossibleDeadline() {
+        using var console = new SettlingConsole();
+        console.Due(budget: TimeSpan.FromSeconds(seconds: 1));
+        console.Session.Enqueue(line: $"world.wait until {ulong.MaxValue}");
+        console.Source.Collect();
+        var answer = Assert.Single(console.Answered);
+        Assert.True(answer.IsError);
+        Assert.Contains("omit the operation deadline", answer.Output);
     }
 
     [Fact]

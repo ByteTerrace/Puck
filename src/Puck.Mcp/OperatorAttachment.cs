@@ -130,7 +130,9 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
             using var client = await LocalControlClient.ConnectAsync(attachmentPath: path, cancellationToken: cancellationToken, clock: clock).ConfigureAwait(continueOnCapturedContext: false);
 
             return await client.ExecuteAsync(cancellationToken: cancellationToken, command: null, key: key, operation: "outcome",
-                timeoutMilliseconds: (int)Math.Clamp(value: patience.TotalMilliseconds, min: 250d, max: ControlLimits.TimeoutMilliseconds)).ConfigureAwait(continueOnCapturedContext: false);
+                timeoutMilliseconds: ((patience > TimeSpan.FromMilliseconds(value: ControlLimits.TimeoutMilliseconds))
+                    ? Timeout.Infinite
+                    : (int)Math.Max(val1: patience.TotalMilliseconds, val2: 250d))).ConfigureAwait(continueOnCapturedContext: false);
         } catch (Exception error) when (IsAttachFailure(cancellationToken: cancellationToken, error: error)) {
             return null;
         }

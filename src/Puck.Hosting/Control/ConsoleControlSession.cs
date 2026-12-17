@@ -67,12 +67,11 @@ public sealed class ConsoleControlSession : IControlSession {
     /// <summary>Returns the time a call's line may take before it must answer: the call's deadline less a tenth of it,
     /// at most <see cref="AnswerMargin"/>, left for the answer to reach the pump's next drain and travel back. A hold
     /// the line arms ends at this point with an answer, so the caller's own deadline does not close the attachment.</summary>
-    /// <param name="timeout">The call's deadline; not negative.</param>
+    /// <param name="timeout">The call's deadline, or <see cref="Timeout.InfiniteTimeSpan"/>.</param>
     /// <returns>The answer budget.</returns>
-    public static TimeSpan AnswerBudget(TimeSpan timeout) => (timeout - TimeSpan.FromTicks(value: Math.Min(
-        val1: (timeout.Ticks / 10),
-        val2: AnswerMargin.Ticks
-    )));
+    public static TimeSpan AnswerBudget(TimeSpan timeout) => ((timeout == Timeout.InfiniteTimeSpan)
+        ? timeout
+        : (timeout - TimeSpan.FromTicks(value: Math.Min(val1: (timeout.Ticks / 10), val2: AnswerMargin.Ticks))));
 
     private async Task<ControlResponse> CaptureAsync(long id, ControlCapture? options, CancellationToken token) {
         var presented = (options?.Mode == ControlCapture.Presented);
@@ -280,10 +279,12 @@ public sealed class ConsoleControlSession : IControlSession {
             state: this
         );
 
-        m_session.AnswerDeadline = new TextAnswerDeadline(
-            budget: AnswerBudget(timeout: TimeSpan.FromMilliseconds(value: request.TimeoutMilliseconds)),
-            clock: m_clock
-        );
+        if (request.TimeoutMilliseconds != Timeout.Infinite) {
+            m_session.AnswerDeadline = new TextAnswerDeadline(
+                budget: AnswerBudget(timeout: TimeSpan.FromMilliseconds(value: request.TimeoutMilliseconds)),
+                clock: m_clock
+            );
+        }
 
         try {
             if (capture is not null) {
