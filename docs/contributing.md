@@ -8,11 +8,11 @@ Puck is a greenfield, general-purpose world and game engine. This guide covers l
 |---|---|---|
 | Core C# / .NET | `.NET SDK 11.0.101` (`rollForward: disable`) | [`global.json`](../global.json) |
 | Shaders (HLSL → DXIL / SPIR-V) | DirectX Shader Compiler (`dxc` `v1.9.2609`) on `PATH` | `.github/actions/setup-dxc` |
-| Web dashboard (`src/Puck.Dashboard/`) | Node `26.14.0`, npm `12.2.3` | [`.node-version`](../.node-version) |
+| Web dashboard (`src/Puck.Dashboard/`) | Node `26.15.1`, npm `12.2.3` | [`.node-version`](../.node-version) |
 | WASM addons (`wasm/`) | Rust `1.96.0` + target `wasm32-unknown-unknown` | `wasm/Cargo.toml`, `wasm/.cargo/config.toml` |
 | Browser WASM engine (`src/Puck.World.Browser/`) | `.NET wasm-tools` workload (`dotnet workload install wasm-tools`) | `src/Puck.World.Browser/README.md` |
 | GBA firmware (`src/Puck.AdvancedGamingBrick/Firmware/`) | LLVM `19.1.6` (`clang`, `ld.lld`) | `.github/actions/setup-toolchains` |
-| Azure IaC (`src/Puck.Azure.Resources/`) | Azure CLI + Bicep `v0.48.1` | `.github/workflows/azure.yml` |
+| Azure IaC (`src/Puck.Azure.Resources/`) | Azure CLI + Bicep `v0.50.24` | `.github/workflows/azure.yml` |
 | API docs (`docs/api/`) | DocFX (`dotnet tool restore`) | `.config/dotnet-tools.json` |
 
 ## One-time checkout setup
