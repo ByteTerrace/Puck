@@ -84,6 +84,7 @@ public static class FileWalk {
         string verb,
         FileFaults? faults,
         string dir,
+        RootGlob? glob,
         IReadOnlyList<CliGlob> include,
         IReadOnlyList<CliGlob> exclude,
         string? extension,
@@ -133,11 +134,15 @@ public static class FileWalk {
                         !IsAgentWorktreeRoot(
                         name: name,
                         parent: current
-                    )
+                    ) && ((glob is null) || glob.Descend(relative: Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: dir)))
                     ) {
                         stack.Push(item: entry);
                     }
 
+                    continue;
+                }
+
+                if ((glob is not null) && !glob.Includes(relative: Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: dir))) {
                     continue;
                 }
 
@@ -214,6 +219,7 @@ public static class FileWalk {
     }
     private static void WalkGitView(
         string dir,
+        RootGlob? glob,
         string[] relative,
         IReadOnlyList<CliGlob> include,
         IReadOnlyList<CliGlob> exclude,
@@ -249,7 +255,7 @@ public static class FileWalk {
             ));
 
             // A tracked file deleted from the working tree, a submodule's gitlink and a directory link are not files.
-            if (!File.Exists(path: entry)) {
+            if (!File.Exists(path: entry) || ((glob is not null) && !glob.Includes(relative: path))) {
                 continue;
             }
 
@@ -283,10 +289,10 @@ public static class FileWalk {
         // Overlapping roots (`search X src src/Puck.Maths`) reach the same file from more than one of them;
         // admitting each full path once keeps counts, listings and result budgets at one entry per file.
         // Windows paths compare case-insensitively.
-        var seen = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(comparer: (OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
         var missing = false;
 
-        void ProcessPath(string full) {
+        void ProcessPath(string full, RootGlob? glob = null) {
             if (File.Exists(path: full)) {
                 // An explicitly named file bypasses include-globs (the caller was explicit) but still
                 // honors the extension filter, --not, and the per-file gate. A named file of the wrong
@@ -326,6 +332,7 @@ public static class FileWalk {
                     dir: full,
                     exclude: exclude,
                     extension: extension,
+                    glob: glob,
                     include: include,
                     relative: relative,
                     seen: seen
@@ -341,6 +348,7 @@ public static class FileWalk {
                 exclude: exclude,
                 extension: extension,
                 faults: faults,
+                glob: glob,
                 include: include,
                 seen: seen,
                 verb: verb
@@ -382,33 +390,17 @@ public static class FileWalk {
                     continue;
                 }
 
-                var expanded = (pattern.Contains(comparisonType: StringComparison.Ordinal, value: "**")
-                    ? ExpandRecursiveGlob(
-                        baseFull: baseFull,
-                        faults: faults,
-                        pattern: pattern,
-                        verb: verb
-                    )
-                    : ExpandSegmentedGlob(
-                        baseFull: baseFull,
-                        faults: faults,
-                        pattern: pattern,
-                        verb: verb
-                    ));
+                var glob = new RootGlob(pattern: pattern);
 
-                if (expanded.Count == 0) {
-                    Console.Error.WriteLine(value: $"{verb}: no files or directories match glob: {root}");
+                ProcessPath(full: baseFull, glob: glob);
+                if (!glob.Matched) {
+                    if (onMissing is not null) {
+                        onMissing(obj: root);
+                    } else {
+                        Console.Error.WriteLine(value: $"{verb}: no files or directories match glob: {root}");
+                    }
                     missing = true;
-
-                    continue;
                 }
-
-                expanded.Sort(comparer: StringComparer.Ordinal);
-
-                foreach (var matched in expanded) {
-                    ProcessPath(full: matched);
-                }
-
                 continue;
             }
 
@@ -447,161 +439,35 @@ public static class FileWalk {
 
         return (normalized[..slash], normalized[(slash + 1)..]);
     }
-    private static List<string> ExpandRecursiveGlob(string verb, string baseFull, string pattern, FileFaults? faults) {
-        var results = new List<string>();
-        var glob = new CliGlob(glob: pattern, ignoreCase: OperatingSystem.IsWindows());
 
-        if (TryListGitView(dir: baseFull, relative: out var relative, verb: verb)) {
-            var seenDirs = new HashSet<string>(comparer: (OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
+    // A glob selects files and whole directories within an ordinary walk. Never re-enter matched directories
+    // as explicit roots: that would bypass git ignores, --not and quarantine, and run git per match.
+    private sealed class RootGlob(string pattern) {
+        private readonly CliGlob m_glob = new(glob: pattern.TrimEnd(trimChar: '/'), ignoreCase: OperatingSystem.IsWindows());
+        private readonly bool m_directoriesOnly = pattern.EndsWith(value: '/');
+        private readonly int m_depth = (pattern.Contains(comparisonType: StringComparison.Ordinal, value: "**")
+            ? int.MaxValue
+            : pattern.TrimEnd(trimChar: '/').Count(predicate: static c => (c == '/')));
 
-            foreach (var rel in relative) {
-                if (rel.EndsWith(value: '/')) {
-                    continue;
-                }
+        public bool Matched { get; private set; }
 
-                var fullFile = Path.GetFullPath(path: Path.Combine(path1: baseFull, path2: rel));
-
-                if (!File.Exists(path: fullFile)) {
-                    continue;
-                }
-
-                if (glob.IsMatch(value: rel)) {
-                    results.Add(item: fullFile);
-                }
-
-                var slash = rel.IndexOf(value: '/');
-
-                while (slash > 0) {
-                    var dirRel = rel[..slash];
-
-                    if (seenDirs.Add(item: dirRel) && glob.IsMatch(value: dirRel)) {
-                        var fullDir = Path.GetFullPath(path: Path.Combine(path1: baseFull, path2: dirRel));
-
-                        if (Directory.Exists(path: fullDir)) {
-                            results.Add(item: fullDir);
-                        }
-                    }
-
-                    slash = rel.IndexOf(startIndex: (slash + 1), value: '/');
+        // A Git listing has no directory entries. Try each parent as well as the file itself.
+        public bool Includes(string relative, bool directory = false) {
+            if ((directory || !m_directoriesOnly) && m_glob.IsMatch(value: relative)) {
+                Matched = true;
+                return true;
+            }
+            for (var slash = relative.LastIndexOf(value: '/'); (slash > 0); slash = relative.LastIndexOf(startIndex: (slash - 1), value: '/')) {
+                if (m_glob.IsMatch(value: relative[..slash])) {
+                    Matched = true;
+                    return true;
                 }
             }
-
-            return results;
+            return false;
         }
-
-        var stack = new Stack<string>();
-
-        stack.Push(item: baseFull);
-
-        while (stack.Count > 0) {
-            var current = stack.Pop();
-            IEnumerable<string> entries;
-
-            try {
-                entries = Directory.EnumerateFileSystemEntries(path: current);
-            } catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException)) {
-                WarnUnreadable(exception: ex, faults: faults, path: current, verb: verb);
-
-                continue;
-            }
-
-            foreach (var entry in entries) {
-                if (Directory.Exists(path: entry)) {
-                    var name = Path.GetFileName(path: entry);
-
-                    if (
-                        SkipDirectories.Contains(item: name) ||
-                        (0 != (File.GetAttributes(path: entry) & FileAttributes.ReparsePoint)) ||
-                        IsAgentWorktreeRoot(name: name, parent: current)
-                    ) {
-                        continue;
-                    }
-
-                    var dirRel = Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: baseFull);
-
-                    if (glob.IsMatch(value: dirRel)) {
-                        results.Add(item: Path.GetFullPath(path: entry));
-                    }
-
-                    stack.Push(item: entry);
-
-                    continue;
-                }
-
-                var rel = Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: baseFull);
-
-                if (glob.IsMatch(value: rel)) {
-                    results.Add(item: Path.GetFullPath(path: entry));
-                }
-            }
-        }
-
-        return results;
-    }
-    private static List<string> ExpandSegmentedGlob(string verb, string baseFull, string pattern, FileFaults? faults) {
-        var segments = pattern.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '/');
-
-        if (segments.Length == 0) {
-            return [baseFull];
-        }
-
-        var current = new List<string> { baseFull };
-
-        for (var i = 0; (i < segments.Length); i++) {
-            var segment = segments[i];
-            var isLast = (i == (segments.Length - 1));
-            var next = new List<string>();
-
-            if (!ContainsWildcard(value: segment)) {
-                foreach (var dir in current) {
-                    var candidate = Path.GetFullPath(path: Path.Combine(path1: dir, path2: segment));
-
-                    if (isLast ? (File.Exists(path: candidate) || Directory.Exists(path: candidate)) : Directory.Exists(path: candidate)) {
-                        next.Add(item: candidate);
-                    }
-                }
-            } else {
-                var segGlob = new CliGlob(glob: segment, ignoreCase: OperatingSystem.IsWindows());
-
-                foreach (var dir in current) {
-                    IEnumerable<string> entries;
-
-                    try {
-                        entries = Directory.EnumerateFileSystemEntries(path: dir);
-                    } catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException)) {
-                        WarnUnreadable(exception: ex, faults: faults, path: dir, verb: verb);
-
-                        continue;
-                    }
-
-                    foreach (var entry in entries) {
-                        var name = Path.GetFileName(path: entry);
-
-                        if (!segGlob.IsMatch(value: name)) {
-                            continue;
-                        }
-
-                        if (Directory.Exists(path: entry)) {
-                            if (!isLast && (0 != (File.GetAttributes(path: entry) & FileAttributes.ReparsePoint))) {
-                                continue;
-                            }
-
-                            next.Add(item: Path.GetFullPath(path: entry));
-                        } else if (isLast) {
-                            next.Add(item: Path.GetFullPath(path: entry));
-                        }
-                    }
-                }
-            }
-
-            current = next;
-
-            if (current.Count == 0) {
-                break;
-            }
-        }
-
-        return current;
+        // A simple '*.cs' outside git must not descend through every unrelated directory.
+        public bool Descend(string relative) => (Includes(directory: true, relative: relative) ||
+            (relative.Count(predicate: static c => (c == '/')) < m_depth));
     }
 
     // The per-path failure channel shared by enumeration and by the callers' own file reads: one stderr line, the walk

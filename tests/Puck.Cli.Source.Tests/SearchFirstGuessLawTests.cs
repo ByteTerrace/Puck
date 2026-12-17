@@ -55,6 +55,47 @@ public sealed class SearchFirstGuessLawTests {
         Assert.DoesNotContain(actualString: vOut, expectedSubstring: "alpha one");
     }
     [Fact]
+    public void RegexpQuotesAnOptionShapedPatternAndOnlyThatValue() {
+        using var scratch = FixtureTree();
+        var file = scratch.WriteText(name: "flags.txt", text: "--path\n--help\n-F\nother\n");
+
+        var (exit, output, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "-F", "-e", "--path", "--regexp=--help", "-e", "-F", file]));
+
+        Assert.True(condition: (exit == 0), userMessage: error);
+        Assert.Contains(actualString: output, expectedSubstring: ":--path");
+        Assert.Contains(actualString: output, expectedSubstring: ":--help");
+        Assert.Contains(actualString: output, expectedSubstring: ":-F");
+        Assert.DoesNotContain(actualString: output, expectedSubstring: "other");
+
+        var (bad, _, refusal) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "-e", "--path", "--max-reslts", "2", file]));
+
+        Assert.Equal(actual: bad, expected: 2);
+        Assert.Contains(actualString: refusal, expectedSubstring: "Did you mean '--max-results'?");
+        Assert.DoesNotContain(actualString: refusal, expectedSubstring: "Unrecognized option '--path'");
+    }
+    [Fact]
+    public void ZeroLimitsEmptyFilesAndZeroWidthMatchesDoNotProducePhantomLines() {
+        using var scratch = FixtureTree();
+        var empty = scratch.WriteText(name: "empty.txt", text: "");
+        var file = scratch.WriteText(name: "full.txt", text: "abc\nabc\n");
+
+        foreach (var mode in new[] { "-v", "-vc", "-vl" }) {
+            var (emptyExit, emptyOutput, _) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", mode, "abc", empty]));
+
+            Assert.Equal(actual: emptyExit, expected: 1);
+            Assert.Empty(collection: emptyOutput);
+        }
+        var (zeroExit, zeroOutput, _) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "-m", "0", "abc", file]));
+
+        Assert.Equal(actual: zeroExit, expected: 1);
+        Assert.Empty(collection: zeroOutput);
+
+        var (anchorExit, anchorOutput, _) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "-o", "^", file]));
+
+        Assert.Equal(actual: anchorExit, expected: 0);
+        Assert.Empty(collection: anchorOutput);
+    }
+    [Fact]
     public void PathGlobsExpandInProcessAndEmptyGlobsExitTwo() {
         using var scratch = FixtureTree();
 
@@ -74,12 +115,37 @@ public sealed class SearchFirstGuessLawTests {
         Assert.Contains(actualString: recOut, expectedSubstring: "Two.cs");
         Assert.DoesNotContain(actualString: recOut, expectedSubstring: "One.txt");
 
+        var wildcard = Path.Combine(path1: scratch.RootPath, path2: "src/*/*");
+
+        var (filterExit, filtered, _) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "--files", "-g", "*.txt", "--not", "Beta", wildcard, dirGlob]));
+
+        Assert.Equal(actual: filterExit, expected: 0);
+        Assert.EndsWith(expectedEndString: "One.txt", actualString: Assert.Single(collection: filtered.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n')).TrimEnd());
+
         var missingGlob = Path.Combine(path1: scratch.RootPath, path2: "src/Nope*.cs");
 
         var (missExit, _, missErr) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "x", missingGlob]));
 
         Assert.Equal(actual: missExit, expected: 2);
         Assert.Contains(actualString: missErr, expectedSubstring: "no files or directories match glob");
+        var (wrongMode, _, hint) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "--files", "class.*Root", scratch.RootPath]));
+
+        Assert.Equal(actual: wrongMode, expected: 2);
+        Assert.Contains(actualString: hint, expectedSubstring: "--files-with-matches");
+    }
+    [Fact]
+    public void AlternativesRestartAfterTheSelectedMatchInBothEngines() {
+        using var scratch = FixtureTree();
+        var file = scratch.WriteText(name: "overlap.txt", text: "Xaaa\n");
+
+        foreach (var pair in new[] { ("Xa", "aa"), ("(X)a", @"(a)\1") }) {
+            var (exit, output, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "-o", "-e", pair.Item1, "-e", pair.Item2, file]));
+
+            Assert.True(condition: (exit == 0), userMessage: error);
+            Assert.Collection(output.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n'),
+                line => Assert.EndsWith(expectedEndString: ":Xa", actualString: line.TrimEnd()),
+                line => Assert.EndsWith(expectedEndString: ":aa", actualString: line.TrimEnd()));
+        }
     }
     [Fact]
     public void ResharpUnsupportedPatternsFallBackToDotNetEngineWithNotice() {
@@ -92,6 +158,14 @@ public sealed class SearchFirstGuessLawTests {
         Assert.Equal(actual: borderExit, expected: 0);
         Assert.Contains(actualString: borderOut, expectedSubstring: "alpha one");
         Assert.Contains(actualString: borderErr, expectedSubstring: "running with .NET regex engine");
+
+        var (unionExit, unionOut, unionErr) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", @"alpha(?= one)|(?<=beta )two", file]));
+
+        Assert.Equal(actual: unionExit, expected: 0);
+        Assert.Contains(actualString: unionOut, expectedSubstring: "alpha one");
+        Assert.Contains(actualString: unionOut, expectedSubstring: "beta two");
+        Assert.DoesNotContain(actualString: unionOut, expectedSubstring: "alpha three");
+        Assert.Contains(actualString: unionErr, expectedSubstring: "running with .NET regex engine");
 
         var (lookExit, lookOut, lookErr) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "(\\w+) \\1", dupFile]));
 

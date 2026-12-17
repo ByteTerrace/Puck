@@ -48,7 +48,7 @@ internal static class SearchScanner {
     private static int CountMatchingLines(string text, SearchMatcher.SearchWorker matcher, SearchOptions opt, bool stopAtFirstMatch) {
         var count = 0;
 
-        foreach (var line in CliText.EnumerateLines(text: text.AsSpan(), emptyIsLine: true)) {
+        foreach (var line in CliText.EnumerateLines(text: text.AsSpan(), emptyIsLine: false)) {
             var matched = (opt.InvertMatch ? !matcher.IsMatch(input: line) : matcher.IsMatch(input: line));
 
             if (!matched) { continue; }
@@ -111,14 +111,16 @@ internal static class SearchScanner {
             admit: path => Admit(faults: faults, path: path),
             faults: faults,
             onMissing: missing => {
-                var display = CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: missing));
+                var reason = ((missing.Contains(value: '*') || missing.Contains(value: '?'))
+                    ? $"no files or directories match glob: {missing}"
+                    : $"no such file or directory: {CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: missing))}");
 
                 if (opt.FilesOnly) {
-                    Console.Error.WriteLine(value: $"search: no such file or directory: {display} (--files lists candidate files without a pattern; to list files matching a pattern, use '-l' / '--files-with-matches').");
+                    Console.Error.WriteLine(value: $"search: {reason} (--files lists candidate files without a pattern; to list files matching a pattern, use '-l' / '--files-with-matches').");
                 } else if (missing.StartsWith(value: '-')) {
                     Console.Error.WriteLine(value: $"search: no such file or directory: {missing} (options must appear before '--').");
                 } else {
-                    Console.Error.WriteLine(value: $"search: no such file or directory: {display}");
+                    Console.Error.WriteLine(value: $"search: {reason}");
                 }
             }
         );
@@ -151,7 +153,7 @@ internal static class SearchScanner {
             );
         }
 
-        var lines = CliText.AllLines(emptyIsLine: true, text: text);
+        var lines = CliText.AllLines(emptyIsLine: false, text: text);
 
         if (opt.OnlyMatching) {
             var onlyMatches = new List<(int LineIndex, string Match)>();
@@ -167,7 +169,9 @@ internal static class SearchScanner {
                 matchedLines++;
 
                 foreach (var match in lineMatches) {
-                    onlyMatches.Add(item: (i, lines[i].Substring(startIndex: match.Index, length: match.Length)));
+                    if (match.Length > 0) {
+                        onlyMatches.Add(item: (i, lines[i].Substring(startIndex: match.Index, length: match.Length)));
+                    }
                 }
 
                 if ((opt.MaxCount is { } max) && (matchedLines >= max)) {
@@ -175,7 +179,8 @@ internal static class SearchScanner {
                 }
             }
 
-            return ((onlyMatches.Count == 0)
+            // A zero-width match selects a line, but -o prints only nonempty matches.
+            return ((matchedLines == 0)
                 ? null
                 : new SearchFileResult(
                     Count: matchedLines,

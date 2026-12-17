@@ -35,8 +35,8 @@ half of these rules on every command, with no exemptions.
    outside its bounds is a usage error naming the option. A name a verb records (a holder, a lane, a
    symbol) refuses a blank value, contradictory options refuse each other (`CliOptions.Exclusive`), and a
    program a verb runs (`puck lease`) follows a literal `--`. A verb that mirrors a named external tool keeps
-   that tool's short flags and mode names: `search` is ripgrep-shaped, so it keeps
-   ripgrep's short flags and its `--files` list mode.
+   selected short flags and mode names. For example, `search` keeps ripgrep's
+   `--files` list mode. Its own `-s` and `-M` are described under search.
 4. **Canonical output has no style options.** A formatter or generator writes one
    output. `puck format` and the language server print `.puck` source in the same
    single layout.
@@ -3120,13 +3120,16 @@ A ripgrep-shaped CLI over a non-backtracking symbolic-derivatives regex engine
 (Resharp): linear-time, leftmost-longest, with intersection (`&`), complement
 (`~(...)`), and lookaround; no backreferences. `_` is any character including
 newline. Patterns Resharp rejects (such as lookarounds inside unions,
-unconstrained `\b`, or backreferences) fall back to the `.NET` regex engine with
-a notice on standard error so the query still runs; genuinely invalid syntax
-exits 2 and suggests `-F` / `--fixed-strings`.
+unconstrained `\b`, or backreferences) switch the whole query to .NET regex.
+The notice on standard error names the engine and the reason. In .NET mode
+`_`, `&` and `~` are literal, each `-e` has its own capture numbers, and each
+match has a five-second timeout. Invalid syntax exits 2 and suggests
+`-F` / `--fixed-strings`.
 
 ```text
 puck search <pattern> [path ...]        content search (default path: cwd)
-puck search -e <pattern>... [path ...]  repeatable patterns; all positionals are paths
+puck search -e <pattern> [-e <pattern> ...] [path ...]
+puck search -F -e --output -g "*.cs" src/Puck.Cli.Worlds
 puck search --files [path ...]          list searched files without a pattern
 ```
 
@@ -3134,15 +3137,22 @@ puck search --files [path ...]          list searched files without a pattern
 ripgrep/grep flags include `-e`/`--regexp` (repeatable), `-m`/`--max-count`,
 `-w`/`--word-regexp`, `-o`/`--only-matching`, `-v`/`--invert-match`,
 `-F`/`--fixed-strings`, `-i`/`--ignore-case`, `-c`/`--count`,
-`-l`/`--files-with-matches`, `-s`/`--span` (whole-file text, line ranges
-printed), `-A`/`-B`/`-C` context, `-M` (result cap; 250 by default and silent
-when reached, 0 for unlimited), `-q`/`--quiet`, `--files`, `-g`/`--glob`,
-`--not`, and a literal `--` before a pattern that starts with `-`.
+`-l`/`--files-with-matches`, `-A`/`-B`/`-C` context, `-q`/`--quiet`,
+`--files`, and `-g`/`--glob`. Each `-e` consumes one pattern, even if it
+starts with a dash. All positional arguments then name paths. A literal
+`--` ends option parsing. `-m` limits matching lines per file (zero selects
+nothing). `-o` prints each nonempty match on the selected lines.
+
+Puck's `-s`/`--span` prints line ranges over whole-file text, and `-m` then
+counts spans. `-M`/`--max-results` limits the total matching lines, spans,
+`-o` matches or `-l` files to 250 by default. Truncation is reported on
+standard error. Use `-M 0` for unlimited output. Counts and `--files` listings
+are uncapped. `--not` excludes files or directories by glob.
 
 Exit codes: **0** matched, **1** no match, **2** usage/pattern error (or a
 file/directory that could not be read or searched). Path arguments expand
-wildcard globs (`*`, `?`, `**`) in-process so PowerShell and bash callers behave
-identically; a path or glob that names or matches nothing on disk exits 2
+wildcard globs (`*`, `?`, `**`) in-process. Quote globs so Puck expands them
+on every shell. A path or glob that names or matches nothing exits 2
 before searching so a typo cannot pass for "no match". Globs (`-g`, `--not`, and
 path globs) support `*`, `?`, and `**/` (matching zero or more directories). The
 walk is `FileWalk`, the one walk every tree-walking verb shares: inside a git
@@ -3151,9 +3161,10 @@ work tree it reads git's view of the tree (`git ls-files --cached --others
 duplicate checkouts under `.claude/worktrees` never answer as live code. Outside
 a work tree, or under a root git ignores, it walks the disk and skips
 `FileWalk.SkipDirectories`, agent worktrees and directory links; the help prints
-that list. Binary files are skipped too, and naming an ignored directory or a
-file searches it anyway. `format` alone also skips the quarantined
-`experimental/` trees, which every reading verb still searches.
+that list. Globs select files and directories within that walk. Name an ignored
+file or directory explicitly to include it. Search skips files with a NUL in the
+first 4 KiB even when named. The `format`, `lint` and `migrate` walks also skip
+quarantined `experimental/` trees.
 
 ---
 

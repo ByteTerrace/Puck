@@ -151,10 +151,10 @@ public static class CliRoot {
     }
     // The parser hands a misspelled option to whichever value slot is still open, so a token that
     // looks like an option is refused unless it follows "--", is a number or a negative list of them, or reaches an
-    // argument that forwards its tokens to another tool (CliOptions.Forwarded).
+    // argument that forwards its tokens to another tool or an explicit verbatim value (search -e).
     private static IEnumerable<string> TokenErrors(ParseResult result, Command command) {
         var escaped = result.Tokens.SkipWhile(predicate: token => (token.Type != TokenType.DoubleDash)).Skip(count: 1).Select(selector: token => token.Value).ToList();
-        var values = result.CommandResult.Children.Where(predicate: static child => (child is not ArgumentResult { Argument: CliForwardedArgument })).SelectMany(selector: child => child.Tokens).Select(selector: token => token.Value)
+        var values = result.CommandResult.Children.Where(predicate: static child => (child is not (ArgumentResult { Argument: CliForwardedArgument } or OptionResult { Option: CliVerbatimOption }))).SelectMany(selector: child => child.Tokens).Select(selector: token => token.Value)
             .Where(predicate: static value => (value.StartsWith(value: '-') && (value.Length > 1) && !LeadsWithNumber(value: value)));
 
         foreach (var value in values) {

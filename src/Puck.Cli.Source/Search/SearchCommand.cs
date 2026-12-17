@@ -47,8 +47,8 @@ public static class SearchCommand {
                 return 2;
             }
 
-            if (matcher!.UsedFallback) {
-                Console.Error.WriteLine(value: $"search: notice: running with .NET regex engine (Resharp: {matcher.FallbackReason}).");
+            if (matcher!.FallbackReason is { } reason) {
+                Console.Error.WriteLine(value: $"search: notice: running with .NET regex engine (Resharp: {reason}).");
             }
         }
 
@@ -68,6 +68,10 @@ public static class SearchCommand {
             }
 
             return Verdict(faults: faults, matched: (files.Count > 0), opt: opt);
+        }
+
+        if (opt.MaxCount == 0) {
+            return Verdict(faults: faults, matched: false, opt: opt);
         }
 
         // Resharp builds its DFA lazily and is NOT safe under concurrent access to one Regex, so each worker gets its
@@ -171,7 +175,7 @@ public static class SearchCommand {
             name: "--fixed-strings",
             aliases: ["-F"]
         ) { Description = "Treat the pattern as a literal string (escape it)." };
-        var maxCountOption = Short(alias: "-m", option: CliOptions.OptionalCount<int>(description: "Stop searching each file after n matching lines (or spans under -s).", minimum: 1, name: "--max-count"));
+        var maxCountOption = Short(alias: "-m", option: CliOptions.OptionalCount<int>(description: "Stop each file after n matching lines (or spans under -s). Zero selects nothing.", minimum: 0, name: "--max-count"));
         var maxResultsOption = Short(alias: "-M", option: CliOptions.Count(defaultValue: SearchOptions.DefaultMaxResults, description: "Stop after n results, saying so on stderr when more matched; 0 is unlimited.", minimum: 0, name: "--max-results"));
         var noLineNumbersOption = new Option<bool>(
             name: "--no-line-number",
@@ -186,10 +190,10 @@ public static class SearchCommand {
             name: "--quiet",
             aliases: ["-q"]
         ) { Description = "Print nothing; report the verdict in the exit code alone (--files included)." };
-        var regexpOption = new Option<string[]>(
+        var regexpOption = new CliVerbatimOption(
             name: "--regexp",
             aliases: ["-e"]
-        ) { DefaultValueFactory = _ => [], Description = "Pattern to search (repeatable); when given, every positional argument is a path." };
+        ) { DefaultValueFactory = _ => [], Description = "Pattern, even one beginning with '-' (repeatable). All positional arguments become paths." };
         var spanOption = new Option<bool>(
             name: "--span",
             aliases: ["-s"]
@@ -199,7 +203,7 @@ public static class SearchCommand {
             aliases: ["-w"]
         ) { Description = "Only show matches surrounded by word boundaries." };
         var command = new Command(
-            description: "Search file contents with a ripgrep-shaped, linear-time regex engine.",
+            description: "Search file contents with Resharp and a .NET regex fallback.",
             name: "search"
         ) {
             afterOption,
@@ -227,8 +231,13 @@ public static class SearchCommand {
 
         CliOptions.Exclusive(command, filesOnlyOption, regexpOption);
         CliOptions.Exclusive(command, spanOption, onlyMatchingOption, invertMatchOption);
-        _ = command.HintOption(hint: "Pass paths positionally after the pattern: 'puck search <pattern> [path...]'.", foreignOptions: ["--path", "--paths", "--in", "--dir", "--root", "--under", "-p"]);
-        _ = command.HintOption(hint: "Pass the pattern positionally or with '-e' / '--regexp'.", foreignOptions: ["--regex", "--pattern", "--query", "--text", "--contains"]);
+        _ = command.HintOption(hint: "Pass paths positionally after the pattern: 'puck search <pattern> [path...]'.", foreignOptions: ["--path", "--paths", "--in", "--dir", "--root", "--under"]);
+        _ = command.HintOption(hint: "Pass the pattern positionally or with '-e' / '--regexp', as in 'puck search -e \"Foo|Bar\" src'.", foreignOptions: ["--regex", "--pattern", "--query", "--contains"]);
+        _ = command.HintOption(hint: "Binary files are always skipped. To match literal text, use 'puck search -F <text> [path...]'.", foreignOptions: ["--text", "-a", "--binary"]);
+        _ = command.HintOption(hint: "Output is plain path:line:text. Pass paths positionally after the pattern.", foreignOptions: ["--pretty", "-p", "--heading", "--color"]);
+        _ = command.HintOption(hint: "Puck uses Resharp with .NET fallback. Drop this option for lookarounds or backreferences.", foreignOptions: ["-P", "--pcre2", "--engine"]);
+        _ = command.HintOption(hint: "For whole-file matches with line ranges, use 'puck search --span <pattern> [path...]'.", foreignOptions: ["-U", "--multiline"]);
+        _ = command.HintOption(hint: "Use 'puck search -e <pattern> [path...]' for content or 'puck search --files [path...]' for names.", foreignOptions: "--mode");
         _ = command.HintOption(hint: "Use '-l' / '--files-with-matches' for files matching a pattern, or '--files' to list searched files without a pattern.", foreignOptions: "--files-only");
         _ = command.HintOption(hint: "Regex is already the default in puck search; drop '-E' (use '-F' for literal strings).", foreignOptions: ["-E", "--extended-regexp"]);
         _ = command.HintOption(hint: "Directory search is already recursive in puck search; drop '-r'.", foreignOptions: ["-r", "-R", "--recursive"]);
@@ -240,8 +249,8 @@ public static class SearchCommand {
         _ = command.HintOption(hint: "puck search does not read patterns from a file; pass the pattern directly or repeat '-e'.", foreignOptions: ["-f", "--file"]);
         _ = command.Examples(
             "puck search -M 0 WorldPlacement src/Puck.World",
-            "puck search -e \"Foo|Bar\" -g \"*.cs\" src",
-            "puck search --files src/Puck.Cli*"
+            "puck search -F -e --output -g \"*.cs\" src/Puck.Cli.Worlds",
+            "puck search --files \"src/Puck.Cli*\""
         );
         command.Detail(detail: $"""
             Exit codes: 0 matched; 1 no match; 2 a bad pattern, a path that names nothing on disk,
@@ -253,11 +262,12 @@ public static class SearchCommand {
             literal, so repeat -g instead of writing a brace set. Path arguments expand wildcards
             ('*' and '?') on Windows as well as POSIX shells.
 
-            {FileWalk.WalkSummary} Binary files are skipped unless named.
+            {FileWalk.WalkSummary} Files containing a NUL in the first 4 KiB are skipped even when named.
 
             Engine: Resharp (linear-time, leftmost-longest, _ = any char incl. newline, & = intersection,
             ~(...) = complement; no backreferences). Patterns Resharp rejects (such as lookarounds in
-            unions or unconstrained \b) fall back to the .NET regex engine with a notice on stderr.
+            unions or unconstrained \b) switch the entire query to .NET regex with a notice on stderr.
+            In .NET mode _, & and ~ are literal and each -e has its own numbered captures.
             """);
         command.Validators.Add(item: result => {
             if (

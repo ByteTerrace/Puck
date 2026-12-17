@@ -6,22 +6,21 @@ using ResharpRegex = Resharp.Regex;
 namespace Puck.Cli.Search;
 
 internal readonly record struct MatchSpan(int Index, int Length);
-// Compiles one or more search patterns once up front, preferring Resharp and falling back to .NET Regex when Resharp
-// rejects a pattern (for example lookarounds in unions or unconstrained word boundaries).
+// One engine for the whole query. Resharp workers each own a lazily built DFA. The fallback regexes
+// are thread-safe and can be shared, with a separate capture namespace for each -e.
 internal sealed class SearchMatcher {
     private static readonly TimeSpan NetMatchTimeout = TimeSpan.FromSeconds(seconds: 5);
 
-    private readonly PatternEntry[] m_entries;
+    private readonly Func<SearchWorker> m_createWorker;
 
     public string? FallbackReason { get; }
-    public bool UsedFallback { get; }
 
-    private SearchMatcher(PatternEntry[] entries, bool usedFallback, string? fallbackReason) {
-        m_entries = entries;
-        UsedFallback = usedFallback;
+    private SearchMatcher(Func<SearchWorker> createWorker, string? fallbackReason = null) {
+        m_createWorker = createWorker;
         FallbackReason = fallbackReason;
     }
 
+    public SearchWorker CreateWorker() => m_createWorker();
     public static bool TryCompile(
         IReadOnlyList<string> patterns,
         bool literal,
@@ -31,123 +30,105 @@ internal sealed class SearchMatcher {
         out SearchMatcher? matcher,
         out string? error
     ) {
-        var entries = new PatternEntry[patterns.Count];
-        var usedFallback = false;
-        string? fallbackReason = null;
-        var netOptions = NetRegexOptions.CultureInvariant | NetRegexOptions.Compiled | (ignoreCase ? NetRegexOptions.IgnoreCase : NetRegexOptions.None) | (span ? NetRegexOptions.Multiline : NetRegexOptions.None);
+        string Bound(string pattern) => (wordRegexp ? $@"(?<!\w)(?:{pattern})(?!\w)" : pattern);
+        ResharpRegex Compile(string pattern) {
+            var options = ResharpOptions.HighThroughputDefaults;
 
-        for (var i = 0; (i < patterns.Count); i++) {
-            var raw = patterns[i];
-            var resharpBody = (literal ? ResharpRegex.Escape(input: raw) : raw);
-            var netBody = (literal ? NetRegex.Escape(str: raw) : raw);
+            options.IgnoreCase = ignoreCase;
+            return new ResharpRegex(options: options, pattern: pattern);
+        }
 
-            if (wordRegexp) {
-                resharpBody = $"(?<!\\w)(?:{resharpBody})(?!\\w)";
-                netBody = $"(?<!\\w)(?:{netBody})(?!\\w)";
-            }
+        error = null;
+        try {
+            // Independent match lists lose overlapping candidates. For Xaaa, -e Xa -e aa must find
+            // both Xa and the final aa even though aa on its own would first match at offset 1.
+            var bodies = patterns.Select(selector: raw => (literal ? ResharpRegex.Escape(input: raw) : raw)).ToArray();
 
-            try {
-                var resharpOptions = ResharpOptions.HighThroughputDefaults;
-
-                resharpOptions.IgnoreCase = ignoreCase;
-                _ = new ResharpRegex(options: resharpOptions, pattern: resharpBody);
-                entries[i] = new PatternEntry(IgnoreCase: ignoreCase, Net: null, ResharpPattern: resharpBody);
-            } catch (Exception resharpEx) {
-                try {
-                    var net = new NetRegex(matchTimeout: NetMatchTimeout, options: netOptions, pattern: netBody);
-
-                    entries[i] = new PatternEntry(IgnoreCase: ignoreCase, Net: net, ResharpPattern: null);
-                    usedFallback = true;
-                    fallbackReason ??= resharpEx.Message;
-                } catch (Exception netEx) {
-                    matcher = null;
-                    error = $"{netEx.Message} (pass -F / --fixed-strings to search literally)";
-
-                    return false;
+            if (bodies.Length > 1) {
+                // Reject e.g. two unbalanced patterns even if grouping them would balance the pair.
+                foreach (var body in bodies) {
+                    _ = Compile(pattern: body);
                 }
             }
-        }
+            var pattern = Bound(pattern: ((bodies.Length == 1)
+                ? bodies[0]
+                : string.Join(separator: '|', values: bodies.Select(selector: static body => $"(?:{body})"))));
 
-        matcher = new SearchMatcher(entries: entries, fallbackReason: fallbackReason, usedFallback: usedFallback);
-        error = null;
+            _ = Compile(pattern: pattern);
+            matcher = new SearchMatcher(createWorker: () => new SearchWorker(resharp: Compile(pattern: pattern), fallback: []));
+            return true;
+        } catch (Exception resharpError) {
+            var options = NetRegexOptions.CultureInvariant | NetRegexOptions.Compiled |
+                (ignoreCase ? NetRegexOptions.IgnoreCase : NetRegexOptions.None) |
+                (span ? NetRegexOptions.Multiline : NetRegexOptions.None);
 
-        return true;
-    }
-    public SearchWorker CreateWorker() {
-        var workers = new WorkerEntry[m_entries.Length];
+            try {
+                var regexes = patterns.Select(selector: raw => new NetRegex(
+                    pattern: Bound(pattern: (literal ? NetRegex.Escape(str: raw) : raw)),
+                    options: options,
+                    matchTimeout: NetMatchTimeout
+                )).ToArray();
+                var worker = new SearchWorker(fallback: regexes, resharp: null);
 
-        for (var i = 0; (i < m_entries.Length); i++) {
-            var entry = m_entries[i];
-
-            if (entry.Net is { } net) {
-                workers[i] = new WorkerEntry(Net: net, Resharp: null);
-            } else {
-                var options = ResharpOptions.HighThroughputDefaults;
-
-                options.IgnoreCase = entry.IgnoreCase;
-                workers[i] = new WorkerEntry(Net: null, Resharp: new ResharpRegex(options: options, pattern: entry.ResharpPattern!));
+                matcher = new SearchMatcher(createWorker: () => worker, fallbackReason: resharpError.Message.ReplaceLineEndings(replacementText: " "));
+                return true;
+            } catch (ArgumentException netError) {
+                matcher = null;
+                error = $"{netError.Message} (pass -F / --fixed-strings to search literally)";
+                return false;
             }
         }
-
-        return new SearchWorker(entries: workers);
     }
 
-    private sealed record PatternEntry(string? ResharpPattern, NetRegex? Net, bool IgnoreCase);
-
-    internal sealed class SearchWorker(WorkerEntry[] entries) {
+    internal sealed class SearchWorker(ResharpRegex? resharp, NetRegex[] fallback) {
         public bool IsMatch(ReadOnlySpan<char> input) {
-            foreach (var entry in entries) {
-                if (entry.Resharp is { } resharp) {
-                    if (resharp.IsMatch(input: input)) {
-                        return true;
-                    }
-                } else if (entry.Net!.IsMatch(input: input)) {
+            if (resharp is not null) {
+                return resharp.IsMatch(input: input);
+            }
+            foreach (var regex in fallback) {
+                if (regex.IsMatch(input: input)) {
                     return true;
                 }
             }
-
             return false;
         }
-        public bool IsMatch(string input) => IsMatch(input: input.AsSpan());
         public List<MatchSpan> Matches(string input) {
-            var collected = new List<MatchSpan>();
+            var matches = new List<MatchSpan>();
 
-            foreach (var entry in entries) {
-                if (entry.Resharp is { } resharp) {
-                    foreach (var m in resharp.Matches(input: input)) {
-                        collected.Add(item: new MatchSpan(Index: m.Index, Length: m.Length));
+            if (resharp is not null) {
+                foreach (var match in resharp.Matches(input: input)) {
+                    matches.Add(item: new MatchSpan(Index: match.Index, Length: match.Length));
+                }
+            } else if (fallback.Length == 1) {
+                foreach (var match in fallback[0].EnumerateMatches(input: input)) {
+                    matches.Add(item: new MatchSpan(Index: match.Index, Length: match.Length));
+                }
+            } else {
+                // Restart only the alternatives the chosen match overlapped. Match(startat) retains
+                // lookbehind and anchor context, unlike matching against a slice of the input.
+                var candidates = fallback.Select(selector: regex => regex.Match(input: input)).ToArray();
+                var start = 0;
+
+                while (start <= input.Length) {
+                    System.Text.RegularExpressions.Match? best = null;
+
+                    for (var i = 0; (i < candidates.Length); i++) {
+                        var candidate = candidates[i];
+
+                        if (candidate.Success && (candidate.Index < start)) {
+                            candidate = candidates[i] = fallback[i].Match(input: input, startat: start);
+                        }
+                        if (candidate.Success && ((best is null) || (candidate.Index < best.Index) ||
+                            ((candidate.Index == best.Index) && (candidate.Length > best.Length)))) {
+                            best = candidate;
+                        }
                     }
-                } else {
-                    foreach (System.Text.RegularExpressions.Match m in entry.Net!.Matches(input: input)) {
-                        collected.Add(item: new MatchSpan(Index: m.Index, Length: m.Length));
-                    }
+                    if (best is null) { break; }
+                    matches.Add(item: new MatchSpan(Index: best.Index, Length: best.Length));
+                    start = (best.Index + Math.Max(val1: 1, val2: best.Length));
                 }
             }
-
-            if ((entries.Length <= 1) || (collected.Count <= 1)) {
-                return collected;
-            }
-
-            collected.Sort(comparison: static (a, b) => {
-                var cmp = a.Index.CompareTo(value: b.Index);
-
-                return ((cmp != 0) ? cmp : b.Length.CompareTo(value: a.Length));
-            });
-
-            var nonOverlapping = new List<MatchSpan>(capacity: collected.Count);
-            var end = 0;
-
-            foreach (var match in collected) {
-                if (match.Index < end) {
-                    continue;
-                }
-
-                nonOverlapping.Add(item: match);
-                end = Math.Max(val1: end, val2: (match.Index + Math.Max(val1: 1, val2: match.Length)));
-            }
-
-            return nonOverlapping;
+            return matches;
         }
     }
-    internal sealed record WorkerEntry(ResharpRegex? Resharp, NetRegex? Net);
 }
