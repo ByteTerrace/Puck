@@ -132,7 +132,7 @@ public sealed class CliGitLawTests {
             timeout: TimeSpan.FromSeconds(seconds: 2)
         ));
 
-        Assert.Contains(expectedSubstring: $"git -C {checkout.Root} -c alias.wait=!sleep 30 wait", actualString: refused.Message);
+        Assert.Contains(expectedSubstring: $"git -C {checkout.Root} -c core.fsmonitor=false -c alias.wait=!sleep 30 wait", actualString: refused.Message);
         Assert.Contains(expectedSubstring: "did not exit within 00:00:02", actualString: refused.Message);
     }
 }

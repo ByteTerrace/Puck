@@ -63,19 +63,18 @@ public static partial class SetupCommand {
     /// <summary>Sets up, or with <paramref name="check"/> inspects, the skills link, the hooks path and the enrolment of one
     /// checkout.</summary>
     /// <param name="root">The checkout's top level.</param>
-    /// <param name="trust">The user's enrolments.</param>
+    /// <param name="trust">The user's enrolments, or <see langword="null"/> to leave them alone: a worktree made for an
+    /// agent is trusted as its repository already is, and an agent enrolls nothing on the person's behalf.</param>
     /// <param name="check">Whether to inspect without writing.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns><see cref="CliExit.Success"/> when all are set up; <see cref="CliExit.Failed"/> when
     /// <paramref name="check"/> finds one missing or wrong; <see cref="CliExit.Refused"/> when something is in the
     /// way or git cannot be asked.</returns>
-    public static async Task<int> RunAsync(string root, bool check, WorldFolderTrust trust, CancellationToken cancellationToken = default) {
-        ArgumentNullException.ThrowIfNull(argument: trust);
-
+    public static async Task<int> RunAsync(string root, bool check, WorldFolderTrust? trust, CancellationToken cancellationToken = default) {
         var link = Link(check: check, root: root);
         var hooks = await HooksAsync(cancellationToken: cancellationToken, check: check, root: root).ConfigureAwait(continueOnCapturedContext: false);
 
-        return Math.Max(val1: Math.Max(val1: link, val2: hooks), val2: Enroll(check: check, root: root, trust: trust));
+        return Math.Max(val1: Math.Max(val1: link, val2: hooks), val2: ((trust is null) ? CliExit.Success : Enroll(check: check, root: root, trust: trust)));
     }
 
     private static int Enroll(string root, bool check, WorldFolderTrust trust) {
