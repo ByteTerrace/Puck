@@ -92,16 +92,16 @@ public sealed class PlayerReleaseLawTests : IDisposable {
         var anchor = new ReleaseTrustAnchor(Algorithm: "ecdsa-p256-sha256", Domain: new string(c: 'f', count: 64), PublicKeySubjectPublicKeyInfoBase64: "AA==");
         var test = new ChannelDownloads(Address: "http://192.0.2.1:61102", Anchor: anchor, Manifest: manifest);
         var script = test.Write(name: ChannelDownloads.Shell)!.Value.Text;
-        var entry = test.Write(name: ChannelDownloads.Desktop)!.Value.Text;
-        var run = entry.Split(separator: '\n').Single(predicate: static line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "Exec="));
+        var page = test.Write(name: ChannelDownloads.Page)!.Value.Text;
 
         Assert.Contains(actualString: script, expectedSubstring: $"http://192.0.2.1:61102 --channel test --trust {anchor.Domain} --test");
-        Assert.StartsWith(actualString: entry, expectedStartString: "[Desktop Entry]\n");
-        Assert.Contains(actualString: run, expectedSubstring: "http://192.0.2.1:61102/test/install.sh");
-        // A desktop entry's own quoting changes these between its double quotes.
-        Assert.DoesNotContain(actualString: run, expectedSubstring: "$");
-        Assert.DoesNotContain(actualString: run, expectedSubstring: "`");
-        Assert.Equal(actual: test.Write(name: ChannelDownloads.DesktopForFirefox)!.Value.Text, expected: entry);
+        // Each platform's one file is its installer program, which carries the channel at its end: a desktop entry needs the
+        // right to run, which KDE never offers to grant one, so a Steam Deck could not open it.
+        Assert.Contains(actualString: page, expectedSubstring: $"href=\"{ChannelDownloads.Windows}\"");
+        Assert.Contains(actualString: page, expectedSubstring: $"href=\"{ChannelDownloads.Linux}\"");
+        Assert.DoesNotContain(actualString: page, expectedSubstring: ".desktop");
+        Assert.Equal(expected: ["linux-x64", "win-x64"], actual: new[] { ChannelDownloads.Linux, ChannelDownloads.Windows }.Select(selector: static name => ChannelDownloads.RuntimeOf(name: name)!).Order(comparer: StringComparer.Ordinal));
+        Assert.All(collection: (string[])["win-x64", "linux-x64"], action: rid => Assert.NotNull(@object: test.Installer(rid: rid)));
         Assert.NotEmpty(collection: test.InstallerTrailer());
 
         // The official downloads name no address, no key and no test: the installer knows them.

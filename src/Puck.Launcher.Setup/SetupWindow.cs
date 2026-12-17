@@ -15,7 +15,7 @@ public abstract class SetupWindow : IProgress<UpdateProgress>, IDisposable {
         if (OperatingSystem.IsWindows()) {
             return ((arguments.Window || WindowsSetupWindow.StartedByClicking()) ? new WindowsSetupWindow(cancel: cancel) : new LineSetupWindow());
         }
-        return ((arguments.Window && (LinuxSetupWindow.TryOpen(cancel: cancel) is { } window)) ? window : new LineSetupWindow());
+        return (((arguments.Window || LinuxSetupWindow.StartedByClicking()) && (LinuxSetupWindow.TryOpen(cancel: cancel) is { } window)) ? window : new LineSetupWindow());
     }
 
     /// <summary>Gets whether the person sees a window, and so has no terminal to read a next step from.</summary>

@@ -3,8 +3,9 @@ using Puck.Launcher.Release;
 
 namespace Puck.Cli.Channel;
 
-/// <summary>What a channel offers a person beside its manifest. A player downloads one file and opens it: the installer itself
-/// on Windows, a desktop entry that fetches and runs it on Linux, both on one page. A tester or a machine without a
+/// <summary>What a channel offers a person beside its manifest. A player downloads one file and opens it: the installer itself,
+/// for Windows or for Linux, both on one page. On a Linux desktop the file arrives without the right to run, and KDE asks once
+/// whether to start it; its Continue grants that right, which a desktop entry it would never offer. A tester or a machine without a
 /// desktop types one line instead, which runs the same script the desktop entry does. Every way ends in the same
 /// installer, fetched by its content pin; whom it may trust is said to it: nothing for the official channel, whose key it
 /// carries, and the channel's own key fingerprint for any other.</summary>
@@ -20,11 +21,8 @@ public sealed record ChannelDownloads(string Address, ReleaseManifest Manifest, 
     public const string PowerShell = "install.ps1";
     /// <summary>The file a person opens on Windows.</summary>
     public const string Windows = "Install-Puck.exe";
-    /// <summary>The file a person opens on a Linux desktop.</summary>
-    public const string Desktop = "Install-Puck.desktop";
-    /// <summary>The same file for Firefox on Linux, which renames every download ending in <c>.desktop</c>: without an
-    /// extension it keeps its name, and a desktop knows the file by its first line.</summary>
-    public const string DesktopForFirefox = "Install-Puck";
+    /// <summary>The file a person opens on Linux: the installer program, which a desktop knows by its content.</summary>
+    public const string Linux = "Install-Puck";
 
     private bool IsOfficial => ((Address == OfficialRelease.Current.Source) && (Manifest.Channel == OfficialRelease.Current.Channel));
     private string Root => $"{Address}/{Manifest.Channel}";
@@ -47,6 +45,14 @@ public sealed record ChannelDownloads(string Address, ReleaseManifest Manifest, 
     /// pin.</returns>
     public ReleasePayloadFile? Installer(string rid) => Manifest.Payloads.FirstOrDefault(predicate: payload => (payload.Rid == rid))?.Files
         .FirstOrDefault(predicate: file => ((file.Path == PlayerRelease.LauncherFile(name: "Puck.Launcher.Setup", rid: rid)) && (file.Packed is null)));
+    /// <summary>Returns the platform whose installer a download is.</summary>
+    /// <param name="name">The download's file name.</param>
+    /// <returns>The platform, or <see langword="null"/> for any other name.</returns>
+    public static string? RuntimeOf(string name) => name switch {
+        Windows => "win-x64",
+        Linux => "linux-x64",
+        _ => null,
+    };
     /// <summary>Returns what stands after an installer's last byte so that it installs this channel when it is opened.</summary>
     /// <returns>The bytes, none for the official channel.</returns>
     public byte[] InstallerTrailer() => (IsOfficial ? [] : new Puck.Launcher.Setup.SetupChannel(Address: Address, Channel: Manifest.Channel, Test: ChannelSubscription.IsPlainHttp(source: Address), Trust: Anchor.Domain).ToTrailer());
@@ -57,7 +63,6 @@ public sealed record ChannelDownloads(string Address, ReleaseManifest Manifest, 
     public (string Text, string ContentType)? Write(string name) => (name switch {
         Shell when (Installer(rid: "linux-x64") is { } setup) => (Lines(text: ShellScript(setup: setup)), "text/plain; charset=utf-8"),
         PowerShell when (Installer(rid: "win-x64") is { } setup) => (Lines(text: PowerShellScript(setup: setup)), "text/plain; charset=utf-8"),
-        (Desktop or DesktopForFirefox) when (Installer(rid: "linux-x64") is not null) => (Lines(text: DesktopEntry()), "application/octet-stream"),
         Page => (Lines(text: PageText()), "text/html; charset=utf-8"),
         _ => null,
     });
@@ -105,18 +110,6 @@ public sealed record ChannelDownloads(string Address, ReleaseManifest Manifest, 
             } finally { Remove-Item $setup -ErrorAction SilentlyContinue }
         } @args
         """;
-    // The shape EmuDeck's and Decky Loader's downloads have, without their terminal. The line holds no dollar sign, which a
-    // desktop entry's own quoting would change.
-    private string DesktopEntry() => $$"""
-        [Desktop Entry]
-        Type=Application
-        Name=Install {{Name}}
-        Comment=Installs Puck and puts it in your Steam library
-        Exec=sh -c "mkdir -p ~/.cache; if curl -fsSL --retry 5 {{Root}}/{{Shell}} -o ~/.cache/puck-install.sh; then sh ~/.cache/puck-install.sh --window; else zenity --error --width=420 --title=Puck --text='Puck could not be reached. Check the network and open this file again.'; fi"
-        Icon=applications-games
-        Terminal=false
-        StartupNotify=true
-        """;
     private string PageText() => $$"""
         <!doctype html>
         <html lang="en">
@@ -143,8 +136,8 @@ public sealed record ChannelDownloads(string Address, ReleaseManifest Manifest, 
             <a class="other" href="#linux" data-to="linux">Steam Deck or Linux?</a>
         </div>
         <div class="linux">
-            <a class="get" id="desktop" href="{{Desktop}}" download>Download for Steam Deck and Linux</a>
-            <p>Open the file. Puck installs, and on SteamOS it is in your Steam library when the window says so.</p>
+            <a class="get" href="{{Linux}}" download>Download for Steam Deck and Linux</a>
+            <p>Open the file from your Downloads folder. The desktop asks once whether to start it: press Continue. Puck installs, and on a Steam Deck it is in your Steam library when the window says so.</p>
             <a class="other" href="#windows" data-to="windows">Windows?</a>
         </div>
         <details><summary>For testers and machines without a desktop</summary>
@@ -156,7 +149,6 @@ public sealed record ChannelDownloads(string Address, ReleaseManifest Manifest, 
             const show = os => document.body.dataset.os = os;
             show(location.hash.slice(1) || (/Linux/.test(navigator.userAgent) ? 'linux' : 'windows'));
             document.querySelectorAll('[data-to]').forEach(link => link.onclick = () => show(link.dataset.to));
-            if (/Firefox/.test(navigator.userAgent)) { document.getElementById('desktop').href = '{{DesktopForFirefox}}'; }
         </script>
         </body>
         </html>

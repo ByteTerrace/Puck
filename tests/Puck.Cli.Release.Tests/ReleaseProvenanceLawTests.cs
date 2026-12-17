@@ -27,8 +27,9 @@ public sealed class ReleaseProvenanceLawTests {
         _ = checkout.Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", "--quiet", "--no-ff", "-m", "Merge branch 'main' into lane", "main");
         Assert.True(condition: ReleaseProvenance.TryRead(baseBranch: "main", provenance: out var current, repository: checkout.Root, why: out why), userMessage: why);
         Assert.Equal(expected: 0, actual: current!.Behind);
-        Assert.Equal(expected: ["main"], actual: current.Merged);
-        Assert.Contains(actualString: current.Line, expectedSubstring: "up to date with main; last merged main");
+        // What came in with the base is named, not the base itself.
+        Assert.Equal(expected: ["controls"], actual: current.Merged);
+        Assert.Contains(actualString: current.Line, expectedSubstring: "up to date with main; last merged controls");
         Assert.False(condition: ReleaseProvenance.TryRead(baseBranch: "nowhere", provenance: out _, repository: checkout.Root, why: out why));
     }
 }

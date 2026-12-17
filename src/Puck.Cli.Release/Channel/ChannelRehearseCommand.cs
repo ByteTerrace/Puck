@@ -267,8 +267,9 @@ public static class ChannelRehearseCommand {
             await ScenarioAsync(act: () => {
                 m_server.Megabits = SlowMegabits;
                 var took = Stopwatch.StartNew();
+                // A person downloads the one file and opens it; where a desktop asks first, its Continue makes it a program.
                 var (exitCode, output) = ((m_machine.Rid == "linux-x64")
-                    ? m_machine.Run("sh", ["-c", $"curl -fsSL {Address}/{Channel}/{ChannelDownloads.Shell} | sh -s -- {string.Join(separator: ' ', values: SetupArguments())}"])
+                    ? m_machine.Run("sh", ["-c", $"curl -fsS -o \"$HOME/{ChannelDownloads.Linux}\" {Address}/{Channel}/{ChannelDownloads.Linux} && chmod +x \"$HOME/{ChannelDownloads.Linux}\" && exec \"$HOME/{ChannelDownloads.Linux}\" {string.Join(separator: ' ', values: SetupArguments())}"])
                     : InstallOnWindows());
 
                 Expect(condition: (exitCode == 0), message: $"the installer ended with {exitCode}: {Tail(text: output)}");

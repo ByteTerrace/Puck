@@ -227,8 +227,8 @@ The exact same engine and standard library power completely different game genre
 Open the [download page](https://puck.byteterrace.com/official/releases/player/index.html) on the machine you play on, download its one file and open it. Nothing else has to be installed.
 
 - **Windows 11:** `Install-Puck.exe` installs Puck, adds it to the Start menu and the desktop, and starts it.
-- **Steam Deck and other SteamOS machines:** in Desktop Mode, `Install-Puck.desktop` installs Puck and puts it in your Steam library. Back in Gaming Mode it is there.
-- **Other Linux desktops:** the same file adds Puck to the application menu.
+- **Steam Deck and other SteamOS machines:** in Desktop Mode, download `Install-Puck` and open it from the Downloads folder. When the desktop asks whether to start it, press Continue. Puck installs and puts itself in your Steam library; back in Gaming Mode it is there.
+- **Other Linux desktops:** the same file adds Puck to the application menu (a desktop that does not offer to start it needs the file made executable first, under its properties).
 
 Puck keeps itself up to date, plays without a network, and goes back by itself when an update does not start. Your characters, worlds and settings stay through all of that, and through an uninstall. If something goes wrong, [the installer's page](src/Puck.Launcher.Setup/README.md) says where the logs are and how to send them.
 

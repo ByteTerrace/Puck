@@ -126,11 +126,13 @@ public static class ChannelCommand {
             if (channel == OfficialRelease.Current.Channel) {
                 var downloads = new ChannelDownloads(Address: OfficialRelease.Current.Source, Anchor: signed.TrustAnchor, Manifest: signed.Manifest);
 
-                foreach (var name in (string[])[ChannelDownloads.Page, ChannelDownloads.Shell, ChannelDownloads.PowerShell, ChannelDownloads.Desktop, ChannelDownloads.DesktopForFirefox]) {
+                foreach (var name in (string[])[ChannelDownloads.Page, ChannelDownloads.Shell, ChannelDownloads.PowerShell]) {
                     if (downloads.Write(name: name) is { } download) { Puck.Confinement.AtomicFile.WriteAllText(contents: download.Text, path: Path.Combine(path1: channelDirectory, path2: name)); }
                 }
-                if (downloads.Installer(rid: "win-x64") is { } installer) {
-                    _ = Puck.Confinement.AtomicFile.CopyIfChanged(destination: Path.Combine(path1: channelDirectory, path2: ChannelDownloads.Windows), source: Puck.Assets.ContentAddressedStore.ObjectPath(pin: Puck.Assets.ContentPin.Parse(text: installer.Hash), root: tree));
+                foreach (var name in (string[])[ChannelDownloads.Windows, ChannelDownloads.Linux]) {
+                    if (downloads.Installer(rid: ChannelDownloads.RuntimeOf(name: name)!) is { } installer) {
+                        _ = Puck.Confinement.AtomicFile.CopyIfChanged(destination: Path.Combine(path1: channelDirectory, path2: name), source: Puck.Assets.ContentAddressedStore.ObjectPath(pin: Puck.Assets.ContentPin.Parse(text: installer.Hash), root: tree));
+                    }
                 }
             }
             var documents = Directory.EnumerateFiles(path: channelDirectory, searchOption: SearchOption.AllDirectories, searchPattern: "*")

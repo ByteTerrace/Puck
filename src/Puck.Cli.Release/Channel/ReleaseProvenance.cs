@@ -23,10 +23,10 @@ public sealed record ReleaseProvenance(string Commit, string Base, int Behind, s
         if (!CliGit.TryResolveCommit(repository: repository, resolved: out _, revision: baseBranch)) { why = $"names no branch '{baseBranch}' in this checkout"; return false; }
 
         var missing = Lines(repository: repository, arguments: ["log", "--format=%h %s", $"HEAD..{baseBranch}"]);
-        // Each merge on the way back along the commit's own line, as git words its message.
-        var merged = Lines(repository: repository, arguments: ["log", "--merges", "--first-parent", "-12", "--format=%s", "HEAD"])
+        // The newest merges the commit holds, as git words their messages, the base's included and the base itself not.
+        var merged = Lines(repository: repository, arguments: ["log", "--merges", "-40", "--format=%s", "HEAD"])
             .Select(selector: static subject => (subject.StartsWith(comparisonType: StringComparison.Ordinal, value: "Merge branch '") && (subject.IndexOf(value: '\'', startIndex: 14) is > 14 and var end)) ? subject[14..end] : null)
-            .OfType<string>().Distinct(comparer: StringComparer.Ordinal).Take(count: 5).ToArray();
+            .OfType<string>().Where(predicate: name => !string.Equals(a: name, b: baseBranch, comparisonType: StringComparison.Ordinal)).Distinct(comparer: StringComparer.Ordinal).Take(count: 5).ToArray();
 
         provenance = new ReleaseProvenance(Base: baseBranch, Behind: missing.Count, Commit: commit, Merged: merged, Newest: missing.FirstOrDefault());
         why = null;

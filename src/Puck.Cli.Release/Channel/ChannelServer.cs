@@ -189,7 +189,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
             await response.WriteAsync(cancellationToken: context.RequestAborted, text: download.Text).ConfigureAwait(continueOnCapturedContext: false);
             return true;
         }
-        if ((name != ChannelDownloads.Windows) || (downloads.Installer(rid: "win-x64") is not { } installer)) { return false; }
+        if ((ChannelDownloads.RuntimeOf(name: name) is not { } rid) || (downloads.Installer(rid: rid) is not { } installer)) { return false; }
 
         var path = m_roots.Select(selector: candidate => ContentAddressedStore.ObjectPath(pin: ContentPin.Parse(text: installer.Hash), root: candidate)).First(predicate: File.Exists);
         var trailer = downloads.InstallerTrailer();

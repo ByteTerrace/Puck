@@ -32,6 +32,10 @@ internal sealed class LinuxSetupWindow : SetupWindow {
     /// <inheritdoc/>
     public override bool IsWindow => true;
 
+    /// <summary>Returns whether a desktop started the installer, which a person opened from their files: none of its streams
+    /// is a terminal, where a person who typed a line reads it.</summary>
+    /// <returns>Whether it was opened by clicking.</returns>
+    public static bool StartedByClicking() => (Console.IsInputRedirected && Console.IsOutputRedirected && Console.IsErrorRedirected);
     /// <summary>Opens the window.</summary>
     /// <param name="cancel">Cancels the install when the person closes it.</param>
     /// <returns>The window, or <see langword="null"/> on a machine with no desktop or no dialog program.</returns>

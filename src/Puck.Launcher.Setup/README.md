@@ -15,7 +15,7 @@ release record.
 | On | Steps |
 |---|---|
 | Windows | Download `Install-Puck.exe` from the channel's page and open it. |
-| Steam Deck and other Linux desktops | Download `Install-Puck.desktop` and open it. It fetches this installer and runs it. On SteamOS, Puck is then in the Steam library with its artwork. |
+| Steam Deck and other Linux desktops | In Desktop Mode, download `Install-Puck` and open it from the Downloads folder. The desktop asks once whether to start it: press Continue. On SteamOS, Puck is then in the Steam library with its artwork. |
 
 A window shows the progress (`SetupWindow`: the system's own task dialog on
 Windows, Zenity on Linux), and no console appears. After that Puck updates itself:

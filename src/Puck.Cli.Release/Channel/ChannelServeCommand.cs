@@ -89,7 +89,7 @@ public static class ChannelServeCommand {
             Serves every file under <tree> by its path (a channel or builds manifest.json, and every object under
             objects/sha256/...), answering requests concurrently and byte ranges, so an interrupted download goes on where
             it stopped. For each signed release it also serves <channel>/, a page with one download for each platform: the
-            installer on Windows, and a desktop entry that fetches it on a Steam Deck or another Linux desktop. Opened, each
+            installer for Windows and the installer for a Steam Deck or another Linux desktop. Opened, each
             installs this channel with nothing to type, trusting the root key the download names, as a test channel's. A
             tester can type one line instead, which is printed too. Content-Type comes from an enclosing
             official manifest's own per-object contentType when one names the object, application/octet-stream otherwise;
