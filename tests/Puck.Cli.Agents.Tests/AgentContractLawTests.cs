@@ -107,6 +107,27 @@ public sealed class AgentContractLawTests {
         Assert.NotNull(Receipt(answer: waited).EndedUtc);
         Valid(schema: AgentJson.ReceiptSchema, value: AgentJson.Element(receipt: Receipt(answer: waited, message: true)));
     }
+    [Fact]
+    public async Task A_resumed_leg_waits_for_its_turn_instead_of_the_already_finished_relay() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
+        StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "codex", Id: "one", Prompt: "Do it.", Worktree: scratch.Worktree)));
+        StandInLauncher.End(id: "one", store: store);
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "one", request: new AgentRelayRequest(Cli: "agy")));
+        StandInLauncher.End(id: "one-agy", store: store);
+        var resumed = StandInLauncher.Status(answer: await runs.SendAsync(cancellationToken: Token, id: "one", prompt: "Continue."));
+        var receipt = AgentRunBrief.Receipt(status: resumed, tools: true);
+
+        Assert.Equal(2, resumed.Relay!.Legs.Count);
+        Assert.Null(receipt.Relay);
+        Assert.Equal((AgentRunState.Running, 2, "puck_agent_wait"), (receipt.State, receipt.Turn, receipt.Next));
+        Assert.Equal("puck agents wait one", AgentRunBrief.Receipt(status: resumed, tools: false).Next);
+        StandInLauncher.End(id: "one", store: store, stream: "resumed");
+        var done = StandInLauncher.Status(answer: await runs.WaitAsync(cancellationToken: Token, id: "one", timeout: TimeSpan.Zero));
+        Assert.Equal("puck_agent_status", AgentRunBrief.Receipt(status: done, tools: true).Next);
+    }
     // The schemas name what a caller branches on: every state, every hold reason and every CLI by name, and the members a
     // full status adds.
     [Fact]

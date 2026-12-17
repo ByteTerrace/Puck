@@ -62,11 +62,16 @@ public sealed record AgentRunBrief(
         var ended = (status.State != AgentRunState.Running);
         var relay = AgentBriefRelay.After(id: status.Id, relay: status.Relay);
 
+        // A send can resume an earlier leg once the whole chain is idle. A fired or held hand-off
+        // then belongs to an older turn. Waiting on that relay would return its tail's stale result.
+        if (!ended && (relay is { Waiting: false })) { relay = null; }
+        var following = ((status.Relay?.Next is not null) || (status.Relay?.Legs.LastOrDefault()?.State == AgentRunState.Running));
+
         return brief with {
             Error = ((message && ended) ? status.Error : brief.Error),
             Message = ((message && ended) ? status.Message : null),
             Next = (relay, ended) switch {
-                ({ Next: not null }, _) => (tools ? $"puck_wait with relay {status.Id}" : $"puck agents wait {status.Id} --relay"),
+                ({ Next: not null }, _) when following => (tools ? $"puck_wait with relay {status.Id}" : $"puck agents wait {status.Id} --relay"),
                 (_, true) => (tools ? "puck_agent_status" : $"puck agents status {status.Id}"),
                 _ => (tools ? "puck_agent_wait" : $"puck agents wait {status.Id}"),
             },

@@ -130,7 +130,9 @@ A request made after the turn ends fires immediately regardless of outcome.
 Each source has at most one successor. A `send` that reaches the end before
 the supervisor settles the queued request does so itself. If the hand-off
 starts a new leg, wait for the relay to finish before resuming an earlier
-session. Separate runs started in the same directory can still overlap.
+session. A resumed earlier leg's receipt points to its own turn wait. A
+relay wait still reads the last leg. Separate runs started in the same
+directory can still overlap.
 If the result is uncertain, `status`
 shows what happened.
 `relayOf` points back one leg and `relay.legs` follows the chain forward.
