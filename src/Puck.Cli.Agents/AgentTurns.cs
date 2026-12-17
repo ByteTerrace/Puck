@@ -44,8 +44,8 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
     public bool HasWriter(string id, int number) {
         if (number > 0) { _ = store.Turn(id: id, turn: number); }
         return store.HasSupervisorWriter(id: id, turn: number) ||
-            ((store.Process(id: id, turn: number) is { } agent) && AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) ||
-            ((store.Supervisor(id: id, turn: number) is { } supervisor) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks));
+            ((store.Process(id: id, turn: number) is { } agent) && RecordedProcess.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) ||
+            ((store.Supervisor(id: id, turn: number) is { } supervisor) && RecordedProcess.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks));
     }
 
     // The caller has already checked for an end.
@@ -204,10 +204,10 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         if ((store.BeatUtc(id: run.Id, launch: launch, summary: summary, turn: number) is { } beat) && ((now - beat) < AgentRuns.HeartbeatFresh)) { return true; }
         var supervisor = getSupervisor();
 
-        if ((supervisor is not null) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks)) { return true; }
+        if ((supervisor is not null) && RecordedProcess.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks)) { return true; }
         var agent = getProcess();
 
-        if ((agent is not null) && AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) { return true; }
+        if ((agent is not null) && RecordedProcess.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) { return true; }
         if ((supervisor is null) && (agent is null) && (launch is not null) && ((now - launch.CreatedUtc) < AgentRuns.LaunchGrace)) { return true; }
         return store.HasSupervisorWriter(id: run.Id, turn: number);
     }

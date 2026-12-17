@@ -48,7 +48,7 @@ public static class AgentSupervisor {
         var supervisor = new AgentSupervisorRecord(Build: build, Detached: started.Detached, ProcessId: started.ProcessId, StartTicks: started.StartTicks);
 
         if (store.TryWriteSupervisor(id: id, supervisor: supervisor, turn: turn)) { return CliExit.Success; }
-        AgentProcesses.Kill(processId: started.ProcessId, startTicks: started.StartTicks);
+        RecordedProcess.Kill(processId: started.ProcessId, startTicks: started.StartTicks);
         throw new IOException(message: $"turn {turn} of {id} already has a supervisor.");
     }
 
@@ -154,7 +154,7 @@ public static class AgentSupervisor {
                 using var job = ChildProcessJob.Measured(allowBreakaway: true);
 
                 try { job?.Assign(process: process); } catch (InvalidOperationException exception) { Note(text: $"the agent runs outside the turn's job: {exception.Message}"); }
-                store.TryWriteProcess(id: id, process: new AgentProcessRecord(Executable: executable, ProcessId: process.Id, StartTicks: AgentProcesses.StartTicksOf(process: process)), turn: turn);
+                store.TryWriteProcess(id: id, process: new AgentProcessRecord(Executable: executable, ProcessId: process.Id, StartTicks: RecordedProcess.StartTicksOf(process: process)), turn: turn);
                 Note(text: $"started {executable} as {process.Id}: {string.Join(separator: ' ', values: arguments.Select(selector: DetachedProcess.Quote))}");
                 // `stop` records the end before it reads the process record, and this reads the end after writing the process
                 // record, so a stop racing the start is seen by one of the two: here, the agent is ended at once.
@@ -296,7 +296,7 @@ public static class AgentSupervisor {
             }
         }
         private void Kill(Process process) {
-            if (AgentProcesses.KillTree(process: process) is { } failure) {
+            if (RecordedProcess.KillTree(process: process) is { } failure) {
                 Note(text: $"could not end the full process tree: {failure}");
             }
         }

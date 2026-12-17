@@ -2,7 +2,7 @@ using System.Runtime.InteropServices;
 
 using Xunit;
 
-namespace Puck.Cli.Agents.Tests;
+namespace Puck.Cli.Core.Tests;
 
 /// <summary>CONTRACT UNDER TEST: <c>DetachedProcess.Quote</c> spells each argument of a detached start so the Windows
 /// command-line rules (<c>CommandLineToArgvW</c>, which the C runtime and .NET follow) read back exactly that argument:

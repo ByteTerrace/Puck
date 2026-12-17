@@ -201,8 +201,8 @@ public sealed class AgentRuns {
                 ).ConfigureAwait(continueOnCapturedContext: false)) {
                 // The end is recorded before the process records are read, and the supervisor reads the end after writing the
                 // process record, so a stop racing the agent's start is seen by one of the two.
-                if (Store.Supervisor(id: id, turn: turn) is { } supervisor) { AgentProcesses.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
-                if (Store.Process(id: id, turn: turn) is { } agent) { AgentProcesses.Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
+                if (Store.Supervisor(id: id, turn: turn) is { } supervisor) { RecordedProcess.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
+                if (Store.Process(id: id, turn: turn) is { } agent) { RecordedProcess.Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
                 // The supervisor that would have settled the turn is gone: a queued relay holds here, so the caller can ask again.
                 await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
             }

@@ -17,6 +17,12 @@ public static class CliProcess {
     // At most three UTF-8 bytes a character, so the head stays inside the smallest default pipe buffer (4 KiB).
     private const int InputHeadCharacters = 1024;
 
+    /// <summary>Finds the host a new process of this CLI runs under: the one running this process, else the one on PATH.</summary>
+    /// <returns>The host's full path.</returns>
+    /// <exception cref="FileNotFoundException">There is none.</exception>
+    public static string DotnetHost() => (((Environment.ProcessPath is { } host) && Path.GetFileNameWithoutExtension(path: host).Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "dotnet"))
+        ? host
+        : ChildProcess.FindExecutable(name: "dotnet"));
     // Runs one tool to exit and requires exit code zero: a nonzero exit throws InvalidOperationException naming the
     // diagnostics stream (captured standard output can be a token, so it is never repeated), and a timeout throws
     // TimeoutException. A credential may travel on stdin (docker login --password-stdin), never in an argument.
