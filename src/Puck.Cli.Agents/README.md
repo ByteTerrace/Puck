@@ -98,9 +98,14 @@ and an unknown count as `unknown-commits`. Full status shows the ordered
 ## Stats and pruning
 
 `AgentStatistics` reads each turn once, adding Claude Code's per-turn usage
-or taking Codex's or Antigravity's latest session totals. All three include
-reasoning in `output_tokens`. It visits runs in start order per
-worktree and tracks the latest end for overlap and a queue of ends for
+or taking Codex's or Antigravity's latest session totals. Each CLI's
+`AgentCli` reads a usage report into `AgentTokens`: fresh input, cache
+writes, cache reads and output; every CLI's `output_tokens` already
+includes reasoning. A class the stream does not report, such as
+Antigravity's cache writes, is null. Status folds the same counts through
+`AgentTurns.Tokens`. A group sums each class over the runs that report it
+and counts the runs that reported no usage. It visits runs in start order
+per worktree and tracks the latest end for overlap and a queue of ends for
 succession. A lost turn counts through its last heartbeat or, without one,
 its launch. The report asks
 `AgentChanges` for each run's commits and lines; a range between two commits is

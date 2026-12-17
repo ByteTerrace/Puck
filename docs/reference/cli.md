@@ -6441,22 +6441,24 @@ and `git status --porcelain --untracked-files=normal`), and turn file paths.
   A fresh heartbeat can coexist with a long quiet. The caller judges from
   activity and logs whether to stop a turn. Quiet time never stops it.
 - `events` counts parsed JSON object lines; `usage` preserves the CLI's native
-  JSON shape; `peakCommitGb` rounds to two decimals; commit hashes are
-  abbreviated; `uncommittedFiles` counts nonempty porcelain lines (so an
+  JSON shape; `tokens` gives the run's tokens across its turns in the four
+  classes `puck agents stats` reports; `peakCommitGb` rounds to two decimals;
+  commit hashes are abbreviated; `uncommittedFiles` counts nonempty porcelain lines (so an
   untracked directory counts as one) and `commits` / `uncommittedFiles` are each
   omitted when absent or when their git call fails.
 - When a turn exits without a terminal event and no error was parsed, `error`
   includes up to the last three nonempty stderr lines clipped to 400 characters,
   read from the log's last 64 KiB.
 - Text output prints a compact summary (`id`, CLI, `state`, `turn`, `events`,
-  optional `session`, commit/uncommitted counts, `worktree`, `last step`,
+  optional `session`, commit/uncommitted counts, `worktree`, `tokens` once
+  any class is known, `last step`,
   `error`, relay chain, commits, and full `message`) and omits `files`, `usage`, `detached`,
   `exitCode`, and timestamps.
 - `--json` writes one `AgentStatus` object holding `id`, the CLI name
   (`"cli"`), `state`, `worktree`, `model`, `effort`, `session`, `turn`,
   `createdUtc`, `machine`, `startedUtc` (the turn's claim), `endedUtc`,
   `exitCode`, `peakCommitGb`, `detached`, `events`, `quietMinutes`, `activity`,
-  `error`, `usage`, `message` and `relayOf` (predecessor id or null), each
+  `error`, `usage`, `tokens`, `message` and `relayOf` (predecessor id or null), each
   written even when null; optional `relay`, `commits` (`commit`, `subject`) and
   `uncommittedFiles`; and `files` (`prompt`, `events`, `stderr`,
   `supervisor`). The Operator's output schema for it is exported from the same
@@ -6511,15 +6513,25 @@ recommends nothing. Each run counts under the model its CLI's stream reported
 asked for, else `default`, and under its asked effort or `default`. Each
 `runs` entry gives `id`, `"cli"`, `model`, `modelAsked`, `effort`, `relayOf`,
 `state`, `turns`, `minutes` (each turn's launch to its end, or to now while
-running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
-`converged`, `sharedWorktree`, `createdUtc` and optional `followedBy`.
+running), `tokens`, `commits` and `linesChanged`, `converged`,
+`sharedWorktree`, `createdUtc` and optional `followedBy`.
 
 - A lost turn has no recorded end. Stats use its last heartbeat, or its
   launch if it never sent one, to estimate duration, overlap and succession.
+- `tokens` holds four classes, which providers price apart: `freshInput`
+  (input neither read from nor written to the prompt cache), `cacheWrites`,
+  `cacheReads` and `output`. Each CLI's `output_tokens` already includes
+  reasoning or thinking tokens. A class the CLI's stream does not report is
+  null, never 0, and so is every class of a run that reported no usage.
 - Stats sum Claude Code's per-turn reports and use the latest session report
-  for Codex and Antigravity. Input includes cache reads and Claude Code's
-  cache creation. Each CLI's `output_tokens` already includes reasoning or
-  thinking tokens. A turn without usage leaves the previous counts intact.
+  for Codex and Antigravity. A turn without usage leaves the previous counts
+  intact.
+- Claude Code reports `input_tokens` (fresh), `cache_creation_input_tokens`
+  and `cache_read_input_tokens` apart. Codex's `input_tokens` includes
+  `cached_input_tokens` (reads) and `cache_write_input_tokens` (writes), so
+  fresh input is what remains; a report without the write member leaves writes
+  null. Antigravity's `input_tokens` excludes `cache_read_tokens`, and it
+  reports no cache writes.
 - A run's changes run from its `baseCommit` to its last turn's `endCommit`,
   else to the start of the next run created in its worktree after it ended,
   else `HEAD` (null when either end is unknown). Whoever records a turn's end
@@ -6536,12 +6548,17 @@ running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
   worktree; Git cannot separate their changes.
 
 `groups` sums runs by CLI, model and effort: `runs`, `states`, `medianMinutes`,
-tokens, `commits` and `linesChanged` over runs that did not share a worktree,
-`sharedWorktreeRuns`, `followedRuns`, `linesChangedAfter` and `convergedLegs`.
+`tokens`, `unreportedUsageRuns`, `commits` and `linesChanged` over runs that
+did not share a worktree, `sharedWorktreeRuns`, `followedRuns`,
+`linesChangedAfter` and `convergedLegs`. Each token class sums the runs that
+report it and is null only when none does. `unreportedUsageRuns` counts the
+runs that reported no usage, which add to no class.
 The median uses unrounded durations and averages the two middle values
 for an even group. `followedRuns` counts every run with a successor.
 `linesChangedAfter` excludes pairs where either run shared its worktree.
-Text output prints one line per group, and with `--runs` one per run.
+Text output prints one line per group, and with `--runs` one per run. Each
+line gives the four token classes, `?` for an unknown one, or says the run
+reported no usage.
 
 Exit codes: **0** printed; **2** refused (outside a git repository).
 

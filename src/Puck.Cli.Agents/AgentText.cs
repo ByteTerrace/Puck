@@ -15,8 +15,8 @@ public static class AgentText {
     /// <summary>A hold reason's name.</summary>
     public static string Name(AgentHoldReason reason) => EnumWireName<AgentHoldReason>.Of(value: reason);
 
-    /// <summary>Describes a status: a summary line, then the worktree, the latest step, the error, the relay, the commits and
-    /// the message.</summary>
+    /// <summary>Describes a status: a summary line, then the worktree, the run's tokens, the latest step, the error, the relay,
+    /// the commits and the message.</summary>
     /// <param name="status">The status.</param>
     /// <returns>The text.</returns>
     public static string Describe(AgentStatus status) {
@@ -27,6 +27,7 @@ public static class AgentText {
         if (status.Commits is { } commits) { text.Append(handler: $"  commits {commits.Count}"); }
         if (status.UncommittedFiles is { } dirty) { text.Append(handler: $"  uncommitted {dirty}"); }
         text.Append(handler: $"\n  worktree {status.Worktree}");
+        if (status.Tokens != default) { text.Append(handler: $"\n  tokens: {Tokens(tokens: status.Tokens)}"); }
         if (status.Activity is { } activity) { text.Append(handler: $"\n  last step: {activity}"); }
         if (status.Error is { } error) { text.Append(handler: $"\n  error: {error}"); }
         if (status.RelayOf is { } relayOf) { text.Append(handler: $"\n  took the work over from {relayOf}"); }
@@ -64,13 +65,15 @@ public static class AgentText {
             var states = group.States.Select(selector: static state => $"{state.Value} {Name(state: state.Key)}");
 
             text.Append(handler: $"{group.Cli.Name} {group.Model} effort {group.Effort}: {group.Runs} runs ({string.Join(separator: ", ", values: states)})");
-            text.Append(handler: $", median {Number(value: group.MedianMinutes)} min, {group.InputTokens} in / {group.OutputTokens} out tokens, {group.Commits} commits, {group.LinesChanged} lines");
+            text.Append(handler: $", median {Number(value: group.MedianMinutes)} min, {Tokens(tokens: group.Tokens)}");
+            if ((group.UnreportedUsageRuns > 0) && (group.Tokens != default)) { text.Append(handler: $" ({group.UnreportedUsageRuns} reported no usage)"); }
+            text.Append(handler: $", {group.Commits} commits, {group.LinesChanged} lines");
             if (group.SharedWorktreeRuns > 0) { text.Append(handler: $" (not counting {group.SharedWorktreeRuns} that shared a worktree)"); }
             text.Append(handler: $"; {group.FollowedRuns} taken over after, who changed {group.LinesChangedAfter} lines; {group.ConvergedLegs} converged legs");
         }
         foreach (var row in (runs ? report.Runs : [])) {
             text.Append(handler: $"\n  {row.Id}  {row.Cli.Name} {row.Model} {row.Effort}  {Name(state: row.State)}  {Number(value: row.Minutes)} min");
-            text.Append(handler: $"  {Count(value: row.Commits)} commits {Count(value: row.LinesChanged)} lines");
+            text.Append(handler: $"  {Count(value: row.Commits)} commits {Count(value: row.LinesChanged)} lines  {Tokens(tokens: row.Tokens)}");
             if (row.FollowedBy is { } next) { text.Append(handler: $"  then {next.Id} ({next.Cli.Name}): {Count(value: next.Commits)} commits {Count(value: next.LinesChanged)} lines"); }
             if (row.Converged) { text.Append(value: "  converged"); }
             if (row.SharedWorktree) { text.Append(value: "  (shared its worktree: changes not its own alone)"); }
@@ -136,5 +139,10 @@ public static class AgentText {
     // A quiet of a minute or more is worth a reader's notice.
     private static string Quiet(double? minutes) => ((minutes is >= 1) ? $"  quiet {Number(value: minutes.Value)} min" : string.Empty);
     private static string Count(int? value) => ((value is { } count) ? count.ToString(provider: CultureInfo.InvariantCulture) : "?");
+    private static string Count(long? value) => ((value is { } count) ? count.ToString(provider: CultureInfo.InvariantCulture) : "?");
+    // Each class apart, ? where the CLI's stream does not report one.
+    private static string Tokens(AgentTokens tokens) => ((tokens == default)
+        ? "no token usage reported"
+        : $"{Count(value: tokens.FreshInput)} fresh in / {Count(value: tokens.CacheWrites)} cache writes / {Count(value: tokens.CacheReads)} cache reads / {Count(value: tokens.Output)} out tokens");
     private static string Number(double value) => value.ToString(provider: CultureInfo.InvariantCulture);
 }

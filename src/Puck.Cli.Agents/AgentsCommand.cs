@@ -429,9 +429,11 @@ public static class AgentsCommand {
             Use: puck agents stats [--runs] [--json]
             Reads every run in the store. Each run is counted under the model its CLI's stream reported running
             (Claude Code's and Antigravity's do; Codex's does not), else the one it was asked for, else default;
-            and under the effort it was asked for, or default. Tokens are the CLI's own counts, cache reads
-            included. Output already includes reasoning. Changes run from the starting commit to the
-            recorded end commit, falling back to the next run's start in that worktree or HEAD.
+            and under the effort it was asked for, or default. Tokens are the CLI's own counts in four classes:
+            fresh input, cache writes, cache reads and output, which already includes reasoning. A class the
+            CLI's stream does not report (Antigravity's cache writes) is unknown, never 0; a group sums the
+            runs that report each class and counts those that reported no usage. Changes run from the starting
+            commit to the recorded end commit, falling back to the next run's start in that worktree or HEAD.
             A range between two commits is counted once and kept.
             A turn's end keeps its range while the worktree and branch exist, so removing them erases nothing.
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.

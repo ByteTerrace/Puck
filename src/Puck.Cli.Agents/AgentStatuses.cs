@@ -67,6 +67,7 @@ internal sealed class AgentStatuses(AgentRunStore store, AgentTurns turns, Agent
             Session: (view.Reading.Session ?? view.Launch?.Session),
             StartedUtc: view.Launch?.CreatedUtc,
             State: view.State,
+            Tokens: turns.Tokens(latest: view),
             Turn: view.Number,
             Usage: view.Reading.Usage,
             Worktree: run.Worktree

@@ -21,8 +21,8 @@ public sealed record AgentStatsReport(string Store, IReadOnlyList<AgentStatsRun>
 /// <param name="State">Its latest turn's state.</param>
 /// <param name="Turns">How many turns it launched.</param>
 /// <param name="Minutes">Its turns' time, from launch to end, to now while running or to the last heartbeat if lost.</param>
-/// <param name="InputTokens">Its input tokens, by its CLI's own count.</param>
-/// <param name="OutputTokens">Its output tokens, by its CLI's own count.</param>
+/// <param name="Tokens">Its tokens by class, by its CLI's own count: a class its CLI's stream does not report is null, and so
+/// is every class of a run that reported no usage.</param>
 /// <param name="Commits">The commits it made, or <see langword="null"/> when Git cannot say.</param>
 /// <param name="LinesChanged">The lines those commits changed, or <see langword="null"/> when Git cannot say.</param>
 /// <param name="Converged">Whether it is a relay leg that succeeded without a commit.</param>
@@ -31,7 +31,7 @@ public sealed record AgentStatsReport(string Store, IReadOnlyList<AgentStatsRun>
 /// <param name="CreatedUtc">When it started.</param>
 /// <param name="FollowedBy">The run that next took its worktree over, and what that run changed.</param>
 public sealed record AgentStatsRun(string Id, AgentCli Cli, string Model, string? ModelAsked, string Effort, string? RelayOf, AgentRunState State, int Turns, double Minutes,
-    long InputTokens, long OutputTokens, int? Commits, int? LinesChanged, bool Converged, bool SharedWorktree, DateTimeOffset CreatedUtc,
+    AgentTokens Tokens, int? Commits, int? LinesChanged, bool Converged, bool SharedWorktree, DateTimeOffset CreatedUtc,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentFollower? FollowedBy = null);
 
 /// <summary>The run that next took a run's worktree over.</summary>
@@ -48,8 +48,8 @@ public sealed record AgentFollower(string Id, AgentCli Cli, int? Commits, int? L
 /// <param name="Runs">How many runs.</param>
 /// <param name="States">How many ended in each state.</param>
 /// <param name="MedianMinutes">Their median time, the two middle ones averaged for an even count.</param>
-/// <param name="InputTokens">Their input tokens.</param>
-/// <param name="OutputTokens">Their output tokens.</param>
+/// <param name="Tokens">Their tokens by class: each class sums the runs that report it, and is null only when none does.</param>
+/// <param name="UnreportedUsageRuns">How many reported no usage, so add nothing to <paramref name="Tokens"/>.</param>
 /// <param name="Commits">The commits of those that worked alone in their worktree.</param>
 /// <param name="LinesChanged">The lines those commits changed.</param>
 /// <param name="SharedWorktreeRuns">How many shared their worktree at once and are left out of the change totals.</param>
@@ -57,7 +57,7 @@ public sealed record AgentFollower(string Id, AgentCli Cli, int? Commits, int? L
 /// <param name="LinesChangedAfter">The lines those successors changed, where neither run shared its worktree.</param>
 /// <param name="ConvergedLegs">How many were relay legs that succeeded without a commit.</param>
 public sealed record AgentStatsGroup(AgentCli Cli, string Model, string Effort, int Runs, IReadOnlyDictionary<AgentRunState, int> States, double MedianMinutes,
-    long InputTokens, long OutputTokens, int Commits, int LinesChanged, int SharedWorktreeRuns, int FollowedRuns, int LinesChangedAfter, int ConvergedLegs);
+    AgentTokens Tokens, int UnreportedUsageRuns, int Commits, int LinesChanged, int SharedWorktreeRuns, int FollowedRuns, int LinesChangedAfter, int ConvergedLegs);
 
 /// <summary>
 /// Reports what the store's runs did, so a choice of CLI, model and effort can rest on this repository's own history: for
@@ -145,15 +145,14 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
             Effort: (fact.Run.Effort ?? Unnamed),
             FollowedBy: ((after is null) ? null : new AgentFollower(Cli: after.Run.Cli, Commits: theirs?.Commits, Id: after.Run.Id, LinesChanged: theirs?.Lines)),
             Id: fact.Run.Id,
-            InputTokens: fact.Tokens.Input,
             LinesChanged: own?.Lines,
             Minutes: fact.Minutes,
             Model: (fact.Observed ?? fact.Run.Model ?? Unnamed),
             ModelAsked: fact.Run.Model,
-            OutputTokens: fact.Tokens.Output,
             RelayOf: fact.Run.RelayOf,
             SharedWorktree: shared,
             State: fact.State,
+            Tokens: fact.Tokens,
             Turns: fact.Turns
         );
     }
@@ -199,7 +198,6 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
             ConvergedLegs: group.Count(predicate: static row => row.Converged),
             Effort: group[0].Effort,
             FollowedRuns: group.Count(predicate: static row => (row.FollowedBy is not null)),
-            InputTokens: group.Sum(selector: static row => row.InputTokens),
             LinesChanged: alone.Sum(selector: static row => (row.LinesChanged ?? 0)),
             // A successor's changes count only across a pair where neither run shared its worktree.
             LinesChangedAfter: alone
@@ -209,13 +207,14 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
                 .Sum(selector: static next => (next.LinesChanged ?? 0)),
             MedianMinutes: Math.Round(digits: 1, value: OrderStatistics.Quantile(ascending: minutes, fraction: 0.5)),
             Model: group[0].Model,
-            OutputTokens: group.Sum(selector: static row => row.OutputTokens),
             Runs: group.Count,
             SharedWorktreeRuns: (group.Count - alone.Count),
             States: Enum.GetValues<AgentRunState>()
                 .Select(selector: state => (State: state, Count: group.Count(predicate: row => (row.State == state))))
                 .Where(predicate: static entry => (entry.Count > 0))
-                .ToDictionary(elementSelector: static entry => entry.Count, keySelector: static entry => entry.State)
+                .ToDictionary(elementSelector: static entry => entry.Count, keySelector: static entry => entry.State),
+            Tokens: group.Aggregate(func: static (sum, row) => (sum + row.Tokens), seed: default(AgentTokens)),
+            UnreportedUsageRuns: group.Count(predicate: static row => (row.Tokens == default))
         );
     }
 
