@@ -1017,6 +1017,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         _ = WorldRunReport.Start(
             device: (hostSettings.Headless ? null : host.Services.GetService<IGpuDeviceContext>()),
             firstFrame: ((hostSettings.Presentation == WorldHostPresentation.None) ? new TaskCompletionSource().Task : host.Services.GetRequiredService<WorldIterationClock>().FirstFrame),
+            worldDrawn: ((hostSettings.Presentation == WorldHostPresentation.None) ? new TaskCompletionSource().Task : host.Services.GetRequiredService<WorldIterationClock>().WorldDrawn),
             frames: host.Services.GetService<HostFrameTimeline>(),
             output: Console.Error,
             stopping: host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping

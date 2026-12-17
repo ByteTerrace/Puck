@@ -1,5 +1,4 @@
 using Puck.Cli.Channel;
-using Puck.Cli.Testing;
 using Xunit;
 
 namespace Puck.Cli.Release.Tests;

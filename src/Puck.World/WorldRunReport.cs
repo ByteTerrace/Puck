@@ -8,7 +8,7 @@ namespace Puck.World;
 
 /// <summary>
 /// What a release writes to its log so a run nobody watched can be judged afterwards (the launcher keeps standard error as the
-/// run's log): the graphics device once it opened, the time to the first frame, the frames of every minute, and each time
+/// run's log): the graphics device once it opened, the time to the first frame and to the first that draws the world, the frames of every minute, and each time
 /// the process stood still, which is how a sleeping machine looks from inside. It reads what the host already counts, once
 /// a second beside the frames, and asks nothing of one.
 /// </summary>
@@ -23,21 +23,24 @@ internal static class WorldRunReport {
     /// <summary>Starts the report.</summary>
     /// <param name="device">The device the host renders on, or <see langword="null"/> for a host without one.</param>
     /// <param name="firstFrame">Completes when the first frame is produced.</param>
+    /// <param name="worldDrawn">Completes at the first frame that draws the world.</param>
     /// <param name="frames">The host's frame timeline, or <see langword="null"/> for a host without frames.</param>
     /// <param name="output">Where the lines go.</param>
     /// <param name="stopping">Ends the report.</param>
     /// <returns>A task that completes when the report has ended.</returns>
     [OffPool(reason: OffPoolReason.Tool)]
-    public static Task Start(IGpuDeviceContext? device, Task firstFrame, HostFrameTimeline? frames, TextWriter output, CancellationToken stopping) {
-        var shown = firstFrame.ContinueWith(cancellationToken: stopping, continuationFunction: static _ => ProcessClock.SecondsAt(timestamp: Stopwatch.GetTimestamp()), continuationOptions: TaskContinuationOptions.ExecuteSynchronously, scheduler: TaskScheduler.Default);
+    public static Task Start(IGpuDeviceContext? device, Task firstFrame, Task worldDrawn, HostFrameTimeline? frames, TextWriter output, CancellationToken stopping) {
+        // Each moment is taken when it happens; the loop below only writes it down.
+        Task<double> At(Task moment) => moment.ContinueWith(cancellationToken: stopping, continuationFunction: static _ => ProcessClock.SecondsAt(timestamp: Stopwatch.GetTimestamp()), continuationOptions: TaskContinuationOptions.ExecuteSynchronously, scheduler: TaskScheduler.Default);
+        var (shown, drawn) = (At(moment: firstFrame), At(moment: worldDrawn));
 
-        return Task.Run(function: () => RunAsync(device: device, firstFrame: shown, frames: frames, output: output, stopping: stopping));
+        return Task.Run(function: () => RunAsync(device: device, firstFrame: shown, frames: frames, output: output, stopping: stopping, worldDrawn: drawn));
     }
 
-    private static async Task RunAsync(IGpuDeviceContext? device, Task<double> firstFrame, HostFrameTimeline? frames, TextWriter output, CancellationToken stopping) {
+    private static async Task RunAsync(IGpuDeviceContext? device, Task<double> firstFrame, Task<double> worldDrawn, HostFrameTimeline? frames, TextWriter output, CancellationToken stopping) {
         var clock = DateTime.UtcNow;
         var minute = new Minute(frames: frames);
-        bool named = (device is null), started = false;
+        bool named = (device is null), started = false, drawn = false;
 
         using var timer = new PeriodicTimer(period: Every);
 
@@ -54,10 +57,15 @@ internal static class WorldRunReport {
                 output.WriteLine(value: $"[run: graphics {identity.Backend} on {identity.AdapterName}, driver {identity.DriverName} {identity.DriverVersion}, API {identity.ApiVersion}]");
                 named = true;
             }
-            if (!started && firstFrame.IsCompletedSuccessfully) {
-                output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[run: first frame {firstFrame.Result:F1} s after the start]"));
+            // The frames themselves say one was made, should the clock's first frame never be told.
+            if (!started && (firstFrame.IsCompletedSuccessfully || ((frames?.Recorded ?? 0L) > 0L))) {
+                output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[run: first frame {(firstFrame.IsCompletedSuccessfully ? firstFrame.Result : ProcessClock.SecondsAt(timestamp: Stopwatch.GetTimestamp())):F1} s after the start]"));
                 started = true;
                 minute.Restart();
+            }
+            if (!drawn && worldDrawn.IsCompletedSuccessfully) {
+                output.WriteLine(value: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[run: world drawn {worldDrawn.Result:F1} s after the start]"));
+                drawn = true;
             }
             if (started) { minute.Read(output: output); }
         }
