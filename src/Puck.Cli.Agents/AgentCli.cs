@@ -99,6 +99,29 @@ public abstract class AgentCli {
     /// <param name="result">The report's process result.</param>
     /// <returns>Whether it is signed in.</returns>
     public virtual bool SignedIn(ChildProcessResult result) => (result.ExitCode == 0);
+    /// <summary>Resolves a model family to the newest model of it that <paramref name="catalog"/> lists: the slugs that hold
+    /// every dash-separated word of <paramref name="family"/> among their own, and the highest version among them.</summary>
+    /// <param name="family">The family, such as <c>astra</c> or <c>orchestrator-neon</c>.</param>
+    /// <param name="effort">The effort to ask for, or <see langword="null"/>.</param>
+    /// <param name="catalog">What the CLI lists.</param>
+    /// <returns>The model, or <see langword="null"/> when none is of the family, and the effort to pass with it.</returns>
+    public virtual (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) => (Newest(catalog: catalog, family: family, keep: null)?.Slug, effort);
+    /// <summary>The newest model of a family in a catalog, among those <paramref name="keep"/> admits (all when
+    /// <see langword="null"/>); the first listed wins a tie.</summary>
+    protected static AgentModel? Newest(IReadOnlyList<AgentModel> catalog, string family, Func<string[], bool>? keep) => catalog
+        .Select(selector: static (model, index) => (Model: model, Index: index, Words: model.Slug.Split(separator: '-')))
+        .Where(predicate: entry => family.Split(separator: '-').All(predicate: word => entry.Words.Contains(value: word, comparer: StringComparer.OrdinalIgnoreCase)) && ((keep is null) || keep(arg: entry.Words)))
+        .OrderByDescending(keySelector: static entry => Version(words: entry.Words))
+        .ThenBy(keySelector: static entry => entry.Index)
+        .Select(selector: static entry => entry.Model)
+        .FirstOrDefault();
+    // The version a slug carries in its numeric words, such as 6.3 in gpt-6.3-astra or 4 in gemini-4-neon-xhigh.
+    private static Version Version(string[] words) {
+        foreach (var word in words) {
+            if ((word.Length > 0) && char.IsAsciiDigit(c: word[0]) && System.Version.TryParse(input: (word.Contains(value: '.') ? word : $"{word}.0"), result: out var version)) { return version; }
+        }
+        return new Version(major: 0, minor: 0);
+    }
     /// <summary>Reads a model listing.</summary>
     /// <param name="stdout">What <see cref="ModelArguments"/> printed.</param>
     /// <returns>The models, in the order listed.</returns>
@@ -148,6 +171,10 @@ public abstract class AgentCli {
         public override string Product => "Claude Code";
         public override IReadOnlyList<string> Aliases { get; } = ["claude-code"];
         public override IReadOnlyList<string> SignInArguments { get; } = ["auth", "status"];
+
+        // Claude Code lists no models: its model option takes a family's alias (opus, sonnet, haiku, fable), which it
+        // resolves itself to that family's newest model.
+        public override (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) => (family, effort);
 
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
             "--print", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--permission-prompts", "none",
@@ -257,6 +284,13 @@ public abstract class AgentCli {
         public override string BatonHint => "You run in Antigravity. Run git, builds, tests and puck commands with BypassSandbox: true, since its terminal sandbox refuses writes outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["models"];
+
+        // Antigravity's slugs carry their effort (gemini-4-neon-xhigh): the newest of the family at the effort asked for,
+        // which then needs no effort option; failing that, the family's newest with the effort passed beside it.
+        public override (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) {
+            if ((effort is not null) && (Newest(catalog: catalog, family: family, keep: words => string.Equals(a: words[^1], b: effort, comparisonType: StringComparison.OrdinalIgnoreCase)) is { } exact)) { return (exact.Slug, null); }
+            return (Newest(catalog: catalog, family: family, keep: null)?.Slug, effort);
+        }
 
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
             "--input-format", "stream-json", "--output-format", "stream-json",

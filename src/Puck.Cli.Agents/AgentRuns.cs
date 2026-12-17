@@ -69,10 +69,14 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
         if (!m_launcher.Installed(cli: cli)) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
         var worktree = Path.GetFullPath(path: request.Worktree);
+        // What the run asks for: as given, and what it leaves unset from the repository's defaults.
+        var (model, effort, defaulted, unresolved) = await AgentDefaults.ResolveAsync(cancellationToken: cancellationToken, cli: cli, effort: request.Effort, model: request.Model, worktree: worktree).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (unresolved is not null) { return Refused(why: unresolved); }
         var head = await CliGit.ReadOnlyAsync(arguments: ["rev-parse", "HEAD"], cancellationToken: cancellationToken, repository: worktree).ConfigureAwait(continueOnCapturedContext: false);
         var now = clock.GetUtcNow();
         var id = (request.Id ?? $"{cli.Name}-{now:yyyyMMdd-HHmmss}");
-        var run = new AgentRunRecord(BaseCommit: ((head.ExitCode == 0) ? head.Stdout.Trim() : null), Cli: cli.Name, CreatedUtc: now, Effort: request.Effort, Extra: (request.Extra ?? []), Id: id, Machine: Environment.MachineName, Model: request.Model, RelayOf: request.RelayOf, Worktree: worktree);
+        var run = new AgentRunRecord(BaseCommit: ((head.ExitCode == 0) ? head.Stdout.Trim() : null), Cli: cli.Name, CreatedUtc: now, Defaulted: defaulted, Effort: effort, Extra: (request.Extra ?? []), Id: id, Machine: Environment.MachineName, Model: model, RelayOf: request.RelayOf, Worktree: worktree);
 
         for (var suffix = 2; !store.TryCreate(run: run); suffix++) {
             if (request.Id is not null) { return Refused(why: $"a run named {request.Id} already exists; name another or continue it with send."); }

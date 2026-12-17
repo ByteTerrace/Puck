@@ -36,7 +36,8 @@ public static class AgentProbe {
             ["freeDiskGb"] = Round(value: host.FreeDiskGb),
             ["cpuPercent"] = Round(value: host.CpuPercent),
             ["gpuMemoryGb"] = ((device is { TotalGb: var total } && double.IsFinite(d: total)) ? Round(value: total) : null),
-            ["gpuMemoryUsedGb"] = ((device is { UsedGb: var used } && double.IsFinite(d: used)) ? Round(value: used) : null),
+            // The meter sums every adapter's process counters, which can pass one adapter's total; such a reading says nothing.
+            ["gpuMemoryUsedGb"] = ((device is { UsedGb: var used, TotalGb: var all } && double.IsFinite(d: used) && (used <= all)) ? Round(value: used) : null),
             ["gpuHolder"] = host.GpuHolder,
             ["leases"] = new JsonArray([.. (host.Holds ?? []).Select(selector: static hold => (JsonNode)new JsonObject { ["lease"] = hold.Lease, ["holder"] = hold.Holder, ["processId"] = hold.Id })]),
         };
@@ -72,13 +73,22 @@ public static class AgentProbe {
 
         if (await version.ConfigureAwait(continueOnCapturedContext: false) is { ExitCode: 0 } versionResult) { report["version"] = versionResult.Stdout.Trim().Split(separator: '\n')[0].Trim(); }
         report["signedIn"] = ((await signIn.ConfigureAwait(continueOnCapturedContext: false) is { } signInResult) ? cli.SignedIn(result: signInResult) : null);
+        IReadOnlyList<AgentModel> listed = [];
+
         if ((models is not null) && (await models.ConfigureAwait(continueOnCapturedContext: false) is { ExitCode: 0 } modelsResult)) {
-            report["models"] = new JsonArray([.. cli.Models(stdout: modelsResult.Stdout).Select(selector: static model => (JsonNode)new JsonObject {
+            listed = cli.Models(stdout: modelsResult.Stdout);
+            report["models"] = new JsonArray([.. listed.Select(selector: static model => (JsonNode)new JsonObject {
                 ["slug"] = model.Slug,
                 ["name"] = model.Name,
                 ["efforts"] = ((model.Efforts.Count == 0) ? null : new JsonArray([.. model.Efforts.Select(selector: static effort => (JsonNode)effort)])),
                 ["defaultEffort"] = model.DefaultEffort,
             })]);
+        }
+        // The repository's default for the CLI, and what it resolves to now.
+        if (AgentDefaults.Read(cli: cli, worktree: checkout) is { } fallback) {
+            var (model, effort) = ((fallback.Family is { } family) ? cli.ResolveFamily(catalog: listed, effort: fallback.Effort, family: family) : (null, fallback.Effort));
+
+            report["default"] = new JsonObject { ["family"] = fallback.Family, ["model"] = model, ["effort"] = effort };
         }
         return report;
     }
@@ -101,12 +111,13 @@ public static class AgentProbe {
         var machine = report["machine"];
 
         text.Append(value: $"machine {machine?["name"]}: {machine?["cores"]} cores, {machine?["memoryGb"]} GB memory ({machine?["freeMemoryGb"]} free), CPU {machine?["cpuPercent"]}%");
-        if (machine?["gpuMemoryGb"] is { } gpu) { text.Append(value: $", GPU memory {gpu} GB ({machine["gpuMemoryUsedGb"]} used)"); }
+        if (machine?["gpuMemoryGb"] is { } gpu) { text.Append(value: $", GPU memory {gpu} GB{((machine["gpuMemoryUsedGb"] is { } used) ? $" ({used} used)" : string.Empty)}"); }
         if (machine?["gpuHolder"] is { } holder) { text.Append(value: $", GPU held by {holder}"); }
         foreach (var cli in (report["clis"] as JsonArray) ?? []) {
             text.Append(value: '\n');
             if (cli?["installed"]?.GetValue<bool>() is not true) { text.Append(value: $"{cli?["name"]}: not installed"); continue; }
             text.Append(value: $"{cli["name"]} ({cli["product"]} {cli["version"]}): {((cli["signedIn"]?.GetValue<bool>() is true) ? "signed in" : "NOT signed in")}");
+            if (cli["default"] is JsonObject chosen) { text.Append(value: $"; repository default {chosen["model"] ?? $"(no model of {chosen["family"]})"}{((chosen["effort"] is { } effort) ? $" at {effort}" : string.Empty)}"); }
             if (cli["models"] is JsonArray models) { text.Append(value: $"; models {string.Join(separator: ", ", values: models.Select(selector: static model => model?["slug"]?.ToString()))}"); }
         }
         if (report["runs"]?["all"] is JsonArray all) {
