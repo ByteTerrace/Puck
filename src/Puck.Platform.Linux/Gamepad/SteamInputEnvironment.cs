@@ -1,6 +1,20 @@
 // The rules for what Steam asks a game to ignore, and the file that names the controller behind each of Steam's virtual
-// pads, follow SDL's SDL_gamepad.c (SDL_ShouldIgnoreGamepad) and SDL_steam_virtual_gamepad.c, Copyright (C) 1997-2026
-// Sam Lantinga, used under the zlib license. This is an altered version.
+// pads, follow SDL's SDL_gamepad.c (SDL_ShouldIgnoreGamepad) and SDL_steam_virtual_gamepad.c, which is used under the
+// zlib license:
+//
+//   Simple DirectMedia Layer
+//   Copyright (C) 1997-2026 Sam Lantinga <slouken@libsdl.org>
+//
+//   This software is provided 'as-is', without any express or implied warranty. In no event will the authors be held
+//   liable for any damages arising from the use of this software. Permission is granted to anyone to use this software
+//   for any purpose, including commercial applications, and to alter it and redistribute it freely, subject to the
+//   following restrictions: 1. The origin of this software must not be misrepresented; you must not claim that you wrote
+//   the original software. If you use this software in a product, an acknowledgment in the product documentation would be
+//   appreciated but is not required. 2. Altered source versions must be plainly marked as such, and must not be
+//   misrepresented as being the original software. 3. This notice may not be removed or altered from any source
+//   distribution.
+//
+// This is an altered version.
 
 using System.Globalization;
 using Puck.Input.Devices;
@@ -142,7 +156,10 @@ internal sealed record SteamInputEnvironment(
         }
 
         return new SteamInputEnvironment(
-            AppId: variable(arg: "SteamAppId"),
+            AppId: ResolveAppId(
+                steamAppId: variable(arg: "SteamAppId"),
+                steamGameId: variable(arg: "SteamGameId")
+            ),
             AllowsVirtualPads: ReadBoolean(text: variable(arg: AllowVirtualPads)),
             Ignored: ReadIdentities(file: file, text: variable(arg: IgnoreDevices)),
             IsLaunched: isLaunched,
@@ -155,32 +172,62 @@ internal sealed record SteamInputEnvironment(
     /// its own and withholds none.</summary>
     /// <param name="settings">The text of the player's <c>localconfig.vdf</c>, or <see langword="null"/>.</param>
     /// <returns>This, or the environment of a game without Steam Input.</returns>
-    public SteamInputEnvironment TurnedOffBy(string? settings) => ((
-        IsLaunched &&
-        (AppId is { Length: > 0 } id) &&
-        (settings is not null) &&
-        (SteamKeyValues.Find(settings, "UserLocalConfigStore", "apps", id, "UseSteamControllerConfig") == "0")
-    )
-        ? (this with { AllowsVirtualPads = false, Ignored = NoIdentities, Only = NoIdentities })
-        : this
-    );
+    public SteamInputEnvironment TurnedOffBy(string? settings) {
+        if (!IsLaunched || (AppId is not { Length: > 0 } id) || (settings is null)) {
+            return this;
+        }
+
+        if (IsTurnedOff(appId: id, settings: settings)) {
+            return (this with { AllowsVirtualPads = false, Ignored = NoIdentities, Only = NoIdentities });
+        }
+
+        // Steam writes non-Steam shortcut AppIDs (>= 0x80000000) into localconfig.vdf as signed 32-bit integers.
+        if (
+            uint.TryParse(provider: CultureInfo.InvariantCulture, result: out var unsignedId, s: id, style: NumberStyles.Integer) &&
+            (unsignedId >= 0x8000_0000u) &&
+            IsTurnedOff(appId: unchecked((int)unsignedId).ToString(provider: CultureInfo.InvariantCulture), settings: settings)
+        ) {
+            return (this with { AllowsVirtualPads = false, Ignored = NoIdentities, Only = NoIdentities });
+        }
+
+        return this;
+    }
     /// <summary>Whether Steam asked the game to leave a real controller alone.</summary>
     /// <param name="vendorId">The controller's vendor id.</param>
     /// <param name="productId">The controller's product id.</param>
     /// <returns><see langword="true"/> when the list of exceptions is set and leaves it out, or when the list of ignored
     /// controllers names it.</returns>
     public bool Withholds(ushort vendorId, ushort productId) => ((Only.Count > 0)
-        ? !Only.Contains(item: (vendorId, productId))
-        : Ignored.Contains(item: (vendorId, productId))
+        ? !Matches(list: Only, productId: productId, vendorId: vendorId)
+        : Matches(list: Ignored, productId: productId, vendorId: vendorId)
     );
 
+    private static bool IsTurnedOff(string appId, string settings) =>
+        (SteamKeyValues.Find(settings, "UserLocalConfigStore", "apps", appId, "UseSteamControllerConfig") == "0");
+    // SDL_VIDPIDInList: exact match, vendor wildcard (pid == 0), or global wildcard (0/0).
+    private static bool Matches(IReadOnlySet<(ushort VendorId, ushort ProductId)> list, ushort vendorId, ushort productId) => (
+        list.Contains(item: (vendorId, productId)) ||
+        list.Contains(item: (vendorId, ((ushort)0))) ||
+        list.Contains(item: (((ushort)0), ((ushort)0)))
+    );
+    private static string? ResolveAppId(string? steamAppId, string? steamGameId) {
+        if ((steamAppId is { Length: > 0 }) && (steamAppId != "0")) {
+            return steamAppId;
+        }
+
+        if (ulong.TryParse(provider: CultureInfo.InvariantCulture, result: out var gameId, s: steamGameId, style: NumberStyles.Integer) && (gameId > uint.MaxValue)) {
+            return ((uint)(gameId >> 32)).ToString(provider: CultureInfo.InvariantCulture);
+        }
+
+        return (((steamGameId is { Length: > 0 }) && (steamGameId != "0")) ? steamGameId : null);
+    }
     // SDL_GetStringBoolean: anything set but "0" and "false" is true.
     private static bool ReadBoolean(string? text) => (
         !string.IsNullOrEmpty(value: text) &&
         (text != "0") &&
         !text.Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "false")
     );
-    // A comma-separated list of 0xVVVV/0xPPPP pairs, or @file naming a file that holds one.
+    // A comma-separated list of 0xVVVV/0xPPPP pairs (or vendor-only 0xVVVV), or @file naming a file that holds one.
     private static HashSet<(ushort VendorId, ushort ProductId)> ReadIdentities(string? text, Func<string, string?> file) {
         var identities = new HashSet<(ushort VendorId, ushort ProductId)>();
 
@@ -197,6 +244,11 @@ internal sealed record SteamInputEnvironment(
                 TryReadId(id: out var productId, text: fields[1])
             ) {
                 _ = identities.Add(item: (vendorId, productId));
+            } else if (
+                (fields.Length == 1) &&
+                TryReadId(id: out var vendorOnly, text: fields[0])
+            ) {
+                _ = identities.Add(item: (vendorOnly, ((ushort)0)));
             }
         }
 

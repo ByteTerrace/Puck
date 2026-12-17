@@ -33,8 +33,10 @@ internal sealed class SteamDeckMotion(SteamFeatureChannel feature) {
 
     /// <summary>Takes one state report.</summary>
     /// <param name="state">The report, from its version field on.</param>
+    /// <param name="mayEnable">Whether the motion sensors may be asked to turn on when they read zero; <see langword="false"/>
+    /// while a Steam menu is open.</param>
     /// <returns>Whether the report carried a new sample, now in <see cref="Latest"/>.</returns>
-    public bool Take(ReadOnlySpan<byte> state) {
+    public bool Take(ReadOnlySpan<byte> state, bool mayEnable = true) {
         var packet = SteamDeckReport.PacketNumber(state: state);
         var elapsed = (m_hasPacket ? unchecked(packet - m_lastPacket) : 1u);
 
@@ -47,7 +49,7 @@ internal sealed class SteamDeckMotion(SteamFeatureChannel feature) {
         m_retryIn = ((elapsed >= m_retryIn) ? 0u : (m_retryIn - elapsed));
 
         if (SteamDeckReport.IsMotionOff(state: state)) {
-            if (m_retryIn == 0u) {
+            if (mayEnable && (m_retryIn == 0u)) {
                 m_retryIn = RetryPackets;
                 _ = feature.Send(
                     command: SteamSharedWrites.CommandSetSettings,

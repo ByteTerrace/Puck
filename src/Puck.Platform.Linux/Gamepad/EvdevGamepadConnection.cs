@@ -35,6 +35,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     private bool m_hasControls;
     private GamepadState m_latest = GamepadState.Neutral;
     private volatile SteamDeckMotionLink? m_motion;
+    private bool m_outputStarted;
     private ulong m_sequence;
 
     /// <summary>Creates a connection over an opened node. It reads nothing until <see cref="Start"/>.</summary>
@@ -135,6 +136,8 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     /// <param name="motion">The link; the connection owns it.</param>
     [OffPool(reason: OffPoolReason.Io)]
     public void ReplaceMotion(SteamDeckMotionLink motion) {
+        bool startOutput;
+
         lock (m_gate) {
             if (m_disposed) {
                 motion.Dispose();
@@ -143,6 +146,13 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
             }
 
             m_motion = motion;
+            m_output.SetTrackpadHaptics(trackpadHaptics: motion.SupportedTrackpadHaptics);
+            startOutput = (!m_outputStarted && (m_output.Capabilities != GamepadOutputCapabilities.None));
+            m_outputStarted |= startOutput;
+        }
+
+        if (startOutput) {
+            _ = Task.Run(function: () => RunOutputAsync(cancellationToken: m_cancellation.Token));
         }
 
         _ = Task.Run(function: () => RunMotionAsync(cancellationToken: m_cancellation.Token, motion: motion));
@@ -151,10 +161,20 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     [OffPool(reason: OffPoolReason.Io)]
     public void Start() {
         var cancellationToken = m_cancellation.Token;
+        bool startOutput;
+
+        lock (m_gate) {
+            if (m_disposed) {
+                return;
+            }
+
+            startOutput = (!m_outputStarted && (m_output.Capabilities != GamepadOutputCapabilities.None));
+            m_outputStarted |= startOutput;
+        }
 
         _ = Task.Run(function: () => RunInputAsync(cancellationToken: cancellationToken));
 
-        if (m_output.Capabilities != GamepadOutputCapabilities.None) {
+        if (startOutput) {
             _ = Task.Run(function: () => RunOutputAsync(cancellationToken: cancellationToken));
         }
 
@@ -260,6 +280,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
             lock (m_gate) {
                 if (ReferenceEquals(objA: m_motion, objB: motion)) {
                     m_motion = null;
+                    m_output.SetTrackpadHaptics(trackpadHaptics: TrackpadHapticKinds.None);
                 }
 
                 m_latest = m_latest with {

@@ -74,4 +74,36 @@ public sealed class SteamEnvironmentLawTests {
         Assert.Same(expected: steam, actual: steam.TurnedOffBy(settings: Off.Replace(newValue: "99", oldValue: "3996473244")));
         Assert.Same(expected: steam, actual: steam.TurnedOffBy(settings: null));
     }
+    [Fact]
+    public void A_non_Steam_shortcut_under_its_signed_id_or_SteamGameId_turns_Steam_Input_off() {
+        const string SignedOff = "\"UserLocalConfigStore\"\n{\n\t\"Apps\"\n\t{\n\t\t\"-298494052\"\n\t\t{\n\t\t\t\"UseSteamControllerConfig\"\t\t\"0\"\n\t\t}\n\t}\n}\n";
+
+        var signedOff = Nodes.LaunchedBySteam().TurnedOffBy(settings: SignedOff);
+
+        Assert.False(condition: signedOff.AllowsVirtualPads);
+        Assert.False(condition: signedOff.Withholds(productId: 0x1205, vendorId: 0x28DE));
+
+        var fromGameId = Nodes.LaunchedBySteam(("SteamAppId", "0")).TurnedOffBy(settings: SignedOff);
+
+        Assert.False(condition: fromGameId.AllowsVirtualPads);
+        Assert.False(condition: fromGameId.Withholds(productId: 0x1205, vendorId: 0x28DE));
+    }
+    [Fact]
+    public void Vendor_and_zero_product_wildcards_in_ignore_lists_match_as_SDL_does() {
+        var vendorOnly = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x28de"));
+
+        Assert.True(condition: vendorOnly.Withholds(productId: 0x1205, vendorId: 0x28DE));
+        Assert.True(condition: vendorOnly.Withholds(productId: 0x1302, vendorId: 0x28DE));
+        Assert.False(condition: vendorOnly.Withholds(productId: 0x0CE6, vendorId: 0x054C));
+
+        var zeroProduct = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES", "0x28de/0x0000"));
+
+        Assert.True(condition: zeroProduct.Withholds(productId: 0x1205, vendorId: 0x28DE));
+        Assert.False(condition: zeroProduct.Withholds(productId: 0x0CE6, vendorId: 0x054C));
+
+        var exceptZeroProduct = Nodes.LaunchedBySteam(("SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT", "0x054c/0x0000"));
+
+        Assert.False(condition: exceptZeroProduct.Withholds(productId: 0x0CE6, vendorId: 0x054C));
+        Assert.True(condition: exceptZeroProduct.Withholds(productId: 0x1205, vendorId: 0x28DE));
+    }
 }

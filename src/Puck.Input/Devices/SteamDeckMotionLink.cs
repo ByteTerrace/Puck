@@ -130,7 +130,7 @@ public sealed class SteamDeckMotionLink : IDisposable {
 
             // The fusion runs on while paused, so the pose is right when motion comes back.
             if (
-                !m_motion.Take(state: state) ||
+                !m_motion.Take(mayEnable: !m_isPaused, state: state) ||
                 m_isPaused
             ) {
                 return false;

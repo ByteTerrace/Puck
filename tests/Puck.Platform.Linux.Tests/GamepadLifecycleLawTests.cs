@@ -149,6 +149,30 @@ public sealed class GamepadLifecycleLawTests {
         await Laws.UntilAsync(condition: () => (machine.State().SensorTimestamp == 4u), what: "motion after the menu");
     }
     [Fact]
+    public async Task Sensors_that_go_off_during_a_Steam_menu_are_not_asked_for_until_play_resumes() {
+        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam());
+
+        await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "the pad");
+
+        var deck = machine.Linux.HidDevice(path: Nodes.DeckHidPath);
+
+        deck.EnqueueReport(report: DeckReports.State(buttons: 0x2000UL, gyro: (2000, 0, 0), packet: 1));
+        deck.EnqueueReport(report: DeckReports.State(accelerometer: (0, 0, 0), packet: 2));
+        await Laws.UntilAsync(condition: () => deck.IsDrained, what: "zeroed motion during the menu read");
+        Assert.Empty(collection: deck.FeatureWrites);
+
+        await machine.Linux.Event(path: "/dev/input/event10").SendAsync((EvdevCodes.TypeAbsolute, EvdevCodes.AxisX, 20000));
+        deck.EnqueueReport(report: DeckReports.State(accelerometer: (0, 0, 0), packet: 3));
+        await Laws.UntilAsync(
+            condition: () => {
+                lock (deck.FeatureWrites) {
+                    return (deck.FeatureWrites.Count == 1);
+                }
+            },
+            what: "the sensor enable after leaving the menu"
+        );
+    }
+    [Fact]
     public async Task A_pad_unplugged_while_held_lets_go_and_comes_back_as_itself() {
         var linux = new FakeLinux();
 
@@ -291,6 +315,43 @@ public sealed class GamepadLifecycleLawTests {
         machine.Linux.HidDevice(path: "/dev/hidraw8").EnqueueReport(report: DeckReports.State(gyro: (5000, 0, 0), packet: 900));
         await Laws.UntilAsync(condition: () => (machine.State().SensorTimestamp == 900u), what: "motion back");
         Assert.Single(collection: machine.Linux.OpenedEvents);
+    }
+    [Fact]
+    public async Task Trackpad_haptics_appear_when_the_Decks_raw_node_arrives_and_vanish_when_it_leaves() {
+        var linux = new FakeLinux();
+
+        linux.Events.Add(item: Nodes.SteamPad(access: NodeAccess.Read, slot: 0));
+        linux.WriteFile(path: FakeLinux.ListingPath, text: Nodes.Listing(Nodes.ListedDeck));
+
+        using var machine = new Machine(linux: linux, steam: Nodes.LaunchedBySteam());
+
+        await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "the virtual pad alone");
+        Assert.True(condition: machine.Manager.TryGetOutput(deviceId: Assert.Single(collection: machine.Manager.ConnectedDevices()), output: out var output));
+        Assert.Equal(expected: GamepadOutputCapabilities.None, actual: output.Capabilities);
+        Assert.Equal(expected: TrackpadHapticKinds.None, actual: output.TrackpadHaptics);
+        Assert.False(condition: output.PlayTrackpadHaptic(effect: TrackpadHapticEffect.Pulse(offMicroseconds: 100, onMicroseconds: 100, repeat: 1, side: TrackpadSide.Left)));
+
+        linux.Change(change: () => linux.Hid.Add(item: Nodes.Deck()));
+        await machine.UntilAsync(condition: () => (output.Capabilities == GamepadOutputCapabilities.TrackpadHaptics), what: "trackpad haptics advertised");
+        Assert.Equal(expected: TrackpadHapticKinds.Pulse, actual: output.TrackpadHaptics);
+        Assert.True(condition: output.PlayTrackpadHaptic(effect: TrackpadHapticEffect.Pulse(offMicroseconds: 300, onMicroseconds: 200, repeat: 4, side: TrackpadSide.Left)));
+
+        var deck = linux.HidDevice(path: Nodes.DeckHidPath);
+
+        await Laws.UntilAsync(
+            condition: () => {
+                lock (deck.FeatureWrites) {
+                    return (deck.FeatureWrites.Count == 1);
+                }
+            },
+            what: "the pulse written after late motion arrival"
+        );
+
+        linux.Change(change: linux.Hid.Clear);
+        deck.Unplug();
+        await machine.UntilAsync(condition: () => (output.Capabilities == GamepadOutputCapabilities.None), what: "trackpad haptics dropped");
+        Assert.Equal(expected: TrackpadHapticKinds.None, actual: output.TrackpadHaptics);
+        Assert.False(condition: output.PlayTrackpadHaptic(effect: TrackpadHapticEffect.Pulse(offMicroseconds: 100, onMicroseconds: 100, repeat: 1, side: TrackpadSide.Left)));
     }
     [Fact]
     public async Task Steam_starting_beside_the_game_takes_the_Deck_over_and_not_even_the_goodbye_is_written() {

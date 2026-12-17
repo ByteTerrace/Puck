@@ -198,12 +198,13 @@ public sealed class DeckRecordingLawTests {
     }
     [MemberData(memberName: nameof(Recordings))]
     [Theory]
-    public void Motion_turns_the_way_the_Deck_did_and_rests_in_a_menu_a_button_opened(string recording) {
+    public async Task Motion_turns_the_way_the_Deck_did_and_rests_in_a_menu_a_button_opened(string recording) {
+        var lines = Read(name: recording);
         using var hid = new TestHidDevice { WriteScope = HidWriteScope.SteamShared };
         using var parser = new SteamDeckController(device: hid);
         var previous = 0u;
 
-        foreach (var step in Steps(lines: Read(name: recording))) {
+        foreach (var step in Steps(lines: lines)) {
             var turned = System.Numerics.Vector3.Zero;
 
             foreach (var line in step.Lines.Where(predicate: static line => (line.Kind == "hid"))) {
@@ -223,6 +224,51 @@ public sealed class DeckRecordingLawTests {
             } else if (step.Name == "lift") {
                 Assert.InRange(actual: degrees.X, high: 130f, low: 30f);
             }
+        }
+
+        if (Plan(lines: lines).Events.FirstOrDefault(predicate: static pad => pad.Node.IsSteamVirtualPad) is not { } pad) {
+            return;
+        }
+
+        var map = Map(lines: lines, node: pad.Node);
+
+        foreach (var step in Steps(lines: lines).Where(predicate: static step => (step.Name is "steam-menu" or "quick-menu"))) {
+            var menuLines = step.Lines.SkipWhile(predicate: static line => ((line.Kind != "hid") || !HoldsMenuButton(line: line))).ToList();
+
+            Assert.NotEmpty(collection: menuLines);
+
+            using var linkHid = new TestHidDevice { InputReportByteLength = 65, WriteScope = HidWriteScope.SteamShared };
+            using var link = new SteamDeckMotionLink(device: linkHid);
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(token: TestContext.Current.CancellationToken);
+            var samples = 0;
+            var readTask = Task.Run(
+                cancellationToken: TestContext.Current.CancellationToken,
+                function: async () => {
+                    try {
+                        while (true) {
+                            _ = await link.ReadAsync(cancellationToken: cts.Token);
+                            Interlocked.Increment(location: ref samples);
+                        }
+                    } catch (OperationCanceledException) {
+                    }
+                }
+            );
+
+            foreach (var line in menuLines) {
+                if (line.Kind == "hid") {
+                    linkHid.EnqueueReport(report: Report(line: line));
+                } else if ((line.Kind == "pad") && (map.Apply(input: Event(line: line)) == EvdevOutcome.Report)) {
+                    await Laws.UntilAsync(condition: () => linkHid.IsDrained, what: $"{step.Name} hid drained before pad");
+                    link.ObservePad(state: map.Read());
+                }
+            }
+
+            await Laws.UntilAsync(condition: () => linkHid.IsDrained, what: $"{step.Name} drained");
+            cts.Cancel();
+            await readTask;
+
+            Assert.Equal(expected: 0, actual: Volatile.Read(location: ref samples));
+            Assert.Empty(collection: linkHid.FeatureWrites);
         }
     }
     [MemberData(memberName: nameof(Recordings))]

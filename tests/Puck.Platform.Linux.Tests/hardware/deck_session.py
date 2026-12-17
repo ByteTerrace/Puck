@@ -185,8 +185,24 @@ class Session:
         if steam and os.path.isdir(f"{steam}/userdata"):
             files = [f"{steam}/userdata/{account}/config/localconfig.vdf" for account in os.listdir(f"{steam}/userdata")]
         files = sorted(filter(os.path.isfile, files), key=os.path.getmtime)
-        found = re.search(STEAM_INPUT_SETTING % re.escape(os.environ.get("SteamAppId", "")), read(files[-1])) if files else None
-        return found.group(1) if found else None
+        if not files:
+            return None
+        app_id = os.environ.get("SteamAppId", "")
+        if not app_id or app_id == "0":
+            game_id = os.environ.get("SteamGameId", "")
+            if game_id.isdigit() and int(game_id) > 0xFFFFFFFF:
+                app_id = str(int(game_id) >> 32)
+            elif game_id and game_id != "0":
+                app_id = game_id
+        candidates = [app_id] if app_id else []
+        if app_id.isdigit() and int(app_id) >= 0x80000000:
+            candidates.append(str(int(app_id) - 0x100000000))
+        text = read(files[-1])
+        for candidate in candidates:
+            found = re.search(STEAM_INPUT_SETTING % re.escape(candidate), text)
+            if found:
+                return found.group(1)
+        return None
 
     def feature(self, what, report):
         """One of the writes SteamSharedWrites allows."""
