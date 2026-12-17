@@ -1,4 +1,3 @@
-using Puck.Abstractions;
 using Xunit;
 
 namespace Puck.World.Schema.Tests;

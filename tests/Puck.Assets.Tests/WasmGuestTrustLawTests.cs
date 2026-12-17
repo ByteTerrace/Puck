@@ -33,7 +33,9 @@ public sealed class WasmGuestTrustLawTests {
         var marker = Stranger(files: files);
         var source = new FileSystemAssetSource();
         var path = files.PathOf(name: $"world/{Module}");
-        var refused = Assert.Throws<InvalidOperationException>(testCode: () => source.ReadBytes(path: path));
+        // An environment failure, which a World reports as the addon's refusal; as any other exception it ended the boot
+        // with a stack trace.
+        var refused = Assert.Throws<IOException>(testCode: () => source.ReadBytes(path: path));
 
         Assert.Contains(actualString: refused.Message, expectedSubstring: "run 'puck setup' in it");
         Assert.Contains(actualString: refused.Message, expectedSubstring: "or put the built module at that path");
