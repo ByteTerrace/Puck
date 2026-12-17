@@ -103,8 +103,8 @@ public sealed class GamepadDevice : IGamepadConnection {
         m_diagnostics = diagnostics;
         m_hid = hid;
         m_output = new GamepadOutput(
-            capabilities: CapabilitiesFor(parser: parser),
-            trackpadHaptics: ((parser as ITrackpadHapticParser)?.SupportedTrackpadHaptics ?? TrackpadHapticKinds.None),
+            capabilities: CapabilitiesFor(parser: parser, scope: hid.WriteScope),
+            trackpadHaptics: (((hid.WriteScope != HidWriteScope.None) && (parser is ITrackpadHapticParser haptics)) ? haptics.SupportedTrackpadHaptics : TrackpadHapticKinds.None),
             deviceId: deviceId,
             queue: m_outputQueue,
             accepting: !activateOnStream
@@ -175,6 +175,8 @@ public sealed class GamepadDevice : IGamepadConnection {
     /// </summary>
     public int PlayerIndex { get; private set; }
     public GamepadType Type => m_parser.Type;
+    /// <summary>The controller's name: its family.</summary>
+    public string Name => Type.ToString();
 
     /// <summary>Assigns the player slot (manager-owned, called under its gate) when a deferred-activation device
     /// begins streaming.</summary>
@@ -409,7 +411,15 @@ public sealed class GamepadDevice : IGamepadConnection {
         m_rumbleSentLeft = left;
         m_rumbleSentRight = right;
     }
-    private static GamepadOutputCapabilities CapabilitiesFor(IGamepadParser parser) {
+    private static GamepadOutputCapabilities CapabilitiesFor(IGamepadParser parser, HidWriteScope scope) {
+        // Beside Steam only a trackpad pulse reaches the controller, and without write access nothing does.
+        if (scope != HidWriteScope.All) {
+            return (((scope == HidWriteScope.SteamShared) && (parser is ITrackpadHapticParser))
+                ? GamepadOutputCapabilities.TrackpadHaptics
+                : GamepadOutputCapabilities.None
+            );
+        }
+
         // Derive capabilities from what the parser actually implements, so every advertised feature has a real
         // write path (no capability lies). The raw report channel exists for every HID parser — the escape hatch
         // for adaptive triggers, HD-rumble waveforms, and other device-specific effects.

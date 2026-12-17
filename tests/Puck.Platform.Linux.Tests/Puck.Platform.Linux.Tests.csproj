@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <PuckKind>Test</PuckKind>
+        <OutputType>Exe</OutputType>
+    </PropertyGroup>
+    <PropertyGroup>
+        <IsPackable>false</IsPackable>
+        <IsAotCompatible>false</IsAotCompatible>
+        <!-- Facts document themselves by name; CS1591 would demand XML docs on every public test member. -->
+        <NoWarn>$(NoWarn);CS1591</NoWarn>
+    </PropertyGroup>
+    <ItemGroup>
+        <!-- Puck.Platform.Linux grants this suite its internals, its own copy of this attribute among them. -->
+        <Compile Remove="../../build/OffPoolAttribute.cs" />
+        <Compile Include="../Shared/DeckReports.cs" Link="DeckReports.cs" />
+        <Compile Include="../Shared/TestHidDevice.cs" Link="TestHidDevice.cs" />
+        <Compile Include="../Shared/VirtualClock.cs" Link="VirtualClock.cs" />
+        <None Include="Recordings/*.jsonl" CopyToOutputDirectory="PreserveNewest" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="../../src/Puck.Platform.Linux/Puck.Platform.Linux.csproj" />
+    </ItemGroup>
+</Project>

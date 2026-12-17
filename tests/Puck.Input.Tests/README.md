@@ -21,8 +21,9 @@ dotnet test tests/Puck.Input.Tests/Puck.Input.Tests.csproj -c Release
 
 ## Coverage and integration checks
 
-`ControllerProtocolTests` pins each controller's wire protocol to the byte
-layouts of the Linux and SDL drivers it follows: report shapes, button bits,
+`ControllerProtocolTests`, and `SteamDeckLawTests` for the Steam Deck, pin each
+controller's wire protocol to the byte layouts of the Linux and SDL drivers it
+follows: report shapes, button bits,
 calibration arithmetic, power decoding and output framing.
 
 The suite also checks parser report bounds and output-buffer floors, bounded

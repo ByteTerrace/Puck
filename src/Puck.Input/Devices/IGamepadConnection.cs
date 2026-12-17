@@ -23,6 +23,9 @@ public interface IGamepadConnection : IDisposable {
     string Key { get; }
     /// <summary>The controller family.</summary>
     GamepadType Type { get; }
+    /// <summary>What <c>world.devices</c> calls the controller: its family, or the product name the transport reads for a
+    /// controller of no known family.</summary>
+    string Name { get; }
     /// <summary>The optional input features this device provides (gyro, analog triggers).</summary>
     GamepadInputCapabilities InputCapabilities { get; }
 

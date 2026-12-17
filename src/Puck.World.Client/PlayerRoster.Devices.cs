@@ -188,15 +188,18 @@ public sealed partial class PlayerRoster {
     /// <param name="gamepadStatus">Optional per-gamepad status lookup (see <see cref="GamepadStatusText"/>), called
     /// only for devices classified as gamepads; <see langword="null"/>, or a <see langword="null"/>/empty result,
     /// leaves the segment bare. The roster holds no gamepad manager of its own, so the caller supplies the lookup.</param>
-    /// <param name="connectedGamepads">Optional gamepads the host sees connected, with their type names. One the roster
-    /// has not observed is listed unassigned after the observed gamepads without being recorded: the read leaves the
-    /// roster's first-seen order, tokens and names unchanged.</param>
+    /// <param name="connectedGamepads">Optional gamepads the host sees connected, with their names. One the roster has not
+    /// observed is listed unassigned after the observed gamepads without being recorded, and one it has observed but never
+    /// named takes its name from here: the read leaves the roster's first-seen order, tokens and names unchanged.</param>
+    /// <param name="notices">Optional controllers that are present but do not work, or not fully, each with the reason;
+    /// they follow the devices.</param>
     /// <returns>A line of the form
-    /// <c>[world.devices: keyboard1=p1* | mouse1=p1* | gamepad1=p2* battery 94% headset | camera1 'Logitech BRIO'=p1 | camera2 'HD Pro Webcam C920'=p1*]</c>;
+    /// <c>[world.devices: keyboard1=p1* | mouse1=p1* | gamepad1 'PlayStation5'=p2* battery 94% headset | camera1 'Logitech BRIO'=p1 | camera2 'HD Pro Webcam C920'=p1*]</c>;
     /// the status suffix is <c>battery N%</c>, <c>charging N%</c>, <c>not charging N%</c>, <c>charged</c> or
     /// <c>wired</c> (nothing when power is unknown), then <c>headset</c>, <c>headphones</c> or <c>microphone</c>.</returns>
-    public string DescribeDevices(Func<InputDeviceId, string?>? gamepadStatus = null, IEnumerable<(InputDeviceId Device, string Name)>? connectedGamepads = null) {
+    public string DescribeDevices(Func<InputDeviceId, string?>? gamepadStatus = null, IEnumerable<(InputDeviceId Device, string Name)>? connectedGamepads = null, IEnumerable<(string Controller, string Reason)>? notices = null) {
         var segments = new List<string>(capacity: m_deviceOrder.Count);
+        (InputDeviceId Device, string Name)[] connected = [.. (connectedGamepads ?? [])];
 
         foreach (var device in m_deviceOrder) {
             var hasSlot = m_deviceToSlot.TryGetValue(
@@ -208,7 +211,7 @@ public sealed partial class PlayerRoster {
                 : "unassigned"
             );
             var token = DeviceToken(device: device);
-            var label = ((DeviceName(device: device) is { } name)
+            var label = (((DeviceName(device: device) ?? connected.FirstOrDefault(predicate: pad => (pad.Device == device)).Name) is { } name)
                 ? $"{token} '{name}'"
                 : token
             );
@@ -234,22 +237,24 @@ public sealed partial class PlayerRoster {
                 : $" {status}")}");
         }
 
-        if (connectedGamepads is not null) {
-            var ordinal = m_deviceOrder.Count(predicate: device => (DeviceKindOf(device: device) == InputDeviceKind.Gamepad));
+        var ordinal = m_deviceOrder.Count(predicate: device => (DeviceKindOf(device: device) == InputDeviceKind.Gamepad));
 
-            foreach (var (device, name) in connectedGamepads) {
-                if (m_deviceOrder.Contains(item: device)) {
-                    continue;
-                }
-
-                ordinal++;
-
-                var status = gamepadStatus?.Invoke(arg: device);
-
-                segments.Add(item: $"gamepad{ordinal} '{name}'=unassigned{(string.IsNullOrEmpty(value: status)
-                    ? string.Empty
-                    : $" {status}")}");
+        foreach (var (device, name) in connected) {
+            if (m_deviceOrder.Contains(item: device)) {
+                continue;
             }
+
+            ordinal++;
+
+            var status = gamepadStatus?.Invoke(arg: device);
+
+            segments.Add(item: $"gamepad{ordinal} '{name}'=unassigned{(string.IsNullOrEmpty(value: status)
+                ? string.Empty
+                : $" {status}")}");
+        }
+
+        foreach (var (controller, reason) in (notices ?? [])) {
+            segments.Add(item: $"'{controller}' {reason}");
         }
 
         return $"[world.devices: {string.Join(
