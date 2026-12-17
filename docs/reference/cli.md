@@ -93,6 +93,7 @@ The index below links each verb to the section that explains what help cannot
 | Verb |
 |---|
 | [`puck affected`](#puck-affectedthe-checks-a-change-needs) |
+| [`puck agents`](#puck-agentscoding-agent-clis-and-runs) |
 | [`puck anatomy`](#puck-anatomytype-anatomy) |
 | [`puck architecture`](../project-map.md) |
 | [`puck artifacts`](#puck-artifactsthe-build-once-archive) |
@@ -6064,3 +6065,202 @@ no `.claude/skills` or `.githooks` is refused without replacement. The verb neve
 edits home configuration, global git configuration or hook trust. Exit 0 means
 both are set up, exit 1 means `--check` found either missing or wrong, and exit 2
 means setting up was refused or git could not be asked.
+
+## `puck agents`—coding-agent CLIs and runs
+
+`puck agents` inspects the coding-agent CLIs available on the machine and drives
+multi-turn runs of them—Claude Code (`claude`, alias `claude-code`), Codex
+(`codex`, alias `openai-codex`), and Antigravity (`agy`, alias `antigravity`).
+CLI names and aliases match case-insensitively (`AgentCli.Named`). Nothing in
+`puck agents` chooses a CLI, model, effort, or permission mode: unset `--model`
+and `--effort` keep each CLI's own configured default, and each CLI runs under
+its configuration for the target worktree.
+
+A run is one coding agent working in one directory, turn by turn in one CLI
+session, recorded under the main checkout's `.claude/agents/<id>/`
+(`AgentRunStore.DirectoryUnderCheckout`, resolved from any worktree via
+`CliGit.TryResolveMainCheckout`). Because the store is shared across worktrees
+and sessions, any agent or human in any worktree—through `puck agents` or
+through the Operator MCP tools (`puck_agents`, `puck_agent_start`,
+`puck_agent_status`, `puck_agent_wait`, `puck_agent_send`, `puck_agent_stop`),
+which share `AgentRuns`—reads and drives the same runs.
+
+Every run name must be 1–80 ASCII letters, digits, `-`, `_`, or `.`, starting
+with an ASCII letter or digit (`AgentRunStore.IsValidId`). Each record in a
+run's directory is written once and atomically (`AtomicFile`) by a single writer
+so readers never see torn state: the launcher writes the run metadata and
+per-turn prompt and launch records (`turn-<n>`), the supervisor writes the
+process record, streams stdout line by line to the events log (flushed on each
+line) and stderr to the error log, and writes its own supervisor log; whichever
+of the supervisor or `stop` finishes first writes the turn's end record
+(`exited`, `stopped`, `timed-out`, or `not-started`).
+
+Prompts always travel on the CLI's standard input so long briefs hit no
+command-line limit:
+
+- **`claude` (`Claude Code`):** `--print --output-format stream-json --verbose --input-format text --permission-prompts none`, `--resume <session>` on continuations, raw prompt text on stdin. End-of-turn event is `type: "result"` (`is_error: false` and `subtype: "success"`).
+- **`codex` (`Codex`):** `exec --cd <worktree> --json` (or `exec resume <session> --json` on continuations, which keeps turn 1's working directory and sandbox), effort as `--config model_reasoning_effort="<effort>"`, trailing `-` reading raw prompt text from stdin. End-of-turn event is `type: "turn.completed"` (succeeds; clears earlier transient errors) or `type: "turn.failed"`.
+- **`agy` (`Antigravity`):** `--input-format stream-json --output-format stream-json`, `--conversation <session>` on continuations, one JSON user event line (`{"event":"user","message":{"content":"..."}}`) on stdin followed by EOF. End-of-turn event is `event: "result"` (`status: "SUCCESS"`).
+
+Each turn executes inside a detached supervisor process (`AgentSupervisor`,
+invoked through the hidden internal `puck agents supervise` subcommand, not for
+direct use). To avoid locking build outputs or global-tool installations during
+long turns, `AgentRuns` stages and atomically renames a private copy of the CLI
+build once per build identity (entry assembly last-write ticks and byte length)
+under `.claude/agents/.cli/` and launches supervisors from that copy. On
+Windows, `DetachedProcess` launches the supervisor with `CreateProcessW`, no
+inherited handles, no window, and `CREATE_BREAKAWAY_FROM_JOB`; when the caller's
+job forbids breaking away (`ERROR_ACCESS_DENIED`), it retries inside the job and
+records `detached: false`. Inside the supervisor, Windows runs assign the CLI to
+a measured job object (`ChildProcessJob.Measured`) with
+`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`, so ending, timing out, or stopping a turn
+terminates every descendant—including orphaned background tasks whose launcher
+exited—and records `peakCommitGb`. Elsewhere, `DetachedProcess` launches under
+`setsid` (`/usr/bin/setsid` or `/bin/setsid`) with standard streams closed
+(`detached: true` when `setsid` is found, `false` otherwise). Inside a sandbox
+that ends a command's processes when it returns (`detached: false`), use the
+Operator MCP `puck_agent_*` tools (whose server runs outside the command
+sandbox) or pass `--wait`.
+
+A run's latest turn is always in one of six states (`AgentRuns.States`):
+
+- **`running`:** no end record yet and the supervisor process is alive (verified
+  by PID and UTC start ticks) or its launch record is being written.
+- **`succeeded`:** the turn exited (`reason: "exited"`) **and** the CLI's own
+  end-of-turn event reported success. Exit code 0 alone is not success.
+- **`failed`:** the turn did not start (`not-started`), exited without a
+  succeeding end-of-turn event, or emitted a failure event.
+- **`stopped`:** ended by `puck agents stop` (or `puck_agent_stop`).
+- **`timed-out`:** ended by the supervisor after `--timeout <minutes>`.
+- **`lost`:** no end record exists and the supervisor is gone (machine restart,
+  external kill, or a non-detached launch ended by the caller's sandbox).
+
+### `puck agents probe`—live machine and CLI report
+
+`puck agents probe [--cli <name>]... [--json]` reports everything live and
+decides nothing. It queries each requested CLI (every CLI by default; `--cli` is
+repeatable and accepts multiple values per token) with a 30-second per-call
+timeout for `--version`, sign-in (`claude auth status` checking JSON `loggedIn`,
+`codex login status`, `agy login --status`), models where supported (`codex
+debug models`, `agy models`; Claude Code lists no models and accepts aliases
+such as `opus` or `sonnet` or full names), and quota where supported (`agy usage
+--json`). It also samples the host via `HostProbe` (cores, total and free
+memory, free disk, CPU %, GPU memory and holder, held leases) and, when run
+inside a git repository, lists every run whose latest turn is `running`.
+
+`--json` writes one JSON object with `machine`, `clis`, and (inside a git
+repository) `runs` (`store` and `running`).
+
+Exit codes: **0** printed; **2** refused (an unknown `--cli`).
+
+### `puck agents start`—start a run
+
+```text
+puck agents start --cli <claude|codex|agy>
+  [--worktree <dir> | --new-worktree <name> [--base <ref>]]
+  (--brief <file> | --prompt <text>)
+  [--model <m>] [--effort <e>] [--name <id>] [--timeout <minutes>]
+  [--arg <value>]... [--wait] [--json]
+```
+
+Starts turn 1 of a new run, records the worktree's current `HEAD` as
+`baseCommit`, writes the prompt, starts the detached supervisor, and prints the
+run's status immediately—or after turn 1 ends when `--wait` is passed.
+
+- `--cli <cli>` (required): `claude`, `codex`, or `agy` (or alias).
+- `--worktree <worktree>`: working directory; current directory by default.
+  Mutually exclusive with `--new-worktree`.
+- `--new-worktree <new-worktree>`: creates a linked worktree under the main
+  checkout's `.claude/worktrees/<name>` on a new branch `<name>` (must pass
+  `AgentRunStore.IsValidId`), runs `puck setup`, and runs the agent there.
+- `--base <base>`: with `--new-worktree`, the commit or branch to start from
+  (`HEAD` of the current checkout by default).
+- `--brief <brief>` / `--prompt <prompt>`: mutually exclusive, one required;
+  `--brief -` reads the prompt from standard input. Blank prompts are refused.
+- `--model <model>`, `--effort <effort>`: forwarded to the CLI on every turn;
+  unset keeps the CLI's default.
+- `--name <name>`: run id (`AgentRunStore.IsValidId`). Defaults to
+  `<cli>-yyyyMMdd-HHmmss` (with `-2`, `-3`, … on collision); an explicit
+  duplicate `--name` is refused.
+- `--timeout <timeout>`: stop the turn and its process tree after this many
+  minutes (minimum `1`; never when unset).
+- `--arg <arg>`: repeatable (one value per `--arg`); passed verbatim to the CLI
+  after `puck agents`'s own flags on every turn.
+- `--wait`: keep `puck agents start` running until turn 1 ends, then print its
+  final status.
+- `--json`: write the run's status as one JSON object.
+
+Exit codes: **0** started (with `--wait`: turn `succeeded`); **1** with
+`--wait`, turn ended without succeeding (`failed`, `stopped`, `timed-out`, or
+`lost`); **2** refused (outside a git repository, unknown or uninstalled CLI,
+missing worktree, empty or unreadable prompt, invalid or taken `--name`,
+`--new-worktree` failure, or supervisor failed to start).
+
+### `puck agents send`—continue a run
+
+```text
+puck agents send <id> (--brief <file> | --prompt <text>)
+  [--timeout <minutes>] [--wait] [--json]
+```
+
+Launches the next turn in the same CLI session (using the first session id
+recorded across prior turns) once the latest turn is no longer `running`.
+Options `--brief` (`-` for stdin), `--prompt`, `--timeout` (minimum `1` minute),
+`--wait`, and `--json` behave as in `start`.
+
+Exit codes: **0** sent (with `--wait`: turn `succeeded`); **1** with `--wait`,
+turn ended without succeeding; **2** refused (outside a git repository, unknown
+`<id>`, empty or unreadable prompt, latest turn still `running`, no recorded
+session to continue, concurrent launch on the same turn, or supervisor failed to
+start).
+
+### `puck agents status`—inspect a run
+
+`puck agents status <id> [--json]` reads a run's record, latest turn state,
+parsed event stream, git commits since `baseCommit` (`git log --reverse
+<baseCommit>..HEAD`), uncommitted file count (`git status --porcelain
+--untracked-files=normal`), and turn log paths.
+
+`--json` writes one JSON object holding `id`, `cli`, `state`, `worktree`,
+`model`, `effort`, `session`, `turn`, `createdUtc`, `machine`, `startedUtc`,
+`endedUtc`, `exitCode`, `peakCommitGb`, `detached`, `events`, `activity`,
+`error`, `usage`, `message`, `commits` (`commit` and `subject`),
+`uncommittedFiles`, and `files` (`prompt`, `events`, `stderr`, `supervisor`).
+
+Exit codes: **0** printed; **2** refused (outside a git repository or unknown
+`<id>`).
+
+### `puck agents list`—list every run
+
+`puck agents list [--running] [--json]` lists runs across every worktree of the
+repository, oldest first (by run directory creation time). `--running` filters
+to runs whose latest turn is `running`.
+
+`--json` writes one JSON object per line using brief status (omits `files`,
+omits `message` while `running`, and clips `message` to 400 characters
+otherwise).
+
+Exit codes: **0** printed (an empty store prints nothing); **2** refused
+(outside a git repository).
+
+### `puck agents wait`—wait for a turn to end
+
+`puck agents wait <id> [--seconds <n>] [--json]` polls every 2 seconds until
+`<id>`'s latest turn leaves `running` or `--seconds` (minimum `1`; unbounded
+when unset) elapses, then prints the full status.
+
+Exit codes: **0** the turn `succeeded`; **1** the turn ended without succeeding
+(`failed`, `stopped`, `timed-out`, or `lost`); **3**
+(`AgentsCommand.StillRunning`) the turn still runs when `--seconds` elapsed;
+**2** refused (outside a git repository or unknown `<id>`).
+
+### `puck agents stop`—stop a running turn
+
+`puck agents stop <id> [--json]` records the running turn as `stopped` first,
+then kills the supervisor process tree (closing the Windows job object so every
+descendant, including orphaned background tasks, terminates) and the recorded
+agent process tree (matching PID and start ticks). A run whose latest turn has
+already ended is left untouched. Worktree, commits, and logs are kept.
+
+Exit codes: **0** stopped (or already ended); **2** refused (outside a git
+repository or unknown `<id>`).
