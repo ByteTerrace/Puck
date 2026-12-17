@@ -32,6 +32,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
 
     private bool m_disposed;
     private volatile bool m_faulted;
+    private bool m_hasControls;
     private GamepadState m_latest = GamepadState.Neutral;
     private volatile SteamDeckMotionLink? m_motion;
     private ulong m_sequence;
@@ -104,7 +105,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     public void ApplyPower(GamepadPower power) {
         lock (m_gate) {
             if (m_latest.Power != power) {
-                m_latest = m_latest with { Power = power };
+                m_latest = m_latest with { IsMotionSample = false, Power = power };
                 Publish();
             }
         }
@@ -167,8 +168,14 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
         m_output.Kill();
         m_diagnostics?.Invoke(obj: $"[gamepad] {Name} is gone: {exception.Message}");
     }
-    // Publishes the latest state under the gate, stamped as it arrives.
+    // Publishes the latest state under the gate, stamped as it arrives. The first state published is the pad's baseline, so
+    // a battery or a motion sample that comes before the controls waits for them: without them a button already held would
+    // read as a press.
     private void Publish() {
+        if (!m_hasControls) {
+            return;
+        }
+
         m_latest = m_latest with {
             ArrivalTicks = m_clock.NowTicks,
             SequenceNumber = ++m_sequence,
@@ -187,6 +194,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
                 RightStick = controls.RightStick,
                 RightTrigger = controls.RightTrigger,
             };
+            m_hasControls = true;
             Publish();
             m_motion?.ObservePad(state: in m_latest);
         }

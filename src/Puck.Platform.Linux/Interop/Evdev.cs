@@ -1,5 +1,4 @@
 using System.Runtime.InteropServices;
-using Microsoft.Win32.SafeHandles;
 
 namespace Puck.Platform.Linux.Interop;
 
@@ -33,9 +32,9 @@ internal struct EvdevRumble {
     [FieldOffset(16)] public ushort StrongMagnitude;
     [FieldOffset(18)] public ushort WeakMagnitude;
 }
-/// <summary>The evdev ioctl requests (<c>linux/input.h</c>) and the calls that make them. Each takes the safe handle, so a
-/// device closing on another thread cannot hand a call some other file's descriptor.</summary>
-internal static unsafe partial class Evdev {
+/// <summary>The evdev ioctl requests (<c>linux/input.h</c>) the evdev transport makes through
+/// <see cref="Libc.Ioctl(Microsoft.Win32.SafeHandles.SafeFileHandle, nuint, void*)"/>.</summary>
+internal static unsafe class Evdev {
     /// <summary>The <c>EV_FF</c> event type, which starts and stops an uploaded effect.</summary>
     public const ushort ForceFeedback = 0x15;
     /// <summary>The <c>FF_RUMBLE</c> effect type.</summary>
@@ -50,11 +49,4 @@ internal static unsafe partial class Evdev {
     public static nuint GetAxis(int axis) => Request(direction: 2, length: sizeof(EvdevAxis), number: (0x40 + axis));
     /// <summary><c>EVIOCSFF</c>: uploads an effect, or changes the one its id names.</summary>
     public static nuint SetEffect => Request(direction: 1, length: sizeof(EvdevRumble), number: 0x80);
-
-    [LibraryImport("libc", EntryPoint = "ioctl", SetLastError = true)]
-    public static partial int Ioctl(SafeFileHandle device, nuint request, void* argument);
-    [LibraryImport("libc", EntryPoint = "read", SetLastError = true)]
-    public static partial nint Read(SafeFileHandle device, EvdevEvent* buffer, nuint count);
-    [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
-    public static partial nint Write(SafeFileHandle device, EvdevEvent* buffer, nuint count);
 }

@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 using Puck.Input.Hid;
 using Puck.Platform.Linux.Gamepad;
 using Puck.Platform.Linux.Interop;
@@ -15,8 +16,8 @@ namespace Puck.Platform.Linux.Hid;
 /// </summary>
 internal sealed class LinuxHidDevice : IHidDevice {
     private readonly HidCollectionCaps m_caps;
-    private readonly int m_descriptor;
     private readonly bool m_numberedReports;
+    private readonly SafeFileHandle m_handle;
     private readonly GamepadNodeLease m_lease;
     private readonly DescriptorReadiness m_readiness;
     private readonly TimeProvider m_timeProvider;
@@ -45,16 +46,16 @@ internal sealed class LinuxHidDevice : IHidDevice {
     /// <inheritdoc />
     public HidWriteScope WriteScope => m_lease.Scope;
 
-    private LinuxHidDevice(NativeGamepad pad, GamepadNodeLease lease, int descriptor, DescriptorPollLoop loop, TimeProvider timeProvider) {
+    private LinuxHidDevice(NativeGamepad pad, GamepadNodeLease lease, SafeFileHandle handle, DescriptorPollLoop loop, TimeProvider timeProvider) {
         DevicePath = LinuxGamepadDirectory.DevicePath(pad: pad);
         VendorId = pad.Node.VendorId;
         ProductId = pad.Node.ProductId;
         Transport = pad.Node.Transport;
         m_caps = pad.Node.Collections[pad.Collection];
         m_numberedReports = pad.Node.NumberedReports;
-        m_descriptor = descriptor;
+        m_handle = handle;
         m_lease = lease;
-        m_readiness = new DescriptorReadiness(descriptor: descriptor, loop: loop);
+        m_readiness = new DescriptorReadiness(descriptor: ((int)handle.DangerousGetHandle()), loop: loop);
         m_timeProvider = timeProvider;
     }
 
@@ -73,7 +74,7 @@ internal sealed class LinuxHidDevice : IHidDevice {
         return ((descriptor < 0)
             ? null
             : new LinuxHidDevice(
-                descriptor: descriptor,
+                handle: new SafeFileHandle(ownsHandle: true, preexistingHandle: descriptor),
                 lease: lease,
                 loop: loop,
                 pad: pad,
@@ -126,34 +127,23 @@ internal sealed class LinuxHidDevice : IHidDevice {
             : ValueTask.CompletedTask;
     }
     /// <inheritdoc />
-    public unsafe bool TryGetFeatureReport(Span<byte> buffer) {
-        if (buffer.IsEmpty || (Volatile.Read(location: ref m_disposed) != 0)) {
-            return false;
-        }
-
-        fixed (byte* pointer = buffer) {
-            return (Libc.Ioctl(descriptor: m_descriptor, request: Hidraw.GetFeature(length: buffer.Length), argument: pointer) >= 0);
-        }
-    }
+    public bool TryGetFeatureReport(Span<byte> buffer) => TryExchange(
+        buffer: buffer,
+        request: Hidraw.GetFeature(length: buffer.Length)
+    );
     /// <inheritdoc />
-    public unsafe bool TrySetFeatureReport(ReadOnlySpan<byte> buffer) {
-        if (
-            buffer.IsEmpty ||
-            (Volatile.Read(location: ref m_disposed) != 0) ||
-            !m_lease.Scope.PermitsFeatureReport(report: buffer)
-        ) {
-            return false;
-        }
-
-        fixed (byte* pointer = buffer) {
-            return (Libc.Ioctl(descriptor: m_descriptor, request: Hidraw.SetFeature(length: buffer.Length), argument: pointer) >= 0);
-        }
-    }
+    public bool TrySetFeatureReport(ReadOnlySpan<byte> buffer) => (
+        m_lease.Scope.PermitsFeatureReport(report: buffer) &&
+        TryExchange(
+            buffer: buffer,
+            request: Hidraw.SetFeature(length: buffer.Length)
+        )
+    );
     /// <inheritdoc />
     public void Dispose() {
         if (Interlocked.Exchange(location1: ref m_disposed, value: 1) == 0) {
             m_readiness.Abort();
-            _ = Libc.Close(descriptor: m_descriptor);
+            m_handle.Dispose();
             m_readTimeoutSource?.Dispose();
             m_readTimeoutSource = null;
         }
@@ -194,7 +184,7 @@ internal sealed class LinuxHidDevice : IHidDevice {
 
         fixed (byte* pointer = buffer) {
             do {
-                read = Libc.Read(descriptor: m_descriptor, buffer: (pointer + offset), count: (nuint)(buffer.Length - offset));
+                read = Libc.Read(device: m_handle, buffer: (pointer + offset), count: (nuint)(buffer.Length - offset));
             } while ((read < 0) && (Marshal.GetLastPInvokeError() == Libc.Interrupted));
         }
 
@@ -229,12 +219,25 @@ internal sealed class LinuxHidDevice : IHidDevice {
 
         return padded;
     }
+    private unsafe bool TryExchange(ReadOnlySpan<byte> buffer, nuint request) {
+        if (buffer.IsEmpty || (Volatile.Read(location: ref m_disposed) != 0)) {
+            return false;
+        }
+
+        try {
+            fixed (byte* pointer = buffer) {
+                return (Libc.Ioctl(argument: pointer, device: m_handle, request: request) >= 0);
+            }
+        } catch (ObjectDisposedException) {
+            return false; // closed since the check above
+        }
+    }
     private unsafe nint Transfer(ReadOnlySpan<byte> buffer) {
         fixed (byte* pointer = buffer) {
             nint written;
 
             do {
-                written = Libc.Write(descriptor: m_descriptor, buffer: pointer, count: (nuint)buffer.Length);
+                written = Libc.Write(device: m_handle, buffer: pointer, count: (nuint)buffer.Length);
             } while ((written < 0) && (Marshal.GetLastPInvokeError() == Libc.Interrupted));
 
             return written;

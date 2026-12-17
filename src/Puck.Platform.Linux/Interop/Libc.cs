@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Microsoft.Win32.SafeHandles;
 
 namespace Puck.Platform.Linux.Interop;
 
@@ -66,8 +67,14 @@ internal static unsafe partial class Libc {
     public static partial nint Read(int descriptor, byte* buffer, nuint count);
     [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
     public static partial nint Write(int descriptor, byte* buffer, nuint count);
+    // A controller is read, written and closed on different threads. These take the safe handle, so a call in flight keeps
+    // its descriptor open, and one made after the close throws rather than reach whatever file took the number since.
+    [LibraryImport("libc", EntryPoint = "read", SetLastError = true)]
+    public static partial nint Read(SafeFileHandle device, void* buffer, nuint count);
+    [LibraryImport("libc", EntryPoint = "write", SetLastError = true)]
+    public static partial nint Write(SafeFileHandle device, void* buffer, nuint count);
     [LibraryImport("libc", EntryPoint = "ioctl", SetLastError = true)]
-    public static partial int Ioctl(int descriptor, nuint request, byte* argument);
+    public static partial int Ioctl(SafeFileHandle device, nuint request, void* argument);
     [LibraryImport("libc", EntryPoint = "eventfd", SetLastError = true)]
     public static partial int EventDescriptor(uint initialValue, int flags);
     /// <summary>Returns zero when this process may open <paramref name="path"/> with <paramref name="mode"/>.</summary>

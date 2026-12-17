@@ -83,7 +83,7 @@ internal sealed class LinuxEvdevDevice : IEvdevDevice {
     public unsafe EvdevAxis ReadAxis(ushort axis) {
         EvdevAxis info;
 
-        return ((Evdev.Ioctl(argument: &info, device: m_handle, request: Evdev.GetAxis(axis: axis)) < 0)
+        return ((Libc.Ioctl(argument: &info, device: m_handle, request: Evdev.GetAxis(axis: axis)) < 0)
             ? default
             : info
         );
@@ -93,7 +93,7 @@ internal sealed class LinuxEvdevDevice : IEvdevDevice {
         var words = new ulong[EvdevCodes.KeyCount / 64];
 
         fixed (ulong* pointer = words) {
-            return ((Evdev.Ioctl(argument: pointer, device: m_handle, request: Evdev.GetKeys(length: (words.Length * sizeof(ulong)))) < 0)
+            return ((Libc.Ioctl(argument: pointer, device: m_handle, request: Evdev.GetKeys(length: (words.Length * sizeof(ulong)))) < 0)
                 ? EvdevCodeSet.Empty
                 : new EvdevCodeSet(words: words)
             );
@@ -113,11 +113,11 @@ internal sealed class LinuxEvdevDevice : IEvdevDevice {
             WeakMagnitude = weak,
         };
 
-        if (Evdev.Ioctl(argument: &effect, device: m_handle, request: Evdev.SetEffect) < 0) {
+        if (Libc.Ioctl(argument: &effect, device: m_handle, request: Evdev.SetEffect) < 0) {
             // The kernel forgets an effect across some driver resets; ask for a new one (SDL).
             effect.Id = -1;
 
-            if (Evdev.Ioctl(argument: &effect, device: m_handle, request: Evdev.SetEffect) < 0) {
+            if (Libc.Ioctl(argument: &effect, device: m_handle, request: Evdev.SetEffect) < 0) {
                 return false;
             }
         }
@@ -130,7 +130,7 @@ internal sealed class LinuxEvdevDevice : IEvdevDevice {
             value: (((strong | weak) == 0) ? 0 : 1)
         );
 
-        return (Evdev.Write(buffer: &start, count: ((nuint)sizeof(EvdevEvent)), device: m_handle) == sizeof(EvdevEvent));
+        return (Libc.Write(buffer: &start, count: ((nuint)sizeof(EvdevEvent)), device: m_handle) == sizeof(EvdevEvent));
     }
 
     private unsafe int Read(Span<EvdevEvent> buffer) {
@@ -138,7 +138,7 @@ internal sealed class LinuxEvdevDevice : IEvdevDevice {
 
         fixed (EvdevEvent* pointer = buffer) {
             do {
-                read = Evdev.Read(buffer: pointer, count: ((nuint)(buffer.Length * sizeof(EvdevEvent))), device: m_handle);
+                read = Libc.Read(buffer: pointer, count: ((nuint)(buffer.Length * sizeof(EvdevEvent))), device: m_handle);
             } while ((read < 0) && (Marshal.GetLastPInvokeError() == Libc.Interrupted));
         }
 

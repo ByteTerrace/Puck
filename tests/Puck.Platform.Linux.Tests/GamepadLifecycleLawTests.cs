@@ -218,6 +218,48 @@ public sealed class GamepadLifecycleLawTests {
         Assert.True(condition: (machine.Manager.TryGetName(deviceId: before[1], name: out var second) && (second == "PlayStation5")));
     }
     [Fact]
+    public async Task Turning_Steam_Input_off_for_the_game_hands_the_whole_Deck_over_and_on_takes_it_back() {
+        const string Settings = "\"UserLocalConfigStore\" { \"apps\" { \"3996473244\" { \"UseSteamControllerConfig\" \"SETTING\" } } }";
+        var linux = DeckUnderSteam();
+
+        linux.WriteFile(path: FakeLinux.SettingsPath, text: Settings.Replace(newValue: "2", oldValue: "SETTING"));
+
+        using var machine = new Machine(linux: linux, steam: Nodes.LaunchedBySteam());
+
+        await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "Steam's pad");
+
+        var pad = linux.Event(path: "/dev/input/event10");
+
+        // Nothing but the settings file changes: Steam keeps its pad and its list.
+        linux.WriteFile(path: FakeLinux.SettingsPath, text: Settings.Replace(newValue: "0", oldValue: "SETTING"));
+        await machine.UntilAsync(condition: () => (pad.IsDisposed && (linux.OpenedHid.Count == 2)), what: "the Deck opened whole");
+
+        var deck = linux.HidDevice(path: Nodes.DeckHidPath);
+
+        deck.EnqueueReport(report: DeckReports.State(buttons: (0x400UL << 32), packet: 1));
+        await Laws.UntilAsync(condition: () => (machine.State().Buttons == GamepadButtons.RightUpperGrip), what: "a back button from the Deck itself");
+        Assert.Equal(expected: HidWriteScope.All, actual: deck.WriteScope);
+
+        linux.WriteFile(path: FakeLinux.SettingsPath, text: Settings.Replace(newValue: "2", oldValue: "SETTING"));
+        await machine.UntilAsync(condition: () => (deck.IsDisposed && (linux.OpenedEvents.Count == 2) && (machine.Names() == "SteamDeck")), what: "Steam's pad again");
+    }
+    [Fact]
+    public async Task What_is_held_when_a_pad_arrives_is_no_press_even_after_its_battery() {
+        var node = Nodes.XboxWired();
+        var device = new FakeEvdevDevice(canRumble: false, node: node);
+        var pad = new EventGamepad(Battery: "/battery", Family: GamepadType.XboxSeries, IdentityKey: "law", MayWrite: true, Motion: null, Name: "XboxSeries", Node: node, SendsFaceButtonsByLabel: false);
+
+        using var connection = new EvdevGamepadConnection(clock: new ManualInputClock { NowTicks = 1UL }, device: device, diagnostics: null, motion: null, pad: pad, playerIndex: 0, time: new VirtualClock());
+
+        device.SetSilently((EvdevCodes.TypeKey, EvdevCodes.ButtonSouth, 1));
+        connection.ApplyPower(power: new GamepadPower(Percent: 50, State: GamepadPowerState.OnBattery));
+        Assert.False(condition: connection.Coalescer.Drain(gyro: out _, latest: out _, pressEdges: out _, pressed: out _, released: out _));
+        connection.Start();
+        await device.SendAsync((EvdevCodes.TypeKey, EvdevCodes.ButtonEast, 1));
+        Assert.True(condition: connection.Coalescer.Drain(gyro: out _, latest: out var latest, pressEdges: out _, pressed: out var pressed, released: out _));
+        Assert.Equal(expected: (GamepadButtons.ButtonEast, (GamepadButtons.ButtonSouth | GamepadButtons.ButtonEast), ((byte)50)), actual: (pressed, latest.Buttons, latest.Power.Percent));
+    }
+    [Fact]
     public async Task Docking_adds_a_pad_and_undocking_takes_only_that_one() {
         using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam());
 
