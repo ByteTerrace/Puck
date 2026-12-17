@@ -10,7 +10,7 @@
         <MSBuild
             BuildInParallel="true"
             Projects="@(PuckAnalyzedProject)"
-            Properties="Configuration=Release;PuckAotAnalysis=true;BuildProjectReferences=false;ProduceReferenceAssembly=false;IntermediateOutputPath=obj/aot/"
+            Properties="Configuration=Release;PuckAotAnalysis=true;BuildProjectReferences=false;ProduceReferenceAssembly=false;EmitCompilerGeneratedFiles=false;IntermediateOutputPath=obj/aot/"
             Targets="PuckAnalyzeAot"
         />
     </Target>
