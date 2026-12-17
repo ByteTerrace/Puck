@@ -24,7 +24,10 @@ public sealed record AgentStartRequest(string Cli, string Worktree, string Promp
 /// <param name="Note">What to add to the baton, or <see langword="null"/>.</param>
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
-public sealed record AgentRelayRequest(string Cli, string? Model = null, string? Effort = null, string? Id = null, string? Note = null, int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null);
+/// <param name="Then">The legs to relay to after the next one, each only while the leg before it changed something.</param>
+/// <param name="Cycle">Whether the plan repeats until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
+/// <param name="MaxLegs">The most legs the relay runs, its first included; <see langword="null"/> for no bound.</param>
+public sealed record AgentRelayRequest(string Cli, string? Model = null, string? Effort = null, string? Id = null, string? Note = null, int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null);
 
 /// <summary>An operation's answer: the run's status, or why the operation was refused.</summary>
 /// <param name="Status">The run's status, or <see langword="null"/> when refused before there was one.</param>
@@ -40,7 +43,7 @@ public sealed record AgentAnswer(JsonObject? Status, string? Refusal);
 /// <param name="store">The run store.</param>
 /// <param name="clock">The clock every time and wait runs on.</param>
 /// <param name="launcher">The turn launcher, by default the local machine's detached supervisor launcher.</param>
-public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLauncher? launcher = null) {
+public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLauncher? launcher = null) {
     private readonly IAgentLauncher m_launcher = (launcher ?? new AgentLauncher(store: store));
     /// <summary>A run's states, as <see cref="StatusAsync"/> reports them.</summary>
     public static readonly IReadOnlyList<string> States = ["running", "succeeded", "failed", "stopped", "timed-out", "lost"];
@@ -99,7 +102,8 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLau
         var next = (request.Id ?? NextLegName(cli: cli, id: id));
 
         if (store.Run(id: next) is not null) { return Refused(why: $"a run named {next} already exists; name the next leg."); }
-        if (!store.TryWriteRelay(id: id, relay: new AgentRelayRecord(Cli: cli.Name, Effort: request.Effort, Extra: (request.Extra ?? []), Model: request.Model, Next: next, Note: request.Note, RequestedUtc: clock.GetUtcNow(), TimeoutMinutes: request.TimeoutMinutes))) {
+        if (request.Cycle && ((request.MaxLegs is null) || (request.MaxLegs < 2))) { return Refused(why: "a cycling relay needs --max-legs of 2 or more, so it ends even if no leg converges."); }
+        if (!store.TryWriteRelay(id: id, relay: new AgentRelayRecord(Cli: cli.Name, Cycle: request.Cycle, Effort: request.Effort, Extra: (request.Extra ?? []), MaxLegs: request.MaxLegs, Model: request.Model, Next: next, Note: request.Note, RequestedUtc: clock.GetUtcNow(), Then: request.Then, TimeoutMinutes: request.TimeoutMinutes))) {
             return Refused(why: $"{id} was relayed by someone else at the same time.");
         }
         // Fired here when the turn has already ended; otherwise the supervisor fires it when the turn ends. Asked just as
@@ -115,7 +119,16 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLau
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The next leg's answer, or <see langword="null"/> when there is no relay or it has already started.</returns>
     public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default) {
-        if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is not { } relay) || (store.Run(id: relay.Next) is not null)) { return null; }
+        if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is not { } relay) || (store.Run(id: relay.Next) is not null) || (store.RelayHold(id: id) is not null)) { return null; }
+        // A plan's leg fires only while the leg before it changed something, and never past the plan's most legs.
+        if (relay.WhenChanged && (await LegCommitsAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false) == 0)) {
+            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "converged"), id: id);
+            return null;
+        }
+        if ((relay.MaxLegs is { } most) && (Legs(id: id).Count >= most)) {
+            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "max-legs"), id: id);
+            return null;
+        }
         var answer = await StartAsync(cancellationToken: cancellationToken, request: new AgentStartRequest(
             Cli: relay.Cli,
             Effort: relay.Effort,
@@ -129,7 +142,35 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLau
         )).ConfigureAwait(continueOnCapturedContext: false);
 
         // Another firing that won the name is no failure.
-        return (((answer.Refusal is not null) && (store.Run(id: relay.Next) is not null)) ? null : answer);
+        if (answer.Refusal is not null) { return ((store.Run(id: relay.Next) is not null) ? null : answer); }
+        // The plan goes on from the leg just started: its next leg is the plan's first, asked of it to fire only if it
+        // changes something; a cycling plan puts the leg just fired back at the plan's end.
+        List<AgentLegSpec> plan = [.. (relay.Then ?? []), .. (relay.Cycle ? (AgentLegSpec[])[new AgentLegSpec(Cli: relay.Cli, Effort: relay.Effort, Model: relay.Model)] : [])];
+
+        if ((plan.Count > 0) && (AgentCli.Named(name: plan[0].Cli) is { } following)) {
+            store.TryWriteRelay(id: relay.Next, relay: new AgentRelayRecord(
+                Cli: following.Name,
+                Cycle: relay.Cycle,
+                Effort: plan[0].Effort,
+                Extra: [],
+                MaxLegs: relay.MaxLegs,
+                Model: plan[0].Model,
+                Next: NextLegName(cli: following, id: relay.Next),
+                Note: relay.Note,
+                RequestedUtc: clock.GetUtcNow(),
+                Then: plan[1..],
+                TimeoutMinutes: relay.TimeoutMinutes,
+                WhenChanged: true
+            ));
+        }
+        return answer;
+    }
+    // How many commits a leg made: from its start to the worktree's head, or, once a later leg started, to that leg's start.
+    private async Task<int> LegCommitsAsync(AgentRunRecord run, CancellationToken cancellationToken) {
+        if (run.BaseCommit is not { } from) { return -1; }
+        var count = await CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..HEAD"], cancellationToken: cancellationToken, repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
+
+        return (((count.ExitCode == 0) && int.TryParse(provider: System.Globalization.CultureInfo.InvariantCulture, result: out var made, s: count.Stdout.Trim())) ? made : -1);
     }
     // The relay's legs, first to last: back through each leg's predecessor, then forward through each started next leg.
     private List<AgentRunRecord> Legs(string id) {
@@ -167,12 +208,13 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLau
         }
         var baton = new System.Text.StringBuilder();
 
-        baton.Append(value: $"You are leg {legs.Count + 1} of a relay. You take this work over from {previousCli?.Product ?? previous.Cli} (run {previous.Id}), in its worktree {previous.Worktree}, on its branch. Nobody else works in it while you do.\n\n");
+        baton.Append(value: $"You are leg {legs.Count + 1} of a relay, as run {store.Relay(id: previous.Id)?.Next}. You take this work over from {previousCli?.Product ?? previous.Cli} (run {previous.Id}), in its worktree {previous.Worktree}, on its branch. Nobody else works in it while you do.\n\n");
         baton.Append(value: "You own the work now, not a review of it. Read the goal and the work as it stands (the commits below and the tree), then fix directly whatever you judge wrong and carry the work on toward the goal. Put your effort where it moves the goal, not into matters of taste. Commit as you go. When you stop, end with a hand-off for whoever comes next: what you changed and why, what you verified and how, and what remains open.\n\n");
         baton.Append(value: "If you judge that the work already meets the goal and find nothing worth changing, change nothing and say so: a leg that changes nothing ends the relay.\n\n");
         baton.Append(value: $"## The goal (the first leg's brief, run {first.Id})\n\n{goal.Trim()}\n\n");
         baton.Append(value: $"## The previous leg's hand-off (run {previous.Id}, {previous.Cli}, {state})\n\n{(handOff?.Trim() is { Length: > 0 } said ? said : "(it left no message)")}\n\n");
         baton.Append(value: $"## Commits so far ({ShortCommit(commit: first.BaseCommit)}..HEAD)\n\n{commits}\n");
+        if ((store.Relay(id: previous.Id) is { } asked) && (AgentCli.Named(name: asked.Cli)?.BatonHint is { } hint)) { baton.Append(value: $"\n## Your environment\n\n{hint}\n"); }
         if (note is { Length: > 0 }) { baton.Append(value: $"\n## A note from whoever started this leg\n\n{note.Trim()}\n"); }
         return baton.ToString();
     }
@@ -205,11 +247,13 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLau
             lastState = state;
             lastCommits = (commits ?? -1);
         }
-        var pending = ((store.Relay(id: legs[^1].Id) is { } relay) && (store.Run(id: relay.Next) is null)) ? relay : null;
+        var held = store.RelayHold(id: legs[^1].Id);
+        var pending = ((held is null) && (store.Relay(id: legs[^1].Id) is { } relay) && (store.Run(id: relay.Next) is null)) ? relay : null;
 
         return new JsonObject {
             ["legs"] = entries,
-            ["next"] = ((pending is null) ? null : new JsonObject { ["id"] = pending.Next, ["cli"] = pending.Cli, ["waiting"] = true }),
+            ["next"] = ((pending is null) ? null : new JsonObject { ["id"] = pending.Next, ["cli"] = pending.Cli, ["waiting"] = true, ["onlyIfChanged"] = pending.WhenChanged, ["then"] = new JsonArray([.. (pending.Then ?? []).Select(selector: static leg => (JsonNode)leg.ToString())]), ["cycle"] = pending.Cycle, ["maxLegs"] = pending.MaxLegs }),
+            ["held"] = held?.Reason,
             ["converged"] = ((pending is null) && (legs.Count > 1) && (lastState == "succeeded") && (lastCommits == 0)),
         };
     }
@@ -466,7 +510,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLau
         if (status["relay"] is JsonObject relay) {
             text.Append(value: '\n').Append(value: $"  relay: {string.Join(separator: " -> ", values: ((relay["legs"] as JsonArray) ?? []).Select(selector: static leg => $"{leg?["id"]} ({leg?["cli"]}, {leg?["state"]}, {leg?["commits"]?.ToString() ?? "?"} commits)"))}");
             if (relay["next"] is JsonObject next) { text.Append(value: $" -> {next["id"]} ({next["cli"]}, waiting for this turn to end)"); }
-            if (relay["converged"]?.GetValue<bool>() is true) { text.Append(value: "; converged: its last leg changed nothing"); }
+            if (relay["converged"]?.GetValue<bool>() is true) { text.Append(value: "; converged: its last leg changed nothing"); } else if (relay["held"] is { } held) { text.Append(value: $"; ended: {held}"); }
         }
         if (status["commits"] is JsonArray listed) {
             foreach (var commit in listed) { text.Append(value: '\n').Append(value: $"  commit {commit?["commit"]} {commit?["subject"]}"); }

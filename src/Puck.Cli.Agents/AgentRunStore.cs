@@ -31,7 +31,40 @@ public sealed record AgentRunRecord(string Id, string Cli, string Worktree, stri
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
 /// <param name="RequestedUtc">When the relay was asked.</param>
-public sealed record AgentRelayRecord(string Next, string Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc);
+/// <param name="Then">The legs to relay to after the next one, in order, each only while the leg before it changed
+/// something; <see langword="null"/> or empty for none.</param>
+/// <param name="Cycle">Whether the plan repeats: each leg fired goes back to the end of <paramref name="Then"/>, so the relay
+/// runs until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
+/// <param name="MaxLegs">The most legs the relay runs, the first included; <see langword="null"/> for no bound but
+/// convergence.</param>
+/// <param name="WhenChanged">Whether the relay fires only if the run's leg made a commit: true for the legs of a plan, false
+/// for a relay asked directly, which always fires.</param>
+public sealed record AgentRelayRecord(string Next, string Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false);
+
+/// <summary>One leg of a relay plan: the CLI that takes the work over, and the model and effort it is asked for.</summary>
+/// <param name="Cli">The CLI's name.</param>
+/// <param name="Model">The model, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Effort">The effort, or <see langword="null"/> for the CLI's default.</param>
+public sealed record AgentLegSpec(string Cli, string? Model = null, string? Effort = null) {
+    /// <summary>Reads a leg written <c>cli[:model[:effort]]</c>.</summary>
+    /// <param name="text">The leg.</param>
+    /// <returns>The leg, or <see langword="null"/> when it names no CLI.</returns>
+    public static AgentLegSpec? Parse(string text) {
+        var parts = text.Split(separator: ':', count: 3);
+
+        return ((AgentCli.Named(name: parts[0]) is { } cli)
+            ? new AgentLegSpec(Cli: cli.Name, Effort: ((parts.Length > 2) && (parts[2].Length > 0) ? parts[2] : null), Model: ((parts.Length > 1) && (parts[1].Length > 0) ? parts[1] : null))
+            : null);
+    }
+    /// <summary>Writes the leg as <see cref="Parse"/> reads it.</summary>
+    public override string ToString() => ((Effort is not null) ? $"{Cli}:{Model}:{Effort}" : ((Model is not null) ? $"{Cli}:{Model}" : Cli));
+}
+
+/// <summary>Why a run's relay did not fire: the run's leg changed nothing (the relay converged) or the relay ran its most
+/// legs. Written once, by the supervisor that held it.</summary>
+/// <param name="Reason"><c>converged</c> or <c>max-legs</c>.</param>
+/// <param name="HeldUtc">When it was held.</param>
+public sealed record AgentRelayHold(string Reason, DateTimeOffset HeldUtc);
 
 /// <summary>One turn's launch, written once by whoever launched it.</summary>
 /// <param name="Turn">The one-based turn number.</param>
@@ -57,7 +90,9 @@ public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string E
 /// <param name="Detail">Why, for a turn that did not simply exit.</param>
 /// <param name="PeakCommitGb">The most memory the turn's processes held together, in gigabytes, where the platform
 /// measures it; <see langword="null"/> otherwise.</param>
-public sealed record AgentEndRecord(DateTimeOffset EndedUtc, string Reason, int? ExitCode, string? Detail, double? PeakCommitGb = null);
+/// <param name="EndCommit">The worktree's commit when the turn ended, which bounds what the turn changed; <see langword="null"/>
+/// outside a git worktree, or when it was not read.</param>
+public sealed record AgentEndRecord(DateTimeOffset EndedUtc, string Reason, int? ExitCode, string? Detail, double? PeakCommitGb = null, string? EndCommit = null);
 
 /// <summary>
 /// The store of agent runs every worktree of a repository shares: one directory per run under the main checkout's
@@ -142,6 +177,10 @@ public sealed class AgentRunStore {
     }
     /// <summary>Reads the relay asked of a run, or <see langword="null"/> when none was.</summary>
     public AgentRelayRecord? Relay(string id) => Read<AgentRelayRecord>(path: FileOf(id: id, name: "relay.json"));
+    /// <summary>Reads why a run's relay was held, or <see langword="null"/> when it was not.</summary>
+    public AgentRelayHold? RelayHold(string id) => Read<AgentRelayHold>(path: FileOf(id: id, name: "relay.held.json"));
+    /// <summary>Records once why a run's relay was held.</summary>
+    public bool TryWriteRelayHold(string id, AgentRelayHold hold) => TryWriteOnce(path: FileOf(id: id, name: "relay.held.json"), value: hold);
     /// <summary>Writes the relay asked of a run, once.</summary>
     /// <returns>Whether this call wrote it; <see langword="false"/> when a relay was already asked.</returns>
     public bool TryWriteRelay(string id, AgentRelayRecord relay) => TryWriteOnce(path: FileOf(id: id, name: "relay.json"), value: relay);

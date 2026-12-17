@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using Puck.Abstractions;
@@ -8,7 +7,7 @@ namespace Puck.Cli.Agents;
 
 /// <summary>
 /// What this machine offers an agent that would hand work to another: each coding-agent CLI it has (where, which version,
-/// whether it is signed in, the models it lists and the quota it reports), the hardware and how busy it is now (cores,
+/// whether it is signed in and the models it lists), the hardware and how busy it is now (cores,
 /// memory, GPU memory, CPU load, the leases held), and the agent runs already going. It reads everything live and decides
 /// nothing: which CLI, which model and how many runs at once are the caller's choice, made from this and the work.
 /// </summary>
@@ -53,7 +52,8 @@ public static class AgentProbe {
         return report;
     }
 
-    // One CLI's report: absent, or its path, version, sign-in, models and quota, each read by the CLI itself.
+    // One CLI's report: absent, or its path, version, sign-in and models, each read by the CLI itself. It reads no quota:
+    // an agent that sees a low one backs off, while running out is the owner's to handle (another account, or waiting).
     private static async Task<JsonNode> ReadAsync(AgentCli cli, string checkout, CancellationToken cancellationToken) {
         var report = new JsonObject { ["name"] = cli.Name, ["product"] = cli.Product };
         string path;
@@ -69,7 +69,6 @@ public static class AgentProbe {
         var version = RunAsync(arguments: ["--version"], cancellationToken: cancellationToken, checkout: checkout, path: path);
         var signIn = RunAsync(arguments: cli.SignInArguments, cancellationToken: cancellationToken, checkout: checkout, path: path);
         var models = ((cli.ModelArguments is { } listing) ? RunAsync(arguments: listing, cancellationToken: cancellationToken, checkout: checkout, path: path) : null);
-        var quota = ((cli.QuotaArguments is { } usage) ? RunAsync(arguments: usage, cancellationToken: cancellationToken, checkout: checkout, path: path) : null);
 
         if (await version.ConfigureAwait(continueOnCapturedContext: false) is { ExitCode: 0 } versionResult) { report["version"] = versionResult.Stdout.Trim().Split(separator: '\n')[0].Trim(); }
         report["signedIn"] = ((await signIn.ConfigureAwait(continueOnCapturedContext: false) is { } signInResult) ? cli.SignedIn(result: signInResult) : null);
@@ -80,9 +79,6 @@ public static class AgentProbe {
                 ["efforts"] = ((model.Efforts.Count == 0) ? null : new JsonArray([.. model.Efforts.Select(selector: static effort => (JsonNode)effort)])),
                 ["defaultEffort"] = model.DefaultEffort,
             })]);
-        }
-        if ((quota is not null) && (await quota.ConfigureAwait(continueOnCapturedContext: false) is { ExitCode: 0 } quotaResult)) {
-            try { report["quota"] = JsonNode.Parse(json: quotaResult.Stdout); } catch (JsonException) { report["quota"] = quotaResult.Stdout.Trim(); }
         }
         return report;
     }

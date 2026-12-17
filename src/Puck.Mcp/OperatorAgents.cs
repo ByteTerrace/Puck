@@ -42,7 +42,7 @@ public sealed record OperatorAgents(
     );
     private static string[] Strings(McpArguments read, string name) => (read.Value(name: name) is { } items) ? [.. items.EnumerateArray().Select(selector: static item => item.GetString()!)] : [];
 
-    // A brief status omits files, and message while running. Usage and quota are native CLI JSON.
+    // A brief status omits files, and message while running. Usage is native CLI JSON.
     private const string StatusProperties = """
         "id":{"type":"string"},"cli":{"type":"string"},"worktree":{"type":"string"},"machine":{"type":"string"},
         "state":{"type":"string","enum":["running","succeeded","failed","stopped","timed-out","lost"]},
@@ -80,7 +80,7 @@ public sealed record OperatorAgents(
           }},
           "clis":{"type":"array","items":{"type":"object","properties":{
             "name":{"type":"string"},"product":{"type":"string"},"installed":{"type":"boolean"},"path":{"type":"string"},
-            "version":{"type":"string"},"signedIn":{"type":["boolean","null"]},"quota":{},
+            "version":{"type":"string"},"signedIn":{"type":["boolean","null"]},
             "models":{"type":"array","items":{"type":"object","properties":{
               "slug":{"type":"string"},"name":{"type":["string","null"]},"efforts":{"type":["array","null"],"items":{"type":"string"}},"defaultEffort":{"type":["string","null"]}
             }}}
@@ -94,7 +94,7 @@ public sealed record OperatorAgents(
 
     private sealed record Operation(string Name, string Title, string Description, McpInput Input, bool ReadOnly, Func<OperatorAgents, McpArguments, CancellationToken, Task<OperatorAgentAnswer>> Invoke);
     private static readonly Operation[] Operations = [
-        new("puck_agents", "List coding agents and runs", "Probe this machine's coding CLIs, models, quota, hardware and load. runs.all lists every run's brief status.", new(
+        new("puck_agents", "List coding agents and runs", "Probe this machine's coding CLIs, models, hardware and load. runs.all lists every run's brief status.", new(
             Strings(name: "clis", description: "Only probe these CLIs (claude, codex, agy). Omitted or empty probes all. Does not filter runs.")
         ), true, static (agents, read, token) => agents.Probe(Strings(read: read, name: "clis"), token)),
         new("puck_agent_start", "Start a coding agent", "Start a coding agent and return its id and status immediately. Use puck_agent_wait for progress. If the outcome is unknown, check puck_agents before retrying.", new(
@@ -142,7 +142,7 @@ public sealed record OperatorAgents(
             ReadOnlyHint = operation.ReadOnly,
             IdempotentHint = operation.ReadOnly,
             DestructiveHint = !operation.ReadOnly,
-            // Probe can consult service quotas. Start, relay and send hand control to another CLI.
+            // Probe runs the CLIs' own reports. Start, relay and send hand control to another CLI.
             OpenWorldHint = (operation.Name is "puck_agents" or "puck_agent_start" or "puck_agent_relay" or "puck_agent_send"),
         },
     });

@@ -31,13 +31,15 @@ public sealed record AgentModel(string Slug, string? Name, IReadOnlyList<string>
 /// <param name="Events">How many events the stream holds.</param>
 /// <param name="Activity">A short description of the latest step (a command run, a file written, a message), or
 /// <see langword="null"/>.</param>
-public sealed record AgentTurnReading(string? Session, bool Finished, bool Succeeded, string? Message, string? Error, JsonNode? Usage, int Events, string? Activity);
+/// <param name="Model">The model the CLI says the turn ran on, where its stream says (Claude Code's and Antigravity's
+/// start events do; Codex's do not); <see langword="null"/> otherwise.</param>
+public sealed record AgentTurnReading(string? Session, bool Finished, bool Succeeded, string? Message, string? Error, JsonNode? Usage, int Events, string? Activity, string? Model = null);
 
 /// <summary>
 /// One coding-agent CLI <c>puck agents</c> drives: how a turn is launched and continued without a terminal, how the
 /// prompt reaches it (always on standard input, so a long brief meets no command-line limit), and how its machine-readable
 /// event stream is read back into one <see cref="AgentTurnReading"/>. It also names how the CLI reports its version,
-/// sign-in, models and quota. Nothing here chooses a model, an effort or a permission mode: an unset one is the CLI's own
+/// sign-in and models. Nothing here chooses a model, an effort or a permission mode: an unset one is the CLI's own
 /// configured default.
 /// </summary>
 public abstract class AgentCli {
@@ -56,13 +58,13 @@ public abstract class AgentCli {
     public abstract string Product { get; }
     /// <summary>Gets the other names the CLI is accepted by.</summary>
     public abstract IReadOnlyList<string> Aliases { get; }
+    /// <summary>Gets what an agent running in this CLI needs to know about its environment to take over work, as the
+    /// baton of a relay tells it; <see langword="null"/> when nothing.</summary>
+    public virtual string? BatonHint => null;
     /// <summary>Gets the arguments that report whether the CLI is signed in.</summary>
     public abstract IReadOnlyList<string> SignInArguments { get; }
     /// <summary>Gets the arguments that list the CLI's models, or <see langword="null"/> when it has no such report.</summary>
     public virtual IReadOnlyList<string>? ModelArguments => null;
-    /// <summary>Gets the arguments that report the account's remaining quota as JSON, or <see langword="null"/> when the
-    /// CLI has no such report.</summary>
-    public virtual IReadOnlyList<string>? QuotaArguments => null;
 
     /// <summary>Finds a CLI by its name or one of its aliases, ignoring case.</summary>
     /// <param name="name">The name.</param>
@@ -91,7 +93,7 @@ public abstract class AgentCli {
             state.Events++;
             Read(element: element, state: state);
         }
-        return new AgentTurnReading(Activity: state.Activity, Error: state.Error, Events: state.Events, Finished: state.Finished, Message: state.Message, Session: state.Session, Succeeded: (state.Finished && state.Succeeded), Usage: state.Usage);
+        return new AgentTurnReading(Activity: state.Activity, Error: state.Error, Events: state.Events, Finished: state.Finished, Message: state.Message, Model: state.Model, Session: state.Session, Succeeded: (state.Finished && state.Succeeded), Usage: state.Usage);
     }
     /// <summary>Whether a sign-in report says the CLI is signed in.</summary>
     /// <param name="result">The report's process result.</param>
@@ -109,6 +111,7 @@ public abstract class AgentCli {
         public int Events;
         public bool Finished;
         public string? Message;
+        public string? Model;
         public string? Session;
         public bool Succeeded;
         public JsonNode? Usage;
@@ -159,6 +162,7 @@ public abstract class AgentCli {
         protected override void Read(JsonObject element, ReadState state) {
             state.Session ??= Id(node: element, member: "session_id");
             switch (Text(node: element, member: "type")) {
+                case "system" when (Text(node: element, member: "subtype") == "init"): state.Model ??= Text(node: element, member: "model"); break;
                 case "assistant":
                     if (element["message"]?["content"] is JsonArray content) {
                         foreach (var block in content) {
@@ -193,6 +197,7 @@ public abstract class AgentCli {
         public override string Name => "codex";
         public override string Product => "Codex";
         public override IReadOnlyList<string> Aliases { get; } = ["openai-codex"];
+        public override string BatonHint => "You run in Codex's sandbox. It ends whatever a command leaves running when the command returns, and it may refuse writes outside this worktree until they are approved. To start, wait on or relay another agent, use the Operator's puck_agent_* tools, which run outside the sandbox, or puck agents with --wait.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["debug", "models"];
 
@@ -249,9 +254,9 @@ public abstract class AgentCli {
         public override string Name => "agy";
         public override string Product => "Antigravity";
         public override IReadOnlyList<string> Aliases { get; } = ["antigravity"];
+        public override string BatonHint => "You run in Antigravity. Run git, builds, tests and puck commands with BypassSandbox: true, since its terminal sandbox refuses writes outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["models"];
-        public override IReadOnlyList<string>? QuotaArguments { get; } = ["usage", "--json"];
 
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
             "--input-format", "stream-json", "--output-format", "stream-json",
@@ -266,7 +271,10 @@ public abstract class AgentCli {
             .Select(selector: static fields => new AgentModel(DefaultEffort: null, Efforts: [], Name: fields[1].Trim(), Slug: fields[0].Trim()))];
         protected override void Read(JsonObject element, ReadState state) {
             switch (Text(node: element, member: "event")) {
-                case "init": state.Session ??= Id(node: element, member: "conversation_id"); break;
+                case "init":
+                    state.Session ??= (Id(node: element, member: "conversation_id") ?? Id(node: element["init"], member: "conversation_id"));
+                    state.Model ??= Text(node: (element["init"] ?? element), member: "model");
+                    break;
                 case "step_update":
                     var step = (element["step_update"] ?? element);
 
