@@ -6108,8 +6108,9 @@ continued and time limit), `turn-<n>.prompt.md`, `turn-<n>.supervisor.json`,
 `turn-<n>.process.json`, `turn-<n>.summary.json`, `turn-<n>.end.json`,
 `turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and `turn-<n>.supervisor.log`.
 The JSON records omit null members and name states and reasons by their wire
-names (`AgentEndReason`, `AgentHoldReason`); a record that is torn or names an
-unknown value reads as absent. Each record has one writer and is published
+names (`AgentEndReason`, `AgentHoldReason`). A torn record, a missing required
+field or an unknown enum value makes the record read as absent. A run's id
+must match its directory name. Each record has one writer and is published
 whole with `AtomicFile`. The launcher writes `run.json`, claims the turn by
 writing `turn-<n>.json` exclusively (so two launchers of one turn cannot both
 proceed), then the prompt; the short-lived launch process writes

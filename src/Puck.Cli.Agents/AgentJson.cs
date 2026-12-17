@@ -89,6 +89,7 @@ public static class AgentJson {
 [JsonSerializable(typeof(AgentRelayRecord))]
 [JsonSerializable(typeof(AgentRelayHold))]
 [JsonSourceGenerationOptions(
+    RespectRequiredConstructorParameters = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     NewLine = "\n",
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,

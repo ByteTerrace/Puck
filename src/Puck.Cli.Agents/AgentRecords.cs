@@ -54,8 +54,8 @@ public enum AgentHoldReason {
 /// <param name="RelayOf">The run this one took the work over from, as the next leg of a relay; <see langword="null"/> for a
 /// run that began its own work.</param>
 /// <param name="Defaulted">Whether the model or effort came from the repository's defaults rather than the request.</param>
-public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, string? Model, string? Effort, IReadOnlyList<string> Extra,
-    string? BaseCommit, DateTimeOffset CreatedUtc, string Machine, string? RelayOf = null, bool Defaulted = false);
+public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IReadOnlyList<string> Extra, DateTimeOffset CreatedUtc, string Machine,
+    string? Model = null, string? Effort = null, string? BaseCommit = null, string? RelayOf = null, bool Defaulted = false);
 
 /// <summary>One turn, claimed by whoever launches it before anything else of the turn is written. Its existence is the
 /// turn's: a second launcher of the same turn finds it taken.</summary>
@@ -63,7 +63,7 @@ public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, st
 /// <param name="CreatedUtc">When it was claimed, on the launcher's clock.</param>
 /// <param name="Session">The CLI session the turn continues, or <see langword="null"/> for the first turn.</param>
 /// <param name="TimeoutMinutes">The minutes after which its supervisor stops it, or <see langword="null"/> for none.</param>
-public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session, int? TimeoutMinutes);
+public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session = null, int? TimeoutMinutes = null);
 
 /// <summary>A turn's supervisor, written once by the launcher that started it.</summary>
 /// <param name="ProcessId">The supervisor process's id.</param>
@@ -88,7 +88,7 @@ public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string E
 /// measures it; <see langword="null"/> otherwise.</param>
 /// <param name="EndCommit">The worktree's commit when the turn ended, which bounds what the turn changed; <see langword="null"/>
 /// outside a git worktree.</param>
-public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reason, int? ExitCode, string? Detail, double? PeakCommitGb = null, string? EndCommit = null);
+public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reason, int? ExitCode = null, string? Detail = null, double? PeakCommitGb = null, string? EndCommit = null);
 
 /// <summary>What a turn's supervisor last published about its turn: the event stream folded through
 /// <paramref name="Through"/>, when the last line arrived, and when the supervisor last showed it lives. A reader folds only
@@ -98,7 +98,7 @@ public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reas
 /// <param name="LastEventUtc">When the stream's latest line arrived, or <see langword="null"/> before the first.</param>
 /// <param name="Through">How many bytes of the stream <paramref name="Reading"/> folds: whole lines only.</param>
 /// <param name="Reading">The stream so far.</param>
-public sealed record AgentTurnSummary(DateTimeOffset BeatUtc, DateTimeOffset? LastEventUtc, long Through, AgentTurnReading Reading);
+public sealed record AgentTurnSummary(DateTimeOffset BeatUtc, long Through, AgentTurnReading Reading, DateTimeOffset? LastEventUtc = null);
 
 /// <summary>What a run's commit range changed, kept once both ends are commits: such a range never changes.</summary>
 /// <param name="From">The range's first commit, excluded.</param>
@@ -126,8 +126,9 @@ public sealed record AgentChangeRecord(string From, string To, int Commits, int 
 /// <param name="WhenChanged">Whether a successful leg needs a commit to advance the plan.</param>
 /// <param name="AfterEnd">Whether the caller asked once the turn had ended and could see the outcome. Such a request
 /// fires regardless of that outcome.</param>
-public sealed record AgentRelayRecord(string Next, AgentCli Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra,
-    DateTimeOffset RequestedUtc, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false, bool AfterEnd = false);
+public sealed record AgentRelayRecord(string Next, AgentCli Cli, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc,
+    string? Model = null, string? Effort = null, string? Note = null, int? TimeoutMinutes = null, IReadOnlyList<AgentLegSpec>? Then = null,
+    bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false, bool AfterEnd = false);
 
 /// <summary>Why a run's relay did not fire. Written once, by whoever held it.</summary>
 /// <param name="Reason">Why.</param>

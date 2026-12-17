@@ -42,8 +42,8 @@ public readonly record struct AgentTokens(long Input, long Output);
 /// start events do; Codex's do not); <see langword="null"/> otherwise.</param>
 /// <param name="Exhausted">What the provider said when it refused the turn for its account, where the stream says so in an
 /// event of its own (a rejected rate limit, an HTTP 429); <see langword="null"/> otherwise.</param>
-public sealed record AgentTurnReading(string? Session, bool Finished, bool Succeeded, string? Message, string? Error, JsonElement? Usage,
-    int Events, string? Activity, string? Model = null, string? Exhausted = null) {
+public sealed record AgentTurnReading(bool Finished, bool Succeeded, int Events, string? Session = null, string? Message = null, string? Error = null,
+    JsonElement? Usage = null, string? Activity = null, string? Model = null, string? Exhausted = null) {
     /// <summary>The reading of a stream with no events.</summary>
     public static readonly AgentTurnReading Empty = new(Activity: null, Error: null, Events: 0, Finished: false, Message: null, Session: null, Succeeded: false, Usage: null);
 

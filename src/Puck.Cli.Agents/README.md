@@ -34,7 +34,8 @@ same metadata (`AgentJson.StatusSchema`, `ProbeSchema`, `StatsSchema`) and
 handed to the adapter with its operations, so a tool's advertised schema and its
 answers come from one definition. `AgentContractLawTests` validates every kind
 of answer against its schema. The store's own records use a separate context
-(`AgentStoreContext`) that leaves nulls out.
+(`AgentStoreContext`) that leaves nulls out and requires every constructor
+argument without a default. A run record must name its own directory.
 
 ## Reading a turn
 

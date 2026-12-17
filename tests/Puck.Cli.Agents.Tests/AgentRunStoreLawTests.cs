@@ -14,6 +14,32 @@ public sealed class AgentRunStoreLawTests {
     private static AgentTurnRecord Claim(int turn, string? session = null) => new(CreatedUtc: DateTimeOffset.UtcNow, Session: session, TimeoutMinutes: null, Turn: turn);
 
     [Fact]
+    public void A_record_that_names_a_different_directory_is_no_run() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        Assert.True(store.TryCreate(run: scratch.Run(id: "original")));
+        Directory.Move(sourceDirName: store.RunDirectory(id: "original"), destDirName: store.RunDirectory(id: "copy"));
+
+        Assert.Null(store.Run(id: "copy"));
+        Assert.Empty(store.Runs());
+    }
+
+    [Fact]
+    public void Incomplete_records_cannot_supply_a_default_end_reason_or_hide_a_stream() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        scratch.Claim(cli: "codex", id: "lane", turn: 1);
+        scratch.Events(cli: "codex", id: "lane", stream: "first", turn: 1);
+        File.WriteAllText(path: store.FileOf(id: "lane", name: "turn-1.end.json"), contents: """{"endedUtc":"2026-01-01T00:00:00Z"}""");
+        File.WriteAllText(path: store.FileOf(id: "lane", name: "turn-1.summary.json"), contents: """{"beatUtc":"2026-01-01T00:00:00Z","through":99999}""");
+
+        Assert.Null(store.End(id: "lane", turn: 1));
+        Assert.Null(store.Summary(id: "lane", turn: 1));
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store);
+        Assert.Equal(AgentStreams.CodexSession, Assert.Single(runs.List(cancellationToken: TestContext.Current.CancellationToken, running: true)).Session);
+    }
+
+    [Fact]
     public void A_run_is_created_once() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;

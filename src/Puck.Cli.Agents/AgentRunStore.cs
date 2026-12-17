@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 
+using Puck.Abstractions;
 using Puck.Confinement;
 
 namespace Puck.Cli.Agents;
@@ -39,7 +40,9 @@ public sealed class AgentRunStore(string root) {
         id.All(predicate: static c => (char.IsAsciiLetterOrDigit(c: c) || c is '-' or '_' or '.')));
 
     /// <summary>The directory of the run <paramref name="id"/>.</summary>
-    public string RunDirectory(string id) => Path.Combine(path1: Root, path2: id);
+    public string RunDirectory(string id) => (IsValidId(id: id)
+        ? Path.Combine(path1: Root, path2: id)
+        : throw new ArgumentException(message: AgentRefusals.InvalidId(id: id), paramName: nameof(id)));
     /// <summary>The path of one of a run's files.</summary>
     public string FileOf(string id, string name) => Path.Combine(path1: RunDirectory(id: id), path2: name);
     /// <summary>The prompt file of a turn.</summary>
@@ -70,9 +73,15 @@ public sealed class AgentRunStore(string root) {
         return TryWriteOnce(path: FileOf(id: run.Id, name: RunFile), type: AgentStoreContext.Default.AgentRunRecord, value: run);
     }
     /// <summary>Reads a run's record.</summary>
-    public AgentRunRecord? Run(string id) => (IsValidId(id: id) ? Read(path: FileOf(id: id, name: RunFile), type: AgentStoreContext.Default.AgentRunRecord) : null);
+    public AgentRunRecord? Run(string id) {
+        if (!IsValidId(id: id)) { return null; }
+        var run = Read(path: FileOf(id: id, name: RunFile), type: AgentStoreContext.Default.AgentRunRecord);
+
+        // A record copied to the wrong directory must never direct an operation at a different run.
+        return (((run is not null) && PuckPaths.Comparer.Equals(x: run.Id, y: id)) ? run : null);
+    }
     /// <summary>Removes a run's directory and everything in it.</summary>
-    public void Remove(string id) => ConfinedDirectory.RemoveTree(path: RunDirectory(id: id));
+    internal void Remove(string id) => ConfinedDirectory.RemoveTree(path: RunDirectory(id: id));
 
     /// <summary>The highest turn claimed so far, or 0. Turns are counted in order, so a stray later claim past a gap is no
     /// turn.</summary>
@@ -121,7 +130,8 @@ public sealed class AgentRunStore(string root) {
         value: end
     );
     /// <summary>Reads what a turn's supervisor last published about it.</summary>
-    public AgentTurnSummary? Summary(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "summary.json"), type: AgentStoreContext.Default.AgentTurnSummary);
+    public AgentTurnSummary? Summary(string id, int turn) =>
+        (Read(path: TurnFile(id: id, turn: turn, suffix: "summary.json"), type: AgentStoreContext.Default.AgentTurnSummary) is { Through: >= 0 } summary) ? summary : null;
     /// <summary>Publishes what a turn's supervisor knows of it, replacing what it published before; only the supervisor
     /// writes it.</summary>
     /// <exception cref="IOException">The summary could not be published; the previous one stands.</exception>
@@ -161,21 +171,9 @@ public sealed class AgentRunStore(string root) {
         if (replace is null) { return TryWriteOnce(path: path, type: AgentStoreContext.Default.AgentRelayRecord, value: relay); }
         // Retries are serialized across processes, and relay.json stays present throughout, so a fresh request cannot
         // claim the run between archiving the old request and publishing its replacement.
-        FileStream gate;
+        var gate = FileLock.TryAcquire(path: FileOf(id: id, name: "relay.lock"));
 
-        try {
-            gate = new FileStream(
-                access: FileAccess.ReadWrite,
-                bufferSize: 1,
-                mode: FileMode.OpenOrCreate,
-                options: FileOptions.DeleteOnClose,
-                path: FileOf(id: id, name: "relay.lock"),
-                share: FileShare.None
-            );
-        } catch (IOException) {
-            // Another retry holds the gate: it wins.
-            return false;
-        }
+        if (gate is null) { return false; }
         using (gate) {
             if (RelayHold(id: id) != replace) { return false; }
             using var pending = AtomicFile.StageAllBytes(bytes: JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: AgentStoreContext.Default.AgentRelayRecord, value: relay), path: path);
