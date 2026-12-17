@@ -9,8 +9,8 @@ namespace Puck.Cli.Agents;
 /// <param name="Id">The run's name, unique in the store.</param>
 /// <param name="Cli">The CLI's <see cref="AgentCli.Name"/>.</param>
 /// <param name="Worktree">The directory the agent works in.</param>
-/// <param name="Model">The model asked for, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">The effort asked for, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">The model asked for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">The effort asked for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Extra">The further CLI arguments every turn passes.</param>
 /// <param name="BaseCommit">The worktree's commit when the run started, which its commits are counted from, or
 /// <see langword="null"/> outside a git worktree.</param>
@@ -26,8 +26,8 @@ public sealed record AgentRunRecord(string Id, string Cli, string Worktree, stri
 /// fixed here, so a second firing finds it taken).</summary>
 /// <param name="Next">The next leg's run name.</param>
 /// <param name="Cli">The next leg's CLI.</param>
-/// <param name="Model">Its model, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">Its effort, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">Its model, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">Its effort, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Note">What the asker adds to the baton, or <see langword="null"/>.</param>
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
@@ -44,8 +44,8 @@ public sealed record AgentRelayRecord(string Next, string Cli, string? Model, st
 
 /// <summary>One leg of a relay plan: the CLI that takes the work over, and the model and effort it is asked for.</summary>
 /// <param name="Cli">The CLI's name.</param>
-/// <param name="Model">The model, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">The effort, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">The model, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">The effort, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 public sealed record AgentLegSpec(string Cli, string? Model = null, string? Effort = null) {
     /// <summary>Reads a leg written <c>cli[:model[:effort]]</c>.</summary>
     /// <param name="text">The leg.</param>

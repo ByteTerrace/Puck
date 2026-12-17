@@ -31,8 +31,8 @@ public sealed record OperatorAgents(
     internal const string Lifetime = "Agent runs outlive the client, adapter and updates. Any process in this repository can read or drive them by id across sessions and worktrees.";
     private const int DefaultWaitMilliseconds = 20_000;
     private static readonly McpParameter Cli = McpParameter.Text(name: "cli", description: "Coding CLI (claude, codex or agy).", required: true);
-    private static readonly McpParameter Model = McpParameter.Text(name: "model", description: "Model name. Defaults to the CLI's configured model.");
-    private static readonly McpParameter Effort = McpParameter.Text(name: "effort", description: "Reasoning effort. Defaults to the CLI's configured effort.");
+    private static readonly McpParameter Model = McpParameter.Text(name: "model", description: "Model name. When omitted, takes the repository's default (.agents/puck-agents.json, its family's newest model), else the CLI's configured model.");
+    private static readonly McpParameter Effort = McpParameter.Text(name: "effort", description: "Reasoning effort. When omitted, takes the repository's default (.agents/puck-agents.json), else the CLI's configured effort.");
     private static readonly McpParameter Args = Strings(name: "args", description: "Arguments after -- in puck agents, one string per argument. Passed verbatim on every turn of the new run, including options. Omit the separator.");
     private static readonly McpParameter Id = McpParameter.Text(name: "id", description: "Run id from puck_agents or puck_agent_start.", required: true);
     private static readonly McpParameter Prompt = McpParameter.Text(name: "prompt", description: "The turn's prompt, delivered on standard input.", required: true);
@@ -90,7 +90,10 @@ public sealed record OperatorAgents(
             "version":{"type":"string"},"signedIn":{"type":["boolean","null"]},
             "models":{"type":"array","items":{"type":"object","properties":{
               "slug":{"type":"string"},"name":{"type":["string","null"]},"efforts":{"type":["array","null"],"items":{"type":"string"}},"defaultEffort":{"type":["string","null"]}
-            }}}
+            }}},
+            "default":{"type":"object","properties":{
+              "family":{"type":["string","null"]},"model":{"type":["string","null"]},"effort":{"type":["string","null"]}
+            }}
           },"required":["name","product","installed"]}},
           "runs":{"type":"object","properties":{
             "store":{"type":"string"},"running":{"type":"array","items":{"type":"object","required":["id","cli","worktree","machine"]}},
@@ -99,7 +102,7 @@ public sealed record OperatorAgents(
         },"required":["machine","clis","runs"]}
         """);
 
-    // Stats counts each run under the model and effort it was asked for, or default; tokens are each CLI's own counts.
+    // Stats counts each run under the model its CLI's stream reported, else the one it was asked for, else default; tokens are each CLI's own counts.
     private static readonly JsonElement StatsOutput = McpOutput.Schema(schema: """
         {"type":"object","properties":{
           "store":{"type":"string"},
@@ -123,7 +126,7 @@ public sealed record OperatorAgents(
 
     private sealed record Operation(string Name, string Title, string Description, McpInput Input, bool ReadOnly, Func<OperatorAgents, McpArguments, CancellationToken, Task<OperatorAgentAnswer>> Invoke);
     private static readonly Operation[] Operations = [
-        new("puck_agents", "List coding agents and runs", "Probe this machine's coding CLIs, models, hardware and load. runs.all lists every run's brief status.", new(
+        new("puck_agents", "List coding agents and runs", "Probe this machine's coding CLIs, repository defaults, models, hardware and load. runs.all lists every run's brief status.", new(
             Strings(name: "clis", description: "Only probe these CLIs (claude, codex, agy). Omitted or empty probes all. Does not filter runs.")
         ), true, static (agents, read, token) => agents.Probe(Strings(read: read, name: "clis"), token)),
         new("puck_agent_start", "Start a coding agent", "Start a coding agent and return its id and status immediately. Use puck_agent_wait for progress. If the outcome is unknown, check puck_agents before retrying.", new(

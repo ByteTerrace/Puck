@@ -37,8 +37,9 @@ public static class AgentsCommand {
             worktree), and reads the CLI's own event stream back into one status: running, succeeded, failed,
             stopped, timed-out or lost (its supervisor gone with no end recorded). Succeeded means the CLI's own
             end-of-turn event reported success, not merely that it exited 0.
-            Nothing here picks a CLI, a model, an effort or a permission mode: an unset model or effort is the
-            CLI's configured default, and each CLI runs under its own configuration for the worktree.
+            An unset model or effort takes the repository's default (.agents/puck-agents.json, its family
+            resolved to the newest listed model), else the CLI's configured default; nothing else picks a CLI,
+            model, effort or permission mode, and each CLI runs under its own configuration for the worktree.
             The prompt always travels on the CLI's standard input, so a long brief meets no command-line limit.
             Inside a sandbox that ends a command's processes when it returns, use the Operator's puck_agent_*
             tools, whose server runs outside it, or pass --wait to keep the command alive for the turn.
@@ -49,13 +50,14 @@ public static class AgentsCommand {
     private static Command Probe() {
         var cliOption = new Option<string[]>(name: "--cli") { Description = "Read only these CLIs (claude, codex, agy); repeatable. Every CLI by default.", AllowMultipleArgumentsPerToken = true };
         var jsonOption = CliOptions.Json(description: "Write the report as one JSON object.");
-        var command = new Command(description: "Report this machine for handing out work: each agent CLI (installed, version, signed in, models), the hardware and its load, and the runs going.", name: "probe") { cliOption, jsonOption };
+        var command = new Command(description: "Report this machine for handing out work: each agent CLI (installed, version, signed in, models, repository default), the hardware and its load, and the runs going.", name: "probe") { cliOption, jsonOption };
 
         command.Detail(detail: """
             Use: puck agents probe [--cli <name>]... [--json]
             Reads everything live: each CLI by running its own version, sign-in and model reports
             (codex debug models, agy models; Claude Code lists no models: its --model takes
-            an alias such as opus or sonnet, or a full name), the machine's cores, memory, GPU memory, CPU load
+            an alias such as opus or sonnet, or a full name) and its resolved repository default
+            (.agents/puck-agents.json), the machine's cores, memory, GPU memory, CPU load
             and held leases, and the runs whose turn is running. It decides nothing.
             Exit codes: 0 printed; 2 refused (an unknown --cli).
             """);

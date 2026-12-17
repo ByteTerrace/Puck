@@ -87,4 +87,38 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal((1, 2), (one["commits"]!.GetValue<int>(), one["linesChanged"]!.GetValue<int>()));
         Assert.Null(one["followedBy"]);
     }
+
+    [Fact]
+    public async Task A_runs_followedBy_counts_its_successors_changes_up_to_its_own_end_commit() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        checkout.Write(name: "file", text: "fixed");
+        var firstEnd = checkout.Commit(message: "fix it");
+
+        File.WriteAllText(path: store.EventsOf(id: "one", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
+        Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null, EndCommit: firstEnd)));
+        StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        checkout.Write(name: "file", text: "refined");
+        var secondEnd = checkout.Commit(message: "refine it");
+
+        File.WriteAllText(path: store.EventsOf(id: "two", turn: 1), contents: AgentStreams.Text(cli: "codex", name: "first"));
+        Assert.True(store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null, EndCommit: secondEnd)));
+        // Committed by hand after the successor ended: neither run's.
+        checkout.Write(name: "other", text: "later");
+        checkout.Commit(message: "by hand");
+        var report = await runs.StatsAsync(cancellationToken: Token);
+        var one = Row(report: report, id: "one");
+        var two = Row(report: report, id: "two");
+        var claude = Group(report: report, cli: "claude");
+
+        Assert.Equal((1, 2), (two["commits"]!.GetValue<int>(), two["linesChanged"]!.GetValue<int>()));
+        Assert.Equal(("two", 1, 2), (one["followedBy"]!["id"]!.GetValue<string>(), one["followedBy"]!["commits"]!.GetValue<int>(), one["followedBy"]!["linesChanged"]!.GetValue<int>()));
+        Assert.Equal(2, claude["linesChangedAfter"]!.GetValue<int>());
+    }
 }

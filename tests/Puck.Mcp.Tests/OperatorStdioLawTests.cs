@@ -263,7 +263,14 @@ public sealed class OperatorStdioLawTests {
                     } else if (tool.Name == "puck_agents") {
                         Assert.True(properties.TryGetProperty("machine", out _));
                         Assert.True(properties.TryGetProperty("clis", out _));
-                        Assert.False(properties.GetProperty("clis").GetProperty("items").GetProperty("properties").TryGetProperty("quota", out _));
+                        var cliProperties = properties.GetProperty("clis").GetProperty("items").GetProperty("properties");
+
+                        Assert.False(cliProperties.TryGetProperty("quota", out _));
+                        var defaultProperties = cliProperties.GetProperty("default").GetProperty("properties");
+
+                        Assert.True(defaultProperties.TryGetProperty("family", out _));
+                        Assert.True(defaultProperties.TryGetProperty("model", out _));
+                        Assert.True(defaultProperties.TryGetProperty("effort", out _));
                         properties = properties.GetProperty("runs").GetProperty("properties").GetProperty("all").GetProperty("items").GetProperty("properties");
                     } else {
                         Assert.True(properties.TryGetProperty("files", out _));
@@ -286,7 +293,11 @@ public sealed class OperatorStdioLawTests {
                 Assert.Equal(["cli", "prompt"], tools["puck_agent_start"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
                 Assert.Equal(["id", "cli"], tools["puck_agent_relay"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
                 foreach (var name in new[] { "puck_agent_start", "puck_agent_relay" }) {
-                    Assert.Contains("after --", tools[name].InputSchema.GetProperty("properties").GetProperty("args").GetProperty("description").GetString());
+                    var toolProperties = tools[name].InputSchema.GetProperty("properties");
+
+                    Assert.Contains("after --", toolProperties.GetProperty("args").GetProperty("description").GetString());
+                    Assert.Contains(".agents/puck-agents.json", toolProperties.GetProperty("model").GetProperty("description").GetString());
+                    Assert.Contains(".agents/puck-agents.json", toolProperties.GetProperty("effort").GetProperty("description").GetString());
                 }
                 var plan = tools["puck_agent_relay"].InputSchema.GetProperty("properties");
 

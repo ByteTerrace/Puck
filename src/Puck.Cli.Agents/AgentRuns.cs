@@ -8,8 +8,8 @@ namespace Puck.Cli.Agents;
 /// <param name="Cli">The CLI's name or alias.</param>
 /// <param name="Worktree">The directory the agent works in.</param>
 /// <param name="Prompt">The first turn's prompt.</param>
-/// <param name="Model">The model to ask for, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">The effort to ask for, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">The model to ask for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">The effort to ask for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Id">The run's name, or <see langword="null"/> to name it from the CLI and the time.</param>
 /// <param name="TimeoutMinutes">When the supervisor stops each turn, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments every turn passes.</param>
@@ -18,8 +18,8 @@ public sealed record AgentStartRequest(string Cli, string Worktree, string Promp
 
 /// <summary>A request to hand a run's work to another CLI as the next leg of a relay.</summary>
 /// <param name="Cli">The next leg's CLI's name or alias.</param>
-/// <param name="Model">Its model, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">Its effort, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">Its model, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">Its effort, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Id">The next leg's run name, or <see langword="null"/> to name it from this run and the CLI.</param>
 /// <param name="Note">What to add to the baton, or <see langword="null"/>.</param>
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>

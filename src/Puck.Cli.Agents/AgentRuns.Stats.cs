@@ -16,6 +16,8 @@ public sealed partial class AgentRuns {
     public async Task<JsonObject> StatsAsync(CancellationToken cancellationToken = default) {
         var records = store.Ids().Select(selector: id => store.Run(id: id)).OfType<AgentRunRecord>().ToList();
         var rows = new List<JsonObject>();
+        var ownById = new Dictionary<string, (int Commits, int Lines)?>(comparer: StringComparer.Ordinal);
+        var followUps = new List<(JsonObject Row, AgentRunRecord After)>();
 
         foreach (var run in records) {
             cancellationToken.ThrowIfCancellationRequested();
@@ -58,13 +60,14 @@ public sealed partial class AgentRuns {
                 ["createdUtc"] = run.CreatedUtc,
             };
 
-            if (after is not null) {
-                var later = store.Run(id: after.Id);
-                var next = ((later is null) ? null : await ChangeAsync(cancellationToken: cancellationToken, from: later.BaseCommit, to: (records.Where(predicate: other => (other.Id != later.Id) && string.Equals(a: other.Worktree, b: later.Worktree, comparisonType: StringComparison.OrdinalIgnoreCase) && (other.CreatedUtc > later.CreatedUtc)).MinBy(keySelector: static other => other.CreatedUtc)?.BaseCommit ?? "HEAD"), worktree: later.Worktree).ConfigureAwait(continueOnCapturedContext: false));
-
-                row["followedBy"] = new JsonObject { ["id"] = after.Id, ["cli"] = after.Cli, ["commits"] = next?.Commits, ["linesChanged"] = next?.Lines };
-            }
+            ownById[run.Id] = own;
+            if (after is not null) { followUps.Add(item: (row, after)); }
             rows.Add(item: row);
+        }
+        foreach (var (row, after) in followUps) {
+            var next = ownById.GetValueOrDefault(key: after.Id);
+
+            row["followedBy"] = new JsonObject { ["id"] = after.Id, ["cli"] = after.Cli, ["commits"] = next?.Commits, ["linesChanged"] = next?.Lines };
         }
         var groups = new JsonArray();
 
