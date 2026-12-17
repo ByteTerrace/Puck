@@ -58,7 +58,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
             if (request.Id is not null) { return Refused(why: $"a run named {request.Id} already exists; name another or continue it with send."); }
             run = run with { Id = $"{id}-{suffix}" };
         }
-        return await LaunchAsync(cancellationToken: cancellationToken, cli: cli, prompt: request.Prompt, run: run, session: null, timeoutMinutes: request.TimeoutMinutes, turn: 1).ConfigureAwait(continueOnCapturedContext: false);
+        return await LaunchAsync(cancellationToken: cancellationToken, prompt: request.Prompt, run: run, session: null, timeoutMinutes: request.TimeoutMinutes, turn: 1).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Continues a run with another turn in the same CLI session.</summary>
     /// <param name="id">The run.</param>
@@ -76,7 +76,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         var session = Enumerable.Range(start: 1, count: last).Select(selector: turn => Reading(cli: cli, id: id, turn: turn).Session).FirstOrDefault(predicate: static found => (found is not null));
 
         if (session is null) { return Refused(why: $"{id} never reported a session to continue; start a new run instead."); }
-        return await LaunchAsync(cancellationToken: cancellationToken, cli: cli, prompt: prompt, run: run, session: session, timeoutMinutes: timeoutMinutes, turn: (last + 1)).ConfigureAwait(continueOnCapturedContext: false);
+        return await LaunchAsync(cancellationToken: cancellationToken, prompt: prompt, run: run, session: session, timeoutMinutes: timeoutMinutes, turn: (last + 1)).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Stops a run's running turn: records it stopped, then ends the agent's whole process tree and its supervisor.</summary>
     /// <param name="id">The run.</param>
@@ -203,7 +203,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
     }
 
     // Records a turn's prompt, starts its detached supervisor, then records the launch.
-    private async Task<AgentAnswer> LaunchAsync(AgentCli cli, AgentRunRecord run, int turn, string prompt, string? session, int? timeoutMinutes, CancellationToken cancellationToken) {
+    private async Task<AgentAnswer> LaunchAsync(AgentRunRecord run, int turn, string prompt, string? session, int? timeoutMinutes, CancellationToken cancellationToken) {
         var promptPath = store.PromptOf(id: run.Id, turn: turn);
 
         try {
@@ -214,20 +214,19 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         } catch (IOException) when (File.Exists(path: promptPath)) {
             return Refused(why: $"turn {turn} of {run.Id} was launched by someone else at the same time.");
         }
-        string[] supervise = ["agents", "supervise", run.Id, "--turn", turn.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--store", store.Root,
-            .. ((session is null) ? (string[])[] : ["--session", session]),
-            .. ((timeoutMinutes is { } minutes) ? (string[])["--timeout", minutes.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : [])];
-        DetachedStart started;
-
         try {
-            var (executable, arguments) = Self(arguments: supervise);
+            // A worker can be forcibly retired with Kill(entireProcessTree: true). Breaking away from a job
+            // does not sever that parent chain. Wait for a short-lived launcher to start and record the
+            // supervisor, then exit, so the supervisor is no longer in the worker's tree when we answer.
+            var (executable, arguments) = Self(arguments: AgentSupervisor.Arguments(store: store, id: run.Id, turn: turn, session: session, timeoutMinutes: timeoutMinutes));
+            var launch = await ChildProcess.RunAsync(arguments: [.. arguments, "--launch"], fileName: executable, input: string.Empty,
+                workingDirectory: run.Worktree, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
 
-            started = DetachedProcess.Start(arguments: arguments, fileName: executable, workingDirectory: run.Worktree);
+            if (store.Turn(id: run.Id, turn: turn) is null) { throw new IOException(message: $"launcher exited {launch.ExitCode} without recording the turn: {launch.Stderr.Trim()}"); }
         } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) {
             store.TryWriteEnd(end: new AgentEndRecord(Detail: $"the supervisor did not start: {exception.Message}", EndedUtc: clock.GetUtcNow(), ExitCode: null, Reason: "not-started"), id: run.Id, turn: turn);
             return Refused(why: $"the supervisor did not start: {exception.Message}");
         }
-        store.TryWriteTurn(id: run.Id, turn: new AgentTurnRecord(CreatedUtc: clock.GetUtcNow(), Detached: started.Detached, Session: session, SupervisorId: started.ProcessId, SupervisorStartTicks: started.StartTicks, TimeoutMinutes: timeoutMinutes, Turn: turn));
         return await AnswerAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
     }
     private async Task<AgentAnswer> AnswerAsync(string id, CancellationToken cancellationToken = default) {
@@ -294,7 +293,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
             return false;
         }
     }
-    private static void Kill(int processId, long startTicks) {
+    internal static void Kill(int processId, long startTicks) {
         try {
             using var process = Process.GetProcessById(processId: processId);
 

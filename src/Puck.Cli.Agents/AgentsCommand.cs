@@ -239,17 +239,21 @@ public static class AgentsCommand {
         var storeOption = new Option<string>(name: "--store") { Required = true };
         var sessionOption = new Option<string?>(name: "--session");
         var timeoutOption = new Option<int?>(name: "--timeout");
-        var command = new Command(description: "Run one turn of a run to its end (started by puck agents; not for direct use).", name: "supervise") { idArgument, turnOption, storeOption, sessionOption, timeoutOption };
+        var launchOption = new Option<bool>(name: "--launch");
+        var command = new Command(description: "Run one turn of a run to its end (started by puck agents; not for direct use).", name: "supervise") { idArgument, turnOption, storeOption, sessionOption, timeoutOption, launchOption };
 
         command.Hidden = true;
-        command.SetAction(action: (result, _) => AgentSupervisor.RunAsync(
-            clock: clock,
-            id: result.GetValue(argument: idArgument)!,
-            session: result.GetValue(option: sessionOption),
-            store: new AgentRunStore(root: result.GetValue(option: storeOption)!),
-            timeoutMinutes: result.GetValue(option: timeoutOption),
-            turn: result.GetValue(option: turnOption)
-        ));
+        command.SetAction(action: (result, _) => {
+            var id = result.GetValue(argument: idArgument)!;
+            var store = new AgentRunStore(root: result.GetValue(option: storeOption)!);
+            var turn = result.GetValue(option: turnOption);
+            var session = result.GetValue(option: sessionOption);
+            var minutes = result.GetValue(option: timeoutOption);
+
+            return (result.GetValue(option: launchOption)
+                ? Task.FromResult(result: AgentSupervisor.Launch(clock: clock, id: id, session: session, store: store, timeoutMinutes: minutes, turn: turn))
+                : AgentSupervisor.RunAsync(clock: clock, id: id, session: session, store: store, timeoutMinutes: minutes, turn: turn));
+        });
         return command;
     }
 
