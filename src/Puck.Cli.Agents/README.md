@@ -56,8 +56,11 @@ outlive the turn when enclosing jobs permit it. `DetachedProcess` reports
 The supervisor beats every 30 seconds. A heartbeat younger than 90 seconds
 keeps a turn with no end record running even where its PID is invisible.
 A CLI still running 60 seconds after its end event is ended with its tree.
-The event determines success on exit. A separate `--timeout-minutes` limit
-records `timed-out` if it wins. During turn waits, `wait` and `--wait` print
+The event determines success on exit. Turns have no time limit by default.
+An explicit `--timeout-minutes` records `timed-out` if it wins. Full and
+brief status report `quietMinutes` since the running turn's last event
+stream write, or since launch before the stream exists. The caller decides
+whether a long quiet warrants stopping the turn. During turn waits, `wait` and `--wait` print
 progress to standard error every 30 seconds, leaving stdout for the result.
 
 ## Documentation

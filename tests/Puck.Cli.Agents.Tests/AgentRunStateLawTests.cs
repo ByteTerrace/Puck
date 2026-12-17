@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json.Nodes;
 
+using Puck.Testing;
+
 using Xunit;
 
 namespace Puck.Cli.Agents.Tests;
@@ -79,6 +81,34 @@ public sealed class AgentRunStateLawTests {
 
         Assert.Equal("lost", Field(status: await StatusAsync(runs: later, id: "lane"), name: "state"));
         Assert.Empty(await later.ListAsync(cancellationToken: Token, running: true));
+    }
+    [Fact]
+    public async Task Quiet_time_tracks_the_latest_event_independently_of_the_heartbeat_and_never_ends_a_turn() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+
+        Launch(scratch: scratch, id: "lane", supervisor: (int.MaxValue, 0), turn: 1);
+        var launch = store.Turn(id: "lane", turn: 1)!;
+        var clock = new VirtualClock(start: launch.CreatedUtc);
+        var runs = new AgentRuns(clock: clock, store: store);
+        var events = store.EventsOf(id: "lane", turn: 1);
+
+        Assert.Null(launch.TimeoutMinutes);
+        clock.Advance(by: TimeSpan.FromHours(hours: 24));
+        store.Beat(id: "lane", turn: 1, at: clock.GetUtcNow());
+        File.SetLastWriteTimeUtc(path: store.HeartbeatOf(id: "lane", turn: 1), lastWriteTimeUtc: clock.GetUtcNow().UtcDateTime);
+        var quiet = Assert.Single(await runs.ListAsync(cancellationToken: Token, running: true));
+
+        Assert.Equal(1440, quiet["quietMinutes"]!.GetValue<double>());
+        Assert.Contains("quiet 1440 min", AgentRuns.Describe(status: quiet));
+        File.WriteAllText(path: events, contents: AgentStreams.Text(cli: "claude", name: "first"));
+        File.SetLastWriteTimeUtc(path: events, lastWriteTimeUtc: clock.GetUtcNow().UtcDateTime.AddSeconds(value: -19));
+        var recent = await StatusAsync(runs: runs, id: "lane");
+
+        Assert.Equal(0.3, recent["quietMinutes"]!.GetValue<double>());
+        Assert.DoesNotContain("quiet ", AgentRuns.Describe(status: recent));
+        End(store: store, id: "lane", turn: 1, reason: "exited", exitCode: 0);
+        Assert.Null((await StatusAsync(runs: runs, id: "lane"))["quietMinutes"]);
     }
     [Fact]
     public async Task A_turn_whose_supervisor_is_gone_with_no_end_is_lost() {

@@ -479,8 +479,15 @@ The session owns no agent runs. Closing it leaves them running.
 | `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Starts another turn in the same CLI session after the last turn ends and returns its status immediately. |
 | `puck_agent_stop` | Required `id`. | Stops the running turn and its process tree and returns the status. Completed turns, worktrees and logs are kept. |
 
-The supervisor applies `timeoutMinutes` to the requested turn only. Omit it
-for no limit. When `model` or `effort` is omitted on `puck_agent_start` or
+Turns have no time limit by default. An explicit `timeoutMinutes` bounds
+the requested turn, or the first turn of each leg a plan launches. A later
+`puck_agent_send` has its own limit if supplied. The wait tool's `timeoutMs`
+only bounds the call. Full and brief status report `quietMinutes` since
+the running turn's last event stream write, counting from launch before
+the stream exists. The field is null when unavailable or ended. Only the
+caller judges whether a long quiet warrants stopping the turn.
+
+When `model` or `effort` is omitted on `puck_agent_start` or
 `puck_agent_relay`, the run resolves the repository's default in
 `.agents/puck-agents.json` (its family's newest listed model at launch), else the
 CLI's configured default. Each status includes the CLI name, `id`, `worktree`, `turn` and `state`

@@ -65,6 +65,20 @@ committed, what the run after them changed and how many relay legs converged.
 Runs that shared a worktree at once are left out of change totals. It recommends
 nothing.
 
+Turns have no time limit by default. A long quiet can mean a stuck agent or
+a slow build. `quietMinutes` in full and brief status measures the time since
+the running turn's last event. The heartbeat only says the supervisor lives.
+The caller can compare activity and logs with the work in progress before
+deciding whether to stop it. A bounded wait leaves the turn alone.
+
+For large work, Codex's `gpt-6.3-astra` offers `--effort persistent` as an
+explicit choice. It costs more tokens and can spend up to 24 hours in one
+turn, improving and verifying the result and sleeping between checks. It can
+also take on follow-up work beyond the goal. A clear scope and stopping
+point in the goal matter here. Leave the turn unlimited or allow at least
+1,440 minutes with `--timeout-minutes`. A plan shares that limit across its
+legs, each with its own clock.
+
 Start and relay forward arguments after `--` verbatim on each turn of the new
 run. MCP takes the same strings in `args` without the separator. The supervisor
 delivers the prompt on stdin. `--brief -` reads stdin at the launcher too.

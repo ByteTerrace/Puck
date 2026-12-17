@@ -281,6 +281,9 @@ public sealed class OperatorStdioLawTests {
                         Assert.True(relay.TryGetProperty("converged", out _));
                         Assert.True(relay.GetProperty("next").GetProperty("properties").TryGetProperty("then", out _));
                     }
+                    if (tool.Name != "puck_agent_stats") {
+                        Assert.Equal(["number", "null"], properties.GetProperty("quietMinutes").GetProperty("type").EnumerateArray().Select(item => item.GetString()));
+                    }
                     Assert.True(properties.TryGetProperty("relayOf", out _));
                     Assert.True(properties.TryGetProperty("id", out _));
                     Assert.True(properties.TryGetProperty("state", out _));
@@ -364,6 +367,7 @@ public sealed class OperatorStdioLawTests {
             Assert.Equal("two stats", Text(stats));
             Assert.Equal("codex", stats.StructuredContent!.Value.GetProperty("groups")[0].GetProperty("cli").GetString());
             Assert.Equal("r", relay.StructuredContent!.Value.GetProperty("id").GetString());
+            Assert.Equal(3.5, relay.StructuredContent.Value.GetProperty("quietMinutes").GetDouble());
             Assert.Equal("next", relay.StructuredContent.Value.GetProperty("relay").GetProperty("next").GetProperty("id").GetString());
             Assert.Equal("two stop r", Text(await Call("puck_agent_stop", new() { ["id"] = "r" })));
             var refused = await Call("puck_agent_status", new() { ["id"] = "missing" });
@@ -417,6 +421,7 @@ public sealed class OperatorStdioLawTests {
                     ["converged"] = false,
                 };
                 status["state"] = "running";
+                status["quietMinutes"] = 3.5;
                 return Answer($"relay {id} {relay.Cli} {relay.Model} {relay.Effort} {relay.Name} {relay.Note} {relay.TimeoutMinutes} {string.Join(',', relay.Args)} {string.Join(',', relay.Then)} {relay.Cycle} {relay.MaxLegs}", status);
             },
             Stats: _ => Answer("stats", new JsonObject { ["store"] = ".", ["runs"] = new JsonArray(), ["groups"] = new JsonArray(new JsonObject { ["cli"] = "codex", ["model"] = "default", ["effort"] = "default", ["runs"] = 1, ["states"] = new JsonObject() }) }),

@@ -36,7 +36,7 @@ public sealed record OperatorAgents(
     private static readonly McpParameter Args = Strings(name: "args", description: "Arguments after -- in puck agents, one string per argument. Passed verbatim on every turn of the new run, including options. Omit the separator.");
     private static readonly McpParameter Id = McpParameter.Text(name: "id", description: "Run id from puck_agents or puck_agent_start.", required: true);
     private static readonly McpParameter Prompt = McpParameter.Text(name: "prompt", description: "The turn's prompt, delivered on standard input.", required: true);
-    private static readonly McpParameter TimeoutMinutes = McpParameter.Integer(name: "timeoutMinutes", description: "Stop this turn and its process tree after this many minutes. Omit for no limit.", minimum: 1, maximum: ((uint.MaxValue - 1L) / 60_000));
+    private static readonly McpParameter TimeoutMinutes = McpParameter.Integer(name: "timeoutMinutes", description: "Stop the turn and its process tree after this many minutes. Applies to each leg of a relay plan. Omit for no limit. Status reports quietMinutes for the caller to judge.", minimum: 1, maximum: ((uint.MaxValue - 1L) / 60_000));
 
     private static McpParameter Strings(string name, string description) => McpParameter.Shaped(
         name: name,
@@ -51,6 +51,7 @@ public sealed record OperatorAgents(
         "state":{"type":"string","enum":["running","succeeded","failed","stopped","timed-out","lost"]},
         "model":{"type":["string","null"]},"effort":{"type":["string","null"]},"session":{"type":["string","null"]},
         "turn":{"type":"integer"},"events":{"type":"integer"},"createdUtc":{"type":"string"},
+        "quietMinutes":{"type":["number","null"],"description":"Minutes since the running turn last wrote an event, or since launch before the event stream exists. Null when unavailable or ended."},
         "startedUtc":{"type":["string","null"]},"endedUtc":{"type":["string","null"]},"exitCode":{"type":["integer","null"]},
         "peakCommitGb":{"type":["number","null"]},"detached":{"type":["boolean","null"]},
         "activity":{"type":["string","null"]},"message":{"type":["string","null"]},"error":{"type":["string","null"]},"usage":{},
@@ -157,7 +158,7 @@ public sealed record OperatorAgents(
             Args: Strings(read: read, name: "args"), Then: Strings(read: read, name: "then"), Cycle: read.Flag(name: "cycle"),
             MaxLegs: (int?)read.Integer(name: "maxLegs")
         ), token)),
-        new("puck_agent_status", "Read agent status", "Read the latest turn's state, message, usage, commits, relay chain and log paths.", new(Id), true,
+        new("puck_agent_status", "Read agent status", "Read the latest turn's state, quietMinutes, message, usage, commits, relay chain and log paths.", new(Id), true,
             static (agents, read, token) => agents.Status(read.Text(name: "id")!, token)),
         new("puck_agent_stats", "Report agent run outcomes", "Report what every run in the store did, by CLI, model and effort: how runs ended, time, tokens, commits and lines changed, what the run that took over after them changed, and converged relay legs. Runs that shared a worktree at once are left out of change totals. It recommends nothing.", new(), true,
             static (agents, _, token) => agents.Stats(token)),

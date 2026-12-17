@@ -6161,6 +6161,7 @@ exit leaves descendants alone. If a sandbox kills attached processes when a
 command returns, the Operator running outside it can launch detached runs.
 `--wait` keeps a shell command alive for its wait.
 
+Turns run without a time limit unless the caller supplies `--timeout-minutes`.
 The supervisor writes a heartbeat every 30 seconds. After the CLI emits its
 end-of-turn event it has 60 seconds to exit. If still alive, the supervisor
 ends its process tree and records `exited`, so the event still decides
@@ -6242,6 +6243,14 @@ with `--wait`.
   including options such as `--add-dir "two words"`. Codex receives them before
   its trailing `-`. Put Puck options before the separator.
 
+For large tasks, a caller can opt into persistent mode on Codex's
+`gpt-6.3-astra` with `--effort persistent`. This is never the repository
+default. The turn can work for up to 24 hours, keep improving and verifying
+before it stops, sleep between checks, and take on follow-up work beyond
+the goal. It costs more tokens. State the scope and stopping point plainly
+in the goal. Leave the turn unlimited or set `--timeout-minutes` to at least
+1440, including when the turn belongs to a relay plan.
+
 Exit codes: **0** started (with `--wait`: turn `succeeded`); **1** with
 `--wait`, turn ended without succeeding (`failed`, `stopped`, `timed-out`, or
 `lost`); **3** (`AgentsCommand.StillRunning`) if `--wait` is cancelled while the
@@ -6315,6 +6324,12 @@ parsed event stream, git changes when `baseCommit` is set and the worktree
 directory still exists (`git log --reverse --format=%h%x09%s <baseCommit>..HEAD`
 and `git status --porcelain --untracked-files=normal`), and turn file paths.
 
+- For a running turn, `quietMinutes` measures minutes since the event stream's
+  last write, rounded to tenths. Before the stream exists it counts from
+  launch. It is null when neither time is available or the turn has ended.
+  Text status and list lines show `quiet <n> min` from one minute onward.
+  A fresh heartbeat can coexist with a long quiet. The caller judges from
+  activity and logs whether to stop a turn. Quiet time never stops it.
 - `events` counts parsed JSON object lines; `usage` preserves the CLI's native
   JSON shape; `peakCommitGb` rounds to two decimals; commit hashes are
   abbreviated; `uncommittedFiles` counts nonempty porcelain lines (so an
@@ -6329,7 +6344,7 @@ and `git status --porcelain --untracked-files=normal`), and turn file paths.
 - `--json` writes one JSON object holding `id`, the CLI name (`"cli"`), `state`,
   `worktree`, `model`, `effort`, `session`, `turn`, `createdUtc`, `machine`,
   `startedUtc`, `endedUtc`, `exitCode`, `peakCommitGb`, `detached`, `events`,
-  `activity`, `error`, `usage`, `message`, `relayOf` (predecessor id or null),
+  `quietMinutes`, `activity`, `error`, `usage`, `message`, `relayOf` (predecessor id or null),
   optional `relay`, `commits` (`commit`,
   `subject`) and `uncommittedFiles`, and `files` (`prompt`, `events`, `stderr`,
   `supervisor`).
