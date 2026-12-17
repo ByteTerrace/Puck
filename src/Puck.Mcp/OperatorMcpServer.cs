@@ -707,13 +707,14 @@ public static class OperatorMcpServer {
         ("puck_world_start_wait", "puck_wait (a start's operationId names it)"),
     ];
     // The refusal of a call to a tool no one offers: what took a retired name's place, else the offered tools sharing the
-    // most words with the name, then every tool.
+    // most words with the name, plurals read alike and the plainest name first (puck_agent_list is after puck_agents), then
+    // every tool.
     internal static string UnknownTool(string? name, IReadOnlyList<Tool> tools) {
         var retired = Array.Find(array: RetiredTools, match: entry => string.Equals(a: entry.Name, b: name, comparisonType: StringComparison.Ordinal));
-        string[] Words(string? text) => (text ?? string.Empty).Split(separator: '_', options: StringSplitOptions.RemoveEmptyEntries).Where(predicate: static word => (word != "puck")).ToArray();
+        string[] Words(string? text) => (text ?? string.Empty).Split(separator: '_', options: StringSplitOptions.RemoveEmptyEntries).Where(predicate: static word => (word != "puck")).Select(selector: static word => word.TrimEnd(trimChar: 's')).ToArray();
         var asked = Words(text: name);
         var near = tools.Select(selector: tool => (tool.Name, Shared: Words(text: tool.Name).Intersect(second: asked).Count()))
-            .Where(predicate: static entry => (entry.Shared > 0)).OrderByDescending(keySelector: static entry => entry.Shared).ThenBy(keySelector: static entry => entry.Name, comparer: StringComparer.Ordinal)
+            .Where(predicate: static entry => (entry.Shared > 0)).OrderByDescending(keySelector: static entry => entry.Shared).ThenBy(keySelector: entry => Words(text: entry.Name).Length).ThenBy(keySelector: static entry => entry.Name, comparer: StringComparer.Ordinal)
             .Take(count: 3).Select(selector: static entry => entry.Name).ToArray();
 
         return $"Unknown tool '{name}'." +

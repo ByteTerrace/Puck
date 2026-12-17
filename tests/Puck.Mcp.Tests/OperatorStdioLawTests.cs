@@ -380,7 +380,7 @@ public sealed class OperatorStdioLawTests {
             // A guessed agent tool is answered like any other: the tools nearest it, then every tool.
             var guessed = await Assert.ThrowsAnyAsync<Exception>(() => Call("puck_agent_list", new()));
 
-            Assert.Contains("Unknown tool 'puck_agent_list'. Nearest: puck_agent_", guessed.Message);
+            Assert.Contains("Unknown tool 'puck_agent_list'. Nearest: puck_agents, ", guessed.Message);
             Assert.Contains("Tools: puck_worlds, ", guessed.Message);
             var refused = await Call("puck_agent_status", new() { ["id"] = "missing" });
 
