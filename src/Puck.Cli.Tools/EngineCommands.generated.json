@@ -163,7 +163,7 @@
         {
           "Name": "player",
           "Description": "Assemble the folder a consumer machine runs: a self-contained Release engine, its launcher (stub and installer), the package compiled, and its caches prewarmed (the AGB BIOS and Rust guests, specialized shading kernels, compiled worlds and compiles, prepared cartridges and the baked mesh store per backend and target).",
-          "Detail": "Steps, in order, the build work under the heavy lease (--wait): publish each --extension into\nextensions/\u003Cname\u003E/; with --sign-in, copy the deployment\u0027s sign-in configuration into the folder as\nworld-authentication.json, refusing it unless the folder\u0027s extensions (or the engine\u0027s own) provide the sign-in\nit names, and record its provider in player.json; assemble the entry\u0027s worlds as \u0060puck assemble worlds\u0060 does\n(compose the entry, recording every file the composition reads, and compile the packages those files lie in\ninto worlds/, every other file of those packages copied beside them); build Puck.World in Release (SPIR-V\nincluded) and publish it self-contained for this machine\u0027s runtime as one composite ReadyToRun image; publish\nthe stub and the installer (Puck.Launcher.Setup) self-contained into launcher/; prewarm the specialized shading\nkernels, the AGB BIOS, the Rust guests and each shown map\u0027s ground the composed worlds reference into derived/\n(needs clang, ld.lld and Rust with wasm32-unknown-unknown when a world references them), and every cartridge a\nmachine can mount into cache/derived; then, outside the lease, boot the published engine windowed with\n--cache-dir cache, once per backend with --mesh-cache ladder (the fill) and then once per backend and --target\nwith --mesh-cache stored on the target\u0027s device profile (the check). Every boot waits for its bakes to settle\nwhere it spawns and at each spawn point the world\u0027s documents author, posing the first body there. The fill\nbakes every tier of every mesh those places draw into cache/ (meshes, compiled-worlds, compilations, derived)\nunder the identities a consumer\u0027s boot of the same folder derives; a bake\u0027s intermediates land in\ncache/meshes-intermediates/, which a rerun reuses and a release never ships. The check is what a player\u0027s boot\ndoes: it draws stored tiers alone, and reads the engine\u0027s sdf.mesh-cache counters. With --no-bake, one headless\nboot fills everything but the meshes. A consumer starts the folder with --world worlds/\u003Cpackage\u003E (or the\ndocument of an entry given as a source) --cache-dir cache, the path player.json\u0027s world names; \u0060puck channel\npublish\u0060 turns it into a release and the installer installs that.\nWrites player.json first as incomplete and last with the commit, runtime, backends, packages, targets and each boot\u0027s\nreading (places, settled, dispatches, groupsBaked, tiersMissed, tiersMissedLive, loadsDeclined, tiersFilled,\nloaded, cacheWhole, and missed: each tier a check asked that the fill did not produce, with the place, residency,\ngeometry and tiers asked and drawn), and prints each part\u0027s size. Before the fill it removes every mesh set\nbut this build\u0027s own from cache/meshes. The record says complete when every boot settled at every place and\neach backend\u0027s set still stands after the fills; otherwise it lists why under incomplete, and\n\u0060puck channel caches produce\u0060 refuses the folder. A check that dispatched a lattice, baked a group or missed a\ntier besides a moved field\u0027s (live geometry) still settles, baking what its cache lacks as a player\u0027s\nmachine does: the record lists it under cacheMisses and the verb prints it, and the folder stays complete,\nsince a shipped cache is a warm start. Each boot\u0027s logs are in player-logs/.\n\nExit codes: 0 wrote a whole player build; 1 a step failed or the build is not complete; 2 a refusal (invalid\narguments, an output that is not a player build, the lease not granted within --wait).",
+          "Detail": "Steps, in order, the build work under the heavy lease (--wait): publish each --extension into\nextensions/\u003Cname\u003E/; with --sign-in, copy the deployment\u0027s sign-in configuration into the folder as\nworld-authentication.json, refusing it unless the folder\u0027s extensions (or the engine\u0027s own) provide the sign-in\nit names, and record its provider in player.json; assemble the entry\u0027s worlds as \u0060puck assemble worlds\u0060 does\n(compose the entry, recording every file the composition reads, and compile the packages those files lie in\ninto worlds/, every other file of those packages copied beside them); build Puck.World in Release (SPIR-V\nincluded) and publish it self-contained as one composite ReadyToRun image; publish\nthe stub and the installer (Puck.Launcher.Setup) self-contained into launcher/; prewarm the specialized shading\nkernels, the AGB BIOS, the Rust guests and each shown map\u0027s ground the composed worlds reference into derived/\n(needs clang, ld.lld and Rust with wasm32-unknown-unknown when a world references them), and every cartridge a\nmachine can mount into cache/derived; then, outside the lease, boot the published engine windowed with\n--cache-dir cache, once per backend with --mesh-cache ladder (the fill) and then once per backend and --target\nwith --mesh-cache stored on the target\u0027s device profile (the check). Every boot waits for its bakes to settle\nwhere it spawns and at each spawn point the world\u0027s documents author, posing the first body there. The fill\nbakes every tier of every mesh those places draw into cache/ (meshes, compiled-worlds, compilations, derived)\nunder the identities a consumer\u0027s boot of the same folder derives; a bake\u0027s intermediates land in\ncache/meshes-intermediates/, which a rerun reuses and a release never ships. The check is what a player\u0027s boot\ndoes: it draws stored tiers alone, and reads the engine\u0027s sdf.mesh-cache counters. With --no-bake, one headless\nboot fills everything but the meshes. A consumer starts the folder\u0027s Puck.World with no\narguments: it opens the world player.json names. --rid for another runtime, with --from, publishes the engine\nand the launcher of that folder\u0027s own build again and takes everything else from it. \u0060puck channel release\u0060 does\nboth and makes the release the installer installs.\nWrites player.json first as incomplete and last with the commit, runtime, backends, packages, targets and each boot\u0027s\nreading (places, settled, dispatches, groupsBaked, tiersMissed, tiersMissedLive, loadsDeclined, tiersFilled,\nloaded, cacheWhole, and missed: each tier a check asked that the fill did not produce, with the place, residency,\ngeometry and tiers asked and drawn), and prints each part\u0027s size. Before the fill it removes every mesh set\nbut this build\u0027s own from cache/meshes. The record says complete when every boot settled at every place and\neach backend\u0027s set still stands after the fills; otherwise it lists why under incomplete, and\n\u0060puck channel caches produce\u0060 refuses the folder. A check that dispatched a lattice, baked a group or missed a\ntier besides a moved field\u0027s (live geometry) still settles, baking what its cache lacks as a player\u0027s\nmachine does: the record lists it under cacheMisses and the verb prints it, and the folder stays complete,\nsince a shipped cache is a warm start. Each boot\u0027s logs are in player-logs/.\n\nExit codes: 0 wrote a whole player build; 1 a step failed or the build is not complete; 2 a refusal (invalid\narguments, an output that is not a player build, the lease not granted within --wait).",
           "Runs": true,
           "Aliases": [],
           "Arguments": [
@@ -182,6 +182,21 @@
               "Max": 1,
               "Aliases": [],
               "Required": true
+            },
+            {
+              "Name": "--rid",
+              "Description": "The runtime the folder is for: linux-x64 or win-x64. Another than this machine\u0027s needs --from.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "win-x64",
+              "Aliases": []
+            },
+            {
+              "Name": "--from",
+              "Description": "With --rid for another runtime: the player folder assembled here for this machine\u0027s runtime from the same sources. Its worlds and caches, which no runtime changes, are taken from it, and its compiled assemblies are published again for --rid.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
             },
             {
               "Name": "--extension",
@@ -236,21 +251,6 @@
               "Min": 1,
               "Max": 1,
               "Default": "600",
-              "Aliases": []
-            },
-            {
-              "Name": "--readme-channel",
-              "Description": "The release channel\u0027s root URL the README names, with --readme-channel-name, as the one command that installs this build; it changes only the README, never what is built or published. Absent, the README says how to install from a channel without naming one.",
-              "Min": 1,
-              "Max": 1,
-              "Aliases": []
-            },
-            {
-              "Name": "--readme-channel-name",
-              "Description": "The channel\u0027s name under --readme-channel.",
-              "Min": 1,
-              "Max": 1,
-              "Default": "player",
               "Aliases": []
             },
             {
@@ -1279,9 +1279,147 @@
       "Options": [],
       "Children": [
         {
+          "Name": "release",
+          "Description": "Make one player release for every platform from this checkout: assemble, publish as one tree, check, and sign.",
+          "Detail": "Assembles the player folder for this machine\u0027s runtime as \u0060puck assemble player\u0060 does, then every other platform\u0027s\n(linux-x64, win-x64) from the same build: the engine and the\nlauncher are published for it, and the worlds and caches, which no platform changes, are taken from the first.\nEach platform ships the baked meshes of the graphics backend it uses and of no other. The release tree in\n\u003Coutput\u003E/channel holds all of them under one manifest, each file compressed where that helps.\n\nThe release is refused, signed or not, when a platform is missing, was built from other sources (the commit and\nevery uncommitted build input) or ships another world, or when the sources changed while it was made. The\nchannel \u0027player\u0027 is the official one: only its confirmed root key may sign it, so a test\nrelease can never be taken for an official one.\n\npuck channel release worlds/official --test --output .tmp/release\npuck channel serve --tree .tmp/release/channel --lan\n\nWindows makes both platforms; Linux cannot make the Windows one, whose shaders only Windows compiles.\n\nExit codes: 0 the release stands in \u003Coutput\u003E/channel; 1 a step failed or the platforms are not one release; 2 a\nrefusal (invalid arguments, another machine\u0027s platform, the lease not granted within --wait).",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "package",
+              "Description": "The world the release opens: an asset package folder such as worlds/official, or a source or document inside one.",
+              "Min": 1,
+              "Max": 1
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--output",
+              "Description": "The release\u0027s folder: builds/\u003Cruntime\u003E/ holds each platform\u0027s player folder (a rerun reuses its caches) and channel/ the release tree.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": [],
+              "Required": true
+            },
+            {
+              "Name": "--test",
+              "Description": "Make a test release for your own machines: channel \u0027test\u0027, signed by your own test key (created on first use beside your Puck folder), with the next version and sequence. \u0060puck channel serve --lan\u0060 then serves it.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--channel",
+              "Description": "The channel. Required without --test; with it, \u0027test\u0027.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--release-version",
+              "Description": "The release\u0027s semantic version. Required without --test.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--sequence",
+              "Description": "The manifest\u0027s replay sequence, larger than every one this key signed before. Required to sign without --test, which counts minutes.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--signing-key",
+              "Description": "The PKCS#8 root key file to sign with, created on first use. Absent without --test, the tree is left unsigned for \u0060puck channel push\u0060, which the release pipeline runs once it may reach the official key.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--extension",
+              "Description": "An extension project to install beside the engine, such as src/Puck.World.Azure for a hosted authority\u0027s sign-in. Repeatable.",
+              "Min": 1,
+              "Max": 100000,
+              "Aliases": [],
+              "Multiple": true
+            },
+            {
+              "Name": "--sign-in",
+              "Description": "The sign-in configuration of the deployment the release joins. Absent, the release still plays offline.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--no-bake",
+              "Description": "Skip the baking boots, which need a GPU. The meshes then come from --caches, or a player\u0027s machine bakes what it needs.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--caches",
+              "Description": "With --no-bake: a channel store (an https URL or a directory) to take the mesh cache sets of this build\u0027s bake identity from. A missing set is a warning: the release ships without it.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--target",
+              "Description": "A device the build is checked for, as \u0060puck assemble player --target\u0060 takes it. Repeatable.",
+              "Min": 1,
+              "Max": 100000,
+              "Aliases": [],
+              "Multiple": true
+            },
+            {
+              "Name": "--bake-seconds",
+              "Description": "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "600",
+              "Aliases": []
+            },
+            {
+              "Name": "--state-generation",
+              "Description": "The generation of the saves this release writes: one more than the last release\u0027s when an older release could not read them. The launcher then keeps a copy of the saves until the new version has started.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "0",
+              "Aliases": []
+            },
+            {
+              "Name": "--minimum-supported",
+              "Description": "The oldest version this release upgrades from. Absent leaves no floor.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--notes",
+              "Description": "The release notes.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--wait",
+              "Description": "Seconds to wait for the heavy lease and host headroom before refusing (exit 2); zero refuses at once.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "7200",
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
           "Name": "publish",
-          "Description": "Write an unsigned puck.release.manifest.v1 release-source tree from an assembled folder for one runtime.",
-          "Detail": "Writes \u003Coutput\u003E/\u003Cchannel\u003E/manifest.json (canonical, UNSIGNED: Signature is null) and every payload file under\n\u003Coutput\u003E/objects/sha256/\u003Chex[0..2]\u003E/\u003Chex64\u003E. A DirectoryReleaseSource rooted at \u003Coutput\u003E reads this tree as-is;\n\u0060puck channel push\u0060 signs it and writes it to a host.\n\nExit codes: 0 wrote the tree; 2 an unreadable or unwritable path, or a manifest that does not validate.",
+          "Description": "Write an unsigned puck.release.manifest.v1 release-source tree from assembled folders, one for each runtime.",
+          "Detail": "Writes \u003Coutput\u003E/\u003Cchannel\u003E/manifest.json (canonical, UNSIGNED: Signature is null) and every payload file under\n\u003Coutput\u003E/objects/sha256/\u003Chex[0..2]\u003E/\u003Chex64\u003E. A DirectoryReleaseSource rooted at \u003Coutput\u003E reads this tree as-is;\n\u0060puck channel push\u0060 signs it and writes it to a host. A file that shrinks by a tenth or more is stored\ncompressed, and the manifest names both. Player folders are refused unless they are one release: every platform,\nfrom the same sources, shipping the same worlds. \u0060puck channel release\u0060 makes such a release whole.\n\nExit codes: 0 wrote the tree; 1 the player folders are not one release; 2 an unreadable or unwritable path, or a manifest that does not validate.",
           "Runs": true,
           "Aliases": [],
           "Arguments": [],
@@ -1304,9 +1442,9 @@
             },
             {
               "Name": "--input",
-              "Description": "The built output directory to walk into the payload file list.",
+              "Description": "The assembled folder of the --rid at the same place in the command line. Repeatable, one for each --rid.",
               "Min": 1,
-              "Max": 1,
+              "Max": 100000,
               "Aliases": [],
               "Required": true
             },
@@ -1334,9 +1472,9 @@
             },
             {
               "Name": "--rid",
-              "Description": "The .NET runtime identifier this payload targets (e.g. win-x64).",
+              "Description": "The .NET runtime identifier a payload targets (e.g. win-x64). Repeatable; a player release needs every platform at once.",
               "Min": 1,
-              "Max": 1,
+              "Max": 100000,
               "Aliases": [],
               "Required": true
             },
@@ -1366,18 +1504,11 @@
             },
             {
               "Name": "--exclude",
-              "Description": "A path under --input, a file or a directory, the payload leaves out (a player build\u0027s player-logs and cache/meshes-intermediates). Repeatable.",
+              "Description": "A path under --input, a file or a directory, every payload leaves out, besides what a player folder never ships. Repeatable.",
               "Min": 1,
               "Max": 100000,
               "Aliases": [],
               "Multiple": true
-            },
-            {
-              "Name": "--bootstrap",
-              "Description": "A directory under --input whose files are also written to \u003Coutput\u003E/\u003Cchannel\u003E/\u003Crid\u003E/, the stable path a first install downloads its installer from (a player build\u0027s launcher).",
-              "Min": 1,
-              "Max": 1,
-              "Aliases": []
             }
           ],
           "Children": []
@@ -1447,6 +1578,31 @@
           "Children": []
         },
         {
+          "Name": "key",
+          "Description": "Read the fingerprint of a channel\u0027s root key from where the key is kept, and compare it with the official one the installers carry.",
+          "Detail": "Prints the fingerprint and the public key, never the private one, and changes nothing: a key that does not exist\nis reported, not created. It then says whether the key is the official one that\nsrc/Puck.Launcher/Release/official-release.json holds. To confirm that file, compare the two and write who read the\nfingerprint, where and when into its \u0022confirmed\u0022; until then no official release is published.\n\nExit codes: 0 the key was read; 1 the host refused or holds no such key; 2 a usage error.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [],
+          "Options": [
+            {
+              "Name": "--host",
+              "Description": "The installed channel host whose key custody holds the key (a deployment provider\u0027s, such as azure). Absent without --signing-key, the single installed host.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--signing-key",
+              "Description": "A PKCS#8 root key file of your own, such as a test channel\u0027s.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
           "Name": "install",
           "Description": "Install a signed host release\u0027s payload for this machine\u0027s runtime into an install root exactly as a hosting machine does, and print the installed version\u0027s directory.",
           "Detail": "The installer the release carries is fetched by its pin from --source (or the tree) and checked against it, then\ninstalls the release\u0027s signed manifest by its pin into --to.\n\nExit codes: 0 installed, and the version\u0027s directory is printed; 1 the release did not verify (unsigned, no\ntrust anchor, no payload for this runtime, an installer that does not match its pin) or the installer failed;\n2 the tree or the source could not be read.",
@@ -1481,12 +1637,27 @@
         },
         {
           "Name": "serve",
-          "Description": "Serve a channel tree (release channels, cache sets, an official tree) over local HTTP until Ctrl\u002BC.",
-          "Detail": "Serves every file under \u003Ctree\u003E by its path (a channel or builds manifest.json, and every object under\nobjects/sha256/...), answering requests concurrently. Content-Type comes from an enclosing official manifest\u0027s\nown per-object contentType when one names the object, application/octet-stream otherwise; Cache-Control is\nimmutable for an object, max-age=60 for a manifest.json. CORS is permissive (Access-Control-Allow-Origin: *).\nPrints the base URL and blocks until Ctrl\u002BC.\n\nExit codes: 0 stopped; 2 the tree does not exist or the port cannot be listened on.",
+          "Description": "Serve a channel tree (release channels, cache sets, an official tree) over HTTP until Ctrl\u002BC: to this machine, or with --lan to the machines on its network.",
+          "Detail": "Serves every file under \u003Ctree\u003E by its path (a channel or builds manifest.json, and every object under\nobjects/sha256/...), answering requests concurrently and byte ranges, so an interrupted download goes on where\nit stopped. For each signed release it also serves \u003Cchannel\u003E/install.sh and \u003Cchannel\u003E/install.ps1, and prints\nthe one line each platform types to run them: the script downloads the installer by its content pin, and the\ninstaller then trusts the root key the script names, as a test channel\u0027s. Content-Type comes from an enclosing\nofficial manifest\u0027s own per-object contentType when one names the object, application/octet-stream otherwise;\nCache-Control is immutable for an object, max-age=60 for the rest. CORS is permissive\n(Access-Control-Allow-Origin: *).\n\nExit codes: 0 stopped; 2 the tree does not exist, --lan found no network, or the port cannot be listened on.",
           "Runs": true,
           "Aliases": [],
           "Arguments": [],
           "Options": [
+            {
+              "Name": "--lan",
+              "Description": "Also listen on this machine\u0027s own network addresses, so other machines install and update from it. Absent, nothing beyond this machine can connect.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--limit-mbit",
+              "Description": "Hold every connection together to this many megabits a second, to see what a person on such a line waits.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
             {
               "Name": "--port",
               "Description": "The port to listen on, 1 to 65535.",
@@ -2596,7 +2767,7 @@
     {
       "Name": "gate",
       "Description": "Build the solution and run the checks a branch\u0027s change needs, against its merge base.",
-      "Detail": "Steps, in order:\n  1. locks: puck locks --check (by the running gate, before anything builds).\n  2. build: dotnet build Puck.slnx -c Release -nodeReuse:false --no-restore -v q -nologo.\n  3. bootstrap: dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release --disable-build-servers -v q -nologo.\n  4. suites: dotnet test --project tests/\u003Csuite\u003E/\u003Csuite\u003E.csproj -c Release --no-build --filter-not-trait Category=Gpu (by the running gate, for each suite the change reaches, up to --suite-jobs at once).\n  5. tests: puck test \u003Ctest-paths\u003E (only when the change reaches a test path).\n  6. canary manifests: puck test --plan \u003Ccanaries\u003E (only when a canary manifest\u0027s prose alone changed).\n  7. docs check: puck docs check (only when the change reaches the documentation corpus).\n  8. format: puck format --check --file-list \u0022\u003Cfile list\u003E\u0022 (only when sources changed).\n  9. generate: puck generate --check.\n  10. architecture: puck architecture --check.\n  11. verbs: puck generate verbs --check --headless-only.\n  12. generate browser-parity: puck generate browser-parity --check (only when the change reaches its inputs).\n  13. canaries: puck test --gpu-jobs \u003Cgpu-jobs\u003E \u003Ccanaries\u003E (only --gpu, for the canaries the change reaches).\n  14. Puck.World.Tests: dotnet test --project tests/Puck.World.Tests/Puck.World.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  15. Puck.DirectX.Tests: dotnet test --project tests/Puck.DirectX.Tests/Puck.DirectX.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  16. Puck.Vulkan.Tests: dotnet test --project tests/Puck.Vulkan.Tests/Puck.Vulkan.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  17. Puck.Platform.Windows.Tests: dotnet test --project tests/Puck.Platform.Windows.Tests/Puck.Platform.Windows.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  18. docs citations: puck docs citations (only --gpu).\n  19. verbs windowed: puck generate verbs --check (only --gpu).\nThe change is read and planned once, as puck affected plans it, before the first step; every\nplan-driven step (suites, tests, canary manifests, docs check, baselines, canaries) takes the\nplan\u0027s own items and is skipped when the plan chose none. The suites step runs the chosen\nsuites\u0027 CPU tests side by side, up to --suite-jobs, on the solution build. The format step checks\nthe changed sources pull-request format would format. Checks write nothing.\nBefore each heavy step, admission waits for disk headroom by admission\u0027s default thresholds.\nCPU load is advisory: a step runs whatever the CPU, and the gate prints a load over the threshold.\nA step that opens a device (the --gpu steps) also waits while the GPU\u0027s video memory is full beside another working device holder, and a heavy suite\n(Puck.SdfVm.Tests, Puck.World.Presentation.Tests, Puck.World.Tests, in the suites step too) holds the shared\nheavy lease through admission and execution. Nested runs use serialized child leases after\nvalidating the ancestor holder, so they never wait on their own enclosing lease.\nA step waits at most 30 minutes and a heavy suite 2 hours, reporting when waiting\nstarts, each new holder, a still-waiting line every 10 minutes, and when capacity returns.\nThe locks check runs first, from the same CLI as all subsequent verbs, and the solution build restores nothing.\nA failed locked restore or build stops the run. Other failures allow later checks.\ngate.log holds full output; gate.steps records each start and exit with UTC time and whole seconds.\nBoth files are kept and named in the summary. Run puck gate on PATH.\n\nExit codes: 0 every step passed; 1 a step failed; 2 refused (no merge base,\nadmission timeout, or a CLI running from the checkout it would rebuild).",
+      "Detail": "Steps, in order:\n  1. locks: puck locks --check (by the running gate, before anything builds).\n  2. build: dotnet build Puck.slnx -c Release -nodeReuse:false --no-restore -v q -nologo.\n  3. trim analysis: dotnet build build/AotAnalysis.proj -nodeReuse:false -v q -nologo.\n  4. bootstrap: dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release --disable-build-servers -v q -nologo.\n  5. suites: dotnet test --project tests/\u003Csuite\u003E/\u003Csuite\u003E.csproj -c Release --no-build --filter-not-trait Category=Gpu (by the running gate, for each suite the change reaches, up to --suite-jobs at once).\n  6. tests: puck test \u003Ctest-paths\u003E (only when the change reaches a test path).\n  7. canary manifests: puck test --plan \u003Ccanaries\u003E (only when a canary manifest\u0027s prose alone changed).\n  8. docs check: puck docs check (only when the change reaches the documentation corpus).\n  9. format: puck format --check --file-list \u0022\u003Cfile list\u003E\u0022 (only when sources changed).\n  10. generate: puck generate --check.\n  11. architecture: puck architecture --check.\n  12. verbs: puck generate verbs --check --headless-only.\n  13. generate browser-parity: puck generate browser-parity --check (only when the change reaches its inputs).\n  14. canaries: puck test --gpu-jobs \u003Cgpu-jobs\u003E \u003Ccanaries\u003E (only --gpu, for the canaries the change reaches).\n  15. Puck.World.Tests: dotnet test --project tests/Puck.World.Tests/Puck.World.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  16. Puck.DirectX.Tests: dotnet test --project tests/Puck.DirectX.Tests/Puck.DirectX.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  17. Puck.Vulkan.Tests: dotnet test --project tests/Puck.Vulkan.Tests/Puck.Vulkan.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  18. Puck.Platform.Windows.Tests: dotnet test --project tests/Puck.Platform.Windows.Tests/Puck.Platform.Windows.Tests.csproj -c Release --no-build --filter-trait Category=Gpu (only --gpu).\n  19. docs citations: puck docs citations (only --gpu).\n  20. verbs windowed: puck generate verbs --check (only --gpu).\nThe change is read and planned once, as puck affected plans it, before the first step; every\nplan-driven step (suites, tests, canary manifests, docs check, baselines, canaries) takes the\nplan\u0027s own items and is skipped when the plan chose none. The suites step runs the chosen\nsuites\u0027 CPU tests side by side, up to --suite-jobs, on the solution build. The format step checks\nthe changed sources pull-request format would format. Checks write nothing.\nBefore each heavy step, admission waits for disk headroom by admission\u0027s default thresholds.\nCPU load is advisory: a step runs whatever the CPU, and the gate prints a load over the threshold.\nA step that opens a device (the --gpu steps) also waits while the GPU\u0027s video memory is full beside another working device holder, and a heavy suite\n(Puck.SdfVm.Tests, Puck.World.Presentation.Tests, Puck.World.Tests, in the suites step too) holds the shared\nheavy lease through admission and execution. Nested runs use serialized child leases after\nvalidating the ancestor holder, so they never wait on their own enclosing lease.\nA step waits at most 30 minutes and a heavy suite 2 hours, reporting when waiting\nstarts, each new holder, a still-waiting line every 10 minutes, and when capacity returns.\nThe locks check runs first, from the same CLI as all subsequent verbs, and the solution build restores nothing.\nA failed locked restore or build stops the run. Other failures allow later checks.\ngate.log holds full output; gate.steps records each start and exit with UTC time and whole seconds.\nBoth files are kept and named in the summary. Run puck gate on PATH.\n\nExit codes: 0 every step passed; 1 a step failed; 2 refused (no merge base,\nadmission timeout, or a CLI running from the checkout it would rebuild).",
       "Runs": true,
       "Aliases": [],
       "Arguments": [],
