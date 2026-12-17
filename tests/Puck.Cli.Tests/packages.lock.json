@@ -707,6 +707,11 @@
         "resolved": "13.0.4",
         "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
       },
+      "NuGet.Versioning": {
+        "type": "Transitive",
+        "resolved": "8.0.1",
+        "contentHash": "wZgNkIgvMznTQ4LCD9CA8+XjvovmvgoqNzAGpacj8jX5MLRFHnrbtIht87dbecGgQLt/uCZ2FjT4hMSVuFpUcA=="
+      },
       "Parlot": {
         "type": "Transitive",
         "resolved": "2.5.1",
@@ -990,7 +995,7 @@
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Shaders": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",
-          "Puck.Cli.Tools": "[1.0.0, )",
+          "Puck.Cli.Tools": "[0.1.0-alpha, )",
           "Puck.Cli.Worktrees": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )"
         }
@@ -1266,6 +1271,7 @@
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Networking": "[0.1.0-alpha, )",
           "FSharp.Core": "[11.*, )",
+          "NuGet.Versioning": "[8.*, )",
           "Resharp": "[1.*, )",
           "System.CommandLine": "[3.*, )"
         }
@@ -1400,7 +1406,8 @@
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Input": "[0.1.0-alpha, )",
-          "Microsoft.Extensions.Hosting": "[11.*, )"
+          "Microsoft.Extensions.Hosting": "[11.*, )",
+          "NuGet.Versioning": "[8.*, )"
         }
       },
       "puck.mcp": {

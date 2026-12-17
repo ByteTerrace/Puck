@@ -290,6 +290,18 @@ public static class ReleaseCanonicalizer {
                 Message: "a version must be a single portable directory name.",
                 Path: "version"
             ));
+        } else if (!ReleaseVersion.IsOrdered(version: document.Version)) {
+            errors.Add(item: new(
+                Message: $"'{document.Version}' is not a semantic version, so no install could tell whether it is newer.",
+                Path: "version"
+            ));
+        }
+
+        if ((document.MinimumSupported is { } minimumSupported) && !ReleaseVersion.IsOrdered(version: minimumSupported)) {
+            errors.Add(item: new(
+                Message: $"'{minimumSupported}' is not a semantic version, so no install could be held to it.",
+                Path: "minimumSupported"
+            ));
         }
 
         if (document.StateGeneration < 0) {

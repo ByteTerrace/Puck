@@ -59,6 +59,17 @@ public sealed class GateBatchLawTests : GateRunLaws {
         Assert.Contains(collection: CliProjectBuild.Arguments(project: "src/Puck.World/Puck.World.csproj"), expected: CliOptions.NoNodeReuse);
     }
     [Fact]
+    public void TheGateRunsTheTrimAnalysisALocalBuildLeavesOff() {
+        var steps = GatePlan.Steps.Select(selector: static step => step.Kind).ToList();
+
+        // It compiles against the binaries the solution build wrote, so it follows the build.
+        Assert.Equal(actual: steps.IndexOf(item: GateStepKind.Analysis), expected: (steps.IndexOf(item: GateStepKind.Build) + 1));
+        var project = File.ReadAllText(path: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: GatePlan.Steps[steps.IndexOf(item: GateStepKind.Analysis)].Arguments[1]));
+
+        Assert.Contains(actualString: project, expectedSubstring: "PuckAotAnalysis=true");
+        Assert.Contains(actualString: project, expectedSubstring: "../src/*/*.csproj");
+    }
+    [Fact]
     public void EveryDeviceSuiteRunsTheGpuTraitAndTheCpuRunsItsComplement() {
         Assert.All(collection: GatePlan.DeviceSuites, action: static device => Assert.Equal(actual: device.Selection, expected: ["--filter-trait", "Category=Gpu"]));
         Assert.Equal(actual: CliTestRun.CpuSelection, expected: ["--filter-not-trait", "Category=Gpu"]);
@@ -110,7 +121,7 @@ public sealed class GateAdmissionLawTests : GateRunLaws {
 
         Assert.Equal(CliExit.Success, Gate(branches, runner, directory, gpu: true).ExitCode);
         // Heavy device-suite admission is inside the process runner's lease, not this preflight.
-        Assert.Equal(expected: [("build", false, false), ("verbs", false, false), ("Puck.DirectX.Tests", true, false), ("Puck.Vulkan.Tests", true, false), ("Puck.Platform.Windows.Tests", true, false), ("docs citations", true, false), ("verbs windowed", true, false)], actual: runner.Admissions);
+        Assert.Equal(expected: [("build", false, false), ("trim analysis", false, false), ("verbs", false, false), ("Puck.DirectX.Tests", true, false), ("Puck.Vulkan.Tests", true, false), ("Puck.Platform.Windows.Tests", true, false), ("docs citations", true, false), ("verbs windowed", true, false)], actual: runner.Admissions);
         // The baselines, the suites and the test paths run CPU work alone: none of their classes carries the Gpu trait.
         Assert.All(collection: GatePlan.Steps.Where(predicate: static step => (step.Kind is GateStepKind.Build or GateStepKind.Baseline or GateStepKind.Suites or GateStepKind.Tests)), action: static step => Assert.False(condition: step.Gpu));
     }

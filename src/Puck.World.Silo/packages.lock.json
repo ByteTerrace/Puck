@@ -184,6 +184,11 @@
         "resolved": "13.0.4",
         "contentHash": "pdgNNMai3zv51W5aq268sujXUyx7SNdE2bj1wZcWjAQrKMFZV260lbqYop1d2GM67JI1huLRwxo9ZqnfF/lC6A=="
       },
+      "NuGet.Versioning": {
+        "type": "Transitive",
+        "resolved": "8.0.1",
+        "contentHash": "wZgNkIgvMznTQ4LCD9CA8+XjvovmvgoqNzAGpacj8jX5MLRFHnrbtIht87dbecGgQLt/uCZ2FjT4hMSVuFpUcA=="
+      },
       "Polly": {
         "type": "Transitive",
         "resolved": "8.6.4",
@@ -442,7 +447,8 @@
           "ByteTerrace.Puck.Attestation": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
-          "ByteTerrace.Puck.Input": "[0.1.0-alpha, )"
+          "ByteTerrace.Puck.Input": "[0.1.0-alpha, )",
+          "NuGet.Versioning": "[8.*, )"
         }
       },
       "puck.overlays": {

@@ -11,6 +11,7 @@
     </PropertyGroup>
     <ItemGroup>
         <PackageReference Include="FSharp.Core" Version="[11.*, )" />
+        <PackageReference Include="NuGet.Versioning" Version="[8.*, )" />
         <PackageReference Include="Resharp" Version="[1.*, )" />
         <PackageReference Include="System.CommandLine" Version="[3.*, )" />
     </ItemGroup>

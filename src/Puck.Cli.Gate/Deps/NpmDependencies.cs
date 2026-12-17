@@ -1,6 +1,7 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using NuGet.Versioning;
 
 namespace Puck.Cli.Deps;
 
@@ -67,7 +68,7 @@ public static partial class NpmDependencies {
             if ((marker < 0) || (node is not JsonObject entry) || ((bool?)entry["link"] == true) || ((string?)entry["version"] is not { } version)) { continue; }
             var name = key[(marker + "node_modules/".Length)..];
 
-            if (!installed.TryGetValue(key: name, value: out var versions)) { installed[name] = (versions = DependencyVersion.NewSet()); }
+            if (!installed.TryGetValue(key: name, value: out var versions)) { installed[name] = (versions = DependencyVersions.NewSet()); }
             versions.Add(item: version);
         }
 
@@ -88,7 +89,7 @@ public static partial class NpmDependencies {
             Latest: (root.GetProperty(propertyName: "dist-tags").TryGetProperty(propertyName: "latest", value: out var latest) ? latest.GetString() : null)
         );
     }
-    private static bool Admits(string @operator, DependencyVersion current, DependencyVersion candidate) => (@operator switch {
+    private static bool Admits(string @operator, NuGetVersion current, NuGetVersion candidate) => (@operator switch {
         "^" => ((candidate.Major == current.Major) && ((current.Major != 0) || (candidate.Minor == current.Minor))),
         "~" => ((candidate.Major == current.Major) && (candidate.Minor == current.Minor)),
         // An exact pin keeps its spelling and moves within its major.
@@ -120,21 +121,21 @@ public static partial class NpmDependencies {
         foreach (var (name, spec) in specs) {
             if (PlainSpec().Match(input: spec) is not { Success: true } match) { continue; }
             var @operator = match.Groups["operator"].Value;
-            var current = DependencyVersion.Parse(text: match.Groups["version"].Value);
+            var current = DependencyVersions.Parse(text: match.Groups["version"].Value);
             var (versions, latestTag) = await views[name].ConfigureAwait(continueOnCapturedContext: false);
-            var latest = (DependencyVersion.TryParse(text: latestTag, version: out var tagged) && tagged.IsStable) ? tagged : DependencyVersion.HighestStable(spellings: versions);
+            var latest = (DependencyVersions.TryParse(text: latestTag, version: out var tagged) && !tagged.IsPrerelease) ? tagged : DependencyVersions.HighestStable(spellings: versions);
             // As npm picks a version: the latest tag when the range admits it (a package can publish versions above its latest
             // tag that are not meant to be taken), otherwise the highest version the range admits.
             var target = context.Major
                 ? latest
                 : (((latest is not null) && Admits(@operator: @operator, candidate: latest, current: current))
                     ? latest
-                    : DependencyVersion.HighestStable(admits: candidate => Admits(@operator: @operator, candidate: candidate, current: current), spellings: versions));
+                    : DependencyVersions.HighestStable(admits: candidate => Admits(@operator: @operator, candidate: candidate, current: current), spellings: versions));
 
             if ((target is not null) && (target.CompareTo(other: current) > 0)) {
-                replacements.Add(item: (name, spec, (@operator + target.Text)));
+                replacements.Add(item: (name, spec, (@operator + target.OriginalVersion)));
             } else if ((latest is not null) && (latest.CompareTo(other: current) > 0)) {
-                context.Report.Add(hold: new DependencyHold(Available: latest.Text, Current: spec, Ecosystem: Ecosystem, Name: name, Reason: $"{spec} admits no newer version"));
+                context.Report.Add(hold: new DependencyHold(Available: latest.OriginalVersion, Current: spec, Ecosystem: Ecosystem, Name: name, Reason: $"{spec} admits no newer version"));
             }
         }
         context.Files.Track(path: lockPath);

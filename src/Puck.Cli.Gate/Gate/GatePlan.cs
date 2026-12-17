@@ -6,7 +6,7 @@ namespace Puck.Cli.Gate;
 
 /// <summary>What a gate step runs, and so when the plan takes it: the plan-driven kinds run only when the change's
 /// <see cref="AffectedPlan"/> chose something for them.</summary>
-public enum GateStepKind { Locks, Build, FileApp, Suites, Tests, CanaryChecks, DocsCheck, Puck, DeviceSuite, Baseline, Canaries }
+public enum GateStepKind { Locks, Build, Analysis, FileApp, Suites, Tests, CanaryChecks, DocsCheck, Puck, DeviceSuite, Baseline, Canaries }
 public sealed record GateStep(string Name, GateStepKind Kind, string[] Arguments, bool Heavy = false, bool Gpu = false, bool Sources = false);
 /// <summary>The ordered batch qualification, shared by execution, help and the documentation laws.</summary>
 public static class GatePlan {
@@ -29,6 +29,9 @@ public static class GatePlan {
     public static readonly IReadOnlyList<GateStep> Steps = [
         new("locks", GateStepKind.Locks, ["locks", "--check"]),
         new("build", GateStepKind.Build, ["build", "Puck.slnx", "-c", CliOptions.DefaultConfiguration, CliOptions.NoNodeReuse, "--no-restore", "-v", "q", "-nologo"], Heavy: true),
+        // CI compiles with the AOT and trim analyzers and a local build leaves them off, so the gate runs them over the
+        // binaries the build just wrote.
+        new("trim analysis", GateStepKind.Analysis, ["build", "build/AotAnalysis.proj", CliOptions.NoNodeReuse, "-v", "q", "-nologo"], Heavy: true),
         new("bootstrap", GateStepKind.FileApp, FileAppArguments),
         new("suites", GateStepKind.Suites, [.. SuiteArguments(suite: "<suite>"), .. CliTestRun.CpuSelection], Heavy: true),
         new("tests", GateStepKind.Tests, ["test", "<test-paths>"], Heavy: true),
@@ -81,7 +84,7 @@ public static class GatePlan {
     };
 
     public static string Detail() => ("Steps, in order:\n" + string.Join(separator: "\n", values: Steps.Select(selector: (step, index) =>
-        $"  {(index + 1)}. {step.Name}: {((step.Kind is GateStepKind.Build or GateStepKind.FileApp or GateStepKind.DeviceSuite or GateStepKind.Suites) ? "dotnet " : "puck ")}{string.Join(separator: ' ', values: step.Arguments.Select(selector: Quoted))}{When(step: step)}.")));
+        $"  {(index + 1)}. {step.Name}: {((step.Kind is GateStepKind.Build or GateStepKind.Analysis or GateStepKind.FileApp or GateStepKind.DeviceSuite or GateStepKind.Suites) ? "dotnet " : "puck ")}{string.Join(separator: ' ', values: step.Arguments.Select(selector: Quoted))}{When(step: step)}.")));
     /// <summary>Expands the plan into the steps one run takes, in order, each plan-driven step carrying the plan's own
     /// items.</summary>
     /// <param name="fileList">The JSON list of changed sources the format step checks.</param>

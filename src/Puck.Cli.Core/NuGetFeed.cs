@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
 using System.Text.Json;
+using NuGet.Versioning;
 using Puck.Abstractions;
 
 namespace Puck.Cli;
@@ -41,6 +42,6 @@ public sealed class NuGetFeed(HttpClient http) {
     /// <param name="admits">Which stable versions count; every one when <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
     /// <returns>The version, or <see langword="null"/> when none counts.</returns>
-    public async Task<DependencyVersion?> LatestStableAsync(string id, Func<DependencyVersion, bool>? admits, CancellationToken cancellationToken) =>
-        DependencyVersion.HighestStable(admits: admits, spellings: await VersionsAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false));
+    public async Task<NuGetVersion?> LatestStableAsync(string id, Func<NuGetVersion, bool>? admits, CancellationToken cancellationToken) =>
+        DependencyVersions.HighestStable(admits: admits, spellings: await VersionsAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false));
 }

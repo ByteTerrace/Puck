@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using NuGet.Versioning;
 
 namespace Puck.Cli.Deps;
 
@@ -70,20 +71,20 @@ public static partial class ActionDependencies {
                     var path = match.Groups["path"].Value;
                     var name = (repository + path);
 
-                    if (!DependencyVersion.TryParse(text: match.Groups["tag"].Value, version: out var current)) { return match.Value; }
+                    if (!DependencyVersions.TryParse(text: match.Groups["tag"].Value, version: out var current)) { return match.Value; }
                     var released = tags[repository].Where(predicate: static tag => ReleaseTag().IsMatch(input: tag.Key)).ToArray();
-                    var latest = DependencyVersion.HighestStable(spellings: released.Select(selector: static tag => tag.Key));
-                    var target = DependencyVersion.HighestStable(admits: candidate => (context.Major || (candidate.Major == current.Major)), spellings: released.Select(selector: static tag => tag.Key));
+                    var latest = DependencyVersions.HighestStable(spellings: released.Select(selector: static tag => tag.Key));
+                    var target = DependencyVersions.HighestStable(admits: candidate => (context.Major || (candidate.Major == current.Major)), spellings: released.Select(selector: static tag => tag.Key));
 
                     if ((target is null) || (target.CompareTo(other: current) <= 0)) {
                         if ((latest is not null) && (latest.CompareTo(other: current) > 0) && reported.Add(item: $"hold {name}")) {
-                            context.Report.Add(hold: new DependencyHold(Available: latest.Text, Current: match.Groups["tag"].Value, Ecosystem: Ecosystem, Name: name, Reason: $"the pin stays within major {current.Major}"));
+                            context.Report.Add(hold: new DependencyHold(Available: latest.OriginalVersion, Current: match.Groups["tag"].Value, Ecosystem: Ecosystem, Name: name, Reason: $"the pin stays within major {current.Major}"));
                         }
                         return match.Value;
                     }
-                    var tag = released.First(predicate: pair => (DependencyVersion.Parse(text: pair.Key).CompareTo(other: target) == 0));
+                    var tag = released.First(predicate: pair => (DependencyVersions.Parse(text: pair.Key).CompareTo(other: target) == 0));
 
-                    if (reported.Add(item: $"move {name} {target.Text}")) { context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: match.Groups["tag"].Value, Name: name, To: tag.Key)); }
+                    if (reported.Add(item: $"move {name} {target.OriginalVersion}")) { context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: match.Groups["tag"].Value, Name: name, To: tag.Key)); }
                     return $"{match.Groups["head"].Value}{tag.Value}{match.Groups["gap"].Value}{tag.Key}";
                 },
                 input: text
