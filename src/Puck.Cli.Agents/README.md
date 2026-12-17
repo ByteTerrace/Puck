@@ -62,8 +62,8 @@ changes only when neither run shared its worktree.
 
 ## Turn lifetime
 
-`AgentLauncher` starts a supervisor from a private CLI copy under
-`.claude/agents/.cli/`. On Windows the turn job ends its remaining members
+`AgentLauncher` starts a supervisor from the same immutable CLI as the
+caller. The supervisor pins that build for its own lifetime. On Windows the turn job ends its remaining members
 when closed but allows explicit breakaway, so another supervisor can
 outlive the turn when enclosing jobs permit it. `DetachedProcess` reports
 `detached: false` if the launcher must stay in the caller's job.

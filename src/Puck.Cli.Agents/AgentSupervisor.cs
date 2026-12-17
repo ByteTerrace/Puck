@@ -30,7 +30,7 @@ public static class AgentSupervisor {
         .. ((timeoutMinutes is { } minutes) ? (string[])["--timeout-minutes", minutes.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : []),
     ];
 
-    // Runs in a short-lived dotnet process from the private CLI copy. Only the supervisor outlives this call.
+    // Runs in a short-lived dotnet process from the supervisor's pinned build. Only the supervisor outlives this call.
     internal static int Launch(AgentRunStore store, string id, int turn, string? session, int? timeoutMinutes, TimeProvider clock) {
         var arguments = Arguments(store: store, id: id, turn: turn, session: session, timeoutMinutes: timeoutMinutes);
         var started = DetachedProcess.Start(fileName: Environment.ProcessPath!, workingDirectory: Environment.CurrentDirectory,

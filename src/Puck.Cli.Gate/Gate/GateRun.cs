@@ -22,10 +22,9 @@ public sealed record GateStepResult(int ExitCode, string Output) {
 /// substitute their own, so no law builds the solution or touches a GPU.</summary>
 public interface IGateRunner {
     GateStepResult Dotnet(string repositoryRoot, IReadOnlyList<string> arguments);
-    string CopyCli(string repositoryRoot, string directory);
-    /// <summary>Runs one verb of the copied CLI against the checkout; <paramref name="progress"/>, when given, sees each
+    /// <summary>Runs one verb of the running CLI against the checkout; <paramref name="progress"/>, when given, sees each
     /// line the verb writes as it writes it, so a long step can report while it runs.</summary>
-    GateStepResult Puck(string cli, string repositoryRoot, IReadOnlyList<string> arguments, Action<string>? progress = null);
+    GateStepResult Puck(string repositoryRoot, IReadOnlyList<string> arguments, Action<string>? progress = null);
     /// <summary>Waits for host capacity before a step; a step that opens a device (<see cref="GateStep.Gpu"/>) also waits
     /// while the GPU is full beside another working device holder, and a heavy suite also waits for CPU headroom while another process's heavy hold runs.</summary>
     bool WaitForCapacity(string repositoryRoot, string step, bool device, bool heavySuite);
@@ -104,7 +103,6 @@ public static class GateRun {
         var shownSteps = CliPaths.ToDisplay(fullPath: stepsPath);
         using var log = new StreamWriter(logPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
         using var summary = new StreamWriter(stepsPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
-        var cliDirectory = Path.Combine(path1: directory, path2: "cli");
         var fileList = Path.Combine(path1: directory, path2: "format-sources.json");
         var sources = FormatSourcesOf(changed: changed, repositoryRoot: repositoryRoot);
 
@@ -117,7 +115,6 @@ public static class GateRun {
         }
         var failed = new List<string>();
         var refused = false;
-        var cli = string.Empty;
 
         Console.Out.WriteLine(value: $"gate: {changed.Count} changed file(s) against {mergeBase[..12]}, the merge base of HEAD and {target}; full output in {shownLog}; steps in {shownSteps}.");
         try {
@@ -155,21 +152,16 @@ public static class GateRun {
                             // The plan's suites run side by side on the build step's output, from this process.
                             result = GateSuites.Run(jobs: suiteJobs, repositoryRoot: repositoryRoot, runner: runner, suites: step.Arguments);
                             break;
-                        case GateStepKind.CopyCli:
-                            Directory.CreateDirectory(path: cliDirectory);
-                            cli = runner.CopyCli(directory: cliDirectory, repositoryRoot: repositoryRoot);
-                            result = new GateStepResult(ExitCode: 0, Output: CliPaths.ToDisplay(fullPath: cli));
-                            break;
                         case GateStepKind.Canaries:
                             // Each canary's verdict is echoed as it lands, so a long leg shows its progress.
-                            result = runner.Puck(cli, repositoryRoot, step.Arguments, progress: static line => {
+                            result = runner.Puck(repositoryRoot, step.Arguments, progress: static line => {
                                 if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "PASS: canary ") || line.StartsWith(comparisonType: StringComparison.Ordinal, value: "FAIL: canary ")) {
                                     Console.Out.WriteLine(value: $"gate:   {line}");
                                 }
                             });
                             break;
                         default:
-                            result = runner.Puck(cli, repositoryRoot, step.Arguments);
+                            result = runner.Puck(repositoryRoot, step.Arguments);
                             break;
                     }
                 } catch (Exception exception) {
@@ -185,7 +177,7 @@ public static class GateRun {
                 }
                 failed.Add(item: step.Name);
                 // The build restores nothing, so it cannot run past a failed locked restore.
-                var prerequisite = (step.Kind is GateStepKind.Locks or GateStepKind.Build or GateStepKind.CopyCli);
+                var prerequisite = (step.Kind is GateStepKind.Locks or GateStepKind.Build);
 
                 Console.Out.WriteLine(value: $"gate: {step.Name} FAILED (exit {result.ExitCode}, {elapsed}s){(prerequisite ? "; nothing else ran." : string.Empty)}");
                 var lines = CliText.Lines(text: result.Output);
@@ -197,7 +189,6 @@ public static class GateRun {
                 if (prerequisite) { break; }
             }
         } finally {
-            _ = RunDirectory.TryDelete(path: cliDirectory);
             File.Delete(path: fileList);
         }
         var verdict = (refused ? "refused" : ((failed.Count == 0) ? "passed" : $"FAILED: {string.Join(separator: ", ", values: failed)}"));
