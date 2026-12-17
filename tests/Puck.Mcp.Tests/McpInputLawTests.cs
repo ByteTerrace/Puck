@@ -32,12 +32,12 @@ public sealed class McpInputLawTests {
             }
             """);
         var agents = new OperatorAgents(
-            Schemas: new OperatorAgentSchemas(Probe: schemaWithArrayObjects, Stats: schemaWithArrayObjects, Status: schemaWithArrayObjects),
-            Probe: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Schemas: new OperatorAgentSchemas(Probe: schemaWithArrayObjects, Receipt: schemaWithArrayObjects, Stats: schemaWithArrayObjects, Status: schemaWithArrayObjects),
+            Probe: (_, _, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Start: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Relay: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Status: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
-            Stats: _ => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
+            Stats: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Wait: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             WaitRelay: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Send: (_, _, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
