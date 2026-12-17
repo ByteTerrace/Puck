@@ -49,8 +49,9 @@ half of these rules on every command, with no exemptions.
    `CliExit.Empty`: a refusal when the caller named it, a notice on standard error
    when it is the verb's own default, never a silent pass.
 6. **Help is layered.** The root listing is alphabetical and gives each verb one
-   imperative sentence. A verb's own `--help` carries its detail: modes, exit
-   codes, and examples.
+   imperative sentence. A verb's own `--help` carries its leading working
+   examples (`CliHelp.Examples`, printed before `Usage:`) and its detail: modes,
+   exit codes, and examples.
 7. **Paths resolve against the working directory.** A relative argument resolves
    against the working directory, printed paths use forward slashes, and a verb
    writes into the working directory only when told to. The repository a verb acts
@@ -157,12 +158,14 @@ This project is a **first-class member of `Puck.slnx`** and joins the full root 
 analyzers, code-metric ceilings, doc generation, committed `packages.lock.json`).
 
 **One parser, one grammar.** `-h`/`--help` answers on the root and on every verb
-and sub-verb; option spellings are exact. A usage error—no verb, an unknown
-verb or option, a missing required option, an option-looking token where a value
-belongs—prints the parse errors and `Run 'puck <verb> --help' for usage.` on
-stderr and exits 2. Output is UTF-8 on both streams regardless of the host
-console's code page, so a non-ASCII source line survives being captured to a
-file.
+and sub-verb; option spellings are exact. A retired verb or sub-verb
+(`PuckRetiredVerbs`) is refused with the replacement command that superseded it.
+A usage error—no verb, an unknown verb or option, a missing required option, an
+option-looking token where a value belongs—prints the parse errors (including
+nearest-match or foreign-option guidance from `CliGuidance` when applicable) and
+`Run 'puck <verb> --help' for usage.` on stderr and exits 2. Output is UTF-8 on
+both streams regardless of the host console's code page, so a non-ASCII source
+line survives being captured to a file.
 
 **Path resolution is uniform.** Every verb resolves a relative path against the
 **working directory**; an absolute path is used as given. (`scan` anchors its
@@ -3108,36 +3111,44 @@ reported against it.
 
 ## `puck search`—content search
 
-A ripgrep-shaped CLI over a non-backtracking symbolic-derivatives regex engine:
-linear-time, leftmost-longest, with intersection (`&`), complement (`~(...)`),
-and lookaround; no backreferences. `_` is any character including newline.
+A ripgrep-shaped CLI over a non-backtracking symbolic-derivatives regex engine
+(Resharp): linear-time, leftmost-longest, with intersection (`&`), complement
+(`~(...)`), and lookaround; no backreferences. `_` is any character including
+newline. Patterns Resharp rejects (such as lookarounds inside unions,
+unconstrained `\b`, or backreferences) fall back to the `.NET` regex engine with
+a notice on standard error so the query still runs; genuinely invalid syntax
+exits 2 and suggests `-F` / `--fixed-strings`.
 
 ```text
 puck search <pattern> [path ...]        content search (default path: cwd)
+puck search -e <pattern>... [path ...]  repeatable patterns; all positionals are paths
+puck search --files [path ...]          list searched files without a pattern
 ```
 
-`puck search --help` prints every flag. The ones that change what a result means are
-`-F` (a literal pattern), `-s` (span mode: whole-file text, line ranges printed),
-`-M` (the result cap; 250 by default and silent when reached, 0 for unlimited),
-`--files` (the files the walk would read) and a literal `--` before a pattern that
-starts with `-`.
+`puck search --help` prints every flag and leading examples. Supported
+ripgrep/grep flags include `-e`/`--regexp` (repeatable), `-m`/`--max-count`,
+`-w`/`--word-regexp`, `-o`/`--only-matching`, `-v`/`--invert-match`,
+`-F`/`--fixed-strings`, `-i`/`--ignore-case`, `-c`/`--count`,
+`-l`/`--files-with-matches`, `-s`/`--span` (whole-file text, line ranges
+printed), `-A`/`-B`/`-C` context, `-M` (result cap; 250 by default and silent
+when reached, 0 for unlimited), `-q`/`--quiet`, `--files`, `-g`/`--glob`,
+`--not`, and a literal `--` before a pattern that starts with `-`.
 
-Exit codes: **0** matched, **1** no match, **2** usage/pattern error (the
-engine's own parse message is printed verbatim). A path argument that names
-nothing on disk is one of those usage errors—every bad path is reported before
-the run gives up, so a typo cannot pass for "no match". The walk is `FileWalk`,
-the one walk every tree-walking verb shares: inside a git work tree it reads
-git's view of the tree (`git ls-files --cached --others --exclude-standard`),
-so ignored scratch snapshots, build output and the duplicate checkouts under
-`.claude/worktrees` never answer as live code. Outside a work tree, or under a
-root git ignores, it walks the disk and skips `FileWalk.SkipDirectories`, agent
-worktrees and directory links; the help prints that list. Binary files are
-skipped too, and naming an ignored directory or a file searches it anyway.
-`format` alone also skips the quarantined `experimental/` trees, which every
-reading verb still searches. The full flag, glob, and engine-semantics
-reference—including the leftmost-longest and complement gotchas—lives in the
-`content-search` skill (`puck search --help`), which drives
-every content search in this repo through the checkout's own `puck search` build.
+Exit codes: **0** matched, **1** no match, **2** usage/pattern error (or a
+file/directory that could not be read or searched). Path arguments expand
+wildcard globs (`*`, `?`, `**`) in-process so PowerShell and bash callers behave
+identically; a path or glob that names or matches nothing on disk exits 2
+before searching so a typo cannot pass for "no match". Globs (`-g`, `--not`, and
+path globs) support `*`, `?`, and `**/` (matching zero or more directories). The
+walk is `FileWalk`, the one walk every tree-walking verb shares: inside a git
+work tree it reads git's view of the tree (`git ls-files --cached --others
+--exclude-standard`), so ignored scratch snapshots, build output and the
+duplicate checkouts under `.claude/worktrees` never answer as live code. Outside
+a work tree, or under a root git ignores, it walks the disk and skips
+`FileWalk.SkipDirectories`, agent worktrees and directory links; the help prints
+that list. Binary files are skipped too, and naming an ignored directory or a
+file searches it anyway. `format` alone also skips the quarantined
+`experimental/` trees, which every reading verb still searches.
 
 ---
 
@@ -4355,8 +4366,8 @@ The offline reads of a creation: `stats`, `shape` and `preview`. The sculpting l
 `Puck.World.Authoring`'s README: `CreationBuilder`/`StateHoisting`/`SculptPatch`/`ICreationSculpt`)
 is reached through the in-engine `creation.sculpt(s)` console verbs.
 
-- `puck creation stats --world <path> [--prototype <id> [--choose <register>=<value>...]]`—with `--choose`, reads the prototype composed with the attachments its look's attachment choices pick when each named `state.body` register holds that whole value (an unnamed one its initial value), printing the composition's identity and the rows it was composed from first; a register no choice reads, or a prototype no look with choices wears, exits 2. Without it, reports a creation's expanded field work, bake groups and encoded program/pose bytes, counts by primitive and blend op, and which shapes use domain ops, onion, twist, bend, rounding, dilate, lift, chamfer, or a panel, plus palette slot usage, named flare/shear/bumps/erode/cells shapes, each part's shapes, and for an animated creation a rig line (drivers, clips, effectors, terms, moving slots, reach and reads) with each moving slot's writers. It builds unit-scale static and pooled rest geometry through the live stampers and lists the global step scale plus every non-unit field-scope clamp, its instance/instruction range, and how many shapes share it, then each program's segments (rigid ones counted). Animated prototypes use the pooled path. Text-bearing prototypes report clamp inspection unavailable because the offline command has no resolved font atlas; inspect `world.budget` in the render host. Field bounds are not measured GPU-time or march-count multipliers. Defaults to every prototype carrying a creation document; a geometry inspection failure exits 1, and a file that does not load exits 2.
-- `puck creation shape --world <path> --prototype <id> [--shape <name>...]`—the offline twin of the in-engine `creation.shape`: one line per shape (every shape, or the named ones in the order named) with its authored type, profile, lift, scale and facets, `lowered=` the instructions the renderer emits for the shape alone, `distance=exact`, `bound gain=<g>` (the field is at least `g` times the distance: a non-uniform `Scale` or the superellipsoid gauge) or `uncertified` (a warp, field op, path or sweep), `step=` the march clamp a warp or blend bakes, `cpu=` whether the fixed-point evaluator interprets it as the renderer draws it (the render reading the mesh audit measures a bake against; a regular polygon is the one lowering it refuses), `contact=` what deterministic contact makes of it on a solid placement, and `contact-omits=` the instructions contact drops, under a summary line counting each verdict. It reads the creation canonical and in the engine frame, as a boot composes it. Exit codes: 0 read, 2 a file that did not load or an unknown prototype or shape name.
+- `puck creation stats [<world> | --world <path>] [--prototype <id> [--choose <register>=<value>...]]`—with `--choose`, reads the prototype composed with the attachments its look's attachment choices pick when each named `state.body` register holds that whole value (an unnamed one its initial value), printing the composition's identity and the rows it was composed from first; a register no choice reads, or a prototype no look with choices wears, exits 2. Without it, reports a creation's expanded field work, bake groups and encoded program/pose bytes, counts by primitive and blend op, and which shapes use domain ops, onion, twist, bend, rounding, dilate, lift, chamfer, or a panel, plus palette slot usage, named flare/shear/bumps/erode/cells shapes, each part's shapes, and for an animated creation a rig line (drivers, clips, effectors, terms, moving slots, reach and reads) with each moving slot's writers. It builds unit-scale static and pooled rest geometry through the live stampers and lists the global step scale plus every non-unit field-scope clamp, its instance/instruction range, and how many shapes share it, then each program's segments (rigid ones counted). Animated prototypes use the pooled path. Text-bearing prototypes report clamp inspection unavailable because the offline command has no resolved font atlas; inspect `world.budget` in the render host. Field bounds are not measured GPU-time or march-count multipliers. Defaults to every prototype carrying a creation document; a geometry inspection failure exits 1, and a file that does not load exits 2.
+- `puck creation shape [<world> | --world <path>] --prototype <id> [--shape <name>...]`—the offline twin of the in-engine `creation.shape`: one line per shape (every shape, or the named ones in the order named) with its authored type, profile, lift, scale and facets, `lowered=` the instructions the renderer emits for the shape alone, `distance=exact`, `bound gain=<g>` (the field is at least `g` times the distance: a non-uniform `Scale` or the superellipsoid gauge) or `uncertified` (a warp, field op, path or sweep), `step=` the march clamp a warp or blend bakes, `cpu=` whether the fixed-point evaluator interprets it as the renderer draws it (the render reading the mesh audit measures a bake against; a regular polygon is the one lowering it refuses), `contact=` what deterministic contact makes of it on a solid placement, and `contact-omits=` the instructions contact drops, under a summary line counting each verdict. It reads the creation canonical and in the engine frame, as a boot composes it. Exit codes: 0 read, 2 a file that did not load or an unknown prototype or shape name.
 
 `creation stats` also constructs the whole world's deterministic contact field
 through the runtime builder, including solid placements and screens. This runs
@@ -4366,7 +4377,7 @@ the unsupported operation, including residual nonuniform `Scale`. Non-solid
 placements and unplaced prototypes need no contact representation. Acceptance
 does not imply render/contact parity: presentation-only facets remain omitted.
 
-`puck creation preview --world <path> --prototype <id> --output <dir> [--views
+`puck creation preview [<world> | --world <path>] --prototype <id> --output <dir> [--views
 <list>] [--size WxH] [--shading smooth|flat] [--open-edges false] [--level
 <n>] [--wait <seconds>]` draws a creation from many sides with no device, so a
 sculpting lane sees a change before a windowed batch. Its bake takes the heavy
@@ -4457,7 +4468,7 @@ not load, 2 a usage error.
 
 ## `puck mesh audit`—baked-mesh audit
 
-`puck mesh audit --world <path>` measures every mesh the baked-mesh path stored
+`puck mesh audit [<world> | --world <path>]` measures every mesh the baked-mesh path stored
 for a world against the field each was baked from (`SdfMeshAudit`), and reports
 the defects a bake leaves by group, worst first. The coverage table separates
 ordinary geometry, glyphs, sampled regions and groups containing both. Each
@@ -4538,7 +4549,7 @@ these lines alone, with no bake.
   are printed. Use either stored meshes or `--cpu`, without `--history` or
   `--field-levels`. This is a presentation audit, with the Maths rigid carrier
   as the CPU counterpart of the float shader blend.
-- `--top <n>` clusters a group reports, `--worst <n>` clusters the closing list
+- `--top <n>` clusters a group reports (0 omits per-group clusters), `--worst <n>` clusters the closing list
   reports across every group, and `--images <dir>` writes a PNG of each of
   those: the mesh around the cluster's worst sample from three sides, shading
   normals beside face normals, drawn on the CPU.
@@ -4823,7 +4834,7 @@ puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <install
 puck embed cluster <input> --clusters <n> [--space <name>] [--epochs <n>] [--seed <n>] [--fork] [--batch-size <n>] [--peak-step <x>] [--finalization <mode>] [--slow-half-life <epochs>] [--puck-table <name>]
 puck eval <source.puck> <expression>
 puck symbol <source.puck> <name> [--uses] [--root <directory>] [--not <glob>...] [--json] [--quiet]
-puck lint <path> [--strict] [--json]
+puck lint <path>... [--strict] [--json]
 puck lsp
 puck migrate <name> <path> [--check] [--keep]
 ```
@@ -5096,15 +5107,15 @@ the conventions `.editorconfig` cannot express, each file parsed and written
 once.
 
 ```text
-puck format [<root=.>] [--check] [--allow-unchecked] [--configuration <name=Release>]
+puck format [<paths=.>...] [--check] [--allow-unchecked] [--configuration <name=Release>]
             [--only attr-order,member-spacing,member-order,null-pattern,string-merge,
                     paren-clarity,init-order,trailing-comma,decl-spacing,literal-var,
                     named-args,puck]
 puck format --file-list <json-array-of-paths> [--check] [--allow-unchecked] [--configuration <name>] [--only <passes>]
 ```
 
-`<root>` is a directory or a single source, resolved against the working
-directory. The walk takes every `.cs` and `.puck` file under it that the shared
+`<paths>` are one or more directories, files, or wildcard globs, resolved against the working
+directory. The walk takes every `.cs` and `.puck` file under them that the shared
 `FileWalk` admits (git's view of the tree, so nothing ignored), skips the
 quarantined `experimental` trees, and skips any subtree carrying a `.noformat`
 marker file (such as spelling-equivalence fixtures that must keep alternate
@@ -5114,7 +5125,7 @@ whether the walk, a `--file-list` or `puck pull-request format` names it.
 
 `--file-list` takes the path of a JSON file holding an array of paths, and both
 the file and its entries resolve against the working directory. It replaces
-`<root>`: naming both is a usage error. Every phase, SDK whitespace formatting
+`<paths>`: naming both is a usage error. Every phase, SDK whitespace formatting
 included, is limited to the listed paths, and an empty array selects nothing.
 A missing path, a path that is neither `.cs` nor `.puck`, parent traversal, and
 a symbolic link are errors. The full owning project still supplies semantic
@@ -5808,7 +5819,7 @@ can be found. The authoritative asset map and variant rationale live in
 
 ## puck lease—shared machine work
 
-Run `puck lease gpu --holder <lane> [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable receives the remaining argument vector without shell expansion. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
+Run `puck lease gpu [--holder <lane>] [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). `--holder` defaults to `--lane` or the checkout directory name (`CliLease.LaneOf`). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable receives the remaining argument vector without shell expansion. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
 
 The GPU lease is shared with other admitted device holders unless `--exclusive` (a timing leg) keeps it to itself; the same disk, CPU and device admission applies to every holder. Full CPU-heavy suites still take the heavy lease too. A verb that starts a device World takes this same lease through its World launch, nesting under a `puck lease gpu` it runs beneath.
 
@@ -5922,9 +5933,9 @@ never stops or times out the process; its owner decides that. `puck lease list` 
 (`idle since`).
 A start inside a process that already stands (a World booted by `WorldAdmission.WaitInProcess`, which `bench` and `determinism` use, or a serving test worker's next batch) passes the same admission before it boots. The wait is the same bounded, heartbeat-printing one, and a start the bound refuses fails with `HostAdmissionRefusedException`, which a verb reports as it reports any process that would not start. Every World joins a job the operating system ends with the CLI on Windows, so a killed verb leaves no World running.
 
-### `puck lease list`—who holds what and who waits
+### `puck lease list` / `puck lease status`—who holds what and who waits
 
-Run `puck lease list` to inspect the shared lease directory. It prunes unlocked
+Run `puck lease list` or `puck lease status` to inspect the shared lease directory. It prunes unlocked
 holder metadata for every resource under that resource's exclusive guard; a live
 guard is never removed, and the persistent guard file stays in place. The OS
 releases a dead process's lock, so the next waiter acquires it without waiting
