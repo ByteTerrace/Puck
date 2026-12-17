@@ -5,10 +5,11 @@ real turns into one reading: the session (never an empty one), success only from
 final message, the usage, an unfinished stream, a failed turn, and a line that is not JSON or is cut short. The run store
 writes each record once, accepts only safe run ids, reads complete event lines only, and counts turns by their prompts.
 A run's state comes from synthetic records in a temporary store, where a running supervisor is this test process:
-running, lost, succeeded, failed, stopped, timed-out, a launch under way and a supervisor that never started. `send` is
+running, lost, succeeded, failed, stopped, timed-out, a launch under way, a launch whose launcher ended after starting
+it, and a supervisor that never started. A turn stopped while still being launched is never started. `send` is
 refused while a turn runs and when no session was reported. `DetachedProcess.Quote` reads back through
 `CommandLineToArgvW` on Windows. Each CLI gets its own argument vector for a first and a resumed turn, and the prompt
-always goes on standard input.
+always goes on standard input. Codex and Antigravity model listings parse, and so does each CLI's sign-in report.
 
 No law starts a CLI or a supervisor or stops a running turn. `AgentsVerbLawTests` reads the checkout's shared run store
 and writes nothing to it.
@@ -20,7 +21,9 @@ The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 `Streams/<cli>/` holds event streams from Claude Code (`claude`), Codex (`codex`) and Antigravity (`agy`) on this
 repository's first `puck agents` runs. Each line is an event the CLI wrote. Members the reader never looks at were dropped
 (tool lists, signatures, rate-limit and account details, timestamps), long strings were clipped, and the Windows user
-name was replaced. No stream is synthetic.
+name was replaced. No stream file is synthetic. Branches no recorded stream reaches (Claude Code's error subtypes, empty
+session ids from Claude Code and Codex, a clipped message) are one-event shapes written in
+`AgentStreamReadingLawTests` and marked SYNTHETIC there.
 
 | Stream | Turn |
 |---|---|
@@ -28,6 +31,8 @@ name was replaced. No stream is synthetic.
 | `resumed` | The second turn of that session, replying without running anything. |
 | `stopped` (Claude Code) | A turn that started a background sleep, reported success, and was ended by `puck agents stop`. |
 | `failed` | A first turn asked for a model that does not exist. Claude Code reports `is_error` with subtype `success`, Codex reports `turn.failed`, and Antigravity reports an `ERROR` result with an empty conversation id. |
+
+`Models/` holds what `codex debug models` (trimmed to three models, one hidden) and `agy models` printed on this machine.
 
 ## Verification
 

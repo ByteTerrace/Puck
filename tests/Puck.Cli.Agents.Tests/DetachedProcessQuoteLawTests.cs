@@ -21,6 +21,9 @@ public sealed partial class DetachedProcessQuoteLawTests {
         { "a\\\"b", "\"a\\\\\\\"b\"" },
         { "\\\"", "\"\\\\\\\"\"" },
         { "\"", "\"\\\"\"" },
+        { "a\\\\\"b", "\"a\\\\\\\\\\\"b\"" },
+        { "\\\\\\\"x y", "\"\\\\\\\\\\\\\\\"x y\"" },
+        { "x y\\\\\\", "\"x y\\\\\\\\\\\\\"" },
     };
     public static TheoryData<string[]> Vectors => new() {
         { ["agents", "supervise", "lane", "--turn", "1", "--store", "D:\\Source\\Puck\\.claude\\agents"] },

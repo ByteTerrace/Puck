@@ -149,6 +149,20 @@ public sealed class AgentRunStoreLawTests {
         Assert.Equal(expected: 2, actual: store.LastTurn(id: "lane"));
         Assert.Equal(expected: 0, actual: store.LastTurn(id: "no-such-run"));
     }
+    // The store's ids are its run directories that hold a run record, oldest first: the supervisors' private CLI copies
+    // (.cli) and a directory a failed create left behind are no runs.
+    [Fact]
+    public void Ids_are_the_runs_oldest_first() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "older")));
+        Thread.Sleep(millisecondsTimeout: 20);
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "newer")));
+        _ = Directory.CreateDirectory(path: Path.Combine(path1: store.Root, path2: ".cli", path3: "0-0"));
+        _ = Directory.CreateDirectory(path: store.RunDirectory(id: "no-record"));
+        Assert.Equal(expected: ["older", "newer"], actual: store.Ids());
+    }
     // A record that is not whole JSON reads as absent rather than throwing at whoever reads the run.
     [Fact]
     public void A_torn_record_reads_as_absent() {

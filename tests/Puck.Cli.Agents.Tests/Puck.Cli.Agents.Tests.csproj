@@ -22,7 +22,7 @@
     </ItemGroup>
     <ItemGroup>
         <!-- Event streams the CLIs wrote on real turns, trimmed; see README.md. -->
-        <None Update="Streams/**">
+        <None Update="Streams/**;Models/**">
             <CopyToOutputDirectory>PreserveNewest</CopyToOutputDirectory>
         </None>
     </ItemGroup>

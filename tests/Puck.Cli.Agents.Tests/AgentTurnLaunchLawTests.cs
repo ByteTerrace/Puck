@@ -6,8 +6,8 @@ namespace Puck.Cli.Agents.Tests;
 
 /// <summary>CONTRACT UNDER TEST: each CLI's turn is launched with the argument vector that CLI's headless mode takes, a
 /// first turn opening a session and a resumed turn continuing the one named, with the model, effort and further arguments
-/// asked for and nothing chosen for the caller; the prompt is never an argument but always travels on standard input,
-/// whole, whatever it holds.</summary>
+/// asked for and nothing chosen for the caller; the prompt travels whole on standard input, whatever it holds (a turn's
+/// launch has no prompt to put in an argument); and each CLI parses its own model listing and sign-in report.</summary>
 public sealed class AgentTurnLaunchLawTests {
     private const string Worktree = "D:\\Source\\Puck\\.claude\\worktrees\\lane";
 
@@ -74,16 +74,41 @@ public sealed class AgentTurnLaunchLawTests {
         Assert.Equal(expected: "user", actual: @event["event"]?.GetValue<string>());
         Assert.Equal(expected: prompt, actual: @event["message"]?["content"]?.GetValue<string>());
     }
-    // A turn's arguments are built without its prompt, so no brief, however long, meets the command-line limit.
-    [Theory]
-    [MemberData(memberName: nameof(Vectors))]
-    public void No_argument_carries_the_prompt(string cli, string? session, string[] vector) {
-        _ = vector;
-        var arguments = AgentStreams.Cli(cli: cli).TurnArguments(launch: Launch(session: session));
+    // The model listings this machine's CLIs printed: Codex's JSON catalogue (trimmed to three models, one hidden) and
+    // Antigravity's tab-separated list after its progress line.
+    [Fact]
+    public void Codex_lists_its_visible_models_with_their_efforts() {
+        var models = AgentCli.Codex.Models(stdout: File.ReadAllText(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Models", path3: "codex.json")));
 
-        Assert.True(condition: (string.Join(separator: ' ', values: arguments).Length < 512));
-        Assert.DoesNotContain(collection: arguments, filter: static argument => (argument is "-p" or "--prompt"));
+        Assert.Equal(expected: ["gpt-6.3-astra", "gpt-6-luna"], actual: models.Select(selector: static model => model.Slug));
+        Assert.Equal(expected: "GPT-6.3-Astra", actual: models[0].Name);
+        Assert.Equal(expected: "medium", actual: models[0].DefaultEffort);
+        Assert.Equal(expected: ["low", "medium", "high", "xhigh", "max", "ultra", "persistent"], actual: models[0].Efforts);
+        Assert.Empty(collection: AgentCli.Codex.Models(stdout: "not json"));
     }
+    [Fact]
+    public void Antigravity_lists_its_models_by_slug_and_name() {
+        var models = AgentCli.Antigravity.Models(stdout: File.ReadAllText(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Models", path3: "agy.txt")));
+
+        Assert.Equal(expected: 20, actual: models.Count);
+        Assert.Equal(expected: new AgentModel(DefaultEffort: null, Efforts: models[0].Efforts, Name: "Gemini 4 Neon (High)", Slug: "gemini-4-neon-high"), actual: models[0]);
+        Assert.Empty(collection: models[0].Efforts);
+        Assert.Equal(expected: "claude-sonnet-5-5-high", actual: models[^1].Slug);
+        Assert.Empty(collection: AgentCli.Claude.Models(stdout: "anything"));
+    }
+    // Claude Code exits 0 from `auth status` signed in or not, and says which in JSON; the others exit non-zero when
+    // signed out.
+    [Theory]
+    [InlineData("claude", 0, "{\"loggedIn\":true,\"authMethod\":\"claude.ai\"}", true)]
+    [InlineData("claude", 0, "{\"loggedIn\":false}", false)]
+    [InlineData("claude", 0, "not json", false)]
+    [InlineData("claude", 1, "{\"loggedIn\":true}", false)]
+    [InlineData("codex", 0, "Logged in using ChatGPT", true)]
+    [InlineData("codex", 1, "Not logged in", false)]
+    [InlineData("agy", 0, "", true)]
+    [InlineData("agy", 1, "", false)]
+    public void A_sign_in_report_is_read_the_CLIs_way(string cli, int exitCode, string stdout, bool signedIn) =>
+        Assert.Equal(expected: signedIn, actual: AgentStreams.Cli(cli: cli).SignedIn(result: new Puck.Abstractions.ChildProcessResult(ExitCode: exitCode, Stderr: string.Empty, Stdout: stdout)));
     [Theory]
     [InlineData("claude", "claude")]
     [InlineData("Claude-Code", "claude")]

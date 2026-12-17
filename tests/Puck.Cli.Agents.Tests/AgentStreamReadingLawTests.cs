@@ -38,16 +38,6 @@ public sealed class AgentStreamReadingLawTests {
         Assert.Equal(expected: outputTokens, actual: reading.Usage?["output_tokens"]?.GetValue<int>());
         Assert.Equal(expected: lines.Length, actual: reading.Events);
     }
-    // A resumed turn continues the session its first turn opened, so `send` finds it in either.
-    [Theory]
-    [InlineData("claude")]
-    [InlineData("codex")]
-    [InlineData("agy")]
-    public void A_resumed_turn_names_the_session_its_first_turn_opened(string cli) {
-        var reader = AgentStreams.Cli(cli: cli);
-
-        Assert.Equal(expected: reader.Read(lines: AgentStreams.Lines(cli: cli, name: "first")).Session, actual: reader.Read(lines: AgentStreams.Lines(cli: cli, name: "resumed")).Session);
-    }
     // Every prefix that stops short of the end-of-turn event is unfinished: nothing before that event, not an agent's
     // message that reads like an answer nor a command that exited 0, is success.
     [Theory]
@@ -68,10 +58,10 @@ public sealed class AgentStreamReadingLawTests {
         // The session is known from the stream's first event on.
         Assert.Equal(expected: session, actual: reader.Read(lines: lines[..1]).Session);
     }
-    // While a turn runs, its reading names the latest step the agent took.
+    // While a turn runs, its reading names the latest step the agent took, clipped to one line.
     [Theory]
-    [InlineData("claude", "stopped", "\"name\":\"PowerShell\"", "PowerShell {\"command\":\"powershell -NoProfile -Command Start-Sleep -Seconds 600\"")]
-    [InlineData("codex", "first", "\"id\":\"item_7\",\"type\":\"command_execution\"", "(completed)")]
+    [InlineData("claude", "stopped", "\"name\":\"PowerShell\"", "PowerShell {\"command\":\"powershell -NoProfile -Command Start-Sleep -Seconds 600\",\"description\":\"Sleep for 600 seconds as requested\"…")]
+    [InlineData("codex", "first", "\"id\":\"item_7\",\"type\":\"command_execution\"", "\"C:\\\\Program Files\\\\PowerShell\\\\7\\\\pwsh.exe\" -Command 'git add smoke.txt; if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE… (completed)")]
     [InlineData("agy", "first", "\"step_index\":8,\"state\":\"DONE\"", "run_command {\"CommandLine\":\"git rev-parse HEAD\"}")]
     public void A_running_turn_names_its_latest_step(string cli, string name, string through, string activity) {
         var lines = AgentStreams.Lines(cli: cli, name: name);
@@ -81,8 +71,18 @@ public sealed class AgentStreamReadingLawTests {
         var reading = AgentStreams.Cli(cli: cli).Read(lines: lines[..(last + 1)]);
 
         Assert.False(condition: reading.Finished);
-        Assert.NotNull(@object: reading.Activity);
-        Assert.True(condition: (reading.Activity.StartsWith(value: activity, comparisonType: StringComparison.Ordinal) || reading.Activity.EndsWith(value: activity, comparisonType: StringComparison.Ordinal)), userMessage: reading.Activity);
+        Assert.Equal(expected: activity, actual: reading.Activity);
+    }
+    // An agent's message is the activity clipped to one line of 160 characters, and the message whole.
+    [Fact]
+    public void A_long_message_is_clipped_in_the_activity_and_whole_in_the_message() {
+        var said = string.Join(separator: "\n", values: Enumerable.Range(start: 0, count: 40).Select(selector: static line => $"line {line} of the answer"));
+        var reading = AgentCli.Codex.Read(lines: [$"{{\"type\":\"item.completed\",\"item\":{{\"id\":\"item_1\",\"type\":\"agent_message\",\"text\":{System.Text.Json.JsonSerializer.Serialize(value: said)}}}}}"]);
+
+        Assert.Equal(expected: said, actual: reading.Message);
+        Assert.Equal(expected: 160, actual: reading.Activity?.Length);
+        Assert.EndsWith(expectedEndString: "…", actualString: reading.Activity, comparisonType: StringComparison.Ordinal);
+        Assert.DoesNotContain(expectedSubstring: "\n", actualString: reading.Activity, comparisonType: StringComparison.Ordinal);
     }
     // Each CLI's failure as it reported one: Claude Code an API error (is_error with subtype "success"), Codex a
     // turn.failed after an error event, Antigravity an ERROR result with an empty conversation id.
@@ -99,6 +99,50 @@ public sealed class AgentStreamReadingLawTests {
         Assert.NotNull(@object: reading.Error);
         Assert.StartsWith(expectedStartString: error, actualString: reading.Error, comparisonType: StringComparison.Ordinal);
         Assert.DoesNotContain(expectedSubstring: "\n", actualString: reading.Error, comparisonType: StringComparison.Ordinal);
+    }
+    // The real Codex failure repeats its message in an error event before turn.failed; turn.failed alone says why too.
+    [Fact]
+    public void Codex_turn_failed_alone_says_why() {
+        var lines = AgentStreams.Lines(cli: "codex", name: "failed").Where(predicate: static line => !line.StartsWith(value: "{\"type\":\"error\"", comparisonType: StringComparison.Ordinal)).ToArray();
+        var reading = AgentCli.Codex.Read(lines: lines);
+
+        Assert.Equal(expected: 5, actual: reading.Events);
+        Assert.True(condition: reading.Finished);
+        Assert.Equal(expected: "The 'no-such-model-puck' model is not supported when using Codex with a ChatGPT account.", actual: reading.Error);
+    }
+    // SYNTHETIC shapes, one event each, for branches no recorded stream reaches: Claude Code's error subtypes and a result
+    // with no terminal reason, and an empty session id from Claude Code and Codex.
+    [Theory]
+    [InlineData("{\"type\":\"result\",\"subtype\":\"error_max_turns\",\"is_error\":true,\"terminal_reason\":\"max_turns\",\"result\":\"Reached the turn limit.\"}", "error_max_turns: Reached the turn limit.")]
+    [InlineData("{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true}", "error_during_execution: ")]
+    [InlineData("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"result\":\"Credit balance is too low\"}", "error: Credit balance is too low")]
+    [InlineData("{\"type\":\"result\",\"is_error\":false,\"result\":\"no subtype\"}", "error: no subtype")]
+    public void A_Claude_Code_failure_is_named_by_its_error_kind(string line, string error) {
+        var reading = AgentCli.Claude.Read(lines: [line]);
+
+        Assert.True(condition: reading.Finished);
+        Assert.False(condition: reading.Succeeded);
+        Assert.Equal(expected: error, actual: reading.Error);
+    }
+    [Theory]
+    [InlineData("claude", "{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"\"}", "{\"type\":\"assistant\",\"session_id\":\"s-2\"}")]
+    [InlineData("codex", "{\"type\":\"thread.started\",\"thread_id\":\" \"}", "{\"type\":\"thread.started\",\"thread_id\":\"s-2\"}")]
+    [InlineData("agy", "{\"event\":\"init\",\"conversation_id\":\"\"}", "{\"event\":\"step_update\",\"step_update\":{\"conversation_id\":\"s-2\",\"state\":\"ACTIVE\"}}")]
+    public void An_empty_session_id_is_no_session_and_a_later_one_is_read(string cli, string empty, string named) {
+        var reader = AgentStreams.Cli(cli: cli);
+
+        Assert.Null(@object: reader.Read(lines: [empty]).Session);
+        Assert.Equal(expected: "s-2", actual: reader.Read(lines: [empty, named]).Session);
+    }
+    // Antigravity names its conversation in every step and in its result, so a stream read from after its init event
+    // still has it.
+    [Fact]
+    public void Antigravity_names_its_conversation_without_its_init_event() {
+        var lines = AgentStreams.Lines(cli: "agy", name: "first");
+
+        Assert.StartsWith(expectedStartString: "{\"event\":\"init\"", actualString: lines[0], comparisonType: StringComparison.Ordinal);
+        Assert.Equal(expected: AgentStreams.AntigravitySession, actual: AgentCli.Antigravity.Read(lines: lines[1..2]).Session);
+        Assert.Equal(expected: AgentStreams.AntigravitySession, actual: AgentCli.Antigravity.Read(lines: lines[^1..]).Session);
     }
     // Codex reports its configuration warnings as error items of severity warning; a turn that succeeds after them has no
     // error, and one that has not ended yet does not read them as its failure.

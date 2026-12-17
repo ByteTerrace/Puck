@@ -250,16 +250,133 @@ public sealed class AgentRunStateLawTests {
         Assert.Equal(expected: "no run is named nobody.", actual: (await runs.WaitAsync(cancellationToken: Token, id: "nobody", timeout: TimeSpan.Zero)).Refusal);
         Assert.Equal(expected: "no run is named nobody.", actual: (await runs.StopAsync(id: "nobody")).Refusal);
     }
-    // A run record with no turn is a launch that never wrote its first prompt.
+    // A run record with no turn is a first launch writing its prompt, or one that never did.
     [Fact]
-    public async Task A_run_with_no_turn_is_lost() {
+    public async Task A_run_with_no_turn_is_running_while_its_launch_could_be_under_way_then_lost() {
         using var scratch = new ScratchStore();
 
         Assert.True(condition: scratch.Store.TryCreate(run: scratch.Run(id: "lane")));
         var status = await StatusAsync(runs: new AgentRuns(clock: TimeProvider.System, store: scratch.Store), id: "lane");
 
         Assert.Equal(expected: 0, actual: status["turn"]?.GetValue<int>());
+        Assert.Equal(expected: "running", actual: Field(status: status, name: "state"));
+        Assert.Equal(expected: "lost", actual: Field(status: await StatusAsync(runs: new AgentRuns(clock: new OffsetClock(offset: TimeSpan.FromMinutes(minutes: 10)), store: scratch.Store), id: "lane"), name: "state"));
+    }
+    // A launcher ended after starting the supervisor records no launch, but the supervisor recorded the agent it started:
+    // the turn runs while that agent lives, however long after the prompt.
+    [Fact]
+    public async Task A_turn_whose_launcher_ended_after_starting_it_runs_while_its_agent_lives() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var later = new AgentRuns(clock: new OffsetClock(offset: TimeSpan.FromMinutes(minutes: 10)), store: store);
+        var (self, ticks) = Self();
+
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "live")));
+        File.WriteAllText(path: store.PromptOf(id: "live", turn: 1), contents: "turn 1");
+        Assert.True(condition: store.TryWriteProcess(id: "live", process: new AgentProcessRecord(Executable: "claude", ProcessId: self, StartTicks: ticks), turn: 1));
+        Assert.Equal(expected: "running", actual: Field(status: await StatusAsync(runs: later, id: "live"), name: "state"));
+        var (gone, goneTicks) = Exited();
+
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "gone")));
+        File.WriteAllText(path: store.PromptOf(id: "gone", turn: 1), contents: "turn 1");
+        Assert.True(condition: store.TryWriteProcess(id: "gone", process: new AgentProcessRecord(Executable: "claude", ProcessId: gone, StartTicks: goneTicks), turn: 1));
+        var status = await StatusAsync(runs: later, id: "gone");
+
         Assert.Equal(expected: "lost", actual: Field(status: status, name: "state"));
+        Assert.Contains(expectedSubstring: "supervisor is gone", actualString: Field(status: status, name: "error"), comparisonType: StringComparison.Ordinal);
+    }
+    // Stopping a turn still being launched records it stopped (there is no process yet to end) ...
+    [Fact]
+    public async Task Stopping_a_turn_being_launched_records_it_stopped() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "lane")));
+        File.WriteAllText(path: store.PromptOf(id: "lane", turn: 1), contents: "turn 1");
+        var answer = await new AgentRuns(clock: TimeProvider.System, store: store).StopAsync(id: "lane");
+
+        Assert.Equal(expected: "stopped", actual: Field(status: answer.Status!, name: "state"));
+        Assert.Equal(expected: "stopped", actual: store.End(id: "lane", turn: 1)?.Reason);
+    }
+    // ... and the supervisor that launch then starts does not start the agent. (No prompt is written, so were it to try,
+    // it would fail on the prompt rather than start a CLI.)
+    [Fact]
+    public async Task A_supervisor_does_not_start_a_turn_already_stopped() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "lane")));
+        End(detail: "stopped by puck agents stop", id: "lane", reason: "stopped", store: store, turn: 1);
+        var exitCode = await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: "lane", session: null, store: store, timeoutMinutes: null, turn: 1);
+
+        Assert.NotEqual(expected: 0, actual: exitCode);
+        Assert.Null(@object: store.Process(id: "lane", turn: 1));
+        Assert.Equal(expected: "stopped", actual: store.End(id: "lane", turn: 1)?.Reason);
+        Assert.Contains(expectedSubstring: "the turn ended (stopped) before its agent started; it is not started.", actualString: File.ReadAllText(path: store.SupervisorLogOf(id: "lane", turn: 1)), comparisonType: StringComparison.Ordinal);
+    }
+    // StartAsync refuses what it can judge before it records anything.
+    [Theory]
+    [InlineData("gemini", true, "Reply OK.", null, "names no CLI: gemini (one of agy, claude, codex).")]
+    [InlineData("claude", false, "Reply OK.", null, "does not exist.")]
+    [InlineData("claude", true, " \n ", null, "the prompt is empty.")]
+    [InlineData("claude", true, "Reply OK.", "-lane", "-lane is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters.")]
+    public async Task Start_refuses_before_recording_anything(string cli, bool worktreeExists, string prompt, string? id, string why) {
+        using var scratch = new ScratchStore();
+        var worktree = (worktreeExists ? scratch.Worktree : Path.Combine(path1: scratch.Worktree, path2: "missing"));
+        var answer = await new AgentRuns(clock: TimeProvider.System, store: scratch.Store).StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: cli, Id: id, Prompt: prompt, Worktree: worktree));
+
+        Assert.Null(@object: answer.Status);
+        Assert.EndsWith(expectedEndString: why, actualString: answer.Refusal, comparisonType: StringComparison.Ordinal);
+        Assert.Empty(collection: scratch.Store.Ids());
+    }
+    [Fact]
+    public async Task Send_refuses_an_empty_prompt() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+
+        Launch(scratch: scratch, id: "lane", supervisor: Exited(), turn: 1);
+        File.WriteAllText(path: store.EventsOf(id: "lane", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
+        End(exitCode: 0, id: "lane", reason: "exited", store: store, turn: 1);
+        Assert.Equal(expected: "the prompt is empty.", actual: (await new AgentRuns(clock: TimeProvider.System, store: store).SendAsync(cancellationToken: Token, id: "lane", prompt: "  ")).Refusal);
+        Assert.False(condition: File.Exists(path: store.PromptOf(id: "lane", turn: 2)));
+    }
+    // A list names every run, oldest first; a brief status of a running turn carries no message and no log paths.
+    [Fact]
+    public async Task List_names_every_run_and_a_brief_status_leaves_out_the_logs() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store);
+
+        Launch(scratch: scratch, id: "ended", supervisor: Exited(), turn: 1);
+        File.WriteAllText(path: store.EventsOf(id: "ended", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
+        End(exitCode: 0, id: "ended", reason: "exited", store: store, turn: 1);
+        Thread.Sleep(millisecondsTimeout: 20);
+        Launch(scratch: scratch, id: "running", supervisor: Self(), turn: 1);
+        var listed = await runs.ListAsync(cancellationToken: Token, running: false);
+
+        Assert.Equal(expected: ["ended", "running"], actual: listed.Select(selector: static status => Field(status: status, name: "id")));
+        Assert.All(collection: listed, action: static status => Assert.Null(@object: status["files"]));
+        Assert.Equal(expected: "06993b575423c543fb783d2128837acc2a73166c", actual: Field(status: listed[0], name: "message"));
+        Assert.False(condition: listed[1].ContainsKey(propertyName: "message"));
+        Assert.NotNull(@object: (await StatusAsync(runs: runs, id: "running"))["files"]);
+    }
+    // A wait with no bound returns once the turn ends, with its final state.
+    [Fact]
+    public async Task A_wait_returns_when_the_turn_ends() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store);
+
+        Launch(scratch: scratch, id: "lane", supervisor: Self(), turn: 1);
+        var waiting = runs.WaitAsync(cancellationToken: Token, id: "lane", timeout: null);
+
+        await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 300), cancellationToken: Token);
+        Assert.False(condition: waiting.IsCompleted);
+        File.WriteAllText(path: store.EventsOf(id: "lane", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
+        End(exitCode: 0, id: "lane", reason: "exited", store: store, turn: 1);
+        var answer = await waiting.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
+
+        Assert.Equal(expected: "succeeded", actual: Field(status: answer.Status!, name: "state"));
     }
     // A bounded wait on a running turn ends at its bound and reports the turn still running.
     [Fact]
