@@ -84,7 +84,7 @@ public sealed class McpInteropTests {
 
             Assert.NotEqual(true, started.IsError);
             Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
-            using var supervisor = Process.GetProcessById(store.Turn(id: "fixture", turn: 1)!.SupervisorId);
+            using var supervisor = Process.GetProcessById(store.Supervisor(id: "fixture", turn: 1)!.ProcessId);
             var queued = await client.CallToolAsync("puck_agent_relay", new Dictionary<string, object?> {
                 ["id"] = "fixture", ["cli"] = "claude", ["name"] = "successor", ["then"] = new[] { "claude" },
                 ["args"] = new[] { "--release", successorSignal },
@@ -104,7 +104,7 @@ public sealed class McpInteropTests {
             Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
             Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
 
-            using var successor = Process.GetProcessById(store.Turn(id: "successor", turn: 1)!.SupervisorId);
+            using var successor = Process.GetProcessById(store.Supervisor(id: "successor", turn: 1)!.ProcessId);
 
             releaseSuccessor.Set();
             await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
@@ -125,7 +125,7 @@ public sealed class McpInteropTests {
 
             Assert.Equal(2, sent.StructuredContent!.Value.GetProperty("turn").GetInt32());
             Assert.Equal("fixture-session", sent.StructuredContent.Value.GetProperty("session").GetString());
-            using var continuation = Process.GetProcessById(store.Turn(id: "successor", turn: 2)!.SupervisorId);
+            using var continuation = Process.GetProcessById(store.Supervisor(id: "successor", turn: 2)!.ProcessId);
             var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "successor" }, cancellationToken: Token);
 
             await continuation.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
@@ -215,6 +215,13 @@ public sealed class McpInteropTests {
             tools,
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
+        // The agent tools advertise the schemas exported from the records they answer with.
+        foreach (var (tool, schema) in new[] { ("puck_agent_status", AgentJson.StatusSchema), ("puck_agent_wait", AgentJson.StatusSchema), ("puck_agents", AgentJson.ProbeSchema), ("puck_agent_stats", AgentJson.StatsSchema) }) {
+            Assert.True(
+                condition: System.Text.Json.JsonElement.DeepEquals(element1: schema, element2: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value),
+                userMessage: tool
+            );
+        }
         Assert.All(
             tools,
             tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))

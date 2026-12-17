@@ -302,70 +302,62 @@ public static class McpCommand {
             Console.CancelKeyPress -= cancel;
         }
     }
-    // No session lifetime here: every worker opens the repository's shared store, including after an update.
+    // No session lifetime here: every worker opens the repository's shared store, including after an update. Each answer
+    // is the shared service's record, serialized by the same metadata its tool's schema is exported from.
     private static OperatorAgents AgentOperations(string checkout) {
         var root = Path.GetFullPath(path: checkout);
         var runs = ((AgentRunStore.Of(checkout: root) is { } store) ? new AgentRuns(clock: TimeProvider.System, store: store) : null);
-        var unavailable = new OperatorAgentAnswer(Data: null, Text: $"{root} is in no git repository, so there is no run store.");
+        var unavailable = Refused(why: $"{root} {AgentRefusals.NoStore}");
 
-        static OperatorAgentAnswer Answer(AgentAnswer answer) => new(Data: answer.Status, Text: ((answer.Status is { } status) ? AgentRuns.Describe(status: status) : answer.Refusal!));
+        static OperatorAgentAnswer Refused(string why) => new(Data: null, Text: why);
+        static OperatorAgentAnswer Answer(AgentAnswer answer) => (answer.Refused ? Refused(why: answer.Refusal) : new(Data: AgentJson.Element(status: answer.Status), Text: AgentText.Describe(status: answer.Status)));
+        Task<OperatorAgentAnswer> With(Func<AgentRuns, Task<OperatorAgentAnswer>> act) => ((runs is null) ? Task.FromResult(result: unavailable) : act(arg: runs));
 
         return new OperatorAgents(
-            Probe: async (names, token) => {
-                if (runs is null) { return unavailable; }
+            Probe: (names, token) => With(act: async runs => {
                 List<AgentCli> clis = [];
 
                 foreach (var name in names) {
-                    if (AgentCli.Named(name: name) is not { } cli) { return new OperatorAgentAnswer(Data: null, Text: $"Unknown CLI: {name}."); }
+                    if (AgentCli.Named(name: name) is not { } cli) { return Refused(why: AgentRefusals.UnknownCli(name: name)); }
                     if (!clis.Contains(item: cli)) { clis.Add(item: cli); }
                 }
                 var report = await AgentProbe.ReadAsync(cancellationToken: token, checkout: root, clis: ((clis.Count == 0) ? null : clis), includeAllRuns: true, runs: runs).ConfigureAwait(continueOnCapturedContext: false);
 
-                return new OperatorAgentAnswer(Data: report, Text: AgentProbe.Describe(report: report));
-            },
-            Start: async (request, token) => {
-                if (runs is null) { return unavailable; }
-                var worktree = Path.GetFullPath(path: (request.Worktree ?? "."), basePath: root);
+                return new OperatorAgentAnswer(Data: AgentJson.Element(report: report), Text: AgentText.Describe(report: report));
+            }),
+            Relay: (id, request, token) => With(act: async runs => {
+                if (!AgentLegSpec.TryParseAll(legs: out var then, texts: request.Then, unknown: out var unknown)) { return Refused(why: $"then {unknown}: {AgentRefusals.UnknownCli(name: (unknown ?? string.Empty))}"); }
+                return Answer(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
+                    Cli: request.Cli, Cycle: request.Cycle, Effort: request.Effort, Extra: request.Args, Id: request.Name,
+                    MaxLegs: request.MaxLegs, Model: request.Model, Note: request.Note, Then: then, TimeoutMinutes: request.TimeoutMinutes
+                )).ConfigureAwait(continueOnCapturedContext: false));
+            }),
+            Schemas: new OperatorAgentSchemas(Probe: AgentJson.ProbeSchema, Stats: AgentJson.StatsSchema, Status: AgentJson.StatusSchema),
+            Send: (id, prompt, minutes, token) => With(act: async runs => Answer(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
+            Start: (request, token) => With(act: async runs => {
+                var worktree = Path.GetFullPath(basePath: root, path: (request.Worktree ?? "."));
 
                 if (request.NewWorktree is { } name) {
                     var (created, refusal) = await AgentWorktree.CreateAsync(baseRef: request.Base, cancellationToken: token, checkout: root, name: name).ConfigureAwait(continueOnCapturedContext: false);
 
-                    if (created is null) { return new OperatorAgentAnswer(Data: null, Text: refusal!); }
+                    if (created is null) { return Refused(why: (refusal ?? $"the worktree {name} was not created.")); }
                     worktree = created;
                 }
                 return Answer(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
                     Cli: request.Cli, Effort: request.Effort, Extra: request.Args, Id: request.Name, Model: request.Model,
                     Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
                 )).ConfigureAwait(continueOnCapturedContext: false));
-            },
-            Relay: async (id, request, token) => {
-                if (runs is null) { return unavailable; }
-                List<AgentLegSpec> then = [];
-
-                foreach (var leg in request.Then) {
-                    if (AgentLegSpec.Parse(text: leg) is not { } spec) { return new OperatorAgentAnswer(Data: null, Text: $"then {leg} names no CLI; one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static cli => cli.Name))}."); }
-                    then.Add(item: spec);
-                }
-                return Answer(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
-                    Cli: request.Cli, Cycle: request.Cycle, Effort: request.Effort, Extra: request.Args, Id: request.Name,
-                    MaxLegs: request.MaxLegs, Model: request.Model, Note: request.Note, Then: then, TimeoutMinutes: request.TimeoutMinutes
-                )).ConfigureAwait(continueOnCapturedContext: false));
-            },
-            Status: async (id, token) => {
-                if (runs is null) { return unavailable; }
-                var status = await runs.StatusAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
-
-                return Answer(answer: new AgentAnswer(Status: status, Refusal: ((status is null) ? $"no run is named {id}." : null)));
-            },
-            Stats: async token => {
-                if (runs is null) { return unavailable; }
+            }),
+            Stats: token => With(act: async runs => {
                 var report = await runs.StatsAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
 
-                return new OperatorAgentAnswer(Data: report, Text: AgentRuns.DescribeStats(report: report, runs: false));
-            },
-            Wait: async (id, timeout, token) => ((runs is null) ? unavailable : Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false))),
-            Send: async (id, prompt, minutes, token) => ((runs is null) ? unavailable : Answer(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
-            Stop: async id => ((runs is null) ? unavailable : Answer(answer: await runs.StopAsync(id: id).ConfigureAwait(continueOnCapturedContext: false)))
+                return new OperatorAgentAnswer(Data: AgentJson.Element(report: report), Text: AgentText.Describe(report: report, runs: false));
+            }),
+            Status: (id, token) => With(act: async runs => ((await runs.StatusAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false) is { } status)
+                ? Answer(answer: AgentAnswer.Of(status: status))
+                : Refused(why: AgentRefusals.NoRun(id: id)))),
+            Stop: (id, token) => With(act: async runs => Answer(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
+            Wait: (id, timeout, token) => With(act: async runs => Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false)))
         );
     }
 

@@ -1,5 +1,4 @@
 using System.Text.Json;
-using System.Text.Json.Nodes;
 
 using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
@@ -14,11 +13,20 @@ public sealed record OperatorAgentStart(string Cli, string Prompt, string? Workt
 /// by <c>MaxLegs</c>.</summary>
 public sealed record OperatorAgentRelay(string Cli, string? Model, string? Effort, string? Name, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Args, IReadOnlyList<string> Then, bool Cycle, int? MaxLegs);
 
-/// <summary>The shared service's JSON and description, or a refusal in Text when Data is null.</summary>
-public sealed record OperatorAgentAnswer(JsonObject? Data, string Text);
+/// <summary>The shared service's structured answer and its description, or a refusal in Text when Data is null.</summary>
+public sealed record OperatorAgentAnswer(JsonElement? Data, string Text);
 
-/// <summary>Checkout operations supplied by the CLI. The adapter holds no runs or process handles.</summary>
+/// <summary>The output schemas of the agent tools, exported by the CLI from the records it answers with, so a tool's
+/// advertised schema and its answers come from one definition.</summary>
+/// <param name="Status">A run's status: what start, relay, status, wait, send and stop answer.</param>
+/// <param name="Probe">What <c>puck_agents</c> answers.</param>
+/// <param name="Stats">What <c>puck_agent_stats</c> answers.</param>
+public sealed record OperatorAgentSchemas(JsonElement Status, JsonElement Probe, JsonElement Stats);
+
+/// <summary>Checkout operations supplied by the CLI, with the schemas of what they answer. The adapter holds no runs or
+/// process handles.</summary>
 public sealed record OperatorAgents(
+    OperatorAgentSchemas Schemas,
     Func<IReadOnlyList<string>, CancellationToken, Task<OperatorAgentAnswer>> Probe,
     Func<OperatorAgentStart, CancellationToken, Task<OperatorAgentAnswer>> Start,
     Func<string, OperatorAgentRelay, CancellationToken, Task<OperatorAgentAnswer>> Relay,
@@ -26,7 +34,7 @@ public sealed record OperatorAgents(
     Func<CancellationToken, Task<OperatorAgentAnswer>> Stats,
     Func<string, TimeSpan, CancellationToken, Task<OperatorAgentAnswer>> Wait,
     Func<string, string, int?, CancellationToken, Task<OperatorAgentAnswer>> Send,
-    Func<string, Task<OperatorAgentAnswer>> Stop
+    Func<string, CancellationToken, Task<OperatorAgentAnswer>> Stop
 ) {
     internal const string Lifetime = "Agent runs outlive the client, adapter and updates. Any process in this repository can read or drive them by id across sessions and worktrees.";
     private const int DefaultWaitMilliseconds = 20_000;
@@ -44,86 +52,6 @@ public sealed record OperatorAgents(
         admits: static value => ((value.ValueKind == JsonValueKind.Array) && value.EnumerateArray().All(predicate: static item => (item.ValueKind == JsonValueKind.String)))
     );
     private static string[] Strings(McpArguments read, string name) => (read.Value(name: name) is { } items) ? [.. items.EnumerateArray().Select(selector: static item => item.GetString()!)] : [];
-
-    // A brief status omits files, and message while running. Usage is native CLI JSON.
-    private const string StatusProperties = """
-        "id":{"type":"string"},"cli":{"type":"string"},"worktree":{"type":"string"},"machine":{"type":"string"},
-        "state":{"type":"string","enum":["running","succeeded","failed","exhausted","stopped","timed-out","lost"]},
-        "model":{"type":["string","null"]},"effort":{"type":["string","null"]},"session":{"type":["string","null"]},
-        "turn":{"type":"integer"},"events":{"type":"integer"},"createdUtc":{"type":"string"},
-        "quietMinutes":{"type":["number","null"],"description":"Minutes since the running turn last wrote an event, or since launch before the event stream exists. Null when unavailable or ended."},
-        "startedUtc":{"type":["string","null"]},"endedUtc":{"type":["string","null"]},"exitCode":{"type":["integer","null"]},
-        "peakCommitGb":{"type":["number","null"]},"detached":{"type":["boolean","null"]},
-        "activity":{"type":["string","null"]},"message":{"type":["string","null"]},"error":{"type":["string","null"]},"usage":{},
-        "relayOf":{"type":["string","null"]},
-        "commits":{"type":"array","items":{"type":"object","properties":{"commit":{"type":"string"},"subject":{"type":"string"}},"required":["commit","subject"]}},
-        "uncommittedFiles":{"type":"integer"}
-        """;
-    private const string RequiredStatus = """
-        "id","cli","worktree","machine","state","turn","events","createdUtc"
-        """;
-    private static readonly JsonElement StatusOutput = McpOutput.Schema(schema: $$$"""
-        {"type":"object","properties":{ {{{StatusProperties}}},
-          "relay":{"type":"object","properties":{
-            "legs":{"type":"array","items":{"type":"object","properties":{
-              "id":{"type":"string"},"cli":{"type":"string"},"state":{"type":"string"},"commits":{"type":["integer","null"]}
-            },"required":["id","cli","state","commits"]}},
-            "next":{"type":["object","null"],"properties":{
-              "id":{"type":"string"},"cli":{"type":"string"},"waiting":{"type":"boolean"},"onlyIfChanged":{"type":"boolean"},
-              "then":{"type":"array","items":{"type":"string"}},"cycle":{"type":"boolean"},"maxLegs":{"type":["integer","null"]}
-            },"required":["id","cli","waiting"]},
-            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","exhausted","stopped","lost","unknown-commits","max-legs","not-started",null]},
-            "converged":{"type":"boolean"}
-          },"required":["legs","next","converged"]},
-          "files":{"type":"object","properties":{"prompt":{"type":"string"},"events":{"type":"string"},"stderr":{"type":"string"},"supervisor":{"type":"string"}},"required":["prompt","events","stderr","supervisor"]}
-        },"required":[{{{RequiredStatus}}},"files","message"]}
-        """);
-    private static readonly JsonElement ProbeOutput = McpOutput.Schema(schema: $$$$"""
-        {"type":"object","properties":{
-          "machine":{"type":"object","properties":{
-            "name":{"type":"string"},"os":{"type":"string"},"cores":{"type":"integer"},"cpuPercent":{"type":"number"},
-            "memoryGb":{"type":"number"},"freeMemoryGb":{"type":"number"},"freeDiskGb":{"type":"number"},
-            "gpuMemoryGb":{"type":["number","null"]},"gpuMemoryUsedGb":{"type":["number","null"]},"gpuHolder":{"type":["string","null"]},
-            "leases":{"type":"array","items":{"type":"object","properties":{"lease":{"type":"string"},"holder":{"type":"string"},"processId":{"type":"integer"}}} }
-          }},
-          "clis":{"type":"array","items":{"type":"object","properties":{
-            "name":{"type":"string"},"product":{"type":"string"},"installed":{"type":"boolean"},"path":{"type":"string"},
-            "version":{"type":"string"},"signedIn":{"type":["boolean","null"]},
-            "models":{"type":"array","items":{"type":"object","properties":{
-              "slug":{"type":"string"},"name":{"type":["string","null"]},"efforts":{"type":["array","null"],"items":{"type":"string"}},"defaultEffort":{"type":["string","null"]}
-            }}},
-            "default":{"type":"object","properties":{
-              "family":{"type":["string","null"]},"model":{"type":["string","null"]},"effort":{"type":["string","null"]}
-            }}
-          },"required":["name","product","installed"]}},
-          "runs":{"type":"object","properties":{
-            "store":{"type":"string"},"running":{"type":"array","items":{"type":"object","required":["id","cli","worktree","machine"]}},
-            "all":{"type":"array","items":{"type":"object","properties":{ {{{{StatusProperties}}}} },"required":[{{{{RequiredStatus}}}}]}}
-          },"required":["store","running","all"]}
-        },"required":["machine","clis","runs"]}
-        """);
-
-    // Stats counts each run under the model its CLI's stream reported, else the one it was asked for, else default; tokens are each CLI's own counts.
-    private static readonly JsonElement StatsOutput = McpOutput.Schema(schema: """
-        {"type":"object","properties":{
-          "store":{"type":"string"},
-          "runs":{"type":"array","items":{"type":"object","properties":{
-            "id":{"type":"string"},"cli":{"type":"string"},"model":{"type":"string"},"modelAsked":{"type":["string","null"]},
-            "effort":{"type":"string"},"relayOf":{"type":["string","null"]},"state":{"type":"string"},"turns":{"type":"integer"},
-            "minutes":{"type":"number"},"inputTokens":{"type":"integer"},"outputTokens":{"type":"integer"},
-            "commits":{"type":["integer","null"]},"linesChanged":{"type":["integer","null"]},"converged":{"type":"boolean"},
-            "sharedWorktree":{"type":"boolean"},"createdUtc":{"type":"string"},
-            "followedBy":{"type":"object","properties":{"id":{"type":"string"},"cli":{"type":"string"},"commits":{"type":["integer","null"]},"linesChanged":{"type":["integer","null"]}},"required":["id","cli"]}
-          },"required":["id","cli","model","effort","state","turns","minutes","converged","sharedWorktree"]}},
-          "groups":{"type":"array","items":{"type":"object","properties":{
-            "cli":{"type":"string"},"model":{"type":"string"},"effort":{"type":"string"},"runs":{"type":"integer"},
-            "states":{"type":"object","additionalProperties":{"type":"integer"}},"medianMinutes":{"type":"number"},
-            "inputTokens":{"type":"integer"},"outputTokens":{"type":"integer"},"commits":{"type":"integer"},
-            "linesChanged":{"type":"integer"},"sharedWorktreeRuns":{"type":"integer"},"followedRuns":{"type":"integer"},
-            "linesChangedAfter":{"type":"integer"},"convergedLegs":{"type":"integer"}
-          },"required":["cli","model","effort","runs","states"]}}
-        },"required":["store","runs","groups"]}
-        """);
 
     private sealed record Operation(string Name, string Title, string Description, McpInput Input, bool ReadOnly, Func<OperatorAgents, McpArguments, CancellationToken, Task<OperatorAgentAnswer>> Invoke);
     private static readonly Operation[] Operations = [
@@ -168,15 +96,15 @@ public sealed record OperatorAgents(
         new("puck_agent_send", "Continue an agent run", "Continue an ended turn's CLI session with another prompt and return at once. If the outcome is unknown, check puck_agent_status before retrying.", new(Id, Prompt, TimeoutMinutes), false,
             static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
         new("puck_agent_stop", "Stop an agent turn", "Stop the current turn and its process tree. A relay queued on it holds as stopped and can be asked again. Keeps the worktree, commits and logs.", new(Id), false,
-            static (agents, read, _) => agents.Stop(read.Text(name: "id")!)),
+            static (agents, read, token) => agents.Stop(read.Text(name: "id")!, token)),
     ];
 
-    internal static IEnumerable<Tool> Tools() => Operations.Select(selector: static operation => new Tool {
+    internal IEnumerable<Tool> Tools() => Operations.Select(selector: operation => new Tool {
         Name = operation.Name,
         Title = operation.Title,
         Description = $"{operation.Description} {Lifetime}",
         InputSchema = operation.Input.Schema,
-        OutputSchema = (operation.Name switch { "puck_agents" => ProbeOutput, "puck_agent_stats" => StatsOutput, _ => StatusOutput }),
+        OutputSchema = McpOutput.Schema(schema: operation.Name switch { "puck_agents" => Schemas.Probe, "puck_agent_stats" => Schemas.Stats, _ => Schemas.Status }),
         Annotations = new() {
             ReadOnlyHint = operation.ReadOnly,
             IdempotentHint = operation.ReadOnly,
@@ -202,6 +130,6 @@ public sealed record OperatorAgents(
         var answer = await operation.Invoke(this, read, token).ConfigureAwait(continueOnCapturedContext: false);
 
         if (answer.Data is null) { return OperatorMcpServer.Refused(message: answer.Text); }
-        return new() { Content = [new TextContentBlock { Text = answer.Text }], IsError = false, StructuredContent = JsonElement.Parse(json: answer.Data.ToJsonString()) };
+        return new() { Content = [new TextContentBlock { Text = answer.Text }], IsError = false, StructuredContent = answer.Data };
     }
 }

@@ -1,5 +1,3 @@
-using System.Text.Json.Nodes;
-
 using Xunit;
 
 namespace Puck.Cli.Agents.Tests;
@@ -13,8 +11,8 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentRunStatsLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static JsonObject Row(JsonObject report, string id) => report["runs"]!.AsArray().Select(row => row!.AsObject()).Single(row => (row["id"]!.GetValue<string>() == id));
-    private static JsonObject Group(JsonObject report, string cli) => report["groups"]!.AsArray().Select(group => group!.AsObject()).Single(group => (group["cli"]!.GetValue<string>() == cli));
+    private static AgentStatsRun Row(AgentStatsReport report, string id) => report.Runs.Single(row => (row.Id == id));
+    private static AgentStatsGroup Group(AgentStatsReport report, string cli) => report.Groups.Single(group => (group.Cli.Name == cli));
 
     [Fact]
     public async Task Stats_count_each_run_under_its_model_and_effort_with_what_it_and_its_successor_changed() {
@@ -38,26 +36,27 @@ public sealed class AgentRunStatsLawTests {
         var two = Row(report: report, id: "two");
         var side = Row(report: report, id: "side");
 
-        Assert.Equal(store.Root, report["store"]!.GetValue<string>());
-        Assert.Equal(("claude-haiku-5-5", "opus", "high"), (one["model"]!.GetValue<string>(), one["modelAsked"]!.GetValue<string>(), one["effort"]!.GetValue<string>()));
-        Assert.Equal(("default", "default"), (two["model"]!.GetValue<string>(), two["effort"]!.GetValue<string>()));
-        Assert.Equal((1, 2), (one["commits"]!.GetValue<int>(), one["linesChanged"]!.GetValue<int>()));
-        Assert.Equal(486, one["outputTokens"]!.GetValue<long>());
-        Assert.Equal(329, two["outputTokens"]!.GetValue<long>());
-        Assert.Equal(("two", "codex", 0), (one["followedBy"]!["id"]!.GetValue<string>(), one["followedBy"]!["cli"]!.GetValue<string>(), one["followedBy"]!["commits"]!.GetValue<int>()));
-        Assert.False(one["converged"]!.GetValue<bool>());
-        Assert.True(two["converged"]!.GetValue<bool>());
-        Assert.Equal("one", two["relayOf"]!.GetValue<string>());
-        Assert.Equal((false, true, true), (one["sharedWorktree"]!.GetValue<bool>(), two["sharedWorktree"]!.GetValue<bool>(), side["sharedWorktree"]!.GetValue<bool>()));
-        Assert.Equal("running", side["state"]!.GetValue<string>());
-        Assert.Equal(["agy", "claude", "codex"], report["groups"]!.AsArray().Select(group => group!["cli"]!.GetValue<string>()));
+        Assert.Equal(store.Root, report.Store);
+        Assert.Equal(("claude-haiku-5-5", "opus", "high"), (one.Model, one.ModelAsked, one.Effort));
+        Assert.Equal(("default", "default"), (two.Model, two.Effort));
+        Assert.Equal((1, 2), (one.Commits, one.LinesChanged));
+        Assert.Equal(486, one.OutputTokens);
+        Assert.Equal(329, two.OutputTokens);
+        Assert.Equal(("two", AgentCli.Codex, 0), (one.FollowedBy?.Id, one.FollowedBy?.Cli, one.FollowedBy?.Commits));
+        Assert.False(one.Converged);
+        Assert.True(two.Converged);
+        Assert.Equal("one", two.RelayOf);
+        Assert.Equal((false, true, true), (one.SharedWorktree, two.SharedWorktree, side.SharedWorktree));
+        Assert.Equal(AgentRunState.Running, side.State);
+        Assert.Equal(["agy", "claude", "codex"], report.Groups.Select(group => group.Cli.Name));
         var claude = Group(report: report, cli: "claude");
         var codex = Group(report: report, cli: "codex");
 
-        Assert.Equal((1, 1, 2, 1, 0), (claude["runs"]!.GetValue<int>(), claude["commits"]!.GetValue<int>(), claude["linesChanged"]!.GetValue<int>(), claude["followedRuns"]!.GetValue<int>(), claude["linesChangedAfter"]!.GetValue<int>()));
-        Assert.Equal(1, claude["states"]!["succeeded"]!.GetValue<int>());
-        Assert.Equal((1, 1, 1), (codex["runs"]!.GetValue<int>(), codex["sharedWorktreeRuns"]!.GetValue<int>(), codex["convergedLegs"]!.GetValue<int>()));
-        var text = AgentRuns.DescribeStats(report: report, runs: true);
+        Assert.Equal((1, 1, 2, 1, 0), (claude.Runs, claude.Commits, claude.LinesChanged, claude.FollowedRuns, claude.LinesChangedAfter));
+        Assert.Equal(1, claude.States[AgentRunState.Succeeded]);
+        Assert.Equal((1, 1, 1), (codex.Runs, codex.SharedWorktreeRuns, codex.ConvergedLegs));
+        Assert.Contains("\"succeeded\": 1", AgentJson.Write(report: report));
+        var text = AgentText.Describe(report: report, runs: true);
 
         Assert.Contains("claude claude-haiku-5-5 effort high: 1 runs (1 succeeded)", text);
         Assert.Contains("(not counting 1 that shared a worktree)", text);
@@ -78,14 +77,14 @@ public sealed class AgentRunStatsLawTests {
         var ended = checkout.Commit(message: "fix it");
 
         File.WriteAllText(path: store.EventsOf(id: "one", turn: 1), contents: AgentStreams.Text(cli: "codex", name: "first"));
-        Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null, EndCommit: ended)));
+        Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: ended)));
         // Committed by hand after the run ended: not the run's.
         checkout.Write(name: "other", text: "later");
         checkout.Commit(message: "by hand");
         var one = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
 
-        Assert.Equal((1, 2), (one["commits"]!.GetValue<int>(), one["linesChanged"]!.GetValue<int>()));
-        Assert.Null(one["followedBy"]);
+        Assert.Equal((1, 2), (one.Commits, one.LinesChanged));
+        Assert.Null(one.FollowedBy);
     }
 
     [Theory]
@@ -111,14 +110,14 @@ public sealed class AgentRunStatsLawTests {
         var firstEnd = checkout.Commit(message: "fix it");
 
         File.WriteAllText(path: store.EventsOf(id: "one", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
-        Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null, EndCommit: firstEnd)));
+        Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: firstEnd)));
         StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
         if (shared == "two") { await ShareWorktreeAsync(); }
         checkout.Write(name: "file", text: "refined");
         var secondEnd = checkout.Commit(message: "refine it");
 
         File.WriteAllText(path: store.EventsOf(id: "two", turn: 1), contents: AgentStreams.Text(cli: "codex", name: "first"));
-        Assert.True(store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null, EndCommit: secondEnd)));
+        Assert.True(store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: secondEnd)));
         // Committed by hand after the successor ended: neither run's.
         checkout.Write(name: "other", text: "later");
         checkout.Commit(message: "by hand");
@@ -127,10 +126,10 @@ public sealed class AgentRunStatsLawTests {
         var two = Row(report: report, id: "two");
         var claude = Group(report: report, cli: "claude");
 
-        Assert.Equal((1, 2), (two["commits"]!.GetValue<int>(), two["linesChanged"]!.GetValue<int>()));
-        Assert.Equal(("two", 1, 2), (one["followedBy"]!["id"]!.GetValue<string>(), one["followedBy"]!["commits"]!.GetValue<int>(), one["followedBy"]!["linesChanged"]!.GetValue<int>()));
-        Assert.Equal(1, claude["followedRuns"]!.GetValue<int>());
-        Assert.Equal((shared is null) ? 2 : 0, claude["linesChangedAfter"]!.GetValue<int>());
+        Assert.Equal((1, 2), (two.Commits, two.LinesChanged));
+        Assert.Equal(("two", 1, 2), (one.FollowedBy?.Id, one.FollowedBy?.Commits, one.FollowedBy?.LinesChanged));
+        Assert.Equal(1, claude.FollowedRuns);
+        Assert.Equal((shared is null) ? 2 : 0, claude.LinesChangedAfter);
     }
 
     [Fact]
@@ -143,13 +142,38 @@ public sealed class AgentRunStatsLawTests {
             var id = $"r-{minutes}";
             var start = DateTimeOffset.UnixEpoch.AddHours(hours: minutes);
 
-            Assert.True(store.TryCreate(run: scratch.Run(id: id) with { CreatedUtc = start }));
-            File.WriteAllText(path: store.PromptOf(id: id, turn: 1), contents: "Work.");
-            Assert.True(store.TryWriteTurn(id: id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: start, Session: null, TimeoutMinutes: null, SupervisorId: 1, SupervisorStartTicks: 1, Detached: true)));
-            Assert.True(store.TryWriteEnd(id: id, turn: 1, end: new AgentEndRecord(EndedUtc: start.AddMinutes(minutes: minutes), Reason: "stopped", ExitCode: null, Detail: null)));
+            scratch.Claim(at: start, id: id, supervisor: (1, 1), turn: 1);
+            scratch.End(at: start.AddMinutes(minutes: minutes), id: id, reason: AgentEndReason.Stopped, turn: 1);
         }
         var group = Group(report: await runs.StatsAsync(cancellationToken: Token), cli: "claude");
 
-        Assert.Equal(3.5, group["medianMinutes"]!.GetValue<double>());
+        Assert.Equal(3.5, group.MedianMinutes);
+    }
+
+    // A range between two commits never changes, so a run's figures for it are computed once and kept: Git asked again
+    // could not answer (its repository gone), and the ended run still reports what it changed.
+    [Fact]
+    public async Task An_ended_runs_change_is_counted_once_and_kept() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        checkout.Write(name: "file", text: "fixed");
+        StandInLauncher.End(endCommit: checkout.Commit(message: "fix it"), id: "one", store: store);
+        var first = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
+
+        Assert.Equal((1, 2), (first.Commits, first.LinesChanged));
+        Directory.Move(destDirName: Path.Combine(path1: checkout.Root, path2: ".git-gone"), sourceDirName: Path.Combine(path1: checkout.Root, path2: ".git"));
+        try {
+            var again = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
+
+            Assert.Equal((1, 2), (again.Commits, again.LinesChanged));
+        } finally {
+            Directory.Move(destDirName: Path.Combine(path1: checkout.Root, path2: ".git"), sourceDirName: Path.Combine(path1: checkout.Root, path2: ".git-gone"));
+        }
     }
 }

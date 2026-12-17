@@ -40,7 +40,7 @@ public sealed class AgentsVerbLawTests {
         Assert.False(condition: Directory.Exists(path: run));
     }
     [Theory]
-    [InlineData("status", "names no run.")]
+    [InlineData("status", "no run is named agents-tests-no-such-run.")]
     [InlineData("wait", "no run is named agents-tests-no-such-run.")]
     [InlineData("stop", "no run is named agents-tests-no-such-run.")]
     [InlineData("send", "no run is named agents-tests-no-such-run.")]
@@ -62,7 +62,7 @@ public sealed class AgentsVerbLawTests {
         var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: [.. relay, "--then", "no-such-cli"]));
 
         Assert.Equal(expected: 2, actual: exitCode);
-        Assert.Contains(expectedSubstring: "--then no-such-cli: names no CLI; one of agy, claude, codex.", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "--then no-such-cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: StoreRoot(), path2: Missing)));
     }
     [Fact]
@@ -70,6 +70,6 @@ public sealed class AgentsVerbLawTests {
         var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "probe", "--cli", "no-such-cli"]));
 
         Assert.Equal(expected: 2, actual: exitCode);
-        Assert.Contains(expectedSubstring: "names no CLI; one of agy, claude, codex.", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "--cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
     }
 }
