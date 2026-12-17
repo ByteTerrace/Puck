@@ -26,7 +26,7 @@ internal enum DocsSymbolVerdict {
 /// <summary>
 /// What a document's code span may cite as C#: every type and member declared under <c>src/</c> and <c>tests/</c>, read
 /// off the syntax index <c>puck declarations</c> uses (<see cref="DeclarationsWalker"/>), the projects and the package
-/// ids their project files declare, and the code's own string literals, which hold the dotted names the code reads
+/// ids their project files declare or reference, and the code's own string literals, which hold the dotted names the code reads
 /// (an AppContext switch) and the dates a protocol names its revisions by. A cited name that is not Puck's resolves
 /// against the public types of the runtime the CLI runs on, so a citation of the base library is not mistaken for a
 /// stale one.
@@ -44,7 +44,7 @@ internal sealed class DocsSymbols {
     );
     private static readonly Regex PackageId = new(
         options: RegexOptions.Compiled,
-        pattern: @"<PackageId>\s*([^<\s]+)\s*</PackageId>"
+        pattern: @"(?:<PackageId>\s*|<PackageReference\s+Include="")([^<""\s]+)"
     );
     private static readonly Regex IsoDate = new(
         options: RegexOptions.Compiled,
@@ -148,7 +148,7 @@ internal sealed class DocsSymbols {
         return name;
     }
     /// <summary>Builds the index over every C# file under <c>src/</c> and <c>tests/</c>, parsed once. A page may also
-    /// cite, like a namespace, a project, the package id its project file declares, or a source file by its stem
+    /// cite, like a namespace, a project, a package id a project file declares or references, or a source file by its stem
     /// (<c>WorldViewPaneMappingLawTests.Desktop</c> for a partial class's file).</summary>
     /// <param name="repositoryRoot">The repository root.</param>
     /// <returns>The index.</returns>

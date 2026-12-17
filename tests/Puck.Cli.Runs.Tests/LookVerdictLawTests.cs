@@ -17,8 +17,10 @@ public sealed class LookVerdictLawTests {
     }
     [Fact]
     public void AnUnreadableDocumentIsARefusal() {
-        var (exit, output) = ConsoleCapture.Run(run: static () => SuiteRoot.Invoke(args: ["look", Path.Combine(path1: Path.GetTempPath(), path2: $"puck-look-{Guid.NewGuid():N}.puck"), "--attach", "0"]));
+        var missing = Path.Combine(path1: Path.GetTempPath(), path2: $"puck-look-{Guid.NewGuid():N}.puck");
+        var (exit, output) = ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["look", missing, "--attach", "0"]));
 
         Assert.True(condition: (exit == 2), userMessage: output);
+        Assert.Contains(expectedSubstring: Path.GetFileName(path: missing), actualString: output);
     }
 }

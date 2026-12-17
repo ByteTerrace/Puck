@@ -124,6 +124,10 @@ public sealed class CliLeaseTests : IDisposable {
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
         Assert.False(waiting.IsCompleted);
         Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.child")));
+        // The waiter re-routed to the lease itself and left no ticket queued for the child it never took.
+        var childQueue = Path.Combine(path1: m_root, path2: "gpu.child.queue");
+
+        Assert.False(Directory.Exists(path: childQueue) && Directory.EnumerateFileSystemEntries(path: childQueue).Any());
         other.Dispose();
         clock.Advance(by: tick);
         using var granted = await waiting.WaitAsync(cancellationToken: Token);
@@ -187,7 +191,7 @@ public sealed class CliLeaseTests : IDisposable {
         File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{gone}\n");
         using (var unpublishedOrHelper = await Take(holder: "unpublished")) { }
         Assert.Equal(gone, File.ReadAllLines(path: record)[3]);
-        CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 1);
+        CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 1, ResolverCapability: 0, Entry: "Puck.Cli.dll");
         try {
             // A gone directory is replaced.
             using (var published = await Take(holder: "published")) {
@@ -210,8 +214,29 @@ public sealed class CliLeaseTests : IDisposable {
                 Assert.Equal(live, File.ReadAllLines(path: record)[3]);
             }
             // A newer launcher must be able to bootstrap even when a live older reader speaks the same lease protocol.
-            CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 2);
+            CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 2, ResolverCapability: 0, Entry: "Puck.Cli.dll");
             using (var upgraded = await Take(holder: "upgraded")) {
+                Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(path: record)));
+            }
+            // Same lease and launcher protocols, surviving publication, but no broken-tree fallback.
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n2\n");
+            CliRevision.LeaseSpeaker = CliRevision.LeaseSpeaker with { ResolverCapability = 1 };
+            using (var busy = FileLock.TryAcquire(Path.Combine(m_root, "admission.guard"))) {
+                Assert.NotNull(busy);
+                CliLease.OfferResolver(root: m_root, checkout: m_root);
+                Assert.Equal(live, File.ReadAllLines(record)[3]);
+            }
+            CliLease.OfferResolver(root: m_root, checkout: m_root);
+            Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(record)));
+            foreach (var protocol in new[] { CliLease.Protocol - 1, CliLease.Protocol + 1 }) {
+                var contents = $"{protocol}\nabc123\n/lane\n{live}\n2\n";
+
+                File.WriteAllText(record, contents);
+                CliLease.OfferResolver(root: m_root, checkout: m_root);
+                Assert.Equal(contents, File.ReadAllText(record));
+            }
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n2\n");
+            using (var repaired = await Take(holder: "fallback-capable")) {
                 Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(path: record)));
             }
             File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n3\n");
@@ -331,7 +356,9 @@ public sealed class CliLeaseTests : IDisposable {
         using var reader = new FileStream(path: Path.Combine(path1: m_root, path2: "gpu/holder"), mode: FileMode.Open, access: FileAccess.Read, share: FileShare.ReadWrite);
 
         first.Dispose();
-        using var second = await Take();
+        using var second = await Take(holder: "second");
+
+        Assert.Equal(expected: "second", actual: File.ReadAllLines(path: Path.Combine(path1: m_root, path2: "gpu/holder"))[0]);
     }
     [Fact]
     public async Task WaitersAreAdmittedInArrivalOrderAndAReacquiringHolderQueuesBehindThem() {

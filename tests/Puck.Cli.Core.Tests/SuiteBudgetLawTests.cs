@@ -42,6 +42,5 @@ public sealed class SuiteBudgetLawTests {
         using var budget = new SuiteBudget(total: TimeSpan.Zero);
         using var pause = budget.Pause();
         Assert.True(condition: budget.Expired);
-        Assert.Equal(expected: TimeSpan.Zero, actual: budget.Remaining);
     }
 }

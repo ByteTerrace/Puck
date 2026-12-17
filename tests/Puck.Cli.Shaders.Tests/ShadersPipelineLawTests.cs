@@ -24,6 +24,25 @@ public sealed class ShadersPipelineLawTests {
         await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: args));
 
     [Fact]
+    public async Task InterfacePreviewPrintsWhatWriteWillInstallAndLeavesTheDirectoryAlone() {
+        using var scratch = new TemporaryDirectory();
+        string[] args = ["shaders", "interface", scratch.RootPath, "--package", "overlay"];
+        var (preview, output, error) = await RunAsync(args);
+
+        Assert.True(condition: (preview == CliExit.Success), userMessage: error);
+        Assert.Empty(collection: Directory.EnumerateFileSystemEntries(path: scratch.RootPath));
+        var (written, _, diagnostic) = await RunAsync([.. args, "--write"]);
+
+        Assert.True(condition: (written == CliExit.Success), userMessage: diagnostic);
+        var path = Assert.Single(collection: Directory.EnumerateFiles(path: scratch.RootPath, searchPattern: "*.interface.hlsli"));
+        var text = File.ReadAllText(path: path);
+
+        Assert.NotEmpty(collection: text);
+        Assert.Contains(expectedSubstring: Path.GetFileName(path: path), actualString: output);
+        Assert.Contains(expectedSubstring: text, actualString: output);
+    }
+
+    [Fact]
     public async Task A_missing_source_is_refused() {
         using var scratch = new TemporaryDirectory(prefix: "puck-cli-package-");
         var root = scratch.PathOf(name: "missing");

@@ -5,6 +5,7 @@ using Xunit;
 
 namespace Puck.Cli.Shaders.Tests;
 
+// Synthetic streams force cancellation, closure and write failure at specific protocol boundaries.
 public sealed class ShaderBuildCoreProtocolLawTests {
     [Fact]
     public async Task AClosedCoreBudgetStillReceivesHostCancellation() {

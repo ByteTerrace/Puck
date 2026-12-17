@@ -10,7 +10,7 @@ internal sealed class AnalysisWorkspace : IDisposable {
 
     private int m_failures;
 
-    public AnalysisWorkspace(string configuration, string verb) {
+    public AnalysisWorkspace(string configuration, string verb, bool metadata = false) {
         var properties = new Dictionary<string, string>(comparer: StringComparer.Ordinal) {
             ["Configuration"] = configuration,
         };
@@ -25,6 +25,7 @@ internal sealed class AnalysisWorkspace : IDisposable {
             }
         }
         m_workspace = MSBuildWorkspace.Create(properties: properties);
+        m_workspace.LoadMetadataForReferencedProjects = metadata;
         m_registration = m_workspace.RegisterWorkspaceFailedHandler(handler: args => {
             Console.Error.WriteLine(value: $"{verb}: workspace: {args.Diagnostic.Message}");
             if (args.Diagnostic.Kind == WorkspaceDiagnosticKind.Failure) {

@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Puck.Cli.Release.Tests;
 
+// Synthetic ownership changes force lease loss and a successor without contacting a storage service.
 public sealed class WorldReleaseControllerLeaseTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 

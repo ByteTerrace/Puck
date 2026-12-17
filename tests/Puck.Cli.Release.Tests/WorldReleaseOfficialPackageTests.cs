@@ -8,6 +8,7 @@ using Xunit;
 
 namespace Puck.Cli.Release.Tests;
 
+// Synthetic package layouts and digest inputs exercise both image stores without publishing an image.
 public sealed class WorldReleaseOfficialPackageTests {
     internal static byte[] DeferredDrawDefinition() {
         const string Json = """

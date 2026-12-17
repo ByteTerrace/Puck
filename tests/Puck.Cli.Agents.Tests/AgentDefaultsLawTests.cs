@@ -18,7 +18,7 @@ public sealed class AgentDefaultsLawTests {
     }
     [Fact]
     public void A_family_of_several_words_needs_all_of_them() {
-        var catalog = Slugs("gemini-pro-orchestrator", "gemini-pro-orchestrator-argon", "gemini-pro-orchestrator-neon", "gemini-4-neon-xhigh");
+        var catalog = Catalog(cli: AgentCli.Antigravity, file: "agy.txt");
 
         Assert.Equal(expected: ("gemini-pro-orchestrator-neon", null), actual: AgentCli.Antigravity.ResolveFamily(catalog: catalog, effort: null, family: "orchestrator-neon"));
     }
@@ -67,6 +67,22 @@ public sealed class AgentDefaultsLawTests {
             Assert.StartsWith(expectedStartString: "the repository's defaults (", actualString: refused.Refusal, comparisonType: StringComparison.Ordinal);
             Assert.Equal(expected: new AgentAsk(Defaulted: false, Effort: "low", Model: "sonnet"), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: "low", model: "sonnet", worktree: checkout));
             Assert.Throws<InvalidDataException>(testCode: () => AgentDefaults.Read(cli: AgentCli.Claude, worktree: checkout));
+        } finally {
+            Directory.Delete(path: checkout, recursive: true);
+        }
+    }
+    // A file that sets nothing for this CLI leaves a run its CLI's own defaults, as no file would.
+    [Theory]
+    [InlineData("{}")]
+    [InlineData("{ \"other\": 1 }")]
+    [InlineData("{ \"defaults\": null }")]
+    [InlineData("{ \"defaults\": { \"codex\": { \"family\": \"gpt\" } } }")]
+    [InlineData("{ \"defaults\": { \"claude\": null } }")]
+    public void A_defaults_file_that_sets_nothing_for_the_CLI_is_as_good_as_none(string json) {
+        var checkout = Checkout(json: json);
+
+        try {
+            Assert.Null(AgentDefaults.Read(cli: AgentCli.Claude, worktree: checkout));
         } finally {
             Directory.Delete(path: checkout, recursive: true);
         }

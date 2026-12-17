@@ -164,14 +164,15 @@ public sealed class BrandingCommandTests {
 
         AssertRefusesWithoutChangingCopy(fixture: fixture);
     }
-    [Fact]
-    public void NonObjectManifestRefusesSafelyBeforeWriting() {
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("""{"schema":"puck.branding.v1","assets":{}}""")]
+    [InlineData("""{"schema":"puck.branding.v1"}""")]
+    [InlineData("{")]
+    public void InvalidManifestRefusesSafelyBeforeWriting(string json) {
         using var fixture = Fixture.Create();
 
-        File.WriteAllText(
-            fixture.ManifestPath,
-            "[]"
-        );
+        File.WriteAllText(path: fixture.ManifestPath, contents: json);
         AssertRefusesWithoutChangingCopy(fixture: fixture);
     }
     [Fact]
@@ -267,7 +268,8 @@ public sealed class BrandingCommandTests {
             path2: "branding",
             path3: "manifest.json"
         );
-        public string Root => m_directory.RootPath;
+        // One level down, so a destination that escapes the root lands in a directory this fixture owns and removes.
+        public string Root => m_directory.PathOf(name: "checkout");
         public byte[] SourceBytes { get; }
 
         public static Fixture Create(
@@ -279,7 +281,7 @@ public sealed class BrandingCommandTests {
             string? secondCopyPath = null,
             string wiringText = "brand-token") {
             var directory = new TemporaryDirectory(prefix: "puck-branding-");
-            var root = directory.RootPath;
+            var root = directory.PathOf(name: "checkout");
             var sourceDirectory = Directory.CreateDirectory(path: Path.Combine(
                 path1: root,
                 path2: "branding"

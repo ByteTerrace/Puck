@@ -25,6 +25,22 @@ namespace Puck.Cli;
 public static partial class ProjectClosure {
     /// <summary>The project whose build the closure describes, relative to the repository root.</summary>
     public const string WorldProject = "src/Puck.World/Puck.World.csproj";
+    /// <summary>The checkout's generated list of the shader declarations its model owns, beside every
+    /// <see cref="InterfaceSuffix"/> file (<c>ShaderDeclarations.ListPath</c>). Reading the list keeps the model, and so
+    /// the engine, out of the process that asks for a build.</summary>
+    public const string DeclarationList = "src/Puck.SdfVm.Model/ShaderDeclarations.generated.txt";
+    private const string InterfaceSuffix = ".interface.hlsli";
+
+    /// <summary>Returns the test for a file an engine build rewrites in the checkout before it compiles: a declaration
+    /// generated from model sources the closure already holds. Its drift is output, not an edit, so no build key covers
+    /// it. The build fails on an interface no generator owns, so the suffix names outputs alone.</summary>
+    /// <param name="repositoryRoot">The checkout.</param>
+    /// <returns>The test, over repository-relative paths with forward slashes.</returns>
+    public static Predicate<string> Regenerated(string repositoryRoot) {
+        var listed = new HashSet<string>(collection: (Puck.Hosting.LiveFiles.ReadLines(path: Path.Combine(path1: repositoryRoot, path2: DeclarationList)) ?? []), comparer: StringComparer.Ordinal) { DeclarationList };
+
+        return path => (listed.Contains(item: path) || path.EndsWith(comparisonType: StringComparison.Ordinal, value: InterfaceSuffix));
+    }
 
     // A path rooted at one of the two directory properties whose value the walk knows without evaluating anything:
     // everything up to the first delimiter, wildcard, or further property, item, or metadata reference.

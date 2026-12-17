@@ -80,15 +80,25 @@ public sealed class PuckMigrateAtomicityLawTests {
 
         return scratch;
     }
-    private static void AssertRefusedAndUntouched(string directory, string third) {
+    private static void AssertRefusedAndUntouched(string directory, string third, string expectedReason) {
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => PuckMigrateCommand.Execute(
+            check: false,
+            migrations: Migrations,
+            name: "retitle",
+            path: directory
+        ));
+
         Assert.Equal(
-            actual: PuckMigrateCommand.Execute(
-                check: false,
-                migrations: Migrations,
-                name: "retitle",
-                path: directory
-            ),
+            actual: exit,
             expected: 2
+        );
+        Assert.True(
+            condition: error.Contains(value: "f3.puck", comparisonType: StringComparison.Ordinal),
+            userMessage: error
+        );
+        Assert.True(
+            condition: error.Contains(value: expectedReason, comparisonType: StringComparison.Ordinal),
+            userMessage: error
         );
 
         for (var index = 1; (index <= 5); ++index) {
@@ -117,6 +127,7 @@ public sealed class PuckMigrateAtomicityLawTests {
 
         AssertRefusedAndUntouched(
             directory: directory,
+            expectedReason: "the printer cannot write back",
             third: Broken
         );
     }
@@ -127,6 +138,7 @@ public sealed class PuckMigrateAtomicityLawTests {
 
         AssertRefusedAndUntouched(
             directory: directory,
+            expectedReason: "host/height",
             third: Undeclared
         );
     }
@@ -151,6 +163,7 @@ public sealed class PuckMigrateAtomicityLawTests {
 
             AssertRefusedAndUntouched(
                 directory: directory,
+                expectedReason: "cannot be replaced",
                 third: World
             );
         } finally {
@@ -159,6 +172,31 @@ public sealed class PuckMigrateAtomicityLawTests {
                 path: Path3(directory: directory)
             );
         }
+    }
+    [Fact]
+    public void AFailedReplacementNamesTheFilesAlreadyMigratedAndTheFileThatStoppedIt() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "This fixture uses Windows delete sharing to prevent replacement after staging."); }
+        using var scratch = Fixture(third: World);
+        // Allow the preflight write probe and deny only replacement, so the first two files can commit.
+        using var held = File.Open(path: Path3(directory: scratch.RootPath), mode: FileMode.Open, access: FileAccess.Read, share: FileShare.ReadWrite);
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => PuckMigrateCommand.Execute(
+            check: false, migrations: Migrations, name: "retitle", path: scratch.RootPath
+        ));
+
+        Assert.Equal(expected: CliExit.Refused, actual: exit);
+        Assert.Contains(expectedSubstring: "f3.puck", actualString: error);
+        for (var index = 1; (index <= 5); index++) {
+            var name = $"f{index}.puck";
+            var contents = File.ReadAllText(path: scratch.PathOf(name: name));
+
+            if (index < 3) {
+                Assert.Contains(expectedSubstring: "atomicity-v2", actualString: contents);
+                Assert.Contains(expectedSubstring: name, actualString: error);
+            } else {
+                Assert.Equal(expected: World, actual: contents);
+            }
+        }
+        Assert.Empty(collection: Directory.GetFiles(path: scratch.RootPath, searchPattern: "*.tmp"));
     }
     // The control: without the odd one out, the same run writes all five.
     [Fact]

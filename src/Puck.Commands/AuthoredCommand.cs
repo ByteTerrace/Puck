@@ -37,8 +37,9 @@ public sealed class AuthoredCommand {
     /// <summary>The most parameters one authored command declares.</summary>
     public const int MaxParameters = 16;
 
-    private AuthoredCommand(string name, string description, ImmutableArray<AuthoredCommandParameter> parameters, ImmutableArray<AuthoredCommandLine> lines) {
+    private AuthoredCommand(string name, string description, string help, ImmutableArray<AuthoredCommandParameter> parameters, ImmutableArray<AuthoredCommandLine> lines) {
         Description = description;
+        Help = help;
         Lines = lines;
         Name = name;
         Parameters = parameters;
@@ -46,6 +47,8 @@ public sealed class AuthoredCommand {
 
     /// <summary>Gets the help text the listing shows: the author's own, then the usage and the lines it runs.</summary>
     public string Description { get; }
+    /// <summary>Gets the author's own help text alone, or an empty string when the document gives none.</summary>
+    public string Help { get; }
     /// <summary>Gets the lines the command submits, in order.</summary>
     public ImmutableArray<AuthoredCommandLine> Lines { get; }
     /// <summary>Gets the command's name, the leading token a line invokes it by.</summary>
@@ -198,6 +201,7 @@ public sealed class AuthoredCommand {
 
         return new AuthoredCommand(
             description: description.ToString(),
+            help: (help?.Trim() ?? string.Empty),
             lines: linesArray,
             name: name!,
             parameters: parameterArray

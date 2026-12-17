@@ -126,8 +126,8 @@ Leaf contracts and data  Puck.Abstractions  Puck.Assets  Puck.Attestation
                          Puck.Cli.Bench  Puck.Cli.Content  Puck.Cli.Core
                          Puck.Cli.Format  Puck.Cli.Gate  Puck.Cli.Harness
                          Puck.Cli.Release  Puck.Cli.Runs  Puck.Cli.Shaders
-                         Puck.Cli.Source  Puck.Cli.Worktrees  Puck.Cli.Worlds
-                         Puck.Shaders.Generator
+                         Puck.Cli.Source  Puck.Cli.Tools  Puck.Cli.Worktrees
+                         Puck.Cli.Worlds  Puck.Shaders.Generator
 (Analyzer)               Puck.Analyzers
 ```
 

@@ -14,7 +14,7 @@ try {
     var sources = ((checkout is null) ? null : await CliSources.ReadAsync(checkout: checkout));
     var start = new ProcessStartInfo(fileName: "dotnet") { UseShellExecute = false };
 
-    held = sources?.Store.OpenPublished(key: sources.Key, artifactName: CliSources.Entry);
+    held = sources?.Store.OpenPublished(key: sources.Key, artifactName: sources.Artifact);
     if (held is not null) {
         start.ArgumentList.Add(item: held.Path);
         // What this worktree runs while a later edit does not build. Written only when it changes.

@@ -19,6 +19,8 @@ public static class CliBootstrap {
             root: await CliLease.RootAsync(checkout: checkout).ConfigureAwait(continueOnCapturedContext: false), wait: CliLease.DefaultWait
         ).ConfigureAwait(continueOnCapturedContext: false);
 
-        return await PuckRootCommand.InvokeAsync(args: args).ConfigureAwait(continueOnCapturedContext: false);
+        return SchemaRequested(args: args)
+            ? Schema.SchemaBootstrap.Run(check: args.Contains(value: "--check"), clock: TimeProvider.System, repositoryRoot: checkout)
+            : await CliRoot.InvokeAsync(args: args, root: CliRoot.Compose(description: "Lock repair", verbs: [Locks.LocksCommand.Create()])).ConfigureAwait(continueOnCapturedContext: false);
     }
 }

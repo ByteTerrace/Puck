@@ -15,6 +15,7 @@ namespace Puck.Cli.Runs.Tests;
 /// compared is <c>puck bench compare</c>'s (tests/Puck.Cli.Bench.Tests/BenchCompareLawTests.cs).
 /// </summary>
 public sealed partial class CountersLawTests {
+    // Synthetic counter legend and samples mix executed and skipped passes on any machine.
     private const string Reading = """
         {"sources":[{"name":"state.arena","counts":{"state.arena.visits":12}}],
          "gpu":{"device":{"backend":"vulkan","adapter":"Example GPU","vendor":4318,"device":10118,"driver":"566.36","driver.raw":2374860800,"api":"1.4.303","driver.name":"","driver.id":0,"conformance":""},

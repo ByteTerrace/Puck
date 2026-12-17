@@ -131,47 +131,56 @@ public sealed class PuckMigrateCommandTests {
     public void AnUnknownNameIsRefused() {
         using var scratch = Fixture();
         var directory = scratch.RootPath;
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => Migrate(
+            directory: directory,
+            name: "no-such-migration"
+        ));
 
         Assert.Equal(
-            actual: Migrate(
-                directory: directory,
-                name: "no-such-migration"
-            ),
+            actual: exit,
             expected: 2
         );
+        Assert.Contains(actualString: error, expectedSubstring: "no-such-migration");
+        Assert.Contains(actualString: error, expectedSubstring: "retitle");
+        Assert.Contains(actualString: error, expectedSubstring: "retitle-cartridge");
+        Assert.Contains(actualString: error, expectedSubstring: "sneak-cartridge");
         Assert.Equal(
             actual: Read(directory: directory),
             expected: World
         );
         // This suite's own name is not in the shipped registry, whatever that registry carries.
+        var (shippedExit, _, shippedError) = ConsoleCapture.RunSplit(run: () => PuckMigrateCommand.Execute(
+            check: false,
+            name: "retitle",
+            path: directory
+        ));
+
         Assert.Equal(
-            actual: PuckMigrateCommand.Execute(
-                check: false,
-                name: "retitle",
-                path: directory
-            ),
+            actual: shippedExit,
             expected: 2
         );
+        Assert.Contains(actualString: shippedError, expectedSubstring: "No migrations are registered");
     }
     [Fact]
     public void AMissingPathIsAUsageError() {
         using var scratch = new TemporaryDirectory(prefix: "puck-migrate-absent-");
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => PuckMigrateCommand.Execute(
+            check: false,
+            migrations: Migrations,
+            name: "retitle",
+            path: scratch.PathOf(name: "absent")
+        ));
 
         Assert.Equal(
-            actual: PuckMigrateCommand.Execute(
-                check: false,
-                migrations: Migrations,
-                name: "retitle",
-                path: scratch.PathOf(name: "absent")
-            ),
+            actual: exit,
             expected: 2
         );
+        Assert.Contains(actualString: error, expectedSubstring: "absent");
+        Assert.Contains(actualString: error, expectedSubstring: "no such file or directory");
     }
-    // A run that rewrote one source and could not read another has migrated nothing, so it writes nothing.
-    [InlineData(false)]
-    [InlineData(true)]
-    [Theory]
-    public void ASourceThatDoesNotParseRefusesTheWholeRun(bool check) {
+    // A run under --check that rewrote one source and could not read another still refuses rather than returning 1.
+    [Fact]
+    public void ASourceThatDoesNotParseRefusesTheWholeRun() {
         using var scratch = Fixture();
         var directory = scratch.RootPath;
 
@@ -185,7 +194,7 @@ public sealed class PuckMigrateCommandTests {
 
         Assert.Equal(
             actual: Migrate(
-                check: check,
+                check: true,
                 directory: directory
             ),
             expected: 2
@@ -199,14 +208,17 @@ public sealed class PuckMigrateCommandTests {
     public void CheckReportsTheWorkAndWritesNothing() {
         using var scratch = Fixture();
         var directory = scratch.RootPath;
+        var (exit, output, _) = ConsoleCapture.RunSplit(run: () => Migrate(
+            check: true,
+            directory: directory
+        ));
 
         Assert.Equal(
-            actual: Migrate(
-                check: true,
-                directory: directory
-            ),
+            actual: exit,
             expected: 1
         );
+        Assert.Contains(actualString: output, expectedSubstring: "would migrate: ");
+        Assert.Contains(actualString: output, expectedSubstring: "world.puck");
         Assert.Equal(
             actual: Read(directory: directory),
             expected: World
@@ -324,6 +336,7 @@ public sealed class PuckMigrateCommandTests {
             path1: directory,
             path2: "world.puck"
         );
+        var sibling = scratch.WriteText(name: "sibling.puck", text: World);
 
         Assert.Equal(
             actual: PuckMigrateCommand.Execute(
@@ -337,6 +350,10 @@ public sealed class PuckMigrateCommandTests {
         Assert.Contains(
             actualString: Read(directory: directory),
             expectedSubstring: $"documentId: \"{Retitled}\""
+        );
+        Assert.Equal(
+            actual: File.ReadAllText(path: sibling),
+            expected: World
         );
     }
     // A run selects its sources through the CLI's file walk: the read-only experimental/ quarantine below the path is

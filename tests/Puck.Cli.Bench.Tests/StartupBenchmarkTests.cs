@@ -24,10 +24,10 @@ public sealed class StartupBenchmarkTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-startup-benchmark-");
         var package = scratch.PathOf("cache");
         File.WriteAllText(scratch.PathOf("player.json"), """{"complete":true}""");
-        var player = WorldDevices.MeshStore(package);
+        var player = CliWorldDocuments.MeshDirectories(cacheRoot: package);
         Assert.NotNull(player.Package);
         var root = StartupBenchmarks.ColdCache(Path.GetDirectoryName(package)!);
-        var cold = WorldDevices.MeshStore(root);
+        var cold = CliWorldDocuments.MeshDirectories(cacheRoot: root);
         Assert.Null(cold.Package);
         Assert.NotEqual(player.Writable, cold.Writable);
         Assert.Equal(Path.Join(root, "meshes"), cold.Writable);
@@ -214,6 +214,36 @@ public sealed class StartupBenchmarkTests {
     }
 
     [Fact]
+    public void ThePeakCensusChargesOnlyHostOwnersAndAccountsForOmittedNames() {
+        // Synthetic mixed pools give the device and the host different totals and the peak a nonzero residual.
+        var census = StartupBakeCensus.Read(lines: [
+            BakeLine(1, "[host.memory: owners by name live=80 reserved=40 allocator-stats-committed=100", true),
+            BakeLine(2, """  name "staging" pool=host owned=60""", true),
+            BakeLine(3, """  name "textures" pool=device owned=400""", true),
+            BakeLine(4, "  omitted names=1 owned=15]", true),
+            BakeLine(5, "[host.memory: owners by name live=100 reserved=5 allocator-stats-committed=120", true),
+            BakeLine(6, """  name "staging" pool=host owned=90""", true),
+        ]);
+
+        Assert.NotNull(@object: census);
+        Assert.Equal(expected: 120, actual: census.AccountBytes);
+        Assert.Equal(expected: 60, actual: census.HostOwnedBytes);
+        Assert.Equal(expected: 25, actual: census.ResidualBytes);
+        Assert.Contains(collection: census.Peaks, filter: static peak => ((peak.Name == "staging") && (peak.Owned == 90)));
+    }
+    [Fact]
+    public void OnlyAFiniteBakeReadingCanBeUsedForAMeasurement() {
+        // Synthetic reports isolate selection from the cost of booting a World.
+        using var missing = System.Text.Json.JsonDocument.Parse(json: """{"metrics":{"startup":{"median":2},"cold-bake":{"median":"NaN"}}}""");
+        using var measured = System.Text.Json.JsonDocument.Parse(json: """{"metrics":{"startup":{"median":2},"bake.stage.crossings":{"median":3}}}""");
+
+        Assert.Throws<InvalidDataException>(testCode: () => BenchFigures.Bake(report: missing.RootElement));
+        var figure = Assert.Single(collection: BenchFigures.Bake(report: measured.RootElement));
+
+        Assert.Equal(expected: "/metrics/bake.stage.crossings/median", actual: figure.Key);
+        Assert.Equal(expected: 3.0, actual: figure.Value);
+    }
+    [Fact]
     public void BakeStagesAndAllocationParseFromDoneAndHostMemoryLines() {
         var transcript = Transcript(extra: [
             BakeLine(100, "[sdf.mesh-bake] start residency=world residency-id=a groups=2"),
@@ -258,9 +288,8 @@ public sealed class StartupBenchmarkTests {
 
     [Fact]
     public void BakeTimeoutDefaultsToAnHourWhileStartupDefaultsToTwoMinutes() {
-        Assert.Equal(StartupBenchmarks.DefaultStartupTimeoutSeconds, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: null, bake: false));
-        Assert.Equal(StartupBenchmarks.DefaultBakeTimeoutSeconds, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: null, bake: true));
-        Assert.True(StartupBenchmarks.DefaultBakeTimeoutSeconds > StartupBenchmarks.DefaultStartupTimeoutSeconds);
+        Assert.Equal(120, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: null, bake: false));
+        Assert.Equal(3600, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: null, bake: true));
         Assert.Equal(45, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: 45, bake: true));
         Assert.Equal(300, StartupBenchmarks.ResolveTimeoutSeconds(explicitTimeout: 300, bake: false));
     }

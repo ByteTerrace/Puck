@@ -176,7 +176,7 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal(default(AgentTokens), Row(id: "silent", report: report).Tokens);
         Assert.Equal((new AgentTokens(CacheReads: 89919 + 35741, CacheWrites: 16297 + 114, FreshInput: 6 + 2, Output: 486 + 29), 1), (claude.Tokens, claude.UnreportedUsageRuns));
         Assert.Equal((new AgentTokens(CacheReads: 46234 + 58230, CacheWrites: null, FreshInput: 22443 + 24760, Output: 487 + 647), 0), (agy.Tokens, agy.UnreportedUsageRuns));
-        var text = AgentText.Describe(report: report, runs: true);
+        var text = $"{AgentText.Describe(stats: report.Summary())}\n{AgentText.Describe(stats: report.Page())}";
 
         Assert.Contains("8 fresh in / 16411 cache writes / 125660 cache reads / 515 out tokens (1 reported no usage), ", text);
         Assert.Contains("47203 fresh in / ? cache writes / 104464 cache reads / 1134 out tokens, ", text);
@@ -262,8 +262,8 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal((1, 1, 2, 1, 0), (claude.Runs, claude.Commits, claude.LinesChanged, claude.FollowedRuns, claude.LinesChangedAfter));
         Assert.Equal(1, claude.States[AgentRunState.Succeeded]);
         Assert.Equal((1, 1, 1), (codex.Runs, codex.SharedWorktreeRuns, codex.ConvergedLegs));
-        Assert.Contains("\"succeeded\": 1", AgentJson.Write(report: report));
-        var text = AgentText.Describe(report: report, runs: true);
+        Assert.Contains("\"succeeded\": 1", AgentJson.Write(stats: report.Summary()));
+        var text = $"{AgentText.Describe(stats: report.Summary())}\n{AgentText.Describe(stats: report.Page())}";
 
         Assert.Contains("claude claude-haiku-5-5 effort high: 1 runs (1 succeeded)", text);
         Assert.Contains("(not counting 1 that shared a worktree)", text);

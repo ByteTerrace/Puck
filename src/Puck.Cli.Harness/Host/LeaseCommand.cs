@@ -9,6 +9,12 @@ public static class LeaseCommand {
         var seconds = parse.GetValue(option: wait);
         var alone = ((exclusive is not null) && parse.GetValue(option: exclusive));
         var settled = ((settle is null) ? 0 : parse.GetValue(option: settle));
+        var tokens = parse.GetValue(argument: arguments)!;
+
+        // Resolved before the wait, so a command that cannot start never queues for the lease first.
+        if (Program(refusal: out var refusal, tokens: tokens) is not { } program) {
+            return CliExit.Refuse(verb: verb, what: tokens[0], why: refusal);
+        }
 
         var directory = leaseRoot;
 
@@ -49,8 +55,7 @@ public static class LeaseCommand {
                 reservation!.RecordBaseline(baseline: answer.Baseline);
             }
 
-            var tokens = parse.GetValue(argument: arguments)!;
-            var run = await CliProcess.RunAsync(fileName: Program(token: tokens[0]), arguments: tokens.Skip(count: 1), capture: false, clock: clock, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            var run = await CliProcess.RunAsync(fileName: program, arguments: tokens.Skip(count: 1), capture: false, clock: clock, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
             return run.ExitCode;
         } finally {
@@ -59,11 +64,22 @@ public static class LeaseCommand {
             }
         }
     }
-    // A program named by a path resolves against the working directory, as a shell resolves it. Windows cannot start a
-    // relative path spelled with forward slashes and no leading "./" (".claude/scratch/x.exe"), so the lease names it in
-    // full; a bare name stays for the PATH search.
-    private static string Program(string token) =>
-        ((!Path.IsPathRooted(path: token) && (token.Contains(value: '/') || token.Contains(value: '\\'))) ? Path.GetFullPath(path: token) : token);
+    // The program the caller's shell would have started, in full, so the operating system's own search (CommandPath) never
+    // picks another. A path may name a program the lease's last holder is still building, so only a bare name must exist now.
+    private static string? Program(string[] tokens, out string refusal) {
+        var token = tokens[0];
+        var found = CommandPath.Find(name: token);
+
+        refusal = string.Empty;
+        if (found is null) {
+            if (CommandPath.IsPath(name: token)) { return Path.GetFullPath(path: token); }
+            refusal = "no program on PATH has this name";
+        } else if (CommandPath.IsBatch(program: found) && !CliProcess.BypassesBatch(fileName: found) && tokens.Skip(count: 1).Any(predicate: static argument => (argument.AsSpan().IndexOfAny(values: "\"%&|<>^!\r\n") >= 0))) {
+            refusal = $"{found} is a batch file, and cmd.exe would reinterpret an argument holding one of \"%&|<>^!. Name the program it starts";
+            found = null;
+        }
+        return found;
+    }
 
     /// <summary>Renders every lease's holder and queue, as <c>puck lease list</c> prints them.</summary>
     /// <param name="clock">The clock hold and wait times are measured against.</param>

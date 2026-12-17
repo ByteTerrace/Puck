@@ -78,6 +78,10 @@ public static class CliGuidance {
         return command;
     }
 
+    /// <summary>Foreign spellings and their exact advice for a projected command.</summary>
+    public static Dictionary<string, string>? Hints(Command command, bool options) =>
+        ((options ? OptionHints : SubcommandHints).TryGetValue(key: command, value: out var hints) ? new(hints, StringComparer.Ordinal) : null);
+
     internal static void RegisterRetired(RootCommand root, IReadOnlyList<CliRetiredVerb> retired) =>
         RetiredTables.AddOrUpdate(key: root, value: retired);
 

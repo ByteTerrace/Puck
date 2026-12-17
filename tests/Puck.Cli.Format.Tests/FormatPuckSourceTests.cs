@@ -119,20 +119,23 @@ public sealed class FormatPuckSourceTests {
     // error rather than a second, silently ignored selection.
     [Fact]
     public void AFileListAndARootDoNotCombine() {
+        // Synthetic fixture: a real .cs file in the manifest prevents CliExit.Empty from masking the option validator.
         using var directory = new TemporaryDirectory();
+        var target = directory.WriteText(name: "Sample.cs", text: "class   Sample{}\n");
         var list = Path.Combine(
             path1: directory.RootPath,
             path2: "files.json"
         );
 
         File.WriteAllText(
-            contents: "[]",
+            contents: $"[{System.Text.Json.JsonSerializer.Serialize(value: target)}]",
             path: list
         );
 
-        Assert.Equal(
-            actual: ConsoleCapture.Run(run: () => SuiteRoot.Invoke(args: ["format", directory.RootPath, "--file-list", list])).ExitCode,
-            expected: 2
-        );
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["format", directory.RootPath, "--file-list", list]));
+
+        Assert.Equal(actual: exit, expected: 2);
+        Assert.Contains(actualString: error, expectedSubstring: "--file-list replaces <paths>");
+        Assert.Equal(actual: File.ReadAllText(path: target), expected: "class   Sample{}\n");
     }
 }

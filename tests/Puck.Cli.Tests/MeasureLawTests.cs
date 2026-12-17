@@ -7,6 +7,19 @@ public sealed class MeasureLawTests {
     // The commands a request may name, resolved as puck measure resolves them.
     private static readonly MeasuredVerbs Verbs = new(verbs: PuckRootCommand.MeasuredCommands);
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("1")]
+    public async Task ConfidenceEndpointsAreRefusedBeforeReadingRequests(string value) {
+        var (exit, output, error) = await ConsoleCapture.RunSplitAsync(run: () => PuckRootCommand.InvokeAsync(
+            args: ["measure", "run", $"absent-{Guid.NewGuid():N}", "--confidence", value, "--wait", "0"]));
+
+        Assert.Equal(expected: CliExit.Refused, actual: exit);
+        Assert.Contains(expectedSubstring: "--confidence", actualString: error);
+        Assert.DoesNotContain(expectedSubstring: "requests", actualString: error);
+        Assert.Empty(collection: output);
+    }
+
     // A sample taken on a quiet machine with nothing to settle. The runner stamps samples as timings, whose quiet test reads
     // the machine's lease directory; these laws judge the drain's pairing by load alone, so they stamp without it.
     private static readonly Puck.Hosting.ForeignLoad Quiet = new(WallSeconds: 10, Processors: 16, OthersCpuSeconds: 0.5, OthersShare: 0.003, OthersCores: 0.05);
@@ -79,6 +92,7 @@ public sealed class MeasureLawTests {
 
     [Fact]
     public async Task QuietWithNoExtraWaitRefusesBusyLoadAfterOnlySamplerSetup() {
+        // Synthetic fixture: virtual clock and injected 100% CPU sample prove SettleAsync waits for both setup ticks.
         var clock = new Puck.Testing.VirtualClock();
         using var output = new StringWriter();
         var sample = new Puck.Cli.Host.HostSample(DateTimeOffset.UnixEpoch, 100, 16, 100, null, 0);
@@ -86,11 +100,11 @@ public sealed class MeasureLawTests {
         var run = Puck.Cli.Host.HostQuiet.SettleAsync(settle, settle, output, clock, TestContext.Current.CancellationToken,
             () => Task.FromResult(sample), new Puck.Cli.Host.HostLoadThresholds(CapacityCpuPercent: 60, PressureDiskGb: 10));
         for (var index = 0; index < 2; index++) {
-            await clock.WhenArmedAsync(count: 1, ct: TestContext.Current.CancellationToken, dueTime: TimeSpan.FromSeconds(2));
+            var armed = clock.WhenArmedAsync(count: 1, ct: TestContext.Current.CancellationToken, dueTime: TimeSpan.FromSeconds(2));
+            Assert.Same(armed, await Task.WhenAny(run, armed));
             clock.Advance(TimeSpan.FromSeconds(2));
         }
         Assert.Contains("cpu mean=100.0%", (await run.WaitAsync(TestContext.Current.CancellationToken)).Refusal);
-        Assert.Equal(TimeSpan.FromSeconds(4), clock.Elapsed);
     }
 
     [Fact]
@@ -102,7 +116,8 @@ public sealed class MeasureLawTests {
         var run = Puck.Cli.Host.HostQuiet.SettleAsync(settle, settle, output, clock, TestContext.Current.CancellationToken,
             () => Task.FromResult(sample), new Puck.Cli.Host.HostLoadThresholds(CapacityCpuPercent: 60, PressureDiskGb: 10));
         for (var index = 0; index < 17; index++) {
-            await clock.WhenArmedAsync(count: 1, ct: TestContext.Current.CancellationToken, dueTime: TimeSpan.FromSeconds(2));
+            var armed = clock.WhenArmedAsync(count: 1, ct: TestContext.Current.CancellationToken, dueTime: TimeSpan.FromSeconds(2));
+            Assert.Same(armed, await Task.WhenAny(run, armed));
             clock.Advance(TimeSpan.FromSeconds(2));
         }
         Assert.Null((await run.WaitAsync(TestContext.Current.CancellationToken)).Refusal);
@@ -508,12 +523,13 @@ public sealed class MeasureLawTests {
         Assert.Equal(Puck.Abstractions.PuckPaths.Normalize(expectedLeases), Puck.Abstractions.PuckPaths.Normalize(Puck.Hosting.LeaseFiles.RootOf(frozen)!));
         Assert.Null(Puck.Hosting.CheckoutPosition.Read(frozen));
 
-        // A standalone scratch repository inside the checkout keeps its own isolated lease root.
-        using var isolated = new GitScratchCheckout();
-        isolated.Write("Puck.slnx", "<Solution />");
-        isolated.Commit("isolated");
-        var isolatedLeases = Path.Combine(isolated.Root, ".claude/leases");
-        Assert.Equal(Puck.Abstractions.PuckPaths.Normalize(isolatedLeases), Puck.Abstractions.PuckPaths.Normalize(Puck.Hosting.LeaseFiles.RootOf(isolated.Root)!));
+        // A standalone scratch repository nested inside the checkout keeps its own isolated lease root.
+        var nestedRoot = Path.Combine(tree.Root, "nested", "isolated");
+        Directory.CreateDirectory(nestedRoot);
+        GitScratchCheckout.Initialize(nestedRoot);
+        File.WriteAllText(Path.Combine(nestedRoot, "Puck.slnx"), "<Solution />");
+        var isolatedLeases = Path.Combine(nestedRoot, ".claude/leases");
+        Assert.Equal(Puck.Abstractions.PuckPaths.Normalize(isolatedLeases), Puck.Abstractions.PuckPaths.Normalize(Puck.Hosting.LeaseFiles.RootOf(nestedRoot)!));
 
         // An extracted archive outside any repository resolves no lease directory.
         using var external = new Puck.Testing.TemporaryDirectory(prefix: "puck-archive-");

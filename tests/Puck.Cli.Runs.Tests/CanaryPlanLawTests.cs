@@ -10,6 +10,7 @@ namespace Puck.Cli.Runs.Tests;
 /// manifest strictly and builds and boots nothing.
 /// </summary>
 public sealed class CanaryPlanLawTests {
+    // Synthetic manifests isolate boot shape and timeout arithmetic from the shipped canary's contents.
     private static CanaryLeg Leg(string name) => new(
         Assertions: [],
         Commands: [],

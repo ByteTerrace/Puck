@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Puck.Cli.Harness.Tests;
 
+// Synthetic answers vary only the order and surrounding text of the lines a canary expects.
 /// <summary>
 /// Laws for the ordered-lines canary assertion (<c>"type": "lines"</c>): every listed line must match past the previous
 /// one's match, so a line present only before its predecessor, or missing, fails the order.
@@ -19,17 +20,28 @@ public sealed class CanaryLineOrderLawTests {
     ];
 
     [Fact]
-    public void LinesInTheirOrderPass() =>
+    public void LinesInTheirOrderPass() {
         Assert.True(condition: Evaluate(
             lines: ["work upload executed: dispatches=3", "work sky skipped", "work outside: command-buffers=1"],
             match: CanaryLineMatch.Exact
         ));
+        // A substring alone must not satisfy Exact mode.
+        Assert.False(condition: Evaluate(
+            lines: ["submission=5"],
+            match: CanaryLineMatch.Exact
+        ));
+    }
     [Fact]
-    public void ContainedLinesInTheirOrderPass() =>
+    public void ContainedLinesInTheirOrderPass() {
         Assert.True(condition: Evaluate(
             lines: ["submission=5", "dispatches.indirect=1"],
             match: CanaryLineMatch.Contains
         ));
+        Assert.False(condition: Evaluate(
+            lines: ["dispatches.indirect=1", "submission=5"],
+            match: CanaryLineMatch.Contains
+        ));
+    }
     [Fact]
     public void ALineOnlyBeforeItsPredecessorFails() =>
         Assert.False(condition: Evaluate(

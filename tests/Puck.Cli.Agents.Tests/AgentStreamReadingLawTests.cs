@@ -30,10 +30,10 @@ public sealed class AgentStreamReadingLawTests {
     [InlineData("agy", "first", null)]
     public void A_turn_reads_the_model_its_start_event_names(string cli, string name, string? model) => Assert.Equal(expected: model, actual: AgentStreams.Cli(cli: cli).Read(lines: AgentStreams.Lines(cli: cli, name: name)).Model);
     [Fact]
-    public void Antigravity_reads_the_session_and_model_its_nested_init_event_names() {
-        var reading = AgentCli.Antigravity.Read(lines: ["""{"event":"init","init":{"conversation_id":"c-1","model":"m-1"}}"""]);
+    public void Antigravity_reads_the_session_and_model_before_the_first_step() {
+        var reading = AgentCli.Antigravity.Read(lines: AgentStreams.Lines(cli: "agy", name: "init"));
 
-        Assert.Equal(expected: ("c-1", "m-1"), actual: (reading.Session, reading.Model));
+        Assert.Equal(expected: ("12777cc3-d856-4b94-8e9a-6a453e52a08a", "gemini-4-neon-high"), actual: (reading.Session, reading.Model));
     }
     [Theory]
     [MemberData(memberName: nameof(Succeeded))]

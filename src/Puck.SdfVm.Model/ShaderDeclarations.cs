@@ -18,7 +18,8 @@ public sealed record ShaderDeclaration(string Path, Func<string> Generate);
 /// set's recorded
 /// fingerprint (<see cref="SdfIsaHlsl.FingerprintSourcePath"/>), and every generated shader interface
 /// (<see cref="ShaderInterfaceHlsl"/>) the model declares: each engine package's with pass-group members, found by its
-/// interface's file name, and the SDF engine kernels' (<see cref="SdfKernelInterfaces"/>) at the paths they name.
+/// interface's file name, and the SDF engine kernels' (<see cref="SdfKernelInterfaces"/>) at the paths they name. The
+/// paths of the rest are themselves a declaration (<see cref="ListPath"/>).
 /// <para>Every declaration is generated for the model's own instruction set (<see cref="SdfIsaHlsl.DescribeFingerprint"/>),
 /// never the recorded one, so one run brings every file level.</para>
 /// <para>The model compiles no shader, so a project whose kernels include these files generates them first: it
@@ -29,6 +30,10 @@ public sealed record ShaderDeclaration(string Path, Func<string> Generate);
 public static class ShaderDeclarations {
     /// <summary>The suffix of a generated interface include's file name.</summary>
     public const string InterfaceSuffix = ".interface.hlsli";
+    /// <summary>The generated list of every owned path that does not carry <see cref="InterfaceSuffix"/>, one a line. With
+    /// the suffix it lets a reader that cannot load the model (the World build's key, <c>WorldArtifactKey</c>) tell a
+    /// declaration the build rewrites from a source.</summary>
+    public const string ListPath = "src/Puck.SdfVm.Model/ShaderDeclarations.generated.txt";
 
     private const string SourceDirectory = "src";
 
@@ -105,7 +110,7 @@ public static class ShaderDeclarations {
             problems.Add(item: $"{file} is named as a generated interface, but no engine package or engine kernel owns it");
         }
 
-        return [
+        ShaderDeclaration[] listed = [
             new ShaderDeclaration(Generate: SdfIsaHlsl.Generate, Path: $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfIsaHlsl.FileName}"),
             .. SdfFieldHlsl.Declarations,
             new ShaderDeclaration(Generate: SdfRenderHlsl.Generate, Path: $"{SdfKernelInterfaces.KernelDirectory}/isa/{SdfRenderHlsl.FileName}"),
@@ -117,6 +122,11 @@ public static class ShaderDeclarations {
             new ShaderDeclaration(Generate: SdfSkyKindsHlsl.GenerateTable, Path: $"{SdfKernelInterfaces.KernelDirectory}/sky/{SdfSkyKindsHlsl.TableFileName}"),
             new ShaderDeclaration(Generate: ShaderLowDiscrepancyHlsl.Generate, Path: ShaderLowDiscrepancyHlsl.Path),
             new ShaderDeclaration(Generate: ShaderLumaHlsl.Generate, Path: ShaderLumaHlsl.Path),
+        ];
+
+        return [
+            .. listed,
+            new ShaderDeclaration(Generate: () => string.Concat(values: listed.Select(selector: static declaration => declaration.Path).Append(element: ListPath).Order(comparer: StringComparer.Ordinal).Select(selector: static path => $"{path}\n")), Path: ListPath),
             .. owned.Values,
         ];
     }

@@ -106,6 +106,58 @@ public sealed class OperatorMcpFrontLawTests {
             await run.WaitAsync(Guard, Token);
         }
     }
+    // Law: a release still building delays only the calls that need it. A wait and a stop the serving worker owns are
+    // answered while another call's activation waits for a build lease.
+    [Fact]
+    public async Task AnActivationThatWaitsForABuildDelaysNoOwnedWaitOrStop() {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+        var input = new Pipe();
+        var output = new Pipe();
+        var backends = new List<Backend>();
+        var building = new TaskCompletionSource<string>(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+        var queued = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+        var activation = 0;
+        var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
+            _ => {
+                if (Interlocked.Increment(location: ref activation) == 1) { return Task.FromResult(result: "1"); }
+                queued.TrySetResult();
+                return building.Task;
+            },
+            async (_, token) => {
+                var backend = new Backend();
+
+                backends.Add(item: backend);
+                return (await backend.ConnectAsync(token: token), backend.StopAsync, backend.Exited.Task);
+            }, lifetime.Token);
+        var front = await McpClient.CreateAsync(new StreamClientTransport(input.Writer.AsStream(), output.Reader.AsStream()),
+            new() { DiscoverProbeTimeout = Timeout.InfiniteTimeSpan, ProtocolVersion = "2025-11-25" }, cancellationToken: Token);
+
+        try {
+            async Task<string?> Call(string name, Dictionary<string, object?>? args = null) =>
+                (await front.CallToolAsync(name, args, cancellationToken: Token).AsTask().WaitAsync(Guard, Token)).StructuredContent!.Value.GetProperty(propertyName: "status").GetString();
+            // The first call starts the worker that admits the operation.
+            var started = front.CallToolAsync("puck_world_start", cancellationToken: Token).AsTask().WaitAsync(Guard, Token);
+
+            Assert.Equal("refused", (await started).StructuredContent!.Value.GetProperty(propertyName: "status").GetString());
+            var first = Assert.Single(collection: backends);
+
+            first.Owned = true;
+            var held = front.CallToolAsync("puck_worlds", cancellationToken: Token).AsTask();
+
+            await queued.Task.WaitAsync(Guard, Token);
+            Assert.Equal("started", await Call(args: new() { ["operationId"] = "start-1" }, name: "puck_wait"));
+            Assert.Equal("stopped", await Call(args: new() { ["world"] = "attachment-1" }, name: "puck_world_stop"));
+            Assert.False(condition: held.IsCompleted);
+            building.SetResult(result: "2");
+            Assert.NotEqual(expected: true, actual: (await held.WaitAsync(Guard, Token)).IsError);
+            Assert.Equal(expected: 2, actual: backends.Count);
+        } finally {
+            building.TrySetCanceled(cancellationToken: Token);
+            await lifetime.CancelAsync();
+            await front.DisposeAsync();
+            await run.WaitAsync(Guard, Token);
+        }
+    }
     [Fact]
     public Task AnIdleSupersededWorkerIsDisposedBeforeSessionEnds() => ASupersededWorkerDrainsOnlyAfterItsCallsWorldsAndPendingStartsEnd(scenario: "idle");
     [InlineData("pending")]

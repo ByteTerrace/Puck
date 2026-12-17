@@ -1,4 +1,3 @@
-using static Puck.Transpiler.Lowering.JsonNodeExtensions;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -13,6 +12,8 @@ namespace Puck.Cli.Locks;
 /// package the file did not list before to the version the solution already pins (<see cref="Collect"/>), so one
 /// package keeps one version across every project that reaches it.</summary>
 public static class LockPins {
+    private static string? StringValue(JsonNode? node) => ((node is JsonValue value) && value.TryGetValue<string>(value: out var text)) ? text : null;
+
     private static readonly JsonSerializerOptions Format = new() {
         Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping,
         WriteIndented = true,

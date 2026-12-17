@@ -769,7 +769,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     if (
         !hostSettings.Headless &&
         !hostSettings.HostsOnDirectX &&
-        !Puck.SdfVm.SdfKernelInterfaces.HasVulkanShaders(AppContext.BaseDirectory)
+        !WorldBuildShaders.HasVulkan(directory: AppContext.BaseDirectory)
     ) {
         Console.Error.WriteLine(value: "[world.host: refused: this build carries no Vulkan SPIR-V; a Windows build of one project ships Direct3D 12 bytecode alone. Build with -p:PuckShaderSpirvEnabled=true (or build the solution) to run on Vulkan.]");
 

@@ -1,6 +1,8 @@
 using System.ComponentModel;
 using System.Globalization;
 
+using Puck.Abstractions;
+
 namespace Puck.Cli.Agents;
 
 /// <summary>A request to start an agent run.</summary>
@@ -31,6 +33,9 @@ public sealed class AgentRuns {
     /// <summary>How long <see cref="NextLegAsync"/> gives a relay's next leg to launch once the leg before it has ended:
     /// its launch resolves the repository's defaults, which can list the CLI's models, before it claims the first turn.</summary>
     public static readonly TimeSpan NextLegLaunch = TimeSpan.FromMinutes(minutes: 2);
+    /// <summary>How many runs that are not running <see cref="Overview"/> lists: the last day or two of a busy store, at a
+    /// couple of hundred characters each.</summary>
+    public const int RecentRuns = 8;
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromSeconds(seconds: 30);
     private readonly AgentChanges m_changes;
@@ -272,6 +277,34 @@ public sealed class AgentRuns {
             if (!running || (status.State == AgentRunState.Running)) { statuses.Add(item: status); }
         }
         return statuses;
+    }
+    /// <summary>Reads a page of ended runs, newest first, and on the first page every running run. Only the runs it lists
+    /// have their streams read.</summary>
+    /// <param name="before">A run id: list the runs older than it; <see langword="null"/> lists the newest.</param>
+    /// <param name="cancellationToken">Ends the listing early.</param>
+    /// <returns>The runs.</returns>
+    public AgentProbeRuns Overview(string? before = null, CancellationToken cancellationToken = default) {
+        var all = Store.Runs();
+        List<AgentRunBrief>? running = ((before is null) ? [] : null);
+
+        bool Ended(AgentRunRecord run) {
+            cancellationToken.ThrowIfCancellationRequested();
+            if (!m_turns.IsRunning(run: run)) { return true; }
+            if (running is null) { return false; }
+            // A run that ends while it is read is listed with the rest.
+            if (m_statuses.Brief(run: run) is not { State: AgentRunState.Running } status) { return true; }
+            running.Add(item: AgentRunBrief.Of(status: status));
+            return false;
+        }
+        var page = AgentPage<AgentRunRecord>.Of(admits: Ended, all: all, before: before, count: RecentRuns, id: static run => run.Id);
+
+        return new AgentProbeRuns(
+            Before: page.Before,
+            Older: page.Older,
+            Recent: [.. page.Items.Select(selector: run => AgentRunBrief.Of(status: m_statuses.Brief(run: run)))],
+            Running: running,
+            Store: PuckPaths.Slashed(path: Store.Root)
+        );
     }
     /// <summary>Reports what the store's runs did, by CLI, model and effort (<see cref="AgentStatistics"/>).</summary>
     /// <param name="cancellationToken">Cancels the git calls.</param>

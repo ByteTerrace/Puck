@@ -11,13 +11,23 @@ namespace Puck.Cli.Release.Tests.Automation;
 /// such releases until every group has rolled past them, so the guest commands (<see cref="WorldHostLayout.SiloFunction"/>)
 /// and a qualification leg (<see cref="WorldHostLayout.ExerciseVerb"/>) ask the installed CLI's help which it knows.</summary>
 public sealed class InstalledSpellingLawTests {
-    private const string NewHelp = "Description:\n  Run the programs a hosting machine runs.\n\nUsage:\n  puck silo [command] [options]\n";
-    private const string OldHelp = "Description:\n  The Puck developer CLI: every repository operation is a verb here.\n\nUsage:\n  puck [command] [options]\n";
+    // Excerpts from puck silo --help, puck deployment --help and puck --help (a81d61e71b).
+    // The synthetic legacy response returns root help. Listing a verb there must not count as its usage.
+    private const string SiloHelp = "Usage:\n  puck silo [command] [options]\n";
+    private const string DeploymentHelp = "Usage:\n  puck deployment [command] [options]\n";
+    private const string RootHelp = """
+        Usage:
+          puck [command] [options]
+
+        Commands:
+          deployment                Prepare, deploy, roll back, inspect and recover a hosted-world deployment group through an installed release host.
+          silo                      Run the programs a hosting machine runs from its installed host release (its bootstrap, services and guest commands), or probe a deployed world's QUIC endpoint.
+        """;
 
     [Fact]
     public void AQualificationLegSpeaksTheInstalledEnginesSpelling() {
-        Assert.Equal(expected: ["deployment", "exercise"], actual: WorldHostLayout.ExerciseVerb(help: "Usage:\n  puck deployment [command] [options]\n"));
-        Assert.Equal(expected: ["world", "release", "exercise"], actual: WorldHostLayout.ExerciseVerb(help: OldHelp));
+        Assert.Equal(expected: ["deployment", "exercise"], actual: WorldHostLayout.ExerciseVerb(help: DeploymentHelp));
+        Assert.Equal(expected: ["world", "release", "exercise"], actual: WorldHostLayout.ExerciseVerb(help: RootHelp));
     }
     [InlineData(true)]
     [InlineData(false)]
@@ -35,7 +45,7 @@ public sealed class InstalledSpellingLawTests {
         // A stand-in for the installed CLI: it answers `silo --help` as a CLI that knows (or predates) silo does, and
         // echoes every other command line it is given.
         var cli = directory.WriteText(name: "puck", text: ("#!/bin/sh\n" +
-            $"if [ \"$2\" = --help ]; then printf '%s' '{(knowsSilo ? NewHelp : OldHelp)}'; exit 0; fi\n" +
+            "if [ \"$2\" = --help ]; then printf '%s' \"$FIXTURE_HELP\"; exit 0; fi\n" +
             "echo \"ran: $*\"\n"));
 
         if (!OperatingSystem.IsWindows()) {
@@ -44,6 +54,7 @@ public sealed class InstalledSpellingLawTests {
 
         var start = new ProcessStartInfo(fileName: shell) { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
 
+        start.Environment["FIXTURE_HELP"] = (knowsSilo ? SiloHelp : RootHelp);
         start.ArgumentList.Add(item: "-c");
         start.ArgumentList.Add(item: $"{WorldHostLayout.SiloFunction(executable: cli.Replace(oldChar: '\\', newChar: '/'))}\npuck_silo status\npuck_silo request POST '/release/x' --timeout-seconds 5\n");
         using var process = Process.Start(startInfo: start)!;

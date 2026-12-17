@@ -5,7 +5,7 @@ using Xunit;
 namespace Puck.Cli.Agents.Tests;
 
 /// <summary>CONTRACT UNDER TEST: <see cref="AgentJson"/> is the one contract of <c>puck agents --json</c> and the Operator's
-/// <c>puck_agent_*</c> tools. Whatever a status, a probe report or a stats report holds, what it writes validates against
+/// <c>puck_agent_*</c> tools. Whatever a status, a receipt, a probe report or a stats answer holds, what it writes validates against
 /// the schema the Operator advertises for it: every member it writes is one the schema names, with the schema's type, every
 /// member the schema requires is written, and every state, reason and CLI is one of the schema's names. States and reasons
 /// cross the wire by their names, never as numbers.</summary>
@@ -31,46 +31,102 @@ public sealed class AgentContractLawTests {
         Assert.NotNull(full.Files);
         Valid(schema: AgentJson.StatusSchema, value: AgentJson.Element(status: full));
         foreach (var brief in runs.List(cancellationToken: Token, running: false)) { Valid(schema: AgentJson.StatusSchema, value: AgentJson.Element(status: brief)); }
-        Valid(schema: AgentJson.StatsSchema, value: AgentJson.Element(report: await runs.StatsAsync(cancellationToken: Token)));
+        var stats = await runs.StatsAsync(cancellationToken: Token);
+
+        Valid(schema: AgentJson.StatsSchema, value: AgentJson.Element(stats: stats.Summary()));
+        Valid(schema: AgentJson.StatsSchema, value: AgentJson.Element(stats: stats.Page()));
+        foreach (var message in new[] { true, false }) { Valid(schema: AgentJson.ReceiptSchema, value: AgentJson.Element(receipt: AgentRunBrief.Receipt(message: message, status: full, tools: true))); }
+        Valid(schema: AgentJson.ProbeSchema, value: AgentJson.Element(report: new AgentProbeReport(Runs: runs.Overview(cancellationToken: Token))));
     }
     [Fact]
-    public void A_probe_report_validates_against_the_probe_schema() {
-        var status = new AgentStatus(Activity: null, Cli: AgentCli.Codex, CreatedUtc: DateTimeOffset.UnixEpoch, Detached: null, Effort: null, EndedUtc: null, Error: null, Events: 0,
-            ExitCode: null, Id: "r", Machine: "m", Message: null, Model: null, PeakCommitGb: null, QuietMinutes: 1.5, RelayOf: null, Session: null, StartedUtc: null,
-            State: AgentRunState.Running, Tokens: new AgentTokens(CacheReads: 3, CacheWrites: null, FreshInput: 1, Output: 4), Turn: 1, Usage: null, Worktree: "w");
-        var report = new AgentProbeReport(
+    public void A_probe_report_validates_against_the_probe_schema_and_lists_models_only_when_it_holds_them() {
+        AgentRunBrief Run(string id, AgentRunState state) => new(Activity: ((state == AgentRunState.Running) ? "step" : null), Cli: AgentCli.Codex,
+            EndedUtc: ((state == AgentRunState.Running) ? null : DateTimeOffset.UnixEpoch), Id: id, QuietMinutes: ((state == AgentRunState.Running) ? 1.5 : null), State: state, Turn: 1, Worktree: "w");
+        AgentProbeReport Report(IReadOnlyList<AgentModel>? models) => new(
             Clis: [
-                new AgentCliReport(Default: null, Installed: false, Models: null, Name: "agy", Path: null, Product: "Antigravity", SignedIn: null, Version: null),
+                new AgentCliReport(Default: null, Installed: false, Name: "agy", Path: null, Product: "Antigravity", SignedIn: null, Version: null),
                 new AgentCliReport(Default: new AgentDefaultReport(Effort: "high", Family: "astra", Model: "gpt-6.3-astra"), Installed: true,
-                    Models: [new AgentModel(DefaultEffort: "medium", Efforts: ["low", "high"], Name: "GPT", Slug: "gpt-6.3-astra")], Name: "codex", Path: "codex.exe", Product: "Codex", SignedIn: true, Version: "1.0"),
+                    Models: models, Name: "codex", Path: "codex.exe", Product: "Codex", SignedIn: true, Version: "1.0"),
             ],
             Machine: new AgentMachineReport(Cores: 8, CpuPercent: 1, FreeDiskGb: 1, FreeMemoryGb: 1, GpuHolder: null, GpuMemoryGb: null, GpuMemoryUsedGb: null,
                 Leases: [new AgentLease(Holder: "h", Lease: "build", ProcessId: 1)], MemoryGb: 16, Name: "m", Os: "os"),
-            Runs: new AgentProbeRuns(All: [status], Running: [new AgentRunPlace(Cli: AgentCli.Codex, Id: "r", Machine: "m", Worktree: "w")], Store: "s")
+            Runs: new AgentProbeRuns(Before: "one", Older: 3, Recent: [Run(id: "one", state: AgentRunState.Succeeded)], Running: [Run(id: "two", state: AgentRunState.Running)], Store: "s")
         );
+        var asked = Report(models: [new AgentModel(DefaultEffort: "medium", Efforts: ["low", "high"], Name: "GPT", Slug: "gpt-6.3-astra")]);
+        var plain = Report(models: null);
 
-        Valid(schema: AgentJson.ProbeSchema, value: AgentJson.Element(report: report));
+        Valid(schema: AgentJson.ProbeSchema, value: AgentJson.Element(report: asked));
+        Valid(schema: AgentJson.ProbeSchema, value: AgentJson.Element(report: plain));
+        Assert.DoesNotContain("models", AgentJson.Element(report: plain).GetRawText());
+        Assert.DoesNotContain("models", AgentText.Describe(report: plain));
+        Assert.Contains("; models gpt-6.3-astra", AgentText.Describe(report: asked));
+        Assert.Contains("; models not listed", AgentText.Describe(report: Report(models: [])));
+        // One line for the machine, one a CLI, one for the runs and one a run.
+        Assert.Equal(expected: ["machine", "agy:", "codex", "runs:", "", ""], actual: AgentText.Describe(report: plain).Split(separator: '\n').Select(selector: static line => line.Split(separator: ' ')[0]));
+        Assert.Contains("\nruns: 1 running, 1 recent, 3 older (before one)\n  two  codex  running  turn 1  quiet 1.5 min  w  · step\n  one  codex  succeeded  turn 1  ended 1970-01-01 00:00Z  w", AgentText.Describe(report: plain));
     }
-    // The Operator's probe holds every run's brief status; its text names each run on a line of its own and leaves what the
-    // run said to the report, so the text grows by a line a run however long the runs' messages are.
+    // A receipt says which run it is, where it stands and what to call next, in the words of the door it answers; a wait's
+    // also carries what the agent said, once the turn has ended.
     [Fact]
-    public void A_probe_text_names_each_run_on_one_line_and_leaves_what_it_said_to_the_report() {
-        AgentStatus Run(string id, AgentRunState state) => new(Activity: "step", Cli: AgentCli.Codex, CreatedUtc: DateTimeOffset.UnixEpoch, Detached: null,
-            Effort: null, EndedUtc: null, Error: null, Events: 3, ExitCode: null, Id: id, Machine: "m", Message: $"{id} said\nmuch more", Model: null,
-            PeakCommitGb: null, QuietMinutes: null, RelayOf: null, Session: null, StartedUtc: null, State: state, Tokens: default, Turn: 1, Usage: null, Worktree: "w");
-        AgentStatus[] all = [Run(id: "one", state: AgentRunState.Succeeded), Run(id: "two", state: AgentRunState.Running)];
-        var report = new AgentProbeReport(
-            Clis: [new AgentCliReport(Default: null, Installed: false, Models: null, Name: "agy", Product: "Antigravity", Path: null, SignedIn: null, Version: null)],
-            Machine: new AgentMachineReport(Cores: 8, CpuPercent: 1, FreeDiskGb: 1, FreeMemoryGb: 1, GpuHolder: null, GpuMemoryGb: null, GpuMemoryUsedGb: null,
-                Leases: [], MemoryGb: 16, Name: "m", Os: "os"),
-            Runs: new AgentProbeRuns(All: all, Running: [], Store: "s")
-        );
-        var lines = AgentText.Describe(report: report).Split(separator: '\n');
+    public async Task A_receipt_names_the_run_its_hand_off_and_the_next_call() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+        AgentRunBrief Receipt(AgentAnswer answer, bool tools = true, bool message = false) => AgentRunBrief.Receipt(message: message, status: StandInLauncher.Status(answer: answer), tools: tools);
+        Task<AgentAnswer> WaitAsync(string id) => runs.WaitAsync(cancellationToken: Token, id: id, timeout: TimeSpan.FromMilliseconds(value: 1));
 
-        Assert.Equal(expected: [.. all.Select(selector: AgentText.Line)], actual: lines[^2..]);
-        Assert.Equal(expected: 4, actual: lines.Length);
-        Assert.DoesNotContain(collection: lines, filter: static line => line.Contains(value: "said", comparisonType: StringComparison.Ordinal));
-        Assert.Equal(expected: "one said\nmuch more", actual: AgentJson.Element(report: report).GetProperty(propertyName: "runs").GetProperty(propertyName: "all")[0].GetProperty(propertyName: "message").GetString());
+        var started = await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "one", Prompt: "Do it.", Worktree: scratch.Worktree));
+        var receipt = Receipt(answer: started);
+
+        Assert.Equal(("one", AgentRunState.Running, 1, "puck_agent_wait"), (receipt.Id, receipt.State, receipt.Turn, receipt.Next));
+        Assert.Equal(scratch.Worktree.Replace(newChar: '/', oldChar: '\\'), receipt.Worktree);
+        Assert.Equal("puck agents wait one", Receipt(answer: started, tools: false).Next);
+        Assert.Equal(["id", "cli", "state", "turn", "worktree", "quietMinutes", "next"], AgentJson.Element(receipt: receipt).EnumerateObject().Select(selector: static member => member.Name));
+
+        var queued = await runs.RelayAsync(cancellationToken: Token, id: "one", request: new AgentRelayRequest(Cli: "codex"));
+
+        Assert.Equal(new AgentBriefRelay(Next: "one-codex", Waiting: true), Receipt(answer: queued).Relay);
+        Assert.Equal("puck_wait with relay one", Receipt(answer: queued).Next);
+        Assert.Equal("puck agents wait one --relay", Receipt(answer: queued, tools: false).Next);
+        Assert.Contains("; one-codex waits for this turn to end; next: puck_wait with relay one", AgentText.Describe(receipt: Receipt(answer: queued)));
+        Assert.Null(Receipt(answer: await WaitAsync(id: "one"), message: true).Message);
+
+        var stopped = Receipt(answer: await runs.StopAsync(cancellationToken: Token, id: "one"));
+
+        Assert.Equal((AgentRunState.Stopped, "puck_agent_status"), (stopped.State, stopped.Next));
+        Assert.Equal(new AgentBriefRelay(Held: AgentHoldReason.Stopped, Waiting: false), stopped.Relay);
+        var fired = Receipt(answer: await runs.RelayAsync(cancellationToken: Token, id: "one", request: new AgentRelayRequest(Cli: "codex")));
+
+        Assert.Equal((new AgentBriefRelay(Next: "one-codex", Waiting: false), "puck_wait with relay one"), (fired.Relay, fired.Next));
+        StandInLauncher.End(id: "one-codex", store: store);
+        var waited = await WaitAsync(id: "one-codex");
+
+        Assert.Equal(StandInLauncher.Status(answer: waited).Message, Receipt(answer: waited, message: true).Message);
+        Assert.NotNull(Receipt(answer: waited, message: true).Message);
+        Assert.Null(Receipt(answer: waited).Message);
+        Assert.NotNull(Receipt(answer: waited).EndedUtc);
+        Valid(schema: AgentJson.ReceiptSchema, value: AgentJson.Element(receipt: Receipt(answer: waited, message: true)));
+    }
+    [Fact]
+    public async Task A_resumed_leg_waits_for_its_turn_instead_of_the_already_finished_relay() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
+        StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "codex", Id: "one", Prompt: "Do it.", Worktree: scratch.Worktree)));
+        StandInLauncher.End(id: "one", store: store);
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "one", request: new AgentRelayRequest(Cli: "agy")));
+        StandInLauncher.End(id: "one-agy", store: store);
+        var resumed = StandInLauncher.Status(answer: await runs.SendAsync(cancellationToken: Token, id: "one", prompt: "Continue."));
+        var receipt = AgentRunBrief.Receipt(status: resumed, tools: true);
+
+        Assert.Equal(2, resumed.Relay!.Legs.Count);
+        Assert.Null(receipt.Relay);
+        Assert.Equal((AgentRunState.Running, 2, "puck_agent_wait"), (receipt.State, receipt.Turn, receipt.Next));
+        Assert.Equal("puck agents wait one", AgentRunBrief.Receipt(status: resumed, tools: false).Next);
+        StandInLauncher.End(id: "one", store: store, stream: "resumed");
+        var done = StandInLauncher.Status(answer: await runs.WaitAsync(cancellationToken: Token, id: "one", timeout: TimeSpan.Zero));
+        Assert.Equal("puck_agent_status", AgentRunBrief.Receipt(status: done, tools: true).Next);
     }
     // The schemas name what a caller branches on: every state, every hold reason and every CLI by name, and the members a
     // full status adds.
@@ -83,7 +139,6 @@ public sealed class AgentContractLawTests {
         Assert.Equal(expected: [.. Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name), null], actual: Names(schema: relay.GetProperty(propertyName: "held")));
         Assert.Equal(expected: ["agy", "claude", "codex"], actual: Names(schema: properties.GetProperty(propertyName: "cli")));
         Assert.Equal(expected: ["number", "null"], actual: properties.GetProperty(propertyName: "quietMinutes").GetProperty(propertyName: "type").EnumerateArray().Select(selector: static type => type.GetString()));
-        Assert.Contains(expectedSubstring: "never acted on", actualString: properties.GetProperty(propertyName: "quietMinutes").GetProperty(propertyName: "description").GetString(), comparisonType: StringComparison.Ordinal);
         // A token class a CLI does not report crosses the wire as null, never as a guessed 0.
         var tokens = properties.GetProperty(propertyName: "tokens").GetProperty(propertyName: "properties");
 
@@ -98,7 +153,7 @@ public sealed class AgentContractLawTests {
         var report = new AgentStatsReport(Groups: [new AgentStatsGroup(Cli: AgentCli.Claude, Commits: 0, ConvergedLegs: 0, Effort: "default", FollowedRuns: 0, LinesChanged: 0,
             LinesChangedAfter: 0, MedianMinutes: 0, Model: "default", Runs: 7, SharedWorktreeRuns: 0, Tokens: default, UnreportedUsageRuns: 7,
             States: Enum.GetValues<AgentRunState>().ToDictionary(elementSelector: static _ => 1, keySelector: static state => state))], Runs: [], Store: "s");
-        var states = AgentJson.Element(report: report).GetProperty(propertyName: "groups")[0].GetProperty(propertyName: "states");
+        var states = AgentJson.Element(stats: report.Summary()).GetProperty(propertyName: "groups")[0].GetProperty(propertyName: "states");
 
         Assert.Equal(expected: ["running", "succeeded", "failed", "exhausted", "stopped", "timed-out", "lost"], actual: states.EnumerateObject().Select(selector: static state => state.Name));
         Assert.Equal(expected: ["converged", "failed", "timed-out", "exhausted", "stopped", "lost", "unknown-commits", "max-legs", "not-started"], actual: Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name));

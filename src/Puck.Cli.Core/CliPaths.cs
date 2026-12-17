@@ -18,12 +18,10 @@ public static class CliPaths {
     /// work is not about the release world takes its world as a required argument instead.</summary>
     public const string OfficialWorld = "worlds/official";
 
-    /// <summary>The <c>puck</c> root this process runs from, for a verb that starts another verb in a process of its own:
-    /// <see cref="ToolAssembly"/> in the application's base directory.</summary>
-    public static string Tool => Path.Combine(
-        path1: AppContext.BaseDirectory,
-        path2: ToolAssembly
-    );
+    /// <summary>Children (including detached supervisors) must re-enter the exact image that launched them.
+    /// Library and test hosts exercise the complete CLI beside them.</summary>
+    public static string Tool => Path.Combine(path1: AppContext.BaseDirectory, path2:
+        (System.Reflection.Assembly.GetEntryAssembly()?.GetName().Name == "Puck.Cli.Tools") ? "Puck.Cli.Tools.dll" : ToolAssembly);
 
     // Path globs match relative paths even outside the working directory.
     public static string RelForGlob(string fullPath) =>
