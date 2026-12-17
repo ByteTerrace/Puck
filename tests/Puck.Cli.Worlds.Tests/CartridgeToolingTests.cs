@@ -8,6 +8,7 @@ using Xunit;
 
 namespace Puck.Cli.Worlds.Tests;
 
+// Synthetic cartridges exercise schema dispatch and validation in an unsaved LSP buffer.
 public sealed class CartridgeToolingTests {
     private static string Source(string target) => CartridgeDecompiler.Decompile(document: JsonNode.Parse(CartridgeDocuments.Canonicalize(document: CartridgeDocuments.Create(
         target: target,

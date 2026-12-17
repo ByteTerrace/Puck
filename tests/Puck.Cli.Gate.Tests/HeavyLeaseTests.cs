@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Puck.Cli.Gate.Tests;
 
+// Synthetic contention in a disposable Git checkout exercises real leases without blocking another checkout.
 public sealed class HeavyLeaseTests {
     private static readonly HostAdmit Admit = (_, _, _, _, _, _, _, _, _) => Task.FromResult(true);
 

@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Puck.Cli.Format.Tests;
 
+// Synthetic file lists include invalid and missing paths without modifying any checkout sources.
 public sealed class FormatSelectionTests : IDisposable {
     private readonly TemporaryDirectory m_directory = new(prefix: "puck-format-selection-");
 

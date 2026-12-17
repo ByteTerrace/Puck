@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Puck.Cli.Harness.Tests;
 
+// Synthetic answers vary only the order and surrounding text of the lines a canary expects.
 /// <summary>
 /// Laws for the ordered-lines canary assertion (<c>"type": "lines"</c>): every listed line must match past the previous
 /// one's match, so a line present only before its predecessor, or missing, fails the order.

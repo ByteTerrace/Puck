@@ -9,6 +9,7 @@ using Puck.World.Transpiler;
 
 namespace Puck.Cli.Worlds.Tests;
 
+// Synthetic compositions and placeholder font bytes distinguish collisions and relocation from font rendering.
 /// <summary>Staged fonts preserve portable references, distinct bytes and authored pins across drive boundaries.</summary>
 public sealed class WorldStagingFontLawTests {
     [Fact]

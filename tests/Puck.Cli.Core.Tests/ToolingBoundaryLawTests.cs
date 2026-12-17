@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Puck.Cli.Core.Tests;
 
+// Synthetic project references deliberately break the layering rules the repository build enforces.
 public sealed class ToolingBoundaryLawTests {
     [Fact]
     public void ProviderProjectsAndSdkReferencesAreRejectedByTheSharedPolicyExceptInTheirProviderOrTests() {

@@ -9,6 +9,7 @@ using Xunit;
 
 namespace Puck.Cli.Release.Tests;
 
+// A synthetic silent peer and a virtual deadline force expiry without depending on a live deployment.
 /// <summary>A verb's deadline runs on the clock its composition root hands it: work that never finishes ends exactly
 /// when the deadline expires on a <see cref="VirtualClock"/>, not before.</summary>
 public sealed class WorldProbeDeadlineLawTests {

@@ -7,7 +7,7 @@ namespace Puck.Cli.Gate.Tests;
 /// <summary>CONTRACT UNDER TEST: <see cref="HostLoadMonitor"/> turns readings into GPU, PRESSURE and CAPACITY lines by
 /// its rules, and <see cref="HostProcesses"/> classifies processes as heavy test runs or MSBuild reuse nodes (which
 /// processes are GPU work under the composed tool's grammars is <c>HostGpuWorkLawTests</c>, in <c>Puck.Cli.Tests</c>).
-/// Every law feeds injected readings and command lines; none reads the machine.</summary>
+/// Synthetic samples and command lines cover threshold crossings. The volume law also queries a real directory.</summary>
 public sealed class HostLoadLawTests {
     private static readonly DateTimeOffset Start = new(day: 1, hour: 0, minute: 0, month: 1, offset: TimeSpan.Zero, second: 0, year: 2000);
     private static readonly HostLoadThresholds Laptop = new(CapacityCpuPercent: 50, PressureDiskGb: 10);
