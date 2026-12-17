@@ -244,9 +244,8 @@ public static class CliGuidance {
             var candidate = subcommand.Name;
             var dist = DamerauLevenshtein(source: typed, target: candidate.ToLowerInvariant());
             var isPrefix = ((typed.Length >= 3) && candidate.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: typed));
-            var maxDist = ((candidate.Length >= 7) ? 3 : 2);
 
-            if ((dist > maxDist) && !isPrefix) {
+            if ((dist > EditLimit(typed: typed)) && !isPrefix) {
                 continue;
             }
 
@@ -292,10 +291,10 @@ public static class CliGuidance {
             .Distinct(comparer: StringComparer.Ordinal)
             .ToList();
 
+        // A short option's other case is another option (rg -S/-s, grep -L/-l, -N/-n), never its typo, so only a
+        // registered hint answers one.
         if ((token.Length == 2) && token.StartsWith(value: '-') && (token[1] != '-')) {
-            var caseMatch = candidates.FirstOrDefault(predicate: candidate => ((candidate.Length == 2) && string.Equals(a: candidate, b: token, comparisonType: StringComparison.OrdinalIgnoreCase)));
-
-            return ((caseMatch is null) ? string.Empty : $"Did you mean '{caseMatch}'?");
+            return string.Empty;
         }
 
         var typedBody = token.TrimStart(trimChar: '-').ToLowerInvariant();
@@ -317,9 +316,8 @@ public static class CliGuidance {
 
             var dist = DamerauLevenshtein(source: typedBody, target: candidateBody.ToLowerInvariant());
             var isPrefix = ((typedBody.Length >= 4) && candidateBody.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: typedBody));
-            var maxDist = ((candidateBody.Length >= 7) ? 3 : 2);
 
-            if ((dist > maxDist) && !isPrefix) {
+            if ((dist > EditLimit(typed: typedBody)) && !isPrefix) {
                 continue;
             }
 
@@ -332,6 +330,9 @@ public static class CliGuidance {
 
         return ((best is null) ? string.Empty : $"Did you mean '{best}'?");
     }
+    // A suggestion corrects a typo; it never names a neighbour. One edit per three typed letters (one to three) keeps
+    // 'formt' -> 'format' and 'serach' -> 'search' while 'find' is not answered with 'lint' or '--sort' with '--not'.
+    private static int EditLimit(string typed) => Math.Clamp(max: 3, min: 1, value: (typed.Length / 3));
     private static bool IsBetterCandidate(string? best, int bestDist, bool bestIsPrefix, string candidate, int dist, bool isPrefix) {
         if (best is null) {
             return true;

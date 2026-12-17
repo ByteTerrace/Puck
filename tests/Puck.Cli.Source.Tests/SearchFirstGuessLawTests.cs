@@ -178,6 +178,32 @@ public sealed class SearchFirstGuessLawTests {
         Assert.Equal(actual: badExit, expected: 2);
         Assert.Contains(actualString: badErr, expectedSubstring: "-F / --fixed-strings");
     }
+    // grep's 'A\|B' keeps rg's meaning (a literal bar), and an empty answer names the alternation it likely meant.
+    [Fact]
+    public void AGrepEscapedBarKeepsItsLiteralMeaningAndAnEmptyAnswerNamesTheAlternation() {
+        using var scratch = FixtureTree();
+        var file = Path.Combine(path1: scratch.RootPath, path2: "src/Alpha/One.txt");
+        var bars = scratch.WriteText(name: "bars.txt", text: "gamma|delta\n");
+
+        var (missExit, missOut, missErr) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", @"gamma\|beta two", file]));
+
+        Assert.Equal(actual: missExit, expected: 1);
+        Assert.Empty(collection: missOut);
+        Assert.Contains(actualString: missErr, expectedSubstring: "For alternation, write 'gamma|beta two'.");
+
+        var (literalExit, literalOut, literalErr) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", @"gamma\|delta", bars]));
+
+        Assert.Equal(actual: literalExit, expected: 0);
+        Assert.Contains(actualString: literalOut, expectedSubstring: "gamma|delta");
+        Assert.DoesNotContain(actualString: literalErr, expectedSubstring: "alternation");
+
+        foreach (var args in new[] { new[] { "search", "-F", @"gamma\|beta", file }, ["search", "-q", @"gamma\|beta", file], ["search", @"[\|]x\\|zzz", file] }) {
+            var (exit, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: args));
+
+            Assert.Equal(actual: exit, expected: 1);
+            Assert.DoesNotContain(actualString: error, expectedSubstring: "alternation");
+        }
+    }
     [Fact]
     public void ForeignOptionsFilesMisuseAndDeclarationsPositionalSymbolReceiveGuidance() {
         using var scratch = FixtureTree();

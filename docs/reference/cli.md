@@ -167,7 +167,9 @@ when there is no replacement. For example, `puck docs links` points to
 command gets one diagnosis at the first bad name, before parsing its operands.
 A usage error—no verb, an unknown verb or option, a missing required option, an
 option-looking token where a value belongs—prints the parse errors (including
-nearest-match or foreign-option guidance from `CliGuidance` when applicable) and
+nearest-match or foreign-option guidance from `CliGuidance` when applicable; a
+near match is within one edit per three typed letters, and a short option's other
+case is never offered, because `-S` and `-s` are different options) and
 `Run 'puck <verb> --help' for usage.` on stderr and exits 2. Output is UTF-8 on
 both streams regardless of the host console's code page, so a non-ASCII source
 line survives being captured to a file.
@@ -3124,7 +3126,9 @@ unconstrained `\b`, or backreferences) switch the whole query to .NET regex.
 The notice on standard error names the engine and the reason. In .NET mode
 `_`, `&` and `~` are literal, each `-e` has its own capture numbers, and each
 match has a five-second timeout. Invalid syntax exits 2 and suggests
-`-F` / `--fixed-strings`.
+`-F` / `--fixed-strings`. As in rg, alternation is `A|B` and `\|` is a literal
+bar. A search that finds nothing for a pattern written with grep's `\|` names
+the alternation on standard error and still exits 1.
 
 ```text
 puck search <pattern> [path ...]        content search (default path: cwd)

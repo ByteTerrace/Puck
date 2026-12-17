@@ -121,7 +121,7 @@ public static class SearchCommand {
             localFinally: _ => { }
         );
 
-        return Verdict(
+        var verdict = Verdict(
             faults: faults,
             matched: (SearchEmitter.Emit(
                 opt: opt,
@@ -129,6 +129,21 @@ public static class SearchCommand {
             ) == CliExit.Success),
             opt: opt
         );
+
+        if ((verdict == CliExit.Failed) && !opt.Literal && !opt.Quiet) {
+            NoteEscapedAlternation(patterns: opt.Patterns);
+        }
+
+        return verdict;
+    }
+    // Agents bring grep's 'A\|B' alternation; it means a literal bar here, so an empty answer would read as "neither
+    // exists". Name the pattern they most likely meant; the search itself keeps rg's meaning.
+    private static void NoteEscapedAlternation(IReadOnlyList<string> patterns) {
+        foreach (var pattern in patterns) {
+            if (SearchMatcher.TryAlternationOf(alternation: out var alternation, pattern: pattern)) {
+                Console.Error.WriteLine(value: $"search: no match for '{pattern}', where '\\|' is a literal '|' as in rg. For alternation, write '{alternation}'.");
+            }
+        }
     }
     // A match stands whatever else went unread under -q, which asks only whether one exists; any other answer that
     // missed a file is incomplete, so it refuses after printing what it found.
@@ -247,6 +262,7 @@ public static class SearchCommand {
         _ = command.HintOption(hint: "puck search reads git's view of the tree; pass an ignored directory or file explicitly as a path to search it anyway.", foreignOptions: ["--no-ignore", "--hidden", "-u", "--unrestricted"]);
         _ = command.HintOption(hint: "Use '-g <glob>' (e.g. '-g \"*.cs\"') to filter by file extension.", foreignOptions: ["-t", "--type"]);
         _ = command.HintOption(hint: "puck search does not read patterns from a file; pass the pattern directly or repeat '-e'.", foreignOptions: ["-f", "--file"]);
+        _ = command.HintOption(hint: "Matching is case-sensitive unless '-i' / '--ignore-case' is given.", foreignOptions: ["-S", "--smart-case"]);
         _ = command.Examples(
             "puck search -M 0 WorldPlacement src/Puck.World",
             "puck search -F -e --output -g \"*.cs\" src/Puck.Cli.Worlds",
@@ -268,6 +284,8 @@ public static class SearchCommand {
             ~(...) = complement; no backreferences). Patterns Resharp rejects (such as lookarounds in
             unions or unconstrained \b) switch the entire query to .NET regex with a notice on stderr.
             In .NET mode _, & and ~ are literal and each -e has its own numbered captures.
+            As in rg, alternation is 'A|B' and '\|' is a literal bar; a search that finds nothing
+            for a pattern carrying grep's '\|' names the alternation on stderr.
             """);
         command.Validators.Add(item: result => {
             if (

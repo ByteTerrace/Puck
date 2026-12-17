@@ -21,6 +21,49 @@ internal sealed class SearchMatcher {
     }
 
     public SearchWorker CreateWorker() => m_createWorker();
+    // grep's basic regex spells alternation '\|'. Here, as in rg and grep -E, '\|' is a literal bar. Rewrites each
+    // escaped bar outside a character class as an alternation, leaving '\\|' (an escaped backslash, then a real bar)
+    // and every other escape as written.
+    public static bool TryAlternationOf(string pattern, out string alternation) {
+        var text = new System.Text.StringBuilder(capacity: pattern.Length);
+        var inClass = false;
+        var rewrote = false;
+
+        for (var i = 0; (i < pattern.Length); i++) {
+            var c = pattern[i];
+
+            if ((c == '\\') && ((i + 1) < pattern.Length)) {
+                var next = pattern[++i];
+
+                if ((next == '|') && !inClass) {
+                    _ = text.Append(value: '|');
+                    rewrote = true;
+                } else {
+                    _ = text.Append(value: c).Append(value: next);
+                }
+                continue;
+            }
+            if (!inClass && (c == '[')) {
+                inClass = true;
+                _ = text.Append(value: c);
+                // A ']' first in a class (or first after '^') is a member, not its end.
+                if (((i + 1) < pattern.Length) && (pattern[(i + 1)] == '^')) {
+                    _ = text.Append(value: pattern[++i]);
+                }
+                if (((i + 1) < pattern.Length) && (pattern[(i + 1)] == ']')) {
+                    _ = text.Append(value: pattern[++i]);
+                }
+                continue;
+            }
+            if (inClass && (c == ']')) {
+                inClass = false;
+            }
+            _ = text.Append(value: c);
+        }
+
+        alternation = text.ToString();
+        return rewrote;
+    }
     public static bool TryCompile(
         IReadOnlyList<string> patterns,
         bool literal,

@@ -113,6 +113,25 @@ public sealed class FirstGuessLawTests {
         Assert.Equal(actual: exit, expected: CliExit.Refused);
         Assert.Contains(actualString: error, expectedSubstring: expected);
     }
+    // A suggestion is a typo's correction. A short option's other case means something else in the tool it came from
+    // (rg -S smart case is not -s span mode; grep -L lists the files -l omits), and a short name two edits from a verb is
+    // another word, not a misspelling of it.
+    [InlineData(new[] { "search", "-S", "x" }, "option '-S'", "Did you mean")]
+    [InlineData(new[] { "search", "-L", "x" }, "option '-L'", "Did you mean")]
+    [InlineData(new[] { "search", "-b", "x" }, "option '-b'", "Did you mean")]
+    [InlineData(new[] { "search", "--sort", "path", "x" }, "option '--sort'", "'--not'")]
+    [InlineData(new[] { "find", "x" }, "command 'find'", "'puck lint'")]
+    [InlineData(new[] { "steps" }, "command 'steps'", "'puck deps'")]
+    [Theory]
+    public void NeighboursThatMeanSomethingElseAreNeverSuggested(string[] args, string refused, string forbidden) {
+        var root = PuckRootCommand.Create(clock: TimeProvider.System);
+
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => CliRoot.Invoke(args: args, root: root));
+
+        Assert.Equal(actual: exit, expected: CliExit.Refused);
+        Assert.Contains(actualString: error, expectedSubstring: $"Unrecognized {refused}.");
+        Assert.DoesNotContain(actualString: error, expectedSubstring: forbidden);
+    }
     [Fact]
     public void AFormerLibrarySubcommandCanStillBeQueriedAsATerm() {
         var root = PuckRootCommand.Create(clock: TimeProvider.System);

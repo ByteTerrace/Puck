@@ -36,13 +36,16 @@ one source's results. Use `puck lint <paths>...` for validation without writes.
 
 Record renamed and removed commands in `PuckRetiredVerbs.All`.
 `FirstGuessLawTests` checks that the old command reaches its refusal and
-that the replacement resolves in the live command tree.
+that the replacement resolves in the live command tree. "Did you mean" answers
+only typos (one edit per three letters); a short option's other case is never
+suggested.
 
 Use `puck search -M 0 -F -e --output "src/Puck.Cli*/**/*.cs"` for a literal
 option spelling across the CLI projects. Quote path globs to keep the walk
 inside Git's view. `-m` limits matching lines per file. `-l` lists files with
 matches and `--files` lists candidates without a pattern. If Resharp rejects a
-query, stderr announces the switch to .NET regex for every pattern.
+query, stderr announces the switch to .NET regex for every pattern. As in rg,
+`\|` is a literal bar; an empty search for grep's `A\|B` names `A|B` on stderr.
 
 ```text
 puck generate schema --bootstrap  # regenerate schema + TS world types after model changes
