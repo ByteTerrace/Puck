@@ -20,6 +20,9 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.instances", "world.instance.seats; world.instance.start; world.instance.status; world.instance.stop")]
     // A keyword of another verb's form is answered as that one form.
     [InlineData("world.residency", "world.wait residency <seconds>")]
+    // A same-namespace argument, including the singular reading of a plural argument.
+    [InlineData("world.tick", "world.wait <ticks>; world.wait until <tick>")]
+    [InlineData("world.ticks", "world.wait <ticks>; world.wait until <tick>")]
     // A namespace guessed as a plural word.
     [InlineData("world.bodies", "body.* (5 verbs; help body)")]
     // The own namespace ranks first, with its declared form.
@@ -35,10 +38,16 @@ public sealed class CommandNearestVerbLawTests {
     }
 
     [Fact]
+    public void AnOptionalClauseIsDiscoverableButAnotherNamespacesArgumentIsNotAKeyword() {
+        var registry = World();
+        Assert.Contains($"nearest: {LogForms.Spelling}", registry.Submit(line: "host.match").Output);
+        Assert.Contains($"nearest: {LogForms.Spelling}", registry.Submit(line: "help host.category").Output);
+        Assert.DoesNotContain("host.log", registry.Submit(line: "world.seq").Output);
+    }
+    [Fact]
     public void AVerbNothingIsNearIsRefusedWithoutAnInventedSuggestion() {
-        // No registered verb holds the word tick, spells it as a form's keyword, or is a slip of it: the shared world.
-        // namespace alone makes no verb near (world.text is three edits from tick).
-        Assert.Equal(actual: World().Submit(line: "world.tick").Output, expected: "[wire.reject: unknown command 'world.tick' — run `help` for the registered verbs]");
+        // The shared namespace alone makes no verb near.
+        Assert.Equal(actual: World().Submit(line: "world.nebula").Output, expected: "[wire.reject: unknown command 'world.nebula' — run `help` for the registered verbs]");
     }
 
     [Fact]

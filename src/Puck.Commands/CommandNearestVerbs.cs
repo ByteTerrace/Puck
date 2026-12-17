@@ -12,8 +12,8 @@ namespace Puck.Commands;
 /// (<c>world.go</c> → <c>debug.go</c>; <c>world.instances</c> → <c>world.instance.status</c>; <c>world.bodies</c> → the
 /// <c>body.*</c> verbs), singular and plural read as one word; a word that is several verbs' namespace, or that more
 /// verbs share under one prefix than <see cref="ListedPerPrefix"/>, is named as the prefix with <c>help</c> on it. Its
-/// <b>form spells that word</b> as a literal (<c>world.residency</c> → <c>world.wait residency &lt;seconds&gt;</c>),
-/// answered as that one form. Or it is
+/// <b>form spells that word</b> as a literal, including optional clauses, or as an argument in the same namespace
+/// (<c>world.tick</c> → <c>world.wait until &lt;tick&gt;</c>), answered as that one form. Or it is
 /// the same name <b>misspelled</b>: as many dotted segments, each differing one near by
 /// <see cref="DocumentNearestNames.Distance"/>, the rule every document refusal suggests by
 /// (<c>world.stat</c> → <c>world.state</c>), measured per segment so a shared namespace never makes two unrelated words
@@ -102,15 +102,32 @@ internal static class CommandNearestVerbs {
             }
         }
 
-        // A verb whose form spells one of the written words as a literal: that one form.
+        // Look inside optional clauses too. A slot names a subject a command takes, never a literal to type.
+        // Only match slots in the guessed namespace, so a common argument like <name> does not match every verb.
+        bool NamesSlot(IReadOnlyList<CommandUsageToken> tokens) {
+            foreach (var token in tokens) {
+                if (((token.Kind == CommandUsageTokenKind.Slot) && token.Names.Any(predicate: Holds)) ||
+                    ((token.Kind == CommandUsageTokenKind.Optional) && NamesSlot(tokens: token.Group))) { return true; }
+            }
+            return false;
+        }
+
         foreach (var verb in verbs) {
             if (verb.Forms is not { } forms) {
                 continue;
             }
 
+            var local = InSpace(parts: verb.Name.Split(separator: '.'));
             for (var index = 0; (index < forms.Forms.Count); index++) {
-                if (forms.Usages[index].Tokens.Any(predicate: token => ((token.Kind == CommandUsageTokenKind.Word) && token.Names.Any(predicate: Holds)))) {
-                    Offer(rank: (InSpace(parts: verb.Name.Split(separator: '.')) ? 1 : 3), text: $"{verb.Name} {forms.Forms[index]}");
+                var tokens = forms.Usages[index].Tokens;
+
+                // Compound clauses can be opaque to the argument parser. Within the namespace, read their
+                // literals exactly as the key=value correction does. Elsewhere require a top-level keyword.
+                if (local ? CommandUsage.LiteralWords(form: forms.Forms[index]).Any(predicate: Holds)
+                    : tokens.Any(predicate: token => ((token.Kind == CommandUsageTokenKind.Word) && token.Names.Any(predicate: Holds)))) {
+                    Offer(rank: (local ? 1 : 3), text: $"{verb.Name} {forms.Forms[index]}");
+                } else if (local && NamesSlot(tokens: tokens)) {
+                    Offer(rank: 2, text: $"{verb.Name} {forms.Forms[index]}");
                 }
             }
         }

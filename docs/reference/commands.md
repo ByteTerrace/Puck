@@ -460,7 +460,9 @@ scripted driver depends on them:
   lists for the session: a verb holding a word the line used after its
   namespace (`world.go` → `debug.go`, `world.instances` →
   `world.instance.status`), a form spelling that word as a keyword
-  (`world.residency` → `world.wait residency <seconds>`), a namespace guessed as
+  (`world.residency` → `world.wait residency [<seconds>]`), an optional clause
+  (`host.match` → `host.log` with `match`), an argument name in that namespace
+  (`world.tick` → `world.wait <ticks>` and `world.wait until <tick>`), a namespace guessed as
   a word (`world.bodies` → `body.* (… verbs; help body)`), or the same name
   misspelled segment by segment under the rule document refusals suggest by
   (`DocumentNearestNames.Distance`). A name nothing is near is refused with a

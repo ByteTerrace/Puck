@@ -129,27 +129,6 @@ public readonly record struct CommandResult(string Output, bool ClearTranscript 
 
         var key = got[..equals];
 
-        return (LiteralWords(form: form).Contains(value: key, comparer: StringComparer.OrdinalIgnoreCase) ? $"{key} {got[(equals + 1)..]}" : null);
-    }
-    // The words a form spells outside its placeholders: [last <n>] [stream out|err] spells last, stream, out and err.
-    private static IEnumerable<string> LiteralWords(string form) {
-        var word = new System.Text.StringBuilder();
-        var depth = 0;
-
-        foreach (var character in (form + " ")) {
-            if (character == '<') {
-                depth++;
-            } else if ((character == '>') && (depth > 0)) {
-                depth--;
-            } else if ((depth == 0) && (char.IsAsciiLetterOrDigit(c: character) || (character is '-' or '_' or '.'))) {
-                word.Append(value: character);
-
-                continue;
-            }
-            if ((word.Length > 0) && char.IsAsciiLetter(c: word[0])) {
-                yield return word.ToString();
-            }
-            word.Clear();
-        }
+        return (CommandUsage.LiteralWords(form: form).Contains(value: key, comparer: StringComparer.OrdinalIgnoreCase) ? $"{key} {got[(equals + 1)..]}" : null);
     }
 }

@@ -102,6 +102,28 @@ public sealed record CommandUsage(IReadOnlyList<CommandUsageToken> Tokens) {
         CommandUsageTokenKind.Slot => $"<{string.Join(separator: '|', values: token.Names)}{(token.Repeats ? "..." : string.Empty)}>",
         _ => $"[{Spell(tokens: token.Group)}]",
     }));
+    // The words a form spells outside its placeholders: [last <n>] [stream out|err] spells last, stream, out and err.
+    internal static IEnumerable<string> LiteralWords(string form) {
+        var word = new StringBuilder();
+        var depth = 0;
+
+        foreach (var character in (form + " ")) {
+            if (character == '<') {
+                depth++;
+            } else if ((character == '>') && (depth > 0)) {
+                depth--;
+            } else if ((depth == 0) && (char.IsAsciiLetterOrDigit(c: character) || (character is '-' or '_' or '.'))) {
+                word.Append(value: character);
+
+                continue;
+            }
+            if ((word.Length > 0) && char.IsAsciiLetter(c: word[0])) {
+                yield return word.ToString();
+            }
+            word.Clear();
+        }
+    }
+
     // Splits a form into words, keeping a bracketed group whole.
     private static List<string> Split(string text) {
         var words = new List<string>();
