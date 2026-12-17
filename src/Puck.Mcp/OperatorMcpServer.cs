@@ -68,11 +68,11 @@ public static class OperatorMcpServer {
     private static readonly McpInput WaitArguments = WaitInput(relays: false);
     private static readonly McpInput WaitWithRelays = WaitInput(relays: true);
     private static McpInput WaitInput(bool relays) => new McpInput(
-        McpParameter.Text(name: "operationId", description: "The operationId a puck_exec, puck_capture_frame or puck_world_start answer carries (puck_worlds lists this session's).", required: !relays),
+        McpParameter.Text(name: "operationId", description: "The operationId a puck_exec, puck_capture_frame, puck_test or puck_world_start answer carries (puck_worlds lists this session's).", required: !relays),
         Wait,
-        McpParameter.Flag(name: "cancel", description: "Cancel the operation first, then wait for its end: a start stops any World it launched; a console operation's lines still queued are dropped, its hold ends and its attachment closes, so work already dispatched may have applied. Cancelling a relay wait leaves every leg running.")
+        McpParameter.Flag(name: "cancel", description: "Cancel the operation first, then wait for its end: a start stops any World it launched; a console operation's lines still queued are dropped, its hold ends and its attachment closes, and the answer says what each line came to. Cancelling a relay wait leaves every leg running.")
     ).With(relays ? [McpParameter.Text(name: "relay", description: "Any leg id. Follow all hand-offs until a hold, final turn, lost leg or successor timeout. Give either relay or operationId.")] : []);
-    private static readonly JsonElement WorldsOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"worlds":{"type":"array","items":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"},"document":{"type":"string"},"startedUtc":{"type":"string"},"current":{"type":"boolean","default":false},"started":{"type":"boolean","default":false},"unreachable":{"type":"boolean","default":false,"description":"A World this adapter started that runs but answers on no attachment: stop it with puck_world_stop."}},"required":["processId"],"additionalProperties":false}},"operations":{"type":"array","description":"This session's operations: every pending one (start, exec, capture or relay), then the few most recently ended. puck_wait answers any of them by operationId.","items":{"type":"object","properties":{"operationId":{"type":"string"},"kind":{"type":"string","enum":["start","exec","capture","relay"]},"summary":{"type":"string"},"status":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"},"world":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"}},"required":["processId"]}},"required":["operationId","kind","summary","status","elapsedSeconds"],"additionalProperties":false}},"adapter":{"type":"object","description":"The adapter that answered: its process, the build it runs (moduleId), where that build is installed, and its event log of activations, refused builds, retired workers and prune passes.","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"log":{"type":"string"}},"required":["processId","moduleId","directory"],"additionalProperties":false}},"required":["worlds","operations","adapter"],"additionalProperties":false}""");
+    private static readonly JsonElement WorldsOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"worlds":{"type":"array","items":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"},"document":{"type":"string"},"startedUtc":{"type":"string"},"current":{"type":"boolean","default":false},"started":{"type":"boolean","default":false},"unreachable":{"type":"boolean","default":false,"description":"A World this adapter started that runs but answers on no attachment: stop it with puck_world_stop."}},"required":["processId"],"additionalProperties":false}},"operations":{"type":"array","description":"This session's operations: every pending one (start, exec, capture, test or relay), then the few most recently ended. puck_wait answers any of them by operationId.","items":{"type":"object","properties":{"operationId":{"type":"string"},"kind":{"type":"string","enum":["start","exec","capture","relay"]},"summary":{"type":"string"},"status":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"},"world":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"}},"required":["processId"]}},"required":["operationId","kind","summary","status","elapsedSeconds"],"additionalProperties":false}},"adapter":{"type":"object","description":"The adapter that answered: its process, the build it runs (moduleId), where that build is installed, and its event log of activations, refused builds, retired workers and prune passes.","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"log":{"type":"string"}},"required":["processId","moduleId","directory"],"additionalProperties":false}},"required":["worlds","operations","adapter"],"additionalProperties":false}""");
     private static readonly JsonElement RunOutput = McpOutput.Schema(schema:$$$$$"""{"type":"object","properties":{"record":{"type":"string","description":"While pending, pass this path to puck mcp wait for one shell wait without a client deadline."},"operationId":{"type":"string","description":"The start's id: puck_wait answers it, puck_world_stop cancels or stops it."},"status":{"type":"string","enum":["pending","started","stopped","refused"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"world":{{{{{WorldProperty}}}}},"processId":{"type":"integer"},"stage":{"type":"string","description":"While pending: building (resolving the World build of the checkout's sources), gpu-lease, host-admission (or the phrase naming what holds the start back, such as waiting for the GPU, held by Puck.World 4120) or booting."},"elapsedSeconds":{"type":"integer","description":"While pending: seconds since the start was admitted."},"checkout":{"type":"string"},"build":{"type":"string"},"stateDirectory":{"type":"string"},"stdoutLog":{"type":"string"},"stderrLog":{"type":"string"},"exitCode":{"type":"integer"},"killed":{"type":"boolean","default":false},"leaseReleased":{"type":"boolean","default":false}},"required":["status"],"additionalProperties":false}""");
 
     // What puck_wait answers: the waited operation's own answer, a start's or a console operation's, so its schema is
@@ -259,7 +259,7 @@ public static class OperatorMcpServer {
     internal static Tool WorldsTool() => new() {
         Name = "puck_worlds",
         Title = "List Worlds and pending starts",
-        Description = "Activated builds take effect on the next call. " + Ownership + "Use attachmentId or processId as world in every console or capture call. This lists each running World that accepts an Operator attachment (attachmentId, processId, document, startedUtc, current for the default target when world is omitted, started for one this adapter started and puck_world_stop stops), each World it started that answers on no attachment (unreachable), the session's operations (every pending start, exec, capture or relay wait with its stage, then the most recently ended, each with the operationId puck_wait answers), and the adapter build serving it with that adapter's event log.",
+        Description = "Activated builds take effect on the next call. " + Ownership + "Use attachmentId or processId as world in every console or capture call. This lists each running World that accepts an Operator attachment (attachmentId, processId, document, startedUtc, current for the default target when world is omitted, started for one this adapter started and puck_world_stop stops), each World it started that answers on no attachment (unreachable), the session's operations (every pending start, exec, capture, test run or relay wait with its stage, then the most recently ended, each with the operationId puck_wait answers), and the adapter build serving it with that adapter's event log.",
         InputSchema = EmptyInput,
         OutputSchema = WorldsOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
@@ -275,7 +275,7 @@ public static class OperatorMcpServer {
     internal static Tool WaitTool(bool relays) => new() {
         Name = "puck_wait",
         Title = "Wait for an operation",
-        Description = Ownership + (relays ? "Follow an entire coding relay with relay set to any leg id. Returns relay.reason, relay.legs, relay.state and relay.exitCode. For a pending wait resume by operationId. " : string.Empty) + "Wait for an operation (a puck_world_start, puck_exec or puck_capture_frame answer's operationId) to end and answer its outcome the moment it does, in the shape its own tool answers: a started World, a script's lines, a still. The wait lasts just under as long as this client waits for a tool call unless waitMs says otherwise; if the operation is still running then, the answer is pending with its stage, and the same call again keeps waiting. An ended operation's answer repeats, from this session or a later one (an earlier session's operations answer from the record it left). cancel ends the operation first. To wait for a condition in a World, run world.wait in puck_exec (world.wait bakes, world.wait residency, world.wait ready, world.wait until <tick>): with no seconds it holds until the condition holds.",
+        Description = Ownership + (relays ? "Follow an entire coding relay with relay set to any leg id. Returns relay.reason, relay.legs, relay.state and relay.exitCode. For a pending wait resume by operationId. " : string.Empty) + "Wait for an operation (a puck_world_start, puck_exec, puck_capture_frame or puck_test answer's operationId) to end and answer its outcome the moment it does, in the shape its own tool answers: a started World, a script's lines, a still. The wait lasts just under as long as this client waits for a tool call unless waitMs says otherwise; if the operation is still running then, the answer is pending with its stage, and the same call again keeps waiting. An ended operation's answer repeats, from this session or a later one (an earlier session's operations answer from the record it left). cancel ends the operation first. To wait for a condition in a World, run world.wait in puck_exec (world.wait bakes, world.wait residency, world.wait ready, world.wait until <tick>): with no seconds it holds until the condition holds.",
         InputSchema = (relays ? WaitWithRelays : WaitArguments).Schema,
         OutputSchema = WaitOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = false },
@@ -403,21 +403,22 @@ public static class OperatorMcpServer {
         McpParameter.Shaped(name: "filter", admits: static value => (StringsOf(value: value) is not null),
             schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Globs over test world names, canary ids and fixture names, as puck test --filter takes them; a proof runs when any matches."}"""),
         McpParameter.Flag(name: "reproduce", description: "Also replay each authority's recorded input from its checkpoint and require the same hashes, as puck test --reproduce does."),
-        McpParameter.Integer(name: "jobs", description: "The most World processes run at once (puck test --jobs).", maximum: 8, minimum: 1, @default: 1)
+        McpParameter.Integer(name: "jobs", description: "The most World processes run at once (puck test --jobs).", maximum: 8, minimum: 1, @default: 1),
+        Wait
     );
     private static readonly SemaphoreSlim TestGate = new(initialCount: 1, maxCount: 1);
-    private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"exitCode":{"type":"integer","description":"0 pass, 1 fail, 2 refused."},"verdict":{"type":"string","enum":["pass","fail","refused"]},"elapsedMilliseconds":{"type":"number"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]}},"required":["exitCode","verdict","elapsedMilliseconds","transcript"],"additionalProperties":false}""");
+    private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"status":{"type":"string","enum":["completed","refused","pending"]},"operationId":{"type":"string","description":"The run's id: puck_wait answers it, from this call or a later one."},"record":{"type":"string","description":"While pending, pass this path to puck mcp wait for one shell wait without a client deadline."},"kind":{"type":"string"},"stage":{"type":"string","description":"While pending: running, or queued behind another run."},"elapsedSeconds":{"type":"integer"},"exitCode":{"type":"integer","description":"0 pass, 1 fail, 2 refused."},"verdict":{"type":"string","enum":["pass","fail","refused"]},"elapsedMilliseconds":{"type":"number"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false}},"required":["status"],"additionalProperties":false}""");
 
     internal static Tool TestTool() => new() {
         Name = "puck_test",
         Title = "Run World tests",
-        Description = "Run a world's test blocks (given/when/expect), a canary proof or a disclosure fixture as puck test does, on fresh workers for each run, without a puck process of its own. Answers the verdict and the verb's transcript. One test run at a time; it builds the checkout's World first when its sources changed. A directory runs the test worlds under it inside this checkout, never inside a nested worktree.",
+        Description = "Run a world's test blocks (given/when/expect), a canary proof or a disclosure fixture as puck test does, on fresh workers for each run, without a puck process of its own. Answers the verdict and the verb's transcript, or pending with operationId once this call's wait ends first; the run continues, and puck_wait answers it the moment it ends. One test run at a time; it builds the checkout's World first when its sources changed. A directory runs the test worlds under it inside this checkout, never inside a nested worktree.",
         InputSchema = TestArguments.Schema,
         OutputSchema = TestOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },
     };
-    // Runs one test request on a pool thread, one at a time, and answers its verdict and transcript.
-    private static async Task<CallToolResult> TestAsync(IDictionary<string, JsonElement>? arguments, OperatorLanguage language, CancellationToken cancellationToken) {
+    // Admits one test run as an operation and waits for its verdict as long as the window allows.
+    private static async Task<CallToolResult> TestAsync(IDictionary<string, JsonElement>? arguments, OperatorLanguage language, OperatorOperations operations, TimeSpan window, CancellationToken cancellationToken) {
         if (!TestArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
             return Refused(message: $"Invalid argument: {TestArguments.Explain(arguments: arguments, invalid: refused, tool: "puck_test")}");
         }
@@ -426,30 +427,47 @@ public static class OperatorMcpServer {
             Jobs: (int)(read.Integer(name: "jobs") ?? 1),
             Reproduce: read.Flag(name: "reproduce"),
             Source: read.Text(name: "source")!);
+        var operation = operations.Admit(
+            inline: true,
+            kind: "test",
+            run: (operation, stop) => RunTestAsync(language: language, operation: operation, request: request, stop: stop),
+            summary: request.Source
+        );
 
-        await TestGate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-        try {
-            var started = System.Diagnostics.Stopwatch.GetTimestamp();
-            var answer = await Task.Run(function: () => language.Test(arg: request), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds;
-            var verdict = answer.ExitCode switch { 0 => "pass", 1 => "fail", _ => "refused" };
-            var text = ((answer.Refusal is { } refusal) ? $"puck_test refused: {refusal}" : $"puck_test: {verdict} in {(elapsed / 1000.0).ToString(format: "F1", provider: System.Globalization.CultureInfo.InvariantCulture)} s.");
-
-            // A failing proof is an answer; a run the verb refused (exit 2) proved nothing, which is the call's error.
-            return new() {
-                Content = [new TextContentBlock { Text = text }],
-                IsError = (verdict == "refused"),
-                StructuredContent = JsonElement.Parse(json: new System.Text.Json.Nodes.JsonObject {
-                    ["exitCode"] = answer.ExitCode,
-                    ["verdict"] = verdict,
-                    ["elapsedMilliseconds"] = elapsed,
-                    ["transcript"] = answer.Transcript,
-                    ["refusal"] = answer.Refusal,
-                }.ToJsonString()),
-            };
-        } finally {
-            TestGate.Release();
+        return await operations.AwaitAsync(cancellationToken: cancellationToken, operation: operation, window: window).ConfigureAwait(continueOnCapturedContext: false);
+    }
+    // Runs one test request on a pool thread, one at a time, and answers its verdict and transcript. The verb cannot be
+    // interrupted, so a cancelled run answers at once and keeps its turn until the verb returns.
+    private static async Task<CallToolResult> RunTestAsync(OperatorOperation operation, OperatorTestRequest request, OperatorLanguage language, CancellationToken stop) {
+        if (!await TestGate.WaitAsync(millisecondsTimeout: 0, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false)) {
+            operation.Stage = "queued behind another test run";
+            await TestGate.WaitAsync(cancellationToken: stop).ConfigureAwait(continueOnCapturedContext: false);
         }
+        operation.Stage = "running";
+        var started = System.Diagnostics.Stopwatch.GetTimestamp();
+        var run = Task.Run(function: () => {
+            try { return language.Test(arg: request); } finally { TestGate.Release(); }
+        }, cancellationToken: CancellationToken.None);
+
+        run.Observe();
+        var answer = await run.WaitAsync(cancellationToken: stop).ConfigureAwait(continueOnCapturedContext: false);
+        var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds;
+        var verdict = answer.ExitCode switch { 0 => "pass", 1 => "fail", _ => "refused" };
+        var text = ((answer.Refusal is { } refusal) ? $"puck_test refused: {refusal}" : $"puck_test: {verdict} in {(elapsed / 1000.0).ToString(format: "F1", provider: System.Globalization.CultureInfo.InvariantCulture)} s.");
+
+        // A failing proof is an answer; a run the verb refused (exit 2) proved nothing, which is the call's error.
+        return new() {
+            Content = [new TextContentBlock { Text = text }],
+            IsError = (verdict == "refused"),
+            StructuredContent = JsonElement.Parse(json: new System.Text.Json.Nodes.JsonObject {
+                ["status"] = ((verdict == "refused") ? "refused" : "completed"),
+                ["exitCode"] = answer.ExitCode,
+                ["verdict"] = verdict,
+                ["elapsedMilliseconds"] = elapsed,
+                ["transcript"] = answer.Transcript,
+                ["refusal"] = answer.Refusal,
+            }.ToJsonString()),
+        };
     }
 
     // A JSON array literal of the strings, for a schema's enum.
@@ -638,7 +656,7 @@ public static class OperatorMcpServer {
     // idle limit on progress (Claude Code's) keeps the call however long it waits. A front forwards no progress token to
     // its worker, so each request has just one reporter, even when routed to the worker that admitted its operation.
     internal static McpRequestFilter<CallToolRequestParams, CallToolResult> Progress(TimeProvider clock) => next => async (context, token) => {
-        if ((context.Params is not { ProgressToken: { } progressToken } request) || !(OperatorCallWindow.Waits(tool: request.Name) || (request.Name == "puck_test"))) {
+        if ((context.Params is not { ProgressToken: { } progressToken } request) || !OperatorCallWindow.Waits(tool: request.Name)) {
             return await next(context, token).ConfigureAwait(continueOnCapturedContext: false);
         }
 
@@ -893,7 +911,7 @@ public static class OperatorMcpServer {
                             return await LibraryAsync(arguments: context.Params!.Arguments, cancellationToken: token, language: language).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         if ((name == "puck_test") && (language is not null)) {
-                            return await TestAsync(arguments: context.Params!.Arguments, cancellationToken: token, language: language).ConfigureAwait(continueOnCapturedContext: false);
+                            return await TestAsync(arguments: context.Params!.Arguments, cancellationToken: token, language: language, operations: operations, window: window).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         switch (name) {
                             case "puck_worlds":

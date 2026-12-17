@@ -10,7 +10,7 @@ using Puck.Hosting;
 
 namespace Puck.Mcp;
 
-/// <summary>One unit of work the Operator adapter dispatched: a World start, console script, capture or relay wait. Its id is
+/// <summary>One unit of work the Operator adapter dispatched: a World start, console script, capture, test run or relay wait. Its id is
 /// the answer's <c>operationId</c>; the work runs on its own, never bounded by any call that waits for it, and its outcome
 /// stays answerable by id after the call that dispatched it has returned, from a later call or another session.</summary>
 internal sealed class OperatorOperation {
@@ -24,7 +24,7 @@ internal sealed class OperatorOperation {
 
     /// <summary>Gets the operation's id, which every answer about it carries as <c>operationId</c>.</summary>
     public string Id { get; }
-    /// <summary>Gets what the operation is: <c>start</c>, <c>exec</c>, <c>capture</c> or <c>relay</c>.</summary>
+    /// <summary>Gets what the operation is: <c>start</c>, <c>exec</c>, <c>capture</c>, <c>test</c> or <c>relay</c>.</summary>
     public string Kind { get; }
     /// <summary>Gets what the operation does, in one line: its script's first line, or the document it starts.</summary>
     public string Summary { get; }
@@ -149,7 +149,9 @@ internal sealed class OperatorOperations : IDisposable {
                 result = ((operation.Kind == "relay")
                     ? Ended(operation: operation, output: $"Wait cancelled. The relay is unaffected. Follow it again with puck_wait relay={operation.Summary}.", refused: true)
                     : operation.Stage.StartsWith(comparisonType: StringComparison.Ordinal, value: "queued")
-                    ? Ended(operation: operation, output: $"Operation {operation.Id} was cancelled while {operation.Stage}, before it reached its World, so nothing ran.", refused: true)
+                    ? Ended(operation: operation, output: $"Operation {operation.Id} was cancelled while {operation.Stage}, so nothing ran.", refused: true)
+                    : (operation.Kind == "test")
+                    ? Ended(operation: operation, output: "Test run cancelled. The Worlds it had started finish on their own and its verdict is dropped; the next run waits for them.", refused: true)
                     : Ended(closed: (ended ? "its session ended" : "it was cancelled"), operation: operation, output: (ended
                         ? $"Operation {operation.Id} was cancelled when its session ended; work it had already dispatched may have applied. While its World runs, puck_wait asks it what each line came to."
                         : $"Operation {operation.Id} was cancelled; work it had already dispatched may have applied, so inspect state before retrying.")));
@@ -329,7 +331,7 @@ internal sealed class OperatorOperations : IDisposable {
     }
     // An operation the work could not answer itself, refused with a reason, in its kind's shape.
     private static CallToolResult Ended(OperatorOperation operation, string output, bool refused = false, string? closed = null) =>
-        Failed(closed: closed, output: output, status: ((refused || (operation.Kind is "start" or "relay")) ? "refused" : "unknown"));
+        Failed(closed: closed, output: output, status: ((refused || (operation.Kind is "start" or "test" or "relay")) ? "refused" : "unknown"));
     private static CallToolResult Failed(string status, string output, string? closed) {
         var data = new JsonObject { ["status"] = status, ["output"] = output, ["isError"] = true };
 
@@ -489,9 +491,9 @@ internal sealed class OperatorOperations : IDisposable {
                 : ((worldProcess is { } world)
                     ? (IsVisible(processId: world) ? $" Its World (process {world}) still runs: read its `host.log last 20` and the state the operation changes before retrying." : $" Its World (process {world}) has exited or is outside this caller's process list.")
                     : string.Empty));
-        var unknown = new JsonObject { ["status"] = ((kind is "start" or "relay") ? "refused" : "unknown"), ["operationId"] = id, ["output"] = lost, ["isError"] = true, ["recalled"] = note };
+        var unknown = new JsonObject { ["status"] = ((kind is "start" or "test" or "relay") ? "refused" : "unknown"), ["operationId"] = id, ["output"] = lost, ["isError"] = true, ["recalled"] = note };
 
-        if (kind is not ("start" or "relay")) { unknown["closed"] = "the session that ran it ended"; }
+        if (kind is not ("start" or "test" or "relay")) { unknown["closed"] = "the session that ran it ended"; }
 
         return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = lost }], IsError = true, StructuredContent = JsonElement.Parse(json: unknown.ToJsonString()) }, Pending: false, Record: record));
     }

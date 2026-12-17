@@ -281,7 +281,7 @@ public sealed class OperatorOperationLawTests {
         var never = await adapter.CallAsync("puck_wait", new() { ["operationId"] = queued, ["cancel"] = true });
 
         Assert.Equal("refused", Text(never, "status"));
-        Assert.Contains("nothing ran", Text(never, "output"));
+        Assert.Contains("so nothing ran", Text(never, "output"));
         var ended = await adapter.CallAsync("puck_wait", new() { ["operationId"] = holding, ["cancel"] = true });
 
         Assert.Equal(("refused", "it was cancelled"), (Text(ended, "status"), Text(ended, "closed")));
@@ -323,6 +323,37 @@ public sealed class OperatorOperationLawTests {
         var kept = await later.CallAsync("puck_wait", new() { ["operationId"] = id });
 
         Assert.True(JsonElement.DeepEquals(answer.GetProperty("commands"), kept.GetProperty("commands")));
+    }
+    // Law: a test run is an operation as a console script is. Its verdict outlives the call that asked for it, a second
+    // run waits its turn, and a cancelled one answers at once while its Worlds keep that turn until they end.
+    [Fact]
+    public async Task ATestRunsVerdictOutlivesItsCall() {
+        using var directory = new TemporaryDirectory(prefix: "puck-test-run-");
+        using var release = new SemaphoreSlim(0);
+        var ran = 0;
+        var language = new OperatorLanguage(Check: static (_, _) => throw new InvalidOperationException(), Search: static (_, _) => throw new InvalidOperationException(), Test: request => {
+            Interlocked.Increment(ref ran);
+            Assert.True(release.Wait(Guard));
+            return new OperatorTestAnswer(ExitCode: 1, Refusal: null, Transcript: $"FAIL {request.Source}");
+        });
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath, language: language);
+        Task<JsonElement> Start(string source) => adapter.CallAsync("puck_test", new() { ["source"] = source, ["waitMs"] = 0 });
+        Task<JsonElement> Wait(JsonElement run, bool cancel = false) => adapter.CallAsync("puck_wait", new() { ["operationId"] = Text(run, "operationId"), ["cancel"] = cancel });
+
+        var first = await Start("first");
+        var second = await Start("second");
+        var third = await Start("third");
+
+        Assert.Equal(("pending", "test", "running"), (Text(first, "status"), Text(first, "kind"), Text(first, "stage")));
+        Assert.Equal(("pending", "queued behind another test run"), (Text(second, "status"), Text(second, "stage")));
+        Assert.Contains("nothing ran", Text(await Wait(third, cancel: true), "output"));
+        Assert.Contains("verdict is dropped", Text(await Wait(first, cancel: true), "output"));
+        Assert.Equal("queued behind another test run", Text(await adapter.CallAsync("puck_wait", new() { ["operationId"] = Text(second, "operationId"), ["waitMs"] = 0 }), "stage"));
+        release.Release(2);
+        var ended = await Wait(second);
+
+        Assert.Equal(("completed", "fail", "FAIL second"), (Text(ended, "status"), Text(ended, "verdict"), Text(ended, "transcript")));
+        Assert.Equal(2, ran);
     }
     // Law: a call that waits answers just before the client's own tool-call limit: the one its configuration names
     // (--tool-timeout), else the known default of the client it says it is, else the unknown client's 55 seconds, each
@@ -464,10 +495,10 @@ public sealed class OperatorOperationLawTests {
 
         public VirtualClock Clock { get; } = new();
 
-        public static async Task<Adapter> StartAsync(string directory, string client = "operation-law", TimeSpan? toolTimeout = null, OperatorAgents? agents = null, OperatorWorldLaunch? launch = null) {
+        public static async Task<Adapter> StartAsync(string directory, string client = "operation-law", TimeSpan? toolTimeout = null, OperatorAgents? agents = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null) {
             var adapter = new Adapter(client);
 
-            adapter.m_run = OperatorMcpServer.RunAsync(directory, adapter.m_input.Reader.AsStream(), adapter.m_output.Writer.AsStream(), adapter.m_stop.Token, adapter.Clock, toolTimeout: toolTimeout, agents: agents, launch: launch);
+            adapter.m_run = OperatorMcpServer.RunAsync(directory, adapter.m_input.Reader.AsStream(), adapter.m_output.Writer.AsStream(), adapter.m_stop.Token, adapter.Clock, toolTimeout: toolTimeout, agents: agents, language: language, launch: launch);
             _ = await adapter.RequestAsync(method: "server/discover", parameters: []);
             return adapter;
         }

@@ -34,7 +34,7 @@ internal static class OperatorCallWindow {
     ];
 
     /// <summary>The tools whose calls wait for an operation and so take a window.</summary>
-    internal static bool Waits(string? tool) => tool is "puck_exec" or "puck_capture_frame" or "puck_world_start" or "puck_wait" or "puck_agent_wait";
+    internal static bool Waits(string? tool) => tool is "puck_exec" or "puck_capture_frame" or "puck_test" or "puck_world_start" or "puck_wait" or "puck_agent_wait";
 
     /// <summary>Returns the window for a client: its configured wait, else its known default, else the unknown
     /// client's, less a margin for the answer to travel (a tenth, between five and thirty seconds).</summary>
