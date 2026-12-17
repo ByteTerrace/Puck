@@ -277,7 +277,7 @@ public sealed class OperatorStdioLawTests {
                         var relay = properties.GetProperty("relay").GetProperty("properties");
 
                         Assert.True(relay.TryGetProperty("legs", out _));
-                        Assert.True(relay.TryGetProperty("held", out _));
+                        Assert.Contains("unknown-commits", relay.GetProperty("held").GetProperty("enum").EnumerateArray().Select(item => item.GetString()));
                         Assert.True(relay.TryGetProperty("converged", out _));
                         Assert.True(relay.GetProperty("next").GetProperty("properties").TryGetProperty("then", out _));
                     }

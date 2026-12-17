@@ -324,7 +324,8 @@ public static class AgentsCommand {
             changed something (made a commit); --cycle repeats the legs until one changes nothing, bounded by
             --max-legs. Every plan leg gets the note and the timeout; arguments after -- reach the next leg
             only. The relay's status says why it stopped: held converged (a leg succeeded without a commit),
-            failed or timed-out (a leg ended so without a commit), or max-legs. The baton tells each leg its
+            failed or timed-out (a leg ended so without a commit), unknown-commits (Git cannot tell), or
+            max-legs. The baton tells each leg its
             run's name and what its CLI's environment needs (Antigravity's sandbox bypass, Codex's sandbox and
             its puck_agent_* tools).
             Exit codes: 0 relayed (with --wait: the next leg's first turn succeeded); 1 with --wait, it ended

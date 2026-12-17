@@ -104,14 +104,16 @@ A leg that finds the goal met, sees nothing worth changing and leaves the
 work untouched can say so in its hand-off. That is convergence. Full status
 reports `relay.converged` when multiple legs have started, no successor is
 pending, and the last leg succeeded with exactly zero commits of its own.
-The signal counts commits between leg baselines, ending at `HEAD`. A missing
-count cannot establish convergence. The message, `uncommittedFiles` and
+Each count ends at the leg's recorded `endCommit`, falling back to the next
+leg's base or `HEAD` for the last leg. A missing count cannot establish
+convergence. The message, `uncommittedFiles` and
 verification results distinguish a genuine finish from a blocked or dirty
 turn that happened to report success.
 
 A plan that stops records why in `relay.held`. `converged` means a leg made
 no commit and succeeded. `failed` and `timed-out` mean a leg made no commit
-and ended that way. `max-legs` means the bound was reached. A held leg
+and ended that way. `unknown-commits` means Git could not establish whether
+the leg made a commit. `max-legs` means the bound was reached. A held leg
 accepts no further relay. Work can go on in a new run, or the held leg can
 be continued with `send`.
 

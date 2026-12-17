@@ -30,6 +30,7 @@ public sealed class AgentRelayLawTests {
         Assert.Equal("two", asked["relay"]!["next"]!["id"]!.GetValue<string>());
         Assert.True(asked["relay"]!["next"]!["waiting"]!.GetValue<bool>());
         Assert.False(asked["relay"]!["converged"]!.GetValue<bool>());
+        Assert.Null(await runs.FireRelayAsync(id: "one", cancellationToken: Token));
         Assert.Null(store.Run(id: "two"));
         var duplicate = await runs.RelayAsync(id: "one", request: request with { Id = "other" }, cancellationToken: Token);
 
@@ -127,7 +128,9 @@ public sealed class AgentRelayLawTests {
         checkout.Write(name: "file", text: "progress on stderr");
         checkout.Commit(message: "print wait progress on stderr");
         End(store: store, id: "one");
-        Status((await runs.FireRelayAsync(id: "one", cancellationToken: Token))!);
+        var second = Status((await runs.FireRelayAsync(id: "one", cancellationToken: Token))!);
+
+        Assert.Equal("two-agy", second["relay"]!["next"]!["id"]!.GetValue<string>());
         var planned = store.Relay(id: "two")!;
 
         Assert.Equal(("agy", "m", "e", "two-agy", true), (planned.Cli, planned.Model, planned.Effort, planned.Next, planned.WhenChanged));
@@ -165,6 +168,83 @@ public sealed class AgentRelayLawTests {
         Assert.Equal(held, relay["held"]!.GetValue<string>());
         Assert.Equal(converged, relay["converged"]!.GetValue<bool>());
         Assert.Null(await runs.FireRelayAsync(id: "two-agy", cancellationToken: Token));
+    }
+
+    [Fact]
+    public async Task A_later_commit_in_the_worktree_cannot_restart_a_plan_or_undo_convergence() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        var baseline = checkout.Commit(message: "baseline");
+
+        Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Cover status."), cancellationToken: Token));
+        End(store: store, id: "one");
+        Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: "agy")]), cancellationToken: Token));
+        File.WriteAllText(path: store.EventsOf(id: "two", turn: 1), contents: AgentStreams.Text(cli: "codex", name: "first"));
+        Assert.True(store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null, EndCommit: baseline)));
+        checkout.Write(name: "other", text: "later");
+        checkout.Commit(message: "unrelated work");
+
+        Assert.Null(await runs.FireRelayAsync(id: "two", cancellationToken: Token));
+        var relay = (await runs.StatusAsync(id: "one", cancellationToken: Token))!["relay"]!;
+
+        Assert.Null(store.Run(id: "two-agy"));
+        Assert.Equal(0, relay["legs"]![1]!["commits"]!.GetValue<int>());
+        Assert.Equal("converged", relay["held"]!.GetValue<string>());
+        Assert.True(relay["converged"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_plan_without_a_commit_count_neither_fires_nor_claims_convergence() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: scratch.Worktree, Prompt: "Work outside Git."), cancellationToken: Token));
+        End(store: store, id: "one");
+        Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: "agy")]), cancellationToken: Token));
+        End(store: store, id: "two");
+        Assert.Null(await runs.FireRelayAsync(id: "two", cancellationToken: Token));
+        var relay = (await runs.StatusAsync(id: "one", cancellationToken: Token))!["relay"]!;
+
+        Assert.Null(store.Run(id: "two-agy"));
+        Assert.Null(relay["legs"]![1]!["commits"]);
+        Assert.Null(relay["next"]);
+        Assert.Equal("unknown-commits", relay["held"]!.GetValue<string>());
+        Assert.False(relay["converged"]!.GetValue<bool>());
+    }
+
+    [Fact]
+    public async Task A_long_chain_keeps_its_first_goal_and_honors_the_callers_leg_bound() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        for (var number = 1; number <= 65; number++) {
+            var id = $"leg-{number}";
+
+            Assert.True(store.TryCreate(run: scratch.Run(id: id) with { RelayOf = ((number == 1) ? null : $"leg-{number - 1}") }));
+            File.WriteAllText(path: store.PromptOf(id: id, turn: 1), contents: ((number == 1) ? "The original goal." : "A later baton."));
+            End(store: store, id: id);
+            if (number < 65) {
+                Assert.True(store.TryWriteRelay(id: id, relay: new AgentRelayRecord(Next: $"leg-{number + 1}", Cli: "claude", Model: null, Effort: null, Note: null, TimeoutMinutes: null, Extra: [], RequestedUtc: DateTimeOffset.UtcNow)));
+            }
+        }
+        Status(await runs.RelayAsync(id: "leg-65", request: new AgentRelayRequest(Cli: "codex", Id: "leg-66"), cancellationToken: Token));
+        var baton = File.ReadAllText(path: store.PromptOf(id: "leg-66", turn: 1));
+
+        Assert.Contains("You are leg 66", baton);
+        Assert.Contains("The original goal.", baton);
+        End(store: store, id: "leg-66");
+        Status(await runs.RelayAsync(id: "leg-66", request: new AgentRelayRequest(Cli: "agy", Id: "leg-67", Cycle: true, MaxLegs: 66), cancellationToken: Token));
+        var relay = (await runs.StatusAsync(id: "leg-1", cancellationToken: Token))!["relay"]!;
+
+        Assert.Equal(66, relay["legs"]!.AsArray().Count);
+        Assert.Equal("max-legs", relay["held"]!.GetValue<string>());
+        Assert.Null(store.Run(id: "leg-67"));
     }
 
     [Fact]

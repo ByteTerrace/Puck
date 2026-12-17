@@ -6285,8 +6285,9 @@ over (`AgentCli.BatonHint`). Each leg can itself hand off once.
 
 A plan relays on without a caller. Each `--then` leg (repeatable, in order;
 an unknown CLI is refused) is recorded on the leg before it when that leg
-starts, as a relay that fires only if that leg made a commit between its
-base and `HEAD`. `--cycle` appends each fired leg back to the plan's end, so
+starts, as a relay that fires only if Git confirms that leg made a commit
+from its base to its recorded `endCommit` (or `HEAD` if absent).
+`--cycle` appends each fired leg back to the plan's end, so
 the plan repeats until a leg makes no commit; it requires `--max-legs`
 (2 or more), the most legs the relay runs, its first leg included. Every
 plan leg receives the note and timeout and resolves its model and effort
@@ -6294,7 +6295,8 @@ plan leg receives the note and timeout and resolves its model and effort
 reach only the next leg. A relay that does not
 fire writes `relay.held.json` with its reason: `converged` (the leg made no
 commit and succeeded), `failed` or `timed-out` (the leg made no commit and
-ended so), or `max-legs`. A held run accepts no further relay.
+ended so), `unknown-commits` (Git cannot establish the count), or `max-legs`.
+A held run accepts no further relay.
 
 The command prints the source status and exits **0** on acceptance. With
 `--wait` it waits for the source turn, allows up to two minutes for the next
@@ -6349,8 +6351,9 @@ and `git status --porcelain --untracked-files=normal`), and turn file paths.
   `subject`) and `uncommittedFiles`, and `files` (`prompt`, `events`, `stderr`,
   `supervisor`).
 - A relay's full status shows `relay.legs` in order from any leg. Each entry
-  gives `id`, `"cli"`, `state` and a commit count from its base to the next leg's
-  base or `HEAD` for the last leg (null if unknown). `relay.next` is null or
+  gives `id`, `"cli"`, `state` and a commit count from its base to its last
+  turn's `endCommit`. Without that record the count ends at the next leg's
+  base or `HEAD` for the last leg. An unknown count is null. `relay.next` is null or
   the pending `id` and `"cli"` with `waiting: true`, `onlyIfChanged` (a plan
   leg), the plan's remaining `then` legs, `cycle` and `maxLegs`. `relay.held`
   is the last leg's hold reason or null. `relay.converged` requires multiple

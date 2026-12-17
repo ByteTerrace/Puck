@@ -25,16 +25,20 @@ the original goal, the last leg's final message and state, commits since the
 first leg's base, an optional note, and what the next CLI's environment needs
 (`AgentCli.BatonHint`). `relayOf` links back one run. Full status shows the
 ordered `relay.legs`, per-leg commit counts and any pending `relay.next`.
+Each count ends at the leg's `endCommit` when recorded, falling back to the
+next leg's base or the current `HEAD` for the last leg.
 `relay.converged` requires multiple legs, no pending successor and a
 successful final leg with zero commits. The worktree can still be dirty.
 
 A plan (`AgentRelayRequest.Then`, `Cycle`, `MaxLegs`) continues without a
-caller. When `FireRelayAsync` starts a leg it writes that leg's own
+caller. Before launching a leg's supervisor, `AgentRuns` writes that leg's own
 `.claude/agents/<id>/relay.json` for the plan's next `AgentLegSpec`, marked `WhenChanged`. That
 relay fires only if its leg made a commit. A cycling plan appends each fired
 leg to its end. A relay that does not fire records `AgentRelayHold` in
-`.claude/agents/<id>/relay.held.json`: `converged`, the leg's `failed` or `timed-out` state, or
-`max-legs`. Plan legs carry the note and timeout but no forwarded arguments.
+`.claude/agents/<id>/relay.held.json`. Reasons include `converged`, the leg's
+`failed` or `timed-out` state, `unknown-commits` when Git cannot establish
+the count, and `max-legs`. Plan legs carry the note and timeout but no
+forwarded arguments.
 
 ## Stats
 

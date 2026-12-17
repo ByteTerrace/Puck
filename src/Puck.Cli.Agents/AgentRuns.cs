@@ -62,7 +62,9 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
     /// <param name="request">The run.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The run's status, or the refusal.</returns>
-    public async Task<AgentAnswer> StartAsync(AgentStartRequest request, CancellationToken cancellationToken = default) {
+    public Task<AgentAnswer> StartAsync(AgentStartRequest request, CancellationToken cancellationToken = default) =>
+        StartAsync(request: request, relay: null, cancellationToken: cancellationToken);
+    private async Task<AgentAnswer> StartAsync(AgentStartRequest request, AgentRelayRecord? relay, CancellationToken cancellationToken) {
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return Refused(why: $"names no CLI: {request.Cli} (one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static known => known.Name))})."); }
         if (!Directory.Exists(path: request.Worktree)) { return Refused(why: $"the worktree {request.Worktree} does not exist."); }
         if (string.IsNullOrWhiteSpace(value: request.Prompt)) { return Refused(why: "the prompt is empty."); }
@@ -82,6 +84,8 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
             if (request.Id is not null) { return Refused(why: $"a run named {request.Id} already exists; name another or continue it with send."); }
             run = run with { Id = $"{id}-{suffix}" };
         }
+        // Even a turn that exits before its launcher returns must find its own part of the plan.
+        if (relay is not null) { QueueFollowingLeg(relay: relay); }
         return await LaunchAsync(cancellationToken: cancellationToken, prompt: request.Prompt, run: run, session: null, timeoutMinutes: request.TimeoutMinutes, turn: 1).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>
@@ -112,7 +116,7 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         }
         // Fired here when the turn has already ended; otherwise the supervisor fires it when the turn ends. Asked just as
         // the turn ended, both may try, and the next leg's fixed name lets only one succeed.
-        if (!Running(id: id, turn: store.LastTurn(id: id)) && (await FireRelayAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is { Refusal: { } refusal })) {
+        if (await FireRelayAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is { Refusal: { } refusal }) {
             return Refused(why: $"the relay could not start: {refusal}");
         }
         return await AnswerAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
@@ -121,22 +125,28 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
     /// supervisor when its turn ends, and by <see cref="RelayAsync"/>.</summary>
     /// <param name="id">The run whose relay to fire.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
-    /// <returns>The next leg's answer, or <see langword="null"/> when there is no relay or it has already started.</returns>
+    /// <returns>The next leg's answer, or <see langword="null"/> when no leg is due to start.</returns>
     public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default) {
         if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is not { } relay) || (store.Run(id: relay.Next) is not null) || (store.RelayHold(id: id) is not null)) { return null; }
-        // A plan's leg fires only while the leg before it changed something, and never past the plan's most legs. A leg
-        // that changed nothing converged only if it succeeded; otherwise the hold names how it ended.
-        if (relay.WhenChanged && (await LegCommitsAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false) == 0)) {
-            var (ended, _) = State(id: id, turn: store.LastTurn(id: id));
+        var turn = store.LastTurn(id: id);
 
-            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: ((ended == "succeeded") ? "converged" : ended)), id: id);
-            return null;
+        if (Running(id: id, turn: turn)) { return null; }
+        if (relay.WhenChanged) {
+            if (store.End(id: id, turn: turn) is not { Reason: "exited" or "timed-out" } end) { return null; }
+            var commits = await LegCommitsAsync(cancellationToken: cancellationToken, run: run, until: (end.EndCommit ?? "HEAD")).ConfigureAwait(continueOnCapturedContext: false);
+
+            if (commits is null or 0) {
+                var reason = ((commits is null) ? "unknown-commits" : State(id: id, turn: turn).State);
+
+                store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: ((reason == "succeeded") ? "converged" : reason)), id: id);
+                return null;
+            }
         }
         if ((relay.MaxLegs is { } most) && (Legs(id: id).Count >= most)) {
             store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "max-legs"), id: id);
             return null;
         }
-        var answer = await StartAsync(cancellationToken: cancellationToken, request: new AgentStartRequest(
+        var answer = await StartAsync(cancellationToken: cancellationToken, relay: relay, request: new AgentStartRequest(
             Cli: relay.Cli,
             Effort: relay.Effort,
             Extra: relay.Extra,
@@ -149,9 +159,10 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         )).ConfigureAwait(continueOnCapturedContext: false);
 
         // Another firing that won the name is no failure.
-        if (answer.Refusal is not null) { return ((store.Run(id: relay.Next) is not null) ? null : answer); }
-        // The plan goes on from the leg just started: its next leg is the plan's first, asked of it to fire only if it
-        // changes something; a cycling plan puts the leg just fired back at the plan's end.
+        return (((answer.Refusal is not null) && (store.Run(id: relay.Next) is not null)) ? null : answer);
+    }
+    // A cycling plan puts the leg about to start back at the end.
+    private void QueueFollowingLeg(AgentRelayRecord relay) {
         List<AgentLegSpec> plan = [.. (relay.Then ?? []), .. (relay.Cycle ? (AgentLegSpec[])[new AgentLegSpec(Cli: relay.Cli, Effort: relay.Effort, Model: relay.Model)] : [])];
 
         if ((plan.Count > 0) && (AgentCli.Named(name: plan[0].Cli) is { } following)) {
@@ -170,21 +181,23 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
                 WhenChanged: true
             ));
         }
-        return answer;
     }
-    // How many commits a leg made: from its start to the worktree's head, or, once a later leg started, to that leg's start.
-    private async Task<int> LegCommitsAsync(AgentRunRecord run, CancellationToken cancellationToken) {
-        if (run.BaseCommit is not { } from) { return -1; }
-        var count = await CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..HEAD"], cancellationToken: cancellationToken, repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
+    // A missing count proves neither a change nor convergence.
+    private static async Task<int?> LegCommitsAsync(AgentRunRecord run, string? until, CancellationToken cancellationToken) {
+        if ((run.BaseCommit is not { } from) || (until is null) || !Directory.Exists(path: run.Worktree)) { return null; }
+        var count = await CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..{until}"], cancellationToken: cancellationToken, repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
 
-        return (((count.ExitCode == 0) && int.TryParse(provider: System.Globalization.CultureInfo.InvariantCulture, result: out var made, s: count.Stdout.Trim())) ? made : -1);
+        return (((count.ExitCode == 0) && int.TryParse(provider: System.Globalization.CultureInfo.InvariantCulture, result: out var made, s: count.Stdout.Trim())) ? made : null);
     }
     // The relay's legs, first to last: back through each leg's predecessor, then forward through each started next leg.
     private List<AgentRunRecord> Legs(string id) {
         List<AgentRunRecord> legs = [];
+        HashSet<string> seen = new(comparer: StringComparer.Ordinal);
 
-        for (var leg = store.Run(id: id); (leg is not null) && (legs.Count < 64); leg = ((leg.RelayOf is { } previous) ? store.Run(id: previous) : null)) { legs.Insert(index: 0, item: leg); }
-        for (var leg = legs.LastOrDefault(); (leg is not null) && (store.Relay(id: leg.Id) is { } relay) && (store.Run(id: relay.Next) is { } next) && (legs.Count < 64); leg = next) { legs.Add(item: next); }
+        // Detect a loop by id. Truncating a long chain would lose its goal and defeat a larger --max-legs.
+        for (var leg = store.Run(id: id); (leg is not null) && seen.Add(item: leg.Id); leg = ((leg.RelayOf is { } previous) ? store.Run(id: previous) : null)) { legs.Add(item: leg); }
+        legs.Reverse();
+        for (var leg = legs.LastOrDefault(); (leg is not null) && (store.Relay(id: leg.Id) is { } relay) && (store.Run(id: relay.Next) is { } next) && (next.RelayOf == leg.Id) && seen.Add(item: next.Id); leg = next) { legs.Add(item: next); }
         return legs;
     }
     private string NextLegName(string id, AgentCli cli) {
@@ -237,22 +250,17 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         if ((legs.Count < 2) && (store.Relay(id: id) is null)) { return null; }
         var entries = new JsonArray();
         string? lastState = null;
-        var lastCommits = -1;
+        int? lastCommits = null;
 
         for (var index = 0; index < legs.Count; index++) {
             var leg = legs[index];
-            var (state, _) = State(id: leg.Id, turn: store.LastTurn(id: leg.Id));
-            var until = (((index + 1) < legs.Count) ? legs[index + 1].BaseCommit : "HEAD");
-            int? commits = null;
+            var (state, end) = State(id: leg.Id, turn: store.LastTurn(id: leg.Id));
+            var until = (end?.EndCommit ?? (((index + 1) < legs.Count) ? legs[index + 1].BaseCommit : "HEAD"));
+            var commits = await LegCommitsAsync(cancellationToken: cancellationToken, run: leg, until: until).ConfigureAwait(continueOnCapturedContext: false);
 
-            if ((leg.BaseCommit is { } from) && (until is not null)) {
-                var count = await CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..{until}"], cancellationToken: cancellationToken, repository: leg.Worktree).ConfigureAwait(continueOnCapturedContext: false);
-
-                if ((count.ExitCode == 0) && int.TryParse(s: count.Stdout.Trim(), provider: System.Globalization.CultureInfo.InvariantCulture, result: out var made)) { commits = made; }
-            }
             entries.Add(item: new JsonObject { ["id"] = leg.Id, ["cli"] = leg.Cli, ["state"] = state, ["commits"] = commits });
             lastState = state;
-            lastCommits = (commits ?? -1);
+            lastCommits = commits;
         }
         var held = store.RelayHold(id: legs[^1].Id);
         var pending = ((held is null) && (store.Relay(id: legs[^1].Id) is { } relay) && (store.Run(id: relay.Next) is null)) ? relay : null;

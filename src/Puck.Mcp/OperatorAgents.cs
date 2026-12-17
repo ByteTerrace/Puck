@@ -72,7 +72,7 @@ public sealed record OperatorAgents(
               "id":{"type":"string"},"cli":{"type":"string"},"waiting":{"type":"boolean"},"onlyIfChanged":{"type":"boolean"},
               "then":{"type":"array","items":{"type":"string"}},"cycle":{"type":"boolean"},"maxLegs":{"type":["integer","null"]}
             },"required":["id","cli","waiting"]},
-            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","max-legs",null]},
+            "held":{"type":["string","null"],"enum":["converged","failed","timed-out","unknown-commits","max-legs",null]},
             "converged":{"type":"boolean"}
           },"required":["legs","next","converged"]},
           "files":{"type":"object","properties":{"prompt":{"type":"string"},"events":{"type":"string"},"stderr":{"type":"string"},"supervisor":{"type":"string"}},"required":["prompt","events","stderr","supervisor"]}

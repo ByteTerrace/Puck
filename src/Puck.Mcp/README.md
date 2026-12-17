@@ -520,7 +520,9 @@ the next leg. An unknown CLI in `then` is refused.
 with the pending id, CLI, `waiting: true`, `onlyIfChanged` and the plan's
 remaining `then`, `cycle` and `maxLegs`, or null. Use the next id to wait for
 that leg once it starts. `relay.held` says why a relay stopped: `converged`,
-`failed` or `timed-out` for a leg that made no commit, or `max-legs`.
+`failed` or `timed-out` for a leg that made no commit, `unknown-commits`
+when Git cannot establish the count, or `max-legs`. The count ends at the
+leg's recorded `endCommit` when available.
 `relay.converged` requires multiple legs, no pending successor and a final leg
 that succeeded with zero commits. Check `uncommittedFiles` separately.
 
