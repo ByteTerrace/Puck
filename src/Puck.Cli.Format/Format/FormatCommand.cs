@@ -181,8 +181,8 @@ public static class FormatCommand {
 
         _ = command.HintOption(hint: "Pass paths positionally: 'puck format [path...]' (or '--file-list <json>').", foreignOptions: "--include");
         _ = command.Examples(
-            "puck format --check src/Puck.Cli worlds/debug/debug.puck",
-            "puck format src/Puck.Cli"
+            "puck format --check src/Puck.Cli/PuckRootCommand.cs worlds/debug/debug.puck",
+            "puck format src/Puck.Cli/PuckRootCommand.cs"
         );
         command.Detail(detail: $"""
             A .puck source is parsed and printed back in the one layout the language server's

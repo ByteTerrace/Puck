@@ -154,7 +154,11 @@ public sealed class FirstGuessLawTests {
                         target = parent;
                     }
                     Assert.True(condition: (target.Command == command), userMessage: example);
-                    foreach (var path in tokens.Where(predicate: static t => t.StartsWith(comparisonType: StringComparison.Ordinal, value: "worlds/"))) {
+                    foreach (var path in tokens.Where(predicate: static t => (t.StartsWith(comparisonType: StringComparison.Ordinal, value: "worlds/") ||
+                        t.StartsWith(comparisonType: StringComparison.Ordinal, value: "src/") || t.StartsWith(comparisonType: StringComparison.Ordinal, value: "tests/")))) {
+                        if (path.Contains(value: '*') || path.Contains(value: '?')) {
+                            continue;
+                        }
                         var full = RepositoryPaths.Resolve(relativePath: path);
 
                         Assert.True(condition: (File.Exists(path: full) || Directory.Exists(path: full)), userMessage: example);
