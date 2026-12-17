@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.CommandLine.Completions;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 
@@ -18,13 +19,21 @@ public sealed record EngineCommands(EngineCommands.Verb[] Verbs, EngineCommands.
             _ => Convert.ToString(value: value, provider: System.Globalization.CultureInfo.InvariantCulture)
         };
 
+        // System.CommandLine uses the accepted values as the usage label when no explicit label is set.
+        private static string? Label(Symbol symbol, string? name) {
+            if (name is not null) { return name; }
+            var choices = string.Join(separator: '|', values: symbol.GetCompletions(context: CompletionContext.Empty).Select(selector: static item => item.Label));
+
+            return (choices.Length == 0) ? null : choices;
+        }
+
         internal static Slot Describe(Argument argument) => new(
-            Name: argument.Name, Description: argument.Description, HelpName: argument.HelpName,
+            Name: argument.Name, Description: argument.Description, HelpName: Label(symbol: argument, name: argument.HelpName),
             Min: argument.Arity.MinimumNumberOfValues, Max: argument.Arity.MaximumNumberOfValues, Hidden: argument.Hidden,
             Flag: argument.ValueType == typeof(bool), Default: argument.HasDefaultValue ? Display(value: argument.GetDefaultValue()) : null);
 
         internal static Slot Describe(Option option) => new(
-            Name: option.Name, Description: option.Description, HelpName: option.HelpName,
+            Name: option.Name, Description: option.Description, HelpName: (option.ValueType == typeof(bool)) ? option.HelpName : Label(symbol: option, name: option.HelpName),
             Min: option.Arity.MinimumNumberOfValues, Max: option.Arity.MaximumNumberOfValues, Hidden: option.Hidden,
             Flag: option.ValueType == typeof(bool), Default: option.HasDefaultValue ? Display(value: option.GetDefaultValue()) : null,
             Aliases: [.. option.Aliases], Required: option.Required, Multiple: option.AllowMultipleArgumentsPerToken, Recursive: option.Recursive);

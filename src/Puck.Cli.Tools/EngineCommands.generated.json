@@ -86,6 +86,7 @@
             {
               "Name": "--set",
               "Description": "What runs: all, every archived test assembly through the producer\u0027s manifest (sharded by --shard and --shards); or world, the compiled world authentication and recovery classes capture copied, which run on Linux.",
+              "HelpName": "all|world",
               "Min": 1,
               "Max": 1,
               "Default": "all",
@@ -490,6 +491,7 @@
             {
               "Name": "--backend",
               "Description": "Graphics backend for the windowed sample: auto, directx or vulkan.",
+              "HelpName": "Auto|DirectX|Vulkan",
               "Min": 1,
               "Max": 1,
               "Aliases": []
@@ -583,6 +585,7 @@
             {
               "Name": "--backend",
               "Description": "Graphics backend: auto, directx or vulkan.",
+              "HelpName": "Auto|DirectX|Vulkan",
               "Min": 1,
               "Max": 1,
               "Aliases": []
@@ -871,6 +874,7 @@
             {
               "Name": "--backend",
               "Description": "The windowed backend to boot (directx or vulkan); omitted, the World chooses.",
+              "HelpName": "Auto|DirectX|Vulkan",
               "Min": 1,
               "Max": 1,
               "Aliases": []
@@ -1179,6 +1183,7 @@
                 {
                   "Name": "--target",
                   "Description": "Measure one target only: cgb, dmg, agb or hgd. Every target is measured when omitted.",
+                  "HelpName": "agb|cgb|dmg|hgd",
                   "Min": 1,
                   "Max": 1,
                   "Aliases": []
@@ -2033,6 +2038,7 @@
             {
               "Name": "--mode",
               "Description": "The hosted-data policy whose deployment path is rehearsed: scratch (a first deployment\u0027s bootstrap) or durable (the bootstrap, a reset deployment through the source\u0027s drain, and a failed deployment the source is recovered from).",
+              "HelpName": "Durable|Scratch",
               "Min": 1,
               "Max": 1,
               "Default": "Scratch",
@@ -2076,6 +2082,7 @@
             {
               "Name": "--only",
               "Description": "Update only these ecosystems (nuget, npm, sdk, tools, actions); every one by default.",
+              "HelpName": "actions|npm|nuget|sdk|tools",
               "Min": 1,
               "Max": 100000,
               "Aliases": [],
@@ -3109,6 +3116,7 @@
         {
           "Name": "--backend",
           "Description": "The graphics backend the World boots on: auto, directx or vulkan; the document\u0027s when omitted.",
+          "HelpName": "Auto|DirectX|Vulkan",
           "Min": 1,
           "Max": 1,
           "Aliases": []
@@ -3995,6 +4003,7 @@
         {
           "Name": "--backend",
           "Description": "The graphics backend for a new windowed World: auto, directx or vulkan; the document\u0027s when omitted. Requires --tour and cannot change an attached World.",
+          "HelpName": "Auto|DirectX|Vulkan",
           "Min": 1,
           "Max": 1,
           "Aliases": []
@@ -4638,6 +4647,7 @@
             {
               "Name": "--finalization",
               "Description": "LastEpochMean (default), SlowAverage, or TrainingAverage.",
+              "HelpName": "LastEpochMean|SlowAverage|TrainingAverage",
               "Min": 1,
               "Max": 1,
               "Aliases": []
@@ -4922,6 +4932,7 @@
             {
               "Name": "--field-aim",
               "Description": "How --field-levels converts a level\u0027s offset to field units to aim its contour: local, by each sample\u0027s own slope, or lattice, by the lattice\u0027s median slope. The oracle measures where either landed.",
+              "HelpName": "lattice|local",
               "Min": 1,
               "Max": 1,
               "Default": "local",
@@ -5300,6 +5311,7 @@
         {
           "Name": "--target",
           "Description": "dxil or spirv.",
+          "HelpName": "dxil|spirv",
           "Min": 1,
           "Max": 1,
           "Default": "dxil",

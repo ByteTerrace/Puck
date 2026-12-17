@@ -4,10 +4,10 @@ Normal builds generate the registered world JSON and shader bytecode from their
 tracked parents. See [generated assets](../../build/README.md) for build,
 source-control, and packaging rules.
 
-`Puck.Cli` provides `puck`, the repository's developer command line. Its
-commands share the System.CommandLine tree declared in `PuckRootCommand.cs`,
-which composes the verb assemblies under `src/Puck.Cli.*` through `CliRoot`;
-each assembly references only what its own verbs need.
+`Puck.Cli.Tools` and `Puck.Cli` provide `puck`, the repository's developer
+command line. `ToolsRoot` composes their shared System.CommandLine tree
+through `CliRoot`. `PuckRootCommand` supplies executable engine commands and
+generates the contract the tools use to describe them.
 `PuckRootCommand.Create` takes the CLI's one `TimeProvider`, and every deadline a
 verb puts on a process, a connection, a lease, or a request runs on it, so a law
 drives the verb's deadline with a virtual clock.
@@ -207,49 +207,53 @@ directory on PATH, ahead of any older .NET global tool. For example, in
 PowerShell:
 
 ```powershell
-dotnet run --project src/Puck.Cli -c Release -- setup --launcher "$HOME/.puck/bin"
+dotnet run --project src/Puck.Cli.Tools -c Release -- setup --launcher "$HOME/.puck/bin"
 $env:PATH = "$HOME/.puck/bin" + [IO.Path]::PathSeparator + $env:PATH
 puck --version
 ```
 
-Persist that PATH order for editors and terminals. The installer leaves the
-machine's .NET tools alone. It publishes the checkout's CLI and keeps a copy
-beside the launcher, in a `puck-cli` store that `puck-helper` names, as the
-build helper. Outside a checkout the launcher runs that helper. Repeat the
-installation command only when a checkout requires a newer launcher protocol.
-A running command can finish from its existing image and helper while setup
-refreshes them.
+Persist that PATH order for editors and terminals. Run the installation
+command once on each machine upgrading to **launcher protocol 3**. Setup
+publishes the checkout tools and installs a helper beside the native launcher.
+Outside a checkout the launcher runs that helper. A running command can finish
+from its existing image and helper during an upgrade.
+
+The launcher follows the project graph of `Puck.Cli.Tools`. It serves source
+queries, docs checks, agents, leases, worktrees, setup, lock repair and Operator
+sessions. `Puck.Cli` supplies engine commands in a separate process. Their
+help and command paths come from the same factories through
+`puck generate cli`. Regenerate this contract when changing their surface.
+`puck generate --check` and the CLI composition suite check it for drift.
+A World launch resolves the selected checkout's World build directly.
+`puck docs citations` needs such launches unless given `--enumeration`.
 
 The first line of `build/cli.inputs` names the minimum launcher protocol.
-Starting with protocol 2, the launcher follows the CLI's project references
-and imports in the worktree on each invocation. The remaining lines add
-input roots such as `build`. Adding a project reference takes effect
-immediately, including edits to the referenced project before either is
-committed. An edit outside the inputs, such as to the World runtime or the
-dashboard, leaves the build current. For protocol 1 the file lists the
-complete set of roots. The launcher reads Git's index under the roots and
-overlays unstaged changes, deletions and untracked files. Markdown
-and ignored outputs have no effect. The key includes the runtime identifier
-and CI setting. Worktrees with the same inputs share
-a Release build in `puck-cli` under the common Git directory, including
-across commits. `puck --version` reports the version and commit that produced
-the build. A change outside the inputs can leave that commit behind HEAD.
+The remaining lines add input roots to each executable's live project graph.
+Protocol 2 follows the full CLI graph and protocol 1 lists its roots explicitly.
+Each key combines the Git index, unstaged changes, deletions, untracked inputs,
+runtime identifier and CI setting. Markdown and ignored outputs have no effect.
+Worktrees with the same inputs share a Release build in `puck-cli` under
+the common Git directory, including across commits. `puck --version` reports
+the running publication's source key, checkout, current HEAD and whether
+a fallback is serving. A directly installed package retains its package version
+and build revision for candidate verification.
 
-On a miss, a helper takes the shared build lease, checks the inputs again,
+On a miss the helper takes the shared build lease, checks the inputs again,
 publishes into a fresh directory and checks the inputs before making the
-entry visible. It never runs from `bin`. The launcher prefers the published
-CLI that `.claude/leases/protocol` names on its fourth line. That CLI speaks
-the recorded lease protocol. Line five gives its launcher protocol, which
-defaults to 1 in older records. If the named build is missing or its reader
-is too old for the worktree, the launcher uses the installed helper. If
-the installed helper is older than the lease directory, the refusal names the
-command that refreshes it. An MCP front (`puck mcp operator`) resolves the
-same build before each tool call and builds a miss itself, through the named
-CLI once the lease directory has moved past its own protocol.
+entry visible. The first three lines of `.claude/leases/protocol` name the
+lease protocol, writer and checkout. A published writer adds its directory,
+launcher protocol, resolver capability and entry assembly. The launcher uses
+that helper only while the store publishes it and both reader and resolver
+meet the requirements. An older record without the capability cannot supply
+a resolver. A newer capable lease holder replaces it even when the lease
+protocol is unchanged. The installed helper covers a missing or ineligible
+publication. An MCP front activates the tools build for session calls. Only
+compilation, library queries and tests activate the engine worker. This
+resolution happens outside the session routing lock.
 
 While a worktree's sources do not build, `puck` stays usable. The helper
 quotes the first errors and runs the worktree's last build, which
-`puck-cli.last` in the worktree's Git directory names. A notice says that
+`puck-tools.last` (engine commands use `puck-cli.last`) in the worktree's Git directory names. A notice says that
 the build lacks the changes since. When a build's errors are located in the
 checkout's own files, the store records them as `<key>.failed`. Later
 commands for the same sources quote the first error without the lease or a
@@ -264,7 +268,7 @@ That way an edit's build waits for the build lease once.
 
 The store retains the last sixteen publications and any older ones still
 held by running processes. A hit only reads files and holds a shared handle. If a read-only session reports a miss, run
-`puck --version` in that worktree from a writable session and retry. A verb
+`puck --version` for tools or `puck generate --check` for the engine in that worktree from a writable session and retry. A verb
 that writes files still needs its own permissions.
 
 Two explicit repairs can run before a full CLI builds. On a miss,
