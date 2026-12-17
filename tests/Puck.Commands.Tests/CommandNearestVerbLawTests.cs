@@ -31,8 +31,8 @@ public sealed class CommandNearestVerbLawTests {
     // Reading the tick, pinning a line to one, and running to one; never a verb that seeks or prices by it.
     [InlineData("world.tick", "world.rate world.at world.wait")]
     [InlineData("world.ticks", "world.rate world.at world.wait")]
-    // Stepping through the world's history and letting it step on; never a patrol.
-    [InlineData("world.step", "world.row.step world.history world.wait")]
+    // The purpose that says the world steps comes before stepping a field or moving through history.
+    [InlineData("world.step", "world.wait world.row.step world.history")]
     // A namespace guessed as a plural word, then what reads the bodies a world holds.
     [InlineData("world.bodies", "body.* world.parked world.population")]
     // The verbs of that name, the one that lists them first; never the many that take the word in a clause.
@@ -56,6 +56,12 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.pipeline", "pipeline.*")]
     [InlineData("world.federation", "world.links")]
     [InlineData("world.clocks", "world.timeline")]
+    // A spelling correction must not hide actual words in the registry, even across namespaces.
+    [InlineData("world.clock", "world.timeline")]
+    [InlineData("world.next", "gallery.next")]
+    [InlineData("world.block", "chat.block")]
+    [InlineData("world.state.cell.toggle", "world.state player.state.cell.toggle")]
+    [InlineData("world.state.hahs", "world.state.hash")]
     // Nothing in the guessed namespace does it, and a verb of another says it does.
     [InlineData("world.teleport", "body.pose")]
     [InlineData("world.day", "gallery.time")]
@@ -82,6 +88,7 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.mesh")]
     [InlineData("world.nebula")]
     [InlineData("world.seq")]
+    [InlineData("body.move")]
     // A name with no word in it.
     [InlineData("world.-")]
     [InlineData("-.-")]
@@ -229,7 +236,9 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb("body.state", "Echoes every named action-state slot", "[body]");
             yield return Verb("body.trace", "Records a body's motion over a window", "[body]");
             yield return Verb("body.where", "Echoes a body's FULL 6DOF pose and its authoritative fact mask", "[body]");
+            yield return Verb("chat.block", "Revokes a sender's chat-inbox grant");
             yield return Verb("gallery.go", "Walks a body to an exhibit's display and shows that exhibit on its turntable");
+            yield return Verb("gallery.next", "Stands body 0 at the next exhibit of the tour");
             yield return Verb("gallery.step", "Shows the next exhibit of the catalog on a display's turntable");
             yield return Verb("gallery.time", "Moves the day to a fraction, noon by default");
             yield return Verb("go.move", "Plays a stone on a game station's Go for a side on its turn");
@@ -239,6 +248,8 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb("host.log", "Reads the recent lines this World wrote to stdout and stderr", [.. LogForms.Forms]);
             yield return Verb("player.calibrate", "Sets a seat's input latency calibration", "<seconds> [seat]");
             yield return Verb("player.signal", "Synthesizes one raw input signal", "<source> <press|release|value>");
+            yield return Verb("player.state.cell.toggle", "Cycles one state cell through authored values", "<row> <key> <a> <b> [<c>...]");
+            foreach (var game in (string[])["chess", "checkers", "backgammon", "freecell", "spider"]) { yield return Verb($"{game}.move", $"Moves a piece in {game}"); }
             foreach (var game in (string[])["domino", "hearts", "klondike", "poker"]) { yield return Verb($"{game}.match", $"Starts a new match of {game} at a game station"); }
             yield return Verb("pipeline.step", "Pauses and advances exactly one pipeline frame by 1/60 second", "<name>");
             yield return Verb("pipeline.time", "Reads the pipeline clock", "<name>");
@@ -270,6 +281,7 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb("world.state", "Reads back the live state section at all three grains", "[<row> [<key>]] [instance:<name>]");
             yield return Verb("world.state.cell.remove", "Removes one cell from an already-declared row", "<row> <key>");
             yield return Verb("world.state.cell.set", "Writes one cell of an already-declared row", "<row> <key> <value> [add]");
+            yield return Verb("world.state.hash", "Reports the state hash");
             yield return Verb("world.status", "Reports the live world definition and journal state");
             yield return Verb("world.text", "Reads the world text catalog", "[font]");
             yield return Verb("world.timeline", "Reports authored clocks and their presentation readings", "hold|run <clock>", "at <clock> <engine-tick>", "rate <clock> <rate>");

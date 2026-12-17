@@ -467,23 +467,31 @@ scripted driver depends on them:
 
   Nearest first, a verb answers when it is:
 
-  1. the same name in another number or with a slip of the finger
-     (`world.rows` → `world.row`, `world.wiat` → `world.wait`), answered alone;
+  1. the same name in another number (`world.rows` → `world.row`) or a
+     spelling correction (`world.wiat` → `world.wait`), answered alone;
   2. named for the words: a verb the written name goes on past
      (`world.row.get` → `world.row <path> <key>`), a verb whose name continues
      the written one (`world.state.cell` → `world.state.cell.set`), is the same
-     words in another order (`world.state.body` → `body.state`), holds the
+     words in another order (`world.state.body` → `body.state`), matches a
+     multiword name under another namespace (`world.state.cell.toggle` →
+     `player.state.cell.toggle`), holds the
      words in the written namespace (`world.instances` →
      `world.instance.status`), leads a form with the word (`world.pause` →
-     `world.rate pause`), or is a whole namespace of that name (`world.bodies` →
-     `body.*`);
+     `world.rate pause`), uses the whole phrase in its purpose (`world.step` →
+     `world.wait`, which says “the world steps”), or is a whole namespace of
+     that name (`world.bodies` → `body.*`);
   3. about the words in the written namespace: it leads a form with an argument
      of that name (`world.tick` → `world.wait <ticks>`), or opens its purpose
      with them (`world.journal` → `world.status`);
   4. the same words under another namespace (`host.window` → `world.window`).
 
-  When nothing in the written namespace fits, every namespace is searched
-  (`world.teleport` → `body.pose`, which teleports a body).
+  Corrections require one edit or a swap of adjacent letters, at least four
+  letters in the mistyped segment, and no match for the words as written
+  beyond a shorter parent. Thus `world.clock` finds `world.timeline`, which
+  reports clocks, and `world.next` finds `gallery.next`. When nothing in the
+  written namespace fits, every namespace is searched (`world.teleport` →
+  `body.pose`, which teleports a body). A name shared by too many other
+  namespaces stays ambiguous even on that second search.
 
   Only the nearest and what stands one step behind it are named, at most four. A
   clause many verbs take (`[instance:<name>]`) or a word many purposes hold is

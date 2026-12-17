@@ -29,13 +29,16 @@ internal static class CommandNearestVerbs {
     private const int SpokenByFew = 10;
     // A purpose that speaks the word within this many words is about it; a later mention is not offered.
     private const int LeadingWords = 8;
+    // A purpose that says the whole phrase ("the world steps") is stronger than a single word.
+    private const int WholePhrase = -1;
     // The longest form text and purpose a suggestion spells.
     private const int FormCharacters = 80;
     private const int PurposeCharacters = 100;
 
     // How near a verb is to a written name.
     private enum Nearness {
-        // The same name in another number (world.rows, world.row) or with a slip of the finger (world.wiat, world.wait).
+        // The same name in another number (world.rows, world.row), or a spelling correction when nothing
+        // explains the written words (world.wiat, world.wait).
         Slip,
         // Named for the words: a verb whose name the written one goes on past (world.row.get), or goes on past the written
         // one (world.state.cell), is the same words in another order (world.state.body, body.state), holds the words in the
@@ -93,9 +96,6 @@ internal static class CommandNearestVerbs {
         var guess = new Guess(Segments: segments, Space: space, Words: WordsOf(segments: ((segments.Length > 1) ? segments[1..] : segments)));
         var found = Find(guess: guess, verbs: verbs);
 
-        // The namespace was the wrong part of the guess when nothing in it fits: world.teleport is after body.pose, which
-        // teleports a body.
-        if ((found.Count == 0) && (space is not null)) { found = Find(guess: (guess with { Space = null }), verbs: verbs); }
         // A first segment no verb uses as a namespace may name what the guess is about (channel.logical, body.channels); a
         // verb that only speaks of it does not answer the rest.
         if ((found.Count == 0) && (segments.Length > 1) && (space is null)) {
@@ -150,6 +150,8 @@ internal static class CommandNearestVerbs {
         var holding = new List<(Candidate Verb, string Prefix)>();
         var elsewhere = new List<Candidate>();
         var accepting = new List<Candidate>();
+        var typos = new List<Candidate>();
+        var parents = 0;
         var named = false;
 
         void Offer(Candidate verb, Nearness nearness, string? grammar = null) => found.Add(item: new Suggestion(
@@ -165,10 +167,11 @@ internal static class CommandNearestVerbs {
             var local = ((space is null) || (parts[0] == space));
             var own = WordsOf(segments: ((parts.Length > 1) ? parts[1..] : parts));
 
-            if (IsSlip(parts: parts, segments: segments)) {
+            if ((parts.Length == segments.Length) && segments.Zip(second: parts).All(predicate: static pair => IsSameWord(left: pair.First, right: pair.Second))) {
                 named = true;
                 Offer(nearness: Nearness.Slip, verb: verb);
             } else if ((parts.Length >= 2) && (parts.Length < segments.Length) && segments.AsSpan(start: 0, length: parts.Length).SequenceEqual(other: parts)) {
+                parents++;
                 Offer(nearness: Nearness.Named, verb: verb);
             } else if ((parts.Length > segments.Length) && (segments.Length > 1) && parts.AsSpan(start: 0, length: segments.Length).SequenceEqual(other: segments)) {
                 holding.Add(item: (verb, string.Join(separator: '.', value: segments)));
@@ -177,7 +180,7 @@ internal static class CommandNearestVerbs {
                 Offer(nearness: Nearness.Named, verb: verb);
             } else if (IsSameWords(left: words, right: own)) {
                 named = true;
-                if (space is null) { Offer(nearness: Nearness.Named, verb: verb); } else { elsewhere.Add(item: verb); }
+                if ((space is null) || (words.Length > 1)) { Offer(nearness: Nearness.Named, verb: verb); } else { elsewhere.Add(item: verb); }
             } else if (local && Holds(words: words, within: own)) {
                 holding.Add(item: (verb, PrefixThrough(parts: parts, word: words[^1])));
             } else if (local && (words.Length == 1) && LedForms(slots: false, verb: verb, word: words[0]) is { } keyword) {
@@ -185,7 +188,9 @@ internal static class CommandNearestVerbs {
             } else if ((space is not null) && local && (words.Length == 1) && LedForms(slots: true, verb: verb, word: words[0]) is { } argument) {
                 Offer(grammar: argument, nearness: Nearness.Related, verb: verb);
             } else if (telling && spoken.TryGetValue(key: verb.Name, value: out var at) && (at < LeadingWords)) {
-                Offer(nearness: Nearness.Related, verb: verb);
+                Offer(nearness: ((at == WholePhrase) ? Nearness.Named : Nearness.Related), verb: verb);
+            } else if (IsSlip(parts: parts, segments: segments)) {
+                typos.Add(item: verb);
             } else if ((space is not null) && local && (verb.Forms is { } forms) && words.All(predicate: word => forms.Forms.Any(predicate: form => CommandUsage.LiteralWords(form: form).Any(predicate: literal => IsSameWord(left: word, right: literal))))) {
                 accepting.Add(item: verb);
             }
@@ -210,6 +215,15 @@ internal static class CommandNearestVerbs {
                 }
             }
         }
+        // A real word can be one edit from a different command (clock/flock, level/lever). Correct the
+        // spelling only if the registry has no evidence for the words as written. A shorter parent alone
+        // says nothing about a misspelled last segment (world.state.hahs).
+        if ((elsewhere.Count == 0) && (found.Count == parents)) {
+            foreach (var typo in typos) { Offer(nearness: Nearness.Slip, verb: typo); }
+        }
+        // If no namespace was a match, try the purposes of all verbs (world.teleport, body.pose).
+        // Never reopen a discarded crowd of names such as every board game's move for body.move.
+        if ((space is not null) && (found.Count == 0) && (elsewhere.Count == 0)) { return Find(guess: (guess with { Space = null }), verbs: verbs); }
         return found;
     }
     // Where each verb's purpose first speaks the words, over the written namespace or every verb when it names none. A word
@@ -222,7 +236,11 @@ internal static class CommandNearestVerbs {
             var purpose = WordsIn(text: verb.Purpose);
 
             if (Holds(within: purpose, words: guess.Words)) {
-                spoken[verb.Name] = Array.FindIndex(array: purpose, match: word => IsSameWord(left: guess.Words[0], right: word));
+                var at = Array.FindIndex(array: purpose, match: word => IsSameWord(left: guess.Words[0], right: word));
+                var phrase = ((guess.Space is { } subject) && (guess.Words.Length == 1) && (at is > 0 and < LeadingWords) &&
+                    (purpose[at - 1] == subject) && verb.Purpose.Contains(value: $"{subject} {purpose[at]}", comparisonType: StringComparison.OrdinalIgnoreCase));
+
+                spoken[verb.Name] = (phrase ? WholePhrase : at);
             }
         }
         return spoken;
