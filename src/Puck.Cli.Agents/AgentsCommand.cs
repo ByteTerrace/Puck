@@ -24,11 +24,12 @@ public static class AgentsCommand {
             Wait(clock: clock),
             Stop(clock: clock),
             Relay(clock: clock),
+            Stats(clock: clock),
             Supervise(clock: clock),
         };
 
         command.Detail(detail: """
-            Use: puck agents <probe|start|send|status|list|wait|stop> ...
+            Use: puck agents <probe|start|send|relay|status|list|wait|stop|stats> ...
             A run is one coding agent working in one directory (usually its own worktree), turn by turn in one
             CLI session. puck agents starts each turn in a supervisor process of its own that outlives whoever
             started it, records the run under the main checkout's .claude/agents/<id>/ (shared by every
@@ -47,12 +48,12 @@ public static class AgentsCommand {
     private static Command Probe() {
         var cliOption = new Option<string[]>(name: "--cli") { Description = "Read only these CLIs (claude, codex, agy); repeatable. Every CLI by default.", AllowMultipleArgumentsPerToken = true };
         var jsonOption = CliOptions.Json(description: "Write the report as one JSON object.");
-        var command = new Command(description: "Report this machine for handing out work: each agent CLI (installed, version, signed in, models, quota), the hardware and its load, and the runs going.", name: "probe") { cliOption, jsonOption };
+        var command = new Command(description: "Report this machine for handing out work: each agent CLI (installed, version, signed in, models), the hardware and its load, and the runs going.", name: "probe") { cliOption, jsonOption };
 
         command.Detail(detail: """
             Use: puck agents probe [--cli <name>]... [--json]
-            Reads everything live: each CLI by running its own version, sign-in, model and quota reports
-            (codex debug models, agy models, agy usage --json; Claude Code lists no models: its --model takes
+            Reads everything live: each CLI by running its own version, sign-in and model reports
+            (codex debug models, agy models; Claude Code lists no models: its --model takes
             an alias such as opus or sonnet, or a full name), the machine's cores, memory, GPU memory, CPU load
             and held leases, and the runs whose turn is running. It decides nothing.
             Exit codes: 0 printed; 2 refused (an unknown --cli).
@@ -260,6 +261,31 @@ public static class AgentsCommand {
         return command;
     }
 
+    private static Command Stats(TimeProvider clock) {
+        var runsOption = new Option<bool>(name: "--runs") { Description = "List each run after the totals." };
+        var jsonOption = CliOptions.Json(description: "Write the report as one JSON object.");
+        var command = new Command(description: "Report what the runs did, by CLI, model and effort: how they ended, their time and tokens, what they changed, and how much the run that took over after them changed.", name: "stats") { runsOption, jsonOption };
+
+        command.Detail(detail: """
+            Use: puck agents stats [--runs] [--json]
+            Reads every run in the store. Each run is counted under the model and effort it was asked for, or
+            under default (with the model its CLI's stream reported, where it reports one) when it was asked for
+            none. Tokens are the CLI's own counts, cache reads included. A run's changes are the commits and lines
+            from its start to the start of the next run in its worktree (or its head); "taken over after" counts
+            the runs some later run in the same worktree followed, and how many lines that later run changed; a
+            converged leg is a relay leg that ended succeeded without a commit. It recommends nothing and reads no
+            quota.
+            Exit codes: 0 printed; 2 refused (not in a git repository).
+            """);
+        command.SetAction(action: async (result, cancellationToken) => {
+            if (Runs(checkout: Environment.CurrentDirectory, clock: clock) is not { } runs) { return CliExit.Refuse(verb: $"{Verb} stats", what: Environment.CurrentDirectory, why: "is in no git repository, so there is no run store."); }
+            var report = await runs.StatsAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+
+            Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? report.ToJsonString(options: AgentRuns.JsonOptions) : AgentRuns.DescribeStats(report: report, runs: result.GetValue(option: runsOption))));
+            return CliExit.Success;
+        });
+        return command;
+    }
     private static Command Relay(TimeProvider clock) {
         var idArgument = RunArgument();
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI that takes the work over: claude, codex or agy.", Required = true };

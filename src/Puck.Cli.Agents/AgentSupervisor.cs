@@ -176,7 +176,9 @@ public static class AgentSupervisor {
             Note(text: $"exited {exitCode}{(timedOut ? " (timed out)" : (lingered ? " (ended after its turn)" : string.Empty))}");
             var detail = (timedOut ? $"stopped after {timeoutMinutes} minutes" : (lingered ? $"{cli.Name} kept running {EndGrace.TotalSeconds:0} s after its end-of-turn event; it and what it left running were ended" : null));
 
-            store.TryWriteEnd(end: new AgentEndRecord(Detail: detail, EndedUtc: clock.GetUtcNow(), ExitCode: exitCode, PeakCommitGb: job?.PeakCommitGb, Reason: (timedOut ? "timed-out" : "exited")), id: id, turn: turn);
+            var head = await CliGit.ReadOnlyAsync(arguments: ["rev-parse", "HEAD"], repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
+
+            store.TryWriteEnd(end: new AgentEndRecord(Detail: detail, EndCommit: ((head.ExitCode == 0) ? head.Stdout.Trim() : null), EndedUtc: clock.GetUtcNow(), ExitCode: exitCode, PeakCommitGb: job?.PeakCommitGb, Reason: (timedOut ? "timed-out" : "exited")), id: id, turn: turn);
             return exitCode;
         }
     }

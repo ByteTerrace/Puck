@@ -90,7 +90,9 @@ public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string E
 /// <param name="Detail">Why, for a turn that did not simply exit.</param>
 /// <param name="PeakCommitGb">The most memory the turn's processes held together, in gigabytes, where the platform
 /// measures it; <see langword="null"/> otherwise.</param>
-public sealed record AgentEndRecord(DateTimeOffset EndedUtc, string Reason, int? ExitCode, string? Detail, double? PeakCommitGb = null);
+/// <param name="EndCommit">The worktree's commit when the turn ended, which bounds what the turn changed; <see langword="null"/>
+/// outside a git worktree, or when it was not read.</param>
+public sealed record AgentEndRecord(DateTimeOffset EndedUtc, string Reason, int? ExitCode, string? Detail, double? PeakCommitGb = null, string? EndCommit = null);
 
 /// <summary>
 /// The store of agent runs every worktree of a repository shares: one directory per run under the main checkout's

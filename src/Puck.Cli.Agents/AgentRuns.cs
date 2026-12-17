@@ -44,7 +44,7 @@ public sealed record AgentAnswer(JsonObject? Status, string? Refusal);
 /// </summary>
 /// <param name="store">The run store.</param>
 /// <param name="clock">The clock every time and wait runs on.</param>
-public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
+public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// <summary>A run's states, as <see cref="StatusAsync"/> reports them.</summary>
     public static readonly IReadOnlyList<string> States = ["running", "succeeded", "failed", "stopped", "timed-out", "lost"];
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
