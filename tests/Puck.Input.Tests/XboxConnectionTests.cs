@@ -2,7 +2,6 @@ using Puck.Commands;
 using Puck.Input.Devices;
 using Puck.Input.Output;
 using Puck.Platform.Windows.Gamepad;
-using Puck.Testing;
 
 namespace Puck.Input.Tests;
 

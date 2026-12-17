@@ -284,6 +284,7 @@ public static class WorldBootComposition {
         // identity.
         services.AddSingleton<IPrincipalResolver>(implementationFactory: static sp => sp.GetRequiredService<PlayerRoster>());
         services.AddSingleton<ICommandModule, PlayerCommandModule>();
+        services.AddSingleton<ICommandModule, WorldPointerCommandModule>();
         // The seat-routed document-write twins (player.row.set / player.state.cell.set) — a crossed traveler's
         // console door onto the forwarded-submission path.
         services.AddSingleton<ICommandModule, WorldRoutedRowCommandModule>();
@@ -1855,7 +1856,15 @@ public static class WorldBootComposition {
                 ));
             }
 
-            services.AddSingleton<IInputArbiter>(implementationFactory: static sp => new InputArbiter(manager: sp.GetRequiredService<GamepadManager>()));
+            services.AddSingleton<IInputArbiter>(implementationFactory: static sp => {
+                var roster = sp.GetRequiredService<PlayerRoster>();
+                var focus = sp.GetRequiredService<IInputFocus>();
+
+                return new InputArbiter(
+                    acceptMotion: device => (focus.IsActiveFor(device) && (roster.Seat(slot: roster.MappedSlot(device))?.MotionControlsActive == true)),
+                    manager: sp.GetRequiredService<GamepadManager>()
+                );
+            });
             services.AddSingleton<ISnapshotInputCapture>(implementationFactory: static sp => {
                 var roster = sp.GetRequiredService<PlayerRoster>();
                 var bindings = sp.GetRequiredService<WorldSeatBindings>();

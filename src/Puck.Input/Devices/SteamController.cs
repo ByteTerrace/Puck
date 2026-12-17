@@ -21,7 +21,6 @@ namespace Puck.Input.Devices;
 /// (right) and <see cref="GamepadState.Touch1"/> (left).
 /// </remarks>
 public sealed class SteamController : IGamepadParser, IRumbleParser, ILedParser, ITrackpadHapticParser, IWirelessSlotParser, IGamepadStreamReset, IDisposable {
-    private const float AccelerometerGPerLsb = (1f / 16384f);
     private const int AccelerometerOffset = 28;
     private const byte AttributeConnectionInterval = 11;
     private const int AttributeSize = 5;                       // tag (u8) + value (u32 LE)
@@ -31,19 +30,14 @@ public sealed class SteamController : IGamepadParser, IRumbleParser, ILedParser,
     private const byte CommandLoadDefaultSettings = 0x8E;
     private const byte CommandSetDefaultDigitalMappings = 0x85;
     private const byte CommandSetSettings = 0x87;
-    private const byte CommandTriggerHapticPulse = 0x8F;
     private const uint DefaultConnectionIntervalMicroseconds = 9000;
     private const int FeatureReportBytes = 65;                 // report id 0 + 64-byte message
     private const int GyroOffset = 34;
-    // The gyro spans ±2000 deg/s over int16 (SDL, Linux).
-    private static readonly float GyroRadiansPerSecondPerLsb = float.DegreesToRadians(degrees: (2000f / 32768f));
     // The trackpad actuators are driven by a pulse train: each pulse is on for a share of the period that grows
     // with intensity, and a train spans a little more than one refresh, so refreshing sustains it seamlessly.
     private const float HapticTrainMicroseconds = 60_000f;
     private const ushort HapticLeftPeriodMicroseconds = 1300;  // low band, lower pitch
     private const ushort HapticRightPeriodMicroseconds = 900;  // high band, higher pitch
-    private const byte HapticSideLeft = 1;                     // the pulse command swaps the pads for legacy reasons
-    private const byte HapticSideRight = 0;
     private const ushort ImuModeRaw = 0x0018;                  // raw accelerometer (0x08) and raw gyro (0x10)
     private const int LeftPadOffset = 16;                      // shared with the stick, see the remarks
     private const int LeftTriggerOffset = 11;
@@ -140,25 +134,12 @@ public sealed class SteamController : IGamepadParser, IRumbleParser, ILedParser,
         );
         var off = ((ushort)(period - on));
 
-        return FirePulse(
+        return m_feature.SendHapticPulse(
             count: count,
             gainDecibels: 0,
             off: off,
             on: on,
-            side: side
-        );
-    }
-    // MsgFireHapticPulse: pad, on-time and off-time in µs, pulse count, gain in dB (Linux steam_haptic_pulse).
-    private bool FirePulse(byte side, ushort on, ushort off, ushort count, sbyte gainDecibels) {
-        return m_feature.Send(
-            command: CommandTriggerHapticPulse,
-            payload: [
-                side,
-                ((byte)(on & 0xFF)), ((byte)(on >> 8)),
-                ((byte)(off & 0xFF)), ((byte)(off >> 8)),
-                ((byte)(count & 0xFF)), ((byte)(count >> 8)),
-                unchecked((byte)gainDecibels),
-            ]
+            pad: side
         );
     }
     // Reads the controller's attributes (feature 0x83) for its connection interval, which is the spacing of its
@@ -334,12 +315,12 @@ public sealed class SteamController : IGamepadParser, IRumbleParser, ILedParser,
         var repeated = (m_hasPacketNumber && (packetNumber == m_lastPacketNumber));
         var accelerometer = ToFusionAccelerometer(sensor: GamepadNormalization.ReadVector3Int16(
             offset: (dataStart + AccelerometerOffset),
-            scale: AccelerometerGPerLsb,
+            scale: SteamControllerInput.AccelerometerGPerLsb,
             source: report
         ));
         var gyro = ToFusionGyro(sensor: GamepadNormalization.ReadVector3Int16(
             offset: (dataStart + GyroOffset),
-            scale: GyroRadiansPerSecondPerLsb,
+            scale: SteamControllerInput.GyroRadiansPerSecondPerLsb,
             source: report
         ));
 
@@ -471,22 +452,7 @@ public sealed class SteamController : IGamepadParser, IRumbleParser, ILedParser,
     }
     /// <inheritdoc />
     public ValueTask PlayTrackpadHapticAsync(TrackpadHapticEffect effect, CancellationToken cancellationToken = default) {
-        if (effect.Kind != TrackpadHapticKinds.Pulse) {
-            return ValueTask.CompletedTask;
-        }
-
-        // The pulse command numbers the pads left 1, right 0 and both 2, swapped for legacy reasons (Linux).
-        _ = FirePulse(
-            count: effect.Repeat,
-            gainDecibels: effect.GainDecibels,
-            off: effect.OffMicroseconds,
-            on: effect.OnMicroseconds,
-            side: effect.Side switch {
-                TrackpadSide.Left => HapticSideLeft,
-                TrackpadSide.Right => HapticSideRight,
-                _ => ((byte)2),
-            }
-        );
+        _ = m_feature.SendHapticPulse(effect: in effect);
 
         return ValueTask.CompletedTask;
     }
@@ -515,12 +481,12 @@ public sealed class SteamController : IGamepadParser, IRumbleParser, ILedParser,
         _ = FireHaptic(
             intensity: lowFrequency,
             period: HapticLeftPeriodMicroseconds,
-            side: HapticSideLeft
+            side: SteamFeatureChannel.HapticPadLeft
         );
         _ = FireHaptic(
             intensity: highFrequency,
             period: HapticRightPeriodMicroseconds,
-            side: HapticSideRight
+            side: SteamFeatureChannel.HapticPadRight
         );
 
         return ValueTask.CompletedTask;

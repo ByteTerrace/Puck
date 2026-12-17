@@ -23,6 +23,13 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
   `ConfigureWindow` and centres on its root screen; the Wayland window takes a
   size and refuses `move` and `center`, since xdg-shell gives a client no
   position to set. Neither has a fullscreen mode.
+- **Gamepads**—`LinuxInputTransports` builds the gamepad manager over two
+  sources: `LinuxHidDeviceSource` (`hidraw`, for the engine's own parsers) and
+  `EvdevGamepadSource` (Xbox pads, Steam's virtual pads and any pad the kernel maps
+  as a gamepad). `LinuxGamepadRule` gives each physical controller one path and
+  says what may be written to it; `LinuxGamepadDirectory` keeps its plan current
+  from inotify and Steam's files. The rule and the Deck's shared motion path are in
+  [Device input](../../docs/reference/input.md#linux-one-path-for-each-controller).
 - **Precise waiting**—`LinuxPrecisionWaiter`, a `clock_nanosleep` on
   `CLOCK_MONOTONIC` behind `Puck.Abstractions.Pacing.IPrecisionWaiter`
   (`AddLinuxPrecisionWaiter`), which the host loop's pacer sleeps on.
@@ -49,8 +56,11 @@ Compiles and is exercised by `dotnet build src/Puck.Platform.Linux -c Release`
 `Puck.Platform.Linux` lane profile in `build/Architecture.props`) and by a
 WSL2 build of the whole solution—see `src/Puck.Launcher.Linux/README.md`
 for the exact commands and what a WSL2 build does and does not prove.
-Windowed Wayland/Xcb behavior is verified only on real Linux hardware
-(Steam Deck/Steam Machine); nothing here has been run there.
+Windowed Wayland/Xcb behavior is verified only on real Linux hardware; the
+windowed host has run on a Steam Machine. The
+[Linux platform suite](../../tests/Puck.Platform.Linux.Tests/README.md) covers the
+gamepad sources, on fakes everywhere and on the running kernel where it offers
+`/dev/uinput` and `/dev/uhid`. No physical controller has been read through them.
 
 ## Documentation
 

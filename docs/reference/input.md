@@ -7,8 +7,8 @@ the physical-control vocabulary. `Puck.Commands` owns the next step: binding
 those physical controls to named commands and producing a fixed-step snapshot.
 
 The project contains no operating-system transport. `Puck.Platform.Windows`
-supplies HID and Xbox acquisition through injected interfaces; another
-platform package can implement the same interfaces without changing a parser.
+supplies HID and Xbox acquisition, and `Puck.Platform.Linux` supplies `hidraw`
+and evdev acquisition, through the same injected interfaces.
 Absolute cursor position remains presentation-side browsing state; relative
 mouse motion, wheel motion, and mouse buttons are ordinary bindable sources.
 
@@ -20,21 +20,23 @@ owns member signatures, parameters, return values, and exceptions.
 ## How device input reaches a command
 
 Two acquisition transports feed one manager. HID devices own an asynchronous
-read/write loop; the Windows Xbox backend polls separately and publishes the
-same `IGamepadConnection` surface. The manager's `Drain` is destructive, so
-`InputArbiter` performs it at most once for each host frame key.
+read/write loop. The other source publishes the same `IGamepadConnection`
+surface: on Windows it polls Xbox pads, and on Linux it reads Xbox pads, Steam's
+virtual pads and any other pad the kernel describes as a gamepad, asleep until
+one speaks. The manager's `Drain` is destructive, so `InputArbiter` performs it
+at most once for each host frame key.
 
 ```mermaid
 flowchart LR
-    subgraph Platform ["Puck.Platform.Windows — injected OS transports"]
+    subgraph Platform ["Puck.Platform.Windows, Puck.Platform.Linux — injected OS transports"]
         HidSource["HID source"]
-        XboxSource["Xbox acquisition source"]
+        XboxSource["Xbox (Windows) or evdev (Linux) source"]
         Window["Native window events"]
     end
 
     subgraph Input ["Puck.Input"]
         Device["GamepadDevice + parser"]
-        Connection["Xbox connection"]
+        Connection["Xbox or evdev connection"]
         Coalescer["GamepadCoalescer"]
         Manager["GamepadManager"]
         Arbiter["InputArbiter"]
@@ -107,17 +109,21 @@ later.
 | **Switch Pro** | HID over USB or Bluetooth | buttons including Home and Capture, calibrated sticks, digital triggers | calibrated gyro and accelerometer, fused orientation | HD rumble, player LEDs, Home LED | battery and charging |
 | **Steam Controller** | HID over USB or the classic receiver | buttons, analog triggers and their full-pull switches, stick, two trackpads, grip buttons | gyro and accelerometer, fused orientation | trackpad haptic pulses, Steam-button LED | wireless battery |
 | **Steam Controller Triton** | HID over USB, Bluetooth LE, the puck receiver or the Nereid dongle | buttons, four paddles, analog triggers and their full-pull switches, two sticks, two pressure-sensing trackpads, stick and grip capacitive sense | gyro and accelerometer, fused orientation | dual-motor rumble, trackpad haptics (pulse, built-in effect, tone, sweep, script) | battery and charging |
-| **Xbox** | XInput, with GameInput for the trigger motors | buttons including Guide, sticks, analog triggers | — | body rumble; impulse triggers once bound to GameInput | battery; headset |
+| **Steam Deck**, native (Linux) | HID, the built-in controller | buttons, four back buttons, analog triggers and their full-pull switches, two sticks with capacitive caps, two pressure-sensing trackpads, Steam and quick-access buttons | gyro and accelerometer, fused orientation | dual-motor rumble, trackpad pulses | — |
+| **Steam Deck**, started by Steam (Linux) | Steam's virtual pad over evdev, and the controller's own motion reports | what the player's Steam Input layout sends ([below](#a-steam-deck-under-steam)) | gyro and accelerometer, fused orientation | rumble through Steam, trackpad pulses | — |
+| **Xbox** on Windows | XInput, with GameInput for the trigger motors | buttons including Guide, sticks, analog triggers | — | body rumble; impulse triggers once bound to GameInput | battery; headset |
+| **Xbox** on Linux, and any pad the kernel maps as a gamepad | evdev, over a cable, a receiver or Bluetooth | buttons including Guide, Share and Elite paddles, sticks, analog or digital triggers | — | body rumble | where the kernel has a battery for it |
 
 Each parser follows the reference drivers for its family: Linux `hid-playstation`,
 `hid-nintendo`, `hid-steam` and `xpad`, and SDL's `hidapi` drivers, with the
-dekuNukem notes for the Switch. The [limits and hardware
+dekuNukem notes for the Switch. The Steam Deck parser is ported from SDL's
+`SDL_hidapi_steamdeck.c` under its zlib license. The [limits and hardware
 evidence](#limits-and-hardware-evidence) distinguish implementation coverage from
 reported device observations.
 
 ## Quick start
 
-Build the platform-neutral project, then run the live Windows host:
+Build the platform-neutral project, then run the live host:
 
 ```sh
 dotnet build src/Puck.Input/Puck.Input.csproj -c Release
@@ -128,8 +134,14 @@ While the host runs, `world.devices` and `world.players` show the connected set
 and seat assignments. `world.devices` also ends each gamepad's entry with its
 power then its accessories when it reports them: `battery N%`, `charging N%`,
 `not charging N%`, `charged` or `wired`, then `headset`, `headphones` or
-`microphone` (for example `gamepad1=p2* battery 94% headset`). Controller diagnostics use `[gamepad]` or `[gameinput]`
-lines on stderr. Bindings are data in `Puck.World`; they are not hard-coded in
+`microphone` (for example `gamepad1 'PlayStation5'=p2* battery 94% headset`). A
+gamepad goes by its family, or by its product name when it has none. A
+controller that is present but not read, or read with something missing, follows
+the devices with the reason. Controller diagnostics use `[gamepad]` or
+`[gameinput]` lines on stderr. On Linux they name the selected node and report
+open failures with the system error number. If the kernel refuses a writable
+evdev open, the engine tries again for input alone. A driver that advertises
+rumble but refuses an effect is logged too. Bindings are data in `Puck.World`; they are not hard-coded in
 this project.
 
 `--devices none` opens no pad and drops the window's keyboard and mouse events
@@ -201,6 +213,89 @@ before any press, and no unknown-report diagnostic fires for `0x7b`. The
 receiver exposes four controller slots, each dormant until a controller streams.
 Docked on the charging puck a controller keeps streaming through the receiver
 and the roster reads it as charging; no diagnostic fires there either.
+
+### Linux: one path for each controller
+
+Linux shows one controller as several nodes: `/dev/hidrawN` with its raw
+reports, `/dev/input/eventN` with what the kernel's driver makes of them, and,
+when Steam manages it, the `Microsoft X-Box 360 pad N` that Steam makes in
+software. One rule, `LinuxGamepadRule`, gives each controller one of them, and
+both Linux sources read what it decides through one `LinuxGamepadDirectory`. The
+directory watches device changes through inotify and checks Steam's own files.
+The kernel identifies a gamepad by `BTN_GAMEPAD` even on a digital pad with no
+sticks. Where shoulders report only pressure, half travel presses the button.
+While evdev pads are connected the engine looks up their batteries about every
+30 seconds, since the battery can appear or disappear independently.
+
+1. **Steam's virtual pad** is a controller when Steam started the game and allows
+   it (`SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD`) and the file
+   `SteamVirtualGamepadInfo` points to names the controller behind it. Steam
+   makes a pad first and names its controller afterwards, and leaves a pad it no
+   longer feeds in place without a name. The file also gives the pad its family,
+   so prompts match the real controller, and a handle that keeps its player
+   across a Steam restart or a reorder. A controller listed behind a live pad
+   stays with Steam even if its launch-time ignore list missed that model.
+   Without a listing, allowed virtual pads still play with Xbox prompts.
+2. **A controller Steam withholds** (`SDL_GAMECONTROLLER_IGNORE_DEVICES`, or
+   `_IGNORE_DEVICES_EXCEPT`, as SDL reads them) is not read. SDL matches exact
+   pairs of `0x` numbers, including zero. A nonempty exception list takes
+   precedence. Steam lists every
+   controller it supports there, plugged in or not, and makes a virtual pad for
+   one when it first speaks in that game. Until then `world.devices` says so.
+3. **Any other controller** is read by the engine's own parser, if it has one and
+   may open the `hidraw` node, and through the kernel's driver otherwise. A
+   distribution grants `hidraw` through controller udev rules, often a package
+   named `steam-devices`. Without them a DualSense still plays through the
+   kernel, without motion, touch or lights.
+4. **The same controller on a cable and on Bluetooth** is the one on the cable.
+
+With Steam Input turned off for the game, Steam leaves its variables, its virtual
+pads and its file exactly as they were and only stops feeding the pads. The
+directory therefore also reads the per-game setting from the player's
+`localconfig.vdf` and then reads the controllers directly. Steam writes that
+file in its own time, so a change can take until Steam's next restart to show.
+
+**What is written.** The transport decides it, not the parser
+(`HidWriteScope`). A controller the engine owns takes everything. One that Steam
+is managing while the game was started elsewhere, from a terminal for instance,
+gets no rumble, lights or setup writes. Steam also keeps sending that
+controller's desktop keys and mouse to whatever window has focus; start the game
+from Steam for the whole controller. A Steam Deck that Steam manages takes two writes
+(`SteamSharedWrites`): the setting that turns its motion sensors on, and a
+trackpad pulse. If Steam starts while the engine owns a controller, the next look
+at the device tree, at most 1.5 seconds later, ends the engine's hold, and even
+the parser's farewell writes are turned away.
+
+### A Steam Deck under Steam
+
+With Steam Input on, Steam applies the player's layout and controls which
+buttons, sticks, keys and mouse events reach the game during a menu. The raw
+reports keep coming during a menu and know nothing of the layout. The engine
+uses their menu buttons only to pause motion and haptics.
+
+| Control | Where it comes from |
+|---|---|
+| A, B, X, Y, D-pad, sticks, stick clicks, L1, R1, L2, R2, View, Menu | Steam's virtual pad |
+| Back buttons L4, L5, R4, R5 and both trackpads | The Steam Input layout, as keys and a mouse. The virtual pad has no such controls |
+| Full trigger pulls, stick touch | The layout only: Steam can put an action on either |
+| Steam and quick-access buttons | Steam's own; the game never sees them |
+| Gyro and accelerometer | The controller's raw reports, read beside Steam by `SteamDeckMotionLink` |
+
+Steam can turn the sensors off. The link requests samples when all six axes
+read zero, at most once every four seconds. A Steam or quick-access press clears
+pending motion and pauses samples and pulses until the button is released and
+the virtual pad moves from rest. A menu opened by touch need not leave any
+signal. On both Deck paths the manager drains and discards gyro, acceleration
+and orientation by default. Only a focused seat that explicitly enabled
+motion (`player.motion.controls`) admits them. After opt-in, a touch menu
+without a focus change is still invisible to the game.
+
+The host log records the first live and zeroed IMU readings and the first
+turn past 0.5 rad/s in each direction on each axis, at most eight lines per
+connection. Each `SteamDeck IMU` line contains the packet number, six
+little-endian sensor words and the converted acceleration in g and angular
+velocity in rad/s. This lets a player or developer compare signs with a known
+movement during ordinary play. No button history or controller serial is recorded.
 
 ### Motion fusion
 
@@ -605,7 +700,8 @@ They describe reported results, while the transport-fake suite checks current
 code. A release qualification needs its own recorded hardware run.
 
 Every protocol path is pinned by golden-byte tests against the reference
-drivers' layouts (`ControllerProtocolTests`). Hardware observation is separate:
+drivers' layouts (`ControllerProtocolTests`, `SteamDeckLawTests`). Hardware
+observation is separate:
 
 - **Observed on hardware, DualSense over USB:** every button including Mute,
   both sticks to full deflection, analog triggers, both touches, calibrated
@@ -637,6 +733,14 @@ drivers' layouts (`ControllerProtocolTests`). Hardware observation is separate:
   gyro and the fused orientation.
 - **The classic Steam Controller is protocol-derived** and has not been run on
   physical hardware.
+- **The Steam Deck is protocol-derived** and awaits physical validation.
+  Its report layout is SDL's and Linux's, and its node identities, sysfs paths,
+  capability bitmaps and Steam's environment and file are as a Deck OLED on
+  SteamOS 3.8 listed them.
+- **The Linux transports have run on a real kernel** (6.8, with `hid-steam`), over
+  controllers the suite makes through `uinput` and `uhid`: enumeration, hotplug,
+  events, rumble upload, feature reports and the writes refused beside Steam. No
+  physical pad has been read through them.
 - **Xbox reaches the Share button and Elite paddles through neither XInput nor
   the inbox GameInput v0 runtime**; they need the GameInput redistributable,
   which the launcher is to install on Windows,
@@ -648,14 +752,15 @@ drivers' layouts (`ControllerProtocolTests`). Hardware observation is separate:
 - **Not surfaced:** the DualSense's audio-driven haptics and speaker (an
   audio-endpoint feature, not HID) and the classic Steam Controller's Bluetooth
   LE transport.
-- **Only the Windows HID transport exists.** The parsers are platform-neutral,
-  but no Linux `hidraw` implementation has exercised them.
 - **Steam lizard mode and LampArray host control restore only during clean
   disposal.** An abnormal process exit can leave the device in the last mode
-  until another driver or a replug resets it.
+  until another driver or a replug resets it. A Steam Deck is the exception: its
+  firmware resumes the desktop emulation by itself within seconds.
+- **An evdev pad has no raw output channel, trigger motors or lights**, which the
+  kernel's force-feedback interface does not carry.
 
 For receiver diagnostics, match Steam VID `0x28DE` and the supported PID on
-vendor input usage `0xFF00/0x01`. Classic control messages use their classic
+vendor input usage `0xFF00/0x01` (`0xFFFF/0x01` on a Steam Deck). Classic control messages use their classic
 feature framing. Triton feature messages use report id 1 and
 `[type][length][payload]`; report id 0 is rejected with Win32 error 87.
 
@@ -688,14 +793,18 @@ averaged into the frame's gyro.
 | `LightLegendComposer` | Composes presentation-side LampArray legends. |
 
 The concrete controller parsers are `NintendoSwitchController`,
-`DualSenseController`, `SteamController`, and `SteamControllerTriton`.
-Windows implementations of `IHidDeviceSource`, `IHidDevice`, and the Xbox
-acquisition source live in `src/Puck.Platform.Windows`.
+`DualSenseController`, `SteamController`, `SteamControllerTriton`, and
+`SteamDeckController`. Windows implementations of `IHidDeviceSource`,
+`IHidDevice`, and the Xbox acquisition source live in
+`src/Puck.Platform.Windows`; the `hidraw` and evdev ones live in
+`src/Puck.Platform.Linux`.
 
 ## Verification
 
 The [Input test suite](../../tests/Puck.Input.Tests/README.md) owns the test
-coverage and run instructions. Live hardware checks use the [Quick start](#quick-start)
+coverage and run instructions, and the
+[Linux platform suite](../../tests/Puck.Platform.Linux.Tests/README.md) the Linux
+path rule, transports and shared motion. Live hardware checks use the [Quick start](#quick-start)
 inspection path, stderr diagnostics, and physical output observation.
 
 A hardware run drives a `GamepadManager` from `WindowsInputTransports` in a

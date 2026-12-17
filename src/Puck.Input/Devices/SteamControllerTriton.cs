@@ -1,5 +1,4 @@
 using System.Buffers.Binary;
-using System.Numerics;
 using Puck.Input.Hid;
 using Puck.Input.Output;
 
@@ -25,7 +24,6 @@ namespace Puck.Input.Devices;
 /// and <c>0x85</c> (stored script), laid out as Valve's <c>controller_structs.h</c> declares them.
 /// </remarks>
 public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrackpadHapticParser, IWirelessSlotParser, IGamepadStreamReset, IDisposable {
-    private const float AccelerometerGPerLsb = (1f / 16384f);   // ±2 g over int16 (SDL)
     private const int AccelerometerOffset = 34;
     private const byte BatteryReportId = 0x43;
     private const int BatteryReportLength = 3;
@@ -68,7 +66,6 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
     private const byte ControllerSettingSize = 3;         // settingNum (u8) + value (u16)
     private const byte FeatureReportId = 0x01;
     private const int GyroOffset = 40;
-    private static readonly float GyroRadiansPerSecondPerLsb = float.DegreesToRadians(degrees: (2000f / 32768f));   // ±2000 deg/s (SDL)
     private const int HidFeatureReportBytes = 64;
     private const int HidRumbleOutputReportBytes = 10;
     private const ushort ImuModeRaw = 0x0018;             // raw accelerometer (0x08) and raw gyro (0x10)
@@ -85,9 +82,6 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
     private const byte OutputHapticPulseReportId = 0x81;
     private const byte OutputHapticScriptReportId = 0x85;
     private const byte OutputRumbleReportId = 0x80;
-    private const float PadHalf = 0.5f;
-    private const float PadRange = 65536f;
-    private const float PressureRange = 32768f;
     private const int RightStickOffset = 14;
     private const int RumbleLeftSpeedOffset = 4;
     private const int RumbleRightSpeedOffset = 7;
@@ -100,9 +94,7 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
     private const float ShortTimestampSecondsPerUnit = (32f / 1_000_000f);
     private const float TimestampSecondsPerUnit = (1f / 1_000_000f);
     private const int TriggerLeftOffset = 6;
-    private const float TriggerRange = 32768f;
     private const int TriggerRightOffset = 8;
-    private const int TriggerThreshold = 256;
     private const byte WirelessEventDisconnected = 1;
     private const byte WirelessStatusReportId = 0x79;
     private const byte WirelessStatusReportIdAlternate = 0x46;
@@ -194,34 +186,6 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
             ),
             _ => GamepadPower.Unknown,
         };
-    }
-    private static GamepadTouchPoint ReadTouch(ReadOnlySpan<byte> report, int offset, int pressureOffset, byte id) {
-        // Signed int16 X (left to right) and Y (bottom to top), normalized as raw / 65536 + 0.5 with Y flipped to
-        // the top-left touch origin; pressure is u16 over 0..32768.
-        var x = BinaryPrimitives.ReadInt16LittleEndian(source: report[offset..]);
-        var y = BinaryPrimitives.ReadInt16LittleEndian(source: report[(offset + 2)..]);
-
-        return new GamepadTouchPoint(
-            Id: id,
-            IsActive: true,
-            Position: new Vector2(
-                x: ((x / PadRange) + PadHalf),
-                y: (1f - ((y / PadRange) + PadHalf))
-            ),
-            Pressure: Math.Min(
-                val1: (BinaryPrimitives.ReadUInt16LittleEndian(source: report[pressureOffset..]) / PressureRange),
-                val2: 1f
-            )
-        );
-    }
-    // Maps the IMU into the fusion frame (X right, Y up, Z toward the player) as (x, z, -y), for the gyro and the
-    // accelerometer alike (SDL, Linux); the pad rests with +Z up.
-    private static Vector3 ToFusionFrame(Vector3 sensor) {
-        return new Vector3(
-            x: sensor.X,
-            y: sensor.Z,
-            z: -sensor.Y
-        );
     }
     private ValueTask WriteRumbleAsync(ushort leftSpeed, ushort rightSpeed, CancellationToken cancellationToken) {
         var buffer = m_outputBuffer;
@@ -432,16 +396,14 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
             ? 2
             : 0
         );
-        var accelerometer = ToFusionFrame(sensor: GamepadNormalization.ReadVector3Int16(
+        var accelerometer = SteamControllerInput.ReadAccelerometer(
             offset: AccelerometerOffset,
-            scale: AccelerometerGPerLsb,
-            source: report
-        ));
-        var gyro = ToFusionFrame(sensor: GamepadNormalization.ReadVector3Int16(
+            report: report
+        );
+        var gyro = SteamControllerInput.ReadGyro(
             offset: GyroOffset,
-            scale: GyroRadiansPerSecondPerLsb,
-            source: report
-        ));
+            report: report
+        );
         var timestamp = (shortTimestamp
             ? BinaryPrimitives.ReadUInt16LittleEndian(source: report[ShortTimestampOffset..])
             : BinaryPrimitives.ReadUInt32LittleEndian(source: report[ImuTimestampOffset..])
@@ -467,10 +429,9 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
                 offset: LeftStickOffset,
                 report: report
             ),
-            LeftTrigger: GamepadNormalization.NormalizeTrigger(
-                raw: BinaryPrimitives.ReadUInt16LittleEndian(source: report[TriggerLeftOffset..]),
-                threshold: TriggerThreshold,
-                range: TriggerRange
+            LeftTrigger: SteamControllerInput.ReadTrigger(
+                offset: TriggerLeftOffset,
+                report: report
             ),
             Orientation: m_tracker.Update(
                 accelerometerG: accelerometer,
@@ -482,15 +443,14 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
                 offset: RightStickOffset,
                 report: report
             ),
-            RightTrigger: GamepadNormalization.NormalizeTrigger(
-                raw: BinaryPrimitives.ReadUInt16LittleEndian(source: report[TriggerRightOffset..]),
-                threshold: TriggerThreshold,
-                range: TriggerRange
+            RightTrigger: SteamControllerInput.ReadTrigger(
+                offset: TriggerRightOffset,
+                report: report
             ),
             SensorTimestamp: timestamp,
             // Right pad on Touch0 and left on Touch1, as on the classic pad.
             Touch0: ((0u != (raw & ButtonRightPadTouch))
-                ? ReadTouch(
+                ? SteamControllerInput.ReadTouch(
                     id: 0,
                     offset: (24 + padShift),
                     pressureOffset: (28 + padShift),
@@ -499,7 +459,7 @@ public sealed class SteamControllerTriton : IGamepadParser, IRumbleParser, ITrac
                 : default
             ),
             Touch1: ((0u != (raw & ButtonLeftPadTouch))
-                ? ReadTouch(
+                ? SteamControllerInput.ReadTouch(
                     id: 1,
                     offset: (18 + padShift),
                     pressureOffset: (22 + padShift),

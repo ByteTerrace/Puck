@@ -16,4 +16,6 @@ public enum GamepadType {
     SteamController = 5,
     /// <summary>A Valve Steam Controller (2026, codename Triton): dual sticks + dual trackpads, four rear paddles, and a 6-axis IMU, over its wireless puck receiver.</summary>
     SteamControllerTriton = 6,
+    /// <summary>A Valve Steam Deck's built-in controls: dual sticks with capacitive caps, dual trackpads, four back buttons and a 6-axis IMU.</summary>
+    SteamDeck = 7,
 }

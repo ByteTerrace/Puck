@@ -14,4 +14,6 @@ public enum GamepadInputCapabilities {
     Gyro = (1 << 0),
     /// <summary>Pressure-sensitive (analog) triggers rather than digital shoulder buttons.</summary>
     AnalogTriggers = (1 << 1),
+    /// <summary>The sensor can report outside system focus. Deliver only with the seat's explicit opt-in.</summary>
+    MotionRequiresOptIn = (1 << 2),
 }

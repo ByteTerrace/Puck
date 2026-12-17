@@ -521,6 +521,8 @@ public sealed class ControllerProtocolTests {
     [Fact]
     public void Xbox_identity_and_battery_map_to_the_family_and_power_vocabulary() {
         Assert.Equal(expected: GamepadType.XboxSeries, actual: XInputGamepadConnection.ClassifyType(vendorId: 0x045E, productId: 0x0B12));
+        Assert.Equal(expected: GamepadType.XboxSeries, actual: XInputGamepadConnection.ClassifyType(vendorId: 0x045E, productId: 0x0B13));
+        Assert.Equal(expected: GamepadType.XboxOne, actual: XInputGamepadConnection.ClassifyType(vendorId: 0x28DE, productId: 0x1205));
         Assert.Equal(expected: GamepadType.XboxOne, actual: XInputGamepadConnection.ClassifyType(vendorId: 0x045E, productId: 0x0B00));
         Assert.Equal(expected: GamepadType.XboxOne, actual: XInputGamepadConnection.ClassifyType(vendorId: 0x0E6F, productId: 0x0B12));
         Assert.Equal(

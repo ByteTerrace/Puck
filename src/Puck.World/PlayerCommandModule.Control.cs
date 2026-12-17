@@ -721,24 +721,6 @@ internal sealed partial class PlayerCommandModule {
         yield return CommandDefinition.Verb(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,
-            name: OrbitCommand,
-            description: "Held: while down, pointer motion orbits the seat camera (yaw/pitch at seatDefaults.seatCameraFeel's pointer sensitivities); the body is untouched. Bind it once — the router delivers the release to a held verb. Presentation-only: nothing reaches the sim.",
-            valueKind: CommandValueKind.Digital,
-            held: true,
-            handler: context => {
-                WorldDragMotion.Hold(
-                    drag: m_viewInput?.Drag,
-                    held: held => m_roster.Seat(slot: context.Slot)?.SetOrbit(held: held),
-                    phase: context.Phase,
-                    slot: context.Slot
-                );
-
-                return CommandResult.None;
-            }
-        );
-        yield return CommandDefinition.Verb(
-            audience: CommandAudience.Anyone,
-            bindability: CommandBindability.Bindable,
             name: RecenterLookCommand,
             description: "Held: turns the seat camera round behind the body and KEEPS it there while down (the body turning under it drags the camera along); the seat rig's own smoothing eases each turn. Bind it once — the router delivers the release to a held verb. Presentation-only: nothing reaches the sim. Look-behind is not a verb: author the seat rig's orbit yaw as a state binding (orbit.yaw: state.look.behind) and flip that cell — see player.state.cell.toggle.",
             valueKind: CommandValueKind.Digital,
@@ -813,24 +795,6 @@ internal sealed partial class PlayerCommandModule {
                 : "held no ray")}]")
         );
         yield return SourceContactVerb();
-        yield return CommandDefinition.Verb(
-            audience: CommandAudience.Anyone,
-            bindability: CommandBindability.Bindable,
-            name: SteerCommand,
-            description: "Held: while down, pointer motion orbits the seat camera AND the body faces where the camera looks — the seat composes the camera facing into the world's FaceX/FaceY/FaceZ channels each tick and the sim's facing snap turns the body (needs those channels and views.seatControl.yawReference World; the validator refuses a binding without them). Bind it once, like player.orbit.",
-            valueKind: CommandValueKind.Digital,
-            held: true,
-            handler: context => {
-                WorldDragMotion.Hold(
-                    drag: m_viewInput?.Drag,
-                    held: held => m_roster.Seat(slot: context.Slot)?.SetSteer(held: held),
-                    phase: context.Phase,
-                    slot: context.Slot
-                );
-
-                return CommandResult.None;
-            }
-        );
         yield return CommandDefinition.Verb(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,

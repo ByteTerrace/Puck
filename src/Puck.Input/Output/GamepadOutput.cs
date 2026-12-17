@@ -16,7 +16,9 @@ public sealed class GamepadOutput : IGamepadOutput {
     private readonly Lock m_gate = new();
     private readonly GamepadOutputQueue m_queue;
 
+    private GamepadOutputCapabilities m_capabilities;
     private int m_state;
+    private TrackpadHapticKinds m_trackpadHaptics;
 
     /// <summary>Initializes output control for one connected gamepad.</summary>
     /// <param name="deviceId">The device that receives output commands.</param>
@@ -34,8 +36,8 @@ public sealed class GamepadOutput : IGamepadOutput {
     ) {
         ArgumentNullException.ThrowIfNull(queue);
 
-        Capabilities = capabilities;
-        TrackpadHaptics = trackpadHaptics;
+        m_capabilities = capabilities;
+        m_trackpadHaptics = trackpadHaptics;
         DeviceId = deviceId;
         m_queue = queue;
         m_state = (accepting
@@ -45,12 +47,35 @@ public sealed class GamepadOutput : IGamepadOutput {
     }
 
     /// <inheritdoc />
-    public GamepadOutputCapabilities Capabilities { get; }
+    public GamepadOutputCapabilities Capabilities {
+        get {
+            lock (m_gate) {
+                return m_capabilities;
+            }
+        }
+    }
     /// <inheritdoc />
     public InputDeviceId DeviceId { get; }
     /// <inheritdoc />
-    public TrackpadHapticKinds TrackpadHaptics { get; }
+    public TrackpadHapticKinds TrackpadHaptics {
+        get {
+            lock (m_gate) {
+                return m_trackpadHaptics;
+            }
+        }
+    }
 
+    /// <summary>Updates the trackpad haptic forms this device plays when its motion link arrives or leaves.</summary>
+    /// <param name="trackpadHaptics">The trackpad haptic forms now available.</param>
+    public void SetTrackpadHaptics(TrackpadHapticKinds trackpadHaptics) {
+        lock (m_gate) {
+            m_trackpadHaptics = trackpadHaptics;
+            m_capabilities = ((trackpadHaptics == TrackpadHapticKinds.None)
+                ? (m_capabilities & ~GamepadOutputCapabilities.TrackpadHaptics)
+                : (m_capabilities | GamepadOutputCapabilities.TrackpadHaptics)
+            );
+        }
+    }
     /// <summary>Resumes output after a wireless receiver slot begins streaming again.</summary>
     public void Resume() {
         lock (m_gate) {
@@ -74,7 +99,7 @@ public sealed class GamepadOutput : IGamepadOutput {
         lock (m_gate) {
             if (
                 (m_state != Accepting) ||
-                !Capabilities.HasFlag(flag: required)
+                !m_capabilities.HasFlag(flag: required)
             ) {
                 return false;
             }
@@ -106,40 +131,52 @@ public sealed class GamepadOutput : IGamepadOutput {
     /// <inheritdoc />
     public bool PlayTrackpadHaptic(in TrackpadHapticEffect effect) {
         // One form per haptic: a combined Kind names no single report.
-        if (
-            (1 != BitOperations.PopCount(value: ((uint)effect.Kind))) ||
-            ((TrackpadHaptics & effect.Kind) != effect.Kind)
-        ) {
+        if (1 != BitOperations.PopCount(value: ((uint)effect.Kind))) {
             return false;
         }
 
-        return TryEnqueue(
-            command: new GamepadOutputCommand(
+        lock (m_gate) {
+            if (
+                (m_state != Accepting) ||
+                !m_capabilities.HasFlag(flag: GamepadOutputCapabilities.TrackpadHaptics) ||
+                ((m_trackpadHaptics & effect.Kind) != effect.Kind)
+            ) {
+                return false;
+            }
+
+            return m_queue.TryEnqueue(command: new GamepadOutputCommand(
                 Kind: GamepadOutputKind.TrackpadHaptic,
                 Led: default,
                 Raw: null,
                 Rumble: default,
                 TrackpadHaptic: effect,
                 TriggerRumble: default
-            ),
-            required: GamepadOutputCapabilities.TrackpadHaptics
-        );
+            ));
+        }
     }
     /// <inheritdoc />
     public bool RumbleHd(in HdRumbleEffect effect) {
-        return TryEnqueue(
-            command: new GamepadOutputCommand(
+        lock (m_gate) {
+            var required = (m_capabilities.HasFlag(flag: GamepadOutputCapabilities.HdRumble)
+                ? GamepadOutputCapabilities.HdRumble
+                : GamepadOutputCapabilities.Rumble);
+
+            if (
+                (m_state != Accepting) ||
+                !m_capabilities.HasFlag(flag: required)
+            ) {
+                return false;
+            }
+
+            return m_queue.TryEnqueue(command: new GamepadOutputCommand(
                 HdRumble: effect,
                 Kind: GamepadOutputKind.HdRumble,
                 Led: default,
                 Raw: null,
                 Rumble: default,
                 TriggerRumble: default
-            ),
-            required: (Capabilities.HasFlag(flag: GamepadOutputCapabilities.HdRumble)
-                ? GamepadOutputCapabilities.HdRumble
-                : GamepadOutputCapabilities.Rumble)
-        );
+            ));
+        }
     }
     /// <inheritdoc />
     public bool RumbleTriggers(in TriggerRumbleEffect effect) {

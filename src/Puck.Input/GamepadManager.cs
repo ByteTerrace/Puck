@@ -24,25 +24,6 @@ public sealed class GamepadManager : IDisposable {
     private readonly List<IGamepadConnection> m_devices = [];
     private readonly List<IGamepadConnection> m_orderedDevices = [];
 
-    private const ushort ProductDualSense = 0x0CE6;     // same over USB and Bluetooth
-    private const ushort ProductDualSenseEdge = 0x0DF2;
-    private const ushort ProductSteamControllerDongle = 0x1142;  // wireless receiver; up to four slots
-    private const ushort ProductSteamControllerWired = 0x1102;
-    private const ushort ProductSwitchPro = 0x2009;      // same over USB and Bluetooth
-    // The 2026 "Triton" pad: wired, Bluetooth LE, the Proteus puck receiver (four slots) and the Nereid dongle.
-    private const ushort ProductTritonBluetooth = 0x1303;
-    private const ushort ProductTritonNereid = 0x1305;
-    private const ushort ProductTritonPuck = 0x1304;
-    private const ushort ProductTritonWired = 0x1302;
-    private const ushort SteamControllerUsage = 0x0001;
-    private const ushort VendorNintendo = 1406;
-    private const ushort VendorSony = 1356;
-    // The Steam Controller exposes its controller state on a vendor-defined HID collection (usage page 0xFF00,
-    // usage 0x01), not a generic-desktop gamepad one, so it needs its own gate below. The receiver additionally
-    // exposes a management collection (usage 0x02) that carries no controller input and must not be opened.
-    private const ushort VendorUsagePage = 0xFF00;
-    private const ushort VendorValve = 10462;          // 0x28DE
-
     private static readonly TimeSpan RescanInterval = TimeSpan.FromSeconds(value: 1.5);
     private static readonly WaitReason RescanStopReason = new(Subsystem: "input", WaitsFor: "the gamepad rescan loop to stop");
 
@@ -102,32 +83,15 @@ public sealed class GamepadManager : IDisposable {
 
         return slot;
     }
-    private static IGamepadParser? CreateParser(IHidDevice hid) {
-        // Xbox pads flow through the acquisition source, not here.
-        if (
-            (VendorNintendo == hid.VendorId) &&
-            (ProductSwitchPro == hid.ProductId)
-        ) {
-            return new NintendoSwitchController(device: hid);
-        }
-
-        if (
-            (VendorSony == hid.VendorId) &&
-            (hid.ProductId is ProductDualSense or ProductDualSenseEdge)
-        ) {
-            return new DualSenseController(device: hid);
-        }
-
-        if (IsSteamControllerInputInterface(hid: hid)) {
-            return new SteamController(device: hid);
-        }
-
-        if (IsSteamControllerTritonInputInterface(hid: hid)) {
-            return new SteamControllerTriton(device: hid);
-        }
-
-        return null;
-    }
+    // Xbox pads flow through the acquisition source, not here.
+    private IGamepadParser? CreateParser(IHidDevice hid, GamepadType family) => family switch {
+        GamepadType.SwitchPro => new NintendoSwitchController(device: hid),
+        GamepadType.PlayStation5 => new DualSenseController(device: hid),
+        GamepadType.SteamController => new SteamController(device: hid),
+        GamepadType.SteamControllerTriton => new SteamControllerTriton(device: hid),
+        GamepadType.SteamDeck => new SteamDeckController(device: hid, diagnostics: m_diagnostics),
+        _ => null,
+    };
     private List<HidDeviceInfo> EnumerateControllerInterfaces() {
         var result = new List<HidDeviceInfo>();
 
@@ -141,53 +105,8 @@ public sealed class GamepadManager : IDisposable {
 
         return result;
     }
-    // A multi-slot wireless receiver exposes one vendor input collection per pairing slot, most of which may sit
-    // empty indefinitely. Those open DORMANT — no player slot, exempt from the streaming watchdog — and claim a
-    // player slot only when a controller actually streams through them. Opening them eagerly instead makes every
-    // empty slot flap forever (open → 5 s liveness fault → prune → reopen on the next rescan) while burning real
-    // player slots on phantoms.
-    private static bool IsDeferredActivationProduct(ushort vendorId, ushort productId) {
-        return (
-            (VendorValve == vendorId) &&
-            (productId is ProductSteamControllerDongle or ProductTritonPuck or ProductTritonNereid)
-        );
-    }
-    private static bool IsGamepadCollection(IHidDevice hid) {
-        const ushort GenericDesktopPage = 0x01;
-        const ushort JoystickUsage = 0x04;
-        const ushort GamepadUsage = 0x05;
-
-        return (
-            (hid.UsagePage == GenericDesktopPage) &&
-            ((hid.Usage == GamepadUsage) || (hid.Usage == JoystickUsage))
-        );
-    }
     private static bool IsKnownVendor(ushort vendorId) {
-        return (vendorId is VendorSony or VendorNintendo or VendorValve);
-    }
-    // The Steam Controller's input arrives on a vendor-defined collection that the generic gamepad gate rejects;
-    // accept it explicitly (a supported product's usage-0x01 vendor collection), and only it — the receiver's
-    // usage-0x02 management collection and the lizard keyboard/mouse collections are correctly left out.
-    private static bool IsSteamControllerInputInterface(IHidDevice hid) {
-        return (
-            (VendorValve == hid.VendorId) &&
-            IsSupportedSteamController(productId: hid.ProductId) &&
-            (VendorUsagePage == hid.UsagePage) &&
-            (SteamControllerUsage == hid.Usage)
-        );
-    }
-    // The 2026 "Triton" pad also arrives on the vendor input collection, but speaks a different control framing
-    // (feature reports under report id 1) and a richer input report, so it has its own parser and gate.
-    private static bool IsSteamControllerTritonInputInterface(IHidDevice hid) {
-        return (
-            (VendorValve == hid.VendorId) &&
-            (hid.ProductId is ProductTritonWired or ProductTritonBluetooth or ProductTritonPuck or ProductTritonNereid) &&
-            (VendorUsagePage == hid.UsagePage) &&
-            (SteamControllerUsage == hid.Usage)
-        );
-    }
-    private static bool IsSupportedSteamController(ushort productId) {
-        return (productId is ProductSteamControllerWired or ProductSteamControllerDongle);
+        return (vendorId is GamepadFamilyCatalog.VendorSony or GamepadFamilyCatalog.VendorNintendo or GamepadFamilyCatalog.VendorValve);
     }
     private bool IsTrackedLocked(string path) {
         foreach (var device in m_devices) {
@@ -218,31 +137,27 @@ public sealed class GamepadManager : IDisposable {
             return null;
         }
 
-        // A controller can expose several HID top-level collections (gamepad, audio, vendor); only the
-        // input-bearing one is opened. Standard pads use the generic-desktop gamepad/joystick collection;
-        // the Steam Controller uses a vendor collection, gated separately. Reject the rest so they never
-        // claim a player slot or a duplicate identity for the same physical device.
-        if (
-            !IsGamepadCollection(hid: hid) &&
-            !IsSteamControllerInputInterface(hid: hid) &&
-            !IsSteamControllerTritonInputInterface(hid: hid)
-        ) {
-            if (
-                (VendorValve == candidate.VendorId) &&
-                (VendorUsagePage == hid.UsagePage)
-            ) {
-                m_diagnostics?.Invoke($"[gamepad] Valve product=0x{candidate.ProductId:x4} vendor collection (usage 0x{hid.UsagePage:x4}/0x{hid.Usage:x4}) carries no controller input (management/secondary collection); skipping");
-            } else {
-                m_diagnostics?.Invoke($"[gamepad] vendor=0x{candidate.VendorId:x4} product=0x{candidate.ProductId:x4} skipped (usage 0x{hid.UsagePage:x2}/0x{hid.Usage:x2}, not a gamepad collection)");
-            }
+        // A controller can expose several HID top-level collections (gamepad, audio, vendor); only the input-bearing one
+        // is opened. Reject the rest so they never claim a player slot or a duplicate identity for the same physical
+        // device.
+        var family = GamepadFamilyCatalog.Classify(
+            productId: hid.ProductId,
+            vendorId: hid.VendorId
+        );
 
+        if (!GamepadFamilyCatalog.IsInputCollection(
+            family: family,
+            usage: hid.Usage,
+            usagePage: hid.UsagePage
+        )) {
+            m_diagnostics?.Invoke($"[gamepad] vendor=0x{candidate.VendorId:x4} product=0x{candidate.ProductId:x4} skipped (usage 0x{hid.UsagePage:x4}/0x{hid.Usage:x4} carries no controller input)");
             hid.Dispose();
             rejected = true;
 
             return null;
         }
 
-        var parser = CreateParser(hid: hid);
+        var parser = CreateParser(family: family, hid: hid);
 
         if (parser is null) {
             m_diagnostics?.Invoke($"[gamepad] HID vendor=0x{candidate.VendorId:x4} product=0x{candidate.ProductId:x4} (no parser yet)");
@@ -253,7 +168,11 @@ public sealed class GamepadManager : IDisposable {
         }
 
         return new PreparedCandidate(
-            deferActivation: IsDeferredActivationProduct(
+            // A receiver's empty slots open DORMANT — no player slot, exempt from the streaming watchdog — and claim a
+            // player slot only when a controller actually streams through them. Opening them eagerly instead makes every
+            // empty slot flap forever (open → 5 s liveness fault → prune → reopen on the next rescan) while burning real
+            // player slots on phantoms.
+            deferActivation: GamepadFamilyCatalog.IsReceiver(
                 productId: candidate.ProductId,
                 vendorId: candidate.VendorId
             ),
@@ -443,11 +362,12 @@ public sealed class GamepadManager : IDisposable {
 
                     device = new GamepadDevice(
                         activateOnStream: prepared.DeferActivation,
-                        // Content-addressed from the device path: the same physical port yields the same id across
-                        // reconnects (and restarts), so a controller that briefly drops keeps its identity, while
-                        // two identical controllers on different ports stay distinct.
+                        // Content-addressed from the transport's identity key, or the device path where that is one: the
+                        // same physical port yields the same id across reconnects (and restarts), so a controller that
+                        // briefly drops keeps its identity, while two identical controllers on different ports stay
+                        // distinct.
                         clock: m_clock,
-                        deviceId: InputDeviceId.FromKey(key: candidate.Path),
+                        deviceId: InputDeviceId.FromKey(key: (candidate.IdentityKey ?? candidate.Path)),
                         diagnostics: m_diagnostics,
                         hid: prepared.Hid,
                         parser: prepared.Parser,
@@ -614,8 +534,10 @@ public sealed class GamepadManager : IDisposable {
     /// (cleared first). Call once per frame from the command pipeline.
     /// </summary>
     /// <param name="buffer">The reusable buffer that receives one entry per device with pending data.</param>
+    /// <param name="acceptMotion">The player's motion preference for a stream outside system focus.
+    /// Called under the manager gate. Absent or false drains and discards both pose and angular velocity.</param>
     /// <exception cref="ArgumentNullException"><paramref name="buffer"/> is <see langword="null"/>.</exception>
-    public void Drain(List<GamepadDrain> buffer) {
+    public void Drain(List<GamepadDrain> buffer, Func<InputDeviceId, bool>? acceptMotion = null) {
         ArgumentNullException.ThrowIfNull(buffer);
 
         buffer.Clear();
@@ -650,6 +572,18 @@ public sealed class GamepadManager : IDisposable {
                     pressed: out var pressed,
                     released: out var released
                 )) {
+                    if (device.InputCapabilities.HasFlag(flag: GamepadInputCapabilities.MotionRequiresOptIn) &&
+                        (acceptMotion?.Invoke(arg: device.DeviceId) != true)) {
+                        gyro = default;
+                        latest = latest with {
+                            Accelerometer = default,
+                            Gyro = default,
+                            IsMotionSample = false,
+                            Orientation = System.Numerics.Quaternion.Identity,
+                            SensorTimestamp = 0u,
+                        };
+                    }
+
                     buffer.Add(item: new GamepadDrain(
                         DeviceId: device.DeviceId,
                         Gyro: gyro,
@@ -760,6 +694,20 @@ public sealed class GamepadManager : IDisposable {
             selector: static connection => connection.PlayerIndex,
             value: out playerIndex
         );
+    /// <summary>Resolves what a connected device is called: its family, or its product name when it has none.</summary>
+    /// <param name="deviceId">The device to resolve.</param>
+    /// <param name="name">The device's name when found.</param>
+    /// <returns><see langword="true"/> if a matching connected device exists; otherwise <see langword="false"/>.</returns>
+    public bool TryGetName(InputDeviceId deviceId, out string name) =>
+        TryGetValue(
+            deviceId: deviceId,
+            missing: string.Empty,
+            selector: static connection => connection.Name,
+            value: out name
+        );
+    /// <summary>Gets the controllers that are present but not read, or read with something missing, each with its
+    /// reason.</summary>
+    public IReadOnlyList<GamepadNotice> Notices => (m_acquisitionSource?.Notices ?? []);
     /// <summary>Resolves the controller family of a connected device (drives per-family UI glyphs).</summary>
     /// <param name="deviceId">The device to resolve.</param>
     /// <param name="type">The device's controller family when found.</param>
