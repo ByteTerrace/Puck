@@ -1,12 +1,27 @@
 ---
 name: agents
 description: >-
-  Use when handing coding work to another agent, taking over a relay, or
-  operating runs through puck agents or the Operator's puck_agent_* tools.
-  World agents belong to puck-world.
+  Use when leading coding agents or taking over as lead, handing work to
+  another agent, taking over a relay, or operating runs through puck agents or
+  the Operator's puck_agent_* tools. World agents belong to puck-world.
 ---
 
 # Passing coding work by relay
+
+## Leading, or taking over as lead
+
+Where a machine has a lead plan, it is `.claude/lead/plan.md` under the main
+checkout, untracked because it describes that machine: what is running, what
+is queued, what the owner decided, and how to pick up after a restart. Read it
+first, compare it with `puck agents status`, `puck lease status` and
+`git worktree list`, and keep it current. Runs, their trees and their hand-offs
+outlive a session. After a reboot a running leg reads `lost`: `send` resumes
+its session, and a fresh `relay` continues from its tree.
+
+The lead chooses how to split and staff the work. What has paid off here is
+measuring a problem before briefing it, reading the work early and often
+rather than its status, and trying a result in the states people meet (clean,
+edited, broken and new worktrees) before landing it.
 
 A different model brings fresh judgment to the same goal. A relay puts that
 judgment and the means to act on it in the same hands. The next agent owns
