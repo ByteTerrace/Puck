@@ -1281,7 +1281,7 @@
         {
           "Name": "release",
           "Description": "Make one player release for every platform from this checkout: assemble, publish as one tree, check, and sign.",
-          "Detail": "Assembles the player folder for this machine\u0027s runtime as \u0060puck assemble player\u0060 does, then every other platform\u0027s\n(linux-x64, win-x64) from the same build: the engine and the\nlauncher are published for it, and the worlds and caches, which no platform changes, are taken from the first.\nEach platform ships the baked meshes of the graphics backend it uses and of no other. The release tree in\n\u003Coutput\u003E/channel holds all of them under one manifest, each file compressed where that helps.\n\nThe release is refused, signed or not, when a platform is missing, was built from other sources (the commit and\nevery uncommitted build input) or ships another world, or when the sources changed while it was made. The\nchannel \u0027player\u0027 is the official one: only its confirmed root key may sign it, so a test\nrelease can never be taken for an official one.\n\npuck channel release worlds/official --test --output .tmp/release\npuck channel serve --tree .tmp/release/channel --lan\n\nWindows makes both platforms; Linux cannot make the Windows one, whose shaders only Windows compiles.\n\nExit codes: 0 the release stands in \u003Coutput\u003E/channel; 1 a step failed or the platforms are not one release; 2 a\nrefusal (invalid arguments, another machine\u0027s platform, the lease not granted within --wait).",
+          "Detail": "Assembles the player folder for this machine\u0027s runtime as \u0060puck assemble player\u0060 does, then every other platform\u0027s\n(linux-x64, win-x64) from the same build: the engine and the\nlauncher are published for it, and the worlds and caches, which no platform changes, are taken from the first.\nEach platform ships the baked meshes of the graphics backend it uses and of no other. The release tree in\n\u003Coutput\u003E/channel holds all of them under one manifest, each file compressed where that helps.\n\nIt is refused before anything is built when the checkout lacks commits of --base, the branch everybody tests,\nunless --behind-ok; it then says so in its notes. Each release says its commit, how far behind --base it is and the\nbranches merged into it last: as it is made, in its notes, in each platform\u0027s player.json, and in every run\u0027s log.\n\nThe release is refused, signed or not, when a platform is missing, was built from other sources (the commit and\nevery uncommitted build input) or ships another world, or when the sources changed while it was made. The\nchannel \u0027player\u0027 is the official one: only its confirmed root key may sign it, so a test\nrelease can never be taken for an official one.\n\npuck channel release worlds/official --test --output .tmp/release\npuck channel serve --tree .tmp/release/channel --lan\n\nWindows makes both platforms; Linux cannot make the Windows one, whose shaders only Windows compiles.\n\nExit codes: 0 the release stands in \u003Coutput\u003E/channel; 1 a step failed or the platforms are not one release; 2 a\nrefusal (invalid arguments, another machine\u0027s platform, the lease not granted within --wait).",
           "Runs": true,
           "Aliases": [],
           "Arguments": [
@@ -1400,9 +1400,24 @@
             },
             {
               "Name": "--notes",
-              "Description": "The release notes.",
+              "Description": "The release notes. The line saying what the release is made from follows them.",
               "Min": 1,
               "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--base",
+              "Description": "The branch the release must contain all of. Absent, the integration branch: the one the main checkout holds.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--behind-ok",
+              "Description": "Make the release although the checkout lacks commits of --base, which it then says wherever it names itself.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
               "Aliases": []
             },
             {
