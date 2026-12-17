@@ -3,7 +3,7 @@ using Puck.Testing;
 
 using Xunit;
 
-namespace Puck.Cli.Runs.Tests;
+namespace Puck.Cli.Harness.Tests;
 
 /// <summary>
 /// Proves <see cref="CanaryManifestLoader"/> against a synthetic repository tree — no dependency on the real
