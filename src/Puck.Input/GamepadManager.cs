@@ -534,10 +534,10 @@ public sealed class GamepadManager : IDisposable {
     /// (cleared first). Call once per frame from the command pipeline.
     /// </summary>
     /// <param name="buffer">The reusable buffer that receives one entry per device with pending data.</param>
-    /// <param name="acceptSharedMotion">The player's motion preference for a stream outside system focus.
+    /// <param name="acceptMotion">The player's motion preference for a stream outside system focus.
     /// Called under the manager gate. Absent or false drains and discards both pose and angular velocity.</param>
     /// <exception cref="ArgumentNullException"><paramref name="buffer"/> is <see langword="null"/>.</exception>
-    public void Drain(List<GamepadDrain> buffer, Func<InputDeviceId, bool>? acceptSharedMotion = null) {
+    public void Drain(List<GamepadDrain> buffer, Func<InputDeviceId, bool>? acceptMotion = null) {
         ArgumentNullException.ThrowIfNull(buffer);
 
         buffer.Clear();
@@ -572,8 +572,8 @@ public sealed class GamepadManager : IDisposable {
                     pressed: out var pressed,
                     released: out var released
                 )) {
-                    if (device.InputCapabilities.HasFlag(flag: GamepadInputCapabilities.SharedMotion) &&
-                        (acceptSharedMotion?.Invoke(arg: device.DeviceId) != true)) {
+                    if (device.InputCapabilities.HasFlag(flag: GamepadInputCapabilities.MotionRequiresOptIn) &&
+                        (acceptMotion?.Invoke(arg: device.DeviceId) != true)) {
                         gyro = default;
                         latest = latest with {
                             Accelerometer = default,

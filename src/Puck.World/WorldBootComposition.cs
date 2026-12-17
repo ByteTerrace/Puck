@@ -1860,7 +1860,7 @@ public static class WorldBootComposition {
                 var focus = sp.GetRequiredService<IInputFocus>();
 
                 return new InputArbiter(
-                    acceptSharedMotion: device => (focus.IsActiveFor(device) && (roster.Seat(slot: roster.MappedSlot(device))?.MotionControlsActive == true)),
+                    acceptMotion: device => (focus.IsActiveFor(device) && (roster.Seat(slot: roster.MappedSlot(device))?.MotionControlsActive == true)),
                     manager: sp.GetRequiredService<GamepadManager>()
                 );
             });

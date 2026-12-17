@@ -45,7 +45,7 @@ public sealed class KernelLawTests {
         }
         /// <summary>The state of the one pad with a name, at rest while there is none.</summary>
         public GamepadState State(string name, bool motionEnabled = false) {
-            Manager.Drain(acceptSharedMotion: _ => motionEnabled, buffer: m_drained);
+            Manager.Drain(acceptMotion: _ => motionEnabled, buffer: m_drained);
 
             foreach (var drain in m_drained) {
                 if (Manager.TryGetName(deviceId: drain.DeviceId, name: out var found) && (found == name)) {
@@ -146,7 +146,8 @@ public sealed class KernelLawTests {
             what: "the held buttons"
         );
         Assert.Single(collection: machine.Manager.ConnectedDevices());
-        Assert.Equal(expected: float.DegreesToRadians(degrees: 1000f), actual: machine.State(name: "SteamDeck").Gyro.Y, precision: 2);
+        Assert.Equal(expected: Vector3.Zero, actual: machine.State(name: "SteamDeck").Gyro);
+        Assert.Equal(expected: float.DegreesToRadians(degrees: 1000f), actual: machine.State(motionEnabled: true, name: "SteamDeck").Gyro.Y, precision: 2);
 
         // The release reached the device through the kernel as SDL and hid-steam frame it: the command first, no report id.
         lock (deck.FeatureWrites) {

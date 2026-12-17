@@ -87,7 +87,9 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     /// <inheritdoc />
     public GamepadInputCapabilities InputCapabilities => (
         (m_map.HasAnalogTriggers ? GamepadInputCapabilities.AnalogTriggers : GamepadInputCapabilities.None) |
-        ((m_motion is null) ? GamepadInputCapabilities.None : (GamepadInputCapabilities.Gyro | GamepadInputCapabilities.SharedMotion))
+        ((m_motion is null) ? GamepadInputCapabilities.None : GamepadInputCapabilities.Gyro) |
+        // A drain can still hold the link's last sample when the link goes away.
+        ((Pad.Family == GamepadType.SteamDeck) ? GamepadInputCapabilities.MotionRequiresOptIn : GamepadInputCapabilities.None)
     );
     /// <inheritdoc />
     public bool IsFaulted => m_faulted;

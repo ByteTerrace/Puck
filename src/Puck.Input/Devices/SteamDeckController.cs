@@ -85,7 +85,7 @@ public sealed class SteamDeckController : IGamepadParser, IRumbleParser, ITrackp
     /// <inheritdoc />
     public GamepadInputCapabilities InputCapabilities => (
         GamepadInputCapabilities.Gyro | GamepadInputCapabilities.AnalogTriggers |
-        ((m_device.WriteScope == HidWriteScope.All) ? GamepadInputCapabilities.None : GamepadInputCapabilities.SharedMotion)
+        GamepadInputCapabilities.MotionRequiresOptIn
     );
     /// <inheritdoc />
     /// <remarks>Linux repeats a running rumble at this period, and Steam sends no faster.</remarks>

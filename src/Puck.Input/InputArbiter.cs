@@ -35,19 +35,19 @@ public sealed class InputArbiter : IInputArbiter {
     private readonly Lock m_gate = new();
 
     private readonly GamepadManager m_manager;
-    private readonly Func<InputDeviceId, bool>? m_acceptSharedMotion;
+    private readonly Func<InputDeviceId, bool>? m_acceptMotion;
 
     private ulong? m_drainedFrame;
 
     /// <summary>Initializes a new instance of the <see cref="InputArbiter"/> class.</summary>
     /// <param name="manager">The manager this arbiter is the sole drainer of.</param>
-    /// <param name="acceptSharedMotion">Whether the device's seat opted in to motion outside system focus.</param>
+    /// <param name="acceptMotion">Whether the device's seat opted in to motion outside system focus.</param>
     /// <exception cref="ArgumentNullException"><paramref name="manager"/> is <see langword="null"/>.</exception>
-    public InputArbiter(GamepadManager manager, Func<InputDeviceId, bool>? acceptSharedMotion = null) {
+    public InputArbiter(GamepadManager manager, Func<InputDeviceId, bool>? acceptMotion = null) {
         ArgumentNullException.ThrowIfNull(manager);
 
         m_manager = manager;
-        m_acceptSharedMotion = acceptSharedMotion;
+        m_acceptMotion = acceptMotion;
     }
 
     /// <inheritdoc/>
@@ -69,7 +69,7 @@ public sealed class InputArbiter : IInputArbiter {
             }
 
             m_drainedFrame = frameKey;
-            m_manager.Drain(acceptSharedMotion: m_acceptSharedMotion, buffer: m_drainBuffer);
+            m_manager.Drain(acceptMotion: m_acceptMotion, buffer: m_drainBuffer);
         }
     }
 }

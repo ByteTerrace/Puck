@@ -37,7 +37,7 @@ public sealed class GamepadLifecycleLawTests {
 
         public void Dispose() => Manager.Dispose();
         public IReadOnlyList<GamepadDrain> Drain() {
-            Manager.Drain(acceptSharedMotion: _ => MotionEnabled, buffer: m_drained);
+            Manager.Drain(acceptMotion: _ => MotionEnabled, buffer: m_drained);
 
             return [.. m_drained];
         }

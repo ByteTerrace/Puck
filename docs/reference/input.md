@@ -285,7 +285,7 @@ Steam can turn the sensors off. The link requests samples when all six axes
 read zero, at most once every four seconds. A Steam or quick-access press clears
 pending motion and pauses samples and pulses until the button is released and
 the virtual pad moves from rest. A menu opened by touch need not leave any
-signal. The manager therefore drains and discards shared gyro, acceleration
+signal. On both Deck paths the manager drains and discards gyro, acceleration
 and orientation by default. Only a focused seat that explicitly enabled
 motion (`player.motion.controls`) admits them. After opt-in, a touch menu
 without a focus change is still invisible to the game.
