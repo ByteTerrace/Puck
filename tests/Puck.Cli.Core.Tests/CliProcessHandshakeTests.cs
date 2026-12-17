@@ -5,6 +5,25 @@ namespace Puck.Cli.Core.Tests;
 
 public sealed class CliProcessHandshakeTests {
     [Fact]
+    public async Task CheckedCallsReturnOnlySuccessfulOutputAndNameAFailedExitWithoutEchoingStdout() {
+        var token = TestContext.Current.CancellationToken;
+        var (reader, arguments) = Reader();
+        var text = await CliProcess.RunCheckedAsync(fileName: reader, arguments: arguments, capture: true,
+            input: "\nanswer\n", cancellationToken: token, timeout: TimeSpan.FromSeconds(seconds: 15));
+
+        Assert.Equal(expected: "answer", actual: text.TrimEnd());
+
+        string[] failing = (OperatingSystem.IsWindows()
+            ? ["-NoProfile", "-NonInteractive", "-Command", "[Console]::WriteLine('private'); [Console]::Error.WriteLine('diagnostic'); exit 7"]
+            : ["-c", "echo private; echo diagnostic >&2; exit 7"]);
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(testCode: () => CliProcess.RunCheckedAsync(
+            fileName: reader, arguments: failing, capture: true, cancellationToken: token, timeout: TimeSpan.FromSeconds(seconds: 15)));
+
+        Assert.Contains(expectedSubstring: "7", actualString: failure.Message);
+        Assert.Contains(expectedSubstring: "diagnostic", actualString: failure.Message);
+        Assert.DoesNotContain(expectedSubstring: "private", actualString: failure.Message);
+    }
+    [Fact]
     public void StreamedOutputStillReleasesContinuationWithoutRetainingTheTranscript() {
         var (executable, arguments) = Reader();
         var observed = new List<CliProcessOutputLine>();

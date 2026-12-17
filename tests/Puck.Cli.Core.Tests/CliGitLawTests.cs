@@ -10,6 +10,26 @@ public sealed class CliGitLawTests {
     private const string EmptyBlob = "e69de29bb2d1d6434b8b29ae775ad8c2e48c5391";
     private const string OpenInput = "parent keeps standard input open";
 
+    [Fact]
+    public void TheDiffReportsAddedLinesAcrossHunksAndOmitsPureDeletions() {
+        using var checkout = new GitScratchCheckout();
+
+        checkout.Write(name: "code.cs", text: "start\nunchanged\nend\n");
+        checkout.Write(name: "shorter.cs", text: "keep\nremove\n");
+        checkout.Write(name: "single.cs", text: "unchanged\n");
+        var basis = checkout.Commit(message: "before");
+        // The diff's added line starts with +++ and a space, just like a file header.
+        checkout.Write(name: "code.cs", text: "start\n++ count;\nunchanged\nmore\nlast\nend\n");
+        checkout.Write(name: "shorter.cs", text: "keep\n");
+        checkout.Write(name: "single.cs", text: "unchanged\nadded\n");
+
+        Assert.True(condition: CliGitDiff.TryReadAdded(repository: checkout.Root, baseRevision: basis,
+            head: null, pathspec: "*.cs", added: out var added, reason: out var reason), userMessage: reason);
+        Assert.DoesNotContain(expected: "shorter.cs", collection: added.Keys);
+        Assert.Equal(expected: [new CliGitDiff.LineRange(2, 2)], actual: added["single.cs"]);
+        Assert.Equal(expected: [new CliGitDiff.LineRange(2, 2), new CliGitDiff.LineRange(4, 5)], actual: added["code.cs"]);
+    }
+
     // The child is a real caller of CliGit whose operating-system stdin stays open throughout the verdict. An
     // ordinary test runner can start with stdin already closed, which would let the inherited-input defect pass.
     [Fact]
