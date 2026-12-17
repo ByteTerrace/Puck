@@ -1,0 +1,344 @@
+using System.CommandLine;
+using System.Runtime.CompilerServices;
+
+namespace Puck.Cli;
+
+/// <summary>
+/// A retired <c>puck</c> verb or sub-verb and what replaced it, so callers arriving with stale commands are refused with
+/// the current command rather than an unexplained unknown-verb error.
+/// </summary>
+/// <param name="Retired">The retired command path tokens after <c>puck</c>, such as <c>["docs", "links"]</c>.</param>
+/// <param name="Replacement">The replacement command path tokens after <c>puck</c>, or <see langword="null"/> when the
+/// verb was removed without a direct replacement.</param>
+/// <param name="Note">Optional short guidance printed after the replacement or removal sentence.</param>
+public sealed record CliRetiredVerb(string[] Retired, string[]? Replacement, string? Note = null);
+/// <summary>
+/// First-guess guidance for <c>puck</c> invocations: retired-verb refusals pointing to their replacements, and hints
+/// for misspelled or foreign options and subcommands.
+/// </summary>
+public static class CliGuidance {
+    [SideTable(reason: "attaches the retired-verb registry to the composed RootCommand")]
+    private static readonly ConditionalWeakTable<RootCommand, IReadOnlyList<CliRetiredVerb>> RetiredTables = [];
+    [SideTable(reason: "attaches per-command foreign-option hints")]
+    private static readonly ConditionalWeakTable<Command, Dictionary<string, string>> OptionHints = [];
+    [SideTable(reason: "attaches per-command foreign-subcommand hints")]
+    private static readonly ConditionalWeakTable<Command, Dictionary<string, string>> SubcommandHints = [];
+    private static readonly (string[] Foreign, string Target, string Hint)[] CrossVerbOptionHints = [
+        (["-o", "--out", "--out-dir", "--output-directory", "--output-file"], "--output", "Use '--output' instead."),
+        (["--verify", "--dry-run", "--what-if"], "--check", "Use '--check' instead."),
+        (["--concurrency", "-j"], "--jobs", "Use '--jobs' instead."),
+        (["--timeout"], "--timeout-seconds", "Use '--timeout-seconds' instead."),
+        (["--timeout"], "--wait", "Use '--wait' (seconds) instead."),
+        (["--files"], "--file-list", "Use '--file-list' instead."),
+        (["--format"], "--json", "Use '--json' for machine-readable output."),
+        (["--limit"], "--max-results", "Use '-M' / '--max-results' instead."),
+        (["--limit"], "--top", "Use '--top' instead."),
+        (["-q"], "--quiet", "Use '--quiet' instead."),
+        (["-i"], "--ignore-case", "Use '--ignore-case' instead."),
+        (["-n"], "--name", "Use '--name' instead."),
+        (["-V"], "--version", "Use '--version' instead."),
+    ];
+
+    /// <summary>Registers guidance on <paramref name="command"/> for foreign or expected option spellings that do not
+    /// exist on this command.</summary>
+    /// <param name="command">The command to attach the hints to.</param>
+    /// <param name="hint">The hint text printed when one of <paramref name="foreignOptions"/> is typed.</param>
+    /// <param name="foreignOptions">Option tokens (with leading dashes) that trigger <paramref name="hint"/>.</param>
+    /// <returns><paramref name="command"/>.</returns>
+    public static Command HintOption(this Command command, string hint, params string[] foreignOptions) {
+        var map = OptionHints.GetValue(key: command, createValueCallback: static _ => new Dictionary<string, string>(comparer: StringComparer.Ordinal));
+
+        foreach (var token in foreignOptions) {
+            map[token] = hint;
+        }
+
+        return command;
+    }
+    /// <summary>Registers guidance on <paramref name="command"/> for foreign or expected subcommand names that do not
+    /// exist on this command.</summary>
+    /// <param name="command">The command to attach the hints to.</param>
+    /// <param name="hint">The hint text printed when one of <paramref name="foreignSubcommands"/> is typed.</param>
+    /// <param name="foreignSubcommands">Subcommand names that trigger <paramref name="hint"/>.</param>
+    /// <returns><paramref name="command"/>.</returns>
+    public static Command HintSubcommand(this Command command, string hint, params string[] foreignSubcommands) {
+        var map = SubcommandHints.GetValue(key: command, createValueCallback: static _ => new Dictionary<string, string>(comparer: StringComparer.Ordinal));
+
+        foreach (var name in foreignSubcommands) {
+            map[name] = hint;
+        }
+
+        return command;
+    }
+
+    internal static void RegisterRetired(RootCommand root, IReadOnlyList<CliRetiredVerb> retired) =>
+        RetiredTables.AddOrUpdate(key: root, value: retired);
+
+    /// <summary>Checks whether <paramref name="args"/> invokes a retired verb registered on <paramref name="root"/>, and
+    /// formats the refusal naming its replacement.</summary>
+    /// <param name="args">The raw command-line arguments.</param>
+    /// <param name="root">The composed root command.</param>
+    /// <param name="message">The refusal message when a retired verb matched.</param>
+    /// <returns><see langword="true"/> when <paramref name="args"/> targets a retired verb; otherwise
+    /// <see langword="false"/>.</returns>
+    public static bool TryMatchRetired(string[] args, RootCommand root, out string message) {
+        message = string.Empty;
+
+        if (!RetiredTables.TryGetValue(key: root, value: out var retired) || (retired.Count == 0)) {
+            return false;
+        }
+
+        var leading = new List<string>();
+
+        foreach (var arg in args) {
+            if (arg.StartsWith(value: '-')) {
+                break;
+            }
+
+            leading.Add(item: arg);
+        }
+
+        if (leading.Count == 0) {
+            return false;
+        }
+
+        CliRetiredVerb? best = null;
+
+        foreach (var entry in retired) {
+            if ((entry.Retired.Length > leading.Count) || ((best is not null) && (entry.Retired.Length <= best.Retired.Length))) {
+                continue;
+            }
+
+            var matches = true;
+
+            for (var i = 0; (i < entry.Retired.Length); i++) {
+                if (!string.Equals(a: leading[i], b: entry.Retired[i], comparisonType: StringComparison.Ordinal)) {
+                    matches = false;
+                    break;
+                }
+            }
+
+            if (matches && IsRetiredPath(root: root, tokens: entry.Retired)) {
+                best = entry;
+            }
+        }
+
+        if (best is null) {
+            return false;
+        }
+
+        var oldCommand = $"{CliHelp.ToolName} {string.Join(separator: ' ', values: best.Retired)}";
+
+        if (best.Replacement is { } replacement) {
+            var newCommand = $"{CliHelp.ToolName} {string.Join(separator: ' ', values: replacement)}";
+            var note = (string.IsNullOrWhiteSpace(value: best.Note) ? string.Empty : $" {best.Note}");
+
+            message = $"{oldCommand} was replaced by '{newCommand}'.{note}\nRun '{newCommand} --help' for usage.";
+        } else {
+            var note = (string.IsNullOrWhiteSpace(value: best.Note) ? string.Empty : $" {best.Note}");
+
+            message = $"{oldCommand} was removed.{note}";
+        }
+
+        return true;
+    }
+
+    // Ensures a retired-verb entry only matches when it is genuinely absent from the active tree and cannot shadow a
+    // positional argument of an active leaf verb.
+    private static bool IsRetiredPath(RootCommand root, string[] tokens) {
+        Command current = root;
+
+        foreach (var token in tokens) {
+            var next = current.Subcommands.FirstOrDefault(predicate: sub => string.Equals(a: sub.Name, b: token, comparisonType: StringComparison.Ordinal));
+
+            if (next is null) {
+                return (current.Subcommands.Count > 0);
+            }
+
+            current = next;
+        }
+
+        return false;
+    }
+
+    /// <summary>Returns guidance for an unrecognized option <paramref name="token"/> on <paramref name="command"/>:
+    /// a per-command foreign-option hint, a cross-verb option mapping when <paramref name="command"/> carries the target
+    /// option, or the nearest option spelling.</summary>
+    /// <param name="command">The command being parsed.</param>
+    /// <param name="token">The option token that failed to match.</param>
+    /// <returns>A short hint sentence, or <see cref="string.Empty"/> when nothing matches closely.</returns>
+    public static string OptionHint(Command command, string token) {
+        var lookup = ((token.IndexOf(value: '=') is > 0 and var eq)
+            ? token[..eq]
+            : token);
+
+        if (OptionHints.TryGetValue(key: command, value: out var custom) && custom.TryGetValue(key: lookup, value: out var customHint)) {
+            return customHint;
+        }
+
+        foreach (var (foreign, target, hint) in CrossVerbOptionHints) {
+            if (foreign.Contains(value: lookup, comparer: StringComparer.Ordinal) && HasVisibleOption(command: command, spelling: target)) {
+                return hint;
+            }
+        }
+
+        return NearestOptionHint(command: command, token: lookup);
+    }
+    /// <summary>Returns guidance for an unrecognized subcommand <paramref name="token"/> on <paramref name="command"/>.</summary>
+    /// <param name="command">The command carrying subcommands.</param>
+    /// <param name="token">The unrecognized token.</param>
+    /// <param name="commandPrefix">The display prefix of <paramref name="command"/> (such as <c>"puck"</c> or
+    /// <c>"puck lease"</c>).</param>
+    /// <returns>A hint naming a close subcommand or listing available subcommands on non-root commands.</returns>
+    public static string SubcommandHint(Command command, string token, string commandPrefix) {
+        if (SubcommandHints.TryGetValue(key: command, value: out var custom) && custom.TryGetValue(key: token, value: out var customHint)) {
+            return customHint;
+        }
+
+        var typed = token.ToLowerInvariant();
+        string? best = null;
+        var bestDist = int.MaxValue;
+        var bestIsPrefix = false;
+
+        foreach (var subcommand in command.Subcommands.Where(predicate: static s => !s.Hidden)) {
+            var candidate = subcommand.Name;
+            var dist = DamerauLevenshtein(source: typed, target: candidate.ToLowerInvariant());
+            var isPrefix = ((typed.Length >= 3) && candidate.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: typed));
+            var maxDist = ((candidate.Length >= 7) ? 3 : 2);
+
+            if ((dist > maxDist) && !isPrefix) {
+                continue;
+            }
+
+            if (IsBetterCandidate(best: best, bestDist: bestDist, bestIsPrefix: bestIsPrefix, candidate: candidate, dist: dist, isPrefix: isPrefix)) {
+                best = candidate;
+                bestDist = dist;
+                bestIsPrefix = isPrefix;
+            }
+        }
+
+        if (best is not null) {
+            return $"Did you mean '{commandPrefix} {best}'?";
+        }
+
+        return ((command is RootCommand) ? string.Empty : AvailableSubcommands(command: command));
+    }
+    /// <summary>Lists the visible subcommands of <paramref name="command"/> when it is a non-root group command.</summary>
+    /// <param name="command">The command to inspect.</param>
+    /// <returns>A sentence listing available subcommands, or <see cref="string.Empty"/> for the root or a leaf.</returns>
+    public static string AvailableSubcommands(Command command) {
+        if (command is RootCommand) {
+            return string.Empty;
+        }
+
+        var visible = command.Subcommands
+            .Where(predicate: static s => !s.Hidden)
+            .Select(selector: static s => s.Name)
+            .Order(comparer: StringComparer.Ordinal)
+            .ToArray();
+
+        return ((visible.Length == 0)
+            ? string.Empty
+            : $"Available subcommands: {string.Join(separator: ", ", values: visible)}.");
+    }
+
+    private static bool HasVisibleOption(Command command, string spelling) =>
+        command.Options.Any(predicate: option => (!option.Hidden && (string.Equals(a: option.Name, b: spelling, comparisonType: StringComparison.Ordinal) || option.Aliases.Any(predicate: alias => string.Equals(a: alias, b: spelling, comparisonType: StringComparison.Ordinal)))));
+    private static string NearestOptionHint(Command command, string token) {
+        var candidates = command.Options
+            .Where(predicate: static option => !option.Hidden)
+            .SelectMany(selector: static option => option.Aliases.Prepend(element: option.Name))
+            .Where(predicate: static spelling => !string.Equals(a: spelling, b: "-?", comparisonType: StringComparison.Ordinal))
+            .Distinct(comparer: StringComparer.Ordinal)
+            .ToList();
+
+        if ((token.Length == 2) && token.StartsWith(value: '-') && (token[1] != '-')) {
+            var caseMatch = candidates.FirstOrDefault(predicate: candidate => ((candidate.Length == 2) && string.Equals(a: candidate, b: token, comparisonType: StringComparison.OrdinalIgnoreCase)));
+
+            return ((caseMatch is null) ? string.Empty : $"Did you mean '{caseMatch}'?");
+        }
+
+        var typedBody = token.TrimStart(trimChar: '-').ToLowerInvariant();
+
+        if (typedBody.Length == 0) {
+            return string.Empty;
+        }
+
+        string? best = null;
+        var bestDist = int.MaxValue;
+        var bestIsPrefix = false;
+
+        foreach (var candidate in candidates) {
+            var candidateBody = candidate.TrimStart(trimChar: '-');
+
+            if (candidateBody.Length <= 1) {
+                continue;
+            }
+
+            var dist = DamerauLevenshtein(source: typedBody, target: candidateBody.ToLowerInvariant());
+            var isPrefix = ((typedBody.Length >= 4) && candidateBody.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: typedBody));
+            var maxDist = ((candidateBody.Length >= 7) ? 3 : 2);
+
+            if ((dist > maxDist) && !isPrefix) {
+                continue;
+            }
+
+            if (IsBetterCandidate(best: best, bestDist: bestDist, bestIsPrefix: bestIsPrefix, candidate: candidate, dist: dist, isPrefix: isPrefix)) {
+                best = candidate;
+                bestDist = dist;
+                bestIsPrefix = isPrefix;
+            }
+        }
+
+        return ((best is null) ? string.Empty : $"Did you mean '{best}'?");
+    }
+    private static bool IsBetterCandidate(string? best, int bestDist, bool bestIsPrefix, string candidate, int dist, bool isPrefix) {
+        if (best is null) {
+            return true;
+        }
+        if (dist != bestDist) {
+            return (dist < bestDist);
+        }
+        if (isPrefix != bestIsPrefix) {
+            return isPrefix;
+        }
+        if (candidate.Length != best.Length) {
+            return (candidate.Length < best.Length);
+        }
+
+        return (string.CompareOrdinal(strA: candidate, strB: best) < 0);
+    }
+    private static int DamerauLevenshtein(string source, string target) {
+        var n = source.Length;
+        var m = target.Length;
+
+        if (n == 0) { return m; }
+        if (m == 0) { return n; }
+
+        var d = new int[(n + 1), (m + 1)];
+
+        for (var i = 0; (i <= n); i++) { d[i, 0] = i; }
+        for (var j = 0; (j <= m); j++) { d[0, j] = j; }
+
+        for (var i = 1; (i <= n); i++) {
+            for (var j = 1; (j <= m); j++) {
+                var cost = ((source[(i - 1)] == target[(j - 1)]) ? 0 : 1);
+                var min = Math.Min(
+                    val1: Math.Min(val1: (d[(i - 1), j] + 1), val2: (d[i, (j - 1)] + 1)),
+                    val2: (d[(i - 1), (j - 1)] + cost)
+                );
+
+                if (
+                    (i > 1) && (j > 1) &&
+                    (source[(i - 1)] == target[(j - 2)]) &&
+                    (source[(i - 2)] == target[(j - 1)])
+                ) {
+                    min = Math.Min(val1: min, val2: (d[(i - 2), (j - 2)] + cost));
+                }
+
+                d[i, j] = min;
+            }
+        }
+
+        return d[n, m];
+    }
+}

@@ -16,7 +16,29 @@ public static class CliHelp {
 
     [SideTable(reason: "attaches the detail text its author wrote to each command")]
     private static readonly ConditionalWeakTable<Command, Func<string>> Details = [];
+    [SideTable(reason: "attaches leading example invocations to each command")]
+    private static readonly ConditionalWeakTable<Command, string[]> ExampleTable = [];
 
+    /// <summary>Attaches working example invocations printed at the top of <paramref name="command"/>'s own help,
+    /// before <c>Usage:</c>.</summary>
+    /// <param name="command">The command the examples belong to.</param>
+    /// <param name="examples">Complete <c>puck ...</c> invocations.</param>
+    /// <returns><paramref name="command"/>.</returns>
+    public static Command Examples(this Command command, params string[] examples) {
+        ExampleTable.AddOrUpdate(key: command, value: examples);
+
+        return command;
+    }
+    /// <summary>Gets the examples attached to <paramref name="command"/>, or <see langword="null"/>.</summary>
+    /// <param name="command">The command to read.</param>
+    /// <returns>The example invocations, or <see langword="null"/> when none were attached.</returns>
+    public static IReadOnlyList<string>? ExamplesOf(Command command) => (ExampleTable.TryGetValue(
+        key: command,
+        value: out var examples
+    )
+        ? examples
+        : null
+    );
     /// <summary>Attaches the detail <paramref name="command"/>'s own help prints after its options, under
     /// <c>Details:</c>.</summary>
     /// <param name="command">The command the detail belongs to.</param>
@@ -81,6 +103,8 @@ public static class CliHelp {
             var prefix = ("  " + RootCommand.ExecutableName);
             var lines = buffer.ToString().ReplaceLineEndings(replacementText: "\n").TrimEnd(trimChar: '\n').Split('\n');
             var inUsage = false;
+            var examples = ExamplesOf(command: parseResult.CommandResult.Command);
+            var wroteExamples = false;
 
             foreach (var line in lines) {
                 var text = line;
@@ -94,6 +118,21 @@ public static class CliHelp {
                         b: "Usage:",
                         comparisonType: StringComparison.Ordinal
                     );
+
+                    if (
+                        inUsage &&
+                        !wroteExamples &&
+                        (examples is { Count: > 0 })
+                    ) {
+                        wroteExamples = true;
+                        output.Write(value: "Examples:\n");
+
+                        foreach (var example in examples) {
+                            output.Write(value: $"  {example}\n");
+                        }
+
+                        output.Write(value: "\n");
+                    }
                 } else if (
                     inUsage &&
                     text.StartsWith(
