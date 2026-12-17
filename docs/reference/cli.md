@@ -5861,11 +5861,13 @@ queued or held, a nested or quiet one whatever quiet holds, because a current
 holder's process tree always finishes. A descendant that queued under its
 parent's lease and finds the parent gone queues for the lease itself.
 
-The lease root also records the lease protocol, `.claude/leases/protocol`: one
-integer, the highest `CliLease.Protocol` any CLI that queued there speaks. Every
+The first line of `.claude/leases/protocol` records the highest
+`CliLease.Protocol` any CLI that queued there speaks. Two further lines
+identify the build revision and checkout that recorded it. Every
 pass checks it under `admission.guard`. A CLI that speaks a higher protocol
-raises it; one that speaks a lower protocol refuses (exit 2), naming both
-protocols and the rebuild, withdraws its ticket and grants nothing, instead of
+raises it and fills in missing provenance on old single-line records.
+A CLI that speaks a lower protocol refuses (exit 2), naming both
+protocols and where to run `puck` when known, withdraws its ticket and grants nothing, instead of
 queuing beside CLIs that read the lease files differently, and `puck lease list`
 prints a `protocol:` line first while the mismatch lasts. The protocol is raised
 in any change to what the lease root's files mean (holders, tickets and their

@@ -146,17 +146,19 @@ public sealed class CliLeaseTests : IDisposable {
         using var lease = await taking.WaitAsync(TimeSpan.FromSeconds(seconds: 30), Token);
     }
     // Law: a CLI that speaks a lower lease protocol than the lease directory records refuses by name, naming both protocols
-    // and the rebuild, instead of queuing beside CLIs that read the files differently; `lease list` names the mismatch.
+    // and a compatible revision, instead of queuing beside CLIs that read the files differently.
     [Fact]
     public async Task ALowerProtocolCliIsRefusedByNameAndQueuesNothing() {
         Directory.CreateDirectory(path: m_root);
-        File.WriteAllText(Path.Combine(path1: m_root, path2: "protocol"), ((CliLease.Protocol + 1).ToString(provider: CultureInfo.InvariantCulture) + "\n"));
+        File.WriteAllText(Path.Combine(path1: m_root, path2: "protocol"), ((CliLease.Protocol + 1).ToString(provider: CultureInfo.InvariantCulture) + "\nabc123\n/lane\n"));
         var refused = await Assert.ThrowsAsync<LeaseProtocolException>(async () => await Take(wait: TimeSpan.FromMinutes(minutes: 1)));
 
         Assert.Equal(((CliLease.Protocol + 1), CliLease.Protocol), (refused.Recorded, refused.Spoken));
         Assert.Contains($"lease protocol {(CliLease.Protocol + 1)}", refused.Message, StringComparison.Ordinal);
         Assert.Contains($"lease protocol {CliLease.Protocol}:", refused.Message, StringComparison.Ordinal);
-        Assert.Contains("rebuild the CLI", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("puck lease list", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("abc123", refused.Message, StringComparison.Ordinal);
+        Assert.Contains("/lane", refused.Message, StringComparison.Ordinal);
         Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.queue")));
         Assert.Equal((CliLease.Protocol + 1), CliLease.RecordedProtocol(root: m_root));
     }
@@ -168,10 +170,11 @@ public sealed class CliLeaseTests : IDisposable {
         var tick = TimeSpan.FromMilliseconds(milliseconds: 100);
 
         Directory.CreateDirectory(path: m_root);
-        File.WriteAllText(Path.Combine(path1: m_root, path2: "protocol"), "0\n");
+        File.WriteAllText(Path.Combine(path1: m_root, path2: "protocol"), $"{CliLease.Protocol - 1}\n");
         using var holder = await Take(holder: "holder");
 
         Assert.Equal(CliLease.Protocol, CliLease.RecordedProtocol(root: m_root));
+        Assert.Equal(3, File.ReadAllLines(path: Path.Combine(path1: m_root, path2: "protocol")).Length);
         var waiting = Take(wait: TimeSpan.FromMinutes(minutes: 10), clock: clock, holder: "waiting");
 
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
