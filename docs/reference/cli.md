@@ -239,6 +239,7 @@ a fallback is serving. A directly installed package retains its package version
 and build revision for candidate verification.
 
 On a miss the helper takes the shared build lease, checks the inputs again,
+forces a locked restore so changes to lock files alone take effect,
 publishes into a fresh directory and checks the inputs before making the
 entry visible. The first three lines of `.claude/leases/protocol` name the
 lease protocol, writer and checkout. A published writer adds its directory,
@@ -2283,11 +2284,8 @@ run still holds, and prunes the rest, under the per-user caches' one
 [retention policy](../contributing.md). A build directory left by a killed run is
 deleted after six hours.
 
-Every build restores first. NuGet's no-op check compares each closure
-project's restore inputs with the ones its last restore recorded. An unchanged
-closure therefore restores without another process, a written file, or a
-network request, while a closure that has gained a project or a package since
-its last restore is restored before it builds. A run that builds keeps the
+Every new World publication forces a locked restore, including when only
+a lock file changed. Reusing a stored build skips restore. A run that builds keeps the
 build's standard output and error in `Puck.World.build.log` in its own scratch
 run directory. A failed build's refusal quotes the output's first error lines,
 or its last lines when none is an error, and names that log. `puck test` keeps

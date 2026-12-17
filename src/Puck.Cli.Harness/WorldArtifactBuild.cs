@@ -19,10 +19,8 @@ namespace Puck.Cli;
 /// assembly changed.
 /// </para>
 /// <para>
-/// Every build restores. NuGet's no-op check compares each closure project's restore inputs with the hash its last
-/// restore recorded, so restoring an unchanged closure starts no process beyond the build's own, writes no file and
-/// makes no request, while a closure that gained a project or a package since its last restore is restored before it
-/// builds.
+/// A publish forces a locked restore so a change to a lock file alone cannot reuse a previous package graph.
+/// Reusing a published build needs no restore.
 /// </para>
 /// <para>
 /// A run that builds keeps the build's whole output in <c>Puck.World.build.log</c> inside the caller's log directory,

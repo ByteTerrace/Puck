@@ -74,6 +74,22 @@ public sealed class McpInteropTests {
 
         Assert.Contains("CliLease.cs:", references, StringComparison.Ordinal);
 
+        // A warm project.assets.json can satisfy NuGet's no-op check even after a lock-only edit.
+        // The publish must check the new lock instead of storing the old packages under its key.
+        var lockFile = Path.Combine(peer, "src/Puck.Cli.Tools/packages.lock.json");
+        var original = File.ReadAllText(lockFile);
+        var changed = JsonNode.Parse(original)!;
+        var framework = changed["dependencies"]!.AsObject().Single().Value!;
+
+        framework["puck.cli.source"]!["dependencies"]!["Missing.Dependency"] = "[1.0.0, )";
+        File.WriteAllText(lockFile, changed.ToJsonString());
+        var drift = await Puck.Abstractions.ChildProcess.RunAsync(fileName: launcher, arguments: ["--version"], workingDirectory: peer,
+            input: "", timeout: TimeSpan.FromMinutes(2), cancellationToken: Token);
+
+        Assert.Contains("NU1004", drift.Stderr, StringComparison.Ordinal);
+        Assert.Equal(CliExit.Refused, drift.ExitCode);
+        File.WriteAllText(lockFile, original);
+
         // Keep a published stand-in without fallback capability alive and named by the lease record.
         // Executing it would fail. The installed resolver must serve the recorded tool failure instead.
         var store = sources.Store;

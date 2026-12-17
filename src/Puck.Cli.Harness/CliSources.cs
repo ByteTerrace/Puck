@@ -22,8 +22,9 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
     /// fix to how a miss is resolved (<c>CliResolver</c>, <c>CliHost</c>, the engine's key): the lease record keeps
     /// naming a live older build until a holder with a higher capability replaces it, so an unraised fix never reaches a
     /// machine that still holds one. 1 runs the last build of a broken tree. 2 answers a worktree that has none, and
-    /// keys the engine without the declarations its own build regenerates. 3 also serves the Operator there.</summary>
-    public const int ResolverCapability = 3;
+    /// keys the engine without the declarations its own build regenerates. 3 also serves the Operator there.
+    /// 4 restores the packages named by the key even after a lock-only change.</summary>
+    public const int ResolverCapability = 4;
     public const string Project = "src/Puck.Cli.Tools/Puck.Cli.Tools.csproj";
     public const string EngineProject = "src/Puck.Cli/Puck.Cli.csproj";
     public const string Inputs = "build/cli.inputs";
