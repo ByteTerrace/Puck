@@ -1,6 +1,6 @@
 # Puck.Cli.Release
 
-Puck.Cli.Release holds the release and automation verbs: `artifacts`, `assemble` (its `player`, `host` and `browser` stages), `channel`, `deployment`, `silo`, `nuget`, `official` and `mcp`, and the `generate packages` product.
+Puck.Cli.Release holds the release and automation verbs: `artifacts`, `assemble` (its `player`, `host` and `browser` stages), `channel`, `deployment`, `silo`, `nuget`, `official`, the `generate packages` product and the Operator's engine language services. [Puck.Cli.Tools](../Puck.Cli.Tools/README.md) owns the `mcp` command and session.
 
 ## Documentation
 

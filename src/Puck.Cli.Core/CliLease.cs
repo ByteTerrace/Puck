@@ -248,26 +248,51 @@ public sealed class CliLease : IDisposable {
     /// recorded one.</summary>
     /// <param name="root">The shared lease directory.</param>
     /// <returns>The recorded protocol.</returns>
-    public static int RecordedProtocol(string root) =>
-        (((ReadLines(path: Path.Combine(path1: root, path2: ProtocolFile)) is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var recorded)) ? recorded : 0);
+    public static int RecordedProtocol(string root) => ProtocolOf(lines: ReadLines(path: Path.Combine(path1: root, path2: ProtocolFile)));
+
+    private static int ProtocolOf(string[]? lines) =>
+        (((lines is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var recorded)) ? recorded : 0);
+
+    private static bool NeedsResolver(string[]? lines, CliLeaseSpeaker build) =>
+        CliLeaseSpeaker.Read(lines: lines) is not { } named || named.LauncherProtocol < build.LauncherProtocol ||
+        ((named.LauncherProtocol == build.LauncherProtocol) && (named.ResolverCapability < build.ResolverCapability)) ||
+        named.PublishedKey(store: Path.GetDirectoryName(path: build.Directory)!) is null;
+
+    /// <summary>Offer the running publication to future misses, even when the invoking command never queues.
+    /// Only a lease request can raise the lease protocol. A busy guard or a read-only checkout defers the offer.</summary>
+    public static void OfferResolver(string root, string checkout) {
+        var lines = ReadLines(path: Path.Combine(path1: root, path2: ProtocolFile));
+
+        if ((ProtocolOf(lines: lines) != Protocol) || (CliRevision.LeaseSpeaker is not { } build) ||
+            !NeedsResolver(lines: lines, build: build) || checkout.Contains(value: '\n') || checkout.Contains(value: '\r')) { return; }
+        try {
+            using var admission = FileLock.TryAcquire(path: Path.Combine(path1: root, path2: AdmissionGuard));
+
+            if (admission is not null) {
+                AgreeOnProtocol(root: root, checkout: PuckPaths.Slashed(path: checkout), offerOnly: true);
+            }
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            // This command needs no lease. A later launch can offer the same publication.
+        }
+    }
 
     /// <summary>Refuses a lease root a newer CLI has stamped, and raises an older stamp to this CLI's protocol. Called only under
     /// <see cref="AdmissionGuard"/>, so a raise and every grant under the old protocol are ordered.
     /// <para>The record's lines are the protocol, the revision and checkout of a CLI speaking it, and, when that CLI runs
     /// from a published build, its directory and launcher protocol. For the same lease protocol keep the live build
     /// with the newest resolver. An old resolver cannot build a checkout requiring a newer launcher.</para></summary>
-    private static void AgreeOnProtocol(string root, string checkout) {
+    private static void AgreeOnProtocol(string root, string checkout, bool offerOnly = false) {
         var path = Path.Combine(path1: root, path2: ProtocolFile);
         var lines = ReadLines(path: path);
-        var recorded = ((lines is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var number)) ? number : 0;
+        var recorded = ProtocolOf(lines: lines);
 
+        if (offerOnly && (recorded != Protocol)) { return; }
         if (recorded > Protocol) { throw new LeaseProtocolException(recorded: recorded, root: root, spoken: Protocol); }
         var build = CliRevision.LeaseSpeaker;
 
         // Backfill a legacy record even if the protocol itself did not change.
         if ((recorded < Protocol) || (lines is not [_, _, _, ..]) ||
-            ((build is not null) && (CliLeaseSpeaker.Read(lines: lines) is not { } named || named.LauncherProtocol < build.LauncherProtocol ||
-                named.PublishedKey(store: Path.GetDirectoryName(path: build.Directory)!) is null))) {
+            ((build is not null) && NeedsResolver(lines: lines, build: build))) {
             var stamp = BuildStamp.Running;
 
             WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n{build?.Lines}", path: path);

@@ -50,7 +50,13 @@ public static partial class CliProjectBuild {
     /// <param name="nodes">The MSBuild nodes the build runs projects on: two for a build that may run beside other
     /// lanes' builds, more for one a machine-wide lease runs alone.</param>
     /// <returns>The arguments shared by every build, or by every publish.</returns>
-    public static string[] Arguments(string project, bool publish = false, int nodes = 2) => [(publish ? "publish" : "build"), CliOptions.NoNodeReuse, $"-m:{nodes.ToString(provider: CultureInfo.InvariantCulture)}", "--disable-build-servers", project, "-c", "Release", "--nologo", "-p:NuGetAudit=false"];
+    public static string[] Arguments(string project, bool publish = false, int nodes = 2) => [
+        (publish ? "publish" : "build"), CliOptions.NoNodeReuse, $"-m:{nodes.ToString(provider: CultureInfo.InvariantCulture)}",
+        "--disable-build-servers", project, "-c", "Release", "--nologo", "-p:NuGetAudit=false",
+        // A lock-only change moves the source key but can pass NuGet's no-op check. Read the locked
+        // versions before publishing or the new key can permanently serve the previous packages.
+        .. (publish ? (string[])["-p:RestoreForce=true"] : []),
+    ];
 
     // A failed build's refusal: why it failed, its first error lines (or its last lines when none is an error), and
     // where its whole output is kept.

@@ -7,6 +7,7 @@ sweep removes a stale run directory of any depth and leaves a link out of its
 root untouched. `CliProcessHandshakeTests` checks that
 output can release a final stdin command without closing input early, and that
 early exit and timeout remain bounded. `CheckoutBuildLockLawTests` serializes the builds of one checkout,
+`CommandPathLawTests` finds a wrapped command where a shell would,
 `ReferenceAssemblyRecoveryLawTests` repairs a diagnosed corrupt reference once, and `SetupCommandLawTests` holds
 `puck setup` to making the skills link and the hooks path without replacing what it did not make. The suite references `Puck.Cli.Core`
 and the shared run-directory policy's `Puck.Confinement` leaf.

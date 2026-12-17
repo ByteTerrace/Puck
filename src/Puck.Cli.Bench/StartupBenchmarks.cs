@@ -121,7 +121,7 @@ public static class StartupBenchmarks {
                 var capture = $"{directory}/frame.png";
                 var cacheRoot = bake ? ColdCache(directory) : Path.GetFullPath(cache ?? $"{directory}/cache");
                 if (bake) {
-                    var store = WorldDevices.MeshStore(cacheRoot);
+                    var store = CliWorldDocuments.MeshDirectories(cacheRoot: cacheRoot);
                     if (Path.Exists(cacheRoot) || store.Package is not null ||
                         !PuckPaths.Comparer.Equals(store.Writable, Path.Join(cacheRoot, "meshes"))) {
                         return CliExit.Refuse("bench startup", "--bake", $"requires a new, private cache at {cacheRoot}");

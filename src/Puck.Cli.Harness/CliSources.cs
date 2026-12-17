@@ -11,10 +11,22 @@ namespace Puck.Cli;
 /// The remaining lines name inputs in addition to the CLI's live project graph.</summary>
 public sealed record CliSources(string Checkout, string GitDirectory, string CommonDirectory, string Key, int RequiredProtocol) {
     public const string StoreName = "puck-cli";
-    public const string Entry = "Puck.Cli.dll";
+    public const string Entry = "Puck.Cli.Tools.dll";
+    public const string EngineEntry = "Puck.Cli.dll";
+    public bool Engine { get; init; }
+    public string Artifact => Engine ? EngineEntry : Entry;
+    public string ProjectFile => Engine ? EngineProject : Project;
     public BuildArtifactStore Store => new(root: Path.Combine(path1: CommonDirectory, path2: StoreName), capacity: 16);
-    public const int Protocol = 2;
-    public const string Project = "src/Puck.Cli/Puck.Cli.csproj";
+    public const int Protocol = 3;
+    /// <summary>What a miss can rely on the helper to do, apart from the lease protocol it speaks. Raise it with every
+    /// fix to how a miss is resolved (<c>CliResolver</c>, <c>CliHost</c>, the engine's key): the lease record keeps
+    /// naming a live older build until a holder with a higher capability replaces it, so an unraised fix never reaches a
+    /// machine that still holds one. 1 runs the last build of a broken tree. 2 answers a worktree that has none, and
+    /// keys the engine without the declarations its own build regenerates. 3 also serves the Operator there.
+    /// 4 restores the packages named by the key even after a lock-only change.</summary>
+    public const int ResolverCapability = 4;
+    public const string Project = "src/Puck.Cli.Tools/Puck.Cli.Tools.csproj";
+    public const string EngineProject = "src/Puck.Cli/Puck.Cli.csproj";
     public const string Inputs = "build/cli.inputs";
     /// <summary>The machine's shared lease directory: <c>LeaseFiles.DirectoryUnderCheckout</c> in the main checkout.</summary>
     public string LeaseRoot => Path.Combine(path1: Path.GetDirectoryName(path: CommonDirectory)!, path2: ".claude", path3: "leases");
@@ -24,15 +36,15 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
     /// needs when an installed helper is older. Only a build this checkout's store publishes is run. Null otherwise.</summary>
     public BuildArtifact? OpenLeaseSpeaker() {
         var named = CliLeaseSpeaker.Read(lines: Puck.Hosting.LiveFiles.ReadLines(path: Path.Combine(path1: LeaseRoot, path2: "protocol")));
-        if (named is null || named.LauncherProtocol < RequiredProtocol) { return null; }
+        if (named is null || (named.LauncherProtocol < RequiredProtocol) || (named.ResolverCapability < ResolverCapability)) { return null; }
         var key = named.PublishedKey(store: Store.Root);
 
-        return IsKey(text: key) ? Store.OpenPublished(artifactName: Entry, key: key!) : null;
+        return IsKey(text: key) ? Store.OpenPublished(artifactName: named.Entry, key: key!) : null;
     }
 
     // The worktree's own Git directory names the last build its sources resolved to: the build a worktree whose
     // current sources do not build runs meanwhile.
-    private string LastBuildRecord => Path.Combine(path1: GitDirectory, path2: "puck-cli.last");
+    private string LastBuildRecord => Path.Combine(path1: GitDirectory, path2: Engine ? "puck-cli.last" : "puck-tools.last");
 
     /// <summary>Records <paramref name="key"/> as the worktree's last build when it names another. A session that
     /// cannot write the Git directory leaves the record as it was.</summary>
@@ -59,7 +71,7 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
     /// <returns>The held build, or <see langword="null"/> when none is recorded or it was evicted.</returns>
     public BuildArtifact? OpenLastBuild() =>
         ((Puck.Hosting.LiveFiles.ReadLines(path: LastBuildRecord) is [var key]) && IsKey(text: key) && (key != Key))
-            ? Store.OpenPublished(artifactName: Entry, key: key)
+            ? Store.OpenPublished(artifactName: Artifact, key: key)
             : null;
 
     /// <summary>The file in the launcher's directory naming its installed helper's key (<c>CliLauncher</c>).</summary>
@@ -83,7 +95,7 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
     // Start one pathspec-less `git status --untracked-files=normal` while reading `.git/index` in process on the
     // calling thread (overlapping I/O with git startup and avoiding a second `git ls-files` process). Untracked
     // directories touching any input root are expanded on demand, and changed files are hashed in process.
-    public static async Task<CliSources> ReadAsync(string checkout, CancellationToken cancellationToken = default) {
+    public static async Task<CliSources> ReadAsync(string checkout, CancellationToken cancellationToken = default, bool engine = false) {
         // References resolve to full paths. A caller may spell the same worktree with mixed separators.
         checkout = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: checkout));
         var manifest = Path.Combine(path1: checkout, path2: Inputs);
@@ -95,11 +107,13 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
         if (required > Protocol) {
             throw new InvalidOperationException(message: $"This checkout needs puck launcher protocol {required}, this launcher supports {Protocol}. Update the launcher from this checkout (docs/reference/cli.md#installing-the-checkouts-cli-on-path).");
         }
+        // The first two protocols publish only the full CLI. Preserve their keys for existing worktrees.
+        engine |= (required < 3);
         var (gitDirectory, commonDirectory) = GitDirectoriesOf(checkout: checkout);
         var statusTask = QueryGitAsync(checkout: checkout, arguments: ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal"], cancellationToken: cancellationToken);
         // Protocol one listed the complete closure. Keep its key across upgrades, including on a read-only hit.
         var roots = inputs[1..];
-        var filter = new RootFilter(roots: (required == 1) ? roots : roots.Concat(second: ProjectClosure.IndexRoots(repositoryRoot: checkout, start: Project)));
+        var filter = new RootFilter(roots: (required == 1) ? roots : roots.Concat(second: ProjectClosure.IndexRoots(repositoryRoot: checkout, start: engine ? EngineProject : Project)));
         var files = GitIndexReader.TryRead(gitDirectory: gitDirectory, checkout: checkout, filter: filter, files: out var parsed)
             ? parsed!
             : await QueryIndexFallbackAsync(checkout: checkout, filter: filter, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
@@ -113,8 +127,14 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
             CollectExpandedEntries(statusOutput: expanded, filter: filter, unstaged: unstaged);
         }
         ApplyUnstaged(checkout: checkout, unstaged: unstaged, files: files);
+        if (engine && (required >= 3)) {
+            // The engine's own build rewrites these, so a key that held them would discard the build that changed one.
+            var regenerated = ProjectClosure.Regenerated(repositoryRoot: checkout);
 
-        return new CliSources(Checkout: checkout, GitDirectory: gitDirectory, CommonDirectory: commonDirectory, Key: ComputeKey(files: files, protocol: required), RequiredProtocol: required);
+            foreach (var path in files.Keys.Where(predicate: path => regenerated(obj: path)).ToArray()) { _ = files.Remove(key: path); }
+        }
+
+        return new CliSources(Checkout: checkout, GitDirectory: gitDirectory, CommonDirectory: commonDirectory, Key: ComputeKey(files: files, protocol: required, engine: engine), RequiredProtocol: required) { Engine = engine };
     }
 
     private static Task<string> QueryGitAsync(string checkout, string[] arguments, CancellationToken cancellationToken) => Task.Run(function: () =>
@@ -219,10 +239,11 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
         return Convert.ToHexStringLower(bytes: hash);
     }
 
-    private static string ComputeKey(Dictionary<string, string> files, int protocol) {
+    private static string ComputeKey(Dictionary<string, string> files, int protocol, bool engine) {
         var listing = new StringBuilder(capacity: files.Count * 80);
 
         _ = listing.Append(value: $"puck.cli.{protocol} {RuntimeInformation.RuntimeIdentifier} CI={Environment.GetEnvironmentVariable(variable: "CI")}").Append(value: '\0');
+        if (engine && (protocol >= 3)) { _ = listing.Append(value: "engine\0"); }
         foreach (var path in files.Keys.Order(comparer: StringComparer.Ordinal)) {
             if (!SourceTreeStamp.IsBuildInput(path: path)) { continue; }
             _ = listing.Append(value: path).Append(value: '\0').Append(value: files[path]).Append(value: '\0');

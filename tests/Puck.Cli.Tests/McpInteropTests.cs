@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Puck.Cli.Agents;
@@ -28,6 +29,171 @@ public sealed class McpInteropTests {
     private const int ToolListCharacters = 31_000;
     private const int ToolCharacters = 6_000;
     private const int InstructionCharacters = 300;
+
+    // A real PATH launcher and two independent clients of a private lease root. A child of the lease
+    // owner would inherit it and hide a regression, so the second session and every probe are siblings.
+    [Fact]
+    public async Task ABrokenRendererAndABusyBuilderLeaveTheLauncherAndOperatorAvailable() {
+        var executable = OperatingSystem.IsWindows() ? "puck.exe" : "puck";
+        var launcher = (Environment.GetEnvironmentVariable(variable: "PATH") ?? "").Split(separator: Path.PathSeparator)
+            .Select(selector: directory => Path.Combine(path1: directory, path2: executable)).FirstOrDefault(predicate: File.Exists);
+
+        if (launcher is null) { Assert.Skip(reason: "Requires the checkout launcher on PATH."); return; }
+
+        using var directory = new TemporaryDirectory();
+        using var tree = new GitScratchCheckout();
+        var root = RepositoryPaths.RequireRoot();
+        var checkout = await CliSources.ReadAsync(checkout: root, cancellationToken: Token);
+        var head = CliGit.Run(root, "rev-parse", "HEAD").Stdout.Trim();
+
+        // Share only immutable Git objects. Build entries, worktree records and admission are all private.
+        tree.Write(".git/objects/info/alternates", Path.Combine(checkout.CommonDirectory, "objects").Replace('\\', '/') + "\n");
+        _ = tree.Git("checkout", "--quiet", "-B", "main", head);
+        var peer = tree.AddWorktree(name: "peer", revision: head, detached: true);
+        var broken = Path.Combine(peer, "src/Puck.SdfVm/Unavailable.cs");
+
+        File.WriteAllText(broken, "#error renderer deliberately unavailable\n");
+
+        async Task<string> Run(string path, TimeSpan timeout, params string[] args) {
+            var result = await Puck.Abstractions.ChildProcess.RunAsync(fileName: launcher, arguments: args, workingDirectory: path,
+                input: "", timeout: timeout, cancellationToken: Token);
+
+            Assert.True(result.ExitCode == 0, $"puck {string.Join(' ', args)}: {result.Stderr}\n{result.Stdout}");
+            Assert.DoesNotContain(CliSources.EngineProject, result.Stderr, StringComparison.Ordinal);
+            if (timeout == HangGuard) { Assert.DoesNotContain("puck: building", result.Stderr, StringComparison.Ordinal); }
+            return result.Stdout;
+        }
+
+        // The first miss has no usable CLI anywhere in this repository.
+        var version = await Run(peer, TimeSpan.FromMinutes(10), "--version");
+        var sources = await CliSources.ReadAsync(checkout: peer, cancellationToken: Token);
+
+        Assert.Contains($"source={sources.Key}", version, StringComparison.Ordinal);
+        Assert.Contains($"HEAD={head}", version, StringComparison.Ordinal);
+        Assert.Contains("fallback=no", version, StringComparison.Ordinal);
+
+        // The client comes from the tools lock file, but the out-of-process Roslyn build host is supplied
+        // by Puck.Cli.Source. Only the published image exercises the two ends of that protocol together.
+        var references = await Run(peer, TimeSpan.FromMinutes(2), "references", "CliLeaseSpeaker", "--project", "src/Puck.Cli.Core/Puck.Cli.Core.csproj");
+
+        Assert.Contains("CliLease.cs:", references, StringComparison.Ordinal);
+
+        // A warm project.assets.json can satisfy NuGet's no-op check even after a lock-only edit.
+        // The publish must check the new lock instead of storing the old packages under its key.
+        var lockFile = Path.Combine(peer, "src/Puck.Cli.Source/packages.lock.json");
+        var original = File.ReadAllText(lockFile);
+        var changed = JsonNode.Parse(original)!;
+        var framework = changed["dependencies"]!.AsObject().Single().Value!;
+
+        Assert.True(framework.AsObject().Remove("Microsoft.CodeAnalysis.Workspaces.MSBuild"));
+        File.WriteAllText(lockFile, changed.ToJsonString());
+        var drift = await Puck.Abstractions.ChildProcess.RunAsync(fileName: launcher, arguments: ["--version"], workingDirectory: peer,
+            input: "", timeout: TimeSpan.FromMinutes(2), cancellationToken: Token);
+
+        Assert.True((drift.ExitCode == CliExit.Refused) && drift.Stderr.Contains("NU1004", StringComparison.Ordinal), drift.Stderr);
+        File.WriteAllText(lockFile, original);
+
+        // Keep a published stand-in without fallback capability alive and named by the lease record.
+        // Executing it would fail. The installed resolver must serve the recorded tool failure instead.
+        var store = sources.Store;
+        var budget = TimeSpan.FromMinutes(1);
+        var clock = Stopwatch.StartNew();
+        var old = new string('e', 32);
+
+        using (var claim = store.AcquireBuild(old, clock, budget, out _, cancellationToken: Token)!) {
+            var staging = store.CreateStaging(claim);
+
+            File.WriteAllText(Path.Combine(staging, CliSources.Entry), "obsolete helper");
+            using var obsolete = store.Publish(claim, staging, CliSources.Entry, clock, budget, cancellationToken: Token)!;
+            var record = Path.Combine(sources.LeaseRoot, "protocol");
+
+            File.WriteAllText(record, $"{CliLease.Protocol}\nold\n{peer}\n{Path.GetDirectoryName(obsolete.Path)}\n{CliSources.Protocol}\n0\n{CliSources.Entry}\n");
+            var edit = Path.Combine(peer, "src/Puck.Cli.Tools/Incomplete.cs");
+
+            File.WriteAllText(edit, "#error incomplete\n");
+            var incomplete = await CliSources.ReadAsync(checkout: peer, cancellationToken: Token);
+            using (var failed = store.AcquireBuild(incomplete.Key, clock, budget, out _, cancellationToken: Token)!) {
+                store.RecordFailure(claim: failed, reason: "Incomplete.cs(1,1): error CS1029: incomplete");
+            }
+            var fallback = await Run(peer, HangGuard, "--version");
+
+            Assert.Contains($"source={sources.Key}", fallback, StringComparison.Ordinal);
+            Assert.Contains("fallback=yes", fallback, StringComparison.Ordinal);
+            File.Delete(edit);
+            // A fixed publication commonly runs only search or --version. Its predecessor held the
+            // lease during publication. It must not keep serving every subsequent miss.
+            _ = await Run(peer, HangGuard, "--version");
+            var offered = CliLeaseSpeaker.Read(File.ReadAllLines(record));
+
+            Assert.Equal(CliSources.ResolverCapability, offered?.ResolverCapability);
+            Assert.Equal(sources.Key, offered?.PublishedKey(store.Root));
+        }
+
+        Task<OperatorAdapter> Session(bool owner, string? checkoutPath = null) => ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: start => {
+            start.FileName = launcher;
+            start.WorkingDirectory = checkoutPath ?? peer;
+            start.ArgumentList.Clear();
+            if (owner) {
+                foreach (var arg in new[] { "lease", "build", "--holder", "other-builder", "--", launcher }) { start.ArgumentList.Add(arg); }
+            }
+            start.ArgumentList.Add("mcp");
+            start.ArgumentList.Add("operator");
+        });
+
+        await using var holder = await Session(owner: true);
+        Assert.Contains("other-builder", await Run(peer, HangGuard, "lease", "list"), StringComparison.Ordinal);
+        // Only the peer has run puck. With the same recorded failure and no last build, the launcher
+        // answers from the published helper. The first tools/list must be able to start its worker too.
+        tree.Write("src/Puck.Cli.Tools/Incomplete.cs", "#error incomplete\n");
+        await using (var fresh = await Session(owner: false, checkoutPath: tree.Root)) {
+            var listed = await fresh.Client.ListToolsAsync(cancellationToken: Token).AsTask().WaitAsync(HangGuard, Token);
+
+            Assert.Contains(listed, tool => tool.Name == "puck_worlds");
+            Assert.False(File.Exists(Path.Combine(tree.Root, ".git", "puck-tools.last")));
+        }
+        File.Delete(Path.Combine(tree.Root, "src/Puck.Cli.Tools/Incomplete.cs"));
+        File.AppendAllText(broken, "#error different renderer failure\n");
+        Assert.Contains($"source={sources.Key}", await Run(tree.Root, HangGuard, "--version"), StringComparison.Ordinal);
+        Assert.Contains("fallback=no", await Run(peer, HangGuard, "--version"), StringComparison.Ordinal);
+        foreach (var args in new string[][] {
+            ["search", "-M", "0", "CliResolver", "src/Puck.Cli.Harness"],
+            ["declarations", "--name", "CliResolver", "src/Puck.Cli.Harness"],
+            ["agents", "stats", "--json"], ["worktrees", "status"], ["docs", "check"], ["--help"], ["bench", "--help"]
+        }) { _ = await Run(peer, HangGuard, args); }
+
+        await using var session = await Session(owner: false);
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        bound.CancelAfter(HangGuard);
+        var client = session.Client;
+        var tools = await client.ListToolsAsync(cancellationToken: bound.Token);
+
+        Assert.Contains(tools, tool => tool.Name == "puck_compile");
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(bound.Token);
+        var compiler = client.CallToolAsync("puck_compile", new Dictionary<string, object?> { ["source"] = "worlds/gallery/gallery.puck" }, cancellationToken: cancel.Token).AsTask();
+
+        while (CliLease.Inspect(root: sources.LeaseRoot, name: "build", now: DateTimeOffset.UtcNow).Queue.Count == 0) {
+            Assert.False(compiler.IsCompleted);
+            await Task.Delay(50, bound.Token);
+        }
+        var status = await client.CallToolAsync("puck_agent_status", new Dictionary<string, object?> { ["id"] = "missing-run" }, cancellationToken: bound.Token);
+
+        Assert.Contains("missing-run", status.Content.OfType<TextContentBlock>().Single().Text, StringComparison.Ordinal);
+        var start = await client.CallToolAsync("puck_world_start", new Dictionary<string, object?> { ["waitMs"] = 0 }, cancellationToken: bound.Token);
+        var operation = start.StructuredContent!.Value.GetProperty("operationId").GetString();
+        var worlds = await client.CallToolAsync("puck_worlds", cancellationToken: bound.Token);
+
+        Assert.Contains(operation!, worlds.StructuredContent!.Value.GetProperty("operations").GetRawText(), StringComparison.Ordinal);
+        var wait = await client.CallToolAsync("puck_wait", new Dictionary<string, object?> { ["operationId"] = operation, ["waitMs"] = 0 }, cancellationToken: bound.Token);
+
+        Assert.Equal("pending", wait.StructuredContent!.Value.GetProperty("status").GetString());
+        var stop = await client.CallToolAsync("puck_world_stop", new Dictionary<string, object?> { ["operationId"] = operation }, cancellationToken: bound.Token);
+
+        Assert.Equal("stopped", stop.StructuredContent!.Value.GetProperty("status").GetString());
+        Assert.False(compiler.IsCompleted);
+        await cancel.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => compiler);
+        Assert.Contains("other-builder", await Run(peer, HangGuard, "lease", "list"), StringComparison.Ordinal);
+    }
 
     // A forced front shutdown kills the worker's entire process tree. Hold a fixture CLI across that kill,
     // then let a different adapter observe both supervisors finish a plan from the same checkout.

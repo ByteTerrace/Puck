@@ -13,6 +13,9 @@ namespace Puck.Mcp.Tests;
 // A console call, a capture and a start are operations: each has an id, outlives the call that dispatched it, keeps its
 // World's order, and answers puck_wait the moment it ends, from this session or a later one. The adapter runs on a
 // virtual clock, so a window ends only when a law expires it.
+// The server admits one puck_test per process. Every fixture that takes that slot must share this
+// collection so the first run in ATestRunsVerdictOutlivesItsCall starts with the slot available.
+[Collection("Operator test runs")]
 public sealed class OperatorOperationLawTests {
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(seconds: 30);
 

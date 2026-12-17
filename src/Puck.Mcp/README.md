@@ -93,15 +93,19 @@ same endpoint at boot and prints the same line on stderr, so a script or agent
 that launches World needs no console line. Without either, no endpoint exists.
 The checkout's MCP configurations start `puck mcp operator` on PATH.
 The [launcher](../../docs/reference/cli.md#installing-the-checkouts-cli-on-path)
-and the persistent stdio front select the same immutable CLI build for the
-invoking worktree. A cold start can include a leased Release publish.
+and the persistent stdio front follow the checkout tools, independently of
+the full CLI. A tools cache miss can include a leased Release publish.
+The tools worker owns sessions, operations, agent services and World launches.
+Each launch resolves the checkout's World build. Only `puck_compile`,
+`puck_library` and `puck_test` select a full CLI worker, the worktree's last
+one while the engine does not build. A `puck_wait` or `puck_world_stop` for
+something this session started goes straight to the worker that owns it.
+No build runs under the session's routing lock, so a busy builder delays only
+the calls that need the build.
 
-The front resolves the checkout's inputs for each new call. It launches a
-worker from the selected assembly and keeps it while the build is current.
-If the checkout no longer builds, the adapter logs the failure and keeps the
-last live worker available so the session can still reach its Worlds.
-A session with no worker yet starts on the worktree's last CLI build, as
-`puck` on PATH does. With no last build, the call reports the failure. If a new worker dies
+If the tools no longer build, the adapter logs the failure and keeps its
+live worker available. A new session can use the worktree's last tools build.
+With no last build, the call reports the failure. If a new worker dies
 during initialization, the error includes its exit code and last stderr lines.
 When a new backend's tool definitions differ from the last list the client
 received, the front sends `notifications/tools/list_changed`. The comparison

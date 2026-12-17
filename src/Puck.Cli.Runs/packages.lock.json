@@ -664,9 +664,7 @@
           "ByteTerrace.Puck.Commands": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
           "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
-          "Puck.Cli.Core": "[1.0.0, )",
-          "Puck.Launcher": "[1.0.0, )",
-          "Puck.SdfVm.Model": "[1.0.0, )"
+          "Puck.Cli.Core": "[1.0.0, )"
         }
       },
       "puck.cli.shaders": {
@@ -686,7 +684,8 @@
           "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.*, )",
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
-          "Puck.Cli.Harness": "[1.0.0, )"
+          "Puck.Cli.Harness": "[1.0.0, )",
+          "Wasmtime": "[50.0.1, 50.0.1]"
         }
       },
       "puck.cli.worlds": {

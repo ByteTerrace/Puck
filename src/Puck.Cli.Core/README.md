@@ -1,6 +1,6 @@
 # Puck.Cli.Core
 
-Puck.Cli.Core holds the plumbing every `puck` verb shares: exit codes and their guard, process and git runs, path display, help, scratch and tree-file safety, the project build every verb that builds goes through, the repository project graph (`ArchitectureModel`), the machine's lease files (`CliLease`), `CliRoot`, the one invocation a root composes its verbs through, and `puck setup`, which prepares a checkout. It references no verb and no engine runtime, so every other verb assembly can depend on it.
+Puck.Cli.Core holds the plumbing every `puck` verb shares: exit codes and their guard, process and git runs, path display, help, scratch and tree-file safety, the project build every verb that builds goes through, the repository project graph (`ArchitectureModel`), the machine's lease files (`CliLease`), `CliRoot`, the one invocation a root composes its verbs through, the lock recorder and schema bootstrap that can repair an unbuildable checkout, and `puck setup`, which prepares a checkout. It references no verb and no engine runtime, so every other verb assembly can depend on it.
 
 ## Documentation
 

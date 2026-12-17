@@ -109,15 +109,15 @@ public sealed class CliResolverLawTests {
         Assert.Contains($"launcher protocol {CliSources.Protocol + 1}", old.Message, StringComparison.Ordinal);
     }
 
-    private static string Publish(BuildArtifactStore store, string key) {
+    private static string Publish(BuildArtifactStore store, string key, string entry = CliSources.Entry) {
         var clock = Stopwatch.StartNew();
         var budget = TimeSpan.FromMinutes(minutes: 1);
 
         using var claim = store.AcquireBuild(key, clock, budget, out _, cancellationToken: Token)!;
         var staging = store.CreateStaging(claim: claim);
 
-        File.WriteAllText(path: Path.Combine(path1: staging, path2: CliSources.Entry), contents: key);
-        using var published = store.Publish(claim, staging, CliSources.Entry, clock, budget, cancellationToken: Token)!;
+        File.WriteAllText(path: Path.Combine(path1: staging, path2: entry), contents: key);
+        using var published = store.Publish(claim, staging, entry, clock, budget, cancellationToken: Token)!;
 
         return Path.GetDirectoryName(path: published.Path)!;
     }
@@ -138,10 +138,11 @@ public sealed class CliResolverLawTests {
         Assert.Null(sources.OpenLeaseSpeaker());
         File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n");
         Assert.Null((sources with { RequiredProtocol = 2 }).OpenLeaseSpeaker());
-        using (var legacy = (sources with { RequiredProtocol = 1 }).OpenLeaseSpeaker()) {
-            Assert.NotNull(legacy);
-        }
+        Assert.Null((sources with { RequiredProtocol = 1 }).OpenLeaseSpeaker());
         File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n{CliSources.Protocol}\n");
+        // The pre-fallback helper is live and speaks both protocols. It still cannot handle this miss.
+        Assert.Null(sources.OpenLeaseSpeaker());
+        File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n{CliSources.Protocol}\n{CliSources.ResolverCapability}\n{CliSources.Entry}\n");
         using (var held = sources.OpenLeaseSpeaker()) {
             Assert.Equal(new string(c: 'b', count: 32), File.ReadAllText(path: held!.Path));
         }
@@ -206,6 +207,69 @@ public sealed class CliResolverLawTests {
     }
 
     [Fact]
+    public async Task RendererEditsMoveOnlyTheEngineEvenBeforeTheWorktreeHasALastBuild() {
+        var root = RepositoryPaths.RequireRoot();
+        var tools = ProjectClosure.Walk(repositoryRoot: root, start: CliSources.Project);
+        var engine = ProjectClosure.Walk(repositoryRoot: root, start: CliSources.EngineProject);
+
+        // The launcher's key covers every project a build reads, the analyzer and build-only references included, while the
+        // architecture gate sees assemblies. Both hold to the ledger's one list, so a project joins the tools by a decision.
+        var allowed = Puck.Cli.Architecture.ArchitectureModel.Load(repositoryRoot: root).Profiles["Puck.Cli.Tools"].Allow;
+
+        Assert.Equal(
+            actual: tools.Projects.Select(selector: static project => Path.GetFileNameWithoutExtension(path: project)).Order(comparer: StringComparer.Ordinal),
+            expected: allowed.Concat(second: ["Puck.Analyzers", "Puck.Cli.Tools"]).Order(comparer: StringComparer.Ordinal)
+        );
+        foreach (var name in new[] { "Puck.SdfVm", "Puck.SdfVm.Model", "Puck.SignedDistance", "Puck.Shaders", "Puck.Launcher", "Puck.World.Server", "Puck.Cli.Runs", "Puck.Cli.Worlds" }) {
+            Assert.DoesNotContain($"src/{name}/{name}.csproj", tools.Projects);
+            Assert.Contains($"src/{name}/{name}.csproj", engine.Projects);
+        }
+
+        using var tree = new GitScratchCheckout();
+
+        tree.Write(CliSources.Inputs, $"{CliSources.Protocol}\nbuild\n");
+        tree.Write(CliSources.Project, "<Project />");
+        tree.Write(CliSources.EngineProject, """<Project><ItemGroup><ProjectReference Include="../Puck.SdfVm/Puck.SdfVm.csproj" /></ItemGroup></Project>""");
+        tree.Write("src/Puck.SdfVm/Puck.SdfVm.csproj", "<Project />");
+        _ = tree.Commit(message: "clean");
+        var before = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+        var full = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: true);
+
+        _ = Publish(store: before.Store, key: before.Key);
+        tree.Write("src/Puck.SdfVm/Broken.cs", "#error renderer broken");
+        Assert.NotEqual(full.Key, (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: true)).Key);
+        using var hit = await CliResolver.ResolveAsync(checkout: tree.Root, cancellationToken: Token);
+
+        Assert.Equal(before.Key, hit.Key);
+        Assert.False(Directory.Exists(path: before.LeaseRoot));
+    }
+
+    // Law: an engine build rewrites the declarations its model owns, so they never move the engine's key: a build that
+    // regenerated one is published, not discarded as changed sources. A model edit and any other shader still move it.
+    [Fact]
+    public async Task ADeclarationTheEngineBuildRegeneratesNeverMovesItsKey() {
+        using var tree = Tree();
+        const string Listed = "src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-isa.hlsli";
+        const string Added = "src/Puck.SdfVm/Assets/Shaders/Sdf/isa/sdf-next.hlsli";
+        async Task<string> Key() => (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: true)).Key;
+
+        tree.Write(ProjectClosure.DeclarationList, $"{ProjectClosure.DeclarationList}\n{Listed}\n");
+        tree.Write(Listed, "old\n");
+        tree.Write("src/Puck.SdfVm/Assets/Shaders/hand.hlsli", "hand\n");
+        _ = tree.Commit(message: "declarations");
+        var key = await Key();
+
+        // One build: an owned file's text, a file the model has just gained, and the list that names it.
+        tree.Write(Listed, "regenerated\n");
+        tree.Write(Added, "new\n");
+        tree.Write("src/Puck.Overlays/Assets/Shaders/overlay.interface.hlsli", "new\n");
+        tree.Write(ProjectClosure.DeclarationList, $"{ProjectClosure.DeclarationList}\n{Listed}\n{Added}\n");
+        Assert.Equal(key, await Key());
+        tree.Write("src/Puck.SdfVm/Assets/Shaders/hand.hlsli", "edited\n");
+        Assert.NotEqual(key, await Key());
+    }
+
+    [Fact]
     public async Task ANewLauncherStillHitsThePublicationOfAnEarlierCheckout() {
         using var tree = Tree();
 
@@ -213,7 +277,7 @@ public sealed class CliResolverLawTests {
         var expected = ReferenceKey(checkout: tree.Root, roots: ["build", "src"], protocol: 1);
         var sources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
 
-        _ = Publish(store: sources.Store, key: expected);
+        _ = Publish(store: sources.Store, key: expected, entry: sources.Artifact);
         using var build = await CliResolver.ResolveAsync(sources: sources, cancellationToken: Token);
 
         Assert.Equal(expected, build.Key);
@@ -376,6 +440,18 @@ public sealed class CliResolverLawTests {
             Assert.Equal(broken.Key, File.ReadAllText(path: await unrelated.ActivateAsync(cancellationToken: Token)));
             Assert.Equal(3, resolves);
         }
+        // The engine a language call needs falls back the same way, on the engine's own last build.
+        var engine = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: true);
+
+        _ = Publish(store: engine.Store, key: engine.Key, entry: engine.Artifact);
+        using (var current = await Mcp.McpCommand.SelectEngineAsync(checkout: tree.Root, cancellationToken: Token)) { Assert.Equal(engine.Key, current.Key); }
+        tree.Write("src/one.cs", "broken again\n");
+        engine = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: true);
+        using (var claim = engine.Store.AcquireBuild(engine.Key, Stopwatch.StartNew(), TimeSpan.FromMinutes(minutes: 1), out _, cancellationToken: Token)!) {
+            engine.Store.RecordFailure(claim: claim, reason: "src/one.cs(1,1): error CS1002: ; expected");
+        }
+        using (var last = await Mcp.McpCommand.SelectEngineAsync(checkout: tree.Root, cancellationToken: Token)) { Assert.NotEqual(engine.Key, last.Key); }
+        tree.Write("src/one.cs", "broken\n");
         // The activation remembered the sources it published, so they are no fallback for themselves.
         Assert.Null((await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).OpenLastBuild());
     }
@@ -448,6 +524,32 @@ public sealed class CliResolverLawTests {
         Assert.Contains($"last CLI build ({good.Key})", run.Stderr, StringComparison.Ordinal);
         Assert.DoesNotContain("does not build its CLI (recorded", run.Stderr, StringComparison.Ordinal);
         Assert.False(Directory.Exists(path: Path.Combine(path1: tree.Root, path2: ".claude/leases")));
+    }
+
+    // Law: a worktree created broken, with no build of its own to fall back on, is answered by the helper, which says so.
+    // An engine command there has no engine to run and reports the errors.
+    [Fact]
+    public async Task ANewWorktreeWhoseToolsDoNotBuildIsAnsweredByTheHelper() {
+        using var tree = Tree();
+
+        foreach (var engine in new[] { false, true }) {
+            var sources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: engine);
+            using var claim = sources.Store.AcquireBuild(sources.Key, Stopwatch.StartNew(), TimeSpan.FromMinutes(minutes: 1), out _, cancellationToken: Token)!;
+
+            sources.Store.RecordFailure(claim: claim, reason: "First errors:\n  src/one.cs(1,1): error CS1002: ; expected");
+        }
+        async Task<ChildProcessResult> Run(params string[] arguments) => await ChildProcess.RunAsync(arguments: [CliPaths.Tool, .. arguments], cancellationToken: Token, fileName: "dotnet", input: string.Empty, workingDirectory: tree.Root);
+        var answered = await Run("--resolve-cli", "lease", "list");
+
+        Assert.Equal(CliExit.Success, answered.ExitCode);
+        Assert.Contains("build: idle", answered.Stdout, StringComparison.Ordinal);
+        Assert.Contains("src/one.cs(1,1): error CS1002: ; expected", answered.Stderr, StringComparison.Ordinal);
+        Assert.Contains("build helper is answering", answered.Stderr, StringComparison.Ordinal);
+
+        var refused = await Run("--populate-cli", "engine");
+
+        Assert.Equal(CliExit.Refused, refused.ExitCode);
+        Assert.Contains("src/one.cs(1,1): error CS1002: ; expected", refused.Stderr, StringComparison.Ordinal);
     }
 
     // Law: `puck lease` wraps the builds that make edits current, so a miss runs the worktree's last build at once instead

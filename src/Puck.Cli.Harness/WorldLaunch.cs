@@ -189,10 +189,10 @@ public sealed class WorldLaunch : IDisposable {
 
         // A named player bypasses the checkout's build properties. Check the same deployed stage as the
         // host before opening a window or spending a route command's measurement reservation.
-        if (requiresVulkan && !Puck.SdfVm.SdfKernelInterfaces.HasVulkanShaders(Path.GetDirectoryName(path)!)) {
+        if (requiresVulkan && !WorldBuildShaders.HasVulkan(directory: Path.GetDirectoryName(path: path)!)) {
             lease?.Dispose();
             build = null;
-            error = $"{path} has no Vulkan SPIR-V (missing sdf-mesh.frag.spv). " +
+            error = $"{path} has no Vulkan SPIR-V (missing {Path.GetFileName(path: WorldBuildShaders.VulkanStage)}). " +
                 (named is null
                     ? "Publish Puck.World with -p:PuckShaderSpirvEnabled=true."
                     : "Republish --world-artifact with -p:PuckShaderSpirvEnabled=true or omit --world-artifact for a checkout build.");

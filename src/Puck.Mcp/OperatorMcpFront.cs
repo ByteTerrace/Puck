@@ -29,8 +29,8 @@ public static class OperatorMcpFront {
 
     /// <summary>Starts each worker from the exact entry assembly selected for its version.</summary>
     public static Task RunAsync(Stream input, Stream output, string[] arguments,
-        Func<CancellationToken, Task<string>> activate, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) =>
-        RunAsync(input, output, activate, toolTimeout: toolTimeout, cancellationToken: cancellationToken, connect: async (assembly, token) => {
+        Func<CancellationToken, Task<string>> activate, CancellationToken cancellationToken, TimeSpan? toolTimeout = null, Func<CancellationToken, Task<(string Assembly, IDisposable Pin)>>? engine = null) =>
+        RunAsync(input, output, activate, toolTimeout: toolTimeout, engine: engine, cancellationToken: cancellationToken, connect: async (assembly, token) => {
             var process = ChildProcess.StartRedirected(arguments: [assembly, .. arguments], fileName: "dotnet");
             var recent = new Queue<string>();
             var release = new CancellationTokenSource();
@@ -69,6 +69,7 @@ public static class OperatorMcpFront {
     /// <param name="output">The session's JSON-RPC output. A reply waits for the client to drain it however long that takes;
     /// only a write the client's end refuses, or the end of <paramref name="input"/>, ends the session.</param>
     /// <param name="activate">Resolves the activated release on each new call.</param>
+    /// <param name="engine">Selects and holds the checkout engine only for language calls, outside the routing lock.</param>
     /// <param name="connect">Starts an owned worker for the activated release.</param>
     /// <param name="cancellationToken">Ends the session and drains its workers.</param>
     /// <param name="clock">Drives idle-worker inspection and a failed call's wait for its worker's exit; null uses system time.</param>
@@ -77,7 +78,7 @@ public static class OperatorMcpFront {
     /// the client's identity, and hands the window to the worker with the call.</param>
     public static async Task RunAsync(Stream input, Stream output, Func<CancellationToken, Task<string>> activate,
         Func<string, CancellationToken, Task<(McpClient Client, Func<Task> Stop, Task Exited)>> connect, CancellationToken cancellationToken,
-        TimeProvider? clock = null, TimeSpan? toolTimeout = null) {
+        TimeProvider? clock = null, TimeSpan? toolTimeout = null, Func<CancellationToken, Task<(string Assembly, IDisposable Pin)>>? engine = null) {
         clock ??= TimeProvider.System;
         var workers = new Dictionary<string, Worker>();
         var owners = new Dictionary<string, Worker>(comparer: StringComparer.OrdinalIgnoreCase);
@@ -85,17 +86,22 @@ public static class OperatorMcpFront {
         // an id no worker here admitted goes to the current one, which answers from the operation's record.
         var operations = new Dictionary<string, Worker>(comparer: StringComparer.Ordinal);
         JsonElement[] recent = [];
+        // Guards the routes below and is never held across a build or a process start, so a call an owner answers passes
+        // an activation that waits. An activation, from choosing a release until its worker has connected and become
+        // current, holds its own turn instead, and takes the gate inside it.
         var gate = new SemaphoreSlim(initialCount: 1);
+        var activating = new SemaphoreSlim(initialCount: 1);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
         using var bounded = new BoundedMcpInput(ended: lifetime.Cancel, input: input);
         await using var transport = new WholeReplyMcpTransport(bounded, output, bounded.Fail, lifetime.Token);
         using var interrupt = lifetime.Token.Register(callback: () => { bounded.Dispose(); output.Dispose(); });
         McpServer? endpoint = null;
         string? current = null;
+        string? compiler = null;
         JsonElement? lastListed = null;
 
         // The checkout services and tool definitions are fixed for a worker's lifetime. Listing and
-        // activation both hold the gate, so a concurrent list cannot overwrite a newer baseline.
+        // activation share one turn, so a concurrent list cannot overwrite a newer baseline.
         async Task<ListToolsResult> ToolsAsync(Worker worker, CancellationToken token) {
             if (worker.Tools is not null) { return worker.Tools; }
             var tools = await Forward(call: () => worker.Client.ListToolsAsync(cancellationToken: token).AsTask(), worker: worker).ConfigureAwait(continueOnCapturedContext: false);
@@ -103,36 +109,68 @@ public static class OperatorMcpFront {
             return worker.Tools = new ListToolsResult { Tools = [.. tools.Select(selector: tool => tool.ProtocolTool)] };
         }
 
-        async Task<Worker> Active(CancellationToken token) {
+        async Task<T> Gated<T>(Func<T> act, CancellationToken token) {
+            await gate.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+            try { return act(); } finally { gate.Release(); }
+        }
+        // Ends a call on a worker, after which the sweep may retire it.
+        Task Leave(Worker worker) => Gated(act: () => worker.Calls--, token: CancellationToken.None);
+        // Returns the release's connected worker with one call counted on it. The caller holds the activation turn.
+        async Task<Worker> Active(CancellationToken token, string? engineAssembly = null) {
             string version;
 
             // A build that cannot activate leaves the session on the release that serves it, with every World it owns
             // still reachable; only a session with no live worker yet has nothing to fall back on.
-            try { version = await activate(token).ConfigureAwait(continueOnCapturedContext: false); } catch (Exception error) when (
-                Faulted(error: error, token: token) && (current is not null) && workers.TryGetValue(key: current, value: out var serving) && !serving.Exited.IsCompleted) {
-                AdapterLog.Write(line: $"[mcp.worker] kept release {current}: {error.Message}");
-                version = current;
+            try { version = engineAssembly ?? await activate(token).ConfigureAwait(continueOnCapturedContext: false); } catch (Exception error) when ((engineAssembly is null) && Faulted(error: error, token: token)) {
+                if (await Gated(act: () => (((current is not null) && workers.TryGetValue(key: current, value: out var serving) && !serving.Exited.IsCompleted) ? current : null), token: token).ConfigureAwait(continueOnCapturedContext: false) is not { } kept) { throw; }
+                AdapterLog.Write(line: $"[mcp.worker] kept release {kept}: {error.Message}");
+                version = kept;
             }
 
-            if (workers.TryGetValue(key: version, value: out var ended) && ended.Exited.IsCompleted) {
-                Detach(worker: ended);
-                await StopQuietly(version: version, worker: ended).ConfigureAwait(continueOnCapturedContext: false);
-            }
-            if (!workers.TryGetValue(key: version, value: out var worker)) {
+            var (worker, ended) = await Gated<(Worker? Live, Worker? Ended)>(act: () => {
+                if (!workers.TryGetValue(key: version, value: out var known)) { return default; }
+                if (known.Exited.IsCompleted) {
+                    Detach(worker: known);
+                    return (null, known);
+                }
+                known.Calls++;
+                return (known, null);
+            }, token: token).ConfigureAwait(continueOnCapturedContext: false);
+
+            if (ended is not null) { await StopQuietly(version: version, worker: ended).ConfigureAwait(continueOnCapturedContext: false); }
+            if (worker is null) {
                 var connection = await connect(version, token).ConfigureAwait(continueOnCapturedContext: false);
 
-                worker = new Worker(client: connection.Client, exited: connection.Exited, stop: connection.Stop);
-                workers.Add(key: version, value: worker);
+                worker = new Worker(client: connection.Client, exited: connection.Exited, stop: connection.Stop) { Calls = 1 };
+                // Once connected, the worker is the session's to stop, so a cancelled call cannot lose it here.
+                _ = await Gated(act: () => workers.TryAdd(key: version, value: worker), token: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
             }
-            if ((current != version) && (lastListed is { } previous) && (endpoint is not null)) {
-                var tools = await ToolsAsync(worker: worker, token: token).ConfigureAwait(continueOnCapturedContext: false);
+            try {
+                if ((engineAssembly is null) && (current != version) && (lastListed is { } previous) && (endpoint is not null)) {
+                    var tools = await ToolsAsync(worker: worker, token: token).ConfigureAwait(continueOnCapturedContext: false);
 
-                if (!JsonElement.DeepEquals(previous, JsonSerializer.SerializeToElement(value: tools, jsonTypeInfo: ToolListType))) {
-                    await endpoint.SendNotificationAsync(cancellationToken: token, method: NotificationMethods.ToolListChangedNotification).ConfigureAwait(continueOnCapturedContext: false);
+                    if (!JsonElement.DeepEquals(previous, JsonSerializer.SerializeToElement(value: tools, jsonTypeInfo: ToolListType))) {
+                        await endpoint.SendNotificationAsync(cancellationToken: token, method: NotificationMethods.ToolListChangedNotification).ConfigureAwait(continueOnCapturedContext: false);
+                    }
                 }
+                _ = await Gated(act: () => ((engineAssembly is null) ? (current = version) : (compiler = version)), token: token).ConfigureAwait(continueOnCapturedContext: false);
+                return worker;
+            } catch {
+                await Leave(worker: worker).ConfigureAwait(continueOnCapturedContext: false);
+                throw;
             }
-            current = version;
-            return worker;
+        }
+        // The worker that started the World or admitted the operation a call names, with the call counted on it.
+        Worker? Owner(CallToolRequestParams parameters) {
+            string? Named(string key) => (((parameters.Arguments?.TryGetValue(key: key, value: out var value) == true) && (value.ValueKind == JsonValueKind.String)) ? value.GetString() : null);
+            var stops = (parameters.Name == "puck_world_stop");
+
+            if (((stops || (parameters.Name == "puck_wait")) && (Named(key: "operationId") is { } operation) && operations.TryGetValue(key: operation, value: out var owner)) ||
+                (stops && (Named(key: "world") is { } world) && owners.TryGetValue(key: world, value: out owner))) {
+                owner.Calls++;
+                return owner;
+            }
+            return null;
         }
         // A handler's fault is answered by name instead of escaping to the SDK's anonymous internal error. A worker's own
         // protocol error is forwarded unchanged, and the session's own cancellation still ends the call.
@@ -217,7 +255,7 @@ public static class OperatorMcpFront {
             await gate.WaitAsync(cancellationToken: lifetime.Token).ConfigureAwait(continueOnCapturedContext: false);
             try {
                 previous = [.. workers.Where(predicate: entry => ((listing is null)
-                    ? ((entry.Key != current) && (entry.Value.Calls == 0))
+                    ? ((entry.Key != current) && (entry.Key != compiler) && (entry.Value.Calls == 0))
                     : (entry.Value != listing)))];
                 foreach (var entry in previous) { entry.Value.Calls++; }
             } finally { gate.Release(); }
@@ -246,7 +284,7 @@ public static class OperatorMcpFront {
                                     owners[attachment.GetString()!] = worker;
                                 }
                             }
-                            if ((listing is null) && (current != version) && (worker.Calls == 1) && (owned == 0) && (worker.Pending.Length == 0)) {
+                            if ((listing is null) && (current != version) && (compiler != version) && (worker.Calls == 1) && (owned == 0) && (worker.Pending.Length == 0)) {
                                 // Every ended operation's answer stands in its record, which any worker reads, so the
                                 // routes to this one are dropped with it and nothing it ran is lost.
                                 retired = true;
@@ -288,33 +326,40 @@ public static class OperatorMcpFront {
             },
             Handlers = new() {
                 ListToolsHandler = async (_, token) => {
-                    await gate.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+                    await activating.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
                     try {
                         var worker = await Active(token: token).ConfigureAwait(continueOnCapturedContext: false);
-                        var tools = await ToolsAsync(worker: worker, token: token).ConfigureAwait(continueOnCapturedContext: false);
 
-                        lastListed = JsonSerializer.SerializeToElement(value: tools, jsonTypeInfo: ToolListType);
-                        return tools;
+                        try {
+                            var tools = await ToolsAsync(worker: worker, token: token).ConfigureAwait(continueOnCapturedContext: false);
+
+                            lastListed = JsonSerializer.SerializeToElement(value: tools, jsonTypeInfo: ToolListType);
+                            return tools;
+                        } finally { await Leave(worker: worker).ConfigureAwait(continueOnCapturedContext: false); }
                     } catch (Exception error) when (Faulted(error: error, token: token)) {
                         throw new McpProtocolException(errorCode: McpErrorCode.InternalError, message: $"puck-operator: {Activation(error: error, what: "tools/list")}");
-                    } finally { gate.Release(); }
+                    } finally { activating.Release(); }
                 },
                 CallToolHandler = async (context, token) => {
                     var parameters = context.Params!;
                     Worker worker;
+                    (string Assembly, IDisposable Pin)? selected = null;
 
-                    await gate.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+                    // An engine publish can queue behind a build lease, so it runs before this call's turn to activate. A
+                    // wait or a stop its owner answers needs no release activated, so a build never delays it.
                     try {
-                        try { worker = await Active(token: token).ConfigureAwait(continueOnCapturedContext: false); } catch (Exception error) when (Faulted(error: error, token: token)) {
-                            return Fault(text: Activation(error: error, what: parameters.Name));
+                        if ((engine is not null) && (parameters.Name is "puck_compile" or "puck_library" or "puck_test")) {
+                            selected = await engine(token).ConfigureAwait(continueOnCapturedContext: false);
                         }
-                        if ((parameters.Name == "puck_world_stop") && (parameters.Arguments?.TryGetValue(key: "world", value: out var world) == true) &&
-                            (world.ValueKind == JsonValueKind.String) && owners.TryGetValue(key: world.GetString()!, value: out var owner)) { worker = owner; }
-                        // A wait or a stop naming an operation reaches the worker that admitted it.
-                        if ((parameters.Name is "puck_wait" or "puck_world_stop") && (parameters.Arguments?.TryGetValue(key: "operationId", value: out var named) == true) &&
-                            (named.ValueKind == JsonValueKind.String) && operations.TryGetValue(key: named.GetString()!, value: out var admitted)) { worker = admitted; }
-                        worker.Calls++;
-                    } finally { gate.Release(); }
+                        if (await Gated(act: () => Owner(parameters: parameters), token: token).ConfigureAwait(continueOnCapturedContext: false) is { } owner) {
+                            worker = owner;
+                        } else {
+                            await activating.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+                            try { worker = await Active(token: token, engineAssembly: selected?.Assembly).ConfigureAwait(continueOnCapturedContext: false); } finally { activating.Release(); }
+                        }
+                    } catch (Exception error) when (Faulted(error: error, token: token)) {
+                        return Fault(text: Activation(error: error, what: parameters.Name));
+                    } finally { selected?.Pin.Dispose(); }
                     try {
                         CallToolResult result;
 
@@ -362,10 +407,7 @@ public static class OperatorMcpFront {
                             }
                         } finally { gate.Release(); }
                         return result;
-                    } finally {
-                        await gate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
-                        try { worker.Calls--; } finally { gate.Release(); }
-                    }
+                    } finally { await Leave(worker: worker).ConfigureAwait(continueOnCapturedContext: false); }
                 },
             },
         });
@@ -378,7 +420,10 @@ public static class OperatorMcpFront {
             try { await sweep.ConfigureAwait(continueOnCapturedContext: false); }
             finally {
                 try { await Task.WhenAll(tasks: workers.Values.Select(selector: worker => worker.Stop())).ConfigureAwait(continueOnCapturedContext: false); }
-                finally { gate.Dispose(); }
+                finally {
+                    activating.Dispose();
+                    gate.Dispose();
+                }
             }
         }
         if (bounded.Failure is { } failure) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(source: failure).Throw(); }
