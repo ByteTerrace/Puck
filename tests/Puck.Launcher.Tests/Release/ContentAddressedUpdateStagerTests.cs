@@ -206,6 +206,26 @@ public sealed class ContentAddressedUpdateStagerTests : IDisposable {
         Assert.Equal(actual: last, expected: new UpdateProgress(Done: packed.Length, Stage: "downloading", Total: packed.Length));
         if (honest) { Assert.Equal(actual: File.ReadAllBytes(path: Path.Combine(path1: result.StagedPath!, path2: "app.dll")), expected: content); }
     }
+    // The engine's image is hundreds of megabytes, and sixteen objects are fetched at once: held in memory, a Steam Deck's
+    // installer peaked at 2.1 GB. Every object goes from the network to a file, packed or not.
+    [Fact]
+    public async Task EveryObjectGoesFromTheNetworkToTheDiskAndNeverIntoMemory() {
+        byte[] plain = [.. Enumerable.Repeat(count: 300_000, element: (byte)3)];
+        byte[] content = [.. Enumerable.Repeat(count: 400_000, element: (byte)9)];
+        var packed = ReleasePacking.Pack(content: content);
+        var source = new RecordingReleaseSource(files: new Dictionary<string, byte[]> { [ContentPin.Compute(content: plain).ToString()] = plain, [ContentPin.Compute(content: packed).ToString()] = packed });
+        var stager = new ContentAddressedUpdateStager(cache: new ContentAddressedStore(root: Path.Combine(path1: m_root.RootPath, path2: "objects")), cacheRoot: m_root.RootPath, source: source);
+        var manifest = (ManifestFor(file: new ReleasePayloadFile(Executable: false, Hash: ContentPin.Compute(content: plain).ToString(), Path: "plain.dll", Size: plain.Length), version: "1.0.0") is var single
+            ? (single with { Payloads = [new ReleasePayload(Files: [.. single.Payloads[0].Files, new ReleasePayloadFile(Executable: false, Hash: ContentPin.Compute(content: content).ToString(), Packed: new ReleasePackedObject(Hash: ContentPin.Compute(content: packed).ToString(), Size: packed.Length), Path: "engine.dll", Size: content.Length)], Rid: "win-x64")] })
+            : null)!;
+        var result = await stager.StageAsync(cancellationToken: TestContext.Current.CancellationToken, manifest: manifest, rid: "win-x64");
+
+        Assert.True(condition: result.Staged, userMessage: result.RefusalReason);
+        Assert.Equal(expected: 2, actual: source.Destinations.Count);
+        Assert.All(collection: source.Destinations, action: static destination => Assert.False(condition: (destination is MemoryStream), userMessage: "an object was fetched into memory"));
+        Assert.Equal(actual: File.ReadAllBytes(path: Path.Combine(path1: result.StagedPath!, path2: "engine.dll")), expected: content);
+        Assert.False(condition: Directory.Exists(path: Path.Combine(path1: m_root.RootPath, path2: "objects", path3: "incoming")), userMessage: "the half-fetched objects' folder is left");
+    }
     [Fact]
     public void PublishingPacksWhatShrinksAndNeverTheLauncher() {
         var input = Directory.CreateDirectory(path: Path.Combine(path1: m_root.RootPath, path2: "build")).FullName;
@@ -229,10 +249,13 @@ public sealed class ContentAddressedUpdateStagerTests : IDisposable {
     }
     private sealed class RecordingReleaseSource(IReadOnlyDictionary<string, byte[]> files) : IReleaseSource {
         public readonly List<string> Requested = [];
+        public readonly List<Stream> Destinations = [];
 
         public Task<bool> TryGetFileAsync(ContentPin pin, Stream destination, long length, CancellationToken cancellationToken) {
-            Requested.Add(item: pin.ToString());
-
+            lock (Destinations) {
+                Requested.Add(item: pin.ToString());
+                Destinations.Add(item: destination);
+            }
             if (!files.TryGetValue(
                 key: pin.ToString(),
                 value: out var bytes
