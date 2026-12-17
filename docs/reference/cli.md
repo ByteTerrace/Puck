@@ -6102,8 +6102,8 @@ the pair as `relay.<n>.json` and `relay.<n>.held.json`, numbered from 1.
 Each 1-based turn `<n>` has
 `turn-<n>.prompt.md`, `turn-<n>.json` (launch record), `turn-<n>.process.json`,
 `turn-<n>.heartbeat` (updated in place), `turn-<n>.end.json`, `turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and
-`turn-<n>.supervisor.log`. The JSON records omit null members and are written
-once via staged atomic publication (`AtomicFile`, no overwrite): the launcher
+`turn-<n>.supervisor.log`. The JSON records omit null members. The run and
+turn records use staged atomic publication (`AtomicFile`, no overwrite). The launcher
 writes `run.json`, `turn-<n>.json`, and (if spawning the supervisor throws)
 `turn-<n>.end.json` (`not-started`); the supervisor writes
 `turn-<n>.process.json` and `turn-<n>.end.json` (`exited`, `timed-out`, or

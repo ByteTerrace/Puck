@@ -11,7 +11,7 @@ namespace Puck.Cli.Agents;
 /// <param name="Model">The model to ask for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Effort">The effort to ask for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Id">The run's name, or <see langword="null"/> to name it from the CLI and the time.</param>
-/// <param name="TimeoutMinutes">When the supervisor stops each turn, or <see langword="null"/> for never.</param>
+/// <param name="TimeoutMinutes">When the supervisor stops the first turn, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments every turn passes.</param>
 /// <param name="RelayOf">The run this one takes the work over from, or <see langword="null"/>.</param>
 public sealed record AgentStartRequest(string Cli, string Worktree, string Prompt, string? Model = null, string? Effort = null, string? Id = null, int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, string? RelayOf = null);
@@ -24,7 +24,7 @@ public sealed record AgentStartRequest(string Cli, string Worktree, string Promp
 /// <param name="Note">What to add to the baton, or <see langword="null"/>.</param>
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
-/// <param name="Then">The legs to relay to after the next one, each only while the leg before it changed something.</param>
+/// <param name="Then">The legs after the next one. A successful leg must commit to advance the plan.</param>
 /// <param name="Cycle">Whether the plan repeats until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
 /// <param name="MaxLegs">The most legs the relay runs, its first included; <see langword="null"/> for no bound.</param>
 public sealed record AgentRelayRequest(string Cli, string? Model = null, string? Effort = null, string? Id = null, string? Note = null, int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null);
@@ -93,9 +93,9 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
     /// <paramref name="request"/>'s CLI starts in the same worktree, on the same branch, with a baton made from the run
     /// store: the relay's goal (its first leg's first prompt), the previous leg's hand-off, the commits so far and the
     /// asker's note. The next leg owns the work: it fixes what it judges wrong and carries the work on, rather than
-    /// reporting findings back. A leg that changes nothing ends the relay (<c>converged</c> in its status). Asked while the
-    /// turn runs, the relay is recorded and fired by the turn's supervisor when it ends, so two agents never work in the
-    /// worktree at once; asked after, it fires at once.
+    /// reporting findings back. A successful leg with no commits ends a plan as <c>converged</c>. The supervisor evaluates
+    /// a queued request after turn cleanup. A request made after the turn ends fires immediately regardless of outcome.
+    /// A held request can be replaced.
     /// </summary>
     /// <param name="id">The run to hand over.</param>
     /// <param name="request">The next leg.</param>
@@ -107,8 +107,9 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
         if (!m_launcher.Installed(cli: cli)) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
         var asked = store.Relay(id: id);
+        var held = ((asked is null) ? null : store.RelayHold(id: id));
 
-        if ((asked is not null) && ((store.RelayHold(id: id) is null) || (store.Run(id: asked.Next) is not null))) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
+        if ((asked is not null) && ((held is null) || (store.Run(id: asked.Next) is not null))) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
         var next = (request.Id ?? NextLegName(cli: cli, id: id));
 
         if (store.Run(id: next) is not null) { return Refused(why: $"a run named {next} already exists; name the next leg."); }
@@ -117,8 +118,7 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
         // the outcome so the supervisor and requester make the same decision if they race to fire the relay.
         var afterEnd = !Running(id: id, turn: store.LastTurn(id: id));
 
-        if (asked is not null) { store.ArchiveRelay(id: id); }
-        if (!store.TryWriteRelay(id: id, relay: new AgentRelayRecord(AfterEnd: afterEnd, Cli: cli.Name, Cycle: request.Cycle, Effort: request.Effort, Extra: (request.Extra ?? []), MaxLegs: request.MaxLegs, Model: request.Model, Next: next, Note: request.Note, RequestedUtc: clock.GetUtcNow(), Then: request.Then, TimeoutMinutes: request.TimeoutMinutes))) {
+        if (!store.TryWriteRelay(id: id, replace: held, relay: new AgentRelayRecord(AfterEnd: afterEnd, Cli: cli.Name, Cycle: request.Cycle, Effort: request.Effort, Extra: (request.Extra ?? []), MaxLegs: request.MaxLegs, Model: request.Model, Next: next, Note: request.Note, RequestedUtc: clock.GetUtcNow(), Then: request.Then, TimeoutMinutes: request.TimeoutMinutes))) {
             return Refused(why: $"{id} was relayed by someone else at the same time.");
         }
         // Fired here when the turn has already ended; otherwise the supervisor fires it when the turn ends. Asked just as

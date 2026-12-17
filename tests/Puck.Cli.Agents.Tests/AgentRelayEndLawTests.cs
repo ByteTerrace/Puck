@@ -62,6 +62,21 @@ public sealed class AgentRelayEndLawTests {
         Assert.Equal(expected: "failed", actual: await StateAsync(runs: runs, id: "broke"));
     }
 
+    [Theory]
+    [InlineData("context limit exceeded")]
+    [InlineData("retry limit reached")]
+    [InlineData("disk quota exceeded")]
+    public async Task A_local_limit_is_a_failure_and_cannot_start_the_next_CLI(string error) {
+        using var scratch = new ScratchStore();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store, launcher: new StandInLauncher(store: scratch.Store));
+
+        Ended(cli: "codex", events: [], id: "leg", scratch: scratch, stderr: error);
+        Relay(cli: "claude", id: "leg", store: scratch.Store);
+        Assert.Null(await runs.FireRelayAsync(cancellationToken: Token, id: "leg"));
+        Assert.Equal("failed", scratch.Store.RelayHold(id: "leg")?.Reason);
+        Assert.Null(scratch.Store.Run(id: "leg-claude"));
+    }
+
     public static TheoryData<string, string, string[], string, string> Holds => new() {
         // A leg that failed, whatever it committed, holds its plan as failed: it is never a convergence.
         { "claude", "codex", ["{\"type\":\"result\",\"subtype\":\"error_during_execution\",\"is_error\":true,\"result\":\"tool error\",\"session_id\":\"s\"}"], "exited", "failed" },

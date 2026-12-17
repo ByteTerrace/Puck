@@ -148,7 +148,7 @@ public abstract class AgentCli {
     /// <param name="state">The read so far.</param>
     protected abstract void Read(JsonObject element, ReadState state);
     /// <summary>The words a provider uses when it refuses a turn for its account rather than for anything the agent did.</summary>
-    private static readonly System.Text.RegularExpressions.Regex Refusal = new(options: (System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant), pattern: @"usage limit|rate[ _-]?limit|quota|resource[ _]exhausted|\b429\b|at capacity|credit balance|insufficient credits|out of credits|limit reached|limit exceeded");
+    private static readonly System.Text.RegularExpressions.Regex Refusal = new(options: (System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant), pattern: @"usage[ _-]limit|rate[ _-]?limit|(?<!disk )quota|resource[ _]exhausted|\b429\b|at capacity|no capacity|credit balance|insufficient credits|out of credits");
     /// <summary>The refusal a failure's text names, clipped, or <see langword="null"/> when it names none. Only ever applied to
     /// what a CLI reports as a failure or an error, never to what the agent says, which may well discuss rate limits.</summary>
     public static string? ExhaustionIn(string? text) => (((text is not null) && Refusal.IsMatch(input: text)) ? Clip(text: text, length: 240) : null);

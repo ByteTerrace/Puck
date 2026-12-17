@@ -42,7 +42,7 @@ each fired leg to its end. A hold records `AgentRelayHold` in
 `.claude/agents/<id>/relay.held.json`. Reasons include `converged`, the leg's
 `failed`, `timed-out` or `exhausted` state, `unknown-commits` when Git cannot
 establish the count, and `max-legs`. A new request can replace a held one.
-`AgentRunStore.ArchiveRelay` keeps the earlier pair as `relay.<n>.json` and
+`AgentRunStore.TryWriteRelay` keeps the earlier pair as `relay.<n>.json` and
 `relay.<n>.held.json`. Plan legs carry the note and timeout. Only the next
 leg receives forwarded arguments.
 
