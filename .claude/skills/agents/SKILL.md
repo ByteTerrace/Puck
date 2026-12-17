@@ -39,6 +39,11 @@ reader failed after 30 seconds. Verified `wait` with a 40-second fixture.
 
 ## Following a relay
 
+Run `puck` on PATH in the leg's worktree. It follows the worktree's sources
+across edits and hand-offs. Leave CLI builds and copies out of briefs.
+A read-only session reuses the same build. On a miss, run `puck --version`
+in the same tree from a writable session.
+
 The CLI and Operator share `.claude/agents/<id>/` under the main checkout
 across sessions and worktrees.
 
@@ -176,6 +181,10 @@ A pending request or an existing successor rules out another relay.
 - Linked worktrees can need write access to the main checkout's common `.git`,
   `.claude/agents` and `.claude/leases`. Runs acquire no build or GPU lease for
   their work. A brief can capture the machine's permission and lease constraints.
+- The run store stamps `format` and `writer` in `run.json`, `turn-<n>.json` and
+  `.claude/agents/format`. Format-1 and format-2 runs both read accurately, while
+  any newer or unrecognized format refuses with the writer's checkout and
+  revision instead of misjudging liveness or quiet time.
 
 ## References and routing
 

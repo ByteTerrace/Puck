@@ -26,6 +26,7 @@ public sealed class UnknownMemberSuggestionLawTests {
         Assert.Contains(expectedSubstring: "'secondz' is not a member of", actualString: finding.Message);
         Assert.Contains(expectedSubstring: "Did you mean 'seconds'?", actualString: finding.Message);
         Assert.Contains(expectedSubstring: "may be older than the document", actualString: finding.Message);
+        Assert.Contains(expectedSubstring: "Run puck compile in the worktree", actualString: finding.Message);
     }
     [Fact]
     public void AnUnknownMemberFarFromEveryDeclaredMemberSuggestsNothing() {

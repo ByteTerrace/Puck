@@ -35,15 +35,15 @@ public static class AgentSupervisor {
     internal static string[] Arguments(AgentRunStore store, string id, int turn) =>
         ["agents", "supervise", id, "--turn", turn.ToString(provider: CultureInfo.InvariantCulture), "--store", store.Root];
 
-    /// <summary>Starts a turn's supervisor detached and records it: run in a short-lived process from the private CLI copy,
+    /// <summary>Starts a turn's supervisor detached and records it: run in a short-lived process from the caller's pinned build,
     /// so only the supervisor outlives the call.</summary>
     internal static int Launch(AgentRunStore store, string id, int turn) {
         var started = DetachedProcess.Start(
-            arguments: [Path.Combine(path1: AppContext.BaseDirectory, path2: CliPaths.ToolAssembly), .. Arguments(id: id, store: store, turn: turn)],
+            arguments: [CliPaths.Tool, .. Arguments(id: id, store: store, turn: turn)],
             fileName: (Environment.ProcessPath ?? throw new InvalidOperationException(message: "this process has no executable path to start the supervisor from.")),
             workingDirectory: Environment.CurrentDirectory
         );
-        var build = new DirectoryInfo(path: AppContext.BaseDirectory).Name;
+        var build = CliRevision.ResolvedKey ?? CliRevision.Built ?? "unknown";
 
         var supervisor = new AgentSupervisorRecord(Build: build, Detached: started.Detached, ProcessId: started.ProcessId, StartTicks: started.StartTicks);
 

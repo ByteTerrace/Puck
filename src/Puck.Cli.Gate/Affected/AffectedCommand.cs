@@ -189,7 +189,7 @@ public static class AffectedCommand {
 
         // The paths the World build reads, the same roots its build key hashes: a build-infrastructure change outside
         // them leaves every World a canary boots unchanged. Walked only when such a change is present.
-        var worldRoots = new Lazy<IReadOnlyList<string>>(valueFactory: () => WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot).Roots);
+        var worldRoots = new Lazy<IReadOnlyList<string>>(valueFactory: () => ProjectClosure.Walk(repositoryRoot: repositoryRoot).Roots);
 
         bool WorldInput(string path) => worldRoots.Value.Any(predicate: root => (string.Equals(a: path, b: root, comparisonType: StringComparison.Ordinal) || path.StartsWith(comparisonType: StringComparison.Ordinal, value: (root + "/"))));
 

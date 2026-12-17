@@ -400,9 +400,9 @@ public sealed class WorldLaunch : IDisposable {
 /// <summary>The World build a verb boots: its entry assembly and, for a build of the checkout's sources, the store lease
 /// that keeps it from being pruned while a World runs from it.</summary>
 public sealed class WorldBuild : IDisposable {
-    private readonly WorldArtifact? m_lease;
+    private readonly BuildArtifact? m_lease;
 
-    internal WorldBuild(string path, WorldArtifact? lease) {
+    internal WorldBuild(string path, BuildArtifact? lease) {
         Path = path;
         m_lease = lease;
     }

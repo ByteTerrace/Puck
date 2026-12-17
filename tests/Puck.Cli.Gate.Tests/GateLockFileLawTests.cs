@@ -107,7 +107,7 @@ public sealed class GateLockFileLawTests : GateRunLaws {
         Assert.Contains(actualString: output, expectedSubstring: "puck locks");
         Assert.DoesNotContain(actualString: output, expectedSubstring: "src/Clean/");
         Assert.DoesNotContain(collection: runner.Events, expected: "run build");
-        Assert.False(condition: runner.Copied);
+        Assert.Empty(collection: runner.Steps);
         Assert.Equal(expected: clean, actual: File.ReadAllBytes(path: Path.Combine(path1: root, path2: LockScratch.Clean)));
         Assert.Equal(expected: drifted, actual: File.ReadAllBytes(path: Path.Combine(path1: root, path2: LockScratch.Drifted)));
         Assert.False(condition: File.Exists(path: Path.Combine(path1: root, path2: LockScratch.Unlocked)), userMessage: "the check left a lock file it created");

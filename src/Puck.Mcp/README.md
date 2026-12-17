@@ -91,36 +91,18 @@ world.control start
 It prints an attachment file path. A World launched with `--control` starts the
 same endpoint at boot and prints the same line on stderr, so a script or agent
 that launches World needs no console line. Without either, no endpoint exists.
-The checkout's MCP configurations (`.mcp.json`, `.codex/config.toml`,
-`.vscode/mcp.json`) start the adapter through `build/mcp/puck-mcp.ps1`,
-which runs `puck mcp operator` from the checkout's own Release build
-of `src/Puck.Cli`. A linked worktree with no build of its own uses its main
-checkout's build, and a checkout with no build at all builds `src/Puck.Cli`
-first (one build at a time per checkout), so the first start on a fresh clone
-takes as long as that build. It never runs the installed `puck`, which keeps
-the commit it was installed at. The build activates itself
-(`puck mcp install`): it installs the application stub it carries,
-and the stub's configuration, under `.claude/mcp-install`, then publishes the
-completed CLI build into a local `development` channel with that install's own
-development key. The normal attestation verifier, `UpdateService`,
-`IUpdateStager` and `IUpdateApplier` install and activate its complete file
-inventory. No publisher key or network release is involved. A successful CLI
-build writes `puck-build-ready` only after its output is complete; its
-timestamp names the development version.
+The checkout's MCP configurations start `puck mcp operator` on PATH.
+The [launcher](../../docs/reference/cli.md#installing-the-checkouts-cli-on-path)
+and the persistent stdio front select the same immutable CLI build for the
+invoking worktree. A cold start can include a leased Release publish.
 
-The stub launches a persistent stdio front. The front and its stub outlive every
-build they serve, so neither interprets the install's release record: when a
-call finds a new `puck-build-ready` stamp, the front runs that build's own
-`mcp install` once and reads the activated version from its standard
-output, so the record, the stub (a running stub's image is moved aside, not
-overwritten) and the worker the stub launches next all come from one build. A
-refused build, or one whose `mcp install` fails, is not offered again until the
-next stamp, and the session keeps the release that serves it (the adapter log
-names why), so its Worlds stay reachable; only a session with no live worker
-yet answers the failure as the call's error. The front opens a
-backend through the stub when the activated version changes. A backend that
-dies before it answers names its exit code and its last standard-error lines
-(a stub or registration refusal) in the call's error. The client keeps its connection.
+The front resolves the checkout's inputs for each new call. It launches a
+worker from the selected assembly and keeps it while the build is current.
+If the checkout no longer builds, the adapter logs the failure and keeps the
+last live worker available so the session can still reach its Worlds.
+A session with no worker yet starts on the worktree's last CLI build, as
+`puck` on PATH does. With no last build, the call reports the failure. If a new worker dies
+during initialization, the error includes its exit code and last stderr lines.
 When a new backend's tool definitions differ from the last list the client
 received, the front sends `notifications/tools/list_changed`. The comparison
 includes titles, descriptions, annotations and schemas. Clients can refresh
@@ -133,31 +115,16 @@ every remaining backend and stops those Worlds. A session ends only when its
 client goes (the end of its input, or a write its end refuses); a client slow to
 read keeps the session and its Worlds. Claude Code records a server's standard
 error only while it connects, so the adapter also appends each of its own events
-(an activation, a refused build, a retired worker, a prune pass, a front that
-ended) to `adapter.log` in the install root (`AdapterLog`), shared by the front,
-its workers and each build's activation, and `puck_worlds` names the log's
-path. A prune pass that deleted and refused nothing is not an event.
-No process from the build output is held open. `puck_worlds` reports the
-serving backend's PID, module id and installed directory beside the Worlds and
+to `adapter.log` under the served checkout's `.claude` directory when writable.
+The front and workers share this log. `puck_worlds` reports its path and the
+serving backend's PID, module id and build directory beside the Worlds and
 pending starts it owns, so an agent can verify which build answered and what it
 owns.
 Use a `world` selector to preserve the target across
 activated versions; each backend has its own current attachment.
 The configurations allow ten minutes for that first
 start: `MCP_TIMEOUT` under `env` in `.claude/settings.json` and
-`startup_timeout_sec` in `.codex/config.toml`. Other clients can launch that
-same hook. To run a single backend directly, without live replacement:
-
-```text
-puck mcp operator
-```
-
-`puck --version` prints the commit a CLI was built at
-(`0.1.0-alpha+<commit>`), and both it and `puck mcp operator` print a
-`puck: this CLI was built at …` warning on stderr when run inside a Puck
-checkout whose HEAD is another commit that changes a build input (anything but
-Markdown, `docs/`, `worlds/` and `.claude/`). The adapter log keeps that line. The check needs no checkout: outside one, or without git, the tool
-says nothing.
+`startup_timeout_sec` in `.codex/config.toml`. Other clients use the same command from the checkout.
 
 Without `--attach`, an unnamed call runs on the adapter's current World: the
 newest running World that answers, kept until its attachment closes, so one

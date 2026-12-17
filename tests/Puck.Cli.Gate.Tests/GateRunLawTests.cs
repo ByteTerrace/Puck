@@ -7,12 +7,10 @@ using Xunit;
 namespace Puck.Cli.Gate.Tests;
 
 /// <summary>What every gate law runs over: a small git checkout whose target advanced after the branch left it
-/// (<see cref="Branches"/>), and a runner that records each step in place of building, copying or running anything.
+/// (<see cref="Branches"/>), and a runner that records each step in place of building or running anything.
 /// Each file of gate laws is its own test class over these, so xUnit runs the files side by side.</summary>
 public abstract class GateRunLaws {
     private protected sealed class FakeRunner(GateStepResult build) : IGateRunner {
-        public bool Copied { get; private set; }
-
         public Func<string[], int> ExitCode { get; init; } = static _ => 0;
 
         public string[]? FormatSources { get; private set; }
@@ -84,13 +82,7 @@ public abstract class GateRunLaws {
             Execute(name: suite);
             return new GateStepResult(ExitCode: ExitCode([.. arguments]), Output: "device output");
         }
-        public string CopyCli(string repositoryRoot, string directory) {
-            Execute(name: "copy CLI");
-            Copied = true;
-
-            return Path.Combine(path1: directory, path2: "Puck.Cli.dll");
-        }
-        public GateStepResult Puck(string cli, string repositoryRoot, IReadOnlyList<string> arguments, Action<string>? progress = null) {
+        public GateStepResult Puck(string repositoryRoot, IReadOnlyList<string> arguments, Action<string>? progress = null) {
             var name = (((arguments[0] == "docs") || (arguments[0] == "shaders") || (arguments[0] == "library")) ? string.Join(separator: ' ', values: arguments.Take(count: 2)) : arguments[0]);
 
             // A generate step is named for its product: the products that build nothing run as one step, verbs as its
@@ -217,7 +209,6 @@ public sealed partial class GateRunLawTests : GateRunLaws {
         Assert.Contains(actualString: output, expectedSubstring: "s); nothing else ran.");
         Assert.Contains(actualString: output, expectedSubstring: "  src/Branch.cs(1,1): error CS1002: ; expected");
         Assert.DoesNotContain(actualString: output, expectedSubstring: "restore ok");
-        Assert.False(condition: runner.Copied);
         Assert.Empty(collection: runner.Steps);
         Assert.Contains(expectedSubstring: "restore ok", actualString: File.ReadAllText(path: directory.PathOf(name: "gate.log")));
     }
@@ -316,7 +307,6 @@ public sealed partial class GateRunLawTests : GateRunLaws {
 
         Assert.Equal(actual: exitCode, expected: CliExit.Refused);
         Assert.Contains(actualString: error, expectedSubstring: "no-such-branch");
-        Assert.False(condition: runner.Copied);
         Assert.Empty(collection: runner.Steps);
     }
     [Fact]

@@ -808,8 +808,8 @@ Check the document's admission, the bake groups and instructions, and what one
 suit bakes for an eye 4 m in front of the `hero` spawn:
 
 ```powershell
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll creation stats --world worlds/debug/labs/humanoid.puck --prototype default-mech
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll mesh audit --world worlds/debug/labs/humanoid.puck --prototype default-mech --cpu --eye 0,1.2,-4
+puck creation stats --world worlds/debug/labs/humanoid.puck --prototype default-mech
+puck mesh audit --world worlds/debug/labs/humanoid.puck --prototype default-mech --cpu --eye 0,1.2,-4
 ```
 
 The unsuited form's creation is `default-unsuited`, checked the same way. Then

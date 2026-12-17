@@ -119,7 +119,7 @@ public sealed class OperatorStdioLawTests {
         var version = "one";
         var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
             _ => Task.FromResult(Volatile.Read(ref version)),
-            token => WorkerAsync(agents: (Volatile.Read(ref version) is "one" or "two" ? null : Operations(worker: "new")), token: token),
+            (selected, token) => WorkerAsync(agents: (selected is "one" or "two" ? null : Operations(worker: "new")), token: token),
             lifetime.Token);
 
         try {
@@ -191,7 +191,7 @@ public sealed class OperatorStdioLawTests {
         });
         var run = (front
             ? OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(), _ => Task.FromResult("one"),
-                token => WorkerAsync(agents: held, token: token), lifetime.Token, clock)
+                (_, token) => WorkerAsync(agents: held, token: token), lifetime.Token, clock)
             : OperatorMcpServer.RunAsync(directory.RootPath, input.Reader.AsStream(), output.Writer.AsStream(), lifetime.Token, clock, launch, language, held));
 
         try {
@@ -289,7 +289,7 @@ public sealed class OperatorStdioLawTests {
         var output = new Pipe();
         var version = "one";
         var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
-            _ => Task.FromResult(Volatile.Read(ref version)), token => WorkerAsync(agents: Operations(worker: Volatile.Read(ref version)), token: token), lifetime.Token);
+            _ => Task.FromResult(Volatile.Read(ref version)), (selected, token) => WorkerAsync(agents: Operations(worker: selected), token: token), lifetime.Token);
         var front = await ConnectAsync(input: input, output: output, token: Token);
 
         try {

@@ -30,7 +30,9 @@ internal sealed class AgentPruning(AgentRunStore store, AgentTurns turns) {
         foreach (var run in runs) {
             cancellationToken.ThrowIfCancellationRequested();
             var turn = store.LastTurn(id: run.Id);
-            var end = store.End(id: run.Id, turn: turn);
+            var launch = ((turn > 0) ? store.Turn(id: run.Id, turn: turn) : null);
+            var end = ((turn > 0) ? store.End(id: run.Id, turn: turn) : null);
+            var summary = ((turn > 0) ? store.Summary(id: run.Id, turn: turn) : null);
 
             // Stop can publish the end before the process has released the log. Keep that chain too.
             var busy = end switch {
@@ -43,8 +45,8 @@ internal sealed class AgentPruning(AgentRunStore store, AgentTurns turns) {
                 continue;
             }
             var ended = (end?.EndedUtc
-                ?? ((turn > 0) ? store.Summary(id: run.Id, turn: turn)?.BeatUtc : null)
-                ?? ((turn > 0) ? store.Turn(id: run.Id, turn: turn)?.CreatedUtc : null)
+                ?? ((turn > 0) ? store.BeatUtc(id: run.Id, launch: launch, summary: summary, turn: turn) : null)
+                ?? launch?.CreatedUtc
                 ?? run.CreatedUtc);
 
             if ((now - ended) >= age) { eligible.Add(item: run.Id); }
