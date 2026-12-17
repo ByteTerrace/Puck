@@ -557,9 +557,10 @@ rule refuses and a missing required one are each refused by name, the same way f
 it read at connect while the adapter activates newer builds under it, and a closed schema would make it refuse every
 answer from a build that added a member. `world.reload` answers with its cost beside its verdict: one line per row
 that reached its authority with the reading's compile, load, text and delta times and the line's total, and one with
-the process's compiles, compositions, validations and rule compilations since the line began. Console-backed tools advertise an output schema. Metadata is returned in `structuredContent`
-with a short status line in `content[0].text` (or the refusal message on error), so no payload
-is serialized twice. Null and false fields with documented defaults are omitted.
+the process's compiles, compositions, validations and rule compilations since the line began. Console-backed tools advertise an output schema. The local Operator returns the complete JSON object both in
+`structuredContent` and in `content[0].text`, optionally preceded by a single
+summary line. Clients that expose only one channel receive the same facts.
+Captured images remain separate image blocks. Null and false fields with documented defaults are omitted.
 `requestId` is omitted when no reliable host reply exists. `status` is `completed`,
 `submitted`, `refused` or `unknown`; an uncertain outcome is never certified as success.
 `world` names the World the call reached (`attachmentId` and `processId`) on

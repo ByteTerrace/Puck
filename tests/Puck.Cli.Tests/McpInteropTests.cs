@@ -268,10 +268,7 @@ public sealed class McpInteropTests {
             "refused",
             absent.StructuredContent!.Value.GetProperty(propertyName: "status").GetString()
         );
-        Assert.Equal(
-            expected: "completed",
-            actual: echo.Content.OfType<TextContentBlock>().Single().Text
-        );
+        Assert.Equal($"completed\n{echo.StructuredContent.Value.GetRawText()}", echo.Content.OfType<TextContentBlock>().Single().Text);
         var image = await client.CallToolAsync(
             "puck_capture_frame",
             cancellationToken: Token

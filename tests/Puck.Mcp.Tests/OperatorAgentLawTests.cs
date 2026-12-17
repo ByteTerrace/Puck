@@ -1,4 +1,5 @@
 using System.IO.Pipelines;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 
 using ModelContextProtocol.Client;
@@ -82,7 +83,15 @@ public sealed class OperatorAgentLawTests {
 
         try {
             Task<CallToolResult> Call(string tool, Dictionary<string, object?> args) => front.CallToolAsync(tool, args, cancellationToken: Token).AsTask().WaitAsync(Guard, Token);
-            static string Text(CallToolResult result) => Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+            static string Text(CallToolResult result) {
+                var text = Assert.IsType<TextContentBlock>(Assert.Single(result.Content)).Text;
+                if (result.StructuredContent is not { } data) { return text; }
+                var lines = text.Split('\n');
+
+                Assert.Equal(2, lines.Length);
+                Assert.True(JsonElement.DeepEquals(data, JsonElement.Parse(lines[1])));
+                return lines[0];
+            }
 
             Assert.Contains(await front.ListToolsAsync(cancellationToken: Token), tool => tool.Name == "puck_agent_start");
             var probe = await Call("puck_agents", new() { ["clis"] = new[] { "agy", "claude" } });

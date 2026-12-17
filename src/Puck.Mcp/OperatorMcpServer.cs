@@ -239,8 +239,6 @@ public static class OperatorMcpServer {
     // One check at a time: the compile session a check reaches is the process's one, and a check is CPU work a second
     // would only slow.
     private static readonly SemaphoreSlim CompileGate = new(initialCount: 1, maxCount: 1);
-    // How many findings the text content lists; the structured content carries every one.
-    private const int CompileFindingsShown = 20;
 
     internal static Tool CompileTool() => new() {
         Name = "puck_compile",
@@ -250,7 +248,7 @@ public static class OperatorMcpServer {
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
     };
     // Runs one check through the checkout's compiler on a pool thread, timed and with its allocation counted, and answers
-    // every finding in the structured content and the first few in text.
+    // every finding with a one-line summary.
     private static async Task<CallToolResult> CompileAsync(IDictionary<string, JsonElement>? arguments, OperatorLanguage language, CancellationToken cancellationToken) {
         if (!CompileArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
             return Refused(message: $"Invalid argument: {refused}.");
@@ -294,17 +292,11 @@ public static class OperatorMcpServer {
 
             var errors = answer.Diagnostics.Count(predicate: static finding => (finding.Severity == "error"));
             var warnings = answer.Diagnostics.Count(predicate: static finding => (finding.Severity == "warning"));
-            var text = new System.Text.StringBuilder();
+            var summary = ((answer.Refusal is { } reason)
+                ? $"{source}: not checked: {reason}"
+                : $"{source}: {(answer.Success ? (validate ? "validated" : "compiled") : "failed")}, {errors} error(s), {warnings} warning(s).");
 
-            text.Append(value: ((answer.Refusal is { } refused2)
-                ? $"{source}: not checked: {refused2}"
-                : $"{source}: {(answer.Success ? (validate ? "validated" : "compiled") : "failed")} ({string.Join(separator: ", ", values: answer.Documents)}); {errors} error(s), {warnings} warning(s); {elapsed} ms, {bytes / (1024 * 1024)} MiB allocated, {held / (1024 * 1024)} MiB held."));
-            foreach (var finding in answer.Diagnostics.Take(count: CompileFindingsShown)) {
-                text.Append(value: '\n').Append(value: finding.Path ?? source).Append(value: (finding.Line > 0) ? $"({finding.Line},{finding.Column})" : string.Empty)
-                    .Append(value: $": {finding.Severity} {finding.Code}: {finding.Message}");
-            }
-            if (answer.Diagnostics.Count > CompileFindingsShown) { text.Append(value: $"\n… {answer.Diagnostics.Count - CompileFindingsShown} more in the structured content."); }
-            return new() { Content = [new TextContentBlock { Text = text.ToString() }], IsError = (answer.Refusal is not null), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) };
+            return new() { Content = [new TextContentBlock { Text = summary }], IsError = (answer.Refusal is not null), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) };
         } finally {
             CompileGate.Release();
         }
@@ -324,7 +316,7 @@ public static class OperatorMcpServer {
         OutputSchema = LibraryOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
     };
-    // Runs one library search on a pool thread and answers every match in the structured content and a listing in text.
+    // Runs one library search on a pool thread and answers every match and a count.
     private static async Task<CallToolResult> LibraryAsync(IDictionary<string, JsonElement>? arguments, OperatorLanguage language, CancellationToken cancellationToken) {
         if (!LibraryArguments.TryRead(arguments: arguments, invalid: out var refused, read: out var read)) {
             return Refused(message: $"Invalid argument: {refused}.");
@@ -333,17 +325,12 @@ public static class OperatorMcpServer {
         var limit = (int)(read.Integer(name: "limit") ?? 20);
         var answer = await Task.Run(function: () => language.Search(arg1: query, arg2: limit), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         var matches = new System.Text.Json.Nodes.JsonArray();
-        var text = new System.Text.StringBuilder();
 
         foreach (var match in answer.Matches) {
             matches.Add(item: new System.Text.Json.Nodes.JsonObject { ["kind"] = match.Kind, ["signature"] = match.Signature, ["summary"] = match.Summary, ["path"] = match.Path, ["line"] = match.Line });
-            text.Append(value: $"{match.Kind} {match.Signature}  {match.Path}:{match.Line}\n");
-            if (match.Summary.Length > 0) { text.Append(value: "    ").Append(value: match.Summary.Replace(oldValue: "\n", newValue: " ", comparisonType: StringComparison.Ordinal)).Append(value: '\n'); }
         }
-        text.Append(value: $"{answer.Matches.Count} of {answer.Searched} declaration(s) match '{query}'.");
-        foreach (var path in answer.Unparsed) { text.Append(value: $"\n{path} did not parse, so its declarations were not searched."); }
         return new() {
-            Content = [new TextContentBlock { Text = text.ToString() }],
+            Content = [new TextContentBlock { Text = $"{answer.Matches.Count} of {answer.Searched} declarations match '{query}'." }],
             IsError = (answer.Unparsed.Count > 0),
             StructuredContent = JsonElement.Parse(json: new System.Text.Json.Nodes.JsonObject { ["searched"] = answer.Searched, ["matches"] = matches, ["unparsed"] = new System.Text.Json.Nodes.JsonArray([.. answer.Unparsed.Select(selector: static path => (System.Text.Json.Nodes.JsonNode?)path)]) }.ToJsonString()),
         };
@@ -384,7 +371,7 @@ public static class OperatorMcpServer {
             var answer = await Task.Run(function: () => language.Test(arg: request), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             var elapsed = System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: started).TotalMilliseconds;
             var verdict = answer.ExitCode switch { 0 => "pass", 1 => "fail", _ => "refused" };
-            var text = ((answer.Refusal is { } refusal) ? $"puck_test refused: {refusal}" : $"{answer.Transcript.TrimEnd()}\npuck_test: {verdict} in {(elapsed / 1000.0).ToString(format: "F1", provider: System.Globalization.CultureInfo.InvariantCulture)} s.");
+            var text = ((answer.Refusal is { } refusal) ? $"puck_test refused: {refusal}" : $"puck_test: {verdict} in {(elapsed / 1000.0).ToString(format: "F1", provider: System.Globalization.CultureInfo.InvariantCulture)} s.");
 
             // A failing proof is an answer; a run the verb refused (exit 2) proved nothing, which is the call's error.
             return new() {
@@ -594,6 +581,25 @@ public static class OperatorMcpServer {
         return new() { Content = content, IsError = failed, StructuredContent = metadata };
     }
 
+    // Some local clients expose only text, others only structured content. Mirror the final object after
+    // dispatch (including a completed start's startId), without changing a cached reply or a remote call.
+    private static CallToolResult WithJsonText(CallToolResult result) {
+        if (result.StructuredContent is not { } data) { return result; }
+        var json = data.GetRawText();
+        var text = result.Content.OfType<TextContentBlock>().FirstOrDefault()?.Text;
+        if (text == json) { return result; }
+        var end = text?.AsSpan().IndexOfAny('\r', '\n') ?? -1;
+        var summary = ((end < 0) ? text : text![..end]);
+
+        return new CallToolResult {
+            Content = [new TextContentBlock { Text = (string.IsNullOrEmpty(summary) ? json : $"{summary}\n{json}") },
+                .. result.Content.Where(predicate: static block => block is not TextContentBlock)],
+            IsError = result.IsError,
+            StructuredContent = data,
+            Meta = result.Meta,
+        };
+    }
+
     /// <summary>Serves the tools until EOF or cancellation, independent of any World's lifetime. Each call runs on the
     /// current attachment, opening one first when there is none: to the capability file <paramref name="target"/>
     /// names, or to the newest World in the directory it names that answers. A call whose attachment closes is
@@ -643,6 +649,7 @@ public static class OperatorMcpServer {
                 ServerInfo = new() { Name = "puck-operator", Version = "1.0.0" },
                 ServerInstructions = Instructions,
                 Filters = new() {
+                    Request = new() { CallToolFilters = [next => async (context, token) => WithJsonText(result: await next(context, token).ConfigureAwait(continueOnCapturedContext: false))] },
                     Message = new() {
                         IncomingFilters = [next => (context, token) => {
                     bounded.MessageConsumed();
