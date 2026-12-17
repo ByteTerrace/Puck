@@ -17,11 +17,11 @@ public sealed class OperatorAgentLawTests {
         McpClient.CreateAsync(new StreamClientTransport(input.Writer.AsStream(), output.Reader.AsStream()),
             new() { DiscoverProbeTimeout = Timeout.InfiniteTimeSpan, ProtocolVersion = "2025-11-25" }, cancellationToken: token);
 
-    private static async Task<(McpClient, Func<Task>, Task)> WorkerAsync(OperatorAgents? agents, CancellationToken token) {
+    private static async Task<(McpClient, Func<Task>, Task)> WorkerAsync(OperatorAgents? agents, CancellationToken token, OperatorLanguage? language = null) {
         var input = new Pipe();
         var output = new Pipe();
         var lifetime = new CancellationTokenSource();
-        var run = OperatorMcpServer.RunAsync(target: Path.GetTempPath(), input: input.Reader.AsStream(), output: output.Writer.AsStream(), agents: agents, cancellationToken: lifetime.Token);
+        var run = OperatorMcpServer.RunAsync(target: Path.GetTempPath(), input: input.Reader.AsStream(), output: output.Writer.AsStream(), agents: agents, language: language, cancellationToken: lifetime.Token);
         var client = await ConnectAsync(input: input, output: output, token: token);
 
         async Task Stop() {
@@ -31,6 +31,29 @@ public sealed class OperatorAgentLawTests {
             lifetime.Dispose();
         }
         return (client, Stop, run);
+    }
+
+    [Fact]
+    public async Task TitlesAndPermissionHintsDescribeTheFullRangeOfEachTool() {
+        var language = new OperatorLanguage(Check: (_, _) => throw new InvalidOperationException(),
+            Search: (_, _) => throw new InvalidOperationException(), Test: _ => throw new InvalidOperationException());
+        var (client, stop, _) = await WorkerAsync(agents: Operations(worker: "one"), token: Token, language: language);
+
+        try {
+            var tools = await client.ListToolsAsync(cancellationToken: Token);
+
+            Assert.Equal(15, tools.Count);
+            foreach (var tool in tools.Select(item => item.ProtocolTool)) {
+                var hints = tool.Annotations!;
+                var readOnly = (tool.Name is "puck_worlds" or "puck_world_start_wait" or "puck_compile" or "puck_library" or "puck_agents" or "puck_agent_status" or "puck_agent_wait");
+
+                Assert.False(string.IsNullOrWhiteSpace(tool.Title), tool.Name);
+                Assert.Equal(readOnly, hints.ReadOnlyHint);
+                Assert.Equal(readOnly, hints.IdempotentHint);
+                Assert.Equal(tool.Name is "puck_world_stop" or "puck_exec" or "puck_agent_start" or "puck_agent_send" or "puck_agent_stop", hints.DestructiveHint);
+                Assert.Equal(tool.Name is "puck_world_start" or "puck_exec" or "puck_test" or "puck_agents" or "puck_agent_start" or "puck_agent_send", hints.OpenWorldHint);
+            }
+        } finally { await stop(); }
     }
 
     [Fact]

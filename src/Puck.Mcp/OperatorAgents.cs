@@ -76,12 +76,12 @@ public sealed record OperatorAgents(
         },"required":["machine","clis","runs"]}
         """);
 
-    private sealed record Operation(string Name, string Description, McpInput Input, bool ReadOnly, Func<OperatorAgents, McpArguments, CancellationToken, Task<OperatorAgentAnswer>> Invoke);
+    private sealed record Operation(string Name, string Title, string Description, McpInput Input, bool ReadOnly, Func<OperatorAgents, McpArguments, CancellationToken, Task<OperatorAgentAnswer>> Invoke);
     private static readonly Operation[] Operations = [
-        new("puck_agents", "Probe this machine's coding CLIs, models, quota, hardware and load. runs.all lists every run's brief status.", new(
+        new("puck_agents", "List coding agents and runs", "Probe this machine's coding CLIs, models, quota, hardware and load. runs.all lists every run's brief status.", new(
             Strings(name: "clis", description: "Only probe these CLIs (claude, codex, agy). Omitted or empty probes all. Does not filter runs.")
         ), true, static (agents, read, token) => agents.Probe(Strings(read: read, name: "clis"), token)),
-        new("puck_agent_start", "Start a coding agent and return its id and status immediately. Use puck_agent_wait for progress.", new(
+        new("puck_agent_start", "Start a coding agent", "Start a coding agent and return its id and status immediately. Use puck_agent_wait for progress.", new(
             McpParameter.Text(name: "cli", description: "Coding CLI (claude, codex or agy).", required: true),
             Prompt,
             McpParameter.Text(name: "worktree", description: "Existing directory, absolute or relative to the adapter checkout (the default). Excludes newWorktree."),
@@ -98,23 +98,30 @@ public sealed record OperatorAgents(
             Effort: read.Text(name: "effort"), Name: read.Text(name: "name"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
             Args: Strings(read: read, name: "args")
         ), token)),
-        new("puck_agent_status", "Read the latest turn's state, message, usage, commits and log paths.", new(Id), true,
+        new("puck_agent_status", "Read agent status", "Read the latest turn's state, message, usage, commits and log paths.", new(Id), true,
             static (agents, read, token) => agents.Status(read.Text(name: "id")!, token)),
-        new("puck_agent_wait", "Wait for the latest turn to end. If state is running, call again with the same id.", new(
+        new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end. If state is running, call again with the same id.", new(
             Id, McpParameter.Integer(name: "timeoutMs", description: "How long this call waits in milliseconds. Expiry leaves the agent running.", minimum: 1, maximum: OperatorWorlds.MaxWaitMilliseconds, @default: DefaultWaitMilliseconds)
         ), true, static (agents, read, token) => agents.Wait(read.Text(name: "id")!, TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultWaitMilliseconds)), token)),
-        new("puck_agent_send", "Continue an ended turn's CLI session with another prompt and return at once.", new(Id, Prompt, TimeoutMinutes), false,
+        new("puck_agent_send", "Continue an agent run", "Continue an ended turn's CLI session with another prompt and return at once.", new(Id, Prompt, TimeoutMinutes), false,
             static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
-        new("puck_agent_stop", "Stop the current turn and its process tree. Keeps the worktree, commits and logs.", new(Id), false,
+        new("puck_agent_stop", "Stop an agent turn", "Stop the current turn and its process tree. Keeps the worktree, commits and logs.", new(Id), false,
             static (agents, read, _) => agents.Stop(read.Text(name: "id")!)),
     ];
 
     internal static IEnumerable<Tool> Tools() => Operations.Select(selector: static operation => new Tool {
         Name = operation.Name,
+        Title = operation.Title,
         Description = $"{operation.Description} {Lifetime}",
         InputSchema = operation.Input.Schema,
         OutputSchema = ((operation.Name == "puck_agents") ? ProbeOutput : StatusOutput),
-        Annotations = new() { ReadOnlyHint = operation.ReadOnly, DestructiveHint = !operation.ReadOnly },
+        Annotations = new() {
+            ReadOnlyHint = operation.ReadOnly,
+            IdempotentHint = operation.ReadOnly,
+            DestructiveHint = !operation.ReadOnly,
+            // Probe can consult service quotas. Starting and continuing hand control to another CLI.
+            OpenWorldHint = (operation.Name is "puck_agents" or "puck_agent_start" or "puck_agent_send"),
+        },
     });
 
     internal async Task<CallToolResult> CallAsync(CallToolRequestParams parameters, CancellationToken token) {

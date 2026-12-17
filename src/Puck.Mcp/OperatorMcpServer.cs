@@ -203,6 +203,7 @@ public static class OperatorMcpServer {
     );
     internal static Tool WorldsTool() => new() {
         Name = "puck_worlds",
+        Title = "List Worlds and pending starts",
         Description = "What this session can reach and owns: each running World that accepts an Operator attachment (attachmentId, processId, document, startedUtc, current for the default target when world is omitted, started for one this adapter started and puck_world_stop stops), each World it started that answers on no attachment (unreachable), its pending starts with their stage, and the adapter build serving it with that adapter's event log.",
         InputSchema = EmptyInput,
         OutputSchema = WorldsOutput,
@@ -210,6 +211,7 @@ public static class OperatorMcpServer {
     };
     internal static Tool StartTool() => new() {
         Name = "puck_world_start",
+        Title = "Start a World",
         Description = "Start a World from a checkout's current src/Puck.World Release build and return pending with startId; poll puck_world_start_wait with startId (do not repeat puck_world_start) and stop a started World with puck_world_stop. Boots headless with --devices none, its own state directory and --control unless windowed or ownerPlay is set; a windowed World holds the GPU lease until exit. pins restores the operator pins a puck_world_stop with pins saved for the same document. environment passes driver and profiler variables (RADV_, ACO_, MESA_, VK_, AMD_ prefixes only) to the World, such as a RADV thread trace's. Jobs survive across calls and adapter updates until timeoutMs, puck_world_stop with the startId, or session exit.",
         InputSchema = OperatorWorlds.StartArguments.Schema,
         OutputSchema = RunOutput,
@@ -217,6 +219,7 @@ public static class OperatorMcpServer {
     };
     internal static Tool StartWaitTool() => new() {
         Name = "puck_world_start_wait",
+        Title = "Wait for a World to start",
         Description = "Wait for a pending start in this session (up to 64 retained): 20 seconds by default, at most 120000 ms in one call. A pending answer names the stage (building the World, waiting for the GPU lease, or booting with the World's last stderr line) and the seconds elapsed; poll the same startId while pending. puck_world_stop with the startId cancels it.",
         InputSchema = OperatorWorlds.WaitArguments.Schema,
         OutputSchema = RunOutput,
@@ -224,6 +227,7 @@ public static class OperatorMcpServer {
     };
     internal static Tool StopTool() => new() {
         Name = "puck_world_stop",
+        Title = "Stop a World or pending start",
         Description = "Stop a World this adapter started with puck_world_start, named by world or by its startId: with pins, first save its operator pins (world.pins save) for the next start with pins; then send quit, kill its process tree after timeoutMs, release its GPU lease, and return exitCode and log paths. A startId still pending is cancelled, stopping any World it launched. Foreign Worlds are refused and untouched.",
         InputSchema = OperatorWorlds.StopArguments.Schema,
         OutputSchema = RunOutput,
@@ -242,6 +246,7 @@ public static class OperatorMcpServer {
 
     internal static Tool CompileTool() => new() {
         Name = "puck_compile",
+        Title = "Check a Puck source",
         Description = "Check a world .puck source with the adapter checkout's compiler (a worktree whose compiler code changed checks with its own CLI) as puck compile does, but writing nothing: compile it, compose and validate every root it emits, and answer structured diagnostics (code, severity, message, path, line, column), the documents it emits, its evaluation work, the call's time and allocation, and what the warm session holds. The compile session stays warm for the adapter's life, so a source checked again reuses every parse, composition and evaluation that still stands; prefer it to a puck compile process after an edit.",
         InputSchema = CompileArguments.Schema,
         OutputSchema = CompileOutput,
@@ -311,6 +316,7 @@ public static class OperatorMcpServer {
 
     internal static Tool LibraryTool() => new() {
         Name = "puck_library",
+        Title = "Search the standard library",
         Description = "Find what the standard library (worlds/standard) offers by what it is called or what its comment says it does: each template, function or value with its signature and parameter defaults, the comment above it, and where it stands, best first. The same search as `puck library <terms>`; docs/reference/standard-library.md lists every declaration.",
         InputSchema = LibraryArguments.Schema,
         OutputSchema = LibraryOutput,
@@ -349,10 +355,11 @@ public static class OperatorMcpServer {
 
     internal static Tool TestTool() => new() {
         Name = "puck_test",
+        Title = "Run World tests",
         Description = "Run a world's test blocks (given/when/expect), a canary proof or a disclosure fixture as puck test does, on fresh workers for each run, without a puck process of its own. Answers the verdict and the verb's transcript. One test run at a time; it builds the checkout's World first when its sources changed. A directory runs the test worlds under it inside this checkout, never inside a nested worktree.",
         InputSchema = TestArguments.Schema,
         OutputSchema = TestOutput,
-        Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
+        Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },
     };
     // Runs one test request on a pool thread, one at a time, and answers its verdict and transcript.
     private static async Task<CallToolResult> TestAsync(IDictionary<string, JsonElement>? arguments, OperatorLanguage language, CancellationToken cancellationToken) {
@@ -421,10 +428,11 @@ public static class OperatorMcpServer {
     /// <returns>The tool.</returns>
     internal static Tool CaptureTool(McpInput? input = null) => new() {
         Name = "puck_capture_frame",
+        Title = "Capture World frames",
         Description = "Capture the composed frame (with overlays, up to 16 MiB PNG) ordered after prior commands on this attachment. mode settled (default) holds simulation and presentation after the target tick so temporal views converge into a clean still (reporting tick=<T> hash=<state> pose=<pose> in output), hiding frame-to-frame defects. mode presented captures live display output without holding: frames=1 returns the PNG inline; frames=2..120 writes PNGs on the host and returns a per-frame diff and luma report (with presentation indices, ticks, and optional region) to diagnose flicker, ghosting, or trails. External desktop/camera screens show capture fill while armed; see help world.screenshot and help world.lockstep.",
         InputSchema = (input ?? CaptureArguments).Schema,
         OutputSchema = ResultSchema,
-        Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = false, ReadOnlyHint = true },
+        Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = false, ReadOnlyHint = false },
     };
     // A call a tool with its own output schema could not run: the reason alone, with no structured content to break that
     // schema.
@@ -447,6 +455,7 @@ public static class OperatorMcpServer {
     /// <returns>The tool.</returns>
     internal static Tool ExecTool(McpInput? input = null) => new() {
         Name = "puck_exec",
+        Title = "Run World console commands",
         Description = ("Execute a Puck console line or newline-separated script (up to 64 nonblank, noncomment lines and 8192 characters) as the local Operator. Lines queue together on one session and settle in order, so successive simulation commands apply on adjacent ticks and world.wait holds only this script; scripts continue after refusals and report per-line results in commands. Use help (--names, --full, or <prefix>), help world.at, and help world.screenshot to discover commands. A large answer (world.affordances, world.grants) is narrowed, never changing what the command does, by lines (ranges such as 1-20,40), match (case-insensitive literal text with | between alternatives, for example wall|cpu), fields (keys of key=value answers or JSON properties) and maxBytes (a cut with an explicit mark); each applies to every line's answer. " + StatusMeanings),
         InputSchema = (input ?? ExecArguments).Schema,
         OutputSchema = ResultSchema,
