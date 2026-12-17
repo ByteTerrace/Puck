@@ -8,8 +8,8 @@ namespace Puck.Cli.Agents.Tests;
 internal sealed class StandInLauncher(AgentRunStore store, TimeProvider? clock = null) : IAgentLauncher {
     public bool Installed(AgentCli cli) => true;
     public Task LaunchAsync(AgentRunRecord run, int turn) {
-        Assert.True(store.TryWriteSupervisor(id: run.Id, supervisor: new AgentSupervisorRecord(Build: "stand-in", Detached: true, ProcessId: int.MaxValue, StartTicks: 0), turn: turn));
         store.WriteSummary(id: run.Id, summary: new AgentTurnSummary(BeatUtc: (clock ?? TimeProvider.System).GetUtcNow(), LastEventUtc: null, Reading: AgentTurnReading.Empty, Through: 0), turn: turn);
+        Assert.True(store.TryWriteSupervisor(id: run.Id, supervisor: new AgentSupervisorRecord(Build: "stand-in", Detached: true, ProcessId: int.MaxValue, StartTicks: 0), turn: turn));
         return Task.CompletedTask;
     }
 
