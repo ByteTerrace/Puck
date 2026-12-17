@@ -244,7 +244,7 @@ public sealed partial class ProjectFactsSet {
                     if (wildcard < 0) { continue; }
                     var stem = PuckPaths.Slashed(path: part[..wildcard]).Replace(newValue: (PuckPaths.Slashed(path: directory) + "/"), oldValue: "$(MSBuildThisFileDirectory)");
                     var based = stem[..(stem.LastIndexOf(value: '/') + 1)];
-                    var extension = Path.GetExtension(path: part);
+                    var leaf = part[(part.LastIndexOfAny(anyOf: ['/', '\\']) + 1)..];
                     // A pattern spelled with a property or an item could start anywhere.
                     var anywhere = (stem.Contains(value: "$(") || stem.Contains(value: "@(") || stem.Contains(value: "%("));
 
@@ -255,7 +255,7 @@ public sealed partial class ProjectFactsSet {
                         anywhere = true;
                     }
                     globs.Add(item: new Glob(
-                        Extension: ((extension.IndexOfAny(anyOf: ['*', '?', '$', '@', '%']) >= 0) ? "" : extension),
+                        Leaf: LeafPattern(leaf: leaf),
                         Project: project,
                         Under: (anywhere ? null : Path.GetFullPath(basePath: directory, path: ((based.Length == 0) ? "." : based)))
                     ));
@@ -265,9 +265,25 @@ public sealed partial class ProjectFactsSet {
         return globs;
     }
 
-    private sealed record Glob(string? Project, string? Under, string Extension) {
+    private static Regex? LeafPattern(string leaf) {
+        var prefixed = false;
+
+        if (leaf.Contains(value: "$(") || leaf.Contains(value: "@(") || leaf.Contains(value: "%(")) {
+            var close = leaf.LastIndexOf(value: ')');
+
+            if (close < 0) { return null; }
+            leaf = leaf[(close + 1)..];
+            prefixed = true;
+        }
+        if ((leaf.Length == 0) || (leaf.IndexOfAny(anyOf: ['$', '@', '%']) >= 0)) { return null; }
+        var body = Regex.Escape(str: leaf).Replace(newValue: ".*", oldValue: @"\*").Replace(newValue: ".", oldValue: @"\?");
+
+        return new Regex(options: RegexOptions.IgnoreCase | RegexOptions.CultureInvariant, pattern: $"^{(prefixed ? ".*" : "")}{body}$");
+    }
+
+    private sealed record Glob(string? Project, string? Under, Regex? Leaf) {
         public bool MayMatch(string path) =>
-            (((Under is null) || PuckPaths.IsWithin(path: path, root: Under)) && ((Extension.Length == 0) || Path.GetExtension(path: path).Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: Extension)));
+            (((Under is null) || PuckPaths.IsWithin(path: path, root: Under)) && ((Leaf is null) || Leaf.IsMatch(input: Path.GetFileName(path: path))));
     }
 
     /// <summary>Writes the facts to a file, whole.</summary>

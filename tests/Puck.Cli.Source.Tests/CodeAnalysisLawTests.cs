@@ -271,10 +271,16 @@ public sealed class CodeAnalysisLawTests {
         Assert.Empty(collection: await StaleAsync());
         scratch.Replace(from: "++m_value", name: "src/Lib/Counter.cs", to: "--m_value");
         Assert.Empty(collection: await StaleAsync());
+        // A wildcard with a non-source suffix beside a property (such as native libraries under $(OutDir)) must not mark a
+        // project stale when a C# file is added elsewhere.
+        scratch.Replace(from: "</Project>", name: "src/Side/Side.csproj", to: "<ItemGroup><CustomItem Include=\"$(OutDir)native.so*;$(OutDir)extra*.dll\" /></ItemGroup></Project>");
+        facts = await facts.UpdateAsync(cancellationToken: token, stale: facts.Stale(retry: false, tree: await TreeAsync(facts: facts)), tree: await TreeAsync(facts: facts));
         scratch.Write(name: "src/App/New.cs", text: "");
         Assert.Equal(actual: await StaleAsync(), expected: ["App"]);
         scratch.Delete(name: "src/App/New.cs");
         Assert.Empty(collection: await StaleAsync());
+        scratch.Replace(from: "<ItemGroup><CustomItem Include=\"$(OutDir)native.so*;$(OutDir)extra*.dll\" /></ItemGroup></Project>", name: "src/Side/Side.csproj", to: "</Project>");
+        facts = await facts.UpdateAsync(cancellationToken: token, stale: facts.Stale(retry: false, tree: await TreeAsync(facts: facts)), tree: await TreeAsync(facts: facts));
         scratch.Write(name: "src/Lib/Shared/New.cs", text: "");
         Assert.Equal(actual: await StaleAsync(), expected: ["Lib", "Side"]);
         scratch.Delete(name: "src/Lib/Shared/New.cs");
