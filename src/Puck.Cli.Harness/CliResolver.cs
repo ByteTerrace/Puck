@@ -70,8 +70,22 @@ public static class CliResolver {
                 var built = await Puck.Abstractions.ChildProcess.RunAsync(arguments: [speaker.Path, "--resolve-cli", "--version"], cancellationToken: cancellationToken,
                     fileName: "dotnet", workingDirectory: sources.Checkout).ConfigureAwait(continueOnCapturedContext: false);
 
-                return store.OpenPublished(artifactName: Entry, key: sources.Key)
-                    ?? throw new CliBuildFailedException(key: sources.Key, message: $"The CLI at {speaker.Path}, which speaks the shared lease protocol, could not build {sources.Key}: {built.Stderr.Trim()}");
+                if (store.OpenPublished(artifactName: Entry, key: sources.Key) is { } ready) { return ready; }
+                var detail = built.Stderr.Trim();
+
+                if ((built.ExitCode == 0) ||
+                    detail.Contains(value: "CLI inputs changed while waiting or building", comparisonType: StringComparison.Ordinal) ||
+                    ((await CliSources.ReadAsync(checkout: sources.Checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)) != sources)) {
+                    throw new CliBuildFailedException(key: null, message: "CLI inputs changed while waiting or building. Run puck again.");
+                }
+                if (detail.Contains(value: "NU1004", comparisonType: StringComparison.Ordinal)) {
+                    throw new CliLockedRestoreException(message: detail);
+                }
+                if (detail.Contains(value: "does not build its CLI", comparisonType: StringComparison.Ordinal) ||
+                    detail.Contains(value: "no source revision stamp", comparisonType: StringComparison.Ordinal)) {
+                    throw new CliBuildFailedException(key: sources.Key, message: detail);
+                }
+                throw new IOException(message: $"The CLI at {speaker.Path}, which speaks the shared lease protocol, could not build {sources.Key}: {detail}");
             }
         } catch (Exception error) when ((error is not CliBuildFailedException) && (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)) {
             throw new IOException(message: $"No cached CLI for {sources.Key}. Run 'puck --version' in {sources.Checkout} from a writable session to populate it. {error.Message}", innerException: error);

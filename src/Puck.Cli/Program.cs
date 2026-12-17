@@ -14,13 +14,29 @@ if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start
         if (CliBootstrap.SchemaRequested(args: args)) {
             return await CliBootstrap.RunAsync(args: args, checkout: checkout);
         }
+        BuildArtifact build;
+        using var cancel = new CancellationTokenSource();
+        ConsoleCancelEventHandler handler = (_, signal) => {
+            signal.Cancel = true;
+            cancel.Cancel();
+        };
+
+        Console.CancelKeyPress += handler;
         try {
-            using var build = await CliResolver.ResolveAsync(checkout: checkout);
-            return (await Puck.Abstractions.ChildProcess.RunAsync(fileName: "dotnet", arguments: [build.Path, .. args], capture: false)).ExitCode;
+            build = await CliResolver.ResolveAsync(checkout: checkout, cancellationToken: cancel.Token);
         } catch (CliLockedRestoreException) when (CliBootstrap.LocksRequested(args: args)) {
             Console.Error.WriteLine(value: "puck: NU1004 prevented a locked CLI build. Running the requested restore with the launcher's build helper.");
             return await CliBootstrap.RunAsync(args: args, checkout: checkout);
+        } finally {
+            Console.CancelKeyPress -= handler;
         }
+
+        using (build) {
+            Console.CancelKeyPress += static (_, signal) => signal.Cancel = true;
+            return (await Puck.Abstractions.ChildProcess.RunAsync(fileName: "dotnet", arguments: [build.Path, .. args], capture: false)).ExitCode;
+        }
+    } catch (OperationCanceledException) {
+        return CliExit.Cancelled;
     } catch (LeaseProtocolException error) {
         Console.Error.WriteLine(value: CliResolver.HelperRefusal(error: error));
         return 2;

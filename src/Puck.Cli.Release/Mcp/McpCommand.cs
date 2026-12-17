@@ -414,6 +414,12 @@ public static class McpCommand {
         async Task<string> Activate(CancellationToken token) {
             var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
 
+            if (sources.Store.OpenPublished(artifactName: CliSources.Entry, key: sources.Key) is { } hit) {
+                selected?.Dispose();
+                selected = hit;
+                failed = null;
+                return hit.Path;
+            }
             // Sources that failed to build fail again: every call while the worktree is broken keeps the serving
             // worker without paying for the build again.
             if ((failed is not null) && (failed.Key == sources.Key)) { throw failed; }
@@ -428,6 +434,7 @@ public static class McpCommand {
 
             selected?.Dispose();
             selected = next;
+            failed = null;
             return next.Path;
         }
 
