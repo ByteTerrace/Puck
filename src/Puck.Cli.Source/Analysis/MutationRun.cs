@@ -82,6 +82,7 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             arguments.Add(item: $"@{selection}");
         }
 
+        var watched = 0L;
         using var job = ((memoryLimitBytes is { } limit) ? ChildProcessJob.Measured(memoryLimitBytes: limit) : ChildProcessJob.Measured());
         var watch = Stopwatch.StartNew();
         var run = await ChildProcess.RunAsync(
@@ -90,12 +91,15 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             environment: settings,
             fileName: "dotnet",
             removeEnvironmentPrefix: "GIT_",
-            started: ((job is null) ? null : process => job.Assign(process: process)),
+            started: process => {
+                job?.Assign(process: process);
+                if (job is null) { _ = WatchAsync(process: process); }
+            },
             timeout: timeout,
             workingDirectory: working
         );
         watch.Stop();
-        var peakMb = ((job?.PeakCommitGb is { } gb) ? Math.Round(digits: 1, value: (gb * 1024.0)) : (double?)null);
+        var peakMb = ((job?.PeakCommitGb is { } gb) ? Math.Round(digits: 1, value: (gb * 1024.0)) : ((Volatile.Read(location: ref watched) is var bytes and > 0) ? Math.Round(digits: 1, value: (bytes / (1024.0 * 1024.0))) : (double?)null));
         var path = Path.Combine(path1: temporary, path2: Report);
 
         if (job?.MemoryLimitExceeded == true) {
@@ -113,7 +117,9 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
                 message: $"{suite} exceeded {timeout}."
             );
         }
-        var hasReport = File.Exists(path: path) && (run.ExitCode is 0 or CliTestRun.TestsFailed or CliTestRun.ZeroTests);
+        // A host that ran out of memory while it wrote its report leaves part of one, which says no more than none.
+        var reportXml = ((run.ExitCode is 0 or CliTestRun.TestsFailed or CliTestRun.ZeroTests) ? ReadReport(path: path) : null);
+        var hasReport = (reportXml is not null);
         if (!hasReport &&
             ((run.ExitCode is unchecked((int)0x8007000E) or unchecked((int)0xC0000017)) ||
              (!OperatingSystem.IsWindows() && (run.ExitCode == 137)) ||
@@ -133,16 +139,43 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             throw new InvalidOperationException(message: $"{suite} did not finish with a report (exit {run.ExitCode}). {run.Stderr} {run.Stdout}");
         }
 
-        var reportXml = XDocument.Load(uri: path);
-        var result = Read(exit: run.ExitCode, milliseconds: watch.ElapsedMilliseconds, report: reportXml) with { PeakCommitMb = peakMb };
+        var result = Read(exit: run.ExitCode, milliseconds: watch.ElapsedMilliseconds, report: reportXml!) with { PeakCommitMb = peakMb };
 
         if (control && (result.Failed.Length > 0)) {
             // The private directory is removed on exit. Keep the first assertion diagnostic for a failed control.
-            Console.Error.WriteLine(value: reportXml.Descendants().FirstOrDefault(predicate: static element => (element.Name.LocalName == "Message"))?.Value);
+            Console.Error.WriteLine(value: reportXml!.Descendants().FirstOrDefault(predicate: static element => (element.Name.LocalName == "Message"))?.Value);
         }
         return result;
+
+        // Where no job measures the process tree, the host's own high-water mark stands for it: the operating system keeps
+        // the mark, so reading it now and then misses only what the last moments added.
+        async Task WatchAsync(Process process) {
+            var id = process.Id;
+
+            try {
+                using var host = Process.GetProcessById(processId: id);
+
+                while (!host.HasExited) {
+                    Volatile.Write(location: ref watched, value: Math.Max(val1: Volatile.Read(location: ref watched), val2: host.PeakWorkingSet64));
+                    await Task.Delay(cancellationToken: CancellationToken.None, delay: TimeSpan.FromMilliseconds(milliseconds: 100));
+                    host.Refresh();
+                }
+            } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+                // It ended between two readings.
+            }
+        }
     }
 
+    /// <summary>Reads a test host's report.</summary>
+    /// <param name="path">The report's path.</param>
+    /// <returns>The report, or <see langword="null"/> when there is none or the host ended while writing it.</returns>
+    public static XDocument? ReadReport(string path) {
+        try {
+            return (File.Exists(path: path) ? XDocument.Load(uri: path) : null);
+        } catch (System.Xml.XmlException) {
+            return null;
+        }
+    }
     private static string[] ExtractLongRunning(string stdout) => [.. System.Text.RegularExpressions.Regex.Matches(input: stdout, pattern: @"\[Long Running Test\] '([^'(]+)")
         .Select(selector: static match => match.Groups[1].Value).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)];
     private static string Clip(string text) => ((text.Length <= 2000) ? text : text[..2000]);

@@ -115,6 +115,7 @@ public static class PuckRootCommand {
             ArtifactsCommand.Create(),
             AssembleCommand.Create(),
             .. ExtensionVerbs.Select(selector: verb => ExtensionVerb(clock: clock, invoked: invoked, verb: verb)),
+            AnalysisCommand.Create(),
             AnatomyCommand.Create(),
             BenchRunner.Create(sampleHost: BenchHost()),
             ChannelCommand.Create(clock: clock),

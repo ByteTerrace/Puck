@@ -6,7 +6,7 @@ namespace Puck.Cli.Analysis;
 // `type` and `member` name every kind of each. The syntax tier declares no namespace, so only the semantic tier takes
 // `namespace`. Nothing here names a compiler type, so building either verb's help loads no compiler; the semantic tier
 // maps a symbol onto these words itself (ReferencesCommand.KindOf).
-internal static class AnalysisKinds {
+public static class AnalysisKinds {
     public const string Namespace = "namespace";
     public const string TypeGroup = "type";
     public const string MemberGroup = "member";
@@ -20,6 +20,13 @@ internal static class AnalysisKinds {
         comparer: StringComparer.Ordinal
     );
 
+    /// <summary>Whether a declared simple name is the one a query names: exactly, or holding it; ordinal, or in any
+    /// case.</summary>
+    public static bool Matches(string candidate, string name, bool contains, bool ignoreCase) {
+        var comparison = (ignoreCase ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+        return (contains ? candidate.Contains(comparisonType: comparison, value: name) : candidate.Equals(comparisonType: comparison, value: name));
+    }
     // The words --kind takes, for help and for the error naming an unknown one.
     public static string Known(bool namespaces) => string.Join(
         separator: ", ",

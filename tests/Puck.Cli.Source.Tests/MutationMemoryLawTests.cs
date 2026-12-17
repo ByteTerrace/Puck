@@ -12,6 +12,7 @@ namespace Puck.Cli.Source.Tests;
 // bound while normal hosts finish cleanly and keep headroom.
 public sealed class MutationMemoryLawTests {
     private const long LimitBytes = (256L * 1024 * 1024);
+    private const int LargeMebibytes = 700;
 
     [Fact]
     public async Task ARunawayManagedMutantEndsPromptlyWithMemoryLimitWhileKeepingHeadroom() {
@@ -24,6 +25,30 @@ public sealed class MutationMemoryLawTests {
 
         Assert.True(condition: (watch.Elapsed < TimeSpan.FromSeconds(seconds: 15)), userMessage: $"took {watch.Elapsed}");
         Assert.NotEmpty(collection: refused.Message);
+    }
+
+    [Fact]
+    public void TheLimitIsWhatTheHealthySuiteHeldTwiceOverAndNeverLess() {
+        Assert.Null(@object: MutateCommand.MemoryLimitFor(peakCommitMb: null));
+        Assert.Equal(actual: MutateCommand.MemoryLimitFor(peakCommitMb: 100), expected: (456L * 1024 * 1024));
+        // No ceiling stands above it: a suite that holds much is given more.
+        Assert.Equal(actual: MutateCommand.MemoryLimitFor(peakCommitMb: 30_000), expected: (60_256L * 1024 * 1024));
+    }
+
+    // The measure, the same suite under the limit it gives, and an edit that runs away under that same limit.
+    [Fact]
+    public async Task ASuiteThatHoldsMuchPassesUnderItsOwnLimitAndARunawayStillEndsAlone() {
+        var measured = await RunChildAsync(memoryLimitBytes: null, method: nameof(LargeHealthyChild));
+
+        Assert.Single(collection: measured.Executed);
+        Assert.NotNull(@object: measured.PeakCommitMb);
+        Assert.InRange(actual: measured.PeakCommitMb!.Value, high: 8192.0, low: LargeMebibytes);
+        var limit = MutateCommand.MemoryLimitFor(peakCommitMb: measured.PeakCommitMb);
+
+        Assert.Empty(collection: (await RunChildAsync(memoryLimitBytes: limit, method: nameof(LargeHealthyChild))).Failed);
+        _ = await Assert.ThrowsAsync<MutationMemoryLimitException>(testCode: () => RunChildAsync(memoryLimitBytes: limit, method: nameof(RunawayManagedAllocatorChild)));
+        // This process held none of it.
+        Assert.True(condition: (Process.GetCurrentProcess().PrivateMemorySize64 < limit));
     }
 
     [Fact]
@@ -73,6 +98,19 @@ public sealed class MutationMemoryLawTests {
         }
     }
 
+    // The report a host was writing when its memory ran out is no report: reading it as one blamed the XML, and the edit
+    // that ran away was counted as a host error.
+    [Theory]
+    [InlineData("")]
+    [InlineData("<TestRun xmlns=\"http://microsoft.com/schemas/VisualStudio/TeamTest/2010\"><Results>")]
+    public void AReportTheHostDidNotFinishIsNone(string written) {
+        using var directory = new TemporaryDirectory();
+
+        Assert.Null(@object: MutationRun.ReadReport(path: directory.WriteText(name: "run.trx", text: written)));
+        Assert.Null(@object: MutationRun.ReadReport(path: directory.PathOf(name: "absent.trx")));
+        Assert.NotNull(@object: MutationRun.ReadReport(path: directory.WriteText(name: "whole.trx", text: "<TestRun />")));
+    }
+
     [Theory]
     [InlineData(CliTestRun.TestsFailed)]
     [InlineData(CliTestRun.ZeroTests)]
@@ -106,10 +144,20 @@ public sealed class MutationMemoryLawTests {
     }
 
     [Fact(Explicit = true)]
+    public void LargeHealthyChild() {
+        var held = new byte[(LargeMebibytes * 1024 * 1024)];
+
+        for (var offset = 0; (offset < held.Length); offset += 4096) { held[offset] = 1; }
+        Assert.Equal(actual: held[0], expected: 1);
+        GC.KeepAlive(obj: held);
+    }
+
+    // Past any limit a healthy fixture here gives.
+    [Fact(Explicit = true)]
     public void RunawayManagedAllocatorChild() {
         var chunks = new List<byte[]>();
 
-        for (var index = 0; (index < 4096); index++) {
+        for (var index = 0; (index < 16_384); index++) {
             var chunk = new byte[1024 * 1024];
 
             chunk[0] = (byte)index;
@@ -157,7 +205,7 @@ public sealed class MutationMemoryLawTests {
         Assert.Equal(".githooks", CliGit.Run(scratch.RootPath, "config", "--local", "--get", "core.hooksPath").Stdout.Trim());
     }
 
-    private static Task<MutationRun> RunChildAsync(string method, long memoryLimitBytes, Dictionary<string, string?>? inherited = null) {
+    private static Task<MutationRun> RunChildAsync(string method, long? memoryLimitBytes, Dictionary<string, string?>? inherited = null) {
         var assembly = typeof(MutationMemoryLawTests).Assembly;
         var directory = Path.GetDirectoryName(path: assembly.Location)!;
         var suite = assembly.GetName().Name!;

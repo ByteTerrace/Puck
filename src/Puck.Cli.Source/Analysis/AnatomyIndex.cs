@@ -4,6 +4,8 @@ using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 
+using Puck.Abstractions;
+
 namespace Puck.Cli.Analysis;
 
 /// <summary>How a member uses a piece of state: the bits of one entry of <see cref="AnatomyMember.Touches"/>.</summary>
@@ -57,13 +59,13 @@ internal sealed class AnatomyType(string id, string name, string kind, string? o
     public string Kind { get; } = kind;
     /// <summary>Gets or sets the lines that hold code, its nested types' included.</summary>
     public int Lines { get; set; }
-    public List<AnatomyMember> Members { get; } = [];
+    public List<AnatomyMember> Members { get; private set; } = [];
     public string Name { get; } = name;
     /// <summary>Gets the outermost type that declares it, or <see langword="null"/> when none does.</summary>
     public string? Outer { get; } = outer;
     /// <summary>Gets or sets the project that declares it, empty until a declaration is read.</summary>
     public string Project { get; set; } = string.Empty;
-    public List<AnatomyState> State { get; } = [];
+    public List<AnatomyState> State { get; private set; } = [];
     /// <summary>Gets the members of this type that other types reach, each with the types that reach it.</summary>
     public SortedDictionary<string, SortedSet<string>> ReachedBy { get; } = new(comparer: StringComparer.Ordinal);
     /// <summary>Gets the state of this type that other types reach directly, each with the types that do.</summary>
@@ -72,17 +74,35 @@ internal sealed class AnatomyType(string id, string name, string kind, string? o
     public SortedSet<string> Uses { get; } = new(comparer: StringComparer.Ordinal);
     /// <summary>Gets the source types that name it.</summary>
     public SortedSet<string> UsedBy { get; } = new(comparer: StringComparer.Ordinal);
+
+    /// <summary>Puts what parallel readers added in source order, so a type reads the same whichever finished first.</summary>
+    public void Settle() {
+        Members = [.. Members.OrderBy(comparer: StringComparer.Ordinal, keySelector: static member => member.Path).ThenBy(keySelector: static member => member.Line).ThenBy(comparer: StringComparer.Ordinal, keySelector: static member => member.Id)];
+        State = [.. State.OrderBy(comparer: StringComparer.Ordinal, keySelector: static state => state.Path).ThenBy(keySelector: static state => state.Line).ThenBy(comparer: StringComparer.Ordinal, keySelector: static state => state.Name)];
+    }
 }
 
-/// <summary>Reads, with the compiler, what every type in a solution holds and which member uses what.</summary>
+/// <summary>
+/// Reads, with the compiler, what types hold and which member uses what: every type of a solution, or the ones named.
+/// <para>
+/// Each file is read once, however many projects compile it and by however many paths they reach it. A name counts as a use
+/// of what the compiler resolves it to. Where it resolves to several symbols and picks none (a method group in
+/// <c>nameof</c>, a call no overload fits), only what all of them share is counted: the type that declares them, or nothing.
+/// </para>
+/// </summary>
 internal sealed class AnatomyIndex {
     private readonly ConcurrentDictionary<string, AnatomyType> m_types = new(comparer: StringComparer.Ordinal);
 
+    private int m_ambiguous;
+
+    /// <summary>Gets how many names resolved to no one symbol, so that a use of some member went uncounted.</summary>
+    public int Ambiguous => m_ambiguous;
+
     public IReadOnlyDictionary<string, AnatomyType> Types => m_types;
 
-    private static string IdOf(ISymbol symbol) =>
+    internal static string IdOf(ISymbol symbol) =>
         (symbol.OriginalDefinition.GetDocumentationCommentId() ?? symbol.OriginalDefinition.ToDisplayString());
-    private static INamedTypeSymbol Outermost(INamedTypeSymbol type) {
+    internal static INamedTypeSymbol Outermost(INamedTypeSymbol type) {
         while (type.ContainingType is { } outer) { type = outer; }
 
         return type.OriginalDefinition;
@@ -158,8 +178,11 @@ internal sealed class AnatomyIndex {
             outer: ((type.ContainingType is null) ? null : IdOf(symbol: Outermost(type: type)))
         ));
     }
-    private void ReadType(TypeDeclarationSyntax node, SemanticModel model, string project, string path) {
+    private void ReadType(TypeDeclarationSyntax node, SemanticModel model, string project, string path, AnatomyScope? scope) {
         if (model.GetDeclaredSymbol(declaration: node) is not INamedTypeSymbol symbol) { return; }
+
+        // A type of a family asked about is read whole; any other only where it spells a name of that family.
+        if (scope?.Families.Contains(item: IdOf(symbol: Outermost(type: symbol))) is true) { scope = null; }
 
         var type = TypeOf(type: symbol);
         var state = new List<AnatomyState>();
@@ -183,7 +206,7 @@ internal sealed class AnatomyIndex {
                             ));
                         }
                         if (variable.Initializer is { } initializer) {
-                            members.Add(item: ReadMember(body: initializer, construction: true, model: model, path: path, symbol: declared, type: symbol));
+                            members.Add(item: ReadMember(body: initializer, construction: true, model: model, path: path, scope: scope, symbol: declared, type: symbol));
                         }
                     }
 
@@ -206,6 +229,7 @@ internal sealed class AnatomyIndex {
                         construction: (member is ConstructorDeclarationSyntax),
                         model: model,
                         path: path,
+                        scope: scope,
                         symbol: named,
                         type: symbol
                     ));
@@ -229,14 +253,15 @@ internal sealed class AnatomyIndex {
         }
 
         lock (type) {
+            // Two projects can each declare a type by one name; the one whose file sorts first names it.
+            if ((type.Files.Count == 0) || (string.CompareOrdinal(strA: path, strB: type.Files.Min) < 0)) { type.Project = project; }
             _ = type.Files.Add(item: path);
-            type.Project = project;
-            type.Lines += CodeLines(node: node);
+            type.Lines += ((scope is null) ? CodeLines(node: node) : 0);
             type.State.AddRange(collection: state);
             type.Members.AddRange(collection: members);
         }
     }
-    private AnatomyMember ReadMember(SyntaxNode body, ISymbol symbol, INamedTypeSymbol type, SemanticModel model, string path, bool construction) {
+    private AnatomyMember ReadMember(SyntaxNode body, ISymbol symbol, INamedTypeSymbol type, SemanticModel model, string path, bool construction, AnatomyScope? scope) {
         var line = (body.GetLocation().GetLineSpan().StartLinePosition.Line + 1);
 
         if (body is MethodDeclarationSyntax method) { line = (method.Identifier.GetLocation().GetLineSpan().StartLinePosition.Line + 1); }
@@ -246,16 +271,21 @@ internal sealed class AnatomyIndex {
             exposed: (symbol.DeclaredAccessibility is (Accessibility.Public or Accessibility.Internal or Accessibility.ProtectedOrInternal)),
             id: IdOf(symbol: symbol),
             line: line,
-            lines: CodeLines(node: body),
+            // Only a type read whole is measured.
+            lines: ((scope is null) ? CodeLines(node: body) : 0),
             name: symbol.Name,
             path: path
         );
         var own = type.OriginalDefinition;
 
         foreach (var name in body.DescendantNodes().OfType<SimpleNameSyntax>()) {
-            var info = model.GetSymbolInfo(expression: name);
+            if ((scope?.Names.Contains(item: name.Identifier.ValueText) is false) || (name is IdentifierNameSyntax { IsVar: true })) { continue; }
+            if (Resolve(info: model.GetSymbolInfo(expression: name), sharedType: out var shared) is not { } used) {
+                // Whichever member was meant, its type was named.
+                if (shared is not null) { Link(used: shared, user: own); }
 
-            if ((info.Symbol ?? info.CandidateSymbols.FirstOrDefault()) is not { } used) { continue; }
+                continue;
+            }
             if (used is INamedTypeSymbol namedType) {
                 Link(used: namedType, user: own);
 
@@ -288,7 +318,7 @@ internal sealed class AnatomyIndex {
         }
         // A construction names every piece of state it passes, whether or not the arguments are spelled by name.
         foreach (var creation in body.DescendantNodes().OfType<BaseObjectCreationExpressionSyntax>()) {
-            if ((model.GetSymbolInfo(expression: creation).Symbol is not IMethodSymbol { ContainingType: { } made } constructor) || !InSource(symbol: made)) { continue; }
+            if ((scope?.MayCreate(creation: creation) is false) || (model.GetSymbolInfo(expression: creation).Symbol is not IMethodSymbol { ContainingType: { } made } constructor) || !InSource(symbol: made)) { continue; }
 
             var given = constructor.Parameters.Take(count: (creation.ArgumentList?.Arguments.Count ?? 0)).Select(selector: static parameter => parameter.Name);
 
@@ -303,14 +333,30 @@ internal sealed class AnatomyIndex {
 
         return result;
     }
+    // The one symbol a name means. Candidates are what the compiler considered and could not choose between: a lone one is
+    // what was meant (it is inaccessible, or misused), and several say only what they have in common.
+    private ISymbol? Resolve(SymbolInfo info, out INamedTypeSymbol? sharedType) {
+        sharedType = null;
+        if (info.Symbol is { } symbol) { return symbol; }
+        if (info.CandidateSymbols.IsEmpty) { return null; }
+        var first = info.CandidateSymbols[0];
+
+        if (info.CandidateSymbols.All(predicate: candidate => SymbolEqualityComparer.Default.Equals(x: candidate.OriginalDefinition, y: first.OriginalDefinition))) { return first; }
+        _ = Interlocked.Increment(location: ref m_ambiguous);
+        if ((first.ContainingType is { } container) && info.CandidateSymbols.All(predicate: candidate => SymbolEqualityComparer.Default.Equals(x: candidate.ContainingType?.OriginalDefinition, y: container.OriginalDefinition))) { sharedType = container.OriginalDefinition; }
+        return null;
+    }
     private void Handle(INamedTypeSymbol container, AnatomyMember member, string[] names, INamedTypeSymbol user) {
         if (names.Length == 0) { return; }
 
         var type = TypeOf(type: container);
 
         lock (type) {
-            if (!type.Handlers.TryGetValue(key: member.Id, value: out var handler)) {
-                type.Handlers[member.Id] = (handler = new AnatomyHandler(Line: member.Line, Name: $"{user.Name}.{member.Name}", Path: member.Path, State: new SortedSet<string>(comparer: StringComparer.OrdinalIgnoreCase)));
+            var known = type.Handlers.TryGetValue(key: member.Id, value: out var handler);
+
+            // Overloads share no identity, but a member can be spelled in two projects; the first place in path order names it.
+            if (!known || (string.CompareOrdinal(strA: member.Path, strB: handler!.Path) is var order && ((order < 0) || ((order == 0) && (member.Line < handler.Line))))) {
+                type.Handlers[member.Id] = (handler = new AnatomyHandler(Line: member.Line, Name: $"{user.Name}.{member.Name}", Path: member.Path, State: (handler?.State ?? new SortedSet<string>(comparer: StringComparer.OrdinalIgnoreCase))));
             }
 
             handler.State.UnionWith(other: names);
@@ -348,45 +394,169 @@ internal sealed class AnatomyIndex {
         lock (target) { _ = target.UsedBy.Add(item: source.Id); }
     }
 
-    /// <summary>Reads every source file of a solution that lies under one folder.</summary>
-    public static async Task<AnatomyIndex> ReadAsync(Solution solution, string root, string under, int workers, CancellationToken cancellationToken) {
+    /// <summary>Whether a type is the one a name asks for: its own name or the end of its dotted one, with or without type
+    /// parameters.</summary>
+    public static bool IsNamed(AnatomyType type, string name) {
+        return (Ends(candidate: type.Name) || Ends(candidate: Plain(text: type.Name)));
+
+        bool Ends(string candidate) => ((candidate == name) || candidate.EndsWith(comparisonType: StringComparison.Ordinal, value: $".{name}"));
+        static string Plain(string text) {
+            var plain = new System.Text.StringBuilder();
+            var depth = 0;
+
+            foreach (var character in text) {
+                if (character == '<') { depth++; } else if (character == '>') { depth--; } else if (depth == 0) { _ = plain.Append(value: character); }
+            }
+            return plain.ToString();
+        }
+    }
+
+    /// <summary>Reads the source files of a solution that lie under one folder.</summary>
+    /// <param name="solution">The solution.</param>
+    /// <param name="tree">The state it was built from.</param>
+    /// <param name="root">The directory paths are shown relative to.</param>
+    /// <param name="under">What a file's shown path starts with to be read.</param>
+    /// <param name="names">The types asked about, whose entries alone are then whole; <see langword="null"/> for every type.</param>
+    /// <param name="cancellationToken">Cancels the read.</param>
+    public static async Task<AnatomyIndex> ReadAsync(Solution solution, CodeTree tree, string root, string under, IReadOnlyCollection<string>? names, CancellationToken cancellationToken) {
         var index = new AnatomyIndex();
-        var seen = new ConcurrentDictionary<string, byte>(comparer: StringComparer.OrdinalIgnoreCase);
+        var files = FilesOf(root: root, solution: solution, under: under);
+        var scope = ((names is null) ? null : await AnatomyScope.OfAsync(cancellationToken: cancellationToken, files: files, names: names, tree: tree).ConfigureAwait(continueOnCapturedContext: false));
 
         await Parallel.ForEachAsync(
-            body: async (project, token) => {
-                if (await project.GetCompilationAsync(cancellationToken: token) is not { } compilation) { return; }
+            body: async (file, token) => {
+                if (scope?.MayConcern(file: tree.Files[file.Document.FilePath!]) is false) { return; }
+                if ((await file.Document.GetSyntaxRootAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false) is not { } syntax) ||
+                    (await file.Document.GetSemanticModelAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false) is not { } model)) { return; }
 
-                foreach (var document in project.Documents) {
-                    if (document.FilePath is not { } file) { continue; }
-
-                    var path = CliPaths.ToDisplay(fullPath: file, relativeTo: root);
-
-                    if (
-                        !path.StartsWith(comparisonType: StringComparison.Ordinal, value: under) ||
-                        path.Contains(comparisonType: StringComparison.Ordinal, value: "/obj/") ||
-                        !seen.TryAdd(key: file, value: 0)
-                    ) { continue; }
-
-                    if (await document.GetSyntaxTreeAsync(cancellationToken: token) is not { } tree) { continue; }
-
-                    var model = compilation.GetSemanticModel(syntaxTree: tree);
-
-                    foreach (var node in (await tree.GetRootAsync(cancellationToken: token)).DescendantNodes(descendIntoChildren: static node => (node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)).OfType<TypeDeclarationSyntax>()) {
-                        index.ReadType(model: model, node: node, path: path, project: project.Name);
-                    }
+                foreach (var node in syntax.DescendantNodes(descendIntoChildren: static node => (node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax)).OfType<TypeDeclarationSyntax>()) {
+                    index.ReadType(model: model, node: node, path: file.Path, project: file.Document.Project.Name, scope: scope);
                 }
             },
-            parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = workers },
-            source: solution.Projects.Where(predicate: static project => (project.Language == LanguageNames.CSharp))
-        );
+            parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(val1: 2, val2: (Environment.ProcessorCount / 2)) },
+            source: files
+        ).ConfigureAwait(continueOnCapturedContext: false);
 
         // A type first met as someone's dependency was made without its project or its files; one never declared under the
-        // folder has neither, and is not part of the answer.
+        // folder has neither, and is not part of the answer. Nor is one only partly read.
         foreach (var (id, type) in index.m_types) {
-            if (type.Files.Count == 0) { _ = index.m_types.TryRemove(key: id, value: out _); }
+            if ((type.Files.Count == 0) || (scope?.Families.Contains(item: (type.Outer ?? id)) is false)) { _ = index.m_types.TryRemove(key: id, value: out _); } else { type.Settle(); }
         }
 
         return index;
+    }
+
+    // Each C# file once, by the path it really has, read in one project: the one whose directory holds it most closely,
+    // then the first in path order.
+    private static IReadOnlyList<AnatomyFile> FilesOf(Solution solution, string root, string under) {
+        var real = new RealPaths();
+
+        return [.. solution.Projects.Where(predicate: static project => (project.Language == LanguageNames.CSharp))
+            .SelectMany(selector: static project => project.Documents).Where(predicate: static document => (document.FilePath is not null))
+            .Select(selector: document => (Document: document, File: real.Of(path: document.FilePath!)))
+            .Select(selector: pair => (pair.Document, pair.File, Path: CliPaths.ToDisplay(fullPath: pair.File, relativeTo: root)))
+            .Where(predicate: pair => (pair.Path.StartsWith(comparisonType: StringComparison.Ordinal, value: under) && !$"/{pair.Path}".Contains(comparisonType: StringComparison.Ordinal, value: "/obj/")))
+            .GroupBy(comparer: PuckPaths.Comparer, keySelector: static pair => pair.File)
+            .Select(selector: static same => same
+                .OrderByDescending(keySelector: static pair => ((Path.GetDirectoryName(path: pair.Document.Project.FilePath) is { } directory && PuckPaths.IsWithin(path: pair.File, root: directory)) ? directory.Length : 0))
+                .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.Project.FilePath)
+                .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.FilePath)
+                .First())
+            .OrderBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Path)
+            .Select(selector: static pair => new AnatomyFile(Document: pair.Document, Path: pair.Path))];
+    }
+
+    // Resolves directory links on the way to a file, so a file reached through one is the file it stands for.
+    private sealed class RealPaths {
+        private readonly Dictionary<string, string> m_directories = new(comparer: PuckPaths.Comparer);
+
+        public string Of(string path) {
+            var place = Path.Combine(path1: Directory(path: Path.GetDirectoryName(path: path)!), path2: Path.GetFileName(path: path));
+
+            return Target(info: new FileInfo(fileName: place));
+        }
+        private string Directory(string path) {
+            if (m_directories.TryGetValue(key: path, value: out var known)) { return known; }
+            var real = ((Path.GetDirectoryName(path: path) is { } parent)
+                ? Target(info: new DirectoryInfo(path: Path.Combine(path1: Directory(path: parent), path2: Path.GetFileName(path: path))))
+                : path);
+
+            return m_directories[path] = real;
+        }
+        private static string Target(FileSystemInfo info) {
+            try {
+                return ((info.Exists && ((info.Attributes & FileAttributes.ReparsePoint) != 0)) ? (info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? info.FullName) : info.FullName);
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                return info.FullName;
+            }
+        }
+    }
+}
+
+/// <summary>One file to read and the document that stands for it.</summary>
+internal sealed record AnatomyFile(Document Document, string Path);
+
+/// <summary>
+/// What reading only some types takes. A use of a type spells its name, a nested type's or a member's, or constructs it
+/// with a bare <c>new(…)</c>, so a file that does none of these says nothing about it.
+/// </summary>
+internal sealed class AnatomyScope {
+    private static readonly CodeDerivedTable<CodeFile, HashSet<string>> Words = new();
+
+    private readonly HashSet<string> m_types = new(comparer: StringComparer.Ordinal);
+
+    private int m_arguments;
+
+    private AnatomyScope() { }
+
+    /// <summary>Gets the identities of the outermost types asked about, and of those around a nested one.</summary>
+    public HashSet<string> Families { get; } = new(comparer: StringComparer.Ordinal);
+    /// <summary>Gets every name a use of them can spell.</summary>
+    public HashSet<string> Names { get; } = new(comparer: StringComparer.Ordinal);
+
+    /// <summary>Finds the types names ask for, and what their uses spell.</summary>
+    public static async Task<AnatomyScope> OfAsync(IReadOnlyList<AnatomyFile> files, CodeTree tree, IReadOnlyCollection<string> names, CancellationToken cancellationToken) {
+        var scope = new AnatomyScope();
+        var simple = names.Select(selector: static name => name.Split(separator: '<')[0].Split(separator: '.')[^1]).Where(predicate: static name => (name.Length > 0)).ToHashSet(comparer: StringComparer.Ordinal);
+        var families = new HashSet<INamedTypeSymbol>(comparer: SymbolEqualityComparer.Default);
+
+        foreach (var file in files.Where(predicate: file => simple.Any(predicate: name => CodeText.Spells(file: tree.Files[file.Document.FilePath!], text: name)))) {
+            var declared = (await file.Document.GetSyntaxRootAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false))!.DescendantNodes(descendIntoChildren: static node => (node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax))
+                .OfType<TypeDeclarationSyntax>().Where(predicate: node => simple.Contains(item: node.Identifier.ValueText)).ToList();
+
+            if (declared.Count == 0) { continue; }
+            var model = await file.Document.GetSemanticModelAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+
+            foreach (var node in declared) {
+                if (model!.GetDeclaredSymbol(cancellationToken: cancellationToken, declaration: node) is INamedTypeSymbol symbol) { _ = families.Add(item: AnatomyIndex.Outermost(type: symbol)); }
+            }
+        }
+        foreach (var family in families) {
+            _ = scope.Families.Add(item: AnatomyIndex.IdOf(symbol: family));
+            scope.AddNames(type: family);
+        }
+        return scope;
+    }
+    /// <summary>Whether a file can use or declare one of the types.</summary>
+    public bool MayConcern(CodeFile file) =>
+        (Words.GetValue(derive: static file => NearbyNames.WordsOf(content: file.Content), key: file).Overlaps(other: Names) ||
+        ((m_arguments > 0) && (CodeText.Spells(file: file, text: "new(") || CodeText.Spells(file: file, text: "new ("))));
+    /// <summary>Whether a construction can make one of the types and pass its state.</summary>
+    public bool MayCreate(BaseObjectCreationExpressionSyntax creation) =>
+        (((creation.ArgumentList?.Arguments.Count ?? 0) is var count and > 0) && (count <= m_arguments) && (creation switch {
+            ObjectCreationExpressionSyntax { Type: var type } => type.DescendantNodesAndSelf().OfType<SimpleNameSyntax>().Any(predicate: name => m_types.Contains(item: name.Identifier.ValueText)),
+            _ => true,
+        }));
+
+    private void AddNames(INamedTypeSymbol type) {
+        _ = m_types.Add(item: type.Name);
+        _ = Names.Add(item: type.Name);
+        if (type.Name.EndsWith(comparisonType: StringComparison.Ordinal, value: "Attribute")) { _ = Names.Add(item: type.Name[..^"Attribute".Length]); }
+        foreach (var member in type.GetMembers()) {
+            if (member is INamedTypeSymbol nested) { AddNames(type: nested); continue; }
+            if (member is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor) { m_arguments = Math.Max(val1: m_arguments, val2: constructor.Parameters.Length); continue; }
+            // An explicit implementation is named through its interface's member.
+            if (!member.IsImplicitlyDeclared || (member is IPropertySymbol)) { _ = Names.Add(item: member.Name[(member.Name.LastIndexOf(value: '.') + 1)..]); }
+        }
     }
 }

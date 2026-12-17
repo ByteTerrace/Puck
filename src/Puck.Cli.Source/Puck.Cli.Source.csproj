@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The source and repository verbs: search, scan, references, declarations, anatomy, architecture and the docs checks. -->
+    <!-- The source and repository verbs: search, scan, references, declarations, anatomy and the process behind them, mutate, architecture and the docs checks. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Source</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
@@ -12,7 +12,6 @@
     <ItemGroup>
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.*, )" />
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="[5.*, )" />
-        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="[5.*, )" />
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../Puck.Cli.Core/Puck.Cli.Core.csproj" />

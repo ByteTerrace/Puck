@@ -96,6 +96,7 @@ The index below links each verb to the section that explains what help cannot
 |---|
 | [`puck affected`](#puck-affectedthe-checks-a-change-needs) |
 | [`puck agents`](#puck-agentscoding-agent-clis-and-runs) |
+| [`puck analysis`](#puck-analysiswhat-keeps-code-questions-quick) |
 | [`puck anatomy`](#puck-anatomytype-anatomy) |
 | [`puck architecture`](../project-map.md) |
 | [`puck artifacts`](#puck-artifactsthe-build-once-archive) |
@@ -219,7 +220,10 @@ beside the launcher, in a `puck-cli` store that `puck-helper` names, as the
 build helper. Outside a checkout the launcher runs that helper. Repeat the
 installation command only when a checkout requires a newer launcher protocol.
 A running command can finish from its existing image and helper while setup
-refreshes them.
+refreshes them. On Windows setup lets every local user read and run the
+directory, because a sandboxed agent's token passes only where a group is
+admitted; a launcher installed before it did is refused there with "Access is
+denied" until the command runs again.
 
 The first line of `build/cli.inputs` names the minimum launcher protocol.
 Starting with protocol 2, the launcher follows the CLI's project references
@@ -275,13 +279,6 @@ under the build lease. If a locked restore blocks publication with NU1004,
 the requested restore under the lease. Its `--check` and `--update` options
 retain their usual meanings. Neither repair publishes a partial build.
 Other commands report the build failure.
-
-The publish layout carries a `BuildHost-netcore/` directory (and its `net472`
-sibling) beside the executable. That is the out-of-process build host
-`references` launches to load the project graph; it arrives as package
-`contentFiles` copied to the output. Adding `ExcludeAssets` or
-`PrivateAssets=contentfiles` to either workspace package reference would silently
-remove it and break every `references` run.
 
 ---
 
@@ -2461,9 +2458,10 @@ suites named. Other suites exercise much of a shared project, so name every suit
 calling its code untested. Each control must pass. A failure of a case the control passed detects the edit whatever
 else ran. Without one, a run survives only if it executed the same cases as the control did for its tests, and any
 other run is a host error. A reach recorded by a test the control
-never ran (a helper another test starts in a child process) also runs the whole suite. Each test host and its child
-processes are bounded by `--memory-limit-mb` (default 2048 MiB, enforced through `DOTNET_GCHeapHardLimit` and, on
-Windows, a job-wide commit limit). A run that exceeds its deadline (default four times the slowest control plus a
+never ran (a helper another test starts in a child process) also runs the whole suite. The controls measure what the
+healthy suite holds, unbounded, and each edit's test host and its child processes may then hold twice the most a control
+did, plus 256 MiB, through `DOTNET_GCHeapHardLimit` and, on Windows, a job-wide commit limit. `--memory-limit-mb` gives
+another bound, refused when it is less than the healthy suite needs. A run that exceeds its deadline (default four times the slowest control plus a
 minute, or `--timeout-seconds`), exceeds its memory limit, or whose host the operating system ends (a stack overflow)
 counts as detected: the change stopped the suite. A hung run is laid at the tests xUnit names as still running. An
 edit that makes a test start a build can reach the memory limit before any test fails, so repeat an `oom` that names
@@ -5459,14 +5457,68 @@ token from the environment.
 
 ---
 
+## `puck analysis`—what keeps code questions quick
+
+`puck references`, `puck anatomy` and `puck declarations` ask one thing,
+`CodeQueries.AskAsync`, which any other caller can ask too. It sends the question
+to a process that keeps this checkout's projects compiled. The first question
+starts that process, and nothing needs it: when there is none, or it dies, falls
+silent or cannot be reached, the same code answers in the asking process and
+says so. `--in-process` on each verb does not look for it.
+
+```text
+puck analysis status    its process, what it has answered, the memory it holds
+puck analysis stop      end it; the next question starts another
+```
+
+**What an answer describes.** Every question reads the bytes of every source and
+MSBuild file again, so a change never hides behind a kept timestamp, and lists
+the tree before and after, so files from two states never mix. While git rewrites
+the tree, the question waits. Standard error names what was covered:
+
+```text
+references: 161 projects, source state 3f9a1c2b4d5e on 5050c4df3f.
+```
+
+Equal state names mean the same files with the same bytes; the commit is the one
+checked out, and the state holds the edits since. A project that did not load is
+named, and the answer is refused unless `--allow-partial` accepts it, in which
+case it says `only 160 of 161 projects, incomplete`. `CodeAnalysisLawTests` holds
+an analysis that followed the tree through edits to the answers of one that never
+saw it.
+
+**How projects are read.** One MSBuild run evaluates them up to the compiler call
+and keeps each command line, with the digests of the files it came from, in
+`puck-analysis` under the worktree's own git directory, which goes when the
+worktree does. Later questions, with or without the process, read again only the
+projects a change can reach: a project file or its restore output reaches that
+project, a file added or removed reaches the projects whose directory or
+wildcards cover it, and a shared `.props` or `.targets` file reaches all of them.
+The run writes its own files to `obj/puck-analysis` in each project, so it neither
+waits for a build nor disturbs one. It needs the tree restored, not built. A
+source generator that a project here builds is compiled from the same state, so
+generated code never comes from an older build.
+
+**The process** serves one checkout for one build of the CLI. It keeps no file of
+the checkout open and takes no lock. It ends after fifteen minutes without a
+question, after one when the machine is short of memory, when the checkout is
+gone, and when a service of another build takes its place. Past a tenth of the
+machine's memory it lets go of what it compiled.
+
+**A sandboxed session** is answered by the running process: whoever may read the
+checkout may ask it. Reading projects runs what their files say, so it never does
+that for a session with fewer rights than its own. Such a session then reads them
+itself if its sandbox allows, and otherwise says which command to run outside the
+sandbox. A sandboxed session starts no process, and no session believes one that
+has fewer rights than itself.
+
 ## `puck anatomy`—type anatomy
 
 Describes what a type holds, which members use it whole, and which of its state
-works together, reading the whole project graph with the compiler, so a type
-split across many files is measured as one. Name types by simple name or
-`Outer.Nested`; `--output <file>` writes every type in the graph as JSON, one
-per line, with groups and every piece of state for the types holding at least
-`--detail` of them.
+works together, as the compiler resolves it, so a type split across many files is
+measured as one. Name types by simple name or `Outer.Nested`; `--output <file>`
+writes every type as JSON, one per line, with groups and every piece of state for
+the types holding at least `--detail` of them.
 
 ```text
 puck anatomy <type>...                 describe the named types
@@ -5474,12 +5526,20 @@ puck anatomy --output types.json       write every type, one JSON record per lin
 puck anatomy --project <csproj>        read one project instead of everything under src
 ```
 
+Each file is read once, whether several projects compile it or one reaches it
+through a directory link. A name the compiler cannot settle on one member (a
+method group in `nameof`, a call no overload fits) counts for the type that
+declares every candidate, or for nothing, and the number of such names is
+reported. `var` names no type.
+
 Exit codes: **0** every named type was found, **1** one was not, **2** a usage
-error or a workspace load failure (unless `--allow-partial`).
+error, a path given for a name, or projects that did not load (unless
+`--allow-partial`).
 
 ## `puck references`—semantic symbol queries
 
-Loads the project graph and asks the compiler what each name means, so the
+Asks the compiler what each name means across the
+[projects it reads](#puck-analysiswhat-keeps-code-questions-quick), so the
 answer survives extension methods, `using` aliases, overload resolution, generic
 instantiation and name collisions—the five places a text search is wrong.
 
@@ -5520,8 +5580,16 @@ Each matched declaration prints its `decl` lines, then the lines of the
 `--kind` share one vocabulary with `puck declarations`, so a query moves between
 the tiers unchanged. Records are grouped by resolved definition (display string,
 then documentation comment id) and sorted by position within a group, so two
-runs over an unchanged tree are byte-identical. Exit codes: **0** a declaration matched, **1** none did,
-**2** usage error or workspace load failure.
+runs over an unchanged tree are byte-identical. A source file that several
+projects compile declares one thing in each, and they are reported as one. A
+place in generated code reads `<project directory>/generated/<name>`. Exit codes:
+**0** a declaration matched, **1** none did, **2** a usage error, a path given
+for a name, or projects that did not load.
+
+A name that matches nothing says so, names up to three declared names near it,
+and says when the name is declared but `--kind` or `--containing` left it out. A
+path is refused at once with the command that takes it. `--quiet` prints only
+refusals.
 
 The declaration search runs at the widest symbol filter and applies `--kind`
 afterwards, and it matches an exact name with the same walk `--contains` uses,
@@ -5530,8 +5598,7 @@ only removes records. Each project's entry point is asked for directly, because
 the declaration index that backs the search is built from what the files spell
 and does not carry the `Program` type a top-level-statements file gets.
 
-Four behaviors decide whether a result means what it looks like, and all four
-are documented at length in the `symbol-analysis` skill:
+Four behaviors decide whether a result means what it looks like:
 
 - **The symbol on a `ref` line is the resolved definition**, not the query.
   `new T(…)` reports under `T`'s constructor and an interface-dispatched call
@@ -5543,30 +5610,23 @@ are documented at length in the `symbol-analysis` skill:
 - **Only what the project system compiles is visible.** Files removed from
   compilation (`<Compile Remove="…" />`) and files in no project
   cannot be seen; `puck search` and `puck declarations` see them.
-- **A workspace load failure is fatal.** A partly loaded solution answers "no
-  references" indistinguishably from a true zero, so any `Failure` diagnostic
-  prints and exits 2 unless `--allow-partial` is passed. The commonest cause is
-  an unrestored tree (a fresh worktree): the design-time build resolves an
-  incomplete reference closure and the architecture gate's lane profiles trip
-  on the missing edges. The refusal counts the projects carrying no
-  `obj/project.assets.json`, and the remedy there is `dotnet restore` at the
-  tree's root—never `--allow-partial`.
+- **A project that does not load is fatal.** An answer without it says "no
+  references" just as a true zero does, so it is refused unless
+  `--allow-partial` is passed. The commonest cause is a tree that is not
+  restored (a fresh worktree); the refusal says so, and the remedy is
+  `dotnet restore` at the tree's root, never `--allow-partial`.
 
-An analyzer or source generator whose file does not exist—a project-built
-analyzer not yet built in the loaded configuration—contributes nothing to any
-compilation. The load reports it as unresolved, and the verb drops it and names
-it once on stderr rather than failing the search; build it in that
-configuration to include what it generates.
-
-Loading is not a pure read: it runs a design-time build, which writes generated
-files into each project's `obj/<Configuration>/`.
+An analyzer whose file does not exist and that no project here builds contributes
+nothing to any compilation. It is left out and named once on standard error.
 
 ---
 
 ## `puck declarations`—declaration inventory
 
 The syntax tier: parse each file and report what it declares. No build, no
-restore, no project system—so it covers files no project compiles.
+restore, no project system—so it covers files no project compiles. It shares
+[the checkout's analysis process](#puck-analysiswhat-keeps-code-questions-quick),
+which reads what a file declares once for its bytes.
 
 ```text
 puck declarations [path ...]   declaration inventory, parse-only (default path: cwd)
