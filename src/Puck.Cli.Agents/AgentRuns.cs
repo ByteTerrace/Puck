@@ -346,13 +346,13 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, I
     public async Task<AgentAnswer> WaitAsync(string id, TimeSpan? timeout, CancellationToken cancellationToken = default, Action<string>? progress = null, TimeSpan? every = null) {
         if ((store.Run(id: id) is not { } run) || (AgentCli.Named(name: run.Cli) is null)) { return Refused(why: $"no run is named {id}."); }
         if (store.LastTurn(id: id) == 0) { return Refused(why: $"No turn of {id} has launched yet."); }
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
-
-        if (timeout is { } bound) { limit.CancelAfter(delay: bound); }
+        using var deadline = ((timeout is { } bound) ? new CancellationTokenSource(delay: bound, timeProvider: clock) : null);
+        using var limit = ((deadline is null) ? null : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, deadline.Token));
+        var token = (limit?.Token ?? cancellationToken);
         var told = clock.GetUtcNow();
 
-        while (Running(id: id, turn: store.LastTurn(id: id)) && !limit.IsCancellationRequested) {
-            try { await Task.Delay(cancellationToken: limit.Token, delay: PollInterval, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false); } catch (OperationCanceledException) { }
+        while (Running(id: id, turn: store.LastTurn(id: id)) && !token.IsCancellationRequested) {
+            try { await Task.Delay(cancellationToken: token, delay: PollInterval, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false); } catch (OperationCanceledException) { }
             if ((progress is not null) && ((clock.GetUtcNow() - told) >= (every ?? TimeSpan.FromSeconds(seconds: 30)))) {
                 told = clock.GetUtcNow();
                 var turn = store.LastTurn(id: id);

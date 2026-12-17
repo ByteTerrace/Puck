@@ -431,15 +431,16 @@ public sealed class AgentRunStateLawTests {
     public async Task A_wait_returns_when_the_turn_ends() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
-        var runs = new AgentRuns(clock: TimeProvider.System, store: store);
 
         Launch(scratch: scratch, id: "lane", supervisor: Self(), turn: 1);
+        var clock = new VirtualClock(start: store.Turn(id: "lane", turn: 1)!.CreatedUtc);
+        var runs = new AgentRuns(clock: clock, store: store);
         var waiting = runs.WaitAsync(cancellationToken: Token, id: "lane", timeout: null);
 
-        await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 300), cancellationToken: Token);
         Assert.False(condition: waiting.IsCompleted);
         File.WriteAllText(path: store.EventsOf(id: "lane", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
         End(exitCode: 0, id: "lane", reason: "exited", store: store, turn: 1);
+        clock.Advance(by: TimeSpan.FromSeconds(seconds: 30));
         var answer = await waiting.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
 
         Assert.Equal(expected: "succeeded", actual: Field(status: answer.Status!, name: "state"));
@@ -448,14 +449,17 @@ public sealed class AgentRunStateLawTests {
     [Fact]
     public async Task A_bounded_wait_on_a_running_turn_returns_it_running() {
         using var scratch = new ScratchStore();
-        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
 
         Launch(scratch: scratch, id: "lane", supervisor: Self(), turn: 1);
-        var waited = Stopwatch.StartNew();
-        var answer = await runs.WaitAsync(cancellationToken: Token, id: "lane", timeout: TimeSpan.FromMilliseconds(milliseconds: 200));
+        var clock = new VirtualClock(start: scratch.Store.Turn(id: "lane", turn: 1)!.CreatedUtc);
+        var runs = new AgentRuns(clock: clock, store: scratch.Store);
+        var bound = TimeSpan.FromMilliseconds(milliseconds: 200);
+        var waiting = runs.WaitAsync(cancellationToken: Token, id: "lane", timeout: bound);
+
+        await clock.ExpireAsync(ct: Token, dueTime: bound, pending: waiting);
+        var answer = await waiting.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
 
         Assert.Equal(expected: "running", actual: Field(status: answer.Status!, name: "state"));
-        Assert.True(condition: (waited.Elapsed < TimeSpan.FromSeconds(seconds: 30)), userMessage: $"waited {waited.Elapsed}");
     }
     // Stopping a run whose turn has ended changes nothing.
     [Fact]
