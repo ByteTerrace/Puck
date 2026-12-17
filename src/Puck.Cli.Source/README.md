@@ -10,8 +10,8 @@ Puck.Cli.Source holds the source and repository verbs: `search`, `scan`, `refere
 |---|---|
 | `CodeQueries` | The one entry point: ask the checkout's service, or answer here; what to read; refusing a path given for a name. |
 | `CodeAnalysis` | Answering a question for the state the tree is in, and what to say when a name finds nothing (`NearbyNames`). |
-| `ReferencesSearch`, `AnatomyIndex`, `DeclarationsSearch` | The three searches, each in a total order that depends on the state alone. |
-| `CodeTree` | One state of the tree: every file's bytes, read so that no two states mix, and the state's name. |
+| `ReferencesSearch`, `AnatomyIndex`, `DeclarationsSearch`, `TypeReach` | The three searches, each in a total order that depends on the state alone, and the shared carrier reachability (`TypeReach`) used by `NameSpelling` and `AnatomyScope`. |
+| `CodeTree` | One state of the tree: double-listed so no two states mix, stat-validated outside the racy window on the same commit, and the state's name. |
 | `ProjectFactsLoader`, `ProjectFactsSet` | Each project's compiler command line, what it was read from, which projects a change makes stale, and the kept file. |
 | `CodeWorkspace`, `SourceGenerators` | The projects compiled from a state, moved to the next state by what changed, with generators compiled from the state's own sources. |
 | `CodeService`, `CodeServiceClient`, `CodeServiceLifetime` | The process that keeps a workspace between questions, how it is found, and when it lets go and ends. Only the published tools image starts one. A library or test host can answer in process. |

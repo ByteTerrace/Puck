@@ -5477,10 +5477,11 @@ puck analysis status    its process, what it has answered, the memory it holds
 puck analysis stop      end it; the next question starts another
 ```
 
-**What an answer describes.** Every question reads the bytes of every source and
-MSBuild file again, so a change never hides behind a kept timestamp, and lists
-the tree before and after, so files from two states never mix. While git rewrites
-the tree, the question waits. Standard error names what was covered:
+**What an answer describes.** Every question lists the tree before and after, so
+files from two states never mix, and reads and hashes any file that changed,
+moved commits, or was written within the racy-clean window (reusing previously
+read bytes on the same commit when size and write time are unchanged outside
+that window). While git rewrites the tree, the question waits. Standard error names what was covered:
 
 ```text
 references: 161 projects, source state 3f9a1c2b4d5e on 5050c4df3f.
@@ -5509,31 +5510,35 @@ project's own files or a declaration it can see in another project changed.
 
 **The process** serves one checkout for one build of the CLI. It keeps no file of
 the checkout open and takes no lock. When there is room, after an answer it
-compiles projects under `src` on a quarter of the processors. Queries still
-cover the entire solution, including tests. The idle budget is a quarter of
-available memory plus the process's own private bytes, added before division.
-The process drops the entire Roslyn workspace and keeps project facts and
-generator results when private memory exceeds that budget, the host signals
-pressure or two minutes pass without a question. It ends after
-fifteen minutes without a question, after one on a machine short of memory, when
-the checkout is gone, and when a service of another build takes its place.
-`puck analysis status` reports managed memory after the last idle collection,
-GC commit at the last collection and current and peak process private memory.
-Answering a question can temporarily take more than the idle budget.
+compiles projects under `src` on a quarter of the processors, yielding immediately
+when a question arrives and stopping once private memory reaches three-quarters
+of the idle budget. Queries still cover the entire solution, including tests.
+The idle budget is a quarter of available memory plus the process's own private
+bytes, added before division. When private memory exceeds that budget after an
+answer, the process schedules a background collection. It drops the entire
+Roslyn workspace and keeps project facts and generator results when private
+memory stays above budget, the host signals pressure or two minutes pass
+without a question. It ends after fifteen minutes without a question, after one
+on a machine short of memory, when the checkout is gone, and when a service of
+another build takes its place. `puck analysis status` reports managed memory
+after the last idle collection, GC commit at the last collection and current
+and peak process private memory. Answering a question can temporarily take more
+than the idle budget.
 
 **A sandboxed session** asks the running process when it can reach the pipe.
 On Windows the pipe admits app containers to connect. Before answering, the
 process checks that the session has the same Windows user and, for a confined
 session, can read the fresh value in this worktree's Git service record.
-Confined clients read declaration paths themselves.
-Reading projects runs what their files say, so the service never does
-that for a session with fewer rights than its own. Such a session then reads them
-itself if its sandbox allows, and otherwise says which command to run outside the
-sandbox. A sandboxed session starts no process, and no session believes one that
-has fewer rights than itself. A denied pipe and a missing process are reported
-separately by `puck analysis status`. A denied file names the path immediately.
-If the fallback cannot read it, repeat the original command from the same
-directory outside the sandbox.
+Confined clients can also be served for `declarations` when every requested path
+resolves within the checkout root; paths outside the checkout fall back to
+reading locally. Reading projects runs what their files say, so the service
+never does that for a session with fewer rights than its own. Such a session
+then reads them itself if its sandbox allows, and otherwise says which command
+to run outside the sandbox. A sandboxed session starts no process, and no
+session believes one that has fewer rights than itself. A denied pipe and a
+missing process are reported separately by `puck analysis status`. A denied file
+names the path immediately. If the fallback cannot read it, repeat the original
+command from the same directory outside the sandbox.
 
 ## `puck anatomy`—type anatomy
 
