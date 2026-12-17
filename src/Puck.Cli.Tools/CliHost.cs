@@ -14,6 +14,14 @@ public static class CliHost {
                 Entry: Path.GetFileName(path: pin.Path),
                 LauncherProtocol: CliSources.Protocol,
                 ResolverCapability: CliSources.ResolverCapability);
+            // The old helper took the lease that built us. Even a plain search must make the fix
+            // available to the next miss. Offer only to this publication's own repository.
+            var store = Directory.GetParent(path: CliRevision.LeaseSpeaker.Directory)!;
+
+            if ((CliRevision.LeaseSpeaker.Entry == CliSources.Entry) && (store.Parent?.Parent is { } main) &&
+                (SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } current)) {
+                CliLease.OfferResolver(root: Path.Combine(path1: main.FullName, path2: Puck.Hosting.LeaseFiles.DirectoryUnderCheckout), checkout: current);
+            }
         }
         if (!InstallRegistration.TryRegisterProcess(refusal: out var refusal)) {
             Console.Error.WriteLine(value: refusal);

@@ -245,8 +245,10 @@ lease protocol, writer and checkout. A published writer adds its directory,
 launcher protocol, resolver capability and entry assembly. The launcher uses
 that helper only while the store publishes it and both reader and resolver
 meet the requirements. An older record without the capability cannot supply
-a resolver. A newer capable lease holder replaces it even when the lease
-protocol is unchanged. The installed helper covers a missing or ineligible
+a resolver. A newer tools build offers itself on startup, even for a command
+that takes no lease. It updates only a matching lease protocol, without
+waiting for a busy admission lock. A lease request also checks the record
+under that lock and can raise the lease protocol. The installed helper covers a missing or ineligible
 publication. An MCP front activates the tools build for session calls. Only
 compilation, library queries and tests activate the engine worker. A wait or a
 stop for something the session started reaches its own worker without activating

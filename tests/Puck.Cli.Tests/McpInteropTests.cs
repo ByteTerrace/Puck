@@ -101,6 +101,13 @@ public sealed class McpInteropTests {
             Assert.Contains($"source={sources.Key}", fallback, StringComparison.Ordinal);
             Assert.Contains("fallback=yes", fallback, StringComparison.Ordinal);
             File.Delete(edit);
+            // A fixed publication commonly runs only search or --version. Its predecessor held the
+            // lease during publication. It must not keep serving every subsequent miss.
+            _ = await Run(peer, HangGuard, "--version");
+            var offered = CliLeaseSpeaker.Read(File.ReadAllLines(record));
+
+            Assert.Equal(CliSources.ResolverCapability, offered?.ResolverCapability);
+            Assert.Equal(sources.Key, offered?.PublishedKey(store.Root));
         }
 
         Task<OperatorAdapter> Session(bool owner, string? checkoutPath = null) => ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: start => {

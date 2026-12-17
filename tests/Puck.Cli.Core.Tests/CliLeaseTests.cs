@@ -217,6 +217,21 @@ public sealed class CliLeaseTests : IDisposable {
             // Same lease and launcher protocols, surviving publication, but no broken-tree fallback.
             File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n2\n");
             CliRevision.LeaseSpeaker = CliRevision.LeaseSpeaker with { ResolverCapability = 1 };
+            using (var busy = FileLock.TryAcquire(Path.Combine(m_root, "admission.guard"))) {
+                Assert.NotNull(busy);
+                CliLease.OfferResolver(root: m_root, checkout: m_root);
+                Assert.Equal(live, File.ReadAllLines(record)[3]);
+            }
+            CliLease.OfferResolver(root: m_root, checkout: m_root);
+            Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(record)));
+            foreach (var protocol in new[] { CliLease.Protocol - 1, CliLease.Protocol + 1 }) {
+                var contents = $"{protocol}\nabc123\n/lane\n{live}\n2\n";
+
+                File.WriteAllText(record, contents);
+                CliLease.OfferResolver(root: m_root, checkout: m_root);
+                Assert.Equal(contents, File.ReadAllText(record));
+            }
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n2\n");
             using (var repaired = await Take(holder: "fallback-capable")) {
                 Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(path: record)));
             }
