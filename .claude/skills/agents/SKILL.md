@@ -44,7 +44,7 @@ across sessions and worktrees.
 
 | In `puck agents` | Operator | Effect |
 |---|---|---|
-| `probe --json` | `puck_agents` | Installed CLIs, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
+| `probe --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
 | `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal. An existing directory works with `--worktree`. |
 | `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and returns the source status. `--brief` can supply the note. |
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
@@ -54,11 +54,16 @@ across sessions and worktrees.
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
 | `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
 
-Nothing picks a model or effort. Unset, each CLI runs its machine's
-configured default. `stats` reports how runs here ended under each, their
-time and tokens, what they committed, what the run after them changed and
-how many relay legs converged. Runs that shared a worktree at once are left
-out of change totals. It recommends nothing.
+Repository defaults live in `.agents/puck-agents.json` at each checkout's
+root, naming each CLI's model family and effort. Unset `--model` or `--effort`
+values resolve that file's entry at launch (each family resolved to the newest
+model of it the CLI lists), falling back to the CLI's own configured default
+when no entry applies; an explicit `--model` or `--effort` overrides. `probe`
+shows how each CLI's default resolves now, and nothing else picks. `stats`
+reports how runs here ended under each, their time and tokens, what they
+committed, what the run after them changed and how many relay legs converged.
+Runs that shared a worktree at once are left out of change totals. It recommends
+nothing.
 
 Start and relay forward arguments after `--` verbatim on each turn of the new
 run. MCP takes the same strings in `args` without the separator. The supervisor

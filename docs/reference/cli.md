@@ -6071,10 +6071,19 @@ means setting up was refused or git could not be asked.
 `puck agents` inspects the coding-agent CLIs available on the machine and drives
 multi-turn runs of them—Claude Code (`claude`, alias `claude-code`), Codex
 (`codex`, alias `openai-codex`), and Antigravity (`agy`, alias `antigravity`).
-CLI names and aliases match case-insensitively (`AgentCli.Named`). Nothing in
-`puck agents` chooses a CLI, model, effort, or permission mode: unset or empty
-`--model` and `--effort` values are omitted so each CLI uses its own configured
-default, and each CLI runs under its configuration for the target worktree.
+CLI names and aliases match case-insensitively (`AgentCli.Named`). When
+`--model` or `--effort` is omitted, `AgentDefaults.ResolveAsync` reads
+`.agents/puck-agents.json` in the run's own checkout (walking up to the
+directory holding `.git`, so a linked worktree stops at its own root) and
+resolves any configured `family` via `AgentCli.ResolveFamily` to the newest
+matching model the CLI lists (for Antigravity, taking a slug ending in the
+asked effort without passing `--effort`; for Claude Code, passing the family
+alias directly for the CLI to resolve), recording `defaulted: true` in
+`run.json`. If a configured `family` matches no listed model, starting the run
+refuses; with no entry for the CLI, unset values are omitted so the CLI uses
+its own configured default. Nothing else picks a CLI, model, effort, or
+permission mode, and each CLI runs under its configuration for the target
+worktree.
 
 A run is one coding agent working in one directory, turn by turn in one CLI
 session, recorded under the main checkout's `.claude/agents/<id>/`
@@ -6190,13 +6199,16 @@ output renders a null or false `signedIn` as `NOT signed in`.
 Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
 (`memoryGb`) with a 250 ms `HostProbe` sample (`freeMemoryGb`, `freeDiskGb`,
 `cpuPercent`, nullable `gpuMemoryGb`/`gpuMemoryUsedGb` even without a GPU
-holder, `gpuHolder`, and live admitted GPU/heavy `leases`). When run
+holder—`gpuMemoryUsedGb` is null and omitted from text if the meter exceeds
+`gpuMemoryGb`—`gpuHolder`, and live admitted GPU/heavy `leases`). When run
 inside a git repository, `runs` reports `store` and `running` summaries (`id`,
 `"cli"`, `worktree`, `machine`); outside a repository `runs` is omitted.
 
 In `--json` output, an absent CLI has `{name, product, installed: false}`; an
-installed CLI adds `path`, optional `version`, nullable `signedIn`, and optional
-`models` (`slug`, `name`, `efforts`, `defaultEffort`).
+installed CLI adds `path`, optional `version`, nullable `signedIn`, optional
+`models` (`slug`, `name`, `efforts`, `defaultEffort`), and optional `default`
+(`family`, `model`, `effort` resolved from `.agents/puck-agents.json` for the
+current checkout, also shown in text as `; repository default ...`).
 Exit codes: **0** printed; **2** refused (an unknown `--cli`).
 
 ### `puck agents start`—start a run
@@ -6221,7 +6233,9 @@ with `--wait`.
   whitespace-only prompts are refused). `--name` defaults to
   `<canonical-cli>-yyyyMMdd-HHmmss` in UTC (suffixed `-2`, `-3`, … on collision;
   an explicit duplicate is refused). `StartAsync` checks executable presence on
-  `PATH` (not sign-in).
+  `PATH` (not sign-in) and resolves any unset `--model` or `--effort` from
+  `.agents/puck-agents.json` (refusing if a configured family matches no listed
+  model).
 - `--timeout-minutes` (1–71582 minutes, unlimited when unset) starts after the
   supervisor writes and closes the CLI's stdin.
 - Every argument after the literal `--` goes to the CLI verbatim on every turn,
@@ -6266,8 +6280,9 @@ starts, as a relay that fires only if that leg made a commit between its
 base and `HEAD`. `--cycle` appends each fired leg back to the plan's end, so
 the plan repeats until a leg makes no commit; it requires `--max-legs`
 (2 or more), the most legs the relay runs, its first leg included. Every
-plan leg receives the note and timeout and runs on its own model and
-effort; arguments after `--` reach only the next leg. A relay that does not
+plan leg receives the note and timeout and resolves its model and effort
+(defaulting from `.agents/puck-agents.json` when unset); arguments after `--`
+reach only the next leg. A relay that does not
 fire writes `relay.held.json` with its reason: `converged` (the leg made no
 commit and succeeded), `failed` or `timed-out` (the leg made no commit and
 ended so), or `max-legs`. A held run accepts no further relay.
@@ -6375,7 +6390,7 @@ running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
 - A run's changes run from its `baseCommit` to its last turn's `endCommit`,
   else to the start of the next run created in its worktree after it ended,
   else `HEAD` (null when either end is unknown). `followedBy` names that next
-  run and what it changed up to the run after it, or `HEAD`.
+  run and reports that run's own commits and lines changed.
 - `converged` marks a relay leg that succeeded with zero commits.
   `sharedWorktree` marks a run whose span overlapped another run's in the same
   worktree; Git cannot separate their changes.

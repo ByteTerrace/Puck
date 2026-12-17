@@ -2,10 +2,14 @@
 
 `AgentsCommand` and the local Operator's `puck_agent_*` tools share `AgentRuns`.
 Every worktree reads the main checkout's `.claude/agents/<id>/` through
-`AgentRunStore`. `AgentProbe` reports installed CLIs, models, sign-in,
-machine load and running turns. `AgentCli` builds each CLI's arguments and
-reads its event stream. The prompt travels on standard input. On `start` and
-`relay`, arguments after `--` reach the new run verbatim on every turn.
+`AgentRunStore`. `AgentProbe` reports installed CLIs, models, resolved
+repository defaults, sign-in, machine load and running turns. `AgentDefaults`
+reads `.agents/puck-agents.json` in the run's checkout (stopping at `.git`),
+resolves any unset model family to its newest listed model via
+`AgentCli.ResolveFamily` when the run starts, and marks `AgentRunRecord.Defaulted`
+when a default supplied either value. `AgentCli` builds each CLI's arguments
+and reads its event stream. The prompt travels on standard input. On `start`
+and `relay`, arguments after `--` reach the new run verbatim on every turn.
 
 ## Passing the work
 
