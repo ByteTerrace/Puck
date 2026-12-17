@@ -42,7 +42,7 @@ public static partial class CodeText {
     private static string Alternate(CodeFile file) {
         ReadOnlySpan<byte> bytes = file.Content;
 
-        if (Ascii.IsValid(value: bytes) && (bytes.IndexOf(value: "\\u"u8) < 0) && (bytes.IndexOf(value: "\\U"u8) < 0)) { return string.Empty; }
+        if (HasNoAlternateSpelling(bytes: bytes)) { return string.Empty; }
         var source = Of(file: file);
         var original = source.ToString();
         var decoded = IdentifierEscape().Replace(input: original, evaluator: static match => {
@@ -54,6 +54,21 @@ public static partial class CodeText {
         });
 
         return (((source.Encoding?.CodePage == Encoding.UTF8.CodePage) && ReferenceEquals(objA: decoded, objB: original)) ? string.Empty : decoded);
+    }
+    private static bool HasNoAlternateSpelling(ReadOnlySpan<byte> bytes) {
+        if ((bytes.IndexOf(value: "\\u"u8) >= 0) || (bytes.IndexOf(value: "\\U"u8) >= 0)) { return false; }
+        if (bytes.StartsWith(value: Encoding.UTF8.Preamble)) { bytes = bytes[Encoding.UTF8.Preamble.Length..]; }
+        if (!System.Text.Unicode.Utf8.IsValid(value: bytes)) { return false; }
+        while (!bytes.IsEmpty) {
+            var next = bytes.IndexOfAnyInRange(lowInclusive: ((byte)0x80), highInclusive: byte.MaxValue);
+
+            if (next < 0) { return true; }
+            bytes = bytes[next..];
+            if ((Rune.DecodeFromUtf8(source: bytes, result: out var rune, bytesConsumed: out var consumed) != System.Buffers.OperationStatus.Done) ||
+                (Rune.GetUnicodeCategory(value: rune) == UnicodeCategory.Format)) { return false; }
+            bytes = bytes[consumed..];
+        }
+        return true;
     }
 
     private sealed class AsciiText(byte[] content, int start) : SourceText(checksumAlgorithm: SourceHashAlgorithm.Sha256) {

@@ -125,7 +125,7 @@ public sealed class CodeServiceClient {
             _ = DetachedProcess.Start(
                 arguments: [CliPaths.Tool, "analysis", "serve", "--solution", m_target.Path],
                 // The CLI collects on every processor for its batch verbs; a process that mostly waits keeps one small heap.
-                environment: new Dictionary<string, string?> { ["DOTNET_gcConcurrent"] = "0", ["DOTNET_gcServer"] = "0", ["DOTNET_GCConserveMemory"] = "3" },
+                environment: new Dictionary<string, string?> { ["DOTNET_gcConcurrent"] = "0", ["DOTNET_gcServer"] = "0", ["DOTNET_GCConserveMemory"] = "7" },
                 fileName: CliProcess.DotnetHost(),
                 // Not the checkout: a process keeps its working directory from being removed.
                 workingDirectory: AppContext.BaseDirectory

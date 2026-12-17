@@ -1,5 +1,7 @@
 using System.IO.Pipes;
 
+using Puck.Abstractions;
+
 namespace Puck.Cli.Analysis;
 
 /// <summary>
@@ -15,6 +17,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     private static readonly TimeSpan Beat = TimeSpan.FromSeconds(seconds: 1);
     private static readonly TimeSpan Look = TimeSpan.FromSeconds(seconds: 2);
     private readonly CodeAnalysis m_analysis = new(target: target);
+    private readonly Lock m_gcLock = new();
     private readonly Lock m_lock = new();
     private readonly CancellationTokenSource m_stop = new();
     private readonly DateTimeOffset m_started = clock.GetUtcNow();
@@ -22,6 +25,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
     private int m_answered;
     private int m_busy;
+    private int m_collecting;
 
     private long m_quietSince = clock.GetTimestamp();
     private bool m_settled = true;
@@ -30,6 +34,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     private long m_held;
     private long m_warm;
 
+    private CancellationTokenSource? m_warmStop;
     private Task m_warming = Task.CompletedTask;
 
     private static long PrivateBytes() {
@@ -97,13 +102,24 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
                 if (!PipeTrust.Admits(mayBuild: out var mayBuild, pipe: pipe) || (!mayBuild && (request.Reader != record.Reader))) { return; }
                 if (request.Ask is { } query) {
-                    // A less trusted client cannot supply a list of files for this process to open.
-                    if (!mayBuild && (query.Declarations is not null)) {
+                    // A less trusted client may read declarations only for paths confined within this checkout.
+                    if (!mayBuild && (query.Declarations is { } declarations) && !IsWithinCheckout(files: declarations.Files, root: target.Root)) {
                         await CodeServiceWire.SendAsync(cancellationToken: m_stop.Token, message: new CodeServiceReply(), stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
                         return;
                     }
                     // Only a question is something to stay for: looking at the service does not keep it.
-                    lock (m_lock) { m_busy++; }
+                    CancellationTokenSource? warmStop;
+
+                    lock (m_lock) {
+                        m_busy++;
+                        warmStop = m_warmStop;
+                        m_warmStop = null;
+                    }
+                    try {
+                        warmStop?.Cancel();
+                    } catch (ObjectDisposedException) {
+                        // Warming already finished and disposed its token source.
+                    }
                     try {
                         await AnswerAsync(
                             mayBuild: mayBuild,
@@ -111,10 +127,27 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                             query: query
                         ).ConfigureAwait(continueOnCapturedContext: false);
                     } finally {
+                        bool trim;
+
                         lock (m_lock) {
                             m_busy--;
                             m_quietSince = clock.GetTimestamp();
                             m_settled = false;
+                            trim = (m_busy == 0);
+                        }
+                        if (trim) {
+                            var held = PrivateBytes();
+                            var (limit, strained) = Room(held: held);
+
+                            if ((strained || (held > limit)) && (Interlocked.CompareExchange(location1: ref m_collecting, value: 1, comparand: 0) == 0)) {
+                                _ = Task.Run(action: () => {
+                                    try {
+                                        GiveBack();
+                                    } finally {
+                                        Volatile.Write(location: ref m_collecting, value: 0);
+                                    }
+                                }, cancellationToken: CancellationToken.None);
+                            }
                         }
                     }
                 } else if (request.Status || (request.Stop && mayBuild)) {
@@ -161,8 +194,30 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
             m_holding = CodeServiceHolding.Compiled;
             if (m_warming.IsCompleted && CodeServiceLifetime.MayWarm(limit: limit, strained: strained, warm: Math.Max(val1: m_warm, val2: held))) {
-                m_warming = Task.Run(cancellationToken: m_stop.Token, function: () =>
-                    m_analysis.WarmAsync(cancellationToken: m_stop.Token, jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4))));
+                var warmStop = CancellationTokenSource.CreateLinkedTokenSource(token: m_stop.Token);
+
+                m_warmStop = warmStop;
+                m_warming = Task.Run(cancellationToken: CancellationToken.None, function: async () => {
+                    try {
+                        await m_analysis.WarmAsync(
+                            cancellationToken: warmStop.Token,
+                            jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)),
+                            mayContinue: () => {
+                                var current = PrivateBytes();
+                                var (budget, pressure) = Room(held: current);
+
+                                return (!pressure && (current < ((budget * 3) / 4)));
+                            }
+                        ).ConfigureAwait(continueOnCapturedContext: false);
+                    } catch (OperationCanceledException) {
+                        // Cancelled when a new question arrived or the service is stopping.
+                    } finally {
+                        lock (m_lock) {
+                            if (ReferenceEquals(objA: m_warmStop, objB: warmStop)) { m_warmStop = null; }
+                        }
+                        warmStop.Dispose();
+                    }
+                });
             }
         }
     }
@@ -188,10 +243,25 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     }
     // Twice: what finalizers held is only free once they have run.
     private void GiveBack() {
-        GC.Collect();
-        GC.WaitForPendingFinalizers();
-        GC.Collect(blocking: true, compacting: true, generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive);
-        m_held = GC.GetTotalMemory(forceFullCollection: false);
+        lock (m_gcLock) {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+            GC.Collect(blocking: true, compacting: true, generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive);
+            m_held = GC.GetTotalMemory(forceFullCollection: false);
+        }
+    }
+    private static bool IsWithinCheckout(IReadOnlyList<string> files, string root) {
+        if (files.Count > 50_000) { return false; }
+        var real = new CodeTree.RealPaths();
+        var realRoot = real.Directory(path: Path.GetFullPath(path: root));
+
+        foreach (var file in files) {
+            if (string.IsNullOrWhiteSpace(value: file)) { return false; }
+            var full = Path.GetFullPath(path: file);
+
+            if (!PuckPaths.IsWithin(path: full, root: root) || !PuckPaths.IsWithin(path: real.Of(path: full), root: realRoot)) { return false; }
+        }
+        return true;
     }
     private async Task LiveAsync(CodeServiceRecord record, string store, CancellationToken cancellationToken) {
         using var timer = new PeriodicTimer(period: Look, timeProvider: clock);

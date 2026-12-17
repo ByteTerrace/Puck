@@ -141,6 +141,17 @@ public sealed partial class CodeServiceLawTests {
 
         Assert.Equal(actual: own.ExitCode, expected: 0);
         Assert.Equal(actual: Spell(answer: (await AskConfinedAsync(scratch: scratch, query: scratch.References(name: "Counter"))).Answer!), expected: Spell(answer: own));
+        // Confined clients may also ask declarations for files inside the checkout, never outside it.
+        var declOwn = (await new CodeServiceClient(target: scratch.Target).AskAsync(cancellationToken: Token, query: scratch.Declarations())).Answer!;
+        var declConfined = await AskConfinedAsync(scratch: scratch, query: scratch.Declarations());
+
+        Assert.Equal(actual: Spell(answer: declConfined.Answer!), expected: Spell(answer: declOwn));
+        using var outside = new TemporaryDirectory();
+        var outsideFile = outside.WriteText(name: "Outside.cs", text: "public class Outside { }\n");
+        var outsideQuery = scratch.Declarations() with { Declarations = scratch.Declarations().Declarations! with { Files = [outsideFile] } };
+        var outsideReply = await ConfinedAsync(scratch: scratch, request: new CodeServiceRequest { Ask = outsideQuery }, read: static reply => reply);
+
+        Assert.Null(@object: outsideReply.Answer);
         // An edited source is only read; an edited project would be run.
         scratch.Replace(from: "++m_value", name: "src/Lib/Counter.cs", to: "--m_value");
         Assert.Equal(actual: (await AskConfinedAsync(scratch: scratch, query: scratch.References(name: "Counter"))).Answer!.ExitCode, expected: 0);

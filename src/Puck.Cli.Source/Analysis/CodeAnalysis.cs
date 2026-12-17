@@ -15,9 +15,11 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
     private const int KeptLines = 20_000;
 
     private readonly Dictionary<string, CodeAnswer> m_answers = new(comparer: StringComparer.Ordinal);
+    private readonly Dictionary<string, CodeAnswer> m_declAnswers = new(comparer: StringComparer.Ordinal);
     private readonly Lock m_lock = new();
 
     private CodeTree? m_files;
+    private string? m_declState;
     private string? m_state;
     private CodeTree? m_tree;
 
@@ -36,7 +38,8 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
         try {
             if (query.Declarations is { } declarations) { return await DeclarationsAsync(cancellationToken: cancellationToken, declarations: declarations, query: query).ConfigureAwait(continueOnCapturedContext: false); }
             var workspace = m_workspace;
-            var snapshot = await workspace.MoveAsync(cancellationToken: cancellationToken, mayBuild: mayBuild).ConfigureAwait(continueOnCapturedContext: false);
+            var neededProjects = ((query.Project is { } scoped) ? new HashSet<string>(comparer: PuckPaths.Comparer) { scoped } : null);
+            var snapshot = await workspace.MoveAsync(cancellationToken: cancellationToken, mayBuild: mayBuild, neededProjects: neededProjects).ConfigureAwait(continueOnCapturedContext: false);
 
             m_tree = snapshot.Tree;
             if (Kept(query: query, state: snapshot.Tree.State) is { Coverage: { } prior } kept) {
@@ -55,14 +58,19 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
         }
     }
     /// <summary>Compiles what no question has needed yet, for the next one.</summary>
-    public Task WarmAsync(int jobs, CancellationToken cancellationToken) => m_workspace.WarmAsync(cancellationToken: cancellationToken, jobs: jobs);
+    public Task WarmAsync(int jobs, CancellationToken cancellationToken, Func<bool>? mayContinue = null) =>
+        m_workspace.WarmAsync(cancellationToken: cancellationToken, jobs: jobs, mayContinue: mayContinue);
     /// <summary>Lets go of everything but the facts and what generators made. The next question reads the sources again.</summary>
     public void Release() {
         // A question still being answered keeps the snapshot it has.
         m_workspace = new CodeWorkspace(earlier: m_workspace, target: Target);
         m_files = null;
         m_tree = null;
-        lock (m_lock) { m_answers.Clear(); }
+        lock (m_lock) {
+            m_answers.Clear();
+            m_declAnswers.Clear();
+            m_declState = null;
+        }
     }
     public void Dispose() => m_workspace.Dispose();
 
@@ -91,9 +99,27 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
     private async Task<CodeAnswer> DeclarationsAsync(CodeQuery query, DeclarationsQuery declarations, CancellationToken cancellationToken) {
         var files = m_files;
         var sources = m_tree;
-        var tree = await CodeTree.ReadAsync(cancellationToken: cancellationToken, named: declarations.Files, previous: path => (files?.Files.GetValueOrDefault(key: path) ?? sources?.Files.GetValueOrDefault(key: path)), root: query.Base, walk: false).ConfigureAwait(continueOnCapturedContext: false);
+        var tree = await CodeTree.ReadAsync(
+            cancellationToken: cancellationToken,
+            named: declarations.Files,
+            previous: path => (files?.Files.GetValueOrDefault(key: path) ?? sources?.Files.GetValueOrDefault(key: path)),
+            previousCommit: (files?.Commit ?? sources?.Commit),
+            root: query.Base,
+            walk: false
+        ).ConfigureAwait(continueOnCapturedContext: false);
 
         m_files = tree;
+        var key = JsonSerializer.Serialize(value: query);
+
+        lock (m_lock) {
+            if (m_declState != tree.State) {
+                m_declAnswers.Clear();
+                m_declState = tree.State;
+            }
+            if (m_declAnswers.GetValueOrDefault(key: key) is { Coverage: { } prior } kept) {
+                return kept with { Coverage = prior with { Commit = tree.Commit } };
+            }
+        }
         var coverage = new CodeCoverage(
             Commit: tree.Commit,
             Files: tree.Files.Count,
@@ -104,13 +130,20 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
             State: tree.State
         );
         var records = DeclarationsSearch.Find(files: tree.Files.Values, query: declarations, relativeTo: query.Base);
-
-        return new CodeAnswer(
+        var answer = new CodeAnswer(
             Coverage: coverage,
             ExitCode: ((records.Count > 0) ? CliExit.Success : CliExit.Failed),
             Messages: (((records.Count == 0) && (declarations.Name is { } name)) ? Nothing(files: [.. tree.Files.Values], kinds: declarations.Kinds, left: "another option", name: name, relativeTo: query.Base, where: "the files read") : []),
             Output: [.. AnalysisEmitter.Lines(json: declarations.Json, records: records)]
         );
+
+        lock (m_lock) {
+            if ((m_declState == tree.State) && (answer.Output.Count <= KeptLines)) {
+                if (m_declAnswers.Count == KeptAnswers) { m_declAnswers.Clear(); }
+                m_declAnswers[key] = answer;
+            }
+        }
+        return answer;
     }
     private static async Task<CodeAnswer> ReferencesAsync(CodeQuery query, ReferencesQuery references, CodeSnapshot snapshot, Microsoft.CodeAnalysis.Solution solution, CodeCoverage coverage, CancellationToken cancellationToken) {
         var records = await ReferencesSearch.FindAsync(cancellationToken: cancellationToken, query: references, relativeTo: query.Base, solution: solution, texts: snapshot.Texts).ConfigureAwait(continueOnCapturedContext: false);

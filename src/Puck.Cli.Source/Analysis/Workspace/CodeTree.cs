@@ -10,7 +10,20 @@ namespace Puck.Cli.Analysis;
 /// <param name="Path">The file's full path.</param>
 /// <param name="Digest">The digest of its bytes.</param>
 /// <param name="Content">Its bytes.</param>
-public sealed record CodeFile(string Path, Sha256Digest Digest, byte[] Content);
+public sealed record CodeFile(string Path, Sha256Digest Digest, byte[] Content) {
+    private long m_verifiedUtcTicks;
+
+    internal long Length { get; init; } = -1;
+    internal long WrittenTicks { get; init; }
+    internal long VerifiedUtcTicks => Volatile.Read(location: ref m_verifiedUtcTicks);
+
+    internal void MarkVerified(long utcTicks) => Volatile.Write(location: ref m_verifiedUtcTicks, value: utcTicks);
+
+    public bool Equals(CodeFile? other) =>
+        ReferenceEquals(objA: this, objB: other) ||
+        ((other is not null) && (Path == other.Path) && (Digest == other.Digest) && ReferenceEquals(objA: Content, objB: other.Content));
+    public override int GetHashCode() => HashCode.Combine(value1: Path, value2: Digest);
+}
 /// <summary>The tree kept changing while it was read, so no one state of it can be answered for.</summary>
 public sealed class CodeTreeChangingException(string message) : IOException(message: message);
 /// <summary>
@@ -24,6 +37,8 @@ public sealed class CodeTreeChangingException(string message) : IOException(mess
 public sealed class CodeTree {
     // How long a tree may keep changing before the read gives up: longer than a branch switch takes.
     private static readonly TimeSpan Patience = TimeSpan.FromSeconds(seconds: 20);
+    // Files written within this window of a previous read are re-hashed even when length and mtime match (git/NTFS/ext4 racy-clean guard).
+    private static readonly long RacyWindowTicks = TimeSpan.FromSeconds(seconds: 2).Ticks;
     private static readonly HashSet<string> Extensions = new(collection: [".cs", ".csproj", ".editorconfig", ".globalconfig", ".props", ".rsp", ".sln", ".slnx", ".targets"], comparer: StringComparer.OrdinalIgnoreCase);
     private static readonly HashSet<string> Names = new(collection: ["global.json", "nuget.config"], comparer: StringComparer.OrdinalIgnoreCase);
 
@@ -72,9 +87,11 @@ public sealed class CodeTree {
     /// <param name="previous">A file as an earlier state held it, which the new one shares while its bytes are the
     /// same.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
+    /// <param name="previousCommit">The commit of the tree <paramref name="previous"/> came from, when known; when it matches
+    /// the current commit and a file's size and write time are unchanged outside the racy window, it is reused without hashing.</param>
     /// <returns>The state.</returns>
     /// <exception cref="CodeTreeChangingException">The tree changed under every attempt.</exception>
-    public static async Task<CodeTree> ReadAsync(string root, IReadOnlyCollection<string> named, bool walk, Func<string, CodeFile?> previous, CancellationToken cancellationToken) {
+    public static async Task<CodeTree> ReadAsync(string root, IReadOnlyCollection<string> named, bool walk, Func<string, CodeFile?> previous, CancellationToken cancellationToken, string? previousCommit = null) {
         var started = TimeProvider.System.GetTimestamp();
         var delay = TimeSpan.FromMilliseconds(milliseconds: 25);
         var indexLock = ((GitDirectory(start: root) is { } git) ? Path.Combine(path1: git, path2: "index.lock") : null);
@@ -89,9 +106,11 @@ public sealed class CodeTree {
 
             if (!rewriting) {
                 var commit = GitHead.Of(start: root);
+                var readStartedUtcTicks = TimeProvider.System.GetUtcNow().Ticks;
+                var trustStat = ((previousCommit is not null) && (commit == previousCommit));
                 var before = List(named: named, root: (walk ? root : null));
 
-                if (TryRead(blocked: out blocked, files: out var files, listing: before, previous: previous) &&
+                if (TryRead(blocked: out blocked, files: out var files, listing: before, previous: previous, readStartedUtcTicks: readStartedUtcTicks, trustStat: trustStat) &&
                     Same(left: before, right: List(named: named, root: (walk ? root : null))) &&
                     ((indexLock is null) || late || !File.Exists(path: indexLock)) && (commit == GitHead.Of(start: root))) {
                     return new CodeTree(commit: commit, files: files, root: root);
@@ -133,8 +152,19 @@ public sealed class CodeTree {
         var listing = new Dictionary<string, (long, long)>(capacity: (found.Count + named.Count), comparer: PuckPaths.Comparer);
 
         foreach (var (path, written, length) in found) { listing[path] = (written, length); }
-        foreach (var path in named) {
-            if (!listing.ContainsKey(key: path) && (new FileInfo(fileName: path) is { Exists: true } file)) { listing[path] = (file.LastWriteTimeUtc.Ticks, file.Length); }
+        if (named.Count > 64) {
+            var namedFound = new ConcurrentBag<(string Path, long Written, long Length)>();
+
+            _ = Parallel.ForEach(body: path => {
+                if (!listing.ContainsKey(key: path) && (new FileInfo(fileName: path) is { Exists: true } file)) {
+                    namedFound.Add(item: (path, file.LastWriteTimeUtc.Ticks, file.Length));
+                }
+            }, source: named);
+            foreach (var (path, written, length) in namedFound) { listing[path] = (written, length); }
+        } else {
+            foreach (var path in named) {
+                if (!listing.ContainsKey(key: path) && (new FileInfo(fileName: path) is { Exists: true } file)) { listing[path] = (file.LastWriteTimeUtc.Ticks, file.Length); }
+            }
         }
         return listing;
 
@@ -166,14 +196,22 @@ public sealed class CodeTree {
     );
     private static bool Same(Dictionary<string, (long Written, long Length)> left, Dictionary<string, (long Written, long Length)> right) =>
         ((left.Count == right.Count) && left.All(predicate: pair => (right.TryGetValue(key: pair.Key, value: out var entry) && (entry == pair.Value))));
-    private static bool TryRead(Dictionary<string, (long Written, long Length)> listing, Func<string, CodeFile?> previous, out Dictionary<string, CodeFile> files, out string? blocked) {
+    private static bool TryRead(Dictionary<string, (long Written, long Length)> listing, Func<string, CodeFile?> previous, long readStartedUtcTicks, bool trustStat, out Dictionary<string, CodeFile> files, out string? blocked) {
         var read = new ConcurrentDictionary<string, CodeFile>(comparer: PuckPaths.Comparer);
         string? failure = null;
         UnauthorizedAccessException? denied = null;
 
-        _ = Parallel.ForEach(body: (path, state) => {
+        _ = Parallel.ForEach(body: (pair, state) => {
+            var (path, (written, length)) = pair;
+            var prev = previous(arg: path);
+
+            if (trustStat && (prev is not null) && (prev.Length == length) && (prev.WrittenTicks == written) &&
+                (prev.VerifiedUtcTicks > 0) && (written < (prev.VerifiedUtcTicks - RacyWindowTicks)) && (written <= readStartedUtcTicks)) {
+                read[path] = prev;
+                return;
+            }
             try {
-                read[path] = Read(path: path, previous: previous(arg: path));
+                read[path] = Read(length: length, path: path, previous: prev, readStartedUtcTicks: readStartedUtcTicks, written: written);
             } catch (UnauthorizedAccessException exception) {
                 denied = new UnauthorizedAccessException(message: $"cannot read {path}: {exception.Message}", inner: exception);
                 state.Stop();
@@ -182,25 +220,26 @@ public sealed class CodeTree {
                 failure = exception.Message;
                 state.Stop();
             }
-        }, source: listing.Keys);
+        }, source: listing);
         if (denied is not null) { throw denied; }
         blocked = failure;
         files = ((failure is null) ? new Dictionary<string, CodeFile>(collection: read, comparer: PuckPaths.Comparer) : []);
         return (failure is null);
     }
-    private static CodeFile Read(string path, CodeFile? previous) {
+    private static CodeFile Read(string path, CodeFile? previous, long written, long length, long readStartedUtcTicks) {
         using var handle = File.OpenHandle(mode: FileMode.Open, options: FileOptions.SequentialScan, path: path, share: FileShare.ReadWrite | FileShare.Delete);
-        var buffer = ArrayPool<byte>.Shared.Rent(minimumLength: ((int)Math.Max(val1: 1, val2: checked((RandomAccess.GetLength(handle: handle) + 1)))));
+        var actualLength = RandomAccess.GetLength(handle: handle);
+        var buffer = ArrayPool<byte>.Shared.Rent(minimumLength: ((int)Math.Max(val1: 1, val2: checked((actualLength + 1)))));
 
         try {
-            var length = 0;
+            var total = 0;
 
             while (true) {
-                var count = RandomAccess.Read(buffer: buffer.AsSpan(start: length), fileOffset: length, handle: handle);
+                var count = RandomAccess.Read(buffer: buffer.AsSpan(start: total), fileOffset: total, handle: handle);
 
                 if (count == 0) { break; }
-                length += count;
-                if (length == buffer.Length) {
+                total += count;
+                if (total == buffer.Length) {
                     var larger = ArrayPool<byte>.Shared.Rent(minimumLength: checked((buffer.Length * 2)));
 
                     buffer.AsSpan().CopyTo(destination: larger);
@@ -208,11 +247,57 @@ public sealed class CodeTree {
                     buffer = larger;
                 }
             }
-            var digest = Sha256Digest.Compute(content: buffer.AsSpan(length: length, start: 0));
+            var digest = Sha256Digest.Compute(content: buffer.AsSpan(length: total, start: 0));
 
-            return (((previous is not null) && (previous.Digest == digest)) ? previous : new CodeFile(Content: buffer.AsSpan(length: length, start: 0).ToArray(), Digest: digest, Path: path));
+            if (previous is not null && (previous.Digest == digest)) {
+                if ((previous.Length == length) && (previous.WrittenTicks == written)) {
+                    previous.MarkVerified(utcTicks: readStartedUtcTicks);
+                    return previous;
+                }
+                var touched = new CodeFile(Content: previous.Content, Digest: digest, Path: path) { Length = length, WrittenTicks = written };
+
+                touched.MarkVerified(utcTicks: readStartedUtcTicks);
+                return touched;
+            }
+            // Restore assets only contribute their digest to staleness checks; never retain ~15 MiB of unused JSON bytes.
+            var keepBytes = !(Path.GetFileName(path: path).Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "project.assets.json") &&
+                PuckPaths.Slashed(path: path).Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: "/obj/"));
+            var created = new CodeFile(Content: (keepBytes ? buffer.AsSpan(length: total, start: 0).ToArray() : []), Digest: digest, Path: path) {
+                Length = length,
+                WrittenTicks = written,
+            };
+
+            created.MarkVerified(utcTicks: readStartedUtcTicks);
+            return created;
         } finally {
             ArrayPool<byte>.Shared.Return(array: buffer);
+        }
+    }
+
+    // Resolves directory links and file links on the way to a path, so a path reached through one stands for its target.
+    internal sealed class RealPaths {
+        private readonly ConcurrentDictionary<string, string> m_directories = new(comparer: PuckPaths.Comparer);
+
+        public string Of(string path) {
+            var parent = Path.GetDirectoryName(path: path);
+            var place = ((parent is { Length: > 0 }) ? Path.Combine(path1: Directory(path: parent), path2: Path.GetFileName(path: path)) : path);
+
+            return Target(info: new FileInfo(fileName: place));
+        }
+        public string Directory(string path) {
+            if (m_directories.TryGetValue(key: path, value: out var known)) { return known; }
+            var real = ((Path.GetDirectoryName(path: path) is { } parent)
+                ? Target(info: new DirectoryInfo(path: Path.Combine(path1: Directory(path: parent), path2: Path.GetFileName(path: path))))
+                : path);
+
+            return m_directories[path] = real;
+        }
+        private static string Target(FileSystemInfo info) {
+            try {
+                return ((info.Exists && ((info.Attributes & FileAttributes.ReparsePoint) != 0)) ? (info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? info.FullName) : info.FullName);
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+                return info.FullName;
+            }
         }
     }
 }

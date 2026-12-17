@@ -84,6 +84,8 @@ public sealed class CodeWorkspace : IDisposable {
     private readonly bool m_keeps;
 
     private Dictionary<(string Path, string Framework), ProjectFacts> m_built = [];
+    private readonly HashSet<(string Path, string Framework)> m_generated = [];
+    private readonly Dictionary<(string Path, string Framework), GeneratedProject> m_made = [];
 
     private CodeSnapshot? m_current;
 
@@ -119,11 +121,13 @@ public sealed class CodeWorkspace : IDisposable {
     /// <summary>Moves to the state the tree is in now.</summary>
     /// <param name="mayBuild">Whether the checkout's build may run, which executes what its project files say.</param>
     /// <param name="cancellationToken">Cancels the move; the workspace then stays where it was.</param>
+    /// <param name="neededProjects">When non-null, generator misses are only run for these projects and their transitive
+    /// dependencies; <see langword="null"/> covers every project in the target.</param>
     /// <returns>The state's snapshot, which later moves leave as it is.</returns>
     /// <exception cref="CodeTreeChangingException">The tree kept changing.</exception>
     /// <exception cref="ProjectLoadException">No project could be read.</exception>
     /// <exception cref="CodeBuildNeededException">The state needs a build and <paramref name="mayBuild"/> is off.</exception>
-    public async Task<CodeSnapshot> MoveAsync(bool mayBuild, CancellationToken cancellationToken) {
+    public async Task<CodeSnapshot> MoveAsync(bool mayBuild, CancellationToken cancellationToken, IReadOnlySet<string>? neededProjects = null) {
         await m_gate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         try {
             var kept = (m_current?.Facts ?? (m_keeps ? ProjectFactsSet.Open(path: m_factsPath, target: Target) : null));
@@ -133,7 +137,7 @@ public sealed class CodeWorkspace : IDisposable {
             for (var attempt = 0; ; attempt++) {
                 var known = tree;
 
-                tree = await CodeTree.ReadAsync(cancellationToken: cancellationToken, named: (facts?.Named() ?? [Target.Path]), previous: path => known?.Files.GetValueOrDefault(key: path), root: Target.Root, walk: true).ConfigureAwait(continueOnCapturedContext: false);
+                tree = await CodeTree.ReadAsync(cancellationToken: cancellationToken, named: (facts?.Named() ?? [Target.Path]), previous: path => known?.Files.GetValueOrDefault(key: path), previousCommit: known?.Commit, root: Target.Root, walk: true).ConfigureAwait(continueOnCapturedContext: false);
                 // What went wrong when the projects were last read may have been put right where no file here shows it.
                 var stale = facts?.Stale(retry: ((attempt == 0) && mayBuild), tree: tree);
 
@@ -146,12 +150,18 @@ public sealed class CodeWorkspace : IDisposable {
             }
             if (!ReferenceEquals(objA: facts, objB: kept) && m_keeps) { Keep(facts: facts!); }
             if ((m_current is null) || !ReferenceEquals(objA: facts, objB: m_current.Facts) || (tree.State != m_current.Tree.State) || (m_current.Gaps.Count > 0)) {
-                m_current = await BuildAsync(cancellationToken: cancellationToken, facts: facts!, mayBuild: mayBuild, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+                m_current = await BuildAsync(cancellationToken: cancellationToken, facts: facts!, mayBuild: mayBuild, neededProjects: neededProjects, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
                 // Finish writes under the same gate as the move. Once the caller has an answer
                 // it can remove the checkout immediately, including the generator store.
                 if (m_keeps) { Generation.Save(); }
-            } else if (tree.Commit != m_current.Tree.Commit) {
-                m_current = m_current with { Tree = tree };
+            } else {
+                if (NeedsGeneration(facts: facts!, neededProjects: neededProjects)) {
+                    m_current = await CompleteGeneratedAsync(cancellationToken: cancellationToken, current: m_current, facts: facts!, mayBuild: mayBuild, neededProjects: neededProjects, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+                    if (m_keeps) { Generation.Save(); }
+                }
+                if (tree.Commit != m_current.Tree.Commit) {
+                    m_current = m_current with { Tree = tree };
+                }
             }
             return m_current;
         } finally {
@@ -162,7 +172,8 @@ public sealed class CodeWorkspace : IDisposable {
     /// reference first, so that the next question about a new name finds them ready.</summary>
     /// <param name="jobs">How many to compile at once.</param>
     /// <param name="cancellationToken">Stops it; what is compiled stays.</param>
-    public async Task WarmAsync(int jobs, CancellationToken cancellationToken) {
+    /// <param name="mayContinue">Optional predicate polled before compiling each project; returning <see langword="false"/> stops early.</param>
+    public async Task WarmAsync(int jobs, CancellationToken cancellationToken, Func<bool>? mayContinue = null) {
         if (m_current is not { } current) { return; }
         var production = Path.Combine(path1: Target.Root, path2: "src");
         var projects = current.Solution.GetProjectDependencyGraph().GetTopologicallySortedProjects(cancellationToken: cancellationToken);
@@ -172,7 +183,10 @@ public sealed class CodeWorkspace : IDisposable {
         }
 
         await Parallel.ForEachAsync(
-            body: async (id, token) => _ = await current.Solution.GetProject(projectId: id)!.GetCompilationAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false),
+            body: async (id, token) => {
+                if (mayContinue?.Invoke() is false) { return; }
+                _ = await current.Solution.GetProject(projectId: id)!.GetCompilationAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+            },
             parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = jobs },
             source: projects
         ).ConfigureAwait(continueOnCapturedContext: false);
@@ -189,13 +203,15 @@ public sealed class CodeWorkspace : IDisposable {
             // A session that cannot write the git directory answers all the same; the next one reads the projects again.
         }
     }
-    private async Task<CodeSnapshot> BuildAsync(CodeTree tree, ProjectFactsSet facts, bool mayBuild, CancellationToken cancellationToken) {
+    private async Task<CodeSnapshot> BuildAsync(CodeTree tree, ProjectFactsSet facts, bool mayBuild, IReadOnlySet<string>? neededProjects, CancellationToken cancellationToken) {
         var gaps = new List<(string Project, string Gap)>();
         var missing = new List<(string Analyzer, string Project)>();
         var solution = (m_current?.Solution ?? m_host.CurrentSolution);
         var before = m_current?.Tree;
         var outputs = OutputsOf(facts: facts);
 
+        m_generated.Clear();
+        m_made.Clear();
         foreach (var problem in facts.Problems) { gaps.Add(item: (problem.Project, $"{((problem.Project.Length > 0) ? CliPaths.ToDisplay(fullPath: problem.Project, relativeTo: tree.Root) : "the build")}: {problem.Message}")); }
 
         // Projects whose command line changed, whose files or references came or went, or that lacked something are made
@@ -225,7 +241,7 @@ public sealed class CodeWorkspace : IDisposable {
         foreach (var key in built.Keys) { gaps.AddRange(collection: m_gaps[key].Select(selector: gap => (key.Path, gap))); }
         var texts = new Dictionary<string, CodeFile>(collection: tree.Files, comparer: PuckPaths.Comparer);
 
-        solution = await WithGeneratedAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, outputs: outputs, solution: solution, texts: texts, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+        solution = await WithGeneratedAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, neededProjects: neededProjects, outputs: outputs, solution: solution, texts: texts, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
         m_built = built;
         return new CodeSnapshot(
             Facts: facts,
@@ -237,6 +253,24 @@ public sealed class CodeWorkspace : IDisposable {
             Texts: texts,
             Tree: tree
         );
+    }
+    private bool NeedsGeneration(ProjectFactsSet facts, IReadOnlySet<string>? neededProjects) =>
+        facts.Projects.Any(predicate: project => (!m_generated.Contains(item: (project.Path, project.Framework)) && ((neededProjects is null) || neededProjects.Contains(item: project.Path))));
+    private async Task<CodeSnapshot> CompleteGeneratedAsync(CodeSnapshot current, CodeTree tree, ProjectFactsSet facts, bool mayBuild, IReadOnlySet<string>? neededProjects, CancellationToken cancellationToken) {
+        var gaps = new List<(string Project, string Gap)>();
+        var missing = new List<(string Analyzer, string Project)>();
+        var outputs = OutputsOf(facts: facts);
+        var texts = new Dictionary<string, CodeFile>(collection: current.Texts, comparer: PuckPaths.Comparer);
+        var solution = await WithGeneratedAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, neededProjects: neededProjects, outputs: outputs, solution: current.Solution, texts: texts, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+
+        return current with {
+            Gaps = current.Gaps.SelectMany(selector: group => group.Select(selector: gap => (Project: group.Key, Gap: gap))).Concat(second: gaps).Distinct()
+                .ToLookup(comparer: PuckPaths.Comparer, elementSelector: static pair => pair.Gap, keySelector: static pair => pair.Project),
+            MissingAnalyzers = current.MissingAnalyzers.SelectMany(selector: group => group.Select(selector: project => (Analyzer: group.Key, Project: project))).Concat(second: missing).Distinct()
+                .ToLookup(comparer: PuckPaths.Comparer, elementSelector: static pair => pair.Project, keySelector: static pair => pair.Analyzer),
+            Solution = solution,
+            Texts = texts,
+        };
     }
     // The assemblies the projects build, under each path another project can name them by.
     private static Dictionary<string, ProjectFacts> OutputsOf(ProjectFactsSet facts) {
@@ -313,7 +347,7 @@ public sealed class CodeWorkspace : IDisposable {
                 documents.Add(item: DocumentInfo.Create(
                     filePath: path,
                     id: DocumentId.CreateNewId(debugName: path, projectId: id),
-                    loader: TextLoader.From(textAndVersion: TextAndVersion.Create(filePath: path, text: CodeText.Of(file: file), version: VersionStamp.Create())),
+                    loader: new CodeFileTextLoader(file: file),
                     name: Path.GetFileName(path: path)
                 ));
             }
@@ -336,7 +370,7 @@ public sealed class CodeWorkspace : IDisposable {
     }
     // A generator can read generated declarations and constants in any referenced project. Run each
     // ready frontier together, and publish its outputs before deciding which dependents need a run.
-    private async Task<Solution> WithGeneratedAsync(Solution solution, CodeTree tree, ProjectFactsSet facts, IReadOnlyDictionary<string, ProjectFacts> outputs, Dictionary<string, CodeFile> texts, List<(string Project, string Gap)> gaps, List<(string Analyzer, string Project)> missing, bool mayBuild, CancellationToken cancellationToken) {
+    private async Task<Solution> WithGeneratedAsync(Solution solution, CodeTree tree, ProjectFactsSet facts, IReadOnlyDictionary<string, ProjectFacts> outputs, Dictionary<string, CodeFile> texts, List<(string Project, string Gap)> gaps, List<(string Analyzer, string Project)> missing, IReadOnlySet<string>? neededProjects, bool mayBuild, CancellationToken cancellationToken) {
         var made = new Dictionary<ProjectFacts, GeneratedProject>();
         var names = new Dictionary<ProjectFacts, (string Own, string Whole)>();
         var seen = new Dictionary<ProjectFacts, (IReadOnlyList<ProjectFacts> References, IReadOnlyList<ProjectFacts> Generators)>();
@@ -348,9 +382,23 @@ public sealed class CodeWorkspace : IDisposable {
                 [.. command.References.Select(selector: reference => outputs.GetValueOrDefault(key: reference.Path)).OfType<ProjectFacts>().Where(predicate: referenced => !ReferenceEquals(objA: referenced, objB: project)).Distinct()],
                 [.. command.Analyzers.Select(selector: path => outputs.GetValueOrDefault(key: path)).OfType<ProjectFacts>()]
             );
+            if (m_made.TryGetValue(key: (project.Path, project.Framework), value: out var prior)) { made[project] = prior; }
         }
         // Projects that reference each other in a ring never build either, and are compiled without generators.
         var order = InOrder(projects: facts.Projects, seen: seen);
+        HashSet<ProjectFacts>? scope = null;
+
+        if (neededProjects is not null) {
+            scope = [];
+            var pending = new Queue<ProjectFacts>(collection: order.Where(predicate: project => neededProjects.Contains(item: project.Path)));
+
+            while (pending.TryDequeue(result: out var next)) {
+                if (!scope.Add(item: next)) { continue; }
+                foreach (var dependency in seen[next].References) { pending.Enqueue(item: dependency); }
+                foreach (var generator in seen[next].Generators) { pending.Enqueue(item: generator); }
+            }
+        }
+        var newlyMade = new List<ProjectFacts>();
 
         foreach (var project in order) { names[project] = NamesOf(names: names, outputs: outputs, project: project, references: seen[project].References, tree: tree); }
         while (true) {
@@ -362,9 +410,10 @@ public sealed class CodeWorkspace : IDisposable {
 
                 if (Generation.Find(project: project, seen: key) is { } known) {
                     made[project] = known;
+                    newlyMade.Add(item: project);
                     continue;
                 }
-                running.Add(item: (project, key));
+                if ((scope is null) || scope.Contains(item: project)) { running.Add(item: (project, key)); }
             }
             foreach (var (project, result) in made) { solution = Attach(files: result.Files, id: m_ids[(project.Path, project.Framework)], solution: solution); }
             if (running.Count == 0) { break; }
@@ -374,10 +423,21 @@ public sealed class CodeWorkspace : IDisposable {
             await Parallel.ForEachAsync(body: async (run, token) => {
                 results[run.Project] = await GenerateAsync(cancellationToken: token, mayBuild: mayBuild, names: names, outputs: outputs, project: run.Project, seen: run.Seen, solution: at, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
             }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)) }, source: running).ConfigureAwait(continueOnCapturedContext: false);
-            foreach (var (project, result) in results) { made[project] = result; }
+            foreach (var (project, result) in results) {
+                made[project] = result;
+                newlyMade.Add(item: project);
+            }
         }
-        foreach (var project in facts.Projects) {
-            if (!made.TryGetValue(key: project, value: out var result)) { continue; }
+        // Any cyclic project is also marked done so NeedsGeneration does not retry it on every query.
+        var inOrder = order.ToHashSet();
+
+        foreach (var project in facts.Projects.Where(predicate: project => !inOrder.Contains(item: project))) { _ = m_generated.Add(item: (project.Path, project.Framework)); }
+        foreach (var project in newlyMade) {
+            var key = (project.Path, project.Framework);
+            var result = made[project];
+
+            _ = m_generated.Add(item: key);
+            m_made[key] = result;
             foreach (var file in result.Files) { texts[file.Path] = file; }
             foreach (var problem in result.Problems) { gaps.Add(item: (project.Path, problem)); }
             foreach (var path in ProjectCommandLine.Of(project: project).Analyzers.Where(predicate: path => (!outputs.ContainsKey(key: path) && !File.Exists(path: path)))) { missing.Add(item: (path, project.Path)); }
@@ -474,9 +534,14 @@ public sealed class CodeWorkspace : IDisposable {
             filePath: file.Path,
             id: DocumentId.CreateNewId(debugName: file.Path, projectId: id),
             isGenerated: true,
-            loader: TextLoader.From(textAndVersion: TextAndVersion.Create(filePath: file.Path, text: CodeText.Of(file: file), version: VersionStamp.Create())),
+            loader: new CodeFileTextLoader(file: file),
             name: Path.GetFileName(path: file.Path)
         ))]));
     }
     private static bool IsGenerated(string path) => PuckPaths.Slashed(path: path).Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: $"/{SourceGeneration.Folder}/");
+
+    private sealed class CodeFileTextLoader(CodeFile file) : TextLoader {
+        public override Task<TextAndVersion> LoadTextAndVersionAsync(LoadTextOptions options, CancellationToken cancellationToken) =>
+            Task.FromResult(result: TextAndVersion.Create(filePath: file.Path, text: CodeText.Of(file: file), version: VersionStamp.Create()));
+    }
 }

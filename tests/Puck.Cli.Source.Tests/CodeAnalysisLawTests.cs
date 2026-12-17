@@ -92,6 +92,31 @@ public sealed class CodeAnalysisLawTests {
         Assert.Contains(collection: references.Output, filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "src/App/Caller.cs"));
     }
     [Fact]
+    public async Task RapidSameLengthEditAndScopedThenWholeQueriesMatchCold() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+        using var followed = new CodeAnalysis(target: scratch.Target);
+        var token = TestContext.Current.CancellationToken;
+
+        // First answer within a single project, then widen to the whole solution on the same tree state.
+        var scoped = await followed.AnswerAsync(cancellationToken: token, mayBuild: true, query: scratch.References(name: "One", project: "src/Side/Side.csproj"));
+        var whole = await followed.AnswerAsync(cancellationToken: token, mayBuild: true, query: scratch.References(name: "Made"));
+
+        Assert.Equal(actual: Spell(answer: scoped), expected: Spell(answer: await AnswerAsync(query: scratch.References(name: "One", project: "src/Side/Side.csproj"), scratch: scratch)));
+        Assert.Equal(actual: Spell(answer: whole), expected: Spell(answer: await AnswerAsync(query: scratch.References(name: "Made"), scratch: scratch)));
+
+        // Rapid same-length edits inside the racy-clean window must still be seen on every question.
+        var declQuery = scratch.Declarations();
+        var declBefore = await followed.AnswerAsync(cancellationToken: token, mayBuild: true, query: declQuery);
+
+        scratch.Replace(from: "public sealed class Use", name: "src/App/Use.cs", to: "public sealed class Uze");
+        var declAfter = await followed.AnswerAsync(cancellationToken: token, mayBuild: true, query: declQuery);
+        var refAfter = await followed.AnswerAsync(cancellationToken: token, mayBuild: true, query: scratch.References(name: "Uze"));
+
+        Assert.NotEqual(actual: declBefore.Coverage!.State, expected: declAfter.Coverage!.State);
+        Assert.Equal(actual: Spell(answer: declAfter), expected: Spell(answer: await AnswerAsync(query: declQuery, scratch: scratch)));
+        Assert.Equal(actual: Spell(answer: refAfter), expected: Spell(answer: await AnswerAsync(query: scratch.References(name: "Uze"), scratch: scratch)));
+    }
+    [Fact]
     public async Task CommittingTheSameBytesUpdatesEvenACachedAnswersCommit() {
         using var scratch = await CodeScratchSolution.CreateAsync();
         using var analysis = new CodeAnalysis(target: scratch.Target);

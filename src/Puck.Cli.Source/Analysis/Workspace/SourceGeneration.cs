@@ -120,6 +120,12 @@ public sealed class SourceGeneration(string directory) {
             var kept = names.Values.SelectMany(selector: static results => results).Select(selector: static named => named.Made).Append(element: "names").ToHashSet(comparer: StringComparer.Ordinal);
 
             foreach (var file in System.IO.Directory.EnumerateFiles(path: FilesFolder).Where(predicate: file => (!kept.Contains(item: Path.GetFileName(path: file)) && !AtomicFile.IsTemporary(path: file)))) { _ = FileRemoval.TryDelete(path: file); }
+            // Keep only each project's latest generated texts in memory once older ones are safely on disk.
+            lock (m_lock) {
+                var latest = m_names.Values.Where(predicate: static results => (results.Count > 0)).Select(selector: static results => results[0].Made).ToHashSet(comparer: StringComparer.Ordinal);
+
+                foreach (var older in m_files.Keys.Where(predicate: made => !latest.Contains(item: made)).ToList()) { _ = m_files.Remove(key: older); }
+            }
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or AggregateException)) {
             // A session that cannot write the store runs the generators again next time.
         }
