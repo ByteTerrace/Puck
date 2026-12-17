@@ -1,4 +1,3 @@
-using System.CommandLine.Invocation;
 using System.Diagnostics;
 using Puck.Cli.Motion;
 using Puck.Testing;
@@ -9,10 +8,9 @@ namespace Puck.Cli.Runs.Tests;
 /// <summary>Long-running CLI actions carry caller cancellation to their existing waits and exit guard.</summary>
 public sealed class RunCancellationLawTests {
     [Fact]
-    public async Task MotionUsesTheCancellableActionGuard() {
+    public async Task MotionHonoursCancellationBeforeReadingAnyInput() {
         var command = MotionCommand.Create();
 
-        Assert.IsAssignableFrom<AsynchronousCommandLineAction>(@object: command.Action);
         CliExit.Guard(command: command);
         using var cancellation = new CancellationTokenSource();
 

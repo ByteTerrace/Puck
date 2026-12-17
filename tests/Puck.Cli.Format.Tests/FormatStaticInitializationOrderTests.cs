@@ -124,39 +124,32 @@ public sealed class FormatStaticInitializationOrderTests {
     }
 
     /// <summary>
-    /// Each fixture has a dependency, so the assertion below cannot pass vacuously, and each is already in an order
-    /// that initializes what it reads first.
-    /// </summary>
-    [MemberData(memberName: nameof(Fixtures))]
-    [Theory]
-    public void EachFixtureReadsOnlyWhatItsTextHasAlreadyInitialized(string source) {
-        var order = Order(source: source);
-        var dependencies = Dependencies(source: source);
-
-        Assert.NotEmpty(collection: dependencies);
-        Assert.All(
-            action: pair => Assert.True(condition: (order.IndexOf(item: pair.Read) < order.IndexOf(item: pair.Reader))),
-            collection: dependencies
-        );
-    }
-    /// <summary>
     /// After formatting, every static initializer still follows each static member it reads.
     /// </summary>
     [MemberData(memberName: nameof(Fixtures))]
     [Theory]
     public void NoPassMovesAStaticInitializerAheadOfWhatItReads(string source) {
+        var dependencies = Dependencies(source: source);
+        var before = Order(source: source);
+
+        // The synthetic fixture must actually exercise a dependency and start in a valid order.
+        Assert.NotEmpty(collection: dependencies);
+        Assert.All(collection: dependencies, action: pair => Assert.True(condition: (before.IndexOf(item: pair.Read) < before.IndexOf(item: pair.Reader))));
+
         var formatted = ApplyAll(
             passes: FormatPasses.All.Where(predicate: static pass => pass.Syntactic),
             text: source
         );
         var order = Order(source: formatted);
 
+        // A deleted prerequisite has index -1 and would otherwise appear to precede every reader.
+        Assert.Equal(expected: before.Order(comparer: StringComparer.Ordinal), actual: order.Order(comparer: StringComparer.Ordinal));
         Assert.All(
             action: pair => Assert.True(
                 condition: (order.IndexOf(item: pair.Read) < order.IndexOf(item: pair.Reader)),
                 userMessage: $"{pair.Reader} now initializes before {pair.Read}:\n{formatted}"
             ),
-            collection: Dependencies(source: source)
+            collection: dependencies
         );
     }
 }

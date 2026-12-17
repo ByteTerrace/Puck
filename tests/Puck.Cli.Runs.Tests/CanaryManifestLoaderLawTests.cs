@@ -76,6 +76,20 @@ public sealed class CanaryManifestLoaderLawTests : IDisposable {
             Assert.Contains(actualString: error, expectedSubstring: "exclusive must be true when present");
         }
     }
+    [Theory]
+    [InlineData("""["only"]""", false)]
+    [InlineData("""["first","second"]""", true)]
+    public void AnOrderNeedsAtLeastTwoLines(string lines, bool valid) {
+        var manifest = System.Text.Json.Nodes.JsonNode.Parse(json: LegManifest())!;
+        manifest["positive"]!["expect"]![0] = System.Text.Json.Nodes.JsonNode.Parse(json: $$"""
+            { "type": "lines", "name": "ordered", "stream": "stdout", "match": "exact", "lines": {{lines}} }
+            """);
+        Write(manifest: manifest.ToJsonString());
+        var (loaded, _, error) = Load();
+
+        Assert.True(condition: (valid == loaded), userMessage: error);
+        if (!valid) { Assert.Contains(expectedSubstring: "lines", actualString: error); }
+    }
     [InlineData("title")]
     [InlineData("binding")]
     [Theory]

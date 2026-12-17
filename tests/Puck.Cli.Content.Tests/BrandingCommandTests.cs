@@ -164,14 +164,15 @@ public sealed class BrandingCommandTests {
 
         AssertRefusesWithoutChangingCopy(fixture: fixture);
     }
-    [Fact]
-    public void NonObjectManifestRefusesSafelyBeforeWriting() {
+    [Theory]
+    [InlineData("[]")]
+    [InlineData("""{"schema":"puck.branding.v1","assets":{}}""")]
+    [InlineData("""{"schema":"puck.branding.v1"}""")]
+    [InlineData("{")]
+    public void InvalidManifestRefusesSafelyBeforeWriting(string json) {
         using var fixture = Fixture.Create();
 
-        File.WriteAllText(
-            fixture.ManifestPath,
-            "[]"
-        );
+        File.WriteAllText(path: fixture.ManifestPath, contents: json);
         AssertRefusesWithoutChangingCopy(fixture: fixture);
     }
     [Fact]

@@ -7,6 +7,19 @@ public sealed class MeasureLawTests {
     // The commands a request may name, resolved as puck measure resolves them.
     private static readonly MeasuredVerbs Verbs = new(verbs: PuckRootCommand.MeasuredCommands);
 
+    [Theory]
+    [InlineData("0")]
+    [InlineData("1")]
+    public async Task ConfidenceEndpointsAreRefusedBeforeReadingRequests(string value) {
+        var (exit, output, error) = await ConsoleCapture.RunSplitAsync(run: () => PuckRootCommand.InvokeAsync(
+            args: ["measure", "run", $"absent-{Guid.NewGuid():N}", "--confidence", value, "--wait", "0"]));
+
+        Assert.Equal(expected: CliExit.Refused, actual: exit);
+        Assert.Contains(expectedSubstring: "--confidence", actualString: error);
+        Assert.DoesNotContain(expectedSubstring: "requests", actualString: error);
+        Assert.Empty(collection: output);
+    }
+
     // A sample taken on a quiet machine with nothing to settle. The runner stamps samples as timings, whose quiet test reads
     // the machine's lease directory; these laws judge the drain's pairing by load alone, so they stamp without it.
     private static readonly Puck.Hosting.ForeignLoad Quiet = new(WallSeconds: 10, Processors: 16, OthersCpuSeconds: 0.5, OthersShare: 0.003, OthersCores: 0.05);

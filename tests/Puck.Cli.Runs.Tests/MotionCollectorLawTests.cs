@@ -34,7 +34,7 @@ public sealed class MotionCollectorLawTests : IDisposable {
 
         return path;
     }
-    // The lines a healthy World writes for the plan's one scenario, writing the files they name.
+    // Synthetic transcript matching a healthy World for a minimal plan, writing the files they name.
     private List<string> Lines(MotionPlan plan, byte value, bool announceSecond = true, string shownOffset = "", bool dropFile = false) {
         var scenario = plan.Scenarios[0];
         var lines = new List<string>();
@@ -80,6 +80,20 @@ public sealed class MotionCollectorLawTests : IDisposable {
         Assert.Equal(expected: "walk/raw/t0000-motion-profile.png", actual: scenario.Stills[0].Slots["motion-profile"]);
         Assert.Equal(expected: (("aa" + plan.Scenarios[0].Stills[1].Tick.ToString(provider: CultureInfo.InvariantCulture)), "bb2"), actual: (scenario.Stills[1].Hash, scenario.Stills[1].Pose));
         Assert.Contains(expectedSubstring: "body.where", actualString: scenario.Stills[0].Where);
+    }
+    [Fact]
+    public void GoodStillsCannotHideAnUnreadableCameraTrack() {
+        var plan = PlanOf(root: Root);
+        var path = Path.Combine(path1: Root, path2: "track.json");
+        var shot = plan with { Scenarios = [plan.Scenarios[0] with { TrackPath = path }] };
+
+        File.WriteAllText(path: path, contents: "{");
+        var result = MotionCollector.Collect(bootTick: 0UL, cellWidth: 16, columns: 4, directory: Root,
+            lines: Lines(plan: shot, value: 5), notes: [], plan: shot, seconds: 0d);
+        var scenario = Assert.Single(collection: result.Scenarios);
+
+        Assert.Null(@object: scenario.Track);
+        Assert.Contains(collection: scenario.Problems, filter: static problem => problem.Contains(value: "camera track", comparisonType: StringComparison.OrdinalIgnoreCase));
     }
     [Fact]
     public void EachFailureIsNamedInTheScenariosProblems() {
