@@ -43,6 +43,7 @@ for machine setup and launcher protocol changes.
 - **Junction-safe traversal:** `Directory.EnumerateFiles(..., AllDirectories)` follows junctions and symlinks—never feed its output into deletion (`ConfinedDirectory.RemoveTree` is link-refusing).
 - **Hard-linked build outputs:** Root `Directory.Build.props` enables hard links on copy; never mutate copied build/output files in place—stage and replace atomically (`AtomicFile`).
 - **Launcher keys are frozen per protocol:** Installed launchers compile `CliSources`, `ProjectClosure` and `SourceTreeStamp.IsBuildInput`. A change to the key they compute for an existing protocol makes those launchers miss on every call. Keep that computation and raise the protocol in `build/cli.inputs` and `CliSources.Protocol`.
+- **Resolver fixes need a higher capability:** A machine serves misses with the live build its lease record names. A fix to `CliResolver` or `CliHost` reaches it only when `CliSources.ResolverCapability` rises with the fix.
 - **Locked NuGet restores:** `RestoreLockedMode=true` fails with `NU1004` on graph drift; refresh lockfiles via `puck locks`.
 
 ## Key verification verbs

@@ -18,7 +18,12 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
     public string ProjectFile => Engine ? EngineProject : Project;
     public BuildArtifactStore Store => new(root: Path.Combine(path1: CommonDirectory, path2: StoreName), capacity: 16);
     public const int Protocol = 3;
-    public const int ResolverCapability = 1;
+    /// <summary>What a miss can rely on the helper to do, apart from the lease protocol it speaks. Raise it with every
+    /// fix to how a miss is resolved (<c>CliResolver</c>, <c>CliHost</c>, the engine's key): the lease record keeps
+    /// naming a live older build until a holder with a higher capability replaces it, so an unraised fix never reaches a
+    /// machine that still holds one. 1 runs the last build of a broken tree. 2 answers a worktree that has none, and
+    /// keys the engine without the declarations its own build regenerates.</summary>
+    public const int ResolverCapability = 2;
     public const string Project = "src/Puck.Cli.Tools/Puck.Cli.Tools.csproj";
     public const string EngineProject = "src/Puck.Cli/Puck.Cli.csproj";
     public const string Inputs = "build/cli.inputs";
