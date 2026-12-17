@@ -285,7 +285,7 @@ public static class DocsCheckCommand {
         return anchors;
     }
 
-    public static int Run(string repositoryRoot, string[] documents, bool namedSubset = false) {
+    public static int Run(string repositoryRoot, string[] documents, bool namedSubset = false, RootCommand? commands = null) {
         var started = Stopwatch.GetTimestamp();
         var fileNameIndex = BuildFileNameIndex(repositoryRoot: repositoryRoot);
 
@@ -357,6 +357,7 @@ public static class DocsCheckCommand {
         var advisories = new List<string>();
         var checkedCount = 0;
         var codeCitations = new DocsCodeCitations(repositoryRoot: repositoryRoot);
+        var liveCommands = ((commands is null) ? null : new DocsCommands(root: commands));
         var duplicates = new DocsRot.DuplicateSentences();
         var indexedForDuplicates = new HashSet<string>(comparer: StringComparer.Ordinal);
         var requestedDocuments = (namedSubset ? new HashSet<string>(comparer: StringComparer.Ordinal) : null);
@@ -405,6 +406,11 @@ public static class DocsCheckCommand {
                     plan: plan
                 )) {
                     failures.Add(item: (category, $"{document}:{lineNumber}: {message}"));
+                }
+
+                foreach (var (lineNumber, message) in (liveCommands?.Check(lines: lines) ?? [])) {
+                    checkedCount++;
+                    failures.Add(item: ("command", $"{document}:{lineNumber}: {message}"));
                 }
 
                 CheckAgentDocument(
@@ -695,7 +701,10 @@ public static class DocsCheckCommand {
             in src/ or history before the first commit), sentences of at least 20 words duplicated
             across corpus pages, and line citations in durable docs are reported as advisories.
             AGENTS.md size budgets and .claude/skills/*/SKILL.md frontmatter, description caps,
-            catalog budget, and unlinked references/ files are also enforced.
+            catalog budget, and unlinked references/ files are also enforced. Every `puck ...` code
+            span and every fenced line running puck must name a live command: the verb path up to the
+            first operand, option or placeholder resolves in the command tree, and a retired command
+            stays only in a paragraph that also spans its replacement.
             These policy checks apply only to corpus pages.
             Nothing is recorded: every check reads the current tree, refs and HEAD's merge history.
             Branch names are not checked when no remote-tracking branch exists.
@@ -724,6 +733,9 @@ public static class DocsCheckCommand {
                 return CliExit.Refused;
             }
 
+            // Commands are judged against the complete tree only: puck azure composes this verb into a root of its own.
+            var commands = (((parseResult.RootCommandResult.Command is RootCommand root) && CliGuidance.IsCompleteTree(root: root)) ? root : null);
+
             if (parseResult.GetValue(argument: documentsArgument) is { Length: > 0 } documents) {
                 // A named file that is not markdown holds no link this verb reads, so checking it would pass on nothing.
                 if (documents.FirstOrDefault(predicate: static document => !string.Equals(a: Path.GetExtension(path: document), b: ".md", comparisonType: StringComparison.OrdinalIgnoreCase)) is { } other) {
@@ -731,6 +743,7 @@ public static class DocsCheckCommand {
                 }
 
                 return Run(
+                    commands: commands,
                     documents: documents,
                     namedSubset: true,
                     repositoryRoot: repositoryRoot
@@ -743,6 +756,7 @@ public static class DocsCheckCommand {
                 repositoryRoot: repositoryRoot
             )
                 ? Run(
+                    commands: commands,
                     documents: [.. corpus],
                     repositoryRoot: repositoryRoot
                 )

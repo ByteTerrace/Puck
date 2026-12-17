@@ -40,10 +40,12 @@ public sealed class CompileBatchTests {
 
         Assert.Equal(1, one.RootElement.GetProperty(propertyName: "host").GetProperty(propertyName: "height").GetInt32());
         Assert.Equal(2, two.RootElement.GetProperty(propertyName: "host").GetProperty(propertyName: "height").GetInt32());
-        var single = Path.Combine(path1: directory.RootPath, path2: "single.json");
+        foreach (var spelling in new[] { "--output", "--out", "-o" }) {
+            var single = Path.Combine(path1: directory.RootPath, path2: $"single{spelling}.json");
 
-        Assert.Equal(0, await SuiteRoot.InvokeAsync(args: ["compile", second, "--output", single]));
-        Assert.Equal(File.ReadAllBytes(path: single), File.ReadAllBytes(path: secondOutput));
+            Assert.Equal(0, await SuiteRoot.InvokeAsync(args: ["compile", second, spelling, single]));
+            Assert.Equal(File.ReadAllBytes(path: single), File.ReadAllBytes(path: secondOutput));
+        }
     }
     [Fact]
     public async Task BatchStopsBeforeWritingSourcesAfterTheFirstFailureAsync() {
@@ -62,5 +64,6 @@ public sealed class CompileBatchTests {
     [Fact]
     public void BatchRefusesAmbiguousOutputBeforeExecution() {
         Assert.NotEmpty(collection: CompileCommand.Create().Parse(["a.puck", "b.puck", "--output", "shared.json"]).Errors);
+        Assert.NotEmpty(collection: CompileCommand.Create().Parse(["a.puck", "-o", "a.json", "--out", "b.json"]).Errors);
     }
 }

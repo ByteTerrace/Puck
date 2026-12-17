@@ -73,11 +73,11 @@ internal static class SearchEmitter {
 
         return false;
     }
-
-    // The results the -M cap counts in the selected mode: files for -l, spans for -s, matching lines otherwise.
+    // The results the -M cap counts in the selected mode: files for -l, spans for -s, match substrings for -o,
+    // matching lines otherwise.
     private static long Available(SearchFileResult?[] results, SearchOptions opt) => results.OfType<SearchFileResult>().Sum(selector: r => (opt.FilesWithMatches
         ? 1L
-        : (opt.Span ? (r.Spans?.Count ?? 0) : (r.Hits?.Count ?? 0))));
+        : (opt.Span ? (r.Spans?.Count ?? 0) : (opt.OnlyMatching ? (r.OnlyMatches?.Count ?? 0) : (r.Hits?.Count ?? 0)))));
     // A run that stops at the cap says so on stderr, so a truncated listing never reads as the whole answer.
     private static int Capped(SearchFileResult?[] results, SearchOptions opt) {
         var available = Available(opt: opt, results: results);
@@ -124,6 +124,27 @@ internal static class SearchEmitter {
 
             if (opt.Counts) {
                 Console.Out.WriteLine(value: $"{CliPaths.ToDisplay(fullPath: r.Path)}:{r.Count}");
+
+                continue;
+            }
+
+            if (opt.OnlyMatching) {
+                var disp = CliPaths.ToDisplay(fullPath: r.Path);
+
+                foreach (var (lineIndex, match) in r.OnlyMatches!) {
+                    var prefix = (opt.LineNumbers
+                        ? $"{disp}:{(lineIndex + 1)}:"
+                        : $"{disp}:");
+
+                    Console.Out.WriteLine(value: (prefix + match));
+
+                    if (Cap(
+                        emitted: ref emitted,
+                        opt: opt
+                    )) {
+                        return Capped(opt: opt, results: results);
+                    }
+                }
 
                 continue;
             }
