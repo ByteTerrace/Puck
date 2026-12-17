@@ -209,7 +209,7 @@ public sealed class ContentAddressedUpdateStagerTests : IDisposable {
     [Fact]
     public void PublishingPacksWhatShrinksAndNeverTheLauncher() {
         var input = Directory.CreateDirectory(path: Path.Combine(path1: m_root.RootPath, path2: "build")).FullName;
-        byte[] repetitive = new byte[100_000];
+        var repetitive = new byte[100_000];
         var noise = new byte[100_000];
 
         new Random(Seed: 1).NextBytes(buffer: noise);

@@ -71,10 +71,10 @@ public sealed class StubStartLawTests : IDisposable {
     [InlineData("a name no file system takes")]
     [Theory]
     public async Task ALogThatFailsChangesNothingAboutTheStart(string fault) {
-        string? logs = Logs;
+        var logs = ((fault == "none") ? null : Logs);
 
         switch (fault) {
-            case "none": logs = null; break;
+            case "none": break;
             case "a file in its place": Directory.CreateDirectory(path: m_root.RootPath); File.WriteAllText(contents: "", path: Logs); break;
             case "a folder nobody may write": ReadOnly(path: Logs, readOnly: true); break;
             default: logs = (OperatingSystem.IsWindows() ? "?:\\<>|" : "/proc/nowhere/logs"); break;

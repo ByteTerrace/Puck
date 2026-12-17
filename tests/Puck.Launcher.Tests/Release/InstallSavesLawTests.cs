@@ -1,5 +1,4 @@
 using Puck.Confinement;
-using Puck.Launcher.Release;
 using Xunit;
 
 namespace Puck.Launcher.Tests.Release;
