@@ -16,13 +16,14 @@ public sealed class CommandNearestVerbLawTests {
     [Theory]
     // A word the line used after its namespace, met as another namespace's last segment, and as a namespace of its own.
     [InlineData("world.go", "debug.go; gallery.go; go.* (4 verbs; help go); world.row")]
-    // A plural guess meets the singular a verb is spelled with.
-    [InlineData("world.instances", "world.instance.seats; world.instance.start; world.instance.status; world.instance.stop")]
+    // A plural guess meets the singular a verb is spelled with, ahead of every verb that only accepts the word in an
+    // optional clause: the World registers a dozen taking [instance:<name>], all of them earlier in ordinal order.
+    [InlineData("world.instances", "world.instance.seats [<name>]; world.instance.start <name> <path>; world.instance.status [<name>]; world.instance.stop <name>; world.adjacencies [instance:<name>]")]
     // A keyword of another verb's form is answered as that one form.
     [InlineData("world.residency", "world.wait residency <seconds>")]
-    // A same-namespace argument, including the singular reading of a plural argument.
-    [InlineData("world.tick", "world.wait <ticks>; world.wait until <tick>")]
-    [InlineData("world.ticks", "world.wait <ticks>; world.wait until <tick>")]
+    // A same-namespace argument, ahead of one inside another verb's optional clause, including the singular reading of a plural argument.
+    [InlineData("world.tick", "world.wait <ticks>; world.wait until <tick>; world.benchmark run <route> [at <tick>]")]
+    [InlineData("world.ticks", "world.wait <ticks>; world.wait until <tick>; world.benchmark run <route> [at <tick>]")]
     // A namespace guessed as a plural word.
     [InlineData("world.bodies", "body.* (5 verbs; help body)")]
     // The own namespace ranks first, with its declared form.
@@ -54,7 +55,7 @@ public sealed class CommandNearestVerbLawTests {
     public void AHelpPrefixThatMatchesNothingNamesTheNearestVerbs() {
         var registry = World();
 
-        Assert.Equal(actual: registry.Submit(line: "help seats").Output, expected: "[help: no command is named 'seats' or starts with it — nearest: world.instance.seats]");
+        Assert.Equal(actual: registry.Submit(line: "help seats").Output, expected: "[help: no command is named 'seats' or starts with it — nearest: world.instance.seats [<name>]]");
         Assert.Equal(actual: registry.Submit(line: "help sky").Output, expected: "[help: no command is named 'sky' or starts with it]");
     }
 
@@ -125,10 +126,14 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb(name: "go.resign");
             yield return Verb(forms: LogForms, name: "host.log");
             yield return Verb(name: "pipeline.step");
-            yield return Verb(name: "world.instance.seats");
-            yield return Verb(name: "world.instance.start");
-            yield return Verb(name: "world.instance.status");
-            yield return Verb(name: "world.instance.stop");
+            foreach (var accepting in (string[])["world.adjacencies", "world.attachments", "world.destinations", "world.grants", "world.inhabitants", "world.placements", "world.portals"]) {
+                yield return Verb(forms: CommandForms.Of(accepting, "[instance:<name>]"), name: accepting);
+            }
+            yield return Verb(forms: CommandForms.Of("world.benchmark", "run <route> [at <tick>]", "stop"), name: "world.benchmark");
+            yield return Verb(forms: CommandForms.Of("world.instance.seats", "[<name>]"), name: "world.instance.seats");
+            yield return Verb(forms: CommandForms.Of("world.instance.start", "<name> <path>"), name: "world.instance.start");
+            yield return Verb(forms: CommandForms.Of("world.instance.status", "[<name>]"), name: "world.instance.status");
+            yield return Verb(forms: CommandForms.Of("world.instance.stop", "<name>"), name: "world.instance.stop");
             yield return Verb(name: "world.rate");
             yield return Verb(name: "world.row");
             yield return Verb(forms: StepForms, name: "world.row.step");

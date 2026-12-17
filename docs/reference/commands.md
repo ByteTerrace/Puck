@@ -465,7 +465,8 @@ scripted driver depends on them:
   (`world.tick` → `world.wait <ticks>` and `world.wait until <tick>`), a namespace guessed as
   a word (`world.bodies` → `body.* (… verbs; help body)`), or the same name
   misspelled segment by segment under the rule document refusals suggest by
-  (`DocumentNearestNames.Distance`). A name nothing is near is refused with a
+  (`DocumentNearestNames.Distance`). A verb named for the word comes before one
+  that only accepts it in an optional clause (`[instance:<name>]`). A name nothing is near is refused with a
   pointer at `help` and no invented suggestion, and `help <prefix>` that matches
   nothing answers with the same nearest verbs.
 - **An `@`-prefixed argument is an ordinary token.** System.CommandLine's

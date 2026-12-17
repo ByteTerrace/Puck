@@ -19,7 +19,8 @@ namespace Puck.Commands;
 /// (<c>world.stat</c> → <c>world.state</c>), measured per segment so a shared namespace never makes two unrelated words
 /// near.</para>
 /// <para>A verb in the written name's own namespace ranks above one in another, a word met where the name had it (a
-/// verb's last segment) above one met deeper in, and a one-edit slip beside the own-namespace matches; each further
+/// verb's last segment) above one met deeper in, a verb named for the word or led by it above one that only accepts it
+/// in a clause, and a one-edit slip beside the own-namespace matches; each further
 /// edit ranks a misspelling lower. Ties go in ordinal order, so the same registry answers the same line the same way. A
 /// name nothing is near answers nothing: no suggestion is invented.</para>
 /// </remarks>
@@ -121,13 +122,19 @@ internal static class CommandNearestVerbs {
             for (var index = 0; (index < forms.Forms.Count); index++) {
                 var tokens = forms.Usages[index].Tokens;
 
-                // Compound clauses can be opaque to the argument parser. Within the namespace, read their
-                // literals exactly as the key=value correction does. Elsewhere require a top-level keyword.
-                if (local ? CommandUsage.LiteralWords(form: forms.Forms[index]).Any(predicate: Holds)
-                    : tokens.Any(predicate: token => ((token.Kind == CommandUsageTokenKind.Word) && token.Names.Any(predicate: Holds)))) {
+                // A word or an argument the form leads its line with says what the verb does. One inside an optional
+                // clause ([instance:<name>]) or a compound one the argument parser cannot read is only something the
+                // verb accepts, and many verbs accept the same clause, so it never outranks a verb named for the word.
+                if (tokens.Any(predicate: token => ((token.Kind == CommandUsageTokenKind.Word) && token.Names.Any(predicate: Holds)))) {
                     Offer(rank: (local ? 1 : 3), text: $"{verb.Name} {forms.Forms[index]}");
-                } else if (local && NamesSlot(tokens: tokens)) {
+                } else if (!local) {
+                    continue;
+                } else if (tokens.Any(predicate: token => ((token.Kind == CommandUsageTokenKind.Slot) && token.Names.Any(predicate: Holds)))) {
                     Offer(rank: 2, text: $"{verb.Name} {forms.Forms[index]}");
+                } else if (CommandUsage.LiteralWords(form: forms.Forms[index]).Any(predicate: Holds)) {
+                    Offer(rank: 3, text: $"{verb.Name} {forms.Forms[index]}");
+                } else if (NamesSlot(tokens: tokens)) {
+                    Offer(rank: 4, text: $"{verb.Name} {forms.Forms[index]}");
                 }
             }
         }
