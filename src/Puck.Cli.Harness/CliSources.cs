@@ -18,7 +18,11 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
     // Overlay the changed files with the same on-disk blob ids the build stamp uses, irrespective of whether
     // they are staged. A commit, a branch change and a different worktree can all leave these inputs identical.
     public static async Task<CliSources> ReadAsync(string checkout, CancellationToken cancellationToken = default) {
-        var inputs = File.ReadAllLines(path: Path.Combine(path1: checkout, path2: Inputs));
+        var manifest = Path.Combine(path1: checkout, path2: Inputs);
+        // A worktree from before the launcher contract still builds under the original input roots.
+        using var reader = File.Exists(path: manifest) ? File.OpenText(path: manifest) :
+            new StreamReader(stream: typeof(CliSources).Assembly.GetManifestResourceStream(name: "cli.inputs")!);
+        var inputs = reader.ReadToEnd().ReplaceLineEndings(replacementText: "\n").TrimEnd().Split(separator: '\n');
 
         if ((inputs.Length < 2) || !int.TryParse(s: inputs[0], out var required) || (required < 1)) {
             throw new InvalidDataException(message: $"{checkout}/{Inputs} must name a launcher protocol and its build inputs.");
@@ -45,7 +49,8 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
             files.Add(key: entry[(tab + 1)..], value: entry[7..(tab - 2)]);
         }
         // The index covers staged-only changes. Only the second status column can override it.
-        var unstaged = string.Join(separator: '\0', values: answers[0].Split(separator: '\0').Where(predicate: static line => (line.Length > 3) && (line[1] != ' ')));
+        var unstaged = string.Join(separator: '\0', values: answers[0].Split(separator: '\0').Where(predicate: static line =>
+            (line.Length > 3) && (line[1] != ' ') && SourceTreeStamp.IsBuildInput(path: line[3..])));
         foreach (var change in SourceTreeStamp.ReadChanges(checkout: checkout, status: unstaged)) {
             if (change.Content == "absent") { files.Remove(key: change.Path); }
             else { files[change.Path] = change.Content; }

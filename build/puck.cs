@@ -20,11 +20,12 @@ try {
         if (!Guid.TryParseExact(input: helper, format: "N", result: out _)) { throw new IOException(message: "Invalid puck-helper installation."); }
         start.ArgumentList.Add(item: Path.Combine(path1: root, path2: helper, path3: CliSources.Entry));
         if (checkout is not null) { start.ArgumentList.Add(item: "--resolve-cli"); }
-        start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
     } else {
         start.ArgumentList.Add(item: hit.Path);
     }
     foreach (var argument in args) { start.ArgumentList.Add(item: argument); }
+    // The SDK's first telemetry probe needs registry access a sandbox may not grant.
+    start.Environment["DOTNET_CLI_TELEMETRY_OPTOUT"] = "1";
     Console.CancelKeyPress += static (_, signal) => signal.Cancel = true;
     using var process = Process.Start(startInfo: start) ?? throw new IOException(message: "Could not launch dotnet.");
 

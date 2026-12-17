@@ -151,6 +151,9 @@
 
     <!-- The PATH executable shares the reader with the MCP front. Only the installed build helper
          needs the engine, MSBuild and the write side of the store. -->
+    <ItemGroup Condition="'$(MSBuildProjectName)' == 'Puck.Cli.Harness' OR '$(MSBuildProjectName)' == 'puck.cs'">
+        <EmbeddedResource Include="$(MSBuildThisFileDirectory)build/cli.inputs" LogicalName="cli.inputs" />
+    </ItemGroup>
     <ItemGroup Condition="'$(IsFileBasedProgram)' == 'true' AND '$(MSBuildProjectName)' == 'puck.cs'">
         <Compile Include="$(MSBuildThisFileDirectory)build/SourceTreeStamp.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Abstractions/FileLock.cs" />

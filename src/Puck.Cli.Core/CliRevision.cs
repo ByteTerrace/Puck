@@ -2,10 +2,8 @@ namespace Puck.Cli;
 
 /// <summary>
 /// The revision a <c>puck</c> build was made at, and whether the checkout it runs in has moved past it. A direct build
-/// can outlive its checkout, so a checkout whose code has moved on can be driven by
-/// an older adapter or verb without any sign of it; <c>puck --version</c> and <c>puck mcp operator</c> say so on
-/// standard error. The check reads only the working directory's checkout and never requires one: outside a checkout,
-/// with no git, or with no recorded revision, it says nothing.
+/// can outlive its checkout. A source-resolved build can have identical inputs across several revisions,
+/// so the HEAD warning applies only to direct launches.
 /// </summary>
 public static class CliRevision {
     // The longest the HEAD lookup may hold a verb's start.
@@ -17,6 +15,9 @@ public static class CliRevision {
     /// <summary>Gets the commit this CLI was built at (<see cref="Puck.Hosting.BuildStamp.Running"/>), or
     /// <see langword="null"/> when the build recorded none.</summary>
     public static string? Built => Puck.Hosting.BuildStamp.Running.Revision;
+
+    /// <summary>The running executable's pinned source key, when launched from the build store.</summary>
+    public static string? ResolvedKey { get; set; }
 
     /// <summary>Indicates whether a refusal's reason is a strict reader refusing a member it does not know: System.Text.Json's
     /// unmapped member, or a strict CLI reader's unknown member. A CLI built before the document's schema gained that member
@@ -65,7 +66,7 @@ public static class CliRevision {
     /// <param name="cancellationToken">Cancels the HEAD lookup.</param>
     /// <returns>The warning, or <see langword="null"/>.</returns>
     public static async Task<string?> StaleWarningAsync(string? built, string? workingDirectory = null, CancellationToken cancellationToken = default) {
-        if (string.IsNullOrEmpty(value: built)) {
+        if ((ResolvedKey is not null) || string.IsNullOrEmpty(value: built)) {
             return null;
         }
 
