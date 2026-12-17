@@ -27,6 +27,22 @@ public sealed partial class WorldOutputHub {
     private readonly List<NarrationSubscription> m_narration = new();
 
     private int m_activeNarrationCount;
+
+    // A kind of line every instance of a world says alike as it settles (each of a card room's twelve sessions, each
+    // television asking a library for a title it lacks), whose first line printed in full and whose later ones are
+    // counted (NarrateFolded), with the tick the latest was counted at and the instance it named.
+    private sealed class FoldedKind(string channel, string alike) {
+        public string Channel { get; } = channel;
+        public string Alike { get; } = alike;
+        public int Count { get; set; }
+        public ulong LastTick { get; set; }
+        public string? LastSubject { get; set; }
+    }
+    /// <summary>The ticks a folded kind goes without another line before its count prints.</summary>
+    public const ulong FoldQuietTicks = 60UL;
+    private readonly Dictionary<string, FoldedKind> m_folds = new(comparer: StringComparer.Ordinal);
+    // The latest tick a snapshot was delivered for, which a counted line is stamped with.
+    private ulong m_foldTick;
     // Nonzero on the thread currently running a Narrate fan-out, so a sink that itself calls AttachNarrationSink
     // from inside its own Narrate refuses rather than mutating the list Narrate is still enumerating.
     private int m_narrationDepth;
@@ -59,6 +75,56 @@ public sealed partial class WorldOutputHub {
             m_activeNarrationCount++;
 
             return subscription;
+        }
+    }
+    /// <summary>Narrates a line every instance of a world says alike, once for all of them: the first of its kind is
+    /// delivered in full (<see cref="Narrate"/>), each later one is counted, and once the kind has gone
+    /// <see cref="FoldQuietTicks"/> delivered ticks without another, one line says how many more were alike and names
+    /// the last; a kind that speaks again after that prints in full again. Counts follow delivered ticks, never a clock,
+    /// so a transcript reads the same on every run.</summary>
+    /// <param name="channel">The narration's channel tag.</param>
+    /// <param name="kind">What makes two lines alike, such as <c>machine:no-title:3</c>.</param>
+    /// <param name="subject">The instance the line names.</param>
+    /// <param name="text">The line, delivered when it is the first of its kind.</param>
+    /// <param name="alike">The counted lines' description, read after their count: <c>machines whose library holds no
+    /// title 3</c>.</param>
+    public void NarrateFolded(string channel, string kind, string subject, string text, string alike) {
+        if (!HasNarrationSink) {
+            return;
+        }
+
+        lock (m_narrationLock) {
+            if (m_folds.TryGetValue(key: kind, value: out var fold)) {
+                fold.Count++;
+                fold.LastSubject = subject;
+                fold.LastTick = m_foldTick;
+
+                return;
+            }
+
+            m_folds.Add(key: kind, value: new FoldedKind(alike: alike, channel: channel) { LastTick = m_foldTick });
+        }
+
+        Narrate(channel: channel, text: text);
+    }
+    // Stamps the folds with a delivered tick, and narrates the count of each kind that has gone FoldQuietTicks without
+    // another line.
+    private void SettleFolds(ulong tick) {
+        List<FoldedKind>? settled = null;
+
+        lock (m_narrationLock) {
+            m_foldTick = tick;
+            if (m_folds.Count == 0) { return; }
+
+            foreach (var (kind, fold) in m_folds) {
+                if ((tick - fold.LastTick) < FoldQuietTicks) { continue; }
+
+                _ = m_folds.Remove(key: kind);
+                if (fold.Count > 0) { (settled ??= []).Add(item: fold); }
+            }
+        }
+        foreach (var fold in (settled ?? [])) {
+            Narrate(channel: fold.Channel, text: $"[{fold.Channel}: {fold.Count} more {fold.Alike}, the last {fold.LastSubject}]");
         }
     }
     /// <summary>Formats and delivers one narration line to every attached sink, doing neither when

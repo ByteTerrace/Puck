@@ -426,7 +426,17 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
                 });
                 folderBoot = new FolderDefaultBoot(Authored: authored, Configuration: declaration.Configuration);
             } else {
-                NarrateMachine(text: $"[machine: '{instance}' library holds no title {title}; it runs its own content]");
+                // Every machine asking the library for the same missing title says it alike: the first in full, the
+                // rest counted.
+                if (m_narrationHub is { HasNarrationSink: true }) {
+                    m_narrationHub.NarrateFolded(
+                        alike: $"machines whose library holds no title {title} run their own content",
+                        channel: "machine",
+                        kind: $"machine:no-title:{title}",
+                        subject: $"'{instance}'",
+                        text: $"[machine: '{instance}' library holds no title {title}; it runs its own content]"
+                    );
+                }
             }
         }
         if (TryGetLiveLinkForInstance(instance: instance, linkName: out var linkName)) {
