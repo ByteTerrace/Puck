@@ -87,8 +87,9 @@ delivers the prompt on stdin. `--brief -` reads stdin at the launcher too.
 
 A request during a turn appears as `relay.next` with `waiting: true`. The
 supervisor decides whether to start the successor after turn cleanup.
-Once the turn has ended, every request either fires or holds with a reason,
-even when the supervisor was stopped or lost first.
+Once the turn has ended, a request fires or holds with a reason. A stop
+holds it at once. A lost leg's request reads waiting until a fresh `relay`
+settles it and takes its place.
 A request made after the turn ends fires immediately regardless of outcome.
 Each source has at most one successor. If the result is uncertain, `status`
 shows what happened.

@@ -6280,9 +6280,9 @@ the baton.
 already ended turn fires immediately regardless of the outcome. During a
 turn the supervisor evaluates the queued request through `FireRelayAsync`
 after the turn ends and the turn job closes. `stop`, and a launch whose
-supervisor never starts, evaluate it in the supervisor's place; a new
-request first settles one that no supervisor reached. Every queued request
-ends fired or held.
+supervisor never starts, evaluate it in the supervisor's place. A queued
+request no supervisor reached (its leg `lost`) still shows as waiting until
+a new request settles it first.
 
 - A successful turn starts the requested successor. Further plan legs
   also require a commit from the successful turn.
