@@ -186,6 +186,8 @@ public sealed class OperatorOperationLawTests {
         var record = JsonNode.Parse(File.ReadAllText(path))!;
         record["adapter"]!["processId"] = 0;
         File.WriteAllText(path, record.ToJsonString());
+        var following = await other.CallAsync("puck_wait", new() { ["operationId"] = id, ["waitMs"] = 0 });
+        Assert.Equal(path, Text(following, "record"));
         var waiting = other.CallAsync("puck_wait", new() { ["operationId"] = id });
         var shell = OperatorMcpServer.WaitForRecordAsync(record: Text(pending, "record")!, cancellationToken: Token);
         Assert.False(shell.IsCompleted);
@@ -251,8 +253,10 @@ public sealed class OperatorOperationLawTests {
 
     // Law: an operation's own deadline leaves no outcome unknown. The World says what each line came to, the one still in
     // flight is named, and puck_wait answers it once it settles, as a later session's does from the record.
-    [Fact]
-    public async Task AnOperationPastItsOwnDeadlineAnswersWhatEachLineCameTo() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AnOperationPastItsOwnDeadlineAnswersWhatEachLineCameTo(bool otherSession) {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
         using var directory = new TemporaryDirectory(prefix: "puck-outcome-");
         using var world = new ConsoleWorld(directory: directory.RootPath);
@@ -273,13 +277,20 @@ public sealed class OperatorOperationLawTests {
             Assert.Equal("unknown", Text(known, "status"));
             Assert.Equal("its own 60000-millisecond deadline passed with work still running", Text(known, "closed"));
             Assert.Equal(["completed", "unknown", "refused"], Statuses(known));
-            var waiting = adapter.CallAsync("puck_wait", new() { ["operationId"] = id });
+            await using var reader = await Adapter.StartAsync(directory: directory.RootPath);
+            var waiting = (otherSession ? reader : adapter).CallAsync("puck_wait", new() { ["operationId"] = id });
 
             // This wait lasts until the line settles, not until the World first says what it knows.
             await world.Clock.WhenArmedAsync(TimeSpan.FromSeconds(47.5), 1, Token).WaitAsync(Guard, Token);
             Assert.False(waiting.IsCompleted);
             world.Verdict.Settle(new CommandResult("[edit applied]"));
             settled = await waiting;
+            // Even the original worker must see the other reader's verdict once the World is gone.
+            world.Dispose();
+            var again = await adapter.CallAsync("puck_wait", new() { ["operationId"] = id });
+            Assert.True(JsonElement.DeepEquals(settled.GetProperty("commands"), again.GetProperty("commands")));
+            var entry = Assert.Single((await adapter.CallAsync("puck_worlds", [])).GetProperty("operations").EnumerateArray());
+            Assert.Equal("refused", Text(entry, "status"));
         }
         Assert.Equal("refused", Text(settled, "status"));
         Assert.Equal(["completed", "completed", "refused"], Statuses(settled));
@@ -304,12 +315,19 @@ public sealed class OperatorOperationLawTests {
 
         Assert.Equal("refused", Text(never, "status"));
         Assert.Contains("so nothing ran", Text(never, "output"));
+        var behind = await adapter.CallAsync("puck_exec", new() { ["command"] = "now 4", ["world"] = world.Id, ["waitMs"] = 0 });
+        Assert.Equal($"queued behind {holding}", Text(behind, "stage"));
         var ended = await adapter.CallAsync("puck_wait", new() { ["operationId"] = holding, ["cancel"] = true });
 
         Assert.Equal(("refused", "it was cancelled"), (Text(ended, "status"), Text(ended, "closed")));
         Assert.Equal(["completed", "refused", "refused"], Statuses(ended));
         Assert.Contains("still held its session when the session closed", Text(ended.GetProperty("commands")[1], "output"));
+        var dropped = await adapter.CallAsync("puck_wait", new() { ["operationId"] = Text(behind, "operationId") });
+        Assert.Equal("refused", Text(dropped, "status"));
+        Assert.Contains("not run", Text(dropped, "output"));
+        Assert.Contains("changed nothing", Text(dropped, "output"));
         Assert.Equal(1, world.Ran);
+        Assert.Equal(("completed", "[now 5]"), Valued(await adapter.CallAsync("puck_exec", new() { ["command"] = "now 5", ["world"] = world.Id })));
     }
     // Law: a session that dies mid-operation records no answer, and a later session's wait reads it from the World
     // instead of reporting it lost. So does a shell's.
@@ -534,7 +552,12 @@ public sealed class OperatorOperationLawTests {
                 await Clock.WhenArmedAsync(window, 1, Token).WaitAsync(Guard, Token);
                 Clock.Advance(window);
             }
-            return (await reply).GetProperty("result").GetProperty("structuredContent");
+            var result = (await reply).GetProperty("result");
+            var data = result.GetProperty("structuredContent");
+            if (Text(data, "status") == "pending") {
+                Assert.Contains($"puck mcp wait \"{Text(data, "record")}\"", Text(result.GetProperty("content")[0], "text"));
+            }
+            return data;
         }
         // Calls a tool the adapter refuses as a protocol error and answers the error's message.
         public async Task<string> ErrorAsync(string tool, JsonObject arguments) =>

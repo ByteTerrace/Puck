@@ -317,7 +317,8 @@ at once, and the Worlds it had started finish before the next run begins. Every 
 
 For a shell wait with no tool-call deadline, run `puck mcp wait "<record>"`
 once with the `record` path from a pending answer. Set `waitMs: 0` to get
-the path immediately. An id alone works when the shell and Operator share
+the path immediately. Pending answers also include the command and path in
+their text for clients that hide structured output. An id alone works when the shell and Operator share
 a temporary directory. Keep the owning Operator open. The command wakes
 on the result, prints one JSON answer (a capture's `imagePath` names its
 PNG), and exits 0 on success, 1 on an operation error or 2 for a missing
@@ -326,7 +327,9 @@ reader leaves the operation running.
 
 Each World's attachment is one ordered lane: operations on it run one at a time
 in arrival order, so a call made while an earlier operation still runs on that
-World is `queued behind` it, and calls to other Worlds never wait. A local
+World is `queued behind` it, and calls to other Worlds never wait. If the preceding
+operation closes the attachment, the queued operation answers `refused`
+before dispatch. Its commands changed nothing. A local
 script or capture runs until completion, cancellation or disconnection
 unless you set `timeoutMs` (1–3600000). At that deadline a hold still standing
 (`world.wait`) ends with a refusal naming
@@ -385,7 +388,9 @@ has exited or no longer holds the outcome. The adapter waits five seconds for
 the last line before it answers `unknown`. A later `puck_wait` on that
 `operationId`, from this session or another, or a shell's
 `puck mcp wait "<record>"`, asks the World again, waits for the line to settle,
-and keeps the answer in the record. Nothing is replayed.
+and keeps the answer in the record. Even the original session reads a verdict
+another caller recovered after its first report. A late in-flight report cannot
+overwrite that verdict. Nothing is replayed.
 
 #### Records
 

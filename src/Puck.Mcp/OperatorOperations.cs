@@ -197,11 +197,12 @@ internal sealed class OperatorOperations : IDisposable {
         if (m_operations.TryGetValue(key: id, value: out var held)) {
             var answer = await AwaitAsync(cancellationToken: cancellationToken, operation: held, window: window).ConfigureAwait(continueOnCapturedContext: false);
 
-            if (!held.Work.IsCompleted || (await ReportedAsync(answer: answer, cancellationToken: cancellationToken, id: id, patience: Left(), shape: held.Shape, world: held.World).ConfigureAwait(continueOnCapturedContext: false) is not { } reported)) { return answer; }
-            reported = Stamped(id: id, result: reported);
-            held.Work = Task.FromResult(result: reported);
-            Persist(operation: held, result: reported);
-            return reported;
+            if (!Unknown(answer: answer)) { return answer; }
+            // A shell or another session may have obtained the verdict since this worker's first report.
+            var recovered = FinalRecord(id: id) ?? await RecoverAsync(answer: answer, world: held.World, held: held, record: null).ConfigureAwait(continueOnCapturedContext: false);
+
+            if (!Unknown(answer: recovered)) { held.Work = Task.FromResult(result: recovered); }
+            return recovered;
         }
         if ((id.Length != 32) || !id.All(predicate: char.IsAsciiHexDigitLower)) { return null; }
         using var signal = new DirectoryChangeSignal(filter: $"{id}.json");
@@ -227,10 +228,8 @@ internal sealed class OperatorOperations : IDisposable {
             var recalled = state.Recalled!.Value;
             var left = Left();
             if (!recalled.Pending) {
-                // The session that ran it can no longer ask its World, so this one does, and leaves the answer for the next.
-                if (await ReportedAsync(answer: recalled.Answer, cancellationToken: cancellationToken, id: id, patience: left, shape: null, world: recalled.World).ConfigureAwait(continueOnCapturedContext: false) is not { } reported) { return recalled.Answer; }
-                Record(answer: Stamped(id: id, result: reported), id: id, record: recalled.Record);
-                return ((RecallState(id: id) is { Recalled: { } kept }) ? kept.Answer : Stamped(id: id, result: reported));
+                if (!Unknown(answer: recalled.Answer)) { return recalled.Answer; }
+                return await RecoverAsync(answer: recalled.Answer, world: recalled.World, held: null, record: recalled.Record).ConfigureAwait(continueOnCapturedContext: false);
             }
             if (left <= TimeSpan.Zero) { return recalled.Answer; }
             signal.Watch(directories: [m_directory]);
@@ -241,7 +240,26 @@ internal sealed class OperatorOperations : IDisposable {
             } catch (TimeoutException) { }
             signal.TakeChanged();
         }
+
+        // Several callers may ask at once, with different deadlines. Only publish a final answer. An in-flight
+        // snapshot can arrive after another reader has already recorded the verdict, even in another process.
+        async Task<CallToolResult> RecoverAsync(CallToolResult answer, OperatorMcpWorldRef? world, OperatorOperation? held, JsonObject? record) {
+            var report = await ReportedAsync(answer: answer, cancellationToken: cancellationToken, id: id, patience: Left(), shape: held?.Shape, world: world).ConfigureAwait(continueOnCapturedContext: false);
+            var result = ((report is null) ? answer : Stamped(id: id, result: report));
+
+            if (Unknown(answer: result)) { return (FinalRecord(id: id) ?? result); }
+            if (held is not null) {
+                Persist(operation: held, result: result);
+                return result;
+            }
+            Record(answer: result, id: id, record: record!);
+            return (FinalRecord(id: id) ?? result);
+        }
     }
+    private static bool Unknown(CallToolResult answer) => ((answer.StructuredContent is { } data) &&
+        data.TryGetProperty(propertyName: "status", value: out var status) && status.ValueEquals(text: "unknown"));
+    private CallToolResult? FinalRecord(string id) =>
+        (((RecallState(id: id).Recalled is { Pending: false, Answer: var answer }) && !Unknown(answer: answer)) ? answer : null);
     /// <summary>Gets an operation this session holds.</summary>
     /// <param name="id">The operation's id.</param>
     /// <param name="operation">The operation, when this method returns <see langword="true"/>.</param>
@@ -288,11 +306,14 @@ internal sealed class OperatorOperations : IDisposable {
         if (detail is not null) { data["output"] = detail; }
         if (operation.World is { } world) { data["world"] = World(world: world); }
         return new CallToolResult {
-            Content = [new TextContentBlock { Text = $"pending {operation.Id} {operation.Kind} {operation.Stage} {elapsed}s: puck_wait with operationId {operation.Id}, or puck mcp wait with the record path for an unbounded shell wait" }],
+            Content = [new TextContentBlock { Text = $"pending {operation.Id} {operation.Kind} {operation.Stage} {elapsed}s. {FollowUp(id: operation.Id)}" }],
             IsError = false,
             StructuredContent = JsonElement.Parse(json: data.ToJsonString()),
         };
     }
+
+    // Some clients expose only text. Include the absolute path even when the JSON already carries it.
+    private string FollowUp(string id) => $"Use puck_wait with operationId {id} or run puck mcp wait \"{RecordPath(id: id)}\" once in a shell.";
 
     // A World as an answer names it: its process, and its attachment once it has one.
     private static JsonObject World(OperatorMcpWorldRef world) {
@@ -318,6 +339,8 @@ internal sealed class OperatorOperations : IDisposable {
         // A World that cannot tell yet still says what it knows: beside the reason for a lone line, and for a script as
         // each line's own status.
         if ((response.Status == "unknown") && (response.Commands is null)) {
+            // If the World has forgotten the request, retain every line of the last report it did give us.
+            if (data.TryGetProperty(propertyName: "commands", value: out _)) { return null; }
             var said = $" Its World says: {response.Output}";
             var known = Text(data: data, name: "output");
             var output = (((known?.IndexOf(comparisonType: StringComparison.Ordinal, value: " Its World says: ") ?? -1) is >= 0 and var cut) ? known![..cut] : known);
@@ -483,7 +506,7 @@ internal sealed class OperatorOperations : IDisposable {
         if (active) {
             var data = new JsonObject { ["status"] = "pending", ["operationId"] = id, ["record"] = RecordPath(id: id), ["kind"] = kind, ["stage"] = "running in another session", ["recalled"] = $"{note} That adapter still runs it; this wait reads its record." };
 
-            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true, Record: record));
+            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}. {FollowUp(id: id)}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true, Record: record));
         }
         var lost = $"Operation {id} ({kind}: {record["summary"]?.GetValue<string>()}) has no active writer and no recorded outcome from adapter process {adapter}." +
             ((kind == "relay")

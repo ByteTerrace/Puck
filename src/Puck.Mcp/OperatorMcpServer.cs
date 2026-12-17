@@ -768,6 +768,11 @@ public static class OperatorMcpServer {
             kind: (exec ? "exec" : "capture"),
             run: (operation, stop) => attachment.RunOnAsync(
                 call: (lane, token) => {
+                    // The operation ahead could have closed this connection. Nothing from this one has reached
+                    // the World, and reopening here would run it outside the ordering its caller relied on.
+                    if (lane.IsClosed) {
+                        return Task.FromResult(result: Error($"Operation {operation.Id} was not run. Its attachment closed before its turn, so it changed nothing.", unknown: false, world: reached));
+                    }
                     operation.Stage = "running";
                     return CallAsync(lane, parameters, clock, token, key: operation.Id, world: reached, selectsWorld: true).AsTask();
                 },
