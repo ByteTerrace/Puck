@@ -332,10 +332,20 @@ public sealed class OperatorStdioLawTests {
                 var bare = await client.CallToolAsync(tool.Name, new Dictionary<string, object?>(), cancellationToken: Token);
                 var undeclared = await client.CallToolAsync(tool.Name, new Dictionary<string, object?> { ["undeclared"] = 1 }, cancellationToken: Token);
 
-                Assert.Equal((tool.Name, (required.Length > 0) ? $"Invalid argument: {required[0]}." : null), (tool.Name, (bare.IsError == true) ? Assert.IsType<TextContentBlock>(Assert.Single(bare.Content)).Text : null));
-                Assert.Equal((tool.Name, "Invalid argument: undeclared."), (tool.Name, Assert.IsType<TextContentBlock>(Assert.Single(undeclared.Content)).Text));
+                // The name refused is the contract; the explanation after it is the argument refusal laws' (OperatorOperationLawTests).
+                Assert.Equal((tool.Name, required.FirstOrDefault()), (tool.Name, Refused(answer: bare)));
+                Assert.Equal((tool.Name, "undeclared"), (tool.Name, Refused(answer: undeclared)));
             }
         } finally { await stop(); }
+
+        // The argument a refusal names, or null for a call that was accepted.
+        static string? Refused(CallToolResult answer) {
+            if (answer.IsError != true) { return null; }
+            var text = Assert.IsType<TextContentBlock>(Assert.Single(answer.Content)).Text;
+
+            Assert.StartsWith("Invalid argument: ", text);
+            return text["Invalid argument: ".Length..text.IndexOf('.')];
+        }
     }
 
     [Fact]

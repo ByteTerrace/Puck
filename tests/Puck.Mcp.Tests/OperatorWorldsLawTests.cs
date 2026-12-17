@@ -126,20 +126,19 @@ public sealed class OperatorWorldsLawTests {
                     ["VK_INSTANCE_LAYERS"] = "VK_LAYER_KHRONOS_validation",
                 },
             });
-            var startId = started.StructuredContent!.Value.GetProperty("startId").GetString()!;
-            var waited = await CallAsync(active, "puck_world_start_wait", new() { ["startId"] = startId });
+            var operationId = started.StructuredContent!.Value.GetProperty("operationId").GetString()!;
 
-            Assert.True(waited.IsError);
+            Assert.True(started.IsError);
             Assert.NotNull(captured);
             Assert.Equal("info", captured!.Environment!["RADV_DEBUG"]);
             Assert.Equal("VK_LAYER_KHRONOS_validation", captured.Environment["VK_INSTANCE_LAYERS"]);
 
             // Stop validation refusals.
             var stopNoArgs = await CallAsync(active, "puck_world_stop");
-            var stopBothArgs = await CallAsync(active, "puck_world_stop", new() { ["world"] = "1", ["startId"] = "abc" });
-            var stopUnknownStart = await CallAsync(active, "puck_world_stop", new() { ["startId"] = "nope" });
+            var stopBothArgs = await CallAsync(active, "puck_world_stop", new() { ["world"] = "1", ["operationId"] = "abc" });
+            var stopUnknownStart = await CallAsync(active, "puck_world_stop", new() { ["operationId"] = "nope" });
             var stopUnknownWorld = await CallAsync(active, "puck_world_stop", new() { ["world"] = "999999" });
-            var stopEndedStart = await CallAsync(active, "puck_world_stop", new() { ["startId"] = startId });
+            var stopEndedStart = await CallAsync(active, "puck_world_stop", new() { ["operationId"] = operationId });
 
             Assert.True(stopNoArgs.IsError);
             Assert.True(stopBothArgs.IsError);
@@ -147,7 +146,7 @@ public sealed class OperatorWorldsLawTests {
             Assert.True(stopUnknownWorld.IsError);
             Assert.True(stopEndedStart.IsError);
             Assert.Contains("Invalid argument: world", stopNoArgs.StructuredContent!.Value.GetProperty("output").GetString());
-            Assert.Contains("Name world or startId, not both", stopBothArgs.StructuredContent!.Value.GetProperty("output").GetString());
+            Assert.Contains("Name world or operationId, not both", stopBothArgs.StructuredContent!.Value.GetProperty("output").GetString());
             Assert.Contains("names no start", stopUnknownStart.StructuredContent!.Value.GetProperty("output").GetString());
             Assert.Contains("names no World", stopUnknownWorld.StructuredContent!.Value.GetProperty("output").GetString());
             Assert.Contains("already ended without a World", stopEndedStart.StructuredContent!.Value.GetProperty("output").GetString());
@@ -181,23 +180,22 @@ public sealed class OperatorWorldsLawTests {
         var (client, stop, _) = await StartServerAsync(target: target.RootPath, launch: launch, clock: clock);
 
         try {
-            var started = await CallAsync(client, "puck_world_start");
+            var started = await CallAsync(client, "puck_world_start", new() { ["waitMs"] = 0 });
             var startData = started.StructuredContent!.Value;
-            var startId = startData.GetProperty("startId").GetString()!;
+            var operationId = startData.GetProperty("operationId").GetString()!;
 
             Assert.NotEqual(true, started.IsError);
             Assert.Equal("pending", startData.GetProperty("status").GetString());
             await entered.Task.WaitAsync(timeout: Guard, cancellationToken: Token);
 
             var listed = await CallAsync(client, "puck_worlds");
-            var starts = listed.StructuredContent!.Value.GetProperty("starts").EnumerateArray().ToArray();
-            var entry = Assert.Single(starts);
+            var entry = Assert.Single(listed.StructuredContent!.Value.GetProperty("operations").EnumerateArray());
 
-            Assert.Equal(startId, entry.GetProperty("startId").GetString());
+            Assert.Equal(operationId, entry.GetProperty("operationId").GetString());
             Assert.Equal("gpu-lease", entry.GetProperty("stage").GetString());
 
             // Wait times out cleanly on the virtual clock and keeps reporting pending.
-            var waiting = CallAsync(client, "puck_world_start_wait", new() { ["startId"] = startId, ["timeoutMs"] = 2_000 });
+            var waiting = CallAsync(client, "puck_wait", new() { ["operationId"] = operationId, ["waitMs"] = 2_000 });
             await clock.WhenArmedAsync(dueTime: TimeSpan.FromMilliseconds(milliseconds: 2_000), count: 1, ct: Token).WaitAsync(timeout: Guard, cancellationToken: Token);
             clock.Advance(TimeSpan.FromMilliseconds(milliseconds: 2_000));
             var stillPending = await waiting;
@@ -206,13 +204,13 @@ public sealed class OperatorWorldsLawTests {
             Assert.Equal("pending", stillPending.StructuredContent!.Value.GetProperty("status").GetString());
             Assert.Equal(2, stillPending.StructuredContent.Value.GetProperty("elapsedSeconds").GetInt32());
 
-            // Unknown startId is refused.
-            var unknown = await CallAsync(client, "puck_world_start_wait", new() { ["startId"] = "unknown-id" });
+            // An id no session admitted is refused.
+            var unknown = await CallAsync(client, "puck_wait", new() { ["operationId"] = "unknown-id" });
             Assert.True(unknown.IsError);
-            Assert.Contains("Unknown startId", unknown.StructuredContent!.Value.GetProperty("output").GetString());
+            Assert.Contains("no operation has id 'unknown-id'", unknown.StructuredContent!.Value.GetProperty("output").GetString());
 
-            // Stop by startId cancels the pending start and propagates cancellation to launch.Start.
-            var stopped = await CallAsync(client, "puck_world_stop", new() { ["startId"] = startId });
+            // Stop by operationId cancels the pending start and propagates cancellation to launch.Start.
+            var stopped = await CallAsync(client, "puck_world_stop", new() { ["operationId"] = operationId });
             await cancelled.Task.WaitAsync(timeout: Guard, cancellationToken: Token);
 
             Assert.NotEqual(true, stopped.IsError);
@@ -241,14 +239,11 @@ public sealed class OperatorWorldsLawTests {
 
         try {
             var started = await CallAsync(client, "puck_world_start");
-            var startId = started.StructuredContent!.Value.GetProperty("startId").GetString()!;
-            var waited = await CallAsync(client, "puck_world_start_wait", new() { ["startId"] = startId });
-            var data = waited.StructuredContent!.Value;
+            var data = started.StructuredContent!.Value;
 
-            Assert.True(waited.IsError);
+            Assert.True(started.IsError);
             Assert.Equal("refused", data.GetProperty("status").GetString());
             Assert.Equal("denied by test", data.GetProperty("output").GetString());
-            Assert.Equal(startId, data.GetProperty("startId").GetString());
             Assert.Equal(1, lease.DisposedCount);
             Assert.False(Directory.Exists(runDirectory));
         } finally {
@@ -278,11 +273,9 @@ public sealed class OperatorWorldsLawTests {
 
         try {
             var started = await CallAsync(client, "puck_world_start");
-            var startId = started.StructuredContent!.Value.GetProperty("startId").GetString()!;
-            var waited = await CallAsync(client, "puck_world_start_wait", new() { ["startId"] = startId });
-            var data = waited.StructuredContent!.Value;
+            var data = started.StructuredContent!.Value;
 
-            Assert.True(waited.IsError);
+            Assert.True(started.IsError);
             Assert.Equal("refused", data.GetProperty("status").GetString());
             Assert.Contains("exited with code", data.GetProperty("output").GetString());
             Assert.Equal(1, lease.DisposedCount);
@@ -317,14 +310,14 @@ public sealed class OperatorWorldsLawTests {
         var (client, stop, _) = await StartServerAsync(target: target.RootPath, launch: launch, clock: clock);
 
         try {
-            var started = await CallAsync(client, "puck_world_start", new() { ["timeoutMs"] = 1_000 });
-            var startId = started.StructuredContent!.Value.GetProperty("startId").GetString()!;
+            var started = await CallAsync(client, "puck_world_start", new() { ["timeoutMs"] = 1_000, ["waitMs"] = 0 });
+            var operationId = started.StructuredContent!.Value.GetProperty("operationId").GetString()!;
 
             // Wait for the AttachPoll timer (250 ms) so StartWorldAsync has launched the child and entered its poll loop.
             await clock.WhenArmedAsync(dueTime: TimeSpan.FromMilliseconds(milliseconds: 250), count: 1, ct: Token).WaitAsync(timeout: Guard, cancellationToken: Token);
             clock.Advance(TimeSpan.FromMilliseconds(milliseconds: 1_000));
 
-            var waited = await CallAsync(client, "puck_world_start_wait", new() { ["startId"] = startId });
+            var waited = await CallAsync(client, "puck_wait", new() { ["operationId"] = operationId });
             var data = waited.StructuredContent!.Value;
 
             Assert.True(waited.IsError);
