@@ -126,7 +126,7 @@ public sealed class InstallSavesLawTests : IDisposable {
         _ = InstallSeed.Install(installRoot: Install, version: "1.0.0");
         var path = Path.Combine(path1: Install, path2: InstallLayout.StateDirectoryName, path3: InstallLayout.ReleasePolicyFileName);
 
-        File.WriteAllText(contents: File.ReadAllText(path: path).Replace(comparisonType: StringComparison.Ordinal, newValue: "{\n  \"later\": { \"fact\": 3 },", oldValue: "{\n  \"schema\""[..2]), path: path);
+        File.WriteAllText(contents: File.ReadAllText(path: path).Insert(startIndex: 1, value: "\n  \"later\": { \"fact\": 3 },"), path: path);
         _ = InstallSeed.Install(installRoot: Install, version: "1.1.0");
         Assert.Equal(actual: Launch().Version, expected: "1.1.0");
         Assert.Contains(actualString: File.ReadAllText(path: path), expectedSubstring: "\"fact\": 3");

@@ -45,11 +45,9 @@ public static class ReleaseObjectFetch {
         return (null, refusal);
     }
 
+    // A derived memory stream passes every other write through the array overload, so each byte is counted once.
     private sealed class CountingBuffer(Action<long>? changed) : MemoryStream {
         public override void Write(byte[] buffer, int offset, int count) { base.Write(buffer: buffer, count: count, offset: offset); changed?.Invoke(obj: count); }
-        public override void Write(ReadOnlySpan<byte> buffer) { base.Write(buffer: buffer); changed?.Invoke(obj: buffer.Length); }
         public override void SetLength(long value) { changed?.Invoke(obj: (value - Length)); base.SetLength(value: value); }
-        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) { Write(buffer: buffer, count: count, offset: offset); return Task.CompletedTask; }
-        public override ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default) { Write(buffer: buffer.Span); return ValueTask.CompletedTask; }
     }
 }

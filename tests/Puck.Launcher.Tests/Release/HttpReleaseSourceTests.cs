@@ -32,7 +32,7 @@ public sealed class HttpReleaseSourceTests {
         var bytes = new byte[actualLength];
         using var body = new UnseekableBody(content: bytes);
         using var client = new HttpClient(handler: new ResponseHandler(content: new StreamContent(content: body)));
-        var source = new HttpReleaseSource(httpClient: client, baseUri: new Uri(uriString: "https://unused.invalid/releases/"));
+        var source = new HttpReleaseSource(httpClient: client, baseUri: new Uri(uriString: "https://unused.invalid/releases/"), patience: TimeSpan.Zero);
         using var destination = new MemoryStream();
 
         Assert.Equal(expected: accepted, actual: await source.TryGetFileAsync(pin: ContentPin.Compute(content: bytes),

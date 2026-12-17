@@ -65,6 +65,11 @@ public abstract class GateRunLaws {
                     Execute(name: "bootstrap");
                     return new GateStepResult(ExitCode: ExitCode([.. arguments]), Output: "bootstrap output");
                 }
+                // The trim analysis compiles against what the solution build wrote, as a step of its own.
+                if (arguments[1].EndsWith(comparisonType: StringComparison.Ordinal, value: ".proj")) {
+                    Execute(name: "trim analysis");
+                    return new GateStepResult(ExitCode: ExitCode([.. arguments]), Output: "trim analysis output");
+                }
                 Execute(name: "build");
                 return build;
             }

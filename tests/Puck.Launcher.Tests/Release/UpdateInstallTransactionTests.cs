@@ -354,7 +354,8 @@ public sealed partial class UpdateInstallTransactionTests : IDisposable {
             .ApplyAsync(now: Now, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.False(condition: outcome.Applied);
-        Assert.Contains(expectedSubstring: "collides", actualString: outcome.Detail, comparisonType: StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedSubstring: "does not exceed the current install", actualString: outcome.Detail);
+        Assert.Equal(actual: Current, expected: "1.0.1-Alpha");
     }
 
     private sealed class InterruptedVerifier(IReleaseVerifier inner, string boundary) : IReleaseVerifier {
