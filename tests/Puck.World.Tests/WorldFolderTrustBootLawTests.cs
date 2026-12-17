@@ -1,6 +1,8 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Options;
 using Puck.Abstractions;
+using Puck.Abstractions.Windowing;
 using Puck.Commands;
 using Puck.Overlays;
 using Puck.Testing;
@@ -61,6 +63,46 @@ public sealed class WorldFolderTrustBootLawTests {
     });
 
     [Fact]
+    public async Task TheLaunchFolderDoesNotSupplyHostConfiguration() {
+        using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-config-");
+        _ = files.WriteText(name: "appsettings.json", text: "invalid host configuration");
+        File.WriteAllBytes(bytes: Fixtures.DefaultWorldBytes(), path: files.PathOf(name: "entry.world.json"));
+        var run = await ChildProcess.RunAsync(
+            arguments: [typeof(WorldBootComposition).Assembly.Location, "--world", "entry.world.json", "--headless", "--devices", "none", "--state-dir", "state", "--workers", "1", "--exit-after-seconds", "3"],
+            cancellationToken: TestContext.Current.CancellationToken,
+            fileName: "dotnet",
+            input: "world.status\nquit\n",
+            timeout: TimeSpan.FromMinutes(minutes: 1),
+            workingDirectory: files.RootPath
+        );
+
+        Assert.True(condition: (run.ExitCode == 0), userMessage: run.Stderr);
+        Assert.Contains(actualString: run.Stdout, expectedSubstring: " account saved ");
+    }
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void AFullscreenRequestCannotHideTheOnlyAccountWarning(bool readOnly) {
+        using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-window-");
+        var definition = Document(listen: null);
+        using var first = readOnly ? new WorldOwnedWorlds(directory: files.RootPath, exclusive: true, machineId: Guid.NewGuid(), template: definition) : null;
+        using var account = new WorldOwnedWorlds(directory: files.RootPath, exclusive: true, machineId: Guid.NewGuid(), template: definition);
+        var settings = Settings(allowedListen: null, host: definition.Host) with { Fullscreen = true, Title = "Gallery" };
+        var services = new ServiceCollection();
+
+        services.AddSingleton(implementationInstance: settings);
+        services.AddSingleton(implementationInstance: new WorldDefinitionSource(Definition: definition, SourcePath: files.PathOf(name: "world.json")));
+        services.AddSingleton(implementationInstance: new WorldHostNotices(account: account, settings: settings));
+        services.AddWorldPresentation(hostsOnDirectX: OperatingSystem.IsWindows(), physicalDevices: false);
+        using var provider = services.BuildServiceProvider();
+        var window = provider.GetRequiredService<IOptions<NativeWindowOptions>>().Value;
+
+        Assert.Equal(actual: account.ReadOnly, expected: readOnly);
+        Assert.Equal(actual: window.StartFullscreen, expected: !readOnly);
+        if (readOnly) { Assert.StartsWith(actualString: window.Title, expectedStartString: WorldHostNotices.ReadOnlyTitle); }
+        else { Assert.Equal(actual: window.Title, expected: "Gallery"); }
+    }
+    [Fact]
     public void ADocumentsListenerOpensOnlyWhenTheBootAllowsOne() {
         var host = Document(listen: Asked).Host;
         var withheld = Settings(allowedListen: null, host: host);
@@ -101,7 +143,7 @@ public sealed class WorldFolderTrustBootLawTests {
             Assert.Contains(actualString: toast.Message, expectedSubstring: Statement);
             // Whole on the toast, whose last line is the half that says what to do.
             Assert.InRange(actual: notices.Account!.Length, high: ((ToastWriter.MaxMessageLines - 1) * ToastWriter.MaxMessageChars), low: 1);
-            Assert.Equal(actual: notices.TitleOf(title: "Gallery"), expected: $"Gallery ({WorldHostNotices.ReadOnlyTitle})");
+            Assert.Equal(actual: notices.TitleOf(title: "Gallery"), expected: $"{WorldHostNotices.ReadOnlyTitle} — Gallery");
 
             // What an attached Operator reads before it runs a line.
             const string Attached = "[world.control: operator attachment ";

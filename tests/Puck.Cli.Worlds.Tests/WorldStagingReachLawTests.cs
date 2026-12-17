@@ -29,20 +29,24 @@ public sealed class WorldStagingReachLawTests {
             },
         };
 
+        var outside = files.WriteText(name: "staged/b/mid.world.json", text: "personal work");
         Assert.True(condition: WorldStaging.TryStageReaching(
             catalog: CliWorldVocabulary.EnsureInstalled(),
             directory: files.PathOf(name: "staged/a"),
             name: "entry",
-            path: out _,
+            path: out var path,
             reason: out var reason,
             sourceDirectory: files.PathOf(name: "source/a"),
             world: entry
         ), userMessage: reason);
 
-        Assert.Contains(expectedSubstring: "\"leaf-a\"", actualString: File.ReadAllText(path: files.PathOf(name: "staged/a/leaf.world.json")));
-        Assert.Contains(expectedSubstring: "\"mid-b\"", actualString: File.ReadAllText(path: files.PathOf(name: "staged/b/mid.world.json")));
-        Assert.Contains(expectedSubstring: "\"leaf-b\"", actualString: File.ReadAllText(path: files.PathOf(name: "staged/b/leaf.world.json")));
-        Assert.False(condition: Directory.Exists(path: files.PathOf(name: "staged/a/b")));
+        Assert.Equal(actual: File.ReadAllText(path: outside), expected: "personal work");
+        var home = Path.GetDirectoryName(path: path)!;
+        foreach (var (file, id) in new[] { ("leaf", "leaf-a"), ("../b/mid", "mid-b"), ("../b/leaf", "leaf-b") }) {
+            var target = Path.GetFullPath(basePath: home, path: $"{file}.world.json");
+            Assert.True(condition: Puck.Confinement.ConfinedDirectory.Contains(path: target, root: files.PathOf(name: "staged/a")), userMessage: target);
+            Assert.Contains(expectedSubstring: $"\"{id}\"", actualString: File.ReadAllText(path: target));
+        }
     }
 
     // A test world somebody downloaded is staged before it runs. A reference by a full path was once staged onto the very
