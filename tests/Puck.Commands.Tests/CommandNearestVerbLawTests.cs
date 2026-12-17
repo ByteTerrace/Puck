@@ -37,8 +37,8 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.bodies", "body.* world.parked world.population")]
     // The verbs of that name, the one that lists them first; never the many that take the word in a clause.
     [InlineData("world.instances", "world.instance.status world.instance.seats world.rate")]
-    [InlineData("world.seats", "world.instance.seats")]
-    [InlineData("seat", "world.instance.seats player.calibrate")]
+    [InlineData("world.seats", "world.instance.seats world.view.motion")]
+    [InlineData("seat", "world.instance.seats world.view.motion")]
     // A keyword that leads another verb's form is answered as that form.
     [InlineData("world.residency", "world.wait")]
     [InlineData("world.bake", "world.wait")]
@@ -67,7 +67,7 @@ public sealed class CommandNearestVerbLawTests {
     // A clause only one verb takes.
     [InlineData("host.match", "host.log")]
     [InlineData("help host.category", "host.log")]
-    [InlineData("help seats", "world.instance.seats player.calibrate")]
+    [InlineData("help seats", "world.instance.seats world.view.motion")]
     public void AnUnknownVerbNamesTheVerbsThatDoWhatWasAsked(string typed, string verbs) {
         Assert.Equal(actual: string.Join(separator: ' ', value: Ask(typed: typed).Verbs), expected: verbs);
     }
@@ -78,6 +78,9 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.mesh")]
     [InlineData("world.nebula")]
     [InlineData("world.seq")]
+    // A name with no word in it.
+    [InlineData("world.-")]
+    [InlineData("-.-")]
     [InlineData("help sky")]
     public void AGuessNothingAnswersIsToldSoAndWhereToLook(string typed) {
         var (verbs, output) = Ask(typed: typed);
@@ -259,6 +262,9 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb("world.state.cell.set", "Writes one cell of an already-declared row", "<row> <key> <value> [add]");
             yield return Verb("world.status", "Reports the live world definition and journal state");
             yield return Verb("world.text", "Reads the world text catalog", "[font]");
+            yield return Verb("world.view.motion", "Echoes how evenly a seat's view moves", "seat <n>");
+            // A word this many purposes hold says nothing of which verb was meant.
+            foreach (var lever in (string[])["bar", "boom", "dock", "focus", "frame", "hud", "lens", "orbit", "pane", "pointer", "theme"]) { yield return Verb($"world.{lever}-lever", $"Sets a seat's {lever}", "<value>"); }
             yield return Verb("world.window", "Reads or changes the host window's placement while the World runs", "size <width> <height>", "center");
             yield return CommandDefinition.WithWireArgs(
                 audience: CommandAudience.Anyone,

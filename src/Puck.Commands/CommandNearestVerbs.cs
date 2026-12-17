@@ -148,7 +148,13 @@ internal static class CommandNearestVerbs {
     private static List<Suggestion> Find(Guess guess, Candidate[] verbs) {
         var (segments, space, words) = guess;
         var found = new List<Suggestion>();
+
+        // A name of punctuation alone (world.-) asks for nothing.
+        if (words.Length == 0) { return found; }
         var spoken = Spoken(guess: guess, verbs: verbs);
+        // A word many purposes hold tells none apart, so a purpose that speaks it is no evidence; it still orders verbs found
+        // by other evidence.
+        var telling = (spoken.Count <= SpokenByFew);
         // The verbs the written name leads into, and those of its namespace whose names hold its words, by the prefix they
         // share through the last of them.
         var holding = new List<(Candidate Verb, string Prefix, Nearness Nearness)>();
@@ -189,7 +195,7 @@ internal static class CommandNearestVerbs {
                 Offer(grammar: keyword, nearness: Nearness.Named, verb: verb);
             } else if ((space is not null) && local && (words.Length == 1) && LedForms(slots: true, verb: verb, word: words[0]) is { } argument) {
                 Offer(grammar: argument, nearness: Nearness.Related, verb: verb);
-            } else if (spoken.TryGetValue(key: verb.Name, value: out var at)) {
+            } else if (telling && spoken.TryGetValue(key: verb.Name, value: out var at)) {
                 Offer(nearness: ((at < LeadingWords) ? Nearness.Related : Nearness.Passing), verb: verb);
             } else if ((space is not null) && local && (verb.Forms is { } forms) && words.All(predicate: word => forms.Forms.Any(predicate: form => CommandUsage.LiteralWords(form: form).Any(predicate: literal => IsSameWord(left: word, right: literal))))) {
                 accepting.Add(item: verb);
@@ -218,8 +224,7 @@ internal static class CommandNearestVerbs {
         return found;
     }
     // Where each verb's purpose first speaks the words, over the written namespace or every verb when it names none. A word
-    // that is a namespace speaks for that namespace's own verbs, so they are left to it, and a word many purposes hold
-    // tells none apart, so it is no evidence.
+    // that is a namespace speaks for that namespace's own verbs, so they are left to it.
     private static Dictionary<string, int> Spoken(Guess guess, Candidate[] verbs) {
         var spoken = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
 
@@ -231,7 +236,6 @@ internal static class CommandNearestVerbs {
                 spoken[verb.Name] = Array.FindIndex(array: purpose, match: word => IsSameWord(left: guess.Words[0], right: word));
             }
         }
-        if (spoken.Count > SpokenByFew) { spoken.Clear(); }
         return spoken;
     }
     // The forms of a verb that name a word where their line starts, or null when none does: as a keyword (pause, until
