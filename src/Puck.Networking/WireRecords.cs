@@ -141,10 +141,11 @@ public enum WireDeltaForm : byte {
     Implied,
     /// <summary>The member is written whole.</summary>
     Replace,
-    /// <summary>Each 64-bit lane travels as its wrapping difference from the baseline at a variable width; the reader
-    /// adds it back, which is exact for every pair of values.</summary>
+    /// <summary>Each lane travels as its wrapping difference from the baseline at a variable width. Single-precision
+    /// values difference their IEEE words, with a mask bit per component of a vector or quaternion.</summary>
     Difference,
-    /// <summary>A record with deltas travels as its own delta against the baseline's.</summary>
+    /// <summary>A record with deltas travels as its own delta against the baseline's. An inline shape shares the
+    /// enclosing mask, with its members in declaration order.</summary>
     Nested,
     /// <summary>A counted collection of records with deltas travels, when its count equals the baseline's, as a mask of
     /// the elements that changed and each changed element's delta; otherwise whole.</summary>
@@ -228,13 +229,16 @@ public sealed class WireLeafAttribute : Attribute {
     /// <summary>Gets the fewest bytes the writer writes for any value.</summary>
     public int MinimumBytes { get; }
 }
-/// <summary>Declares that a positional record of another assembly, which cannot carry <see cref="WireRecordAttribute"/>
-/// here, is sent as a nested record of its primary constructor's members, in their order, each one sent.</summary>
+/// <summary>Embeds a positional record in primary constructor order. Members are sent by default unless
+/// <see cref="RequireClassification"/> requires the record to classify each one explicitly.</summary>
 /// <param name="type">The positional record type.</param>
 [AttributeUsage(validOn: AttributeTargets.Assembly, AllowMultiple = true, Inherited = false)]
 public sealed class WireShapeAttribute(Type type) : Attribute {
     /// <summary>Gets the positional record type.</summary>
     public Type Type { get; } = type;
+    /// <summary>Gets whether every parameter must be marked sent, local or derived as for a wire record. Such a
+    /// shape also prints its sent members by name.</summary>
+    public bool RequireClassification { get; init; }
     /// <summary>Gets the cap of every string and collection member of the shape, which its declaration cannot carry,
     /// unless a <see cref="WireShapeMemberAttribute"/> states the member's own.</summary>
     public int Cap { get; init; }

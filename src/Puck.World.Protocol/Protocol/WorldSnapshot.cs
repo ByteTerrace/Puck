@@ -1,5 +1,6 @@
 using Puck.Commands;
 using System.Numerics;
+using Puck.Networking;
 using Puck.Physics.Motion;
 
 namespace Puck.World.Protocol;
@@ -101,22 +102,24 @@ public readonly record struct EntityContinuity(EntityContinuityKind Kind, float 
 /// <paramref name="Look"/> it is the appearance the authority resolved, so every observer the body is disclosed to draws
 /// it alike without reading the body's registers. The memory is borrowed scratch the next snapshot overwrites: a consumer
 /// copies what it keeps.</param>
+/// <remarks>The federation body sample embeds this shape in declaration order. Only the fields carried separately
+/// by the table are local to the sample. Pose deltas difference the published IEEE words one axis at a time.</remarks>
 public readonly record struct EntitySnapshot(
-    int Index,
-    Vector3 Position,
-    Quaternion Orientation,
-    Vector3 BodyColor,
-    bool Active,
-    byte Kit,
-    ushort Look,
-    EntityContinuity Continuity,
-    int Generation = 0,
-    string? PlacementId = null,
-    float Heading = 0f,
-    BodyFacts Facts = BodyFacts.None,
-    ReadOnlyMemory<long> State = default,
-    int Mount = -1,
-    ReadOnlyMemory<short> Wears = default
+    [WireSent] int Index,
+    [WireSent(Delta = WireDeltaForm.Difference)] Vector3 Position,
+    [WireSent(Delta = WireDeltaForm.Difference)] Quaternion Orientation,
+    [WireSent] Vector3 BodyColor,
+    [WireSent] bool Active,
+    [WireSent] byte Kit,
+    [WireSent(SharesMask = true)] ushort Look,
+    [WireLocal("Continuity travels once in the event table, outside the baseline.")] EntityContinuity Continuity,
+    [WireSent(SharesMask = true)] int Generation = 0,
+    [WireLocal("The sample carries a number into the table of placement names.")] string? PlacementId = null,
+    [WireSent(Delta = WireDeltaForm.Difference)] float Heading = 0f,
+    [WireSent] BodyFacts Facts = BodyFacts.None,
+    [WireSent(Cap = StateCapacity.MaxBodySlots)] ReadOnlyMemory<long> State = default,
+    [WireSent] int Mount = -1,
+    [WireSent(Cap = WorldLookAttachments.MaxChoices)] ReadOnlyMemory<short> Wears = default
 );
 /// <summary>The server's outbound tick image — the whole entity table's authoritative render state plus a revision the
 /// client watches to rebuild its avatar program (as the population/roster revisions drive it today). The client

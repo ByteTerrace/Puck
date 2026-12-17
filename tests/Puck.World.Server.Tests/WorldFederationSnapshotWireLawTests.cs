@@ -40,6 +40,83 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
         Tick: 1UL
     );
 
+    public static TheoryData<string> EntityMembers => new(EntityWitness.Members.Select(static member => member.Name));
+
+    private static string Render(byte[] encoded) {
+        var payload = WorldFederationCodec.Stamped(new WorldStreamStamp(1, 1, 1), encoded);
+        var text = WorldDisclosureComparison.Render(new WorldDisclosureEvent("observer", 1, 1, WorldDisclosureSession.SnapshotDoor, false, payload));
+        Assert.Contains(" | body ", text, StringComparison.Ordinal); // A hex fallback would hide a missing report field.
+        return text;
+    }
+
+    [Theory]
+    [MemberData(nameof(EntityMembers))]
+    public void EveryEntityMemberReachesThePeerTheBatchAndTheDisclosureReport(string member) {
+        var full = Snapshot([EntityWitness.Populated()]);
+        var changed = Snapshot([EntityWitness.Populated(member)]);
+
+        static byte[] RoundTrip(WorldSnapshot snapshot) {
+            var encoded = WorldFederationCodec.EncodeSnapshot(in snapshot);
+            Assert.True(WorldFederationCodec.TryDecodeSnapshot(encoded, out var decoded, out var failure), failure.ToString());
+            Assert.True(DeepEqual.Compare(snapshot.Entries, decoded.Entries), DeepEqual.LastMismatchPath);
+            return encoded;
+        }
+
+        var first = RoundTrip(full);
+        var second = RoundTrip(changed);
+        Assert.Multiple(
+            () => Assert.NotEqual(WorldFederationCodec.SnapshotEntriesDigest(in full), WorldFederationCodec.SnapshotEntriesDigest(in changed)),
+            () => Assert.NotEqual(Render(first), Render(second)));
+    }
+
+    [Fact]
+    public async Task EachMemberCanChangeAloneAgainstTheLastQueuedSample() {
+        var ct = TestContext.Current.CancellationToken;
+        var current = true;
+        var sink = new WorldFederationProjectionSink(WorldDisclosureTier.Replica,
+            static () => new WorldSinkDisclosure(new WorldObserverDisclosure(UpdateSeconds: 0), -1), isCurrent: () => current);
+        var full = EntityWitness.Populated();
+        var rows = new List<EntitySnapshot> { full };
+        foreach (var member in EntityWitness.Members) {
+            rows.Add(EntityWitness.Populated(member.Name));
+            rows.Add(full);
+        }
+        foreach (var member in EntityWitness.Borrowed) {
+            rows.Add(EntityWitness.Reversed(member));
+            rows.Add(full);
+        }
+        // Numeric equality alone would drop a change in the sign bit of zero.
+        var zero = full with { Position = default, Orientation = Quaternion.Identity, BodyColor = default, Heading = 0 };
+        rows.Add(zero);
+        rows.Add(zero with { Position = new(-0f, 0, 0), Orientation = new(0, 0, -0f, 1), BodyColor = new(0, -0f, 0), Heading = -0f });
+        rows.Add(zero);
+
+        // The producer lends its slices from scratch that its next snapshot overwrites, so the retained sample a
+        // delta compares against must own a copy of every borrowed member.
+        var lender = new EntityWitness.Lender();
+        foreach (var row in rows) {
+            sink.DeliverSnapshot(Snapshot([lender.Lend(row)]), default);
+            lender.Scribble();
+        }
+        current = false;
+        sink.DeliverSnapshot(default, default); // Close the producer before draining its reliable queue.
+        using var wire = new MemoryStream();
+        await sink.PumpAsync(wire, ct);
+        wire.Position = 0;
+        var receiver = new WorldProjectionSamples();
+        for (var i = 0; i < rows.Count; i++) {
+            var frame = await WorldFederationCodec.ReadResponseAsync(wire, ct);
+            Assert.True(frame.Ok);
+            Assert.Equal((byte)(i == 0 ? WorldFederationResponse.Snapshot : WorldFederationResponse.SnapshotDelta), frame.Kind);
+            Assert.True(WorldFederationCodec.TryReadStamped(frame.Body.Span, out var stamp, out var body, out _));
+            Assert.True(receiver.TryReceive(stamp, i != 0, body, out var actual, out var failure), failure.ToString());
+            var expected = Snapshot([rows[i]]);
+            Assert.True(DeepEqual.Compare(expected.Entries, actual.Entries), DeepEqual.LastMismatchPath);
+            Assert.Equal(WorldFederationCodec.SnapshotEntriesDigest(expected), WorldFederationCodec.SnapshotEntriesDigest(actual));
+        }
+        Assert.Equal(wire.Length, wire.Position);
+    }
+
     /// <summary>Every continuity kind that may hold a carried motion decodes to the entity that was encoded, and the
     /// fields after the continuity head (generation, placement id, state, attachment cases) decode to theirs, so no kind
     /// shifts the record.</summary>
