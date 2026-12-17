@@ -15,6 +15,18 @@ namespace Puck.Cli.Agents.Tests;
 /// running turn: a running turn here is this test process.</summary>
 public sealed class AgentRunStateLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public void A_live_agent_keeps_its_run_even_after_its_supervisor_is_gone() {
+        using var scratch = new ScratchStore();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+        var (self, ticks) = Self();
+        scratch.Claim(at: DateTimeOffset.UnixEpoch, id: "lane", supervisor: (int.MaxValue, 0), turn: 1);
+        Assert.True(scratch.Store.TryWriteProcess(id: "lane", process: new AgentProcessRecord(Executable: "claude", ProcessId: self, StartTicks: ticks), turn: 1));
+
+        Assert.Equal(["lane"], runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false).Running);
+        Assert.Equal("lane", Assert.Single(runs.List(cancellationToken: Token, running: true)).Id);
+    }
     private static (int Id, long Ticks) Self() {
         using var self = Process.GetCurrentProcess();
 

@@ -16,6 +16,7 @@ records say and its processes show, so any process reads and drives any run.
 | `AgentStatuses` | A brief status from the store alone; a full one with Git, the relay and log paths. |
 | `AgentRelays` | Relay requests, firing and holding them, plan legs, the chain of legs and the baton. |
 | `AgentStatistics` | `stats`: each run's figures, and the same summed by CLI, model and effort. |
+| `AgentPruning` | Age and liveness checks for whole relay chains, then deletion under the store's exclusive lock. |
 | `AgentChanges`, `AgentGit` | What Git says of a worktree; a commit range's change is computed once and kept. |
 | `AgentLauncher`, `AgentSupervisor`, `DetachedProcess` | Starting a turn's detached supervisor, and running the turn to its end. |
 | `AgentCli` | Each CLI's arguments, prompt input, event fold, token count, sign-in and model listing. |
@@ -93,8 +94,12 @@ its launch. The report asks
 read from Git once and kept in `.claude/agents/<id>/change.json`. If the worktree
 is gone, Git can still count both recorded commits in the shared repository.
 Only the original worktree can supply a moving `HEAD`. `AgentRuns.Prune`
-removes ended runs older than the caller's age, relay chains whole, never a
-running run.
+selects only chains whose runs have all ended at least as long ago as the
+caller asks. Launches, sends, stops and relay hand-offs share a hold on
+`.prune.lock`. Deletion takes it exclusively before reading the store or
+reports it busy. A dry run takes no lock. A turn holds no lock while its CLI
+works. Its supervisor takes a shared hold from publication of the end record
+through settlement of its relay.
 
 ## Turn lifetime
 

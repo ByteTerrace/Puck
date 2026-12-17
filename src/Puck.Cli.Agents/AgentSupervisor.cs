@@ -61,7 +61,13 @@ public static class AgentSupervisor {
     public static async Task<int> RunAsync(AgentRunStore store, string id, int turn, TimeProvider clock) {
         using var log = new StreamWriter(append: true, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), path: store.SupervisorLogOf(id: id, turn: turn)) { AutoFlush = true };
         var supervisor = new Supervision(clock: clock, id: id, log: log, store: store, turn: turn);
-        var exitCode = await supervisor.RunAsync().ConfigureAwait(continueOnCapturedContext: false);
+        var end = await supervisor.RunAsync().ConfigureAwait(continueOnCapturedContext: false);
+
+        if (end is null) { return CliExit.Failed; }
+        // Pruning must not observe an ended source without its about-to-start successor.
+        using var hold = await store.HoldAsync(cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
+
+        store.TryWriteEnd(end: end, id: id, turn: turn);
 
         // Once the turn's job has ended what it left running, the relay asked of the run, if any, is settled: the next leg
         // takes the worktree over, or the request is held with why.
@@ -72,7 +78,7 @@ public static class AgentSupervisor {
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception) {
             supervisor.Note(text: $"the relay could not be settled: {exception.Message}");
         }
-        return exitCode;
+        return (end.ExitCode ?? CliExit.Failed);
     }
 
     // One turn under supervision: its CLI, its streams, its summary and its end.
@@ -87,7 +93,7 @@ public static class AgentSupervisor {
 
         public void Note(string text) => log.WriteLine(value: $"{clock.GetUtcNow():O} {text}");
 
-        public async Task<int> RunAsync() {
+        public async Task<AgentEndRecord?> RunAsync() {
             AgentEndRecord? end;
 
             using (var publishing = new CancellationTokenSource()) {
@@ -100,15 +106,14 @@ public static class AgentSupervisor {
                     await publisher.ConfigureAwait(continueOnCapturedContext: false);
                 }
             }
-            if (end is null) { return CliExit.Failed; }
+            if (end is null) { return null; }
             // The summary is whole before the end is recorded, so a reader that sees the end reads no stream; and the job is
             // closed first, since an outside relay request can fire as soon as the end is visible.
             PublishNow();
             var worktree = store.Run(id: id)?.Worktree;
             var head = ((worktree is null) ? null : await AgentGit.HeadAsync(cancellationToken: CancellationToken.None, worktree: worktree).ConfigureAwait(continueOnCapturedContext: false));
 
-            store.TryWriteEnd(end: end with { EndCommit = head }, id: id, turn: turn);
-            return (end.ExitCode ?? CliExit.Failed);
+            return end with { EndCommit = head };
         }
 
         // Runs the turn's CLI to its end: the end to record, or null for a turn that ended before its agent started.

@@ -8,6 +8,19 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentsVerbLawTests {
     private const string Missing = "agents-tests-no-such-run";
 
+    [Theory]
+    [InlineData("wait", "--seconds", "4294967", true)]
+    [InlineData("wait", "--seconds", "4294968", false)]
+    [InlineData("prune", "--days", "0", true)]
+    [InlineData("prune", "--days", "-1", false)]
+    [InlineData("prune", "--days", "2147483647", false)]
+    public void Age_and_wait_arguments_must_fit_their_clocks(string verb, string option, string count, bool valid) {
+        string[] arguments = ["agents", verb, .. (verb == "wait" ? new[] { Missing } : Array.Empty<string>()), option, count];
+        var result = SuiteRoot.Create().Parse(arguments);
+
+        Assert.Equal(valid, (CliRoot.UsageErrors(result: result).Length == 0));
+    }
+
     private static string StoreRoot() => (AgentRunStore.Of(checkout: Environment.CurrentDirectory)?.Root ?? throw new InvalidOperationException(message: $"{Environment.CurrentDirectory} is in no git repository."));
 
     [Theory]

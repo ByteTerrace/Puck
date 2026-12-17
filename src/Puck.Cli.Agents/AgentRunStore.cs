@@ -28,6 +28,15 @@ public sealed class AgentRunStore(string root) {
     /// <summary>Gets the directory holding the supervisors' private CLI copies, one per build.</summary>
     public string Builds => Path.Combine(path1: Root, path2: ".cli");
 
+    // Lifecycle changes can proceed together. Only pruning needs exclusive access, from discovery through removal.
+    private string PruneLock => Path.Combine(path1: Root, path2: ".prune.lock");
+
+    internal FileStream? TryBeginPrune() => FileLock.TryAcquire(path: PruneLock);
+    internal Task<FileStream?> HoldAsync(CancellationToken cancellationToken) => FileLockWait.AcquireAsync(
+        cancellationToken: cancellationToken,
+        open: () => FileLock.TryAcquireShared(path: PruneLock)
+    );
+
     /// <summary>Opens the store of the repository <paramref name="checkout"/> is a worktree of.</summary>
     /// <param name="checkout">Any directory in any worktree of the repository.</param>
     /// <returns>The store, or <see langword="null"/> when <paramref name="checkout"/> is in no git repository.</returns>
@@ -147,11 +156,17 @@ public sealed class AgentRunStore(string root) {
     /// <summary>Records what a run's commit range changed. Any reader may: the same range always records the same change.</summary>
     /// <exception cref="IOException">The record could not be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The record could not be written.</exception>
-    public void WriteChange(string id, AgentChangeRecord change) => AtomicFile.WriteVerifiedCache(
-        path: FileOf(id: id, name: "change.json"),
-        state: change,
-        write: static (stream, value) => JsonSerializer.Serialize(jsonTypeInfo: AgentStoreContext.Default.AgentChangeRecord, utf8Json: stream, value: value)
-    );
+    internal void WriteChange(string id, AgentChangeRecord change) {
+        // A report can finish its Git queries after pruning. Never recreate the directory to write a cache.
+        using var hold = FileLock.TryAcquireShared(path: PruneLock);
+
+        if ((hold is null) || !File.Exists(path: FileOf(id: id, name: RunFile))) { return; }
+        AtomicFile.WriteVerifiedCache(
+            path: FileOf(id: id, name: "change.json"),
+            state: change,
+            write: static (stream, value) => JsonSerializer.Serialize(jsonTypeInfo: AgentStoreContext.Default.AgentChangeRecord, utf8Json: stream, value: value)
+        );
+    }
 
     /// <summary>Reads the relay asked of a run, or <see langword="null"/> when none was.</summary>
     public AgentRelayRecord? Relay(string id) => Read(path: FileOf(id: id, name: RelayFile), type: AgentStoreContext.Default.AgentRelayRecord);

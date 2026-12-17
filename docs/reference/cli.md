@@ -6197,8 +6197,8 @@ The latest turn has one of seven states (`AgentRunState`).
 - **`running`** requires no end record. A summary written less than 90 seconds
   ago (`AgentRuns.HeartbeatFresh`) suffices even inside a sandbox that hides
   the process. Otherwise the reader checks the recorded supervisor PID and UTC
-  start ticks. Without a supervisor record it checks the recorded agent process
-  instead. With neither record the launch has two minutes from the turn's
+  start ticks and then the recorded agent process. Either live process suffices.
+  With neither record the launch has two minutes from the turn's
   claim (`AgentRuns.LaunchGrace`), or from run creation while no turn is
   claimed (`turn: 0`).
 - **`succeeded`** requires `exited` and a successful CLI end event, regardless
@@ -6432,7 +6432,7 @@ Exit codes: **0** printed (an empty store prints nothing); **2** refused
 
 `puck agents wait <id> [--seconds <n>] [--json]` polls every 2 seconds,
 following `LastTurn` on each poll, until the latest turn leaves `running`,
-`--seconds` (minimum `1`; unbounded when unset, measured on the CLI's clock)
+`--seconds` (`1` through `4294967`, unbounded when unset, measured on the CLI's clock)
 elapses, or cancellation fires, then prints full status. During turn waits, `wait` and `--wait` on `start`,
 `send` and `relay` print progress to standard error every 30 seconds with
 the run id, turn, event count and latest activity when available. Standard
@@ -6501,14 +6501,17 @@ repository, unknown `<id>` or no turn launched).
 
 `puck agents prune --days <n> [--dry-run] [--json]` removes from the run store
 every record and log of the runs whose latest turn ended at least `<n>` days
-ago (`AgentRuns.Prune`, measured on the CLI's clock). A lost run's age counts
+ago (`0` through `10675199` days, measured on the CLI's clock). A lost run's age counts
 from its latest turn's claim. A run whose latest turn is `running` is never
-removed, and a relay's legs (runs linked by `relayOf`) are removed together or
-not at all: a chain with a leg still running, or one that ended more recently,
-is kept whole, so no later leg loses the goal its baton is built from.
+removed. A relay's legs (runs linked by `relayOf`) qualify together. A chain
+with a leg still running or one that ended more recently is kept whole.
+Deletion needs exclusive access to `.prune.lock` while selecting and removing
+runs. If a launch, relay, stop or another prune holds the store, prune reports
+it busy and removes nothing. A file removal error stops that chain and is
+reported in `failed`. Files already deleted stay deleted.
 `--dry-run` names what would be removed and removes nothing. Worktrees,
 branches and commits are left alone. `--json` writes `AgentPruneReport`
 (`store`, `dryRun`, `removed`, `running`, `failed`).
 
-Exit codes: **0** pruned (or nothing to prune); **1** a run could not be
+Exit codes: **0** pruned (or nothing to prune); **1** busy or a run could not be
 removed (named with why); **2** refused (outside a git repository).

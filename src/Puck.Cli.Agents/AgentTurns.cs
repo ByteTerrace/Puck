@@ -98,16 +98,17 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
     private AgentTurnReading Reading(AgentRunRecord run, int number, AgentTurnSummary? summary) => ((number > 0)
         ? AgentEventStream.Fold(cli: run.Cli, path: store.EventsOf(id: run.Id, turn: number), reading: (summary?.Reading ?? AgentTurnReading.Empty), through: (summary?.Through ?? 0)).Reading
         : AgentTurnReading.Empty);
-    // Whether a turn with no end record is alive: its supervisor's heartbeat is fresh, or its supervisor (or, when its
-    // launcher ended before recording the supervisor, the agent the supervisor recorded) still runs; or it is being
-    // launched now. A run with no turn is one whose first launch is writing its claim.
+    // The agent may survive its supervisor where there is no turn job. Either live process keeps the turn running.
+    // Launch grace covers a run with no first turn or a turn with neither process recorded yet.
     private bool IsLive(AgentRunRecord run, int number, AgentTurnSummary? summary) {
         var now = clock.GetUtcNow();
 
         if (number == 0) { return ((now - run.CreatedUtc) < AgentRuns.LaunchGrace); }
         if ((summary is not null) && ((now - summary.BeatUtc) < AgentRuns.HeartbeatFresh)) { return true; }
-        if (store.Supervisor(id: run.Id, turn: number) is { } supervisor) { return AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
+        var supervisor = store.Supervisor(id: run.Id, turn: number);
+
+        if ((supervisor is not null) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks)) { return true; }
         if (store.Process(id: run.Id, turn: number) is { } agent) { return AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks); }
-        return (store.Turn(id: run.Id, turn: number) is { } launch) && ((now - launch.CreatedUtc) < AgentRuns.LaunchGrace);
+        return (supervisor is null) && (store.Turn(id: run.Id, turn: number) is { } launch) && ((now - launch.CreatedUtc) < AgentRuns.LaunchGrace);
     }
 }

@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Testing;
 
 using Xunit;
@@ -9,6 +10,55 @@ namespace Puck.Cli.Agents.Tests;
 /// not at all; and with a dry run removes nothing and names what it would remove.</summary>
 public sealed class AgentPruneLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Fact]
+    public async Task Send_waits_for_pruning_and_cannot_recreate_a_removed_run() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+        scratch.Claim(id: "lane", turn: 1);
+        StandInLauncher.End(id: "lane", store: store);
+        Task<AgentAnswer> send;
+
+        using (var pruning = FileLock.TryAcquire(path: Path.Combine(path1: store.Root, path2: ".prune.lock"))) {
+            Assert.NotNull(pruning);
+            send = runs.SendAsync(cancellationToken: Token, id: "lane", prompt: "Continue.");
+            Assert.False(send.IsCompleted);
+            Directory.Move(sourceDirName: store.RunDirectory(id: "lane"), destDirName: Path.Combine(path1: scratch.Worktree, path2: "removed"));
+        }
+        var result = await send.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 10), cancellationToken: Token);
+        Assert.Equal(AgentRefusals.NoRun(id: "lane"), result.Refusal);
+        Assert.False(Directory.Exists(path: store.RunDirectory(id: "lane")));
+    }
+
+    [Fact]
+    public async Task A_launch_excludes_deletion_until_the_turn_is_visible() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new PruningLauncher(store: store), store: store);
+        Ended(at: DateTimeOffset.UnixEpoch, id: "old", scratch: scratch);
+
+        StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(
+            Cli: "codex", Id: "launching", Prompt: "Work.", Worktree: scratch.Worktree
+        )));
+        var report = runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false);
+
+        Assert.Equal(["old"], report.Removed);
+        Assert.Equal(["launching"], report.Running);
+    }
+
+    private sealed class PruningLauncher(AgentRunStore store) : IAgentLauncher {
+        public bool Installed(AgentCli cli) => true;
+        public Task LaunchAsync(AgentRunRecord run, int turn) {
+            var other = new AgentRuns(clock: TimeProvider.System, store: store);
+            var report = other.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false);
+
+            Assert.Empty(report.Removed);
+            Assert.Contains("busy", Assert.Single(report.Failed));
+            Assert.NotNull(store.Run(id: "old"));
+            return new StandInLauncher(store: store).LaunchAsync(run: run, turn: turn);
+        }
+    }
 
     [Fact]
     public void Prune_removes_the_runs_that_ended_long_enough_ago_and_keeps_the_rest() {

@@ -254,7 +254,12 @@ public static class AgentsCommand {
     }
     private static Command Wait(TimeProvider clock) {
         var idArgument = RunArgument();
-        var secondsOption = CliOptions.OptionalCount<int>(description: "Wait at most this many seconds; until the turn ends when unset.", minimum: 1, name: "--seconds");
+        var secondsOption = CliOptions.OptionalCount<int>(
+            description: "Wait at most this many seconds. With no bound, wait until the turn ends.",
+            maximum: (int)((uint.MaxValue - 1L) / 1000),
+            minimum: 1,
+            name: "--seconds"
+        );
         var jsonOption = CliOptions.Json(description: StatusJson);
         var command = new Command(
             description: "Wait for a run's latest turn to end, then print its status.",
@@ -442,7 +447,12 @@ public static class AgentsCommand {
         return command;
     }
     private static Command Prune(TimeProvider clock) {
-        var daysOption = CliOptions.Count<int>(description: "Remove the runs whose latest turn ended at least this many days ago.", minimum: 0, name: "--days");
+        var daysOption = CliOptions.Count<int>(
+            description: "Remove the runs whose latest turn ended at least this many days ago.",
+            maximum: TimeSpan.MaxValue.Days,
+            minimum: 0,
+            name: "--days"
+        );
         var dryRunOption = new Option<bool>(name: "--dry-run") { Description = "Name the runs that would be removed and remove nothing." };
         var jsonOption = CliOptions.Json(description: "Write the report as one JSON object.");
         var command = new Command(
@@ -453,10 +463,10 @@ public static class AgentsCommand {
         daysOption.Required = true;
         command.Detail(detail: """
             Use: puck agents prune --days <n> [--dry-run] [--json]
-            A run whose latest turn is running is never removed, and a relay's legs are removed together or not
-            at all: a chain with a leg still running, or one that ended more recently, is kept whole. A lost
+            A chain with a leg still running or one that ended more recently is kept whole. A lost
             run's age counts from its latest turn's launch. Worktrees, branches and commits are left alone.
-            Exit codes: 0 pruned (or nothing to prune); 1 a run could not be removed; 2 refused (not in a git
+            Pruning needs exclusive access. If the store is busy, retry after the operation finishes.
+            Exit codes: 0 pruned (or nothing to prune); 1 busy or a run could not be removed; 2 refused (not in a git
             repository).
             """);
         command.SetAction(action: WithRuns(clock: clock, verb: "prune", act: (result, runs, cancellationToken) => {
