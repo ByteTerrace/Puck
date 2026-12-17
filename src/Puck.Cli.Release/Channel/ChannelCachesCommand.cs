@@ -108,11 +108,12 @@ public static class ChannelCachesCommand {
     private static string Hex(UInt128 identity) => Puck.SdfVm.SdfMeshStore.SetNameOf(identity: identity);
     private static IReadOnlyList<string> Backends(JsonNode record) =>
         [.. (record["backends"]?.AsArray() ?? []).Select(selector: static node => (string?)node).OfType<string>()];
-    internal static bool TryIdentity(string folder, string backend, out UInt128 identity, out string? why) {
+    // A folder for another system is read with the code of a folder for this one.
+    internal static bool TryIdentity(string folder, string backend, out UInt128 identity, out string? why, string? readWith = null) {
         identity = default;
         if (!CliWorldDocuments.TryExtension(backend: backend, extension: out var extension, verb: Verb)) { why = $"names the unknown backend {backend}"; return false; }
         try {
-            identity = MeshBuildIdentity.ValueOf(buildDirectory: folder, extension: extension);
+            identity = MeshBuildIdentity.ValueOf(buildDirectory: folder, extension: extension, readWith: readWith);
             why = null;
             return true;
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or BadImageFormatException or InvalidOperationException) {

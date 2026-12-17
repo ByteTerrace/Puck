@@ -58,24 +58,27 @@ public sealed record MeshBuildIdentity(
     /// of the build remembered the code hash, so a caller that only asks which set the build reads and fills uses this.</summary>
     /// <param name="buildDirectory">The build's directory (its <c>Puck.SdfVm.dll</c>'s).</param>
     /// <param name="extension">The backend's shader bytecode extension (<c>CliWorldDocuments.TryExtension</c>).</param>
+    /// <param name="readWith">A build whose code this machine can run, for a build directory published for another system,
+    /// whose own assemblies only that system loads; absent, the build's own.</param>
     /// <returns>The identity's value.</returns>
     /// <exception cref="InvalidOperationException">The build refused inspection or lacks the inspection API.</exception>
     /// <exception cref="IOException">A file of the build cannot be read, such as a backend's bake kernel the build does not
     /// ship.</exception>
-    public static UInt128 ValueOf(string buildDirectory, string extension) => Inspect(buildDirectory, extension, static (target, code, kernels) =>
-        (UInt128)Invoke(RequiredMethod(target.Identity, "ValueOf", target.Closure, target.Kernels), code, kernels));
+    public static UInt128 ValueOf(string buildDirectory, string extension, string? readWith = null) => Inspect(buildDirectory, extension, static (target, code, kernels) =>
+        (UInt128)Invoke(RequiredMethod(target.Identity, "ValueOf", target.Closure, target.Kernels), code, kernels), readWith);
 
     // The target build's bake types, each its own type in the build's load context.
     private readonly record struct TargetTypes(Type Closure, Type Kernels, Type Identity);
 
-    // The one door into a target build: loads its bake code and one backend's kernels in a collectible context, hands them
-    // to the read, and unloads the context whatever the read does. The read returns shared-runtime values only, and a
+    // The one door into a target build: loads its bake code (or a reading build's, which then walks the target's files) and one
+    // backend's kernels in a collectible context, hands them to the read, and unloads the context whatever the read does. The read returns shared-runtime values only, and a
     // failure leaves as text, since a target exception or member would keep the context alive.
-    private static T Inspect<T>(string buildDirectory, string extension, Func<TargetTypes, object, object, T> read) {
+    private static T Inspect<T>(string buildDirectory, string extension, Func<TargetTypes, object, object, T> read, string? readWith = null) {
         var directory = Path.GetFullPath(buildDirectory);
-        var context = new TargetBuildContext(directory);
+        var reader = Path.GetFullPath(readWith ?? directory);
+        var context = new TargetBuildContext(reader);
         try {
-            var assembly = context.LoadFromAssemblyPath(Path.Combine(directory, "Puck.SdfVm.dll"));
+            var assembly = context.LoadFromAssemblyPath(Path.Combine(reader, "Puck.SdfVm.dll"));
             var target = new TargetTypes(
                 Closure: RequiredType(assembly, "Puck.SdfVm.SdfMeshBakeClosure"),
                 Kernels: RequiredType(assembly, "Puck.SdfVm.SdfKernelSet"),
