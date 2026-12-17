@@ -28,11 +28,11 @@
       },
       "Azure.AI.OpenAI": {
         "type": "Transitive",
-        "resolved": "2.1.0",
-        "contentHash": "doixr3tcsIcdzbzF9NxKt+6U0NKj6aPeOCPYONPsWjyf3gxVndVJAdjPcVdqeR/3vcRHXRgGnGlv+iXx5jMA4g==",
+        "resolved": "2.9.0-beta.1",
+        "contentHash": "CgIYDuCSOFx+yPuCdK7iz71OW2envfVeIE/YoNYK+mhr6bxgIJV6jfBF+mV9aHDQ6KVQjeSL6OZ7x90XrvsoRg==",
         "dependencies": {
-          "Azure.Core": "1.44.1",
-          "OpenAI": "2.1.0"
+          "Azure.Core": "1.51.1",
+          "OpenAI": "2.9.1"
         }
       },
       "Azure.Core": {
@@ -692,7 +692,7 @@
       "puck.embeddings.azure": {
         "type": "Project",
         "dependencies": {
-          "Azure.AI.OpenAI": "[2.*, 3.0.0)",
+          "Azure.AI.OpenAI": "[2.9.0-beta.1, )",
           "Azure.Identity": "[1.*, 2.0.0)",
           "ByteTerrace.Puck.Embeddings": "[0.1.0-alpha, )",
           "Microsoft.Extensions.AI.OpenAI": "[11.*, )"
