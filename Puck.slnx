@@ -108,6 +108,7 @@
         <Project Path="tests/Puck.Attestation.Tests/Puck.Attestation.Tests.csproj" />
         <Project Path="tests/Puck.Audio.Tests/Puck.Audio.Tests.csproj" />
         <Project Path="tests/Puck.Azure.Tests/Puck.Azure.Tests.csproj" />
+        <Project Path="tests/Puck.Cli.Agents.Tests/Puck.Cli.Agents.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Bench.Tests/Puck.Cli.Bench.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Content.Tests/Puck.Cli.Content.Tests.csproj" />
         <Project Path="tests/Puck.Cli.Core.Tests/Puck.Cli.Core.Tests.csproj" />

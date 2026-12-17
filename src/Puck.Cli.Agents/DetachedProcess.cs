@@ -122,8 +122,12 @@ public static partial class DetachedProcess {
         return true;
     }
 
-    // Quotes one argument the way CommandLineToArgvW and the C runtime read it back.
-    internal static string Quote(string argument) {
+    /// <summary>Spells one argument of a Windows command line so <c>CommandLineToArgvW</c> and the C runtime read back
+    /// exactly <paramref name="argument"/>: quoted when it is empty or holds whitespace or a quote, each quote escaped,
+    /// and the backslashes before a quote or the closing quote doubled.</summary>
+    /// <param name="argument">The argument.</param>
+    /// <returns>Its spelling.</returns>
+    public static string Quote(string argument) {
         if ((argument.Length > 0) && !argument.Any(predicate: static c => (char.IsWhiteSpace(c: c) || c == '"'))) { return argument; }
         var quoted = new StringBuilder(value: "\"");
         var slashes = 0;
