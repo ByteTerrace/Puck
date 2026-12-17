@@ -534,7 +534,7 @@ internal sealed class AnatomyScope {
         var simple = names.Select(selector: static name => name.Split(separator: '<')[0].Split(separator: '.')[^1]).Where(predicate: static name => (name.Length > 0)).ToHashSet(comparer: StringComparer.Ordinal);
         var families = new HashSet<INamedTypeSymbol>(comparer: SymbolEqualityComparer.Default);
 
-        foreach (var file in files.Where(predicate: file => (simple.Any(predicate: name => CodeText.Spells(file: tree.Files[file.Document.FilePath!], text: name)) || CodeText.HasEscapes(file: tree.Files[file.Document.FilePath!])))) {
+        foreach (var file in files.Where(predicate: file => simple.Any(predicate: name => CodeText.Spells(file: tree.Files[file.Document.FilePath!], text: name)))) {
             var declared = (await file.Document.GetSyntaxRootAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false))!.DescendantNodes(descendIntoChildren: static node => (node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax))
                 .OfType<TypeDeclarationSyntax>().Where(predicate: node => simple.Contains(item: node.Identifier.ValueText)).ToList();
 
@@ -563,7 +563,7 @@ internal sealed class AnatomyScope {
     /// <summary>Whether a file can use or declare one of the types.</summary>
     public bool MayConcern(Document document, CodeFile file) =>
         (m_projects.Contains(item: document.Project.Id) && ((m_arguments > 0 && CodeText.Spells(file: file, text: "new")) ||
-            Names.Any(predicate: name => CodeText.Spells(file: file, text: name)) || CodeText.HasEscapes(file: file)));
+            Names.Any(predicate: name => CodeText.Spells(file: file, text: name))));
     public bool MayUse(SyntaxNode node) => node switch {
         SimpleNameSyntax name => Names.Contains(item: name.Identifier.ValueText),
         BaseObjectCreationExpressionSyntax creation => MayCreate(creation: creation),

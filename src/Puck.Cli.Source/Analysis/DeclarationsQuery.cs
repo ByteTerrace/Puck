@@ -38,9 +38,9 @@ public sealed record DeclarationsQuery {
     /// <summary>Whether a file could declare something the query asks for, judged by its text alone: what is matched is
     /// spelled in the file, except where case is ignored.</summary>
     public bool MaySelectFrom(CodeFile file) => (
-        CodeText.HasEscapes(file: file) || (((Name is not { } name) || IgnoreCase || CodeText.Spells(file: file, text: Word(text: name))) &&
+        ((Name is not { } name) || IgnoreCase || CodeText.Spells(file: file, text: Word(text: name))) &&
         ((Base is not { } bases) || CodeText.Spells(file: file, text: Word(text: bases))) &&
-        ((Attribute is not { } attribute) || CodeText.Spells(file: file, text: Word(text: attribute))))
+        ((Attribute is not { } attribute) || CodeText.Spells(file: file, text: Word(text: attribute)))
     );
 
     // The longest run of the fragment that a file spells as it stands: spaces and comments may part the rest.

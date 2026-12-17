@@ -1,4 +1,6 @@
+using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 
 using Microsoft.CodeAnalysis.Text;
 
@@ -9,8 +11,9 @@ namespace Puck.Cli.Analysis;
 /// <summary>The text of a tree's files as the compiler reads it. One file's text is shared by every project that compiles
 /// the file, and plain ASCII, which nearly all sources are, is read in place from the tree's bytes rather than held a second
 /// time as characters.</summary>
-public static class CodeText {
+public static partial class CodeText {
     private static readonly CodeDerivedTable<CodeFile, SourceText> Texts = new();
+    private static readonly CodeDerivedTable<CodeFile, string> Spellings = new();
 
     /// <summary>Reads a file's text.</summary>
     /// <param name="file">The file.</param>
@@ -22,15 +25,36 @@ public static class CodeText {
             ? new AsciiText(content: file.Content, start: start)
             : SourceText.From(buffer: file.Content, checksumAlgorithm: SourceHashAlgorithm.Sha256, encoding: Encoding.UTF8, length: file.Content.Length));
     }, key: file);
-    /// <summary>Whether a file's bytes hold a text, wherever it stands: in code, a comment or a string.</summary>
+    /// <summary>Whether a file could spell a text, either literally or as a C# identifier.</summary>
     public static bool Spells(CodeFile file, string text) {
         Span<byte> buffer = stackalloc byte[256];
 
-        if (!Encoding.UTF8.TryGetBytes(chars: text, bytes: buffer, bytesWritten: out var length)) { return file.Content.AsSpan().IndexOf(value: Encoding.UTF8.GetBytes(s: text)) >= 0; }
-        return (file.Content.AsSpan().IndexOf(value: buffer[..length]) >= 0);
+        var literal = (Encoding.UTF8.TryGetBytes(chars: text, bytes: buffer, bytesWritten: out var length)
+            ? file.Content.AsSpan().IndexOf(value: buffer[..length])
+            : file.Content.AsSpan().IndexOf(value: Encoding.UTF8.GetBytes(s: text)));
+
+        return ((literal >= 0) || Spellings.GetValue(derive: Alternate, key: file).Contains(comparisonType: StringComparison.Ordinal, value: text));
     }
-    /// <summary>Whether an identifier could be written with a Unicode escape.</summary>
-    public static bool HasEscapes(CodeFile file) => ((file.Content.AsSpan().IndexOf(value: "\\u"u8) >= 0) || (file.Content.AsSpan().IndexOf(value: "\\U"u8) >= 0));
+    // Match inside inactive branches and documentation too. Retain another spelling only for files
+    // that need it. An escape in a string need not make the project a candidate for every name.
+    [GeneratedRegex(pattern: @"\\(?:u[0-9a-fA-F]{4}|U[0-9a-fA-F]{8})|\p{Cf}")]
+    private static partial Regex IdentifierEscape();
+    private static string Alternate(CodeFile file) {
+        ReadOnlySpan<byte> bytes = file.Content;
+
+        if (Ascii.IsValid(value: bytes) && (bytes.IndexOf(value: "\\u"u8) < 0) && (bytes.IndexOf(value: "\\U"u8) < 0)) { return string.Empty; }
+        var source = Of(file: file);
+        var original = source.ToString();
+        var decoded = IdentifierEscape().Replace(input: original, evaluator: static match => {
+            if (match.Length == 1) { return string.Empty; }
+            var code = uint.Parse(s: match.ValueSpan[2..], style: NumberStyles.HexNumber, provider: CultureInfo.InvariantCulture);
+
+            if (!Rune.TryCreate(value: code, result: out var rune)) { return match.Value; }
+            return ((Rune.GetUnicodeCategory(value: rune) == UnicodeCategory.Format) ? string.Empty : rune.ToString());
+        });
+
+        return (((source.Encoding?.CodePage == Encoding.UTF8.CodePage) && ReferenceEquals(objA: decoded, objB: original)) ? string.Empty : decoded);
+    }
 
     private sealed class AsciiText(byte[] content, int start) : SourceText(checksumAlgorithm: SourceHashAlgorithm.Sha256) {
         public override Encoding Encoding => Encoding.UTF8;

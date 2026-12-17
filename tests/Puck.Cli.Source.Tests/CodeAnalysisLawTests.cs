@@ -78,8 +78,8 @@ public sealed class CodeAnalysisLawTests {
     [Fact]
     public async Task UnicodeIdentifiersSurviveEveryCandidateFilter() {
         using var scratch = await CodeScratchSolution.CreateAsync();
-        scratch.Write(name: "src/Lib/Escaped.cs", text: """public class \U00000045scaped { }""");
-        scratch.Write(name: "src/App/Caller.cs", text: """public class Caller { public void Call() { _ = new \U00000045scaped(); } }""");
+        File.WriteAllText(path: scratch.PathOf(name: "src/Lib/Escaped.cs"), contents: """public class \U00000045scaped { }""", encoding: System.Text.Encoding.Unicode);
+        scratch.Write(name: "src/App/Caller.cs", text: "public class Caller { public void Call() { _ = new Es\u200Dcaped(); } }");
         using var analysis = new CodeAnalysis(target: scratch.Target);
         var token = TestContext.Current.CancellationToken;
         var declared = scratch.Declarations();
