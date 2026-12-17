@@ -120,8 +120,11 @@ names why), so its Worlds stay reachable; only a session with no live worker
 yet answers the failure as the call's error. The front opens a
 backend through the stub when the activated version changes. A backend that
 dies before it answers names its exit code and its last standard-error lines
-(a stub or registration refusal) in the call's error. The client keeps its connection and
-receives a tool-list notification. Earlier backends retain their own Worlds,
+(a stub or registration refusal) in the call's error. The client keeps its connection.
+When a new backend's tool definitions differ from the last list the client
+received, the front sends `notifications/tools/list_changed`. The comparison
+includes titles, descriptions, annotations and schemas. Clients can refresh
+with `tools/list`. Earlier backends retain their own Worlds,
 process streams and leases; stops are routed to the backend that started the
 named World. The front checks superseded backends once a second and disposes one
 after its in-flight calls, live Worlds and pending starts end; completed start

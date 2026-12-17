@@ -109,6 +109,50 @@ public sealed class OperatorStdioLawTests {
         }
     }
 
+    [Fact]
+    public async Task DiscoveryAndActivationAnnounceOnlyChangesToTheListedTools() {
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var input = new Pipe();
+        var output = new Pipe();
+        var wire = new Wire(input, output);
+        var version = "one";
+        var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
+            _ => Task.FromResult(Volatile.Read(ref version)),
+            token => WorkerAsync(agents: (Volatile.Read(ref version) is "one" or "two" ? null : Operations(worker: "new")), token: token),
+            lifetime.Token);
+
+        try {
+            var discovery = await wire.RequestAsync(1, "server/discover");
+            var first = await wire.RequestAsync(2, "tools/list");
+
+            Assert.True(discovery.GetProperty("capabilities").GetProperty("tools").GetProperty("listChanged").GetBoolean());
+            var initial = first.GetProperty("tools").EnumerateArray().ToDictionary(tool => tool.GetProperty("name").GetString()!);
+
+            Assert.False(initial.ContainsKey("puck_agents"));
+            Assert.False(string.IsNullOrWhiteSpace(initial["puck_worlds"].GetProperty("title").GetString()));
+            Assert.True(initial["puck_worlds"].GetProperty("annotations").GetProperty("readOnlyHint").GetBoolean());
+            Volatile.Write(ref version, "two");
+            // An identical list produces no intervening notification.
+            var worlds = await wire.RequestAsync(3, "tools/call", new() { ["name"] = "puck_worlds" });
+
+            Assert.True(JsonElement.DeepEquals(worlds.GetProperty("structuredContent"), JsonElement.Parse(worlds.GetProperty("content")[0].GetProperty("text").GetString()!)));
+            Volatile.Write(ref version, "three");
+            await wire.SendAsync(4, "tools/call", new() { ["name"] = "puck_agents" });
+            var notification = await wire.ReadAsync();
+
+            Assert.Equal("notifications/tools/list_changed", notification.GetProperty("method").GetString());
+            Assert.Equal(4, (await wire.ReadAsync()).GetProperty("id").GetInt32());
+            var refreshed = await wire.RequestAsync(5, "tools/list");
+
+            Assert.Contains(refreshed.GetProperty("tools").EnumerateArray(), tool => tool.GetProperty("name").GetString() == "puck_agents");
+            Volatile.Write(ref version, "four");
+            _ = await wire.RequestAsync(6, "tools/call", new() { ["name"] = "puck_agents" });
+        } finally {
+            await lifetime.CancelAsync();
+            await run.WaitAsync(Guard, Token);
+        }
+    }
+
     [Theory]
     [InlineData("puck_world_start_wait", false, true)]
     [InlineData("puck_agent_wait", false, true)]
