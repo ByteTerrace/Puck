@@ -30,7 +30,7 @@
       "Read(/.agents/**)",
       "Edit(/.agents/**)",
       "Bash(codex exec *)",
-      "mcp__puck__puck_world_start_wait",
+      "mcp__puck__puck_wait",
       "mcp__puck__puck_capture_frame",
       "mcp__puck__puck_worlds",
       "PowerShell(Select-String *)",

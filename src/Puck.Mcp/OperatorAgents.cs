@@ -153,17 +153,11 @@ public sealed record OperatorAgents(
             "are left out of change totals. It recommends nothing.",
             new(), true, false, static schemas => schemas.Stats,
             static (agents, _, token) => agents.Stats(token)),
-        new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end. If state is running, call again with the same id.", new(
-            Id, McpParameter.Integer(
-                name: "timeoutMs",
-                description: "How long this call waits in milliseconds. Expiry leaves the agent running.",
-                minimum: 1,
-                maximum: OperatorWorlds.MaxWaitMilliseconds,
-                @default: DefaultWaitMilliseconds
-            )
+        new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end, answering the moment it does: by default for just under as long as this client waits for a tool call. If state is still running, call again with the same id; the turn never depends on the wait.", new(
+            Id, OperatorMcpServer.Wait
         ), true, false, StatusSchema, static (agents, read, token) => agents.Wait(
             read.Text(name: "id")!,
-            TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultWaitMilliseconds)),
+            TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "waitMs") ?? DefaultWaitMilliseconds)),
             token
         )),
         new("puck_agent_send", "Continue an agent run",
@@ -198,7 +192,7 @@ public sealed record OperatorAgents(
 
         if (operation is null) { throw new McpProtocolException(errorCode: McpErrorCode.InvalidParams, message: "Unknown tool."); }
         if (!operation.Input.TryRead(arguments: parameters.Arguments, read: out var read, invalid: out var invalid)) {
-            return OperatorMcpServer.Refused(message: $"Invalid argument: {invalid}.");
+            return OperatorMcpServer.Refused(message: $"Invalid argument: {operation.Input.Explain(arguments: parameters.Arguments, invalid: invalid, tool: parameters.Name)}");
         }
         if ((read.Text(name: "worktree") is not null) && (read.Text(name: "newWorktree") is not null)) {
             return OperatorMcpServer.Refused(message: "Invalid argument: worktree and newWorktree are mutually exclusive.");

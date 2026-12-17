@@ -102,10 +102,97 @@ internal sealed class McpInput {
     /// <summary>Gets the JSON Schema a client is shown for these arguments.</summary>
     public JsonElement Schema { get; }
 
-    /// <summary>Returns these arguments with one more declared after them.</summary>
-    /// <param name="parameter">The added declaration.</param>
+    /// <summary>Returns these arguments with more declared after them.</summary>
+    /// <param name="parameters">The added declarations.</param>
     /// <returns>The extended arguments.</returns>
-    public McpInput With(McpParameter parameter) => new(parameters: [.. m_parameters, parameter]);
+    public McpInput With(params McpParameter[] parameters) => new(parameters: [.. m_parameters, .. parameters]);
+    /// <summary>Explains a refusal <see cref="TryRead"/> named, so the next call can succeed: for a name no declaration
+    /// has, the declared names nearest it with their shapes and then every declared name; for a value its rule refused,
+    /// the shape the declaration takes and the value given; for a missing required one, what it is. Every word comes
+    /// from the declarations, so the explanation and the schema the client was shown cannot disagree.</summary>
+    /// <param name="tool">The tool the arguments are for, as the explanation names it.</param>
+    /// <param name="invalid">The name <see cref="TryRead"/> refused.</param>
+    /// <param name="arguments">The call's arguments.</param>
+    /// <returns><c>&lt;name&gt;. &lt;explanation&gt;</c>, the text after <c>Invalid argument: </c>.</returns>
+    public string Explain(string tool, string invalid, IDictionary<string, JsonElement>? arguments = null) {
+        var declared = Array.Find(array: m_parameters, match: parameter => (parameter.Name == invalid));
+
+        if (declared is null) {
+            var near = Nearest(name: invalid);
+            var every = string.Join(separator: ", ", values: m_parameters.Select(selector: static parameter => (parameter.Required ? $"{parameter.Name} (required)" : parameter.Name)));
+
+            return (m_parameters.Length == 0)
+                ? $"{invalid}. {tool} takes no arguments."
+                : $"{invalid}. {tool} takes no argument named '{invalid}'.{((near.Length == 0) ? string.Empty : $" Nearest: {string.Join(separator: "; ", values: near.Select(selector: static parameter => $"{parameter.Name} ({Shape(schema: parameter.Schema)})"))}.")} It takes: {every}.";
+        }
+        if ((arguments is not null) && arguments.TryGetValue(key: invalid, value: out var given)) {
+            var text = given.GetRawText();
+
+            return $"{invalid}. It takes {Shape(schema: declared.Schema)}; got {((text.Length > 80) ? (text[..80] + "…") : text)}.";
+        }
+        return $"{invalid}. It is required: {Described(schema: declared.Schema)}";
+    }
+
+    // The declarations whose names are nearest a written one, closest first: the same name in another case, then names
+    // sharing more of its words (timeoutSeconds and timeoutMs share "timeout"), then within a third of its length in edits.
+    private McpParameter[] Nearest(string name) {
+        var words = Words(name: name);
+        var limit = Math.Max(val1: 2, val2: (name.Length / 3));
+
+        return [.. m_parameters
+            .Select(selector: parameter => (Parameter: parameter, Same: string.Equals(a: parameter.Name, b: name, comparisonType: StringComparison.OrdinalIgnoreCase), Shared: Words(name: parameter.Name).Intersect(second: words).Count(), Distance: EditDistance(a: name.ToLowerInvariant(), b: parameter.Name.ToLowerInvariant())))
+            .Where(predicate: entry => (entry.Same || (entry.Shared > 0) || (entry.Distance <= limit)))
+            .OrderByDescending(keySelector: static entry => entry.Same)
+            .ThenByDescending(keySelector: static entry => entry.Shared)
+            .ThenBy(keySelector: static entry => entry.Distance)
+            .Take(count: 3)
+            .Select(selector: static entry => entry.Parameter)];
+
+        static string[] Words(string name) {
+            List<string> words = [];
+            var start = 0;
+
+            for (var index = 1; (index <= name.Length); index++) {
+                if ((index == name.Length) || char.IsUpper(c: name[index]) || !char.IsLetterOrDigit(c: name[index])) {
+                    if (index > start) { words.Add(item: name[start..index].Trim(trimChars: ['_', '-', '.']).ToLowerInvariant()); }
+                    start = index;
+                }
+            }
+            return [.. words.Where(predicate: static word => (word.Length > 1))];
+        }
+    }
+    // The Levenshtein distance between two names.
+    private static int EditDistance(string a, string b) {
+        var previous = new int[(b.Length + 1)];
+        var current = new int[(b.Length + 1)];
+
+        for (var j = 0; (j <= b.Length); j++) { previous[j] = j; }
+        for (var i = 1; (i <= a.Length); i++) {
+            current[0] = i;
+            for (var j = 1; (j <= b.Length); j++) {
+                current[j] = Math.Min(val1: Math.Min(val1: (previous[j] + 1), val2: (current[(j - 1)] + 1)), val2: (previous[(j - 1)] + ((a[(i - 1)] == b[(j - 1)]) ? 0 : 1)));
+            }
+            (previous, current) = (current, previous);
+        }
+        return previous[b.Length];
+    }
+    // A declaration's shape and meaning, as one phrase: "an integer in 1..120000, default 30000: Deadline …".
+    private static string Described(JsonObject schema) => $"{Shape(schema: schema)}{((schema["description"] is JsonValue description) ? $": {description.GetValue<string>()}" : ".")}";
+    // A declaration's shape alone, read from its schema.
+    private static string Shape(JsonObject schema) {
+        var type = (schema["type"] as JsonValue)?.GetValue<string>();
+        var shape = type switch {
+            _ when (schema["enum"] is JsonArray values) => $"one of {string.Join(separator: ", ", values: values.Select(selector: static value => $"'{value}'"))}",
+            "integer" => $"an integer{((schema["minimum"], schema["maximum"]) is ({ } minimum, { } maximum) ? $" in {minimum}..{maximum}" : string.Empty)}",
+            "boolean" => "true or false",
+            "string" => $"a nonempty string{((schema["pattern"] is JsonValue pattern) ? $" matching {pattern}" : string.Empty)}",
+            "array" => $"a nonempty array{((schema["items"]?["enum"] is JsonArray items) ? $" of {string.Join(separator: ", ", values: items.Select(selector: static value => $"'{value}'"))}" : ((schema["items"]?["type"] is JsonValue item) ? $" of {item}s" : string.Empty))}",
+            "object" => $"an object{((schema["required"] is JsonArray required) ? $" with {string.Join(separator: ", ", values: required)}" : string.Empty)}",
+            _ => "a value",
+        };
+
+        return ((schema["default"] is { } @default) ? $"{shape}, default {@default.ToJsonString()}" : shape);
+    }
     /// <summary>Reads a call's arguments against the declarations.</summary>
     /// <param name="arguments">The call's arguments, or <see langword="null"/> for none.</param>
     /// <param name="read">The admitted values by name, when this method returns <see langword="true"/>.</param>

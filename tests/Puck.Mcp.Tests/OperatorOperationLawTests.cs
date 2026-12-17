@@ -1,0 +1,242 @@
+using System.Diagnostics;
+using System.IO.Pipelines;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+using Puck.Hosting;
+using Puck.Testing;
+using Xunit;
+
+namespace Puck.Mcp.Tests;
+
+// A console call, a capture and a start are operations: each has an id, outlives the call that dispatched it, keeps its
+// World's order, and answers puck_wait the moment it ends, from this session or a later one. The adapter runs on a
+// virtual clock, so a window ends only when a law expires it.
+public sealed class OperatorOperationLawTests {
+    private static readonly TimeSpan Guard = TimeSpan.FromSeconds(seconds: 30);
+
+    private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    // Law: a call whose window ends first answers pending with the operation's id and kind; the operation keeps its
+    // attachment, and puck_wait answers its outcome the moment it ends, then again for every later wait.
+    [Fact]
+    public async Task ACallWhoseWindowEndsFirstAnswersPendingAndPuckWaitAnswersTheOutcomeWhenItEnds() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-operation-");
+        var world = new World();
+        using var host = world.Serve(directory: directory.RootPath);
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath);
+
+        var pending = await adapter.CallAsync(arguments: new() { ["command"] = "hold", ["world"] = host.Info.Id, ["waitMs"] = 1000 }, expire: TimeSpan.FromSeconds(seconds: 1), tool: "puck_exec");
+
+        Assert.Equal(("pending", "exec", "running"), (Text(pending, "status"), Text(pending, "kind"), Text(pending, "stage")));
+        Assert.Equal(host.Info.ProcessId, pending.GetProperty("world").GetProperty("processId").GetInt32());
+        var id = Text(pending, "operationId")!;
+        var waiting = adapter.CallAsync(arguments: new() { ["operationId"] = id }, tool: "puck_wait");
+
+        Assert.False(waiting.IsCompleted);
+        world.Release.TrySetResult();
+        var ended = await waiting;
+
+        Assert.Equal(("completed", "held", id), (Text(ended, "status"), Text(ended, "output"), Text(ended, "operationId")));
+        Assert.True(JsonElement.DeepEquals(ended, await adapter.CallAsync(arguments: new() { ["operationId"] = id }, tool: "puck_wait")));
+        // The window never closed the attachment: the next call runs on the same one.
+        Assert.Equal("completed", Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["world"] = host.Info.Id }, tool: "puck_exec"), "status"));
+        Assert.Equal(1, world.Sessions);
+    }
+    // Law: each World's attachment is one ordered lane. A call on a World whose earlier operation still runs waits
+    // behind it (pending names that operation), while a call on another World answers at once.
+    [Fact]
+    public async Task AnOperationKeepsItsWorldsOrderAndNeverHoldsAnotherWorld() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-lanes-");
+        var first = new World();
+        var second = new World();
+        using var held = first.Serve(directory: directory.RootPath);
+        using var free = second.Serve(directory: directory.RootPath);
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath);
+
+        var holding = await adapter.CallAsync(arguments: new() { ["command"] = "hold", ["world"] = held.Info.Id, ["waitMs"] = 0 }, tool: "puck_exec");
+        await first.Entered.Task.WaitAsync(Guard, Token);
+        var queued = await adapter.CallAsync(arguments: new() { ["command"] = "read", ["world"] = held.Info.Id, ["waitMs"] = 0 }, tool: "puck_exec");
+
+        Assert.Equal(("pending", $"queued behind {Text(holding, "operationId")}"), (Text(queued, "status"), Text(queued, "stage")));
+        Assert.Equal(("completed", "read"), Valued(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["world"] = free.Info.Id }, tool: "puck_exec")));
+        first.Release.TrySetResult();
+        Assert.Equal(("completed", "read"), Valued(await adapter.CallAsync(arguments: new() { ["operationId"] = Text(queued, "operationId") }, tool: "puck_wait")));
+        Assert.Equal(("completed", "held"), Valued(await adapter.CallAsync(arguments: new() { ["operationId"] = Text(holding, "operationId") }, tool: "puck_wait")));
+    }
+    // Law: an operation's outcome outlives its session. A later session's wait reads the record the earlier one left;
+    // a record whose adapter ended before the outcome answers that it was never recorded; an id with no record is
+    // refused by name.
+    [Fact]
+    public async Task AnOperationsOutcomeAnswersALaterSessionFromItsRecord() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-record-");
+        var world = new World();
+        using var host = world.Serve(directory: directory.RootPath);
+        string id;
+
+        await using (var earlier = await Adapter.StartAsync(directory: directory.RootPath)) {
+            id = Text(await earlier.CallAsync(arguments: new() { ["command"] = "read", ["world"] = host.Info.Id }, tool: "puck_exec"), "operationId")!;
+        }
+        await using var later = await Adapter.StartAsync(directory: directory.RootPath);
+        var recalled = await later.CallAsync(arguments: new() { ["operationId"] = id }, tool: "puck_wait");
+
+        Assert.Equal(("completed", "read", id), (Text(recalled, "status"), Text(recalled, "output"), Text(recalled, "operationId")));
+        Assert.Contains("earlier or other session", Text(recalled, "recalled"));
+        // A record written on admission by an adapter that has since ended, with no outcome after it.
+        var lost = Guid.NewGuid().ToString(format: "N");
+        var gone = Process.Start(new ProcessStartInfo("cmd.exe", "/c exit 0") { CreateNoWindow = true, UseShellExecute = false })!;
+
+        await gone.WaitForExitAsync(Token);
+        File.WriteAllText(Path.Combine(directory.RootPath, "puck-mcp-operations", $"{lost}.json"), new JsonObject {
+            ["operationId"] = lost, ["kind"] = "exec", ["summary"] = "world.wait bakes",
+            ["adapter"] = new JsonObject { ["processId"] = gone.Id, ["startedUtc"] = DateTimeOffset.UtcNow.ToString("O") },
+            ["world"] = new JsonObject { ["processId"] = gone.Id },
+        }.ToJsonString());
+        var unknown = await later.CallAsync(arguments: new() { ["operationId"] = lost }, tool: "puck_wait");
+
+        Assert.Equal("unknown", Text(unknown, "status"));
+        Assert.Contains("was still running when the session of adapter process", Text(unknown, "output"));
+        Assert.Contains("has exited", Text(unknown, "output"));
+        var missing = await later.CallAsync(arguments: new() { ["operationId"] = new string('0', 32) }, tool: "puck_wait");
+
+        Assert.Equal("refused", Text(missing, "status"));
+        Assert.Contains("no operation has id", Text(missing, "output"));
+    }
+    // Law: a call that waits answers just before the client's own tool-call limit: the one its configuration names
+    // (--tool-timeout), else the known default of the client it says it is, else the unknown client's 55 seconds, each
+    // less a tenth (between five and thirty seconds) for the answer to travel.
+    [Theory]
+    [InlineData(60, "codex-mcp-client", 54)]
+    [InlineData(0, "codex-mcp-client", 270)]
+    [InlineData(0, "claude-code", 3570)]
+    [InlineData(0, "someone-else", 49.5)]
+    public async Task AWaitingCallAnswersJustBeforeTheClientsOwnLimit(int configured, string client, double window) {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-window-");
+        var world = new World();
+        using var host = world.Serve(directory: directory.RootPath);
+        await using var adapter = await Adapter.StartAsync(client: client, directory: directory.RootPath, toolTimeout: ((configured > 0) ? TimeSpan.FromSeconds(configured) : null));
+
+        // The operation's own deadline outlasts every window here, so only the window can end the call.
+        var pending = await adapter.CallAsync(arguments: new() { ["command"] = "hold", ["world"] = host.Info.Id, ["timeoutMs"] = 3_600_000 }, expire: TimeSpan.FromSeconds(window), tool: "puck_exec");
+
+        Assert.Equal("pending", Text(pending, "status"));
+        world.Release.TrySetResult();
+    }
+    // Law: a refused argument or tool names what the caller most likely meant, from the declarations alone.
+    [Fact]
+    public async Task ARefusedArgumentOrToolNamesWhatTheCallerMeant() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-teach-");
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath);
+
+        Assert.StartsWith("Invalid argument: timeoutSeconds. puck_exec takes no argument named 'timeoutSeconds'. Nearest: timeoutMs (an integer in 1..3600000, default 600000)",
+            Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["timeoutSeconds"] = 5 }, tool: "puck_exec"), "output"));
+        Assert.Contains("Nearest: waitMs (an integer in 0..3600000)",
+            Text(await adapter.CallAsync(arguments: new() { ["waitSeconds"] = 5 }, tool: "puck_world_start"), "output"));
+        Assert.Contains("It takes: command (required), lines, match, fields, maxBytes, timeoutMs, waitMs, world.",
+            Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["attachmentId"] = "a" }, tool: "puck_exec"), "output"));
+        Assert.Equal("Invalid argument: maxBytes. It takes an integer in 256..1048576; got 5.",
+            Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["maxBytes"] = 5 }, tool: "puck_exec"), "output"));
+        Assert.StartsWith("Invalid argument: operationId. It is required: a nonempty string: The operationId",
+            Text(await adapter.CallAsync(arguments: [], tool: "puck_wait"), "output"));
+        var retired = await adapter.ErrorAsync(arguments: new() { ["startId"] = "s" }, tool: "puck_world_start_wait");
+
+        Assert.Contains("Unknown tool 'puck_world_start_wait'. It is now puck_wait", retired);
+        Assert.Contains("Tools: puck_worlds, puck_world_start, puck_wait,", retired);
+    }
+
+    private static string? Text(JsonElement data, string name) => (data.TryGetProperty(name, out var value) ? value.GetString() : null);
+    private static (string?, string?) Valued(JsonElement data) => (Text(data, "status"), Text(data, "output"));
+
+    // A World's console as an attachment reaches it: "hold" answers once released, every other line with itself.
+    private sealed class World {
+        private int m_sessions;
+
+        public readonly TaskCompletionSource Entered = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int Sessions => Volatile.Read(ref m_sessions);
+
+        public LocalControlServer Serve(string directory) => new(createSession: () => { Interlocked.Increment(ref m_sessions); return new Session(this); }, directory: directory, world: "fixture.puck");
+
+        private sealed class Session(World world) : IControlSession {
+            public void Dispose() { }
+            public async Task<ControlResponse> ExecuteAsync(ControlRequest request, CancellationToken cancellationToken) {
+                if (request.Command == "hold") {
+                    world.Entered.TrySetResult();
+                    await world.Release.Task.WaitAsync(cancellationToken);
+                    return new(request.Id, "completed", "held");
+                }
+                return new(request.Id, "completed", request.Command!);
+            }
+        }
+    }
+
+    // One adapter session over pipes, following a directory of Worlds, on a virtual clock, speaking as a named client.
+    private sealed class Adapter : IAsyncDisposable {
+        private readonly Pipe m_input = new();
+        private readonly Pipe m_output = new();
+        private readonly CancellationTokenSource m_stop = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        private readonly StreamWriter m_writer;
+        private readonly StreamReader m_reader;
+        private readonly string m_client;
+        private Task m_run = Task.CompletedTask;
+        private int m_id;
+
+        private Adapter(string client) {
+            m_client = client;
+            m_writer = new StreamWriter(m_input.Writer.AsStream()) { AutoFlush = true };
+            m_reader = new StreamReader(m_output.Reader.AsStream());
+        }
+
+        public VirtualClock Clock { get; } = new();
+
+        public static async Task<Adapter> StartAsync(string directory, string client = "operation-law", TimeSpan? toolTimeout = null) {
+            var adapter = new Adapter(client);
+
+            adapter.m_run = OperatorMcpServer.RunAsync(directory, adapter.m_input.Reader.AsStream(), adapter.m_output.Writer.AsStream(), adapter.m_stop.Token, adapter.Clock, toolTimeout: toolTimeout);
+            _ = await adapter.RequestAsync(method: "server/discover", parameters: []);
+            return adapter;
+        }
+        // Calls a tool and answers its structured content; with expire, first expires the window the call arms.
+        public async Task<JsonElement> CallAsync(string tool, JsonObject arguments, TimeSpan? expire = null) {
+            var reply = RequestAsync(method: "tools/call", parameters: new() { ["name"] = tool, ["arguments"] = arguments });
+
+            if (expire is { } window) {
+                await Clock.WhenArmedAsync(window, 1, Token).WaitAsync(Guard, Token);
+                Clock.Advance(window);
+            }
+            return (await reply).GetProperty("result").GetProperty("structuredContent");
+        }
+        // Calls a tool the adapter refuses as a protocol error and answers the error's message.
+        public async Task<string> ErrorAsync(string tool, JsonObject arguments) =>
+            (await RequestAsync(method: "tools/call", parameters: new() { ["name"] = tool, ["arguments"] = arguments })).GetProperty("error").GetProperty("message").GetString()!;
+
+        private async Task<JsonElement> RequestAsync(string method, JsonObject parameters) {
+            var id = Interlocked.Increment(ref m_id);
+
+            parameters["_meta"] = new JsonObject {
+                ["io.modelcontextprotocol/protocolVersion"] = "2026-07-28",
+                ["io.modelcontextprotocol/clientInfo"] = new JsonObject { ["name"] = m_client, ["version"] = "1" },
+                ["io.modelcontextprotocol/clientCapabilities"] = new JsonObject(),
+            };
+            await m_writer.WriteLineAsync(new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters }.ToJsonString().AsMemory(), Token);
+            while (true) {
+                var line = JsonElement.Parse((await m_reader.ReadLineAsync(Token).AsTask().WaitAsync(Guard, Token))!);
+
+                if (line.TryGetProperty("id", out var answered) && (answered.GetInt32() == id)) { return line; }
+            }
+        }
+
+        public async ValueTask DisposeAsync() {
+            await m_stop.CancelAsync();
+            await m_input.Writer.CompleteAsync();
+            try { await m_run.WaitAsync(Guard, Token); } catch (OperationCanceledException) { }
+            m_stop.Dispose();
+        }
+    }
+}

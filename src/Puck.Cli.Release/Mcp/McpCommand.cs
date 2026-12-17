@@ -363,7 +363,7 @@ public static class McpCommand {
     }
 
     // Serves the operator tools for one checkout over this process's standard input and output.
-    private static async Task<int> ServeAsync(string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken) {
+    private static async Task<int> ServeAsync(string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
         // An MCP client launches the installed tool, which can lag the checkout it serves; the warning reaches the
         // client's server log before the first call does.
         if (await CliRevision.StaleWarningAsync(
@@ -402,7 +402,8 @@ public static class McpCommand {
             cancellationToken: cancellationToken,
             input: Console.OpenStandardInput(),
             launch: launch,
-            output: Console.OpenStandardOutput()
+            output: Console.OpenStandardOutput(),
+            toolTimeout: toolTimeout
         )
             .ConfigureAwait(continueOnCapturedContext: false);
 
@@ -410,14 +411,14 @@ public static class McpCommand {
     }
     // The persistent front an installed stub runs: it follows completed builds and starts one owned worker per activated
     // version through the stub, so a rebuild never ends the client's session.
-    private static async Task<int> FrontAsync(string installRoot, string buildSource, string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken) {
+    private static async Task<int> FrontAsync(string installRoot, string buildSource, string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken, TimeSpan? toolTimeout) {
         // The stub counts each launch of a pending version; a front that started proves it as a worker does, or a
         // client's probe-and-reconnect reaches the attempt ceiling and rolls a good build back.
         await LocalAdapterInstall.HealthyAsync(install: installRoot, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
             Path.Combine(path1: installRoot, path2: Puck.Confinement.InstallLayout.ExecutableFileName(name: "Puck.Launcher.Stub")),
             LocalAdapterInstall.WorkerArguments(attach: (attachmentPath ?? Latest), build: buildSource, checkout: (checkoutPath ?? RepositoryPaths.FindRoot()!), install: installRoot),
-            LocalAdapterInstall.Follow(build: buildSource, install: installRoot), cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            LocalAdapterInstall.Follow(build: buildSource, install: installRoot), cancellationToken, toolTimeout).ConfigureAwait(continueOnCapturedContext: false);
 
         return CliExit.Success;
     }
@@ -431,13 +432,19 @@ public static class McpCommand {
     private static Option<string> InstallRootOption(bool hidden) => new(name: "--install-root") { Description = "The launcher install root the local development channel activates builds into.", Hidden = hidden, Required = !hidden };
     private static Option<string> BuildSourceOption(bool hidden) => new(name: "--build-source") { Description = "The completed local CLI build the development channel tracks.", Hidden = hidden, Required = !hidden };
 
+    // The seconds the launching client waits for one tool call, which its own configuration names beside its timeout.
+    private static Option<int?> ToolTimeoutOption() => new(name: "--tool-timeout") {
+        Description = "The seconds the MCP client waits for one tool call (its own timeout, as its configuration sets it). A call that waits for an operation answers pending with the operation's id just before it; omitted, the client's known default by the name it gives.",
+    };
+
     private static Command OperatorCommand() {
         var attach = AttachOption();
         var checkout = CheckoutOption();
+        var toolTimeout = ToolTimeoutOption();
         // The installed launcher's plumbing: with both, this process is the persistent front of an installed session.
         var installRoot = InstallRootOption(hidden: true);
         var buildSource = BuildSourceOption(hidden: true);
-        var command = new Command(name: "operator", description: "Serve the operator tools to an MCP client over standard input and output, attached to a running World.") { attach, checkout, installRoot, buildSource };
+        var command = new Command(name: "operator", description: "Serve the operator tools to an MCP client over standard input and output, attached to a running World.") { attach, checkout, toolTimeout, installRoot, buildSource };
 
         command.Detail(detail: """
             MCP 2026-07-28; the initialize handshake of earlier revisions is answered too. Standard output carries the
@@ -451,15 +458,20 @@ public static class McpCommand {
             if ((result.GetResult(option: installRoot) is { Implicit: false }) != (result.GetResult(option: buildSource) is { Implicit: false })) {
                 result.AddError(errorMessage: "--install-root and --build-source are paired.");
             }
+            if (result.GetValue(option: toolTimeout) is <= 0) {
+                result.AddError(errorMessage: "--tool-timeout is a positive number of seconds.");
+            }
         });
         command.SetAction(action: (parse, cancellationToken) => HostAsync(cancellationToken: cancellationToken, serve: token => {
+            var clientTimeout = ((parse.GetValue(option: toolTimeout) is { } seconds) ? TimeSpan.FromSeconds(value: seconds) : (TimeSpan?)null);
+
             if ((parse.GetValue(option: installRoot) is { } install) && (parse.GetValue(option: buildSource) is { } build)) {
                 // The front, every worker and each build's activation share the install root's adapter log.
                 Puck.Mcp.AdapterLog.Configure(installRoot: install);
 
-                return FrontAsync(attachmentPath: parse.GetValue(option: attach), buildSource: build, cancellationToken: token, checkoutPath: parse.GetValue(option: checkout), installRoot: install);
+                return FrontAsync(attachmentPath: parse.GetValue(option: attach), buildSource: build, cancellationToken: token, checkoutPath: parse.GetValue(option: checkout), installRoot: install, toolTimeout: clientTimeout);
             }
-            return ServeAsync(attachmentPath: parse.GetValue(option: attach), cancellationToken: token, checkoutPath: parse.GetValue(option: checkout));
+            return ServeAsync(attachmentPath: parse.GetValue(option: attach), cancellationToken: token, checkoutPath: parse.GetValue(option: checkout), toolTimeout: clientTimeout);
         }));
         return command;
     }

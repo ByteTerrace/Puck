@@ -46,11 +46,12 @@ public sealed class OperatorStdioLawTests {
             Assert.Equal(17, tools.Count);
             foreach (var tool in tools.Select(item => item.ProtocolTool)) {
                 var hints = tool.Annotations!;
-                var readOnly = (tool.Name is "puck_worlds" or "puck_world_start_wait" or "puck_compile" or "puck_library" or "puck_agents" or "puck_agent_status" or "puck_agent_stats" or "puck_agent_wait");
+                var readOnly = (tool.Name is "puck_worlds" or "puck_compile" or "puck_library" or "puck_agents" or "puck_agent_status" or "puck_agent_stats" or "puck_agent_wait");
 
                 Assert.False(string.IsNullOrWhiteSpace(tool.Title), tool.Name);
                 Assert.Equal(readOnly, hints.ReadOnlyHint);
-                Assert.Equal(readOnly, hints.IdempotentHint);
+                // A wait may cancel what it waits for, so it is not read-only, but waiting or cancelling twice changes nothing more.
+                Assert.Equal(readOnly || (tool.Name == "puck_wait"), hints.IdempotentHint);
                 Assert.Equal(tool.Name is "puck_world_stop" or "puck_exec" or "puck_agent_start" or "puck_agent_relay" or "puck_agent_send" or "puck_agent_stop", hints.DestructiveHint);
                 Assert.Equal(tool.Name is "puck_world_start" or "puck_exec" or "puck_test" or "puck_agents" or "puck_agent_start" or "puck_agent_relay" or "puck_agent_send", hints.OpenWorldHint);
             }
@@ -70,7 +71,7 @@ public sealed class OperatorStdioLawTests {
                 Assert.Contains("world from puck_worlds", descriptions[tool]);
                 Assert.Contains("inspect state before retrying", descriptions[tool]);
             }
-            foreach (var tool in new[] { "puck_worlds", "puck_world_start", "puck_world_start_wait", "puck_world_stop" }) {
+            foreach (var tool in new[] { "puck_worlds", "puck_world_start", "puck_wait", "puck_world_stop" }) {
                 Assert.Contains("across adapter updates", descriptions[tool]);
             }
             Assert.Contains("event log", descriptions["puck_worlds"]);
@@ -155,7 +156,8 @@ public sealed class OperatorStdioLawTests {
     }
 
     [Theory]
-    [InlineData("puck_world_start_wait", false, true)]
+    [InlineData("puck_world_start", false, true)]
+    [InlineData("puck_wait", false, true)]
     [InlineData("puck_agent_wait", false, true)]
     [InlineData("puck_agent_wait", false, false)]
     [InlineData("puck_agent_wait", true, true)]
@@ -198,12 +200,16 @@ public sealed class OperatorStdioLawTests {
             _ = await wire.RequestAsync(1, "server/discover");
             var arguments = new JsonObject();
 
-            if (tool == "puck_world_start_wait") {
+            if (tool == "puck_world_start") {
+                arguments["document"] = "worlds/fixture";
+            } else if (tool == "puck_wait") {
+                // A start that answers at once is pending; the wait on its operation reports progress while it runs.
                 var started = await wire.RequestAsync(2, "tools/call", new() {
-                    ["name"] = "puck_world_start", ["arguments"] = new JsonObject { ["document"] = "worlds/fixture" },
+                    ["name"] = "puck_world_start", ["arguments"] = new JsonObject { ["document"] = "worlds/fixture", ["waitMs"] = 0 },
                 });
 
-                arguments["startId"] = started.GetProperty("structuredContent").GetProperty("startId").GetString();
+                Assert.Equal("pending", started.GetProperty("structuredContent").GetProperty("status").GetString());
+                arguments["operationId"] = started.GetProperty("structuredContent").GetProperty("operationId").GetString();
             } else if (tool == "puck_test") { arguments["source"] = "fixture"; }
             else { arguments["id"] = "r"; }
             var progress = JsonNode.Parse(front ? "42" : "\"ticket\"")!;
@@ -259,11 +265,12 @@ public sealed class OperatorStdioLawTests {
                     Assert.False(output.GetProperty("properties").GetProperty("inner").TryGetProperty("additionalProperties", out _));
                 }
                 if (tools["puck_agent_stats"].InputSchema.GetProperty("properties").EnumerateObject().Any()) { Assert.Fail("stats takes no arguments."); }
-                var wait = tools["puck_agent_wait"].InputSchema.GetProperty("properties").GetProperty("timeoutMs");
+                var wait = tools["puck_agent_wait"].InputSchema.GetProperty("properties").GetProperty("waitMs");
 
-                Assert.Equal(1, wait.GetProperty("minimum").GetInt32());
-                Assert.Equal(20_000, wait.GetProperty("default").GetInt32());
-                Assert.Equal(120_000, wait.GetProperty("maximum").GetInt32());
+                // The wait's default is the call's window, which the client-facing endpoint decides, so none is advertised.
+                Assert.Equal(0, wait.GetProperty("minimum").GetInt32());
+                Assert.False(wait.TryGetProperty("default", out _));
+                Assert.Equal(3_600_000, wait.GetProperty("maximum").GetInt32());
                 Assert.Equal(["cli", "prompt"], tools["puck_agent_start"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
                 Assert.Equal(["id", "cli"], tools["puck_agent_relay"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
                 foreach (var name in new[] { "puck_agent_start", "puck_agent_relay" }) {
@@ -317,8 +324,9 @@ public sealed class OperatorStdioLawTests {
             Assert.Equal("one start codex write branch HEAD~1 m high r 5 --flag,two words", Text(start));
             Assert.Equal("r", start.StructuredContent!.Value.GetProperty("id").GetString());
             Volatile.Write(ref version, "two");
-            Assert.Equal("two wait r 20000", Text(await Call("puck_agent_wait", new() { ["id"] = "r" })));
-            Assert.Equal("two wait r 120000", Text(await Call("puck_agent_wait", new() { ["id"] = "r", ["timeoutMs"] = 120000 })));
+            // A client that names nothing the adapter knows waits 55 s for a call; the front's window is that less its margin.
+            Assert.Equal("two wait r 49500", Text(await Call("puck_agent_wait", new() { ["id"] = "r" })));
+            Assert.Equal("two wait r 120000", Text(await Call("puck_agent_wait", new() { ["id"] = "r", ["waitMs"] = 120000 })));
             var status = await Call("puck_agent_status", new() { ["id"] = "r" });
 
             Assert.Equal("two status r", Text(status));
@@ -347,8 +355,8 @@ public sealed class OperatorStdioLawTests {
             Assert.Null(refused.StructuredContent);
             Assert.Equal("no run", Text(refused));
             foreach (var invalid in new[] {
-                Call("puck_agent_wait", new() { ["id"] = "r", ["timeoutMs"] = 120001 }),
-                Call("puck_agent_wait", new() { ["id"] = "r", ["timeoutMs"] = 0 }),
+                Call("puck_agent_wait", new() { ["id"] = "r", ["waitMs"] = 3_600_001 }),
+                Call("puck_agent_wait", new() { ["id"] = "r", ["waitMs"] = -1 }),
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["worktree"] = ".", ["newWorktree"] = "x" }),
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["base"] = "HEAD" }),
                 Call("puck_agent_send", new() { ["id"] = "r" }),

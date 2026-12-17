@@ -13,12 +13,22 @@ namespace Puck.Mcp;
 /// World's own attachment, opened when there is none, and never falls back to another; naming a World does not change
 /// the current one. A closed attachment is dropped, and the next call attaches again; the call that found it closed is
 /// reported, never replayed. Every attachment it opens runs its connect, handshake and call deadlines on
-/// <paramref name="clock"/>.
+/// <paramref name="clock"/>. Each World's attachment is one ordered lane: work on it runs one at a time in the order it
+/// arrived, and work on one World never waits behind another World's.
 /// </summary>
 internal sealed class OperatorAttachment(string target, TimeProvider clock) : IDisposable {
     private const string CapabilityPattern = "puck-control-*.json";
 
+    // One World's attachment and the operation that holds it, which work queued behind it names.
+    private sealed class Lane {
+        public readonly SemaphoreSlim Gate = new(initialCount: 1, maxCount: 1);
+        public volatile string? Holder;
+    }
+
     private readonly ConcurrentDictionary<string, LocalControlClient> m_clients = new(comparer: StringComparer.Ordinal);
+    [SideTable(reason: "attaches each attachment's ordered lane, which no code derives from the attachment")]
+    private readonly System.Runtime.CompilerServices.ConditionalWeakTable<LocalControlClient, Lane> m_lanes = [];
+    // Guards attaching and discovery, never a call's work.
     private readonly SemaphoreSlim m_gate = new(initialCount: 1, maxCount: 1);
 
     private volatile string? m_current;
@@ -48,8 +58,8 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
 
         return [.. Discover().Select(selector: entry => (entry.Info, (string.Equals(a: entry.Info.Id, b: current, comparisonType: StringComparison.Ordinal) && m_clients.TryGetValue(key: entry.Info.Id, value: out var client) && !client.IsClosed)))];
     }
-    /// <summary>Runs one call on a live attachment, opening one when there is none or the host has hung up. Calls are
-    /// serialized, so a call that closes its attachment has dropped it before the next call attaches.</summary>
+    /// <summary>Runs one call on a live attachment, opening one when there is none or the host has hung up, in that
+    /// World's lane.</summary>
     /// <param name="world">The World the call names, by attachment id or process id; <see langword="null"/> runs it on
     /// the current attachment.</param>
     /// <param name="call">The operation to run on the attachment.</param>
@@ -57,24 +67,50 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
     /// <param name="cancellationToken">Cancels waiting, attaching and the call.</param>
     /// <returns>The call's result, or the refusal.</returns>
     public async Task<TResult> RunAsync<TResult>(string? world, Func<LocalControlClient, CancellationToken, Task<TResult>> call, Func<string, TResult> refuse, CancellationToken cancellationToken) {
+        var (client, refusal) = await ResolveAsync(cancellationToken: cancellationToken, world: world).ConfigureAwait(continueOnCapturedContext: false);
+
+        return ((client is null)
+            ? refuse(refusal!)
+            : await RunOnAsync(call: call, cancellationToken: cancellationToken, client: client).ConfigureAwait(continueOnCapturedContext: false));
+    }
+    /// <summary>Finds the attachment a call reaches, opening it when there is none or the host has hung up; nothing is
+    /// dispatched.</summary>
+    /// <param name="world">The World the call names, or <see langword="null"/> for the current one.</param>
+    /// <param name="cancellationToken">Cancels attaching.</param>
+    /// <returns>The attachment, or why there is none.</returns>
+    public async Task<(LocalControlClient? Client, string? Refusal)> ResolveAsync(string? world, CancellationToken cancellationToken) {
         await m_gate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
         try {
-            var (client, refusal) = await AttachAsync(world: world, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-
-            if (client is null) {
-                return refuse(refusal!);
-            }
-
-            try {
-                return await call(client, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            } finally {
-                if (client.IsClosed) {
-                    Forget(client: client);
-                }
-            }
+            return await AttachAsync(world: world, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         } finally {
             m_gate.Release();
+        }
+    }
+    /// <summary>Runs one call on an attachment once the work ahead of it in that World's lane has ended.</summary>
+    /// <param name="client">The attachment.</param>
+    /// <param name="call">The work.</param>
+    /// <param name="cancellationToken">Cancels waiting for the lane and the work.</param>
+    /// <param name="holder">The operation the work is, which work queued behind it names, or <see langword="null"/>.</param>
+    /// <param name="queued">Told the operation ahead (or <see langword="null"/> for unnamed work) when the work must
+    /// wait for the lane.</param>
+    /// <returns>The work's result.</returns>
+    public async Task<TResult> RunOnAsync<TResult>(LocalControlClient client, Func<LocalControlClient, CancellationToken, Task<TResult>> call, CancellationToken cancellationToken, string? holder = null, Action<string?>? queued = null) {
+        var lane = m_lanes.GetValue(key: client, createValueCallback: static _ => new Lane());
+
+        if (!await lane.Gate.WaitAsync(millisecondsTimeout: 0, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false)) {
+            queued?.Invoke(obj: lane.Holder);
+            await lane.Gate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        }
+        lane.Holder = holder;
+        try {
+            return await call(client, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        } finally {
+            lane.Holder = null;
+            lane.Gate.Release();
+            if (client.IsClosed) {
+                Forget(client: client);
+            }
         }
     }
 

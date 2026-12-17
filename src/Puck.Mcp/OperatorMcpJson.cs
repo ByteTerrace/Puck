@@ -30,7 +30,8 @@ internal readonly record struct OperatorMcpCommandResult(
 internal readonly record struct OperatorMcpWorld(string AttachmentId, int ProcessId, string? Document, DateTimeOffset StartedUtc);
 // What a console-backed result names of the World it reached, only when the call did not name one itself: the two ids a
 // later call can name. The document and start time are puck_worlds' and puck_world_start's to report.
-internal readonly record struct OperatorMcpWorldRef(string AttachmentId, int ProcessId);
+// A booting World has a process before it has an attachment, so an operation's World may name the process alone.
+internal readonly record struct OperatorMcpWorldRef(string? AttachmentId, int ProcessId);
 // One World puck_worlds lists: a running World that publishes an attachment, or one this adapter started that runs but
 // answers on none (unreachable), which has no attachment file to read its start time from.
 internal readonly record struct OperatorMcpListedWorld(
@@ -42,12 +43,13 @@ internal readonly record struct OperatorMcpListedWorld(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Started,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unreachable
 );
-// A start puck_worlds lists while it is pending: where it is and how long it has run.
-internal readonly record struct OperatorMcpPendingStart(string StartId, string Stage, int ElapsedSeconds);
+// An operation puck_worlds lists: every pending one, then the few most recently ended, each with what it is, what it does,
+// where it is (pending) or how it ended, how long since it was admitted, and the World it reached when known.
+internal readonly record struct OperatorMcpOperationEntry(string OperationId, string Kind, string Summary, string Status, string? Stage, int ElapsedSeconds, OperatorMcpWorldRef? World);
 // The adapter that answered: its process, the build it runs, where that build is installed, and its event log.
 internal readonly record struct OperatorMcpAdapter(int ProcessId, string ModuleId, string Directory, string? Log);
 // What puck_worlds answers: the session's whole view of its Worlds.
-internal readonly record struct OperatorMcpWorldList(OperatorMcpListedWorld[] Worlds, OperatorMcpPendingStart[] Starts, OperatorMcpAdapter Adapter);
+internal readonly record struct OperatorMcpWorldList(OperatorMcpListedWorld[] Worlds, OperatorMcpOperationEntry[] Operations, OperatorMcpAdapter Adapter);
 // What puck_world_start and puck_world_stop answer: the World and the files its run keeps.
 internal readonly record struct OperatorMcpWorldRun(
     string Status,
@@ -63,7 +65,7 @@ internal readonly record struct OperatorMcpWorldRun(
     int? ExitCode,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Killed,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool LeaseReleased,
-    string? StartId,
+    string? OperationId,
     string? Stage,
     int? ElapsedSeconds
 );

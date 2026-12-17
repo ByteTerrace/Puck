@@ -6,7 +6,9 @@
                 "-ExecutionPolicy",
                 "Bypass",
                 "-File",
-                "build/mcp/puck-mcp.ps1"
+                "build/mcp/puck-mcp.ps1",
+                "--tool-timeout",
+                "3600"
             ],
             "command": "pwsh"
         }

@@ -2,8 +2,8 @@
   "mcpServers": {
     "operator": {
       "command": "pwsh",
-      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "& (Join-Path (git rev-parse --show-toplevel) 'build/mcp/puck-mcp.ps1')"],
-      "timeoutSeconds": 600
+      "args": ["-NoProfile", "-ExecutionPolicy", "Bypass", "-Command", "& (Join-Path (git rev-parse --show-toplevel) 'build/mcp/puck-mcp.ps1') --tool-timeout 3600"],
+      "timeoutSeconds": 3600
     }
   }
 }
