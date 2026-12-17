@@ -1,0 +1,24 @@
+namespace Puck.SdfVm;
+
+/// <summary>What a residency's views wait on (<see cref="SdfWorldResidency.Wait"/>), coarsely.</summary>
+public enum SdfResidencyWaitKind {
+    /// <summary>The frame's content: its source's capture or program, or the tables built from them.</summary>
+    Content,
+    /// <summary>The pipelines a driver translates its kernels into, which takes seconds each with its cache cold.</summary>
+    Shaders,
+    /// <summary>The meshes of the groups a view sees, which a first start bakes and a later start reads back.</summary>
+    Shapes,
+    /// <summary>The residency's waking from parked.</summary>
+    Waking,
+    /// <summary>The convergence of its lighting.</summary>
+    Lighting,
+}
+
+/// <summary>What a residency's views wait on, and how far it has come where that can be known.</summary>
+/// <param name="Kind">What they wait on.</param>
+/// <param name="Built">For <see cref="SdfResidencyWaitKind.Shaders"/>, how many of <paramref name="Total"/> pipelines
+/// are built.</param>
+/// <param name="Total">For <see cref="SdfResidencyWaitKind.Shaders"/>, how many pipelines the residency leases.</param>
+/// <param name="Owed">For <see cref="SdfResidencyWaitKind.Shapes"/>, how many mesh groups still owe the frame
+/// (<see cref="SdfMeshPathBake.OwedGroups"/>).</param>
+public readonly record struct SdfResidencyWait(SdfResidencyWaitKind Kind, int Built = 0, int Total = 0, int Owed = 0);

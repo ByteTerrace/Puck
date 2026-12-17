@@ -314,6 +314,7 @@ public static class LauncherServiceRegistration {
         services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>(), measurement: () => sp.GetService<IMeasurementState>()));
         services.AddSingleton<ICommandModule, HostFrameCommandModule>();
         services.TryAddSingleton<HostLoop>();
+        services.TryAddSingleton(implementationFactory: static sp => new HostWaitScreen(processStart: Puck.Abstractions.ProcessClock.StartTimestamp, time: sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<WindowHostPresentation>();
         services.AddHostedService<LauncherWindowHostedService>();
         AddStandardInputReader(services: services);

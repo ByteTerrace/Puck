@@ -26,5 +26,7 @@
         <ProjectReference Include="../Puck.Confinement/Puck.Confinement.csproj" />
         <ProjectReference Include="../Puck.Hosting/Puck.Hosting.csproj" />
         <ProjectReference Include="../Puck.Input/Puck.Input.csproj" />
+        <!-- The wait screen draws its words from the engine's shipped mono face (HostWaitScreen). -->
+        <ProjectReference Include="../Puck.Text/Puck.Text.csproj" />
     </ItemGroup>
 </Project>

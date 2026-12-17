@@ -516,6 +516,29 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 : (((m_tables is null) && StandsParked)
                     ? $"residency '{Name}' is parked: it gave its tables back and builds them again when a render or the sight wants it"
                     : m_pipelines.Describe()))));
+    /// <summary>Gets what the residency's views wait on, coarsely, for a host to tell its player while nothing current
+    /// shows: the pipelines a cold driver is still translating, with how many are built; the frame's content (its source's
+    /// capture or program, or its tables); the visible floors of its meshes, with how many groups still owe the frame;
+    /// its waking; or its lighting. Read on the frame thread; never waits.</summary>
+    public SdfResidencyWait Wait {
+        get {
+            var (built, total) = m_pipelines.Progress;
+
+            if (((m_tables is null) && (built < total)) || ((m_tables is not null) && (m_pipelineWaiting is not null))) {
+                return new SdfResidencyWait(Kind: SdfResidencyWaitKind.Shaders, Built: built, Total: total);
+            }
+            if ((m_frame is null) || (m_tables is null) || (SourceWaiting is not null)) {
+                return new SdfResidencyWait(Kind: SdfResidencyWaitKind.Content);
+            }
+            if (HoldingCut || MeshesFirstArriving) {
+                return new SdfResidencyWait(Kind: SdfResidencyWaitKind.Shapes, Owed: MeshPathBake.OwedGroups);
+            }
+
+            return new SdfResidencyWait(Kind: ((Waking is not null)
+                ? SdfResidencyWaitKind.Waking
+                : (LightingPending ? SdfResidencyWaitKind.Lighting : SdfResidencyWaitKind.Content)));
+        }
+    }
     /// <summary>Gets why the residency cannot become ready until something it is built from changes, or
     /// <see langword="null"/> while it is ready or what it waits on is still building: the refused build of its tables
     /// (the device, the kernels, its options or a reload retries it) or a refused pipeline its frame waits on (a kernel reload or a device loss builds it again), naming the failure. A refusal is never waited out:

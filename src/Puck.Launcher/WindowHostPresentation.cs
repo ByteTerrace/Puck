@@ -32,6 +32,7 @@ public sealed class WindowHostPresentation {
     private readonly TerminalControl m_terminal;
     private readonly TimeProvider m_time;
     private readonly HostFrameTimeline m_timeline;
+    private readonly HostWaitScreen m_waitScreen;
     private readonly INativeWindowFactory m_windowFactory;
     private readonly HostWindowPlacement m_windowPlacement;
     // Whether a produced surface asked to replace what the display shows (Surface.ReplacesShown) and no presenter has yet
@@ -60,11 +61,13 @@ public sealed class WindowHostPresentation {
         IEnumerable<GpuCreationFaults> faults,
         IEnumerable<GpuFrameCapture> gpuCaptures,
         TimeProvider time,
-        HostFrameTimeline timeline
+        HostFrameTimeline timeline,
+        HostWaitScreen waitScreen
     ) {
         ArgumentNullException.ThrowIfNull(applicationLifetime);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(timeline);
+        ArgumentNullException.ThrowIfNull(waitScreen);
         ArgumentNullException.ThrowIfNull(bufferedOutput);
         ArgumentNullException.ThrowIfNull(captureControllers);
         ArgumentNullException.ThrowIfNull(externalClocks);
@@ -115,6 +118,7 @@ public sealed class WindowHostPresentation {
         m_rootHostContext = rootHostContext;
         m_time = time;
         m_timeline = timeline;
+        m_waitScreen = waitScreen;
         m_simulation = LauncherHostLoop.SingleOrDefault(
             items: simulations,
             name: nameof(IFixedStepSimulation),
@@ -254,6 +258,15 @@ public sealed class WindowHostPresentation {
                 // Console lines drain on this thread, so a placement verb reaches the window through this door and its
                 // resize arrives in window.Width/Height below exactly as a drag of the window's edge does.
                 m_windowPlacement.Attach(window: window);
+                // The window's first frame is the wait screen, before the root produces one, which on a first start waits
+                // for its pipelines and shapes; a device lost meanwhile is found and recovered by the first frame below.
+                if (window.IsOpen && (window.Width > 0) && (window.Height > 0)) {
+                    try {
+                        m_presenter.BeginFrame(height: window.Height, width: window.Width);
+                        _ = m_presenter.Present(surface: m_waitScreen.Open(height: window.Height, root: m_root, width: window.Width).ReplacingShown());
+                    } catch (DeviceLostException) {
+                    }
+                }
 
                 var frequency = m_time.TimestampFrequency;
                 // Display-aware presentation pacing. Active signal timing and explicit VRR capabilities are independent
@@ -585,9 +598,16 @@ public sealed class WindowHostPresentation {
                                 ) { UnboundedPresentation = unbounded };
                                 // A locked tick owes a rendered frame before the next tick may advance.
                                 var produced = m_timeline.Produce(root: m_root, context: in frameContext);
-                                var surface = (m_replacementOwed ? produced.Surface.ReplacingShown() : produced.Surface);
+                                // What the display shows: the root's surface while its frames show a current or changing
+                                // image, else the wait screen (HostWaitScreen), which replaces whatever stood before it.
+                                // A replacement still owed redraws a standing wait screen at once.
+                                var owed = (m_replacementOwed || produced.Surface.ReplacesShown);
+                                var shown = (presents
+                                    ? m_waitScreen.Choose(height: height, produced: in produced, replace: owed, root: m_root, width: width)
+                                    : produced.Surface);
+                                var surface = (owed ? shown.ReplacingShown() : shown);
 
-                                m_replacementOwed = surface.ReplacesShown;
+                                m_replacementOwed = owed;
 
                                 holdingTick = (tickLocked && HostLoop.HoldsTick(hasSimulation: iteration.HasSimulation, completion: produced.Render.Completion));
 
@@ -599,7 +619,7 @@ public sealed class WindowHostPresentation {
                                 m_capture?.Capture(
                                     context: in renderedContext,
                                     readback: m_presentReadback,
-                                    surface: surface
+                                    surface: produced.Surface
                                 );
 
                                 // The presenter's one answer, whether a frame reached the swap chain, settles both the

@@ -990,7 +990,7 @@
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Shaders": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",
-          "Puck.Cli.Tools": "[1.0.0, )",
+          "Puck.Cli.Tools": "[0.1.0-alpha, )",
           "Puck.Cli.Worktrees": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )"
         }
@@ -1400,6 +1400,7 @@
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Input": "[0.1.0-alpha, )",
+          "ByteTerrace.Puck.Text": "[0.1.0-alpha, )",
           "Microsoft.Extensions.Hosting": "[11.*, )"
         }
       },

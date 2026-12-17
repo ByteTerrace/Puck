@@ -385,9 +385,7 @@ public static class WorldRenderRoot {
 
         var viewports = sp.GetService<WorldSeatViewports>();
 
-        iterations.Attach(bakes: binder, probe: probe, presented: () => ((viewports is null)
-            ? null
-            : probe.Views?.FindPicker(instance: (viewports.Seat(slot: 0).RenderInstance ?? WorldViewGraphs.WorldInstance))?.View?.Residency));
+        iterations.Attach(bakes: binder, probe: probe, presented: () => WorldSeatResidency(probe: probe, viewports: viewports));
         // Dynamic resolution reads the views' GPU frame time, the presenter's present timing, resolved on the first frame
         // it reads it, and the views' counted march steps.
         frameSource.FrameLoad = new WorldFrameLoadSource(
@@ -409,15 +407,48 @@ public static class WorldRenderRoot {
         );
 
         ProcessClock.Mark(name: "root");
-        return new WorldPresentationRoot(root, client, frameSource, iterations, device, pipelines.RetiredBuilds, allowance);
+        return new WorldPresentationRoot(root, client, frameSource, iterations, device, pipelines.RetiredBuilds, allowance, waitingOn: () => (WorldSeatResidency(probe: probe, viewports: viewports) ?? residency));
     }
+
+    // The residency the first seat's view renders through now, the world's own or a routed scene's, or null where no seat
+    // views are composed.
+    private static SdfWorldResidency? WorldSeatResidency(WorldRenderProbe probe, WorldSeatViewports? viewports) => ((viewports is null)
+        ? null
+        : probe.Views?.FindPicker(instance: (viewports.Seat(slot: 0).RenderInstance ?? WorldViewGraphs.WorldInstance))?.View?.Residency);
 
     // All graph consumers see the clock of the snapshot the client actually received, including after replay
     // restoration or a paused boot. Host pump elapsed time is only a scheduling coordinate. The tick a capture names is
     // the one the frame shows: a seat presented in another world shows that world's delivered tick, not the boot
     // world's. Each produced frame advances the edit loops the World times, just before the host presents it.
-    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance) : IRenderRoot, ICaptureRequestTarget {
+    // The wait the root describes to the host's wait screen while nothing current shows reads the residency the first
+    // seat's view renders through (waitingOn), in a player's words.
+    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance, Func<SdfWorldResidency> waitingOn) : IRenderRoot, ICaptureRequestTarget {
+        // The most mesh groups seen owing the frame since the shapes wait began, which the groups still owing are counted
+        // down from; zero outside a shapes wait.
+        private int m_shapesOwedPeak;
+
         public string? PendingCapturePath => root.PendingCapturePath;
+
+        public HostWait DescribeWait() {
+            var wait = waitingOn().Wait;
+
+            if (wait.Kind != SdfResidencyWaitKind.Shapes) { m_shapesOwedPeak = 0; }
+
+            switch (wait.Kind) {
+                case SdfResidencyWaitKind.Shaders:
+                    return new HostWait(Activity: "Preparing shaders for this device", Done: wait.Built, Total: wait.Total, FirstStartWork: true);
+                case SdfResidencyWaitKind.Shapes:
+                    m_shapesOwedPeak = Math.Max(val1: m_shapesOwedPeak, val2: wait.Owed);
+
+                    return new HostWait(Activity: "Building the world's shapes", Done: (m_shapesOwedPeak - wait.Owed), Total: m_shapesOwedPeak, FirstStartWork: true);
+                case SdfResidencyWaitKind.Waking:
+                    return new HostWait(Activity: "Waking the world");
+                case SdfResidencyWaitKind.Lighting:
+                    return new HostWait(Activity: "Lighting the world");
+                default:
+                    return new HostWait(Activity: "Building the world");
+            }
+        }
 
         public void RequestCapture(FrameCaptureRequest request) => root.RequestCapture(request: request);
         public void Dispose() => root.Dispose();

@@ -716,6 +716,11 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         presentationOverride: presentationOverride,
         listenOverride: parseResult.GetValue(option: listenOption)
     );
+    // A window opens on its wait screen (HostWaitScreen), whose glyphs are made while the services and the render root
+    // compose, so they are ready when it opens.
+    if (hostSettings.Presentation == WorldHostPresentation.Windowed) {
+        _ = HostWaitGlyphs.Prepare();
+    }
     if (parseResult.GetValue(option: unboundedOption)) {
         if (hostSettings.Headless || hostSettings.Offscreen || (presentModeOverride is not (null or PresentMode.Immediate))) {
             Console.Error.WriteLine(value: "--unbounded-presentation requires a window with immediate presentation.");
