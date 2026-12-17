@@ -559,6 +559,21 @@ elapsed seconds every five seconds through `notifications/progress` when the
 request includes `_meta.progressToken`. A wait answers within its
 [window](#waiting-for-an-operation) while the work continues.
 
+### What an agent reads before it calls anything
+
+A client puts every tool definition and the server's instructions in its
+agent's context whether or not the agent calls a tool, and Codex repeats the
+instructions beside each one. Definitions therefore say what a tool is for, when
+to use it instead of something else, and what prevents a mistake agents made; a
+parameter says what its name and schema do not. Defaults, ranges, formats and
+consequences are in the tables below. Every answer reaches a client twice, as
+structured content and as text, because some clients read only one of them:
+Claude Code has shown its agent the structured content, and Antigravity the
+text. An answer is therefore kept small by leaving out what was not asked for,
+never by dropping a channel. `McpInteropTests` bounds the list and its largest
+tool, and `AgentReplyBudgetLawTests` the default answers of a store with
+hundreds of runs.
+
 ### Coding agents
 
 The local stdio Operator offers these tools when it has a checkout. They use
@@ -569,15 +584,15 @@ The session owns no agent runs. Closing it leaves them running.
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `puck_agents` | Optional `clis` array of CLI names (`claude`, `codex`, `agy`). Omit or pass an empty array to probe all three. | The probe's `machine` (with `gpuMemoryUsedGb` null if above `gpuMemoryGb`), `clis` (including each CLI's resolved repository `default`), `runs.store` and `runs.running`, plus every brief status in `runs.all`, oldest first. The filter applies only to the CLI reports. Text names each run on one line; messages stay in `runs.all`. |
-| `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (see below). | Returns the run's status as soon as the supervisor starts. Keep the `id` for later calls. |
-| `puck_agent_relay` | Required `id` and **cli**. Optional `model`, `effort`, `name` (next run id), `note`, `timeoutMinutes` and `args`. Optional plan: `then` (array of `cli[:model[:effort]]` legs after the next one), `cycle` (repeat the plan; requires `maxLegs`) and `maxLegs` (2 or more, the first leg included). | Returns the source run's full status with its relay. The next run takes over the same worktree and branch. |
+| `puck_agents` | Optional `clis` array of CLI names (`claude`, `codex`, `agy`; omitted or empty probes all three), `models` (list each CLI's models) and `before` (a run id: answer `runs` alone, with the page older than it). | The probe's `machine` (with `gpuMemoryUsedGb` null if above `gpuMemoryGb`), `clis` (including each CLI's resolved repository `default`) and `runs`: the `store`, every `running` run, the eight newest of the rest in `recent`, how many are `older`, and the id to pass as `before` for them. Each run is a brief. `clis` does not filter the runs. |
+| `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (see below). | A receipt as soon as the supervisor starts. Keep the `id` for later calls. |
+| `puck_agent_relay` | Required `id` and **cli**. Optional `model`, `effort`, `name` (next run id), `note`, `timeoutMinutes` and `args`. Optional plan: `then` (array of `cli[:model[:effort]]` legs after the next one), `cycle` (repeat the plan; requires `maxLegs`) and `maxLegs` (2 or more, the first leg included). | The source run's receipt, whose `relay` names the next leg. The next run takes over the same worktree and branch. |
 | `puck_agent_status` | Required `id`. | Full status of the latest turn. |
-| `puck_agent_stats` | None. | `puck agents stats --json` with each run in `runs` and totals by CLI, model and effort in `groups`. `tokens` gives fresh input, cache writes, cache reads and output (reasoning included) apart, null for a class the CLI does not report; a group sums the runs that report each class and counts in `unreportedUsageRuns` those that reported none. A turn's end keeps its commit range's figures, so removing the worktree or branch afterwards erases nothing. Text is one line per group. Read-only. |
-| `puck_agent_wait` | Required `id`. Optional `waitMs` (0–3600000; default the call's [window](#waiting-for-an-operation)). | Full status the moment the turn ends, or when the wait ends first. If `state` is `running`, wait again with the same id. |
+| `puck_agent_stats` | Optional `runs` (answer a page of the runs instead of the totals) and, with it, `before` (a run id: the page older than it). | Totals by CLI, model and effort in `groups`; or ten runs, newest first, in `runs`, with how many are `older` and the id to pass as `before`. `tokens` gives fresh input, cache writes, cache reads and output (reasoning included) apart, null for a class the CLI does not report; a group sums the runs that report each class and counts in `unreportedUsageRuns` those that reported none. A turn's end keeps its commit range's figures, so removing the worktree or branch afterwards erases nothing. Read-only. |
+| `puck_agent_wait` | Required `id`. Optional `waitMs` (0–3600000; default the call's [window](#waiting-for-an-operation)). | A receipt the moment the turn ends, with the agent's whole last `message` and any `error`, or without them when the wait ends first. If `state` is `running`, wait again with the same id. |
 | `puck_wait` | `relay` set to any leg id, optional `waitMs`. | Follows the entire relay. A completed wait returns the [CLI answer](../../docs/reference/cli.md#puck-agents-waitwait-for-a-turn-or-a-relay) in `relay`, including `legs`, `reason`, `state`, `next` and `exitCode`. A pending wait is an operation. Repeating the leg id joins this session's outstanding wait. Cancelling that operation leaves the relay alone. |
-| `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Continues the same session after the turn ends. Requires the worktree to exist. Settles any queued hand-off first and refuses to resume while the relay is busy. |
-| `puck_agent_stop` | Required `id`. | Records `stopped`, ends the process tree and holds a queued relay. The supervisor also checks for a stop every five seconds. Send and relay can refuse until the processes exit. Completed turns, worktrees and logs are kept. |
+| `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | A receipt. Continues the same session after the turn ends. Requires the worktree to exist. Settles any queued hand-off first and refuses to resume while the relay is busy. |
+| `puck_agent_stop` | Required `id`. | A receipt. Records `stopped`, ends the process tree and holds a queued relay. The supervisor also checks for a stop every five seconds. Send and relay can refuse until the processes exit. Completed turns, worktrees and logs are kept. |
 
 Turns have no time limit by default. An explicit `timeoutMinutes` includes
 prompt delivery and bounds the requested turn or the first turn of each leg a plan launches. A later
@@ -590,19 +605,30 @@ Only the caller judges whether a long quiet warrants stopping the turn.
 When `model` or `effort` is omitted on `puck_agent_start` or
 `puck_agent_relay`, the run resolves the repository's default in
 `.agents/puck-agents.json` (its family's newest listed model at launch), else the
-CLI's configured default. Each status includes the CLI name, `id`, `worktree`, `turn` and `state`
-(`running`, `succeeded`, `failed`, `exhausted`, `stopped`, `timed-out` or `lost`), with activity,
-usage, errors and Git changes when available. Full status includes the latest
-`message`, the relay and log paths in `files`. A brief status skips Git, the
-relay and log paths and clips the message to 400 characters. A failed turn is a
-valid status. A refused operation returns `isError` with the reason in text.
+CLI's configured default. Every answer about a run names it by `id`, with its CLI, `turn`, `worktree` and `state`
+(`running`, `succeeded`, `failed`, `exhausted`, `stopped`, `timed-out` or `lost`).
+
+- **A brief** is a listing's line: those, with `quietMinutes` and the latest step
+  in `activity` while the turn runs, and `endedUtc` and a clipped `error` after it.
+- **A receipt** is a brief with `next`, the tool to call next, and `relay`, the
+  hand-off after the run: the `next` leg's id and whether it is still `waiting`,
+  or why it is `held`.
+- **The full status** (`puck_agent_status`) adds the model and effort, session,
+  usage and tokens, commits and uncommitted files, the whole message, the
+  relay's legs and log paths in `files`.
+
+A failed turn is a valid answer. An operation that was refused returns `isError`
+with text that begins `Refused:` or `Invalid argument:`, and changed nothing. Any other
+error (a worker lost during the call, a failure after the run was recorded)
+leaves the outcome unknown: look at `puck_agents` or `puck_agent_status` before
+retrying.
 
 The tools' output schemas are the CLI's: `OperatorAgents.Schemas` carries the
-schemas `AgentJson` exports from the records the CLI answers with (a status, a
-probe report, a stats report), and each answer's structured content is that
-record serialized by the same metadata, so a tool's schema and its answers
-cannot drift apart. The adapter removes `additionalProperties: false` as it
-does for every output schema.
+schemas `AgentJson` exports from the records the CLI answers with (a receipt, a
+status, a probe report, a stats answer), and each answer's structured content is
+that record serialized by the same metadata, so a tool's schema and its answers
+cannot drift apart. The adapter advertises their outline, as it does for every
+output schema (`McpOutput`).
 
 For start and relay, `args` is the argument list after `--` in
 [`puck agents`](../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs).
@@ -731,7 +757,8 @@ the `world-operator` skill's
 
 Each tool's arguments are declared once (`McpInput`, a list of `McpParameter`s): the declaration is both the input
 schema a client is shown and the parser that reads a call, so an argument the tool does not declare, a value its
-rule refuses and a missing required one are each refused by name, the same way for every tool. Every output schema leaves its objects open to members it does not name, and its values to ones its description does not list (`McpOutput`): a client keeps the tool list
+rule refuses and a missing required one are each refused by name, the same way for every tool. Every output schema names
+an answer's members one level deep and leaves its objects open to members it does not name, and its values to ones its description does not list (`McpOutput`): a client keeps the tool list
 it read at connect while the adapter activates newer builds under it, and a closed schema would make it refuse every
 answer from a build that added a member or a value. `world.reload` answers with its cost beside its verdict: one line per row
 that reached its authority with the reading's compile, load, text and delta times and the line's total, and one with

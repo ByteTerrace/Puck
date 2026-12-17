@@ -7,12 +7,16 @@ using Puck.Cli.Host;
 
 namespace Puck.Cli.Agents;
 
-/// <summary>What this machine offers an agent that would hand work to another.</summary>
+/// <summary>What this machine offers an agent that would hand work to another, and what is going on. A page of older
+/// runs holds the runs alone.</summary>
 /// <param name="Machine">The hardware and how busy it is.</param>
 /// <param name="Clis">Each coding-agent CLI read.</param>
 /// <param name="Runs">The runs of this repository, or <see langword="null"/> outside one.</param>
-public sealed record AgentProbeReport(AgentMachineReport Machine, IReadOnlyList<AgentCliReport> Clis,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentProbeRuns? Runs = null);
+public sealed record AgentProbeReport(
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentMachineReport? Machine = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentCliReport>? Clis = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentProbeRuns? Runs = null
+);
 
 /// <summary>This machine's hardware and load.</summary>
 /// <param name="Name">The machine's name.</param>
@@ -42,10 +46,11 @@ public sealed record AgentLease(string Lease, string Holder, int ProcessId);
 /// <param name="Path">Where it is.</param>
 /// <param name="Version">What its version report says.</param>
 /// <param name="SignedIn">Whether its sign-in report says it is signed in; <see langword="null"/> when the report failed.</param>
-/// <param name="Models">The models it lists, where it lists any.</param>
 /// <param name="Default">The repository's default for it, and what that resolves to now.</param>
-public sealed record AgentCliReport(string Name, string Product, bool Installed, string? Path, string? Version, bool? SignedIn,
-    IReadOnlyList<AgentModel>? Models, AgentDefaultReport? Default);
+/// <param name="Models">The models it lists, empty when it lists none; <see langword="null"/> unless the probe was asked
+/// for them.</param>
+public sealed record AgentCliReport(string Name, string Product, bool Installed, string? Path, string? Version, bool? SignedIn, AgentDefaultReport? Default,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentModel>? Models = null);
 
 /// <summary>The repository's default for a CLI, and what it resolves to now.</summary>
 /// <param name="Family">The model family it names.</param>
@@ -55,26 +60,20 @@ public sealed record AgentCliReport(string Name, string Product, bool Installed,
 /// <see langword="null"/>.</param>
 public sealed record AgentDefaultReport(string? Family, string? Model, string? Effort, string? Error = null);
 
-/// <summary>The runs of this repository a probe reports.</summary>
-/// <param name="Store">The run store.</param>
-/// <param name="Running">The runs whose latest turn is running.</param>
-/// <param name="All">Every run's brief status, oldest first, when asked for.</param>
-public sealed record AgentProbeRuns(string Store, IReadOnlyList<AgentRunPlace> Running,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull), Description(description: "Every run's brief status, oldest first; the Operator always includes it.")]
-    IReadOnlyList<AgentStatus>? All = null);
-
-/// <summary>Where a running run is.</summary>
-/// <param name="Id">The run.</param>
-/// <param name="Cli">Its CLI.</param>
-/// <param name="Worktree">Its worktree.</param>
-/// <param name="Machine">The machine it runs on.</param>
-public sealed record AgentRunPlace(string Id, AgentCli Cli, string Worktree, string Machine);
+/// <summary>The runs of this repository a probe reports: every one running, and one page of the rest.</summary>
+/// <param name="Store">The run store, with forward slashes.</param>
+/// <param name="Running">The runs whose latest turn is running, oldest first.</param>
+/// <param name="Recent">The newest of the others, newest first, at most <see cref="AgentRuns.RecentRuns"/>.</param>
+/// <param name="Older">How many runs are older than those.</param>
+/// <param name="Before">The run id to ask for the page before with, when there are older runs.</param>
+public sealed record AgentProbeRuns(string Store, IReadOnlyList<AgentRunBrief> Running, IReadOnlyList<AgentRunBrief> Recent, int Older,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Before = null);
 
 /// <summary>
 /// What this machine offers an agent that would hand work to another: each coding-agent CLI it has (where, which version,
-/// whether it is signed in and the models it lists), the hardware and how busy it is now (cores, memory, GPU memory, CPU
-/// load, the leases held), and the agent runs already going. It reads everything live and decides nothing: which CLI,
-/// which model and how many runs at once are the caller's choice, made from this and the work.
+/// whether it is signed in and, when asked, the models it lists), the hardware and how busy it is now (cores, memory, GPU
+/// memory, CPU load, the leases held), and the agent runs going and lately ended. It reads everything live and decides
+/// nothing: which CLI, which model and how many runs at once are the caller's choice, made from this and the work.
 /// </summary>
 public static class AgentProbe {
     private static readonly TimeSpan CallTimeout = TimeSpan.FromSeconds(seconds: 30);
@@ -83,17 +82,21 @@ public static class AgentProbe {
     /// <param name="checkout">A checkout of the repository, whose leases and runs are read.</param>
     /// <param name="runs">The run store's operations, or <see langword="null"/> outside a repository.</param>
     /// <param name="clis">The CLIs to read; every CLI when <see langword="null"/>.</param>
-    /// <param name="includeAllRuns">Whether to include every run's brief status in <see cref="AgentProbeRuns.All"/>.</param>
+    /// <param name="models">Whether to report the models each CLI lists.</param>
+    /// <param name="before">A run id: report the runs alone, with the page before it; <see langword="null"/> for the whole
+    /// probe with the newest page.</param>
     /// <param name="cancellationToken">Cancels the CLIs' reports.</param>
     /// <returns>The report.</returns>
     public static async Task<AgentProbeReport> ReadAsync(
         string checkout,
         AgentRuns? runs,
         IReadOnlyList<AgentCli>? clis = null,
-        bool includeAllRuns = false,
+        bool models = false,
+        string? before = null,
         CancellationToken cancellationToken = default
     ) {
-        var reports = Task.WhenAll(tasks: (clis ?? AgentCli.All).Select(selector: cli => ReadAsync(cancellationToken: cancellationToken, checkout: checkout, cli: cli)));
+        if (before is not null) { return new AgentProbeReport(Runs: runs?.Overview(before: before, cancellationToken: cancellationToken)); }
+        var reports = Task.WhenAll(tasks: (clis ?? AgentCli.All).Select(selector: cli => ReadAsync(cancellationToken: cancellationToken, checkout: checkout, cli: cli, report: models)));
         var host = await Task.Run(
             cancellationToken: cancellationToken,
             function: () => new HostProbe(checkoutRoot: checkout).Sample(firstInterval: TimeSpan.FromMilliseconds(milliseconds: 250))
@@ -114,34 +117,24 @@ public static class AgentProbe {
             Name: Environment.MachineName,
             Os: RuntimeInformation.OSDescription
         );
-        AgentProbeRuns? listed = null;
 
-        if (runs is not null) {
-            var statuses = runs.List(cancellationToken: cancellationToken, running: !includeAllRuns);
-
-            listed = new AgentProbeRuns(
-                All: (includeAllRuns ? statuses : null),
-                Running: [.. statuses.Where(predicate: static status => (status.State == AgentRunState.Running)).Select(selector: static status => new AgentRunPlace(
-                    Cli: status.Cli,
-                    Id: status.Id,
-                    Machine: status.Machine,
-                    Worktree: status.Worktree
-                ))],
-                Store: runs.Store.Root
-            );
-        }
-        return new AgentProbeReport(Clis: await reports.ConfigureAwait(continueOnCapturedContext: false), Machine: machine, Runs: listed);
+        return new AgentProbeReport(
+            Clis: await reports.ConfigureAwait(continueOnCapturedContext: false),
+            Machine: machine,
+            Runs: runs?.Overview(cancellationToken: cancellationToken)
+        );
     }
 
     // One CLI's report: absent, or its path, version, sign-in and models, each read by the CLI itself. It reads no quota:
     // an agent that sees a low one backs off, while running out is the owner's to handle (another account, or waiting).
-    private static async Task<AgentCliReport> ReadAsync(AgentCli cli, string checkout, CancellationToken cancellationToken) {
+    // The models are read whether or not they are reported: the repository's default resolves against them.
+    private static async Task<AgentCliReport> ReadAsync(AgentCli cli, string checkout, bool report, CancellationToken cancellationToken) {
         string path;
 
         try {
             path = ChildProcess.FindExecutable(name: cli.Name);
         } catch (FileNotFoundException) {
-            return new AgentCliReport(Default: null, Installed: false, Models: null, Name: cli.Name, Path: null, Product: cli.Product, SignedIn: null, Version: null);
+            return new AgentCliReport(Default: null, Installed: false, Name: cli.Name, Path: null, Product: cli.Product, SignedIn: null, Version: null);
         }
         var version = RunAsync(arguments: ["--version"], cancellationToken: cancellationToken, checkout: checkout, path: path);
         var signIn = RunAsync(arguments: cli.SignInArguments, cancellationToken: cancellationToken, checkout: checkout, path: path);
@@ -150,9 +143,9 @@ public static class AgentProbe {
         return new AgentCliReport(
             Default: Default(cli: cli, checkout: checkout, models: (models ?? [])),
             Installed: true,
-            Models: models,
+            Models: (report ? (models ?? []) : null),
             Name: cli.Name,
-            Path: path,
+            Path: PuckPaths.Slashed(path: path),
             Product: cli.Product,
             SignedIn: ((await signIn.ConfigureAwait(continueOnCapturedContext: false) is { } signedIn) ? cli.SignedIn(result: signedIn) : null),
             Version: ((await version.ConfigureAwait(continueOnCapturedContext: false) is { ExitCode: 0 } reported) ? reported.Stdout.Trim().Split(separator: '\n')[0].Trim() : null)

@@ -105,6 +105,16 @@ public sealed class AgentsVerbLawTests {
         Assert.Contains(expectedSubstring: "--then no-such-cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: StoreRoot(), path2: Missing)));
     }
+    [Theory]
+    [InlineData("probe", "--before")]
+    [InlineData("stats", "--runs --before")]
+    public async Task A_page_before_a_run_that_does_not_exist_is_refused(string verb, string options) {
+        var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", verb, .. options.Split(separator: ' '), Missing]));
+
+        Assert.Equal(expected: 2, actual: exitCode);
+        Assert.Contains(expectedSubstring: $"--before: no run is named {Missing}.", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.NotEmpty(CliRoot.UsageErrors(result: SuiteRoot.Create().Parse(args: ["agents", "stats", "--before", Missing])));
+    }
     [Fact]
     public async Task Probe_refuses_a_CLI_no_agent_answers_to() {
         var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "probe", "--cli", "no-such-cli"]));

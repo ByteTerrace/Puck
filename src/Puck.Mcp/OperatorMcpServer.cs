@@ -14,45 +14,42 @@ namespace Puck.Mcp;
 
 /// <summary>Official-SDK stdio adapter for an explicitly trusted local Operator; the session owns Worlds it starts.</summary>
 public static class OperatorMcpServer {
-    internal const string Instructions = "Trusted local Operator. Activated builds take effect on the next call; started Worlds and pending starts stay owned by this session across updates. Name your World in every call. After an unknown outcome, ask again with puck_wait and the operationId before retrying. Check a .puck edit with puck_compile, whose compile session stays warm, rather than a puck compile process; run a world's test blocks with puck_test, and find a standard-library template or function with puck_library. A World's own log is the console verb host.log (filter with match, last, category, ticks); world.reload answers with its stage costs and work counters; puck_worlds names the adapter build serving the session and its event log. " + OperatorAgents.Lifetime;
-    private const string WorldTarget = "Pass world from puck_worlds (attachmentId or processId) on every call. The default attachment can change across updates. After an unknown outcome, ask again with puck_wait and the operationId before retrying. ";
-    private const string Ownership = "This session owns its pending starts and started Worlds across adapter updates. ";
-    // How a local console call waits, which every console-backed tool's description states.
-    private const string Waiting = "Wait for a condition with world.wait (bakes, residency, ready, captures, iteration, until <tick>, or <ticks>): with no seconds a keyword wait holds until its condition holds. The call answers when the operation ends, or answers pending with operationId once its own wait (waitMs, by default just under this client's tool-call limit) ends first; the operation keeps running in order on its World, and puck_wait answers it the moment it ends. Omit timeoutMs to run until completion or cancellation. ";
-    internal const string StatusMeanings = "status is completed (returned output or data), submitted (accepted with no output; not an authoritative mutation receipt), refused (error), unknown (a line has not settled, or the World that ran it has exited; puck_wait with its operationId asks the World again), or pending (this call's wait ended first: the operation continues in order on its World, and puck_wait with its operationId answers the moment it ends). closed, when present, says why the operation's session closed before its last line: the World then reports what each line came to, and a line it had not reached never ran. truncated marks output cut at the 1048576-character limit or at the maxBytes of a puck_exec filter. Native JSON returns in data instead of output. A script's commands carry each line by its one-based source line number (the command text is not echoed), and the result names the World (world) only when the call named none.";
+    /// <summary>What a client is told once at connect. Some clients repeat it beside every tool, so it holds only what no
+    /// one tool can say.</summary>
+    internal const string Instructions = "Puck Operator: runs Worlds, checks .puck sources and drives coding agents for one checkout. A pending answer or an unknown outcome names an operationId: call puck_wait with it before retrying.";
+    // What every console-backed tool says of an answer that is not final, since a client may not show the instructions.
+    private const string Unfinished = " After a pending answer or an unknown outcome, call puck_wait with the operationId before retrying.";
+    internal const string StatusMeanings = "A line is completed (it answered), submitted (accepted with nothing to read back: read the state it changes), refused (it did not run) or unknown (it may have run).";
     // The longest deadline a remote console-backed call takes, inside the HTTP request's own ceiling.
     internal const int RemoteCallMilliseconds = 120_000;
     // The deadline a remote console-backed call takes: the call is the operation, and its HTTP request bounds both.
-    internal static readonly McpParameter RemoteTimeout = McpParameter.Integer(name: "timeoutMs", description: "Deadline in milliseconds; expiry closes the attachment and reports status unknown.", minimum: 1, maximum: RemoteCallMilliseconds, @default: 30_000);
+    internal static readonly McpParameter RemoteTimeout = McpParameter.Integer(name: "timeoutMs", description: "Deadline; at expiry the attachment closes and the outcome is unknown.", minimum: 1, maximum: RemoteCallMilliseconds, @default: 30_000);
     // The deadline a local console operation takes: the operation's own, which no call's wait shortens.
-    internal static readonly McpParameter OperationTimeout = McpParameter.Integer(name: "timeoutMs", description: "The operation's optional deadline in milliseconds. Omit to run until completion or cancellation. At expiry a hold (world.wait) answers what stands. Other unfinished work closes the session and reports each line's outcome.", minimum: 1, maximum: ControlLimits.TimeoutMilliseconds);
+    internal static readonly McpParameter OperationTimeout = McpParameter.Integer(name: "timeoutMs", description: "Deadline for the work itself; omit for none. waitMs bounds only this call.", minimum: 1, maximum: ControlLimits.TimeoutMilliseconds);
     /// <summary>How long a call waits for its operation's answer before answering pending.</summary>
-    internal static readonly McpParameter Wait = McpParameter.Integer(name: "waitMs", description: "How long this call waits for the outcome before answering pending with operationId (the operation continues; puck_wait answers the moment it ends). Omitted, just under as long as this client waits for a tool call; 0 answers at once.", minimum: 0, maximum: OperatorCallWindow.MaxMilliseconds);
+    internal static readonly McpParameter Wait = McpParameter.Integer(name: "waitMs", description: "How long this call waits before answering pending; the work goes on. Omit for just under your client's limit.", minimum: 0, maximum: OperatorCallWindow.MaxMilliseconds);
     // The local selector naming the World a call reaches; a remote call names its attachment instead.
-    internal static readonly McpParameter WorldSelector = McpParameter.Text(name: "world", description: "Target World attachmentId or processId from puck_worlds (refused if absent; never falls back). Omitted uses the adapter's current World.");
-
-    private const string WorldProperty = """{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"},"document":{"type":"string"},"startedUtc":{"type":"string"}},"required":["attachmentId","processId","startedUtc"],"additionalProperties":false}""";
-    private const string WorldRefProperty = """{"type":"object","description":"The World the call reached; present only when the call named none.","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"}},"required":["attachmentId","processId"],"additionalProperties":false}""";
+    internal static readonly McpParameter WorldSelector = McpParameter.Text(name: "world", description: "The World's attachmentId or processId, as a string, from puck_worlds. Pass it every time: the default can change.");
 
     private static readonly JsonElement EmptyInput = JsonElement.Parse("""{"type":"object","properties":{},"additionalProperties":false}""");
     /// <summary>The arguments <c>puck_exec</c> takes, locally and over HTTP, before each side adds its deadline and
     /// selector.</summary>
     internal static readonly McpInput ExecArguments = new(
-        McpParameter.Text(name: "command", description: "Console line or newline-separated script (at most 64 nonblank, noncomment lines).", maxLength: ControlLimits.CommandCharacters, required: true),
-        McpParameter.Text(name: "lines", description: "Output filter, applied to each line's answer: one-based line ranges to keep, such as 1-20,40,60-."),
-        McpParameter.Text(name: "match", description: "Output filter: keep answer lines containing any of the case-insensitive literal terms separated by |, for example wall|cpu. Regex syntax is unsupported."),
+        McpParameter.Text(name: "command", description: "A console line, or up to 64 lines separated by newlines (\\n in JSON).", maxLength: ControlLimits.CommandCharacters, required: true),
+        McpParameter.Text(name: "lines", description: "Keep only these lines of each answer, such as 1-20,40,60-."),
+        McpParameter.Text(name: "match", description: "Keep only answer lines holding one of these terms, such as wall|cpu: literal, any case, no regex."),
         McpParameter.Shaped(name: "fields", admits: static value => (StringsOf(value: value) is not null),
-            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Output filter: keep only these fields, the keys of key=value answers or the property names anywhere in JSON answers."}"""),
-        McpParameter.Integer(name: "maxBytes", description: "Output filter: cut each answer to this many UTF-8 bytes, ending in a truncation mark and setting truncated.", maximum: 1_048_576, minimum: 256)
+            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Keep only these keys of key=value answers or properties of JSON ones."}"""),
+        McpParameter.Integer(name: "maxBytes", description: "Cut each answer to this many bytes.", maximum: 1_048_576, minimum: 256)
     );
     /// <summary>The arguments <c>puck_capture_frame</c> takes, locally and over HTTP, before each side adds its
     /// deadline and selector.</summary>
     internal static readonly McpInput CaptureArguments = new(
-        McpParameter.Integer(name: "tick", description: "settled only: future or current tick to hold and capture after it completes; omitted captures the last completed tick.", maximum: long.MaxValue, minimum: 0),
-        McpParameter.Choice(name: "mode", description: "settled holds presentation for a converged still; presented reads live frames as displayed.", values: [ControlCapture.Settled, ControlCapture.Presented], @default: ControlCapture.Settled),
-        McpParameter.Integer(name: "frames", description: "presented only: 1 returns the PNG inline; 2..120 writes PNGs and returns a diff report.", maximum: 120, minimum: 1, @default: 1),
+        McpParameter.Integer(name: "tick", description: "settled: the tick to show, current or future. Default: the last completed.", maximum: long.MaxValue, minimum: 0),
+        McpParameter.Choice(name: "mode", description: "Giving frames or region means presented.", values: [ControlCapture.Settled, ControlCapture.Presented], @default: ControlCapture.Settled),
+        McpParameter.Integer(name: "frames", description: "presented: how many consecutive frames.", maximum: 120, minimum: 1, @default: 1),
         McpParameter.Shaped(name: "region", admits: static value => (RegionOf(value: value) is not null),
-            schema: """{"type":"object","description":"presented only: normalized top-left rectangle (0..1) for diff metrics.","properties":{"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1},"width":{"type":"number","exclusiveMinimum":0,"maximum":1},"height":{"type":"number","exclusiveMinimum":0,"maximum":1}},"required":["x","y","width","height"],"additionalProperties":false}""")
+            schema: """{"type":"object","description":"presented: the part to measure, in fractions of the frame from its top left.","properties":{"x":{"type":"number","minimum":0,"maximum":1},"y":{"type":"number","minimum":0,"maximum":1},"width":{"type":"number","exclusiveMinimum":0,"maximum":1},"height":{"type":"number","exclusiveMinimum":0,"maximum":1}},"required":["x","y","width","height"],"additionalProperties":false}""")
     );
     /// <summary>The arguments the remote <c>puck_exec</c> takes, before its attachment id.</summary>
     internal static readonly McpInput RemoteExecArguments = ExecArguments.With(RemoteTimeout);
@@ -66,20 +63,22 @@ public static class OperatorMcpServer {
     private static readonly McpInput WaitArguments = WaitInput(relays: false);
     private static readonly McpInput WaitWithRelays = WaitInput(relays: true);
     private static McpInput WaitInput(bool relays) => new McpInput(
-        McpParameter.Text(name: "operationId", description: "The operationId a puck_exec, puck_capture_frame, puck_test or puck_world_start answer carries (puck_worlds lists this session's).", required: !relays),
+        McpParameter.Text(name: "operationId", description: "The operationId an answer gave; puck_worlds lists this session's.", required: !relays),
         Wait,
-        McpParameter.Flag(name: "cancel", description: "Cancel the operation first, then wait for its end: a start stops any World it launched; a console operation's lines still queued are dropped, its hold ends and its attachment closes, and the answer says what each line came to. Cancelling a relay wait leaves every leg running.")
-    ).With(relays ? [McpParameter.Text(name: "relay", description: "Any leg id. Follow all hand-offs until a hold, final turn, lost leg or successor timeout. Give either relay or operationId.")] : []);
-    private static readonly JsonElement WorldsOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"worlds":{"type":"array","items":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"},"document":{"type":"string"},"startedUtc":{"type":"string"},"current":{"type":"boolean","default":false},"started":{"type":"boolean","default":false},"unreachable":{"type":"boolean","default":false,"description":"A running World no call can reach: one this adapter started (started) that answers on no attachment, which puck_world_stop stops, or one built from other sources (reason)."},"reason":{"type":"string","description":"Why an unreachable World cannot be reached, when its attachment says."}},"required":["processId"],"additionalProperties":false}},"operations":{"type":"array","description":"This session's operations: every pending one (start, exec, capture, test or relay), then the few most recently ended. puck_wait answers any of them by operationId.","items":{"type":"object","properties":{"operationId":{"type":"string"},"kind":{"type":"string","enum":["start","exec","capture","test","relay"]},"summary":{"type":"string"},"status":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"},"endedUtc":{"type":"string"},"world":{"type":"object","properties":{"attachmentId":{"type":"string"},"processId":{"type":"integer"}},"required":["processId"]}},"required":["operationId","kind","summary","status","elapsedSeconds"],"additionalProperties":false}},"adapter":{"type":"object","description":"The adapter that answered: its process, the build it runs (moduleId), where that build is installed, and its event log of activations, refused builds, retired workers and prune passes.","properties":{"processId":{"type":"integer"},"moduleId":{"type":"string"},"directory":{"type":"string"},"log":{"type":"string"}},"required":["processId","moduleId","directory"],"additionalProperties":false}},"required":["worlds","operations","adapter"],"additionalProperties":false}""");
-    private static readonly JsonElement RunOutput = McpOutput.Schema(schema:$$$$$"""{"type":"object","properties":{"record":{"type":"string","description":"While pending, pass this path to puck mcp wait for one shell wait without a client deadline."},"operationId":{"type":"string","description":"The start's id: puck_wait answers it, puck_world_stop cancels or stops it."},"status":{"type":"string","enum":["pending","started","stopped","refused"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"world":{{{{{WorldProperty}}}}},"processId":{"type":"integer"},"stage":{"type":"string","description":"While pending: building (resolving the World build of the checkout's sources), gpu-lease, host-admission (or the phrase naming what holds the start back, such as waiting for the GPU, held by Puck.World 4120) or booting."},"elapsedSeconds":{"type":"integer","description":"While pending: seconds since the start was admitted."},"checkout":{"type":"string"},"build":{"type":"string"},"stateDirectory":{"type":"string"},"stdoutLog":{"type":"string"},"stderrLog":{"type":"string"},"exitCode":{"type":"integer"},"killed":{"type":"boolean","default":false},"leaseReleased":{"type":"boolean","default":false}},"required":["status"],"additionalProperties":false}""");
+        McpParameter.Flag(name: "cancel", description: "End the operation first: a start stops its World, a script drops its queued lines. A relay's legs keep running.")
+    ).With(relays ? [McpParameter.Text(name: "relay", description: "Instead of operationId: any leg's run id. Waits through every hand-off until the relay ends, holds or loses a leg.")] : []);
+    // Each output schema names the members an answer carries, one level deep (McpOutput). What they hold is in
+    // src/Puck.Mcp/README.md, "Tools and results".
+    private static readonly JsonElement WorldsOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"worlds":{"type":"array"},"operations":{"type":"array"},"adapter":{"type":"object"}}}""");
+    private static readonly JsonElement RunOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"status":{"type":"string","enum":["pending","started","stopped","refused"]},"output":{"type":"string"},"isError":{"type":"boolean"},"operationId":{"type":"string"},"record":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"},"world":{"type":"object"},"processId":{"type":"integer"},"checkout":{"type":"string"},"build":{"type":"string"},"stateDirectory":{"type":"string"},"stdoutLog":{"type":"string"},"stderrLog":{"type":"string"},"exitCode":{"type":"integer"},"killed":{"type":"boolean"},"leaseReleased":{"type":"boolean"}}}""");
 
     // What puck_wait answers: the waited operation's own answer, a start's or a console operation's, so its schema is
     // the members both share, open to the rest.
-    private static readonly JsonElement WaitOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"record":{"type":"string","description":"While pending, pass this path to puck mcp wait for one shell wait without a client deadline."},"operationId":{"type":"string"},"status":{"type":"string","enum":["pending","completed","submitted","refused","unknown","started","stopped"]},"kind":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"recalled":{"type":"string"},"closed":{"type":"string"}},"required":["status"]}""");
+    private static readonly JsonElement WaitOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"status":{"type":"string","enum":["pending","completed","submitted","refused","unknown","started","stopped"]},"output":{"type":"string"},"isError":{"type":"boolean"},"operationId":{"type":"string"},"record":{"type":"string"},"kind":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"},"recalled":{"type":"string"},"closed":{"type":"string"},"relay":{"type":"object"}}}""");
 
     /// <summary>The output schema every console-backed tool's structured result satisfies: <c>puck_exec</c> and
     /// <c>puck_capture_frame</c>, locally and over HTTP.</summary>
-    internal static readonly JsonElement ResultSchema = McpOutput.Schema(schema:$$$$$"""{"type":"object","properties":{"record":{"type":"string","description":"While pending, pass this path to puck mcp wait for one shell wait without a client deadline."},"operationId":{"type":"string","description":"The operation's id (local Operator): puck_wait answers it, from this call or a later one."},"kind":{"type":"string","description":"While pending: exec or capture."},"stage":{"type":"string","description":"While pending: running, or queued behind the operation ahead of it on its World."},"elapsedSeconds":{"type":"integer","description":"While pending: seconds since the operation was admitted."},"recalled":{"type":"string","description":"Present when the answer was read from the record an earlier or other session left."},"closed":{"type":"string","description":"Why the operation's session closed before its last line, when it did."},"requestId":{"type":"string"},"status":{"type":"string","enum":["completed","submitted","refused","unknown","pending"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"world":{{{{{WorldRefProperty}}}}},"data":{"type":["object","array"]},"commands":{"type":"array","items":{"type":"object","properties":{"line":{"type":"integer","description":"One-based line of the submitted script."},"status":{"type":"string","enum":["completed","submitted","refused","unknown"]},"output":{"type":"string"},"clearTranscript":{"type":"boolean","default":false},"truncated":{"type":"boolean","default":false},"data":{"type":["object","array"]}},"required":["line","status"],"additionalProperties":false}}},"required":["status"],"additionalProperties":false}""");
+    internal static readonly JsonElement ResultSchema = McpOutput.Schema(schema: """{"type":"object","properties":{"status":{"type":"string","enum":["completed","submitted","refused","unknown","pending"]},"output":{"type":"string"},"data":{"type":["object","array"]},"commands":{"type":"array"},"isError":{"type":"boolean"},"truncated":{"type":"boolean"},"clearTranscript":{"type":"boolean"},"world":{"type":"object"},"operationId":{"type":"string"},"record":{"type":"string"},"kind":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"},"recalled":{"type":"string"},"closed":{"type":"string"},"requestId":{"type":"string"}}}""");
 
     /// <summary>Runs one tool call on an attachment.</summary>
     /// <param name="client">The attachment the call runs on.</param>
@@ -258,7 +257,7 @@ public static class OperatorMcpServer {
     internal static Tool WorldsTool() => new() {
         Name = "puck_worlds",
         Title = "List Worlds and pending starts",
-        Description = "Activated builds take effect on the next call. " + Ownership + "Use attachmentId or processId as world in every console or capture call. This lists each running World that accepts an Operator attachment (attachmentId, processId, document, startedUtc, current for the default target when world is omitted, started for one this adapter started and puck_world_stop stops), each World no call can reach (unreachable: one it started that answers on no attachment, or one built from other sources, with the reason), the session's operations (every pending start, exec, capture, test run or relay wait with its stage, then the most recently ended, each with the operationId puck_wait answers), and the adapter build serving it with that adapter's event log.",
+        Description = "List the running Worlds (attachmentId, processId and document; current is the default target, unreachable says why), this session's operations with the operationId puck_wait takes, and the adapter's build and event log.",
         InputSchema = EmptyInput,
         OutputSchema = WorldsOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
@@ -266,7 +265,7 @@ public static class OperatorMcpServer {
     internal static Tool StartTool() => new() {
         Name = "puck_world_start",
         Title = "Start a World",
-        Description = "Start a World from a checkout's current src/Puck.World Release build and answer once it accepts an attachment (started, with its processId and attachmentId) or once this call's wait ends first (pending, with operationId and the stage: building, gpu-lease, host-admission or booting); the start continues either way, so wait on it with puck_wait and never repeat the start. Stop a started World with puck_world_stop. Boots headless with --devices none, its own state directory and --control unless windowed or ownerPlay is set; a windowed World holds the GPU lease until exit. pins restores the operator pins a puck_world_stop with pins saved for the same document. environment passes driver and profiler variables (RADV_, ACO_, MESA_, VK_, AMD_ prefixes only) to the World, such as a RADV thread trace's. Session exit cancels pending starts and stops its Worlds. " + Ownership,
+        Description = "Boot a World from a checkout's current build, headless with no input devices unless windowed or ownerPlay is set. Answers started with its processId and attachmentId, or pending with operationId: then call puck_wait, never start again. The World is this session's: puck_world_stop stops it, and so does the session's end.",
         InputSchema = OperatorWorlds.StartArguments.Schema,
         OutputSchema = RunOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },
@@ -274,7 +273,7 @@ public static class OperatorMcpServer {
     internal static Tool WaitTool(bool relays) => new() {
         Name = "puck_wait",
         Title = "Wait for an operation",
-        Description = Ownership + (relays ? "Follow an entire coding relay with relay set to any leg id. Returns relay.reason, relay.legs, relay.state and relay.exitCode. For a pending wait resume by operationId. " : string.Empty) + "Wait for an operation (a puck_world_start, puck_exec, puck_capture_frame or puck_test answer's operationId) to end and answer its outcome the moment it does, in the shape its own tool answers: a started World, a script's lines, a still. The wait lasts just under as long as this client waits for a tool call unless waitMs says otherwise; if the operation is still running then, the answer is pending with its stage, and the same call again keeps waiting. An ended operation's answer repeats, from this session or a later one (an earlier session's operations answer from the record it left). cancel ends the operation first. To wait for a condition in a World, run world.wait in puck_exec (world.wait bakes, world.wait residency, world.wait ready, world.wait until <tick>): with no seconds it holds until the condition holds.",
+        Description = "Wait for the operation a puck_world_start, puck_exec, puck_capture_frame or puck_test answer names, and answer what that tool would. Still pending: call again with the same id. To wait for a World's state, run world.wait in puck_exec.",
         InputSchema = (relays ? WaitWithRelays : WaitArguments).Schema,
         OutputSchema = WaitOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = false },
@@ -282,7 +281,7 @@ public static class OperatorMcpServer {
     internal static Tool StopTool() => new() {
         Name = "puck_world_stop",
         Title = "Stop a World or pending start",
-        Description = Ownership + "Stop a World this session started with puck_world_start, named by world or by its start's operationId: with pins, first save its operator pins (world.pins save) for the next start with pins; then send quit, kill its process tree after timeoutMs, release its GPU lease, and return exitCode and log paths. A start still pending is cancelled, stopping any World it launched. Foreign Worlds are refused and untouched. After an unknown outcome, check puck_worlds before retrying.",
+        Description = "Stop a World this session started, by world or by its start's operationId; a start still pending is cancelled. It is asked to quit, then killed after timeoutMs. Another session's World is refused.",
         InputSchema = OperatorWorlds.StopArguments.Schema,
         OutputSchema = RunOutput,
         Annotations = new() { DestructiveHint = true, IdempotentHint = false, OpenWorldHint = false, ReadOnlyHint = false },
@@ -290,10 +289,10 @@ public static class OperatorMcpServer {
 
     /// <summary>The arguments <c>puck_compile</c> takes.</summary>
     internal static readonly McpInput CompileArguments = new(
-        McpParameter.Text(name: "source", description: "The world .puck source to check: relative to the adapter's checkout, or an absolute path (a worktree's source included).", required: true),
-        McpParameter.Flag(name: "validate", description: "Compose and validate every root the source emits, as puck compile does; false only lowers it.", @default: true)
+        McpParameter.Text(name: "source", description: "The world .puck source: a path relative to the adapter's checkout, or an absolute one, a worktree's included.", required: true),
+        McpParameter.Flag(name: "validate", description: "false only lowers the source, without composing and validating what it emits.", @default: true)
     );
-    private static readonly JsonElement CompileOutput = McpOutput.Schema(schema:"""{"type":"object","properties":{"success":{"type":"boolean"},"refusal":{"type":"string"},"documents":{"type":"array","items":{"type":"string"}},"evaluationWork":{"type":"integer"},"elapsedMilliseconds":{"type":"integer"},"allocatedBytes":{"type":"integer"},"heldBytes":{"type":"integer","description":"What the adapter process holds live after the check and a compacting collection: the warm session's cost."},"diagnostics":{"type":"array","items":{"type":"object","properties":{"code":{"type":"string"},"severity":{"type":"string","enum":["error","warning","info"]},"message":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"},"column":{"type":"integer"}},"required":["code","severity","message","line","column"],"additionalProperties":false}}},"required":["success","documents","evaluationWork","elapsedMilliseconds","allocatedBytes","heldBytes","diagnostics"],"additionalProperties":false}""");
+    private static readonly JsonElement CompileOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"success":{"type":"boolean"},"refusal":{"type":"string"},"diagnostics":{"type":"array"},"documents":{"type":"array"},"evaluationWork":{"type":"integer"},"elapsedMilliseconds":{"type":"integer"},"allocatedBytes":{"type":"integer"},"heldBytes":{"type":"integer"}}}""");
     // One check at a time: the compile session a check reaches is the process's one, and a check is CPU work a second
     // would only slow.
     private static readonly SemaphoreSlim CompileGate = new(initialCount: 1, maxCount: 1);
@@ -301,7 +300,7 @@ public static class OperatorMcpServer {
     internal static Tool CompileTool() => new() {
         Name = "puck_compile",
         Title = "Check a Puck source",
-        Description = "Check a world .puck source with the adapter checkout's compiler (a worktree whose compiler code changed checks with its own CLI) as puck compile does, but writing nothing: compile it, compose and validate every root it emits, and answer structured diagnostics (code, severity, message, path, line, column), the documents it emits, its evaluation work, the call's time and allocation, and what the warm session holds. The compile session stays warm for the adapter's life, so a source checked again reuses every parse, composition and evaluation that still stands; prefer it to a puck compile process after an edit.",
+        Description = "Check a world .puck source as puck compile does, writing nothing, and answer its diagnostics with path, line and column. Use it after each edit instead of a puck compile process: its compile session stays warm.",
         InputSchema = CompileArguments.Schema,
         OutputSchema = CompileOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
@@ -363,15 +362,15 @@ public static class OperatorMcpServer {
 
     /// <summary>The arguments <c>puck_library</c> takes.</summary>
     internal static readonly McpInput LibraryArguments = new(
-        McpParameter.Text(name: "query", description: "Words a declaration's name, comment or source path holds, such as 'camera move' or 'timer'; every word must match, ignoring case.", required: true),
-        McpParameter.Integer(name: "limit", description: "The most declarations answered.", maximum: 200, minimum: 1, @default: 20)
+        McpParameter.Text(name: "query", description: "Words to find in a declaration's name, comment or path, such as camera move; every word must match.", required: true),
+        McpParameter.Integer(name: "limit", description: "Most matches to answer.", maximum: 200, minimum: 1, @default: 20)
     );
-    private static readonly JsonElement LibraryOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"searched":{"type":"integer","description":"How many declarations the standard library holds."},"matches":{"type":"array","items":{"type":"object","properties":{"kind":{"type":"string","enum":["template","function","let"]},"signature":{"type":"string"},"summary":{"type":"string"},"path":{"type":"string"},"line":{"type":"integer"}},"required":["kind","signature","summary","path","line"],"additionalProperties":false}}},"required":["searched","matches"],"additionalProperties":false}""");
+    private static readonly JsonElement LibraryOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"searched":{"type":"integer"},"matches":{"type":"array"},"unparsed":{"type":"array"}}}""");
 
     internal static Tool LibraryTool() => new() {
         Name = "puck_library",
         Title = "Search the standard library",
-        Description = "Find what the standard library (worlds/standard) offers by what it is called or what its comment says it does: each template, function or value with its signature and parameter defaults, the comment above it, and where it stands, best first. The same search as `puck library <terms>`; docs/reference/standard-library.md lists every declaration.",
+        Description = "Find a template, function or value of the standard library (worlds/standard) by its name or what it does: signature with defaults, comment, and where it stands, best first.",
         InputSchema = LibraryArguments.Schema,
         OutputSchema = LibraryOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
@@ -398,20 +397,20 @@ public static class OperatorMcpServer {
 
     /// <summary>The arguments <c>puck_test</c> takes.</summary>
     internal static readonly McpInput TestArguments = new(
-        McpParameter.Text(name: "source", description: "What puck test proves: a .puck source with test blocks, a canary directory, a <stem>.disclosure.json fixture, or a directory holding them, relative to the adapter's checkout or a full path inside it.", required: true),
+        McpParameter.Text(name: "source", description: "A .puck world with test blocks, a canary directory, a .disclosure.json fixture, or a directory of them, inside the adapter's checkout.", required: true),
         McpParameter.Shaped(name: "filter", admits: static value => (StringsOf(value: value) is not null),
-            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Globs over test world names, canary ids and fixture names, as puck test --filter takes them; a proof runs when any matches."}"""),
-        McpParameter.Flag(name: "reproduce", description: "Also replay each authority's recorded input from its checkpoint and require the same hashes, as puck test --reproduce does."),
-        McpParameter.Integer(name: "jobs", description: "The most World processes run at once (puck test --jobs).", maximum: 8, minimum: 1, @default: 1),
+            schema: """{"type":"array","minItems":1,"items":{"type":"string","minLength":1},"description":"Globs over world names, canary ids and fixture names; a proof runs when any matches."}"""),
+        McpParameter.Flag(name: "reproduce", description: "Also replay each recording and require the same hashes."),
+        McpParameter.Integer(name: "jobs", description: "Most World processes at once.", maximum: 8, minimum: 1, @default: 1),
         Wait
     );
     private static readonly SemaphoreSlim TestGate = new(initialCount: 1, maxCount: 1);
-    private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"status":{"type":"string","enum":["completed","refused","pending"]},"operationId":{"type":"string","description":"The run's id: puck_wait answers it, from this call or a later one."},"record":{"type":"string","description":"While pending, pass this path to puck mcp wait for one shell wait without a client deadline."},"kind":{"type":"string"},"stage":{"type":"string","description":"While pending: running, or queued behind another run."},"elapsedSeconds":{"type":"integer"},"exitCode":{"type":"integer","description":"0 pass, 1 fail, 2 refused."},"verdict":{"type":"string","enum":["pass","fail","refused"]},"elapsedMilliseconds":{"type":"number"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]},"output":{"type":"string"},"isError":{"type":"boolean","default":false}},"required":["status"],"additionalProperties":false}""");
+    private static readonly JsonElement TestOutput = McpOutput.Schema(schema: """{"type":"object","properties":{"status":{"type":"string","enum":["completed","refused","pending"]},"verdict":{"type":"string","enum":["pass","fail","refused"]},"exitCode":{"type":"integer"},"transcript":{"type":"string"},"refusal":{"type":["string","null"]},"elapsedMilliseconds":{"type":"number"},"output":{"type":"string"},"isError":{"type":"boolean"},"operationId":{"type":"string"},"record":{"type":"string"},"kind":{"type":"string"},"stage":{"type":"string"},"elapsedSeconds":{"type":"integer"}}}""");
 
     internal static Tool TestTool() => new() {
         Name = "puck_test",
         Title = "Run World tests",
-        Description = "Run a world's test blocks (given/when/expect), a canary proof or a disclosure fixture as puck test does, on fresh workers for each run, without a puck process of its own. Answers the verdict and the verb's transcript, or pending with operationId once this call's wait ends first; the run continues, and puck_wait answers it the moment it ends. One test run at a time; it builds the checkout's World first when its sources changed. A directory runs the test worlds under it inside this checkout, never inside a nested worktree.",
+        Description = "Run a world's test blocks, a canary proof or a disclosure fixture as puck test does, and answer the verdict and transcript. Pending: call puck_wait with the operationId, never run it again.",
         InputSchema = TestArguments.Schema,
         OutputSchema = TestOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },
@@ -501,7 +500,7 @@ public static class OperatorMcpServer {
     internal static Tool CaptureTool(McpInput? input = null) => new() {
         Name = "puck_capture_frame",
         Title = "Capture World frames",
-        Description = ((input is null) ? string.Empty : (WorldTarget + Waiting)) + "Capture the composed frame (with overlays, up to 16 MiB PNG) ordered after prior commands on this attachment. mode settled (default) holds simulation and presentation after the target tick so temporal views converge into a clean still (reporting tick=<T> hash=<state> pose=<pose> in output), hiding frame-to-frame defects. mode presented captures live display output without holding: frames=1 returns the PNG inline; frames=2..120 writes PNGs on the host and returns a per-frame diff and luma report (with presentation indices, ticks, and optional region) to diagnose flicker, ghosting, or trails. External desktop/camera screens show capture fill while armed; see help world.screenshot and help world.lockstep.",
+        Description = "Capture a World's composed frame, as the commands before it left it. mode settled (default) holds the World until its image converges: a clean still, which hides flicker. mode presented captures frames as displayed: one answers a PNG; 2 to 120 write PNGs and answer how each differs, to find flicker, ghosting or trails." + ((input is null) ? string.Empty : Unfinished),
         InputSchema = (input ?? CaptureArguments).Schema,
         OutputSchema = ResultSchema,
         Annotations = new() { DestructiveHint = false, IdempotentHint = false, OpenWorldHint = false, ReadOnlyHint = false },
@@ -529,7 +528,7 @@ public static class OperatorMcpServer {
     internal static Tool ExecTool(McpInput? input = null) => new() {
         Name = "puck_exec",
         Title = "Run World console commands",
-        Description = (WorldTarget + "Execute a Puck console line or newline-separated script (up to 64 nonblank, noncomment lines and 8192 characters) as the local Operator. Lines queue together on one session and settle in order, so successive simulation commands apply on adjacent ticks and world.wait holds only this script; scripts continue after refusals and report per-line results in commands. " + Waiting + "Use help (--names, --full, or <prefix>), help world.at, and help world.screenshot to discover commands. Read the World log with host.log (filters match, last, category, ticks). world.reload reports stage costs and work counters. A large answer (world.affordances, world.grants) is narrowed, never changing what the command does, by lines (ranges such as 1-20,40), match (case-insensitive literal text with | between alternatives, for example wall|cpu), fields (keys of key=value answers or JSON properties) and maxBytes (a cut with an explicit mark); each applies to every line's answer. " + StatusMeanings),
+        Description = "Run console commands in a World: one line, or a script whose lines run in order on adjacent ticks; a refused line does not stop the rest, and commands reports each. help <prefix> describes verbs, and host.log reads the World's log. To wait, put world.wait <ticks>, until <tick>, bakes, residency or ready in the script instead of polling. " + StatusMeanings + Unfinished,
         InputSchema = (input ?? ExecArguments).Schema,
         OutputSchema = ResultSchema,
         Annotations = new() { DestructiveHint = true, IdempotentHint = false, OpenWorldHint = true, ReadOnlyHint = false },

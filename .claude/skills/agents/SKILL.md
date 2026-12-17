@@ -60,17 +60,22 @@ reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
 
 | In `puck agents` | Operator | Effect |
 |---|---|---|
-| `probe --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
-| `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal. An existing directory works with `--worktree`. |
-| `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and returns the source status. `--brief` can supply the note. |
+| `probe [--models] [--before <id>] --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, host load, leases, every running run and the newest of the rest. `models` adds each CLI's models; `before` pages through older runs. |
+| `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal and answers a receipt. An existing directory works with `--worktree`. |
+| `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and answers the source run's receipt. `--brief` can supply the note. |
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
 | `wait <id> --relay` | `puck_wait` with `relay` | Follows every hand-off. A lost leg or a successor overdue by two minutes ends the wait even when the request is still queued. |
 | `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session once the turn ends and its relay is idle. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
-| `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
+| `stats [--runs [--before <id>]] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort, or with `runs` a page of the runs themselves. |
 | `prune --days <n> [--dry-run]` | — | Removes ended runs older than `<n>` days, relays whole, never a running run. |
+
+A receipt gives the run's id, state and worktree, the hand-off after it and, in
+`next`, what to call next. `status` holds the detail. An Operator error that
+begins `Refused:` or `Invalid argument:` changed nothing; after any other, look at the
+run before retrying.
 
 Repository defaults live in `.agents/puck-agents.json` at each checkout's
 root, naming each CLI's model family and effort. Unset `--model` or `--effort`
