@@ -36,6 +36,22 @@ public static class MutationCheckout {
         _ = CliFiles.CopyDirectory(source: root, destination: scratch, files: files);
     }
 
+    internal static async Task CopySuiteAsync(string output, string directory, string suite, CancellationToken cancellationToken) {
+        _ = CliFiles.CopyDirectory(destination: directory, intoEmpty: true, source: output);
+        if (suite != "Puck.Cli.Agents.Tests") { return; }
+
+        // The agents verb resolves a run store from the current directory before checking its arguments.
+        // Give it an empty repository at xUnit's working directory. Keep the discovery fence in place:
+        // neither a missing -C nor a genuine store lookup should reach even the snapshot's Git config.
+        var initialized = await ChildProcess.RunAsync(
+            fileName: "git", arguments: ["-C", directory, "init", "--quiet", "--template="], input: string.Empty,
+            environment: GitEnvironment(temporary: directory), removeEnvironmentPrefix: "GIT_", timeout: CliGit.Bound, cancellationToken: cancellationToken);
+
+        if (initialized.TimedOut || (initialized.ExitCode != 0)) {
+            throw new IOException(message: $"mutate: could not initialize the suite's empty repository: {initialized.Stderr}");
+        }
+    }
+
     // Some suites start a built executable by checkout-relative path. The Operator interop suite also
     // resolves the CLI through the checkout store. Seed that private store with the same Release output
     // the suite was built against so a mutation cannot start a build or publish into the caller's store.

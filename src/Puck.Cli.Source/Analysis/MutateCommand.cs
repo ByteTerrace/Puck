@@ -130,7 +130,7 @@ public static class MutateCommand {
             foreach (var suite in suites) {
                 var directory = Path.Combine(paths: [scratch, suite, "Release", "net11.0"]);
 
-                _ = CliFiles.CopyDirectory(destination: directory, intoEmpty: true, source: Output(root: root, suite: suite));
+                await MutationCheckout.CopySuiteAsync(output: Output(root: root, suite: suite), directory: directory, suite: suite, cancellationToken: cancellationToken);
                 if (schema.Emit(assembly: Path.Combine(path1: directory, path2: $"{request.Project}.dll"), cancellationToken: cancellationToken) is { } reason) {
                     return CliExit.Refuse(verb: "mutate", what: request.Project, why: reason);
                 }
