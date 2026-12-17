@@ -94,7 +94,7 @@ hand-edited:
 Regenerate all three with:
 
 ```sh
-dotnet run --project src/Puck.Cli -c Release -- wasm-stdlib
+puck generate wasm-stdlib
 ```
 
 run from the repository root. Do that after any change to the host-side `AddonAbi`, the wire enums,

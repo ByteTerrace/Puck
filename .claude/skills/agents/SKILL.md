@@ -39,6 +39,11 @@ reader failed after 30 seconds. Verified `wait` with a 40-second fixture.
 
 ## Following a relay
 
+Run `puck` on PATH in the leg's worktree. It follows the worktree's sources
+across edits and hand-offs. Leave CLI builds and copies out of briefs.
+A read-only session reuses the same build. On a miss, run `puck --version`
+in the same tree from a writable session.
+
 The CLI and Operator share `.claude/agents/<id>/` under the main checkout
 across sessions and worktrees.
 

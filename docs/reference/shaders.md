@@ -2683,7 +2683,7 @@ is the smallest worked example.
 Compile a single source stage from the repository root:
 
 ```powershell
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll shaders compile <source>.hlsl --output artifacts/shaders/<name>
+puck shaders compile <source>.hlsl --output artifacts/shaders/<name>
 ```
 
 `--stage compute|vertex|fragment` and `--entry` make the source contract

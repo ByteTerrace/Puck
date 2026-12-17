@@ -47,13 +47,13 @@ shows the avatar seated before the default third-person camera, at the shipped
 high preset with temporal reconstruction and indirect lighting off, read 30
 ticks after readiness.
 
-Run these commands from the repository root using a private copy of the
-candidate's built CLI. Each command runs both GPU backends; run them serially,
+Run these commands from the candidate worktree's root.
+Each command runs both GPU backends. Run them serially,
 one GPU at a time:
 
 ```text
-dotnet <cli-copy>/Puck.Cli.dll bench counters --world tests/Puck.Counters/debug.puck --script tests/Puck.Counters/shadow.script.txt --output <reports>/debug.json
-dotnet <cli-copy>/Puck.Cli.dll bench counters --world tests/Puck.Counters/avatar.puck --script tests/Puck.Counters/avatar.script.txt --output <reports>/avatar.json
+puck bench counters --world tests/Puck.Counters/debug.puck --script tests/Puck.Counters/shadow.script.txt --output <reports>/debug.json
+puck bench counters --world tests/Puck.Counters/avatar.puck --script tests/Puck.Counters/avatar.script.txt --output <reports>/avatar.json
 ```
 
 Keep each report beside the corresponding comparison report:

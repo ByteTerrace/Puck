@@ -179,64 +179,49 @@ forward slashes.
 
 ## Publishing
 
-The installable package is `ByteTerrace.Puck.Cli`, a .NET tool whose command is
-`puck`. Its version comes from the same `build/Packaging.targets` as the libraries.
-`puck --version` reports the running CLI's version with the commit it was built
-at as build metadata (`0.1.0-alpha+<commit>`), and warns on stderr when the
-Puck checkout it runs in is at another commit.
-See [the CLI used by CI](../contributing.md) for candidate
-installation, package installation checks, and release adoption.
+The NuGet package `ByteTerrace.Puck.Cli` uses the version from
+`build/Packaging.targets`. CI uses isolated tool directories to verify the
+candidate package. See [contributing](../contributing.md).
 
 ### Installing the checkout's CLI on PATH
 
-An editor, a terminal and a task all run `puck` from `PATH`, never from a
-project's build output: a build writes `src/Puck.Cli/bin`, and a process
-running from it holds every assembly there, so the next build cannot replace
-them. Install the checkout as the global tool:
+Run `puck` from anywhere in a Puck worktree. Editors and MCP clients use the
+same command. An agent needs no preparation beyond `puck setup` in a new
+worktree.
 
-```sh
-dotnet pack src/Puck.Cli -c Release --output .tmp/puck-pack
-dotnet tool uninstall --global byteterrace.puck.cli
-dotnet tool install --global byteterrace.puck.cli --prerelease --add-source .tmp/puck-pack --no-http-cache
+Once per machine, install the native launcher from a trusted checkout with
+the pinned .NET SDK and Native AOT compiler prerequisites. Choose a dedicated
+directory on PATH, ahead of any older .NET global tool. For example, in
+PowerShell:
+
+```powershell
+dotnet run --project src/Puck.Cli -c Release -- setup --launcher "$HOME/.puck/bin"
+$env:PATH = "$HOME/.puck/bin" + [IO.Path]::PathSeparator + $env:PATH
 puck --version
 ```
 
-A running `puck` holds the installed tool, so close whatever launched one
-first: the editor's language server, an MCP client's server, a lead's
-`puck worktrees status --watch` monitor. The uninstall
-otherwise fails with `The file exists` and leaves the earlier install in place.
+Persist that PATH order for editors and terminals. The installer leaves the
+machine's .NET tools alone. Repeat the installation command only when a
+checkout requires a newer launcher protocol. A running command can finish
+from its existing image while setup refreshes the launcher and selects a
+new build helper. Outside a checkout the launcher uses that helper's CLI.
 
-An agent reinstalls the global tool this way whenever it finds it stale (a
-verb it needs is missing, or `puck --version` names an older revision), without
-asking (the owner's ruling).
+The first line of `build/cli.inputs` names the minimum launcher protocol.
+The remaining lines cover the CLI's source and build inputs. The launcher
+reads Git's index and overlays unstaged changes, deletions and untracked
+files. Markdown and ignored outputs have no effect. The key includes the
+runtime identifier and CI setting. Worktrees with the same inputs share
+a Release build in `puck-cli` under the common Git directory, including
+across commits. `puck --version` reports the version and commit that produced
+the build. A change outside the inputs can leave that commit behind HEAD.
 
-`puck --version` names the revision it was packed from. The package version
-does not change between commits, so a reinstall that reports the old revision
-restored the earlier package from the NuGet cache; remove
-`byteterrace.puck.cli` from the global packages folder
-(`dotnet nuget locals global-packages --list`) and install again. CI avoids the
-same trap with a private cache per run, in `.github/actions/setup-puck`.
-
-An installed tool keeps its revision while the checkout moves on. Run inside a
-Puck checkout, `puck --version` and `puck mcp operator` print
-`puck: this CLI was built at <commit>, but the checkout at <root> is at <HEAD>`
-on stderr when the commits between the two change a build input (anything but
-Markdown, `docs/`, `worlds/` and `.claude/`); reinstall as above when the tool's behavior
-should match the checkout's. An MCP client launches the installed tool, so its
-server log carries that line. Outside a checkout, or without git, the check
-says nothing; the tool never needs a checkout to run.
-
-To build the candidate directly for local development:
-
-```sh
-dotnet publish src/Puck.Cli -c Release -o src/Puck.Cli/publish
-```
-
-produces the candidate executable under `src/Puck.Cli/publish`—`puck.exe` on
-Windows, `puck` elsewhere—a framework-dependent .NET executable. Each
-invocation starts a .NET process, so call it per query rather than per file.
-Do not attempt AOT: the search engine's F# runtime dependency and the
-BenchmarkDotNet host code both preclude it. `publish/` is git-ignored.
+On a miss, the installed helper takes the shared build lease, checks the
+inputs again, publishes into a fresh directory and checks the inputs before
+making the entry visible. It never runs from `bin`. The store retains the
+last sixteen publications and any older ones still held by running processes.
+A hit only reads files and holds a shared handle. If a read-only session
+reports a miss, run `puck --version` in that worktree from a writable session
+and retry. A verb that writes files still needs its own permissions.
 
 The publish layout carries a `BuildHost-netcore/` directory (and its `net472`
 sibling) beside the executable. That is the out-of-process build host
@@ -260,7 +245,7 @@ The engine derives these binaries from maintained source where it needs them, th
 loaders, and the prewarm every `puck assemble` folder gets); `export` is the door that writes one out to a file and
 reports its SHA-256. No mode compares generated bytes with an existing image, and no gate compares them: worlds commit
 authored sources and selections, and native images are derived on demand and cached by the generator code and input.
-From a clean checkout, use `dotnet run --project src/Puck.Cli -c Release -- export ...` in place of `puck export ...`.
+A clean checkout uses the same `puck export` command.
 
 `hgb-boot` runs `BootRomBuilder.Build` with the compatible cartridge policy for every `ConsoleModel`, deriving and
 calibrating each image in process. Each image uses its lowercase revision name, such as `dmg0.bin` or `cgbd.bin`.
@@ -1383,9 +1368,7 @@ steps run serially in this order:
    the compile CI runs over the Azure bootstrap [C# file app](../contributing.md).
    A file-based build reads `-nodeReuse:false` as its project, so it takes the
    SDK's switch instead, which leaves no build server behind.
-4. `copy CLI`: copy the freshly built CLI into the run's own directory.
-   Subsequent puck steps use this candidate copy.
-5. `suites`: the CPU tests (`--filter-not-trait Category=Gpu`) of every suite
+4. `suites`: the CPU tests (`--filter-not-trait Category=Gpu`) of every suite
    the plan chose, run by the gate itself side by side on the solution build's
    binaries (`dotnet test --project <suite> -c Release --no-build`, no second
    build), at most `--suite-jobs` at once (default: a quarter of the logical
@@ -1394,30 +1377,30 @@ steps run serially in this order:
    whole run. Each suite echoes one verdict line with its wall time as it ends;
    a failed one's whole report, each failed test with its message and stack,
    lands in `gate.log`.
-6. `tests`: `puck test <test-paths>`, every test path the plan chose in one run
+5. `tests`: `puck test <test-paths>`, every test path the plan chose in one run
    ([`puck test`](#puck-testproofs-on-the-real-world)).
-7. `canary manifests`: `puck test --plan <canaries>`, the strict load of each
+6. `canary manifests`: `puck test --plan <canaries>`, the strict load of each
    manifest whose prose alone changed.
-8. `docs check`: `puck docs check` when the change reaches the documentation
+7. `docs check`: `puck docs check` when the change reaches the documentation
    corpus.
-9. `format`: `puck format --check --file-list <file list>` over the changed
+8. `format`: `puck format --check --file-list <file list>` over the changed
    sources `pull-request format` would format (`FormatSources.SelectChanged`:
    C# other than generated sources, and `.puck`, in either case, outside
    `experimental/` and `.noformat` subtrees, without an `<auto-generated` header);
    skipped when no such source changed.
-10. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
+9. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
    `ledgers` job runs too.
-11. `architecture`: `puck architecture --check`.
-12. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
+10. `architecture`: `puck architecture --check`.
+11. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
     the catalog lacks, drops or records with another bindability or audience.
-13. `generate browser-parity`: `puck generate browser-parity --check` when reached.
-14. `canaries`: `puck test --gpu-jobs <n> <canaries>` for the canaries the plan chose, side by side, only with `--gpu`.
-15. `Puck.World.Tests`: device suite, only with `--gpu`.
-16. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
-17. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
-18. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
-19. `docs citations`: `puck docs citations`, only with `--gpu`.
-20. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
+12. `generate browser-parity`: `puck generate browser-parity --check` when reached.
+13. `canaries`: `puck test --gpu-jobs <n> <canaries>` for the canaries the plan chose, side by side, only with `--gpu`.
+14. `Puck.World.Tests`: device suite, only with `--gpu`.
+15. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
+16. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
+17. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
+18. `docs citations`: `puck docs citations`, only with `--gpu`.
+19. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
 
 The device suites run `dotnet test --project <suite> -c Release --no-build` over the
 solution build's binaries, as the suites step does, since Microsoft.Testing.Platform hands
@@ -1464,23 +1447,22 @@ suite at most two hours, since a full `Puck.World.Tests` under load takes up to
 half an hour and a gate can queue behind two; expiry refuses the remaining run. Completed child processes do not hold admission; builds and
 reusable MSBuild nodes are not GPU holders.
 
-A failed build or CLI copy stops the gate. Other failed steps allow later checks
+A failed build stops the gate. Other failed steps allow later checks
 to run. Checks write nothing.
 `gate.log` keeps every step's full output. Beside it, `gate.steps` flushes a line
 at each start and exit, naming the step, its exit code (`-` until it exits),
 elapsed whole seconds and an ISO-8601 UTC time from the CLI host's clock. The
-console summary names both files. The CLI copy and format list are removed. Each
+console summary names both files. The format list is removed. Each
 step's console verdict carries its wall time (`gate: schema passed (3s)`), the
 canary step echoes each canary's `PASS`/`FAIL` verdict as it lands, and a wait for
 host capacity names what holds it back: the process holding the GPU, named again
 when it changes, or the CPU or disk reading.
 
-Run from a CLI copy outside the checkout, because the build rewrites the
-CLI project's own Release output. GPU work runs serially on a machine with no
+The gate and its child verbs share the running CLI's immutable build. GPU work runs serially on a machine with no
 competing GPU work.
 
 Exit codes: 0 every step passed, 1 a step failed, 2 refused (invalid record,
-missing merge base, admission timeout, or a CLI running from the checkout).
+missing merge base, admission timeout, or a CLI running from project output).
 ## `puck profile heap`—the large object heap of another process
 
 `puck profile heap --pid <pid> [--min-mib <n>] [--depth <n>]` names the large object heap's
@@ -2264,12 +2246,10 @@ None of these verbs builds in place. `Puck.World` has a build-time reference to
 `Puck.Cli.Worlds`, the world-authoring verbs' own executable, whose build compiles
 the shipped `.puck` worlds; no other verb assembly is in the World's closure, so a
 change to another verb, `puck test`'s runner (`Puck.Cli.Runs`) included, neither
-rebuilds the World nor changes its key. Because the
-build goes to the store, a branch can run these verbs from its own build output:
+rebuilds the World nor changes its key. For example, to exercise the update chain from this branch:
 
 ```text
-dotnet build src/Puck.Cli -c Release
-dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll test tests/Puck.World.Canaries/self-update
+puck test tests/Puck.World.Canaries/self-update
 ```
 
 ---
@@ -3328,7 +3308,7 @@ Every token after `puck bench kernels` reaches BenchmarkDotNet's switcher
 verbatim. `-h`/`--help` there is puck's own, so the switcher's help (whose `-h`
 is its `hide` option) is reached past a separator: `puck bench kernels -- --help`.
 
-(Run through `dotnet run --project src/Puck.Cli -c Release -- bench kernels --filter '*Norm*'`.)
+(Run through `puck bench kernels --filter '*Norm*'`.)
 
 ##### Job rigor
 
@@ -4773,8 +4753,7 @@ puck generate schema -h / --help              this text
 ```
 
 After any edit to a document-model type, and when a rename leaves
-`WorldModelShape.generated.cs` referring to a removed member, run `generate schema --bootstrap`
-from an existing CLI copy. It builds the current
+`WorldModelShape.generated.cs` referring to a removed member, run `puck generate schema --bootstrap`. It builds the current
 source with `PuckSchemaBootstrap=true`, excluding only that generated table,
 into a private artifacts directory for the whole build closure
 (`SchemaBootstrap.ArtifactsDirectory`, under the checkout's `obj`), which it keeps
@@ -4782,8 +4761,7 @@ so a later bootstrap rebuilds only what changed. The build has no wall budget:
 it is stopped only when it writes nothing for ten minutes. The temporary
 CLI accepts only `generate schema`; a model-table read refuses explicitly. It runs the
 existing reflection generator, with `--check` forwarded when supplied. A failed build or generation keeps its run directory and logs.
-The projects' own `obj` and `bin` outputs are untouched. After regeneration, rebuild normally
-and run `generate schema --check` from the newly built CLI.
+The projects' own `obj` and `bin` outputs are untouched. After regeneration run `puck generate schema --check`.
 
 Written to `src/Puck.World.Schema/Schemas/puck.world.definition.v1.schema.json` (root)
 and `src/Puck.World.Schema/Schemas/schema/*.schema.json` (sections + common),
@@ -6146,13 +6124,9 @@ each CLI's event stream:
 
 Each turn runs inside a supervisor process (`AgentSupervisor`), launched via the
 hidden internal command `puck agents supervise <id> --turn <n> --store <root>
-[--session <id>] [--timeout-minutes <minutes>]` (not for direct use). To avoid locking
-build outputs or global-tool installations during long detached turns,
-`AgentLauncher` stages a private copy under `.claude/agents/.cli/` per build
-(entry assembly last-write ticks and byte length). When preparing a copy it
-tries to remove other copies at least three days old. A short-lived launcher
-starts the supervisor and records its PID and start time. A waiting command
-still holds its own binary open until it exits.
+[--session <id>] [--timeout-minutes <minutes>]` (internal use only). A short-lived launcher
+starts the supervisor and records its PID and start time. The supervisor pins
+the same immutable CLI build independently for the lifetime of the turn.
 
 On Windows, `DetachedProcess` asks to break away from the caller's job. On
 access denial it retries inside the job and records `detached: false`.

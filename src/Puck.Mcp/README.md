@@ -114,9 +114,9 @@ every remaining backend and stops those Worlds. A session ends only when its
 client goes (the end of its input, or a write its end refuses); a client slow to
 read keeps the session and its Worlds. Claude Code records a server's standard
 error only while it connects, so the adapter also appends each of its own events
-to `.claude/adapter.log` in the served checkout when writable.
-The front and workers share this log. `puck_worlds` names its path. `puck_worlds` reports the
-serving backend's PID, module id and installed directory beside the Worlds and
+to `adapter.log` under the served checkout's `.claude` directory when writable.
+The front and workers share this log. `puck_worlds` reports its path and the
+serving backend's PID, module id and build directory beside the Worlds and
 pending starts it owns, so an agent can verify which build answered and what it
 owns.
 Use a `world` selector to preserve the target across
