@@ -84,12 +84,12 @@ public sealed class GamepadManager : IDisposable {
         return slot;
     }
     // Xbox pads flow through the acquisition source, not here.
-    private static IGamepadParser? CreateParser(IHidDevice hid, GamepadType family) => family switch {
+    private IGamepadParser? CreateParser(IHidDevice hid, GamepadType family) => family switch {
         GamepadType.SwitchPro => new NintendoSwitchController(device: hid),
         GamepadType.PlayStation5 => new DualSenseController(device: hid),
         GamepadType.SteamController => new SteamController(device: hid),
         GamepadType.SteamControllerTriton => new SteamControllerTriton(device: hid),
-        GamepadType.SteamDeck => new SteamDeckController(device: hid),
+        GamepadType.SteamDeck => new SteamDeckController(device: hid, diagnostics: m_diagnostics),
         _ => null,
     };
     private List<HidDeviceInfo> EnumerateControllerInterfaces() {
@@ -534,8 +534,10 @@ public sealed class GamepadManager : IDisposable {
     /// (cleared first). Call once per frame from the command pipeline.
     /// </summary>
     /// <param name="buffer">The reusable buffer that receives one entry per device with pending data.</param>
+    /// <param name="acceptMotion">The player's motion preference for a stream outside system focus.
+    /// Called under the manager gate. Absent or false drains and discards both pose and angular velocity.</param>
     /// <exception cref="ArgumentNullException"><paramref name="buffer"/> is <see langword="null"/>.</exception>
-    public void Drain(List<GamepadDrain> buffer) {
+    public void Drain(List<GamepadDrain> buffer, Func<InputDeviceId, bool>? acceptMotion = null) {
         ArgumentNullException.ThrowIfNull(buffer);
 
         buffer.Clear();
@@ -570,6 +572,18 @@ public sealed class GamepadManager : IDisposable {
                     pressed: out var pressed,
                     released: out var released
                 )) {
+                    if (device.InputCapabilities.HasFlag(flag: GamepadInputCapabilities.MotionRequiresOptIn) &&
+                        (acceptMotion?.Invoke(arg: device.DeviceId) != true)) {
+                        gyro = default;
+                        latest = latest with {
+                            Accelerometer = default,
+                            Gyro = default,
+                            IsMotionSample = false,
+                            Orientation = System.Numerics.Quaternion.Identity,
+                            SensorTimestamp = 0u,
+                        };
+                    }
+
                     buffer.Add(item: new GamepadDrain(
                         DeviceId: device.DeviceId,
                         Gyro: gyro,

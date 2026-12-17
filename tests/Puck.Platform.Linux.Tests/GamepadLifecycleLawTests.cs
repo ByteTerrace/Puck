@@ -33,10 +33,11 @@ public sealed class GamepadLifecycleLawTests {
         public FakeLinux Linux { get; }
         public List<string> Log { get; } = [];
         public GamepadManager Manager { get; }
+        public bool MotionEnabled { get; set; }
 
         public void Dispose() => Manager.Dispose();
         public IReadOnlyList<GamepadDrain> Drain() {
-            Manager.Drain(buffer: m_drained);
+            Manager.Drain(acceptMotion: _ => MotionEnabled, buffer: m_drained);
 
             return [.. m_drained];
         }
@@ -91,12 +92,26 @@ public sealed class GamepadLifecycleLawTests {
         Assert.Equal(expected: (GamepadButtons.ButtonSouth, Vector2.UnitX, 7UL), actual: (drain.Pressed, drain.Latest.LeftStick, drain.PressEdges[0]));
         Assert.True(condition: (machine.Manager.TryGetType(deviceId: drain.DeviceId, type: out var type) && (type == GamepadType.SteamDeck)));
 
-        // L4 held and the left stick pushed the other way on the raw stream, with the Deck turning.
-        machine.Linux.HidDevice(path: Nodes.DeckHidPath).EnqueueReport(report: DeckReports.State(buttons: (0x200UL << 32), gyro: (0, 0, 16384), leftStick: (-32768, 0), packet: 10));
+        // A touch-opened menu has no button edge. Even a live stick cannot grant consent.
+        var deck = machine.Linux.HidDevice(path: Nodes.DeckHidPath);
+        deck.EnqueueReport(report: DeckReports.State(buttons: (0x200UL << 32), gyro: (0, 0, 16384), leftStick: (-32768, 0), packet: 10));
+        await Laws.UntilAsync(condition: () => deck.IsDrained && machine.HasSaid(text: "SteamDeck IMU packet=10"), what: "signed sensor evidence");
+        drain = machine.Only();
+        Assert.Equal(expected: (Vector3.Zero, Vector3.Zero, Quaternion.Identity), actual: (drain.Gyro, drain.Latest.Accelerometer, drain.Latest.Orientation));
+        Assert.False(condition: drain.Latest.IsMotionSample);
+        Assert.Equal(expected: 0u, actual: drain.Latest.SensorTimestamp);
+        machine.MotionEnabled = true;
+        deck.EnqueueReport(report: DeckReports.State(buttons: (0x200UL << 32), gyro: (0, 0, 16384), leftStick: (-32768, 0), packet: 11));
         await Laws.UntilAsync(condition: () => (machine.State().Gyro != Vector3.Zero), what: "motion");
         drain = machine.Only();
         Assert.Equal(expected: (GamepadButtons.ButtonSouth, Vector2.UnitX), actual: (drain.Latest.Buttons, drain.Latest.LeftStick));
         Assert.Equal(expected: 1f, actual: drain.Latest.Accelerometer.Y, precision: 3);
+        machine.MotionEnabled = false;
+        deck.EnqueueReport(report: DeckReports.State(gyro: (0, 0, 16384), packet: 12));
+        await Laws.UntilAsync(condition: () => deck.IsDrained, what: "opted out");
+        drain = machine.Only();
+        Assert.Equal(expected: (Vector3.Zero, Vector3.Zero, Quaternion.Identity), actual: (drain.Gyro, drain.Latest.Gyro, drain.Latest.Orientation));
+        Assert.Single(collection: machine.Log, predicate: static line => line.Contains(value: "rad/s=", comparisonType: StringComparison.Ordinal));
     }
     [Fact]
     public async Task Nothing_but_the_gyro_setting_and_trackpad_pulses_is_ever_written_beside_Steam() {
@@ -132,7 +147,7 @@ public sealed class GamepadLifecycleLawTests {
     }
     [Fact]
     public async Task Motion_stops_at_the_Steam_button_and_returns_with_the_players_next_move() {
-        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam());
+        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam()) { MotionEnabled = true };
 
         await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "the pad");
 
@@ -170,7 +185,7 @@ public sealed class GamepadLifecycleLawTests {
     }
     [Fact]
     public async Task Sensors_going_off_clear_the_last_tilt_without_releasing_the_virtual_buttons() {
-        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam());
+        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam()) { MotionEnabled = true };
 
         await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "the pad");
         await machine.Linux.Event(path: "/dev/input/event10").SendAsync((EvdevCodes.TypeKey, EvdevCodes.ButtonEast, 1));
@@ -342,7 +357,7 @@ public sealed class GamepadLifecycleLawTests {
     }
     [Fact]
     public async Task After_a_suspend_the_motion_sensors_return_on_their_new_node_while_the_pad_plays_on() {
-        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam());
+        using var machine = new Machine(linux: DeckUnderSteam(), steam: Nodes.LaunchedBySteam()) { MotionEnabled = true };
 
         await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "the pad");
         machine.Linux.Change(change: machine.Linux.Hid.Clear);

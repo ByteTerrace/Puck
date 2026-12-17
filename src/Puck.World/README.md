@@ -686,8 +686,8 @@ neutral default of none:
   ghost a seat's view draws for its own body while a row holds, each member a
   literal or a `state.<row>.$body` binding.
 - **Every-group entries** (`WorldBindingEveryGroup`): a resting row of group
-  `*` puts its entries beneath every group's resting page, so Build is reachable
-  from wherever a seat rests.
+  `*` puts its entries beneath every group's resting page. A local entry takes
+  precedence when it uses the same id or source.
 - **Page label templates** (`WorldSeatLabels`): a page label may carry
   `{state.<row>.$body}` placeholders, read for the seat; the build page's label
   reads what the seat holds, its pitch, whether it snaps and its current
@@ -704,7 +704,7 @@ body. The standard starts a building seat with its grid shown and snapping on.
 
 | Channel | Build page | What its rule does |
 |---|---|---|
-| `build` | Back (every resting page), the wheel's Build | Builds, or stops building. |
+| `build` | Build | Builds, or stops building. |
 | `editGrid`, `editGridMode` | G, North; H | Shows or hides the grid; steps where it draws: on every surface, on a plane following the aimed surface, on a fixed plane. |
 | `editGridFiner`, `editGridCoarser` | `-`, `=` | Halves or doubles the pitch, within 1/16 m and 64 m. |
 | `editSnap`, `editSnapFree` | N, West; Left Alt, left stick press (held) | Snaps on or off; snaps the other way while held. |
@@ -1926,7 +1926,11 @@ validator refuses `Passthrough` by name, because only a source the local user
 opened may send input to a host window. `world.screens` echoes each screen's
 destination as `input:<destination>`. The mapping and its laws are described in
 [frame rendering](../../docs/rendering/sdf/frame-rendering.md#presentation-picking).
-On a windowed host, `WorldPointerRayCapture` casts the OS pointer through its
+The seat cursor accepts OS input and two binding destinations. A held
+`player.pointer.move` axis moves it within the seat viewport. A held
+`player.pointer.press` drives the same primary contact and drag capture as
+a mouse button. The surface action is independent of capture.
+On a windowed host, `WorldPointerRayCapture` casts the seat cursor through its
 seat's camera each frame and holds the two commands on that seat's lane, the
 seat folds them into its intent's `SourceRay`, and a rule reads the mapped hit
 as `$pointer:<seat>:<screenIndex>:x|y|on`, a press on it as

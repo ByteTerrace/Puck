@@ -15,7 +15,7 @@ public readonly record struct SteamDeckMotionSample(Vector3 Gyro, Vector3 Accele
 /// </summary>
 /// <remarks>The sensors are off when all six axes read zero. The setting is sent at the first such report and then at
 /// most every <see cref="EnableRetrySeconds"/> while they stay off, the cadence SteamDeckGyroDSU and chiaki-ng use.</remarks>
-internal sealed class SteamDeckMotion(SteamFeatureChannel feature) {
+internal sealed class SteamDeckMotion(SteamFeatureChannel feature, Action<string>? diagnostics) {
     /// <summary>The shortest spacing of two requests to turn the sensors on.</summary>
     public const int EnableRetrySeconds = 4;
 
@@ -24,12 +24,31 @@ internal sealed class SteamDeckMotion(SteamFeatureChannel feature) {
     private readonly ImuOrientationTracker m_tracker = new();
 
     private bool m_hasPacket;
+    private int m_observed;
     private uint m_lastPacket;
     private SteamDeckMotionSample m_latest = new(Accelerometer: Vector3.Zero, Gyro: Vector3.Zero, Orientation: Quaternion.Identity, PacketNumber: 0u);
     private uint m_retryIn;
 
     /// <summary>The last sample.</summary>
     public SteamDeckMotionSample Latest => m_latest;
+
+    // Bound the hardware evidence per connection. Keep the first off and live readings, then the first
+    // substantial turn in each direction on each axis. No button, touch, identity or continuous event log.
+    private void Observe(ReadOnlySpan<byte> state, uint packet, Vector3 gyro, Vector3 acceleration) {
+        if ((diagnostics is null) || (m_observed == 0xFF)) {
+            return;
+        }
+
+        static int Direction(float rate) => ((rate > 0.5f) ? 1 : ((rate < -0.5f) ? 2 : 0));
+
+        var signs = (Direction(rate: gyro.X) | (Direction(rate: gyro.Y) << 2) | (Direction(rate: gyro.Z) << 4));
+        var flags = (signs | (SteamDeckReport.IsMotionOff(state: state) ? 64 : 128));
+
+        if ((flags & ~m_observed) != 0) {
+            m_observed |= flags;
+            diagnostics(obj: FormattableString.Invariant($"[gamepad] SteamDeck IMU packet={packet} accel+gyroLE={Convert.ToHexString(bytes: SteamDeckReport.Sensors(state: state))} g={acceleration:F3} rad/s={gyro:F3}"));
+        }
+    }
 
     /// <summary>Takes one state report.</summary>
     /// <param name="state">The report, from its version field on.</param>
@@ -49,6 +68,7 @@ internal sealed class SteamDeckMotion(SteamFeatureChannel feature) {
         m_retryIn = ((elapsed >= m_retryIn) ? 0u : (m_retryIn - elapsed));
 
         if (SteamDeckReport.IsMotionOff(state: state)) {
+            Observe(acceleration: default, gyro: default, packet: packet, state: state);
             if (mayEnable && (m_retryIn == 0u)) {
                 m_retryIn = RetryPackets;
                 _ = feature.Send(
@@ -65,6 +85,7 @@ internal sealed class SteamDeckMotion(SteamFeatureChannel feature) {
 
         var accelerometer = SteamDeckReport.ReadAccelerometer(state: state);
         var gyro = SteamDeckReport.ReadGyro(state: state);
+        Observe(acceleration: accelerometer, gyro: gyro, packet: packet, state: state);
 
         m_latest = new SteamDeckMotionSample(
             Accelerometer: accelerometer,

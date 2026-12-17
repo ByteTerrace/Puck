@@ -236,6 +236,27 @@ public sealed class SteamDeckLawTests {
         Assert.True(condition: HidWriteScope.All.PermitsFeatureReport(report: report));
     }
     [Fact]
+    public void The_log_keeps_only_the_first_live_zero_and_signed_turns() {
+        using var hid = Deck();
+        var log = new List<string>();
+        using var parser = new SteamDeckController(device: hid, diagnostics: log.Add);
+        var packet = 0u;
+
+        for (var pass = 0; (pass < 2); pass++) {
+            _ = parser.TryParse(report: DeckReports.State(accelerometer: (0, 0, 0), packet: ++packet), state: out _);
+            _ = parser.TryParse(report: DeckReports.State(packet: ++packet), state: out _);
+            foreach (var rate in new[] { 16384, -16384 }) {
+                _ = parser.TryParse(report: DeckReports.State(gyro: (rate, 0, 0), packet: ++packet), state: out _);
+                _ = parser.TryParse(report: DeckReports.State(gyro: (0, rate, 0), packet: ++packet), state: out _);
+                _ = parser.TryParse(report: DeckReports.State(gyro: (0, 0, rate), packet: ++packet), state: out _);
+            }
+        }
+
+        Assert.Equal(expected: 8, actual: log.Count);
+        Assert.Contains(expectedSubstring: "packet=8 accel+gyroLE=0000000000400000000000C0", actualString: log[^1]);
+        Assert.Contains(expectedSubstring: "-17.453", actualString: log[^1]);
+    }
+    [Fact]
     public async Task The_manager_opens_the_Deck_by_its_vendor_collection_and_drives_it_whole() {
         var hid = Deck();
 

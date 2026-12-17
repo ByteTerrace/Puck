@@ -15,7 +15,6 @@
         <Compile Include="../Shared/DeckReports.cs" Link="DeckReports.cs" />
         <Compile Include="../Shared/TestHidDevice.cs" Link="TestHidDevice.cs" />
         <Compile Include="../Shared/VirtualClock.cs" Link="VirtualClock.cs" />
-        <None Include="Recordings/*.jsonl" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="../../src/Puck.Platform.Linux/Puck.Platform.Linux.csproj" />

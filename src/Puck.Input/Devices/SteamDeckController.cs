@@ -68,8 +68,9 @@ public sealed class SteamDeckController : IGamepadParser, IRumbleParser, ITrackp
 
     /// <summary>Initializes a new instance of the <see cref="SteamDeckController"/> class.</summary>
     /// <param name="device">The opened HID device handle for the controller's vendor input collection.</param>
+    /// <param name="diagnostics">The host log for the first sensor observations.</param>
     /// <exception cref="ArgumentNullException"><paramref name="device"/> is <see langword="null"/>.</exception>
-    public SteamDeckController(IHidDevice device) {
+    public SteamDeckController(IHidDevice device, Action<string>? diagnostics = null) {
         ArgumentNullException.ThrowIfNull(device);
 
         m_device = device;
@@ -78,11 +79,14 @@ public sealed class SteamDeckController : IGamepadParser, IRumbleParser, ITrackp
             minimumBytes: FeatureReportBytes,
             reportId: 0
         );
-        m_motion = new SteamDeckMotion(feature: m_feature);
+        m_motion = new SteamDeckMotion(diagnostics: diagnostics, feature: m_feature);
     }
 
     /// <inheritdoc />
-    public GamepadInputCapabilities InputCapabilities => (GamepadInputCapabilities.Gyro | GamepadInputCapabilities.AnalogTriggers);
+    public GamepadInputCapabilities InputCapabilities => (
+        GamepadInputCapabilities.Gyro | GamepadInputCapabilities.AnalogTriggers |
+        GamepadInputCapabilities.MotionRequiresOptIn
+    );
     /// <inheritdoc />
     /// <remarks>Linux repeats a running rumble at this period, and Steam sends no faster.</remarks>
     public TimeSpan RumbleRefreshInterval => TimeSpan.FromMilliseconds(value: 50);

@@ -37,7 +37,7 @@ namespace Puck.World;
 /// never defaulted, and <c>join</c>'s "next free slot"/either-order profile-then-slot convenience does not apply
 /// there.</para>
 /// </remarks>
-internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScreenBinder screens, IServerLink link, WorldServer server, WorldPerceptionAnchor anchor, WorldClient client, Func<InputRouter> router, WorldInstanceHost instances, WorldSeatBindings seatBindings, WorldSeatAuthorityRouter seatRouter, WorldReplayTape tape, WorldCreationInstances stamps, IWorldConsoleAuthority authority, WorldSeatViewInput? viewInput = null, WorldTickScript? tickScript = null) : ICommandModule {
+internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScreenBinder screens, IServerLink link, WorldServer server, WorldPerceptionAnchor anchor, WorldClient client, Func<InputRouter> router, WorldInstanceHost instances, WorldSeatBindings seatBindings, WorldSeatAuthorityRouter seatRouter, WorldReplayTape tape, WorldCreationInstances stamps, IWorldConsoleAuthority authority, WorldTickScript? tickScript = null) : ICommandModule {
     /// <summary>The keyboard-claim command (Keyboard F1..F4, press edge). The target slot rides the binding's Axis1D
     /// value as a 1-based player number, the clean scalar constant a binding carries.</summary>
     public const string ClaimCommand = Puck.World.Client.PlayerCommandNames.ClaimCommand;
@@ -53,8 +53,6 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     public const string FreeLookCommand = Puck.World.Client.PlayerCommandNames.FreeLookCommand;
     /// <summary>The Axis2D look command whose yaw also faces the body along the camera's planar look direction.</summary>
     public const string LookSteerCommand = Puck.World.Client.PlayerCommandNames.LookSteerCommand;
-    public const string OrbitCommand = Puck.World.Client.PlayerCommandNames.OrbitCommand;
-    public const string SteerCommand = Puck.World.Client.PlayerCommandNames.SteerCommand;
     /// <summary>The look-swap command: turns the seat camera a half-turn about the body.</summary>
     /// <summary>The look-recenter command: turns the seat camera round behind the body.</summary>
     public const string RecenterLookCommand = Puck.World.Client.PlayerCommandNames.RecenterLookCommand;
@@ -112,9 +110,6 @@ internal sealed partial class PlayerCommandModule(PlayerRoster roster, WorldScre
     // The creation-stamp pool, read (never stepped) by body.rig: the driver/effector state is presentation-side and
     // exists nowhere else, so this is the one door onto it.
     private readonly WorldCreationInstances m_stamps = stamps;
-    // The seat camera's pointer adapter, whose drag gate applies player.orbit and player.steer edges; a headless boot
-    // registers none, having no pointer to drag.
-    private readonly WorldSeatViewInput? m_viewInput = viewInput;
 
     // The boot instance's live channel table — name→ordinal resolution for a typed press, fly or tether on a body
     // the boot world owns. It is the population's own table, so a world.load, world.reload or channels edit retargets

@@ -53,6 +53,18 @@ public sealed class WorldContacts {
     /// <summary>Gets the number of transitions waiting for a capture.</summary>
     public int PendingCount => m_pending.Count;
 
+    // The primary button is contact zero whether a mouse or a binding drives the seat cursor.
+    internal void RecordPointer(WorldPointer pointer, int slot, ContactPhase phase) => _ = Record(
+        device: ContactDevice.Mouse,
+        deviceId: default,
+        id: 0,
+        phase: phase,
+        position: pointer.Position(slot: slot),
+        pressure: float.NaN,
+        slot: slot,
+        timestamp: System.Diagnostics.Stopwatch.GetTimestamp()
+    );
+
     /// <summary>Records one contact transition for a seat: updates the seat's live contacts and queues the transition.</summary>
     /// <param name="slot">The 0-based seat slot.</param>
     /// <param name="device">The device kind.</param>
