@@ -48,7 +48,7 @@ public sealed class AgentReplyBudgetLawTests {
         var overview = large.Overview(cancellationToken: Token);
         var stats = await large.StatsAsync(cancellationToken: Token);
 
-        Assert.Equal((4, AgentRuns.RecentRuns, (240 - AgentRuns.RecentRuns)), (overview.Running.Count, overview.Recent.Count, overview.Older));
+        Assert.Equal((4, AgentRuns.RecentRuns, (240 - AgentRuns.RecentRuns)), (overview.Running!.Count, overview.Recent.Count, overview.Older));
         Assert.InRange(actual: AgentJson.Element(report: new AgentProbeReport(Runs: overview)).GetRawText().Length, high: OverviewCharacters, low: 1);
         Assert.InRange(actual: AgentJson.Element(stats: stats.Summary()).GetRawText().Length, high: GroupsCharacters, low: 1);
         Assert.InRange(actual: AgentJson.Element(stats: stats.Page()).GetRawText().Length, high: PageCharacters, low: 1);
@@ -75,6 +75,14 @@ public sealed class AgentReplyBudgetLawTests {
         do {
             var page = runs.Overview(before: before, cancellationToken: Token);
 
+            if (before is null) {
+                Assert.Equal(all[45..], page.Running!.Select(selector: static run => run.Id));
+            } else {
+                var report = new AgentProbeReport(Runs: page);
+
+                Assert.False(AgentJson.Element(report: report).GetProperty("runs").TryGetProperty("running", out _));
+                Assert.DoesNotContain("running", AgentText.Describe(report: report));
+            }
             listed.AddRange(collection: page.Recent.Select(selector: static run => run.Id));
             Assert.Equal((45 - listed.Count), page.Older);
             Assert.Equal((page.Older > 0), (page.Before is not null));

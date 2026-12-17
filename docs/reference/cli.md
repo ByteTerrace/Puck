@@ -6317,7 +6317,8 @@ inside a git repository, `runs` reports `store`, every run whose turn is
 `running`, the eight newest of the rest in `recent` (`AgentRuns.RecentRuns`), how
 many are `older`, and, when any are, the id to ask for them with in `before`;
 outside a repository `runs` is omitted. `puck agents probe --before <id>` answers
-`runs` alone, with the eight older than that run, and probes nothing else.
+only the next eight ended runs in `runs.recent`, with the store and paging
+fields. It omits `running` and skips the machine and CLI probes.
 `puck agents list` prints every run. Each run is a brief (`AgentRunBrief`): `id`,
 `"cli"`, `state`, `turn` and `worktree`, with `quietMinutes` and the latest step
 in `activity` while it runs, and `endedUtc` and `error` once it ended, the step

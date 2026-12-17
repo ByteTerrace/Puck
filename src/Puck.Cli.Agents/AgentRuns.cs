@@ -278,27 +278,31 @@ public sealed class AgentRuns {
         }
         return statuses;
     }
-    /// <summary>Reads what is going on: every running run, and one page of the rest, newest first. Only the runs it lists
+    /// <summary>Reads a page of ended runs, newest first, and on the first page every running run. Only the runs it lists
     /// have their streams read.</summary>
     /// <param name="before">A run id: list the runs older than it; <see langword="null"/> lists the newest.</param>
     /// <param name="cancellationToken">Ends the listing early.</param>
     /// <returns>The runs.</returns>
     public AgentProbeRuns Overview(string? before = null, CancellationToken cancellationToken = default) {
         var all = Store.Runs();
-        var running = new Dictionary<string, AgentRunBrief>(comparer: StringComparer.Ordinal);
+        List<AgentRunBrief>? running = ((before is null) ? [] : null);
 
-        foreach (var run in all) {
+        bool Ended(AgentRunRecord run) {
             cancellationToken.ThrowIfCancellationRequested();
+            if (!m_turns.IsRunning(run: run)) { return true; }
+            if (running is null) { return false; }
             // A run that ends while it is read is listed with the rest.
-            if (m_turns.IsRunning(run: run) && (m_statuses.Brief(run: run) is { State: AgentRunState.Running } status)) { running.Add(key: run.Id, value: AgentRunBrief.Of(status: status)); }
+            if (m_statuses.Brief(run: run) is not { State: AgentRunState.Running } status) { return true; }
+            running.Add(item: AgentRunBrief.Of(status: status));
+            return false;
         }
-        var page = AgentPage<AgentRunRecord>.Of(admits: run => !running.ContainsKey(key: run.Id), all: all, before: before, count: RecentRuns, id: static run => run.Id);
+        var page = AgentPage<AgentRunRecord>.Of(admits: Ended, all: all, before: before, count: RecentRuns, id: static run => run.Id);
 
         return new AgentProbeRuns(
             Before: page.Before,
             Older: page.Older,
             Recent: [.. page.Items.Select(selector: run => AgentRunBrief.Of(status: m_statuses.Brief(run: run)))],
-            Running: [.. running.Values],
+            Running: running,
             Store: PuckPaths.Slashed(path: Store.Root)
         );
     }

@@ -118,8 +118,9 @@ public static class AgentText {
         if (report.Machine is { } machine) { lines.Add(item: Describe(machine: machine)); }
         foreach (var cli in (report.Clis ?? [])) { lines.Add(item: Describe(cli: cli)); }
         if (report.Runs is { } runs) {
-            lines.Add(item: $"runs: {runs.Running.Count} running, {runs.Recent.Count} recent, {runs.Older} older{((runs.Before is { } before) ? $" (before {before})" : string.Empty)}");
-            lines.AddRange(collection: runs.Running.Concat(second: runs.Recent).Select(selector: static run => $"  {Line(brief: run)}"));
+            var counts = ((runs.Running is { } running) ? $"{running.Count} running, {runs.Recent.Count} recent" : $"{runs.Recent.Count} ended");
+            lines.Add(item: $"runs: {counts}, {runs.Older} older{((runs.Before is { } before) ? $" (before {before})" : string.Empty)}");
+            lines.AddRange(collection: (runs.Running ?? []).Concat(second: runs.Recent).Select(selector: static run => $"  {Line(brief: run)}"));
         }
         return string.Join(separator: '\n', values: lines);
     }

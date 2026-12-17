@@ -62,11 +62,12 @@ public sealed record AgentDefaultReport(string? Family, string? Model, string? E
 
 /// <summary>The runs of this repository a probe reports: every one running, and one page of the rest.</summary>
 /// <param name="Store">The run store, with forward slashes.</param>
-/// <param name="Running">The runs whose latest turn is running, oldest first.</param>
+/// <param name="Running">The runs whose latest turn is running, oldest first. Omitted on older pages.</param>
 /// <param name="Recent">The newest of the others, newest first, at most <see cref="AgentRuns.RecentRuns"/>.</param>
 /// <param name="Older">How many runs are older than those.</param>
 /// <param name="Before">The run id to ask for the page before with, when there are older runs.</param>
-public sealed record AgentProbeRuns(string Store, IReadOnlyList<AgentRunBrief> Running, IReadOnlyList<AgentRunBrief> Recent, int Older,
+public sealed record AgentProbeRuns(string Store, IReadOnlyList<AgentRunBrief> Recent, int Older,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentRunBrief>? Running = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Before = null);
 
 /// <summary>

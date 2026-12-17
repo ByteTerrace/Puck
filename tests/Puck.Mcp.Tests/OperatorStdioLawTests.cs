@@ -108,7 +108,7 @@ public sealed class OperatorStdioLawTests {
             Assert.Contains("instead of a puck compile process", descriptions["puck_compile"]);
             Assert.Contains("never run it again", descriptions["puck_test"]);
             Assert.Contains("standard library", descriptions["puck_library"]);
-            foreach (var (tool, look) in new[] { ("puck_agent_start", "puck_agents"), ("puck_agent_send", "puck_agent_status"), ("puck_agent_relay", "puck_agent_status") }) {
+            foreach (var (tool, look) in new[] { ("puck_agent_start", "puck_agents"), ("puck_agent_send", "puck_agent_status"), ("puck_agent_relay", "puck_agent_status"), ("puck_agent_stop", "puck_agent_status") }) {
                 Assert.EndsWith($"leaves the outcome unknown: check {look} before retrying.", descriptions[tool]);
             }
         } finally { await stop(); }
@@ -299,6 +299,7 @@ public sealed class OperatorStdioLawTests {
 
                 // The wait's default is the call's window, which the client-facing endpoint decides, so none is advertised.
                 Assert.Equal(0, wait.GetProperty("minimum").GetInt32());
+                Assert.Contains("running", wait.GetProperty("description").GetString());
                 Assert.False(wait.TryGetProperty("default", out _));
                 Assert.Equal(3_600_000, wait.GetProperty("maximum").GetInt32());
                 Assert.Equal(["cli", "prompt"], tools["puck_agent_start"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
@@ -396,6 +397,7 @@ public sealed class OperatorStdioLawTests {
                 Call("puck_agent_wait", new() { ["id"] = "r", ["waitMs"] = 3_600_001 }),
                 Call("puck_agent_wait", new() { ["id"] = "r", ["waitMs"] = -1 }),
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["worktree"] = ".", ["newWorktree"] = "x" }),
+                Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["worktree"] = "bad\0path" }),
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["base"] = "HEAD" }),
                 Call("puck_agent_send", new() { ["id"] = "r" }),
                 Call("puck_agent_relay", new() { ["id"] = "r" }),

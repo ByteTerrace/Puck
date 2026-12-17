@@ -16,7 +16,7 @@ namespace Puck.Mcp;
 public static class OperatorMcpServer {
     /// <summary>What a client is told once at connect. Some clients repeat it beside every tool, so it holds only what no
     /// one tool can say.</summary>
-    internal const string Instructions = "Puck Operator: runs Worlds, checks .puck sources and drives coding agents for one checkout. A pending answer or an unknown outcome names an operationId: call puck_wait with it before retrying.";
+    internal const string Instructions = "Puck Operator runs Worlds, checks .puck sources and drives coding agents. For pending or unknown results with an operationId, call puck_wait with it before retrying.";
     // What every console-backed tool says of an answer that is not final, since a client may not show the instructions.
     private const string Unfinished = " After a pending answer or an unknown outcome, call puck_wait with the operationId before retrying.";
     internal const string StatusMeanings = "A line is completed (it answered), submitted (accepted with nothing to read back: read the state it changes), refused (it did not run) or unknown (it may have run).";

@@ -103,13 +103,12 @@ public sealed record OperatorAgents(
     private static JsonElement ReceiptSchema(OperatorAgentSchemas schemas) => schemas.Receipt;
     private static readonly Operation[] Operations = [
         new("puck_agents", "List coding agents and runs",
-            "What can take work, and what is going on: this machine's coding CLIs with sign-in and repository defaults, its load " +
-            "and leases, every running run, the newest of the rest, and how many are older. Runs are shared by every session and " +
-            "worktree of this repository.",
+            "Coding CLIs, sign-in, repository defaults, load and leases. Across all worktrees, runs.running lists active runs, " +
+            "runs.recent lists ended runs by creation time (newest first) and runs.older counts the rest.",
             new(
             Strings(name: "clis", description: "Probe only these: claude, codex, agy."),
             McpParameter.Flag(name: "models", description: "Also list each CLI's models."),
-            McpParameter.Text(name: "before", description: "List only the runs older than this id; runs.before names it.")
+            McpParameter.Text(name: "before", description: "Pass runs.before for older ended runs alone in runs.recent.")
         ), true, true, static schemas => schemas.Probe, static (agents, read, token) => agents.Probe(Strings(read: read, name: "clis"), read.Flag(name: "models"), read.Text(name: "before"), token)),
         new("puck_agent_start", "Start a coding agent",
             "Start a coding agent on a prompt and answer a receipt at once; next says what to call. The run outlives this session." +
@@ -117,7 +116,7 @@ public sealed record OperatorAgents(
             new(
             Cli,
             McpParameter.Text(name: "prompt", description: "The whole brief: the agent sees nothing of this conversation.", required: true),
-            McpParameter.Text(name: "worktree", description: "Existing directory to work in, absolute or relative to the adapter's checkout (the default). Not with newWorktree."),
+            McpParameter.Text(name: "worktree", description: "Existing directory, absolute or relative to the checkout (default). Excludes newWorktree.", admits: static path => !path.Contains(value: '\0')),
             McpParameter.Text(name: "newWorktree", description: "Create a branch of this name and a worktree for it."),
             McpParameter.Text(name: "base", description: "The ref newWorktree starts from. Default: HEAD."),
             Model, Effort,
@@ -148,7 +147,7 @@ public sealed record OperatorAgents(
             MaxLegs: (int?)read.Integer(name: "maxLegs")
         ), token)),
         new("puck_agent_status", "Read agent status",
-            "A run's latest turn in full: state, quietMinutes, message, usage, commits, uncommitted files, relay and log paths.",
+            "Latest turn with state, quietMinutes, message, CLI usage and logs. Also commits, local changes, relay and tokens across turns.",
             new(Id), true, false, static schemas => schemas.Status,
             static (agents, read, token) => agents.Status(read.Text(name: "id")!, token)),
         new("puck_agent_stats", "Report agent run outcomes",
@@ -162,7 +161,7 @@ public sealed record OperatorAgents(
         new("puck_agent_wait", "Wait for an agent turn",
             "Wait for a run's turn to end and answer its state and last message. Still running: call again. For a whole relay use puck_wait with relay.",
             new(
-            Id, OperatorMcpServer.Wait
+            Id, McpParameter.Integer(name: "waitMs", description: "Milliseconds before returning the current state, possibly running. Defaults to the call window.", minimum: 0, maximum: OperatorCallWindow.MaxMilliseconds)
         ), true, false, ReceiptSchema, static (agents, read, token) => agents.Wait(
             read.Text(name: "id")!,
             TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "waitMs") ?? DefaultWaitMilliseconds)),
@@ -174,7 +173,8 @@ public sealed record OperatorAgents(
             new(Id, McpParameter.Text(name: "prompt", description: "The turn's prompt.", required: true), TimeoutMinutes), false, true, ReceiptSchema,
             static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
         new("puck_agent_stop", "Stop an agent turn",
-            "Stop a run's turn and its process tree, and hold a queued hand-off. Its worktree, commits and logs stay.",
+            "Stop a turn and its process tree, holding any hand-off. Keeps worktree, commits and logs." +
+            Uncertain + "puck_agent_status before retrying.",
             new(Id), false, false, ReceiptSchema,
             static (agents, read, token) => agents.Stop(read.Text(name: "id")!, token)),
     ];

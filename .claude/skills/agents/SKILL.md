@@ -60,7 +60,7 @@ reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
 
 | In `puck agents` | Operator | Effect |
 |---|---|---|
-| `probe [--models] [--before <id>] --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, host load, leases, every running run and the newest of the rest. `models` adds each CLI's models; `before` pages through older runs. |
+| `probe [--models] [--before <id>] --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, host load, leases, every running run and the newest of the rest. `models` adds each CLI's models. Pass `runs.before` as `before` for older ended runs alone in `runs.recent`. |
 | `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal and answers a receipt. An existing directory works with `--worktree`. |
 | `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and answers the source run's receipt. `--brief` can supply the note. |
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
