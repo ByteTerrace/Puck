@@ -25,12 +25,13 @@ public static class MutateCommand {
         var seed = CliOptions.Count(defaultValue: 0, description: "Seed for the stable ordering of edits.", minimum: 0, name: "--seed");
         var repeat = CliOptions.Count(defaultValue: 1, description: "Clean control runs of each suite, the first of which records which tests reach which edit.", maximum: 20, minimum: 1, name: "--repeat");
         var timeout = CliOptions.OptionalCount<int>(description: "Deadline for each mutant's test host in seconds (default four times the slowest control plus a minute).", maximum: 7200, minimum: 1, name: "--timeout-seconds");
+        var memoryLimit = CliOptions.Count(defaultValue: 2048, description: "Memory limit for each test host and its children in MiB.", maximum: 65536, minimum: 64, name: "--memory-limit-mb");
         var jobs = CliOptions.Jobs(defaultValue: 1, description: "Mutant test hosts to run at once.", maximum: 16);
         var all = new Option<bool>(name: "--all-tests") { Description = "Run every test of every suite against each edit instead of only the tests that reach it." };
         var wait = HeavyLease.WaitOption();
         var json = CliOptions.Json();
         var command = new Command(description: "Run Release suites against single source edits and name each test that fails.", name: "mutate") {
-            project, all, files, jobs, json, line, repeat, sample, seed, suites, timeout, wait,
+            project, all, files, jobs, json, line, memoryLimit, repeat, sample, seed, suites, timeout, wait,
         };
 
         command.SetAction(action: (result, cancellationToken) => RunAsync(cancellationToken: cancellationToken, request: new MutateRequest(
@@ -39,6 +40,7 @@ public static class MutateCommand {
             Jobs: result.GetValue(option: jobs),
             Json: result.GetValue(option: json),
             Line: result.GetValue(option: line),
+            MemoryLimitBytes: (result.GetValue(option: memoryLimit) * 1024L * 1024L),
             Project: result.GetValue(argument: project)!,
             Repeat: result.GetValue(option: repeat),
             Sample: result.GetValue(option: sample),
@@ -141,21 +143,30 @@ public static class MutateCommand {
             foreach (var host in hosts) {
                 for (var index = 0; (index < request.Repeat); index++) {
                     var reach = (index == 0);
-                    var control = await MutationRun.ReadAsync(
-                        cancellationToken: cancellationToken,
-                        control: true,
-                        directory: host.Directory,
-                        environment: HostEnvironment(active: null, hits: (reach ? host.Hits : null), temporary: temporary),
-                        methods: null,
-                        suite: host.Name,
-                        timeout: (request.Timeout ?? TimeSpan.FromHours(hours: 1))
-                    );
+                    MutationRun control;
+
+                    try {
+                        control = await MutationRun.ReadAsync(
+                            cancellationToken: cancellationToken,
+                            control: true,
+                            directory: host.Directory,
+                            environment: HostEnvironment(active: null, hits: (reach ? host.Hits : null), memoryLimitBytes: request.MemoryLimitBytes, temporary: temporary),
+                            memoryLimitBytes: request.MemoryLimitBytes,
+                            methods: null,
+                            suite: host.Name,
+                            timeout: (request.Timeout ?? TimeSpan.FromHours(hours: 1))
+                        );
+                    } catch (Exception exception) when (exception is MutationMemoryLimitException or MutationTimeoutException or MutationCrashException) {
+                        return CliExit.Refuse(verb: "mutate", what: $"{host.Name} control failed", why: exception.Message);
+                    }
 
                     if (host.Control is not null) { control.RequireSameTests(control: host.Control); }
                     host.Control ??= control;
                     host.Slowest = Math.Max(val1: host.Slowest, val2: control.Milliseconds);
-                    report.Write(record: new { kind = "control", suite = host.Name, reach, cases = control.Executed.Length, ms = control.Milliseconds, failed = control.Failed },
-                        text: $"{host.Name} control{(reach ? " recording reach" : "")}: {control.Executed.Length} tests in {control.Milliseconds} ms");
+                    var peakText = ((control.PeakCommitMb is { } peak) ? $", peak {peak:0.#} MiB" : string.Empty);
+
+                    report.Write(record: new { kind = "control", suite = host.Name, reach, cases = control.Executed.Length, ms = control.Milliseconds, peakMemoryMb = control.PeakCommitMb, failed = control.Failed },
+                        text: $"{host.Name} control{(reach ? " recording reach" : "")}: {control.Executed.Length} tests in {control.Milliseconds} ms{peakText}");
                     if (control.Failed.Length > 0) {
                         return CliExit.Refuse(verb: "mutate", what: $"{host.Name} control failed", why: string.Join(separator: ", ", value: control.Failed));
                     }
@@ -184,7 +195,7 @@ public static class MutateCommand {
             await Task.WhenAll(tasks: sampled.Select(selector: async (mutation, index) => {
                 await gate.WaitAsync(cancellationToken: cancellationToken);
                 try {
-                    outcomes[index] = await JudgeAsync(allTests: request.AllTests, cancellationToken: cancellationToken, hosts: hosts, mutation: mutation, temporary: temporary, timeout: request.Timeout);
+                    outcomes[index] = await JudgeAsync(allTests: request.AllTests, cancellationToken: cancellationToken, hosts: hosts, memoryLimitBytes: request.MemoryLimitBytes, mutation: mutation, temporary: temporary, timeout: request.Timeout);
                 } finally {
                     _ = gate.Release();
                 }
@@ -203,9 +214,10 @@ public static class MutateCommand {
             var killed = outcomes.Count(predicate: static outcome => (outcome.Status == "killed"));
             var crashed = outcomes.Count(predicate: static outcome => (outcome.Status == "crashed"));
             var timedOut = outcomes.Count(predicate: static outcome => (outcome.Status == "timeout"));
+            var oom = outcomes.Count(predicate: static outcome => (outcome.Status == "oom"));
             var survived = outcomes.Count(predicate: static outcome => (outcome.Status == "survived"));
             var errors = outcomes.Count(predicate: static outcome => (outcome.Status == "error"));
-            var detected = (killed + timedOut + crashed);
+            var detected = (killed + timedOut + crashed + oom);
             var scored = (detected + survived);
             var (low, high) = Wilson(count: scored, hits: detected);
             var reachedShare = (schema.Compiled.Count == 0) ? 0 : ((double)reached.Length / schema.Compiled.Count);
@@ -213,12 +225,12 @@ public static class MutateCommand {
             report.Write(
                 record: new {
                     kind = "summary", candidates = candidates.Length, compiled = schema.Compiled.Count, invalid = schema.Invalid.Count, unrepresented = schema.Unrepresented.Count, reached = reached.Length, unreached = unreached.Length,
-                    sampled = sampled.Length, killed, timeout = timedOut, crashed, survived, errors, scored,
+                    sampled = sampled.Length, killed, timeout = timedOut, crashed, oom, survived, errors, scored,
                     detected = new { rate = (scored == 0) ? 0 : ((double)detected / scored), low, high },
                     score = new { estimate = (scored == 0) ? 0 : (reachedShare * detected / scored), low = (reachedShare * low), high = (reachedShare * high) },
                     ms = started.ElapsedMilliseconds,
                 },
-                text: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{reached.Length}/{schema.Compiled.Count} edits reached by a test. Of {scored} sampled: {killed} killed, {timedOut} timed out, {crashed} crashed, {survived} survived, {errors} host errors; detected {(scored == 0 ? 0 : 100.0 * detected / scored):0.#}% (95% {100 * low:0.#}-{100 * high:0.#}%). Estimated score {100 * reachedShare * low:0.#}-{100 * reachedShare * high:0.#}%.")
+                text: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{reached.Length}/{schema.Compiled.Count} edits reached by a test. Of {scored} sampled: {killed} killed, {timedOut} timed out, {crashed} crashed, {oom} out of memory, {survived} survived, {errors} host errors; detected {(scored == 0 ? 0 : 100.0 * detected / scored):0.#}% (95% {100 * low:0.#}-{100 * high:0.#}%). Estimated score {100 * reachedShare * low:0.#}-{100 * reachedShare * high:0.#}%.")
             );
 
             return ((errors > 0) || (scored == 0)) ? CliExit.Refused : CliExit.Success;
@@ -233,14 +245,24 @@ public static class MutateCommand {
         }
     }
 
-    private static Dictionary<string, string?> HostEnvironment(int? active, string? hits, string temporary) => new(comparer: StringComparer.OrdinalIgnoreCase) {
-        [MutationSchema.ActiveVariable] = active?.ToString(provider: CultureInfo.InvariantCulture),
-        [MutationSchema.HitsVariable] = hits,
-        ["TEMP"] = temporary,
-        ["TMP"] = temporary,
-        ["TMPDIR"] = temporary,
-    };
-    private static async Task<MutationOutcome> JudgeAsync(IReadOnlyList<MutationSuite> hosts, Mutation mutation, bool allTests, string temporary, TimeSpan? timeout, CancellationToken cancellationToken) {
+    /// <summary>Builds the isolated environment variables for one mutation test host.</summary>
+    public static Dictionary<string, string?> HostEnvironment(int? active, string? hits, string temporary, long? memoryLimitBytes = null) {
+        var environment = new Dictionary<string, string?>(comparer: StringComparer.OrdinalIgnoreCase) {
+            [MutationSchema.ActiveVariable] = active?.ToString(provider: CultureInfo.InvariantCulture),
+            [MutationSchema.HitsVariable] = hits,
+            ["TEMP"] = temporary,
+            ["TMP"] = temporary,
+            ["TMPDIR"] = temporary,
+        };
+
+        if (memoryLimitBytes is { } limit) {
+            var heapLimit = Math.Max(val1: (16L * 1024 * 1024), val2: ((limit * 3) / 4));
+
+            environment["DOTNET_GCHeapHardLimit"] = heapLimit.ToString(format: "x", provider: CultureInfo.InvariantCulture);
+        }
+        return environment;
+    }
+    private static async Task<MutationOutcome> JudgeAsync(IReadOnlyList<MutationSuite> hosts, Mutation mutation, bool allTests, string temporary, TimeSpan? timeout, long memoryLimitBytes, CancellationToken cancellationToken) {
         var failed = new List<string>();
         var selected = 0;
         var milliseconds = 0L;
@@ -260,7 +282,8 @@ public static class MutateCommand {
                     cancellationToken: cancellationToken,
                     control: false,
                     directory: host.Directory,
-                    environment: HostEnvironment(active: mutation.Id, hits: null, temporary: temporary),
+                    environment: HostEnvironment(active: mutation.Id, hits: null, memoryLimitBytes: memoryLimitBytes, temporary: temporary),
+                    memoryLimitBytes: memoryLimitBytes,
                     methods: methods,
                     suite: host.Name,
                     timeout: (timeout ?? TimeSpan.FromMilliseconds(milliseconds: ((4 * host.Slowest) + 60_000)))
@@ -270,6 +293,8 @@ public static class MutateCommand {
                 selected += run.Executed.Length;
                 milliseconds += run.Milliseconds;
                 failed.AddRange(collection: run.FailedMethods);
+            } catch (MutationMemoryLimitException exception) {
+                return new MutationOutcome(Error: exception.Message, Failed: [.. failed, .. exception.Failed], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "oom");
             } catch (MutationTimeoutException exception) {
                 return new MutationOutcome(Error: exception.Message, Failed: [.. failed, .. exception.Hung], Milliseconds: milliseconds, Mutation: mutation, Selected: selected, Status: "timeout");
             } catch (MutationCrashException exception) {
@@ -298,7 +323,7 @@ public static class MutateCommand {
         }
     }
 
-    private sealed record MutateRequest(string Project, string[] Suites, string[] Files, int? Line, int Sample, int Seed, int Repeat, int Jobs, bool AllTests, TimeSpan? Timeout, bool Json, int Wait);
+    private sealed record MutateRequest(string Project, string[] Suites, string[] Files, int? Line, int Sample, int Seed, int Repeat, int Jobs, bool AllTests, TimeSpan? Timeout, long MemoryLimitBytes, bool Json, int Wait);
     private sealed record MutationOutcome(Mutation Mutation, string Status, string[] Failed, int Selected, long Milliseconds, string? Error);
     private sealed class MutationSuite(string Directory, string Hits, string Name) {
         public string Directory { get; } = Directory;
