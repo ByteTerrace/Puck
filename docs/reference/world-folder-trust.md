@@ -38,7 +38,8 @@ file merely points at someone's repository stays a stranger, and so does a
 folder unpacked inside an enrolled checkout. The check reads files and never
 starts git, which would read the folder's own configuration.
 
-Enrolments are one file each in `checkouts` under the per-user Puck directory.
+Enrolments are one file each in `checkouts` under the per-user Puck directory,
+and the record of a repository that is gone is dropped at the next enrolment.
 A World the CLI builds runs from the per-user build store rather than its
 checkout, so the CLI records the checkout it came from, and names the checkout's
 `extensions/` to it. It records only a checkout it already trusts.
@@ -70,5 +71,6 @@ checkout, so the CLI records the checkout it came from, and names the checkout's
 One engine at a time writes an account. A second opens it read-only and keeps
 none of what happens to its characters. `WorldHostNotices` holds that statement,
 and it is in the window's title for as long as the window is open, in a toast
-once the world is on screen, in the console, in `world.status`, and in the Operator's
+once the world is on screen where the world's theme draws toasts (the gallery's
+does not), in the console, in `world.status`, and in the Operator's
 `puck_worlds` and `puck_world_start` answers as `notice`.

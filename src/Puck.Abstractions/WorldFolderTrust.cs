@@ -153,7 +153,8 @@ public sealed class WorldFolderTrust {
         return (PuckPaths.Comparer.Equals(x: repository, y: m_engineRepository) || IsRecorded(repository: repository));
     }
     /// <summary>Enrolls a checkout's repository for this user, and so every worktree of it. Only a person's own act may
-    /// reach this: no document, peer or file beside a world does.</summary>
+    /// reach this: no document, peer or file beside a world does. It also drops the records of repositories that are gone,
+    /// so whatever is unpacked at such a path later is not trusted for what once stood there.</summary>
     /// <param name="checkout">The directory holding the checkout's <c>Puck.slnx</c>.</param>
     /// <returns>The enrolled repository: its git directory, or the checkout itself when it has none.</returns>
     /// <exception cref="ArgumentException"><paramref name="checkout"/> holds no <c>Puck.slnx</c>.</exception>
@@ -169,6 +170,9 @@ public sealed class WorldFolderTrust {
         if (!IsRecorded(repository: repository)) {
             _ = Directory.CreateDirectory(path: m_enrolments);
             AtomicFile.WriteAllText(contents: $"{PuckPaths.Normalize(path: repository)}\n", path: RecordOf(repository: repository));
+        }
+        foreach (var record in Directory.EnumerateFiles(path: m_enrolments)) {
+            if (!AtomicFile.IsTemporary(path: record) && !Directory.Exists(path: File.ReadAllText(path: record).Trim())) { File.Delete(path: record); }
         }
         return PuckPaths.Normalize(path: repository);
     }

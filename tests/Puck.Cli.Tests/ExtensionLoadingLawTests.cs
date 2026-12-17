@@ -33,19 +33,9 @@ public sealed class ExtensionLoadingLawTests {
         return (process.ExitCode, await output, await error);
     }
     // A scratch checkout enrolled for this user while the law runs, which is what puts its extensions/ in the CLI's reach.
-    private static Enrolment Enrolled(TemporaryDirectory directory) {
+    private static EnrolmentScope Enrolled(TemporaryDirectory directory) {
         _ = directory.WriteText(name: "Puck.slnx", text: "<Solution />");
-        return new Enrolment(checkout: directory.RootPath);
-    }
-    private sealed class Enrolment : IDisposable {
-        private readonly string m_checkout;
-
-        public Enrolment(string checkout) {
-            m_checkout = checkout;
-            _ = WorldFolderTrust.Process.Enroll(checkout: checkout);
-        }
-
-        public void Dispose() => WorldFolderTrust.Process.Withdraw(checkout: m_checkout);
+        return EnrolmentScope.Enroll(checkout: directory.RootPath);
     }
     // An installation of the Azure extension whose private copy of Puck.Cli.Core is the CLI's own, or another Puck
     // assembly under that name, which a build of other sources would carry.

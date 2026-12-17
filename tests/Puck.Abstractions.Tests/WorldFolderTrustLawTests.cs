@@ -85,6 +85,19 @@ public sealed class WorldFolderTrustLawTests {
         Assert.False(condition: trust.IsEnrolled(checkout: worktree));
     }
     [Fact]
+    public void ARepositoryThatIsGoneLeavesNoTrustBehindAtItsPath() {
+        using var files = new TemporaryDirectory(prefix: "puck-trust-");
+        var trust = Trust(engine: "engine", files: files);
+        var gone = Checkout(files: files, name: "gone");
+
+        _ = trust.Enroll(checkout: gone);
+        Directory.Delete(path: gone, recursive: true);
+        _ = trust.Enroll(checkout: Checkout(files: files, name: "kept"));
+        // A download unpacked where the person's checkout used to be.
+        Assert.False(condition: trust.IsEnrolled(checkout: Checkout(files: files, name: "gone")));
+        Assert.True(condition: trust.IsEnrolled(checkout: files.PathOf(name: "kept")));
+    }
+    [Fact]
     public void ExtensionsComeFromBesideTheEngineItsCheckoutAndNamedFoldersAlone() {
         using var files = new TemporaryDirectory(prefix: "puck-trust-");
         var own = Checkout(files: files, name: "own");
