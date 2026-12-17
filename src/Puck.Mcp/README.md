@@ -472,8 +472,9 @@ The session owns no agent runs. Closing it leaves them running.
 |---|---|---|
 | `puck_agents` | Optional `clis` array of CLI names (`claude`, `codex`, `agy`). Omit or pass an empty array to probe all three. | The probe's `machine`, `clis`, `runs.store` and `runs.running`, plus every brief status in `runs.all`, oldest first. The filter applies only to the CLI reports. |
 | `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (see below). | Returns the run's status as soon as the supervisor starts. Keep the `id` for later calls. |
-| `puck_agent_relay` | Required `id` and **cli**. Optional `model`, `effort`, `name` (next run id), `note`, `timeoutMinutes` and `args`. | Returns the source run's full status with its relay. The next run takes over the same worktree and branch. |
+| `puck_agent_relay` | Required `id` and **cli**. Optional `model`, `effort`, `name` (next run id), `note`, `timeoutMinutes` and `args`. Optional plan: `then` (array of `cli[:model[:effort]]` legs after the next one), `cycle` (repeat the plan; requires `maxLegs`) and `maxLegs` (2 or more, the first leg included). | Returns the source run's full status with its relay. The next run takes over the same worktree and branch. |
 | `puck_agent_status` | Required `id`. | Full status of the latest turn. |
+| `puck_agent_stats` | None. | `puck agents stats --json`: every run's `runs` entry and the `groups` summed by CLI, model and effort. Text is one line per group. Read-only. |
 | `puck_agent_wait` | Required `id`. Optional `timeoutMs` (1–120000, default 20000). | Full status when the turn ends or the wait expires. If `state` is `running`, wait again with the same id. |
 | `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Starts another turn in the same CLI session after the last turn ends and returns its status immediately. |
 | `puck_agent_stop` | Required `id`. | Stops the running turn and its process tree and returns the status. Completed turns, worktrees and logs are kept. |
@@ -495,15 +496,23 @@ Each run accepts one relay. A request on an ended turn fires immediately.
 During a running turn the request stays in the store until the supervisor
 fires it after exit or timeout and cleanup of the turn job. A stopped turn or one that never starts leaves
 a queued request unfired. The next session gets the first prompt of the first
-leg, the previous leg's message and state, commits so far and the optional note.
+leg, the previous leg's message and state, commits so far and the optional note,
+with its own run id and what its CLI's environment needs.
 After an uncertain outcome, check `puck_agent_status` on the source id.
+
+A plan's legs relay on without a caller, each only if the leg before it made a
+commit, as [`puck agents relay`](../../docs/reference/cli.md#puck-agents-relayhand-the-work-to-a-new-run)
+describes. Every plan leg gets the note and `timeoutMinutes`; `args` reach only
+the next leg. An unknown CLI in `then` is refused.
 
 `relayOf` names the predecessor or is null. Full status for a relay includes
 `relay.legs` in order with id, CLI, state and commit count, and `relay.next`
-with the pending id, CLI and `waiting: true` or null. Use the next id to wait
-for that leg once it starts. `relay.converged` requires multiple legs, no
-pending successor and a final leg that succeeded with zero commits. Check
-`uncommittedFiles` separately.
+with the pending id, CLI, `waiting: true`, `onlyIfChanged` and the plan's
+remaining `then`, `cycle` and `maxLegs`, or null. Use the next id to wait for
+that leg once it starts. `relay.held` says why a relay stopped: `converged`,
+`failed` or `timed-out` for a leg that made no commit, or `max-legs`.
+`relay.converged` requires multiple legs, no pending successor and a final leg
+that succeeded with zero commits. Check `uncommittedFiles` separately.
 
 The supervisor's 30-second heartbeat keeps a running turn visible for up to
 90 seconds after each beat even if the reader cannot see the process.

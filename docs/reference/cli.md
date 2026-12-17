@@ -6082,12 +6082,13 @@ session, recorded under the main checkout's `.claude/agents/<id>/`
 `CliGit.TryResolveMainCheckout`). Because the store is shared across worktrees
 and sessions, any agent or human in any worktree—through `puck agents` or
 through the Operator MCP tools (`puck_agents`, `puck_agent_start`, `puck_agent_relay`,
-`puck_agent_status`, `puck_agent_wait`, `puck_agent_send`, `puck_agent_stop`),
-which share `AgentRuns`—reads and drives the same runs.
+`puck_agent_status`, `puck_agent_stats`, `puck_agent_wait`, `puck_agent_send`,
+`puck_agent_stop`), which share `AgentRuns`—reads and drives the same runs.
 
 Every run name must be 1–80 ASCII letters, digits, `-`, `_`, or `.`, starting
 with an ASCII letter or digit (`AgentRunStore.IsValidId`). A run directory holds
-`run.json` and, on request, `relay.json` naming the successor. Each 1-based turn `<n>` has
+`run.json`; on request, `relay.json` naming the successor; and, when a relay
+plan stops there, `relay.held.json` saying why. Each 1-based turn `<n>` has
 `turn-<n>.prompt.md`, `turn-<n>.json` (launch record), `turn-<n>.process.json`,
 `turn-<n>.heartbeat` (updated in place), `turn-<n>.end.json`, `turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and
 `turn-<n>.supervisor.log`. The JSON records omit null members and are written
@@ -6095,7 +6096,8 @@ once via staged atomic publication (`AtomicFile`, no overwrite): the launcher
 writes `run.json`, `turn-<n>.json`, and (if spawning the supervisor throws)
 `turn-<n>.end.json` (`not-started`); the supervisor writes
 `turn-<n>.process.json` and `turn-<n>.end.json` (`exited`, `timed-out`, or
-`not-started`); `stop` writes `turn-<n>.end.json` (`stopped`) if none exists
+`not-started`; an ended turn also records `endCommit`, the worktree's `HEAD`
+when it ended); `stop` writes `turn-<n>.end.json` (`stopped`) if none exists
 yet. Prompts are created directly with `FileMode.CreateNew` (preventing
 concurrent double-launch of the same turn), and event, stderr, and supervisor
 logs are appended streams (each stdout line flushed as it arrives; readers parse
@@ -6110,13 +6112,15 @@ each CLI's event stream:
 
 - **`claude` (`Claude Code`):** `--print --output-format stream-json --verbose
   --input-format text --permission-prompts none`, `--resume <session>` on
-  continuations, raw prompt text on stdin. Extracts `session_id`; succeeds on
-  `type: "result"` with `is_error: false` and `subtype: "success"`.
+  continuations, raw prompt text on stdin. Extracts `session_id` and the model
+  from the `system`/`init` event; succeeds on `type: "result"` with
+  `is_error: false` and `subtype: "success"`.
 - **`codex` (`Codex`):** `exec --cd <worktree> --json` (or `exec resume
   <session> --json` on continuations, which keeps turn 1's working directory and
   sandbox), effort as `--config model_reasoning_effort="<effort>"`, extra
   arguments before the trailing `-` that reads raw prompt text from stdin.
-  Extracts `thread_id` from `thread.started`, ignores warning-severity error
+  Extracts `thread_id` from `thread.started` (its stream names no model),
+  ignores warning-severity error
   items, does not finish on standalone `error` events, and finishes on
   `turn.completed` (succeeds and clears prior transient errors) or
   `turn.failed`.
@@ -6124,7 +6128,8 @@ each CLI's event stream:
   stream-json`, `--conversation <session>` on continuations, one JSON user event
   line (`{"event":"user","message":{"content":"..."}}`) on stdin followed by
   EOF. Extracts `conversation_id` from `init`, `step_update` or `result` (nested or flat
-  payload); succeeds on `event: "result"` with `status: "SUCCESS"`.
+  payload) and the model from `init`; succeeds on `event: "result"` with
+  `status: "SUCCESS"`.
 
 Each turn runs inside a supervisor process (`AgentSupervisor`), launched via the
 hidden internal command `puck agents supervise <id> --turn <n> --store <root>
@@ -6179,8 +6184,7 @@ sign-in (`claude auth status` checking JSON `loggedIn`, `codex login status`,
 `agy login --status`), models where supported (`codex debug models` filtered to
 `visibility` null or `"list"`, `agy models` tab-separated slugs and names with
 no effort catalogue; Claude Code lists no models and accepts aliases such as
-`opus` or `sonnet` or full names), and quota where supported (`agy usage
---json`). Individual CLI probe timeouts or errors do not fail the command; text
+`opus` or `sonnet` or full names). Individual CLI probe timeouts or errors do not fail the command; text
 output renders a null or false `signedIn` as `NOT signed in`.
 
 Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
@@ -6191,8 +6195,8 @@ inside a git repository, `runs` reports `store` and `running` summaries (`id`,
 `"cli"`, `worktree`, `machine`); outside a repository `runs` is omitted.
 
 In `--json` output, an absent CLI has `{name, product, installed: false}`; an
-installed CLI adds `path`, optional `version`, nullable `signedIn`, optional
-`models` (`slug`, `name`, `efforts`, `defaultEffort`), and optional `quota`.
+installed CLI adds `path`, optional `version`, nullable `signedIn`, and optional
+`models` (`slug`, `name`, `efforts`, `defaultEffort`).
 Exit codes: **0** printed; **2** refused (an unknown `--cli`).
 
 ### `puck agents start`—start a run
@@ -6236,11 +6240,12 @@ supervisor failed to start).
 
 `puck agents relay <id> --cli <claude|codex|agy> [--model <m>] [--effort <e>]
 [--name <next>] [--brief <file> | --prompt <note>] [--timeout-minutes <minutes>]
-[--wait] [--json] [-- <cli arguments>...]` requests one successor in the same
-worktree on the same branch. Its name defaults to the source id and CLI with
-a suffix if needed. Model, effort, timeout and forwarded arguments apply to
-the new run as on `start`. The optional brief (`-` for stdin) or inline prompt
-adds a note to the baton.
+[--then <cli[:model[:effort]]>]... [--cycle --max-legs <n>] [--wait] [--json]
+[-- <cli arguments>...]` requests one successor in the same worktree on the
+same branch. Its name defaults to the source id and CLI with a suffix if
+needed. Model, effort, timeout and forwarded arguments apply to the new run as
+on `start`. The optional brief (`-` for stdin) or inline prompt adds a note to
+the baton.
 
 `AgentRuns.RelayAsync` writes the request once. If the turn is running, its
 supervisor calls `FireRelayAsync` after the turn exits or times out and the
@@ -6248,10 +6253,24 @@ turn job closes. That includes an exit with a failure event. A stopped turn
 or one that never starts does not fire a queued relay. If the source is
 already no longer running when asked, the request fires immediately.
 
-The next leg starts a fresh session. Its first prompt gives it ownership of
-the work, the first leg's first prompt as the goal, the preceding leg's latest
-message and state, the commit log since the first leg's base, and the note.
-Each leg can itself hand off once.
+The next leg starts a fresh session. Its first prompt (the baton) names the
+leg's number and its own run id and gives it ownership of the work. It holds
+the first leg's first prompt as the goal, the preceding leg's latest message
+and state, the commit log since the first leg's base, and the note. For Codex
+and Antigravity it adds what that CLI's environment needs to take the work
+over (`AgentCli.BatonHint`). Each leg can itself hand off once.
+
+A plan relays on without a caller. Each `--then` leg (repeatable, in order;
+an unknown CLI is refused) is recorded on the leg before it when that leg
+starts, as a relay that fires only if that leg made a commit between its
+base and `HEAD`. `--cycle` appends each fired leg back to the plan's end, so
+the plan repeats until a leg makes no commit; it requires `--max-legs`
+(2 or more), the most legs the relay runs, its first leg included. Every
+plan leg receives the note and timeout and runs on its own model and
+effort; arguments after `--` reach only the next leg. A relay that does not
+fire writes `relay.held.json` with its reason: `converged` (the leg made no
+commit and succeeded), `failed` or `timed-out` (the leg made no commit and
+ended so), or `max-legs`. A held run accepts no further relay.
 
 The command prints the source status and exits **0** on acceptance. With
 `--wait` it waits for the source turn, allows up to two minutes for the next
@@ -6302,9 +6321,11 @@ and `git status --porcelain --untracked-files=normal`), and turn file paths.
 - A relay's full status shows `relay.legs` in order from any leg. Each entry
   gives `id`, `"cli"`, `state` and a commit count from its base to the next leg's
   base or `HEAD` for the last leg (null if unknown). `relay.next` is null or
-  the pending `id` and `"cli"` with `waiting: true`. `relay.converged` requires
-  multiple started legs, no pending successor and a last leg that succeeded
-  with exactly zero commits. This calculation ignores uncommitted edits.
+  the pending `id` and `"cli"` with `waiting: true`, `onlyIfChanged` (a plan
+  leg), the plan's remaining `then` legs, `cycle` and `maxLegs`. `relay.held`
+  is the last leg's hold reason or null. `relay.converged` requires multiple
+  started legs, no pending successor and a last leg that succeeded with
+  exactly zero commits. This calculation ignores uncommitted edits.
 
 Exit codes: **0** printed; **2** refused (outside a git repository or unknown
 `<id>`).
@@ -6335,6 +6356,36 @@ Exit codes: **0** the turn `succeeded`; **1** the turn ended without succeeding
 (`AgentsCommand.StillRunning`) the turn still runs when `--seconds` elapsed or
 waiting was cancelled; **2** refused (outside a git repository, unknown
 `<id>` or no turn launched).
+
+### `puck agents stats`—what runs did
+
+`puck agents stats [--runs] [--json]` reads every run in the store and
+recommends nothing. Each run counts under the model its CLI's stream reported
+(Claude Code and Antigravity name one; Codex does not), else the model it was
+asked for, else `default`, and under its asked effort or `default`. Each
+`runs` entry gives `id`, `"cli"`, `model`, `modelAsked`, `effort`, `relayOf`,
+`state`, `turns`, `minutes` (each turn's launch to its end, or to now while
+running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
+`converged`, `sharedWorktree`, `createdUtc` and optional `followedBy`.
+
+- Tokens are each CLI's own counts: Claude Code's per turn, summed, with cache
+  creation and reads as input; Codex's and Antigravity's latest session totals,
+  with reasoning or thinking tokens as output and Antigravity's cache reads as
+  input.
+- A run's changes run from its `baseCommit` to its last turn's `endCommit`,
+  else to the start of the next run created in its worktree after it ended,
+  else `HEAD` (null when either end is unknown). `followedBy` names that next
+  run and what it changed up to the run after it, or `HEAD`.
+- `converged` marks a relay leg that succeeded with zero commits.
+  `sharedWorktree` marks a run whose span overlapped another run's in the same
+  worktree; Git cannot separate their changes.
+
+`groups` sums runs by CLI, model and effort: `runs`, `states`, `medianMinutes`,
+tokens, `commits` and `linesChanged` over runs that did not share a worktree,
+`sharedWorktreeRuns`, `followedRuns`, `linesChangedAfter` and `convergedLegs`.
+Text output prints one line per group, and with `--runs` one per run.
+
+Exit codes: **0** printed; **2** refused (outside a git repository).
 
 ### `puck agents stop`—stop a running turn
 

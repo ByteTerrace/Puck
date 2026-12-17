@@ -2,7 +2,7 @@
 
 `AgentsCommand` and the local Operator's `puck_agent_*` tools share `AgentRuns`.
 Every worktree reads the main checkout's `.claude/agents/<id>/` through
-`AgentRunStore`. `AgentProbe` reports installed CLIs, models, sign-in, quota,
+`AgentRunStore`. `AgentProbe` reports installed CLIs, models, sign-in,
 machine load and running turns. `AgentCli` builds each CLI's arguments and
 reads its event stream. The prompt travels on standard input. On `start` and
 `relay`, arguments after `--` reach the new run verbatim on every turn.
@@ -16,12 +16,30 @@ immediately if the turn has ended. Otherwise `AgentSupervisor` fires the
 request after an exit or timeout and disposal of the turn job. A stop or
 failure to start leaves a queued request unfired.
 
-The next run's prompt is the baton. It carries the original goal, the last
-leg's final message and state, commits since the first leg's base and an
-optional note. `relayOf` links back one run. Full status shows the ordered
-`relay.legs`, per-leg commit counts and any pending `relay.next`.
+The next run's prompt is the baton. It names the leg's own run id and carries
+the original goal, the last leg's final message and state, commits since the
+first leg's base, an optional note, and what the next CLI's environment needs
+(`AgentCli.BatonHint`). `relayOf` links back one run. Full status shows the
+ordered `relay.legs`, per-leg commit counts and any pending `relay.next`.
 `relay.converged` requires multiple legs, no pending successor and a
 successful final leg with zero commits. The worktree can still be dirty.
+
+A plan (`AgentRelayRequest.Then`, `Cycle`, `MaxLegs`) continues without a
+caller. When `FireRelayAsync` starts a leg it writes that leg's own
+`.claude/agents/<id>/relay.json` for the plan's next `AgentLegSpec`, marked `WhenChanged`. That
+relay fires only if its leg made a commit. A cycling plan appends each fired
+leg to its end. A relay that does not fire records `AgentRelayHold` in
+`.claude/agents/<id>/relay.held.json`: `converged`, the leg's `failed` or `timed-out` state, or
+`max-legs`. Plan legs carry the note and timeout but no forwarded arguments.
+
+## Stats
+
+`AgentRuns.StatsAsync` reads every run for `puck agents stats` and
+`puck_agent_stats`. It groups runs by CLI, reported or asked model and effort,
+with states, time, each CLI's own token counts, commits and lines, the next
+run in the worktree and converged legs. Changes end at the supervisor's
+`AgentEndRecord.EndCommit`. Runs whose spans overlap in one worktree are flagged
+and left out of change totals.
 
 ## Turn lifetime
 
