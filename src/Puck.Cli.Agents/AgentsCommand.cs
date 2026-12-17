@@ -268,15 +268,19 @@ public static class AgentsCommand {
         var nameOption = new Option<string?>(name: "--name") { Description = "The next leg's run name; this run's name and the CLI's when unset." };
         var (briefOption, promptOption) = PromptOptions(what: "A note added to the baton");
         var timeoutOption = TimeoutOption();
+        var thenOption = new Option<string[]>(name: "--then") { Description = "A further leg, cli[:model[:effort]], relayed to after the next one only while the leg before it changed something; repeatable, in order.", AllowMultipleArgumentsPerToken = false };
+        var cycleOption = new Option<bool>(name: "--cycle") { Description = "Repeat the legs (the next one and every --then) until a leg changes nothing; needs --max-legs." };
+        var maxLegsOption = CliOptions.OptionalCount<int>(description: "The most legs the relay runs, its first included.", minimum: 2, name: "--max-legs");
         var cliArguments = CliArguments();
         var waitOption = new Option<bool>(name: "--wait") { Description = "Keep this command running until the next leg has started and its first turn ended, then print its status." };
         var jsonOption = CliOptions.Json(description: "Write the status as one JSON object.");
-        var command = new Command(description: "Hand a run's work to another CLI as the next leg of a relay: when its turn ends, the next leg takes over the same worktree and carries the work on.", name: "relay") { idArgument, cliOption, modelOption, effortOption, nameOption, briefOption, promptOption, timeoutOption, waitOption, jsonOption, cliArguments };
+        var command = new Command(description: "Hand a run's work to another CLI as the next leg of a relay: when its turn ends, the next leg takes over the same worktree and carries the work on.", name: "relay") { idArgument, cliOption, modelOption, effortOption, nameOption, briefOption, promptOption, timeoutOption, thenOption, cycleOption, maxLegsOption, waitOption, jsonOption, cliArguments };
 
         CliOptions.Exclusive(command, briefOption, promptOption);
         command.Detail(detail: """
             Use: puck agents relay <id> --cli <claude|codex|agy> [--model <m>] [--effort <e>] [--name <next>]
-                   [--brief <file> | --prompt <note>] [--timeout <minutes>] [--wait] [--json] [-- <cli arguments>...]
+                   [--brief <file> | --prompt <note>] [--timeout <minutes>] [--then <cli[:model[:effort]]>]...
+                   [--cycle --max-legs <n>] [--wait] [--json] [-- <cli arguments>...]
             A relay passes the work itself, not a review of it: the next leg starts in the same worktree, on the
             same branch, from a baton built from the run store (the relay's goal, which is its first leg's first
             prompt; the previous leg's hand-off; the commits so far; and the note given here). It fixes what it
@@ -285,6 +289,11 @@ public static class AgentsCommand {
             supervisor starts the next leg), so two agents never work in the worktree at once; asked after,
             the next leg starts at once. A stopped turn hands nothing over. A run takes one relay; the next leg
             can be relayed in turn.
+            A plan relays on by itself: each --then leg follows the one before it, and fires only if that leg
+            changed something (made a commit); --cycle repeats the legs until one changes nothing, bounded by
+            --max-legs. The relay's status says why it stopped (held: converged or max-legs). The baton tells
+            each leg its run's name and what its CLI's environment needs (Antigravity's sandbox bypass, Codex's
+            sandbox and its puck_agent_* tools).
             Exit codes: 0 relayed (with --wait: the next leg's first turn succeeded); 1 with --wait, it ended
             without succeeding; 2 refused (no such run, an unknown or missing CLI, a relay already asked, or a
             run already named --name).
@@ -298,13 +307,22 @@ public static class AgentsCommand {
                 if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } read) { return CliExit.Refuse(verb: $"{Verb} relay", what: "the note", why: why); }
                 note = read;
             }
+            List<AgentLegSpec> then = [];
+
+            foreach (var leg in (result.GetValue(option: thenOption) ?? [])) {
+                if (AgentLegSpec.Parse(text: leg) is not { } spec) { return CliExit.Refuse(verb: $"{Verb} relay", what: $"--then {leg}", why: $"names no CLI; one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static cli => cli.Name))}."); }
+                then.Add(item: spec);
+            }
             var answer = await runs.RelayAsync(cancellationToken: cancellationToken, id: id, request: new AgentRelayRequest(
                 Cli: result.GetValue(option: cliOption)!,
                 Effort: result.GetValue(option: effortOption),
                 Extra: (result.GetValue(argument: cliArguments) ?? []),
                 Id: result.GetValue(option: nameOption),
                 Model: result.GetValue(option: modelOption),
+                Cycle: result.GetValue(option: cycleOption),
+                MaxLegs: result.GetValue(option: maxLegsOption),
                 Note: note,
+                Then: then,
                 TimeoutMinutes: result.GetValue(option: timeoutOption)
             )).ConfigureAwait(continueOnCapturedContext: false);
 

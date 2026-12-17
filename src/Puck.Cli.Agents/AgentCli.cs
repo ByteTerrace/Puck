@@ -56,6 +56,9 @@ public abstract class AgentCli {
     public abstract string Product { get; }
     /// <summary>Gets the other names the CLI is accepted by.</summary>
     public abstract IReadOnlyList<string> Aliases { get; }
+    /// <summary>Gets what an agent running in this CLI needs to know about its environment to take over work, as the
+    /// baton of a relay tells it; <see langword="null"/> when nothing.</summary>
+    public virtual string? BatonHint => null;
     /// <summary>Gets the arguments that report whether the CLI is signed in.</summary>
     public abstract IReadOnlyList<string> SignInArguments { get; }
     /// <summary>Gets the arguments that list the CLI's models, or <see langword="null"/> when it has no such report.</summary>
@@ -193,6 +196,7 @@ public abstract class AgentCli {
         public override string Name => "codex";
         public override string Product => "Codex";
         public override IReadOnlyList<string> Aliases { get; } = ["openai-codex"];
+        public override string BatonHint => "You run in Codex's sandbox. It ends whatever a command leaves running when the command returns, and it may refuse writes outside this worktree until they are approved. To start, wait on or relay another agent, use the Operator's puck_agent_* tools, which run outside the sandbox, or puck agents with --wait.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["debug", "models"];
 
@@ -249,6 +253,7 @@ public abstract class AgentCli {
         public override string Name => "agy";
         public override string Product => "Antigravity";
         public override IReadOnlyList<string> Aliases { get; } = ["antigravity"];
+        public override string BatonHint => "You run in Antigravity. Run git, builds, tests and puck commands with BypassSandbox: true, since its terminal sandbox refuses writes outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["models"];
         public override IReadOnlyList<string>? QuotaArguments { get; } = ["usage", "--json"];
