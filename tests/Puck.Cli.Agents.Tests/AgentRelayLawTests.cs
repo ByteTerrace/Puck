@@ -31,7 +31,7 @@ public sealed class AgentRelayLawTests {
         Assert.Equal("two", asked.Relay?.Next?.Id);
         Assert.True(asked.Relay?.Next?.Waiting);
         Assert.False(asked.Relay?.Converged);
-        Assert.Null(await runs.FireRelayAsync(id: "one", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "one", cancellationToken: Token));
         Assert.Null(store.Run(id: "two"));
         var duplicate = await runs.RelayAsync(id: "one", request: request with { Id = "other" }, cancellationToken: Token);
 
@@ -40,9 +40,9 @@ public sealed class AgentRelayLawTests {
         var head = checkout.Commit(message: "parse a token");
 
         End(store: store, id: "one");
-        var next = Status((await runs.FireRelayAsync(id: "one", cancellationToken: Token))!);
+        var next = Status((await runs.SettleAsync(id: "one", cancellationToken: Token))!);
 
-        Assert.Null(await runs.FireRelayAsync(id: "one", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "one", cancellationToken: Token));
         Assert.Equal("two", next.Id);
         Assert.Equal("one", next.RelayOf);
         var run = store.Run(id: "two")!;
@@ -61,6 +61,31 @@ public sealed class AgentRelayLawTests {
         Assert.Contains("parse a token", baton);
         Assert.DoesNotContain("before the goal", baton);
         Assert.Contains("Try empty input.", baton);
+    }
+
+    // relay --wait follows the work to the next leg: its status once its first turn is claimed; nothing, at once, for a run
+    // that asked no relay or whose relay held.
+    [Fact]
+    public async Task The_next_leg_is_found_once_it_started_and_a_held_relay_has_none() {
+        using var scratch = new ScratchStore();
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        // Far less than the next leg's launch allowance: a wait that finds nothing to wait for returns at once.
+        bound.CancelAfter(delay: TimeSpan.FromSeconds(seconds: 20));
+        Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: scratch.Worktree, Prompt: "the goal"), cancellationToken: Token));
+        Assert.Null(await runs.NextLegAsync(id: "one", cancellationToken: bound.Token));
+        End(store: store, id: "one");
+        Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        var next = await runs.NextLegAsync(id: "one", cancellationToken: bound.Token);
+
+        Assert.Equal(("two", "one", AgentRunState.Running), (next?.Id, next?.RelayOf, next?.State));
+        Status(await runs.RelayAsync(id: "two", request: new AgentRelayRequest(Cli: "agy", Id: "three"), cancellationToken: Token));
+        End(store: store, id: "two", stream: "failed");
+        Assert.Null(await runs.SettleAsync(id: "two", cancellationToken: Token));
+        Assert.Equal(AgentHoldReason.Failed, store.RelayHold(id: "two")?.Reason);
+        Assert.Null(await runs.NextLegAsync(id: "two", cancellationToken: bound.Token));
     }
 
     [Theory]
@@ -128,7 +153,7 @@ public sealed class AgentRelayLawTests {
         checkout.Write(name: "file", text: "progress on stderr");
         checkout.Commit(message: "print wait progress on stderr");
         End(store: store, id: "one");
-        var second = Status((await runs.FireRelayAsync(id: "one", cancellationToken: Token))!);
+        var second = Status((await runs.SettleAsync(id: "one", cancellationToken: Token))!);
 
         Assert.Equal("two-agy", second.Relay?.Next?.Id);
         var planned = store.Relay(id: "two")!;
@@ -144,7 +169,7 @@ public sealed class AgentRelayLawTests {
         checkout.Write(name: "file", text: "parsed by json readers");
         checkout.Commit(message: "keep stdout one status object");
         End(store: store, id: "two");
-        Status((await runs.FireRelayAsync(id: "two", cancellationToken: Token))!);
+        Status((await runs.SettleAsync(id: "two", cancellationToken: Token))!);
         var third = store.Run(id: "two-agy")!;
 
         Assert.Equal((AgentCli.Antigravity, "m", "e"), (third.Cli, third.Model, third.Effort));
@@ -157,7 +182,7 @@ public sealed class AgentRelayLawTests {
         Assert.Contains("keep stdout one status object", baton);
         Assert.Equal("two-agy-claude", store.Relay(id: "two-agy")!.Next);
         End(store: store, id: "two-agy", stream: stream);
-        Assert.Null(await runs.FireRelayAsync(id: "two-agy", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "two-agy", cancellationToken: Token));
         Assert.Null(store.Run(id: "two-agy-claude"));
         Assert.Equal(held, store.RelayHold(id: "two-agy")?.Reason);
         var status = (await runs.StatusAsync(id: "one", cancellationToken: Token))!;
@@ -167,7 +192,7 @@ public sealed class AgentRelayLawTests {
         Assert.Null(relay.Next);
         Assert.Equal(held, relay.Held);
         Assert.Equal(converged, relay.Converged);
-        Assert.Null(await runs.FireRelayAsync(id: "two-agy", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "two-agy", cancellationToken: Token));
     }
 
     [Fact]
@@ -184,7 +209,7 @@ public sealed class AgentRelayLawTests {
         checkout.Write(name: "file", text: "partial");
         checkout.Commit(message: "partial change");
         End(store: store, id: "one", stream: "failed");
-        Assert.Null(await runs.FireRelayAsync(id: "one", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "one", cancellationToken: Token));
         Assert.Null(store.Run(id: "two"));
         Assert.Equal(AgentHoldReason.Failed, store.RelayHold(id: "one")?.Reason);
     }
@@ -207,7 +232,7 @@ public sealed class AgentRelayLawTests {
         checkout.Write(name: "other", text: "later");
         checkout.Commit(message: "unrelated work");
 
-        Assert.Null(await runs.FireRelayAsync(id: "two", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "two", cancellationToken: Token));
         var relay = (await runs.StatusAsync(id: "one", cancellationToken: Token))!.Relay!;
 
         Assert.Null(store.Run(id: "two-agy"));
@@ -226,7 +251,7 @@ public sealed class AgentRelayLawTests {
         End(store: store, id: "one");
         Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)]), cancellationToken: Token));
         End(store: store, id: "two");
-        Assert.Null(await runs.FireRelayAsync(id: "two", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "two", cancellationToken: Token));
         var relay = (await runs.StatusAsync(id: "one", cancellationToken: Token))!.Relay!;
 
         Assert.Null(store.Run(id: "two-agy"));
@@ -288,11 +313,11 @@ public sealed class AgentRelayLawTests {
         checkout.Write(name: "file", text: "status covered");
         checkout.Commit(message: "cover status");
         End(store: store, id: "two");
-        Status((await runs.FireRelayAsync(id: "two", cancellationToken: Token))!);
+        Status((await runs.SettleAsync(id: "two", cancellationToken: Token))!);
         checkout.Write(name: "file", text: "wait covered");
         checkout.Commit(message: "cover wait");
         End(store: store, id: "two-codex");
-        Assert.Null(await runs.FireRelayAsync(id: "two-codex", cancellationToken: Token));
+        Assert.Null(await runs.SettleAsync(id: "two-codex", cancellationToken: Token));
         Assert.Null(store.Run(id: "two-codex-codex"));
         var relay = (await runs.StatusAsync(id: "two-codex", cancellationToken: Token))!.Relay!;
 

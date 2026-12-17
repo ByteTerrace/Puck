@@ -26,7 +26,7 @@ public sealed class AgentRelayEndLawTests {
         var waiting = await runs.StatusAsync(cancellationToken: Token, id: "source");
         Assert.Equal("taken", waiting?.Relay?.Next?.Id);
         StandInLauncher.End(id: "source", store: store);
-        var refused = await runs.FireRelayAsync(cancellationToken: Token, id: "source");
+        var refused = await runs.SettleAsync(cancellationToken: Token, id: "source");
 
         Assert.Contains("already exists", refused?.Refusal);
         Assert.Equal(AgentHoldReason.NotStarted, store.RelayHold(id: "source")?.Reason);
@@ -90,7 +90,7 @@ public sealed class AgentRelayEndLawTests {
 
         Ended(cli: "codex", events: [], id: "leg", scratch: scratch, stderr: error);
         Relay(cli: "claude", id: "leg", store: scratch.Store);
-        Assert.Null(await runs.FireRelayAsync(cancellationToken: Token, id: "leg"));
+        Assert.Null(await runs.SettleAsync(cancellationToken: Token, id: "leg"));
         Assert.Equal(AgentHoldReason.Failed, scratch.Store.RelayHold(id: "leg")?.Reason);
         Assert.Null(scratch.Store.Run(id: "leg-claude"));
     }
@@ -111,7 +111,7 @@ public sealed class AgentRelayEndLawTests {
 
         Ended(cli: cli, events: events, id: "leg", reason: reason, scratch: scratch);
         Relay(cli: next, id: "leg", store: scratch.Store);
-        Assert.Null(@object: await runs.FireRelayAsync(cancellationToken: Token, id: "leg"));
+        Assert.Null(@object: await runs.SettleAsync(cancellationToken: Token, id: "leg"));
         Assert.Equal(expected: held, actual: scratch.Store.RelayHold(id: "leg")?.Reason);
         Assert.Null(@object: scratch.Store.Run(id: $"leg-{next}"));
         var relay = (await runs.StatusAsync(cancellationToken: Token, id: "leg"))?.Relay;
@@ -126,7 +126,7 @@ public sealed class AgentRelayEndLawTests {
 
         Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"Rate limit reached for gpt-6.3-astra.\"}}"], id: "leg", scratch: scratch);
         Relay(cli: "claude", id: "leg", store: scratch.Store);
-        var next = StandInLauncher.Status((await runs.FireRelayAsync(cancellationToken: Token, id: "leg"))!);
+        var next = StandInLauncher.Status((await runs.SettleAsync(cancellationToken: Token, id: "leg"))!);
 
         Assert.Null(@object: scratch.Store.RelayHold(id: "leg"));
         Assert.Equal("leg-claude", next.Id);
@@ -140,7 +140,7 @@ public sealed class AgentRelayEndLawTests {
 
         Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"You've hit your usage limit.\"}}"], id: "leg", scratch: scratch);
         Relay(cli: "codex", id: "leg", store: scratch.Store);
-        Assert.Null(@object: await runs.FireRelayAsync(cancellationToken: Token, id: "leg"));
+        Assert.Null(@object: await runs.SettleAsync(cancellationToken: Token, id: "leg"));
         Assert.Equal(expected: AgentHoldReason.Exhausted, actual: scratch.Store.RelayHold(id: "leg")?.Reason);
         var invalid = await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Cycle: true));
 

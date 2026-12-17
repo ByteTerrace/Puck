@@ -67,7 +67,7 @@ worktree and branch. `AgentRelays` records one successor in `.claude/agents/<id>
 fires it once the turn has ended, or holds it with an `AgentHoldReason` in
 `.claude/agents/<id>/relay.held.json`, so every queued request ends fired or held. A request made
 after the turn ended fires regardless of outcome. Otherwise `AgentSupervisor`
-settles it after the turn's job is disposed; `stop` and a launch whose
+settles it (`AgentRuns.SettleAsync`) after the turn's job is disposed; `stop` and a launch whose
 supervisor never starts settle it in the supervisor's place, and a fresh request
 settles one no supervisor reached. A failed, timed-out, stopped or lost turn
 holds even after a commit. An exhausted turn passes unfinished work to a
@@ -96,9 +96,13 @@ worktree and tracks the latest end for overlap and a queue of ends for
 succession. A lost turn counts through its last heartbeat or, without one,
 its launch. The report asks
 `AgentChanges` for each run's commits and lines; a range between two commits is
-read from Git once and kept in `.claude/agents/<id>/change.json`. If the worktree
-is gone, Git can still count both recorded commits in the shared repository.
-Only the original worktree can supply a moving `HEAD`. `AgentRuns.Prune`
+read from Git once and kept in `.claude/agents/<id>/change.json`.
+`AgentRuns.SettleAsync`, which follows every recorded end (the supervisor's,
+`stop`'s and a failed launch's), keeps the range to the turn's `endCommit` while
+the worktree and branch still answer, so removing either, or collecting the
+commits, erases nothing. A range not yet kept whose worktree is gone is counted
+from its two recorded commits in the shared repository. Only the original
+worktree can supply a moving `HEAD`. `AgentRuns.Prune`
 selects only chains whose runs have all ended at least as long ago as the
 caller asks. Launches, sends, stops and relay hand-offs share a hold on
 `.prune.lock`. Deletion takes it exclusively before reading the store or

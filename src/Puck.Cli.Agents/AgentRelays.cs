@@ -192,8 +192,9 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         }
         return legs;
     }
-    // A name can be taken while a relay waits. Only the run that names this source back is its successor.
-    private AgentRunRecord? Successor(string id, AgentRelayRecord relay) =>
+    /// <summary>The run a relay of <paramref name="id"/> started, or <see langword="null"/>: a name can be taken while a relay
+    /// waits, so only the run that names this source back is its successor.</summary>
+    public AgentRunRecord? Successor(string id, AgentRelayRecord relay) =>
         (((store.Run(id: relay.Next) is { } next) && (next.RelayOf == id)) ? next : null);
 
     // Why a leg's ended turn holds its relay rather than firing it, or null when it fires. A caller asking after the end

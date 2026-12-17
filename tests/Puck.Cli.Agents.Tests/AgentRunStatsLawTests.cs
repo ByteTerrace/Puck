@@ -233,6 +233,42 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal(3.5, group.MedianMinutes);
     }
 
+    // A turn's changes are facts of the turn: whoever records its end (its supervisor, then settling the run; or stop) keeps
+    // them while the repository still answers, so a report made once no Git can answer for the worktree, its branch or its
+    // commits still counts them.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_turns_end_keeps_what_the_run_changed_so_losing_its_repository_loses_nothing(bool stopped) {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+        var git = Path.Combine(path1: checkout.Root, path2: ".git");
+
+        checkout.Write(name: "file", text: "base");
+        var baseline = checkout.Commit(message: "baseline");
+        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        checkout.Write(name: "file", text: "fixed\ncovered\n");
+        var end = checkout.Commit(message: "fix it");
+
+        if (stopped) {
+            StandInLauncher.Status(await runs.StopAsync(id: "one", cancellationToken: Token));
+        } else {
+            StandInLauncher.End(endCommit: end, id: "one", store: store);
+            Assert.Null(await runs.SettleAsync(id: "one", cancellationToken: Token));
+        }
+        Directory.Move(destDirName: $"{git}-gone", sourceDirName: git);
+        try {
+            var row = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
+
+            Assert.Equal(new AgentChangeRecord(Commits: 1, From: baseline, Lines: 3, To: end), store.Change(id: "one"));
+            Assert.Equal((1, 3), (row.Commits, row.LinesChanged));
+        } finally {
+            Directory.Move(destDirName: git, sourceDirName: $"{git}-gone");
+        }
+    }
+
     // A range between two commits never changes, so a run's figures for it are computed once and kept: Git asked again
     // could not answer (its repository gone), and the ended run still reports what it changed.
     [Fact]

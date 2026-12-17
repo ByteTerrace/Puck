@@ -52,7 +52,8 @@ public static class AgentSupervisor {
         throw new IOException(message: $"turn {turn} of {id} already has a supervisor.");
     }
 
-    /// <summary>Runs one turn to its end, then settles the relay asked of the run.</summary>
+    /// <summary>Runs one turn to its end, records the end, then settles the run (<see cref="AgentRuns.SettleAsync"/>): what
+    /// its commits changed is kept, and the relay asked of it fires or holds.</summary>
     /// <param name="store">The run store.</param>
     /// <param name="id">The run.</param>
     /// <param name="turn">The turn.</param>
@@ -69,14 +70,14 @@ public static class AgentSupervisor {
 
         store.TryWriteEnd(end: end, id: id, turn: turn);
 
-        // Once the turn's job has ended what it left running, the relay asked of the run, if any, is settled: the next leg
-        // takes the worktree over, or the request is held with why.
+        // Once the turn's job has ended what it left running, the run is settled: its changes are kept, and the next leg of
+        // a relay asked of it takes the worktree over, or the request is held with why.
         try {
-            if (await new AgentRuns(clock: clock, store: store).FireRelayAsync(id: id).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
+            if (await new AgentRuns(clock: clock, store: store).SettleAsync(id: id).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
                 supervisor.Note(text: (relayed.Refused ? $"the relay could not start: {relayed.Refusal}" : $"relayed to {relayed.Status.Id}."));
             }
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception) {
-            supervisor.Note(text: $"the relay could not be settled: {exception.Message}");
+            supervisor.Note(text: $"the turn could not be settled: {exception.Message}");
         }
         return (end.ExitCode ?? CliExit.Failed);
     }

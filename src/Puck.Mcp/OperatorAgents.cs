@@ -90,18 +90,23 @@ public sealed record OperatorAgents(
     );
     private static string[] Strings(McpArguments read, string name) => (read.Value(name: name) is { } items) ? [.. items.EnumerateArray().Select(selector: static item => item.GetString()!)] : [];
 
+    // A tool: what it reads, whether it changes anything or hands control to another CLI, which of the CLI's schemas its
+    // answer follows, and the operation it calls.
     private sealed record Operation(
         string Name,
         string Title,
         string Description,
         McpInput Input,
         bool ReadOnly,
+        bool OpenWorld,
+        Func<OperatorAgentSchemas, JsonElement> Output,
         Func<OperatorAgents, McpArguments, CancellationToken, Task<OperatorAgentAnswer>> Invoke
     );
+    private static JsonElement StatusSchema(OperatorAgentSchemas schemas) => schemas.Status;
     private static readonly Operation[] Operations = [
         new("puck_agents", "List coding agents and runs", "Probe this machine's coding CLIs, repository defaults, models, hardware and load. runs.all lists every run's brief status.", new(
             Strings(name: "clis", description: "Only probe these CLIs (claude, codex, agy). Omitted or empty probes all. Does not filter runs.")
-        ), true, static (agents, read, token) => agents.Probe(Strings(read: read, name: "clis"), token)),
+        ), true, true, static schemas => schemas.Probe, static (agents, read, token) => agents.Probe(Strings(read: read, name: "clis"), token)),
         new("puck_agent_start", "Start a coding agent",
             "Start a coding agent and return its id and status immediately. Use puck_agent_wait for progress. If the outcome is " +
             "unknown, check puck_agents before retrying.",
@@ -113,7 +118,7 @@ public sealed record OperatorAgents(
             Model, Effort,
             McpParameter.Text(name: "name", description: "Unique run id. Defaults to the CLI name and time."),
             TimeoutMinutes, Args
-        ), false, static (agents, read, token) => agents.Start(new OperatorAgentStart(
+        ), false, true, StatusSchema, static (agents, read, token) => agents.Start(new OperatorAgentStart(
             Cli: read.Text(name: "cli")!, Prompt: read.Text(name: "prompt")!, Worktree: read.Text(name: "worktree"),
             NewWorktree: read.Text(name: "newWorktree"), Base: read.Text(name: "base"), Model: read.Text(name: "model"),
             Effort: read.Text(name: "effort"), Name: read.Text(name: "name"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
@@ -132,19 +137,21 @@ public sealed record OperatorAgents(
             Strings(name: "then", description: "Further legs after the next one, in order, each cli[:model[:effort]]. A successful leg needs a commit to advance the plan."),
             McpParameter.Flag(name: "cycle", description: "Repeat the next leg and every then leg until the plan is held. Requires maxLegs."),
             McpParameter.Integer(name: "maxLegs", description: "The most legs the relay runs, its first included.", minimum: 2, maximum: int.MaxValue)
-        ), false, static (agents, read, token) => agents.Relay(read.Text(name: "id")!, new OperatorAgentRelay(
+        ), false, true, StatusSchema, static (agents, read, token) => agents.Relay(read.Text(name: "id")!, new OperatorAgentRelay(
             Cli: read.Text(name: "cli")!, Model: read.Text(name: "model"), Effort: read.Text(name: "effort"),
             Name: read.Text(name: "name"), Note: read.Text(name: "note"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
             Args: Strings(read: read, name: "args"), Then: Strings(read: read, name: "then"), Cycle: read.Flag(name: "cycle"),
             MaxLegs: (int?)read.Integer(name: "maxLegs")
         ), token)),
-        new("puck_agent_status", "Read agent status", "Read the latest turn's state, quietMinutes, message, usage, commits, relay chain and log paths.", new(Id), true,
+        new("puck_agent_status", "Read agent status",
+            "Read the latest turn's state, quietMinutes, message, usage, commits, relay chain and log paths.",
+            new(Id), true, false, StatusSchema,
             static (agents, read, token) => agents.Status(read.Text(name: "id")!, token)),
         new("puck_agent_stats", "Report agent run outcomes",
             "Report what every run in the store did, by CLI, model and effort: how runs ended, time, tokens, commits and lines " +
             "changed, what the run that took over after them changed, and converged relay legs. Runs that shared a worktree at once " +
             "are left out of change totals. It recommends nothing.",
-            new(), true,
+            new(), true, false, static schemas => schemas.Stats,
             static (agents, _, token) => agents.Stats(token)),
         new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end. If state is running, call again with the same id.", new(
             Id, McpParameter.Integer(
@@ -154,16 +161,20 @@ public sealed record OperatorAgents(
                 maximum: OperatorWorlds.MaxWaitMilliseconds,
                 @default: DefaultWaitMilliseconds
             )
-        ), true, static (agents, read, token) => agents.Wait(read.Text(name: "id")!, TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultWaitMilliseconds)), token)),
+        ), true, false, StatusSchema, static (agents, read, token) => agents.Wait(
+            read.Text(name: "id")!,
+            TimeSpan.FromMilliseconds(milliseconds: (read.Integer(name: "timeoutMs") ?? DefaultWaitMilliseconds)),
+            token
+        )),
         new("puck_agent_send", "Continue an agent run",
             "Continue an ended turn's CLI session with another prompt and return at once. If the outcome is unknown, check " +
             "puck_agent_status before retrying.",
-            new(Id, Prompt, TimeoutMinutes), false,
+            new(Id, Prompt, TimeoutMinutes), false, true, StatusSchema,
             static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
         new("puck_agent_stop", "Stop an agent turn",
             "Stop the current turn and its process tree. A relay queued on it holds as stopped and can be asked again. Keeps the " +
             "worktree, commits and logs.",
-            new(Id), false,
+            new(Id), false, false, StatusSchema,
             static (agents, read, token) => agents.Stop(read.Text(name: "id")!, token)),
     ];
 
@@ -172,13 +183,13 @@ public sealed record OperatorAgents(
         Title = operation.Title,
         Description = $"{operation.Description} {Lifetime}",
         InputSchema = operation.Input.Schema,
-        OutputSchema = McpOutput.Schema(schema: operation.Name switch { "puck_agents" => Schemas.Probe, "puck_agent_stats" => Schemas.Stats, _ => Schemas.Status }),
+        OutputSchema = McpOutput.Schema(schema: operation.Output(arg: Schemas)),
         Annotations = new() {
             ReadOnlyHint = operation.ReadOnly,
             IdempotentHint = operation.ReadOnly,
             DestructiveHint = !operation.ReadOnly,
             // Probe runs the CLIs' own reports. Start, relay and send hand control to another CLI.
-            OpenWorldHint = (operation.Name is "puck_agents" or "puck_agent_start" or "puck_agent_relay" or "puck_agent_send"),
+            OpenWorldHint = operation.OpenWorld,
         },
     });
 

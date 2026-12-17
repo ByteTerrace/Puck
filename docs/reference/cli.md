@@ -6097,10 +6097,10 @@ through the Operator MCP tools (`puck_agents`, `puck_agent_start`, `puck_agent_r
 Every run name must be 1–80 ASCII letters, digits, `-`, `_`, or `.`, starting
 with an ASCII letter or digit (`AgentRunStore.IsValidId`). A run directory holds
 `run.json`; on request, `relay.json` naming the successor; when a relay is
-held there, `relay.held.json` saying why; and, once stats or a relay status
-has counted a commit range that ends on a recorded commit, `change.json`
-(`AgentChangeRecord`, the range's commits and changed lines, kept because such
-a range never changes). A replacement request archives the pair as
+held there, `relay.held.json` saying why; and, once a turn has ended on a
+recorded commit, `change.json` (`AgentChangeRecord`: the commits and changed
+lines from the run's base to that commit, kept because such a range never
+changes). A replacement request archives the pair as
 `relay.<n>.json` and `relay.<n>.held.json`, numbered from 1.
 
 Each 1-based turn `<n>` has `turn-<n>.json` (the claim: launch time, session
@@ -6310,7 +6310,7 @@ the baton.
 
 `AgentRuns.RelayAsync` accepts a single successor. A new request for an
 already ended turn fires immediately regardless of the outcome. During a
-turn the supervisor evaluates the queued request through `FireRelayAsync`
+turn the supervisor evaluates the queued request through `AgentRuns.SettleAsync`
 after the turn ends and the turn job closes. `stop`, and a launch whose
 supervisor never starts, evaluate it in the supervisor's place. A queued
 request no supervisor reached (its leg `lost`) still shows as waiting until
@@ -6469,11 +6469,13 @@ running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
   input.
 - A run's changes run from its `baseCommit` to its last turn's `endCommit`,
   else to the start of the next run created in its worktree after it ended,
-  else `HEAD` (null when either end is unknown). A range between two commits
-  is read from Git once and kept in the run's `change.json`, so an ended run's
-  figures cost no Git call on later reports. Even a first report after worktree
-  removal can count two recorded commits in the shared repository. A missing
-  worktree's `HEAD` stays unknown. Line counts sum additions and deletions
+  else `HEAD` (null when either end is unknown). Whoever records a turn's end
+  (its supervisor, `stop`, a failed launch) keeps the range to its `endCommit`
+  in the run's `change.json` while the worktree and branch still answer, so
+  removing the worktree, deleting the branch or collecting its commits loses
+  nothing, and an ended run's figures cost no Git call on later reports. A
+  range not yet kept is counted once and kept, from the shared repository if
+  its worktree is gone. A missing worktree's `HEAD` stays unknown. Line counts sum additions and deletions
   from Git's `--numstat`, excluding binary files. `followedBy` names that next run
   and reports that run's own commits and lines changed.
 - `converged` marks a relay leg that succeeded with zero commits.

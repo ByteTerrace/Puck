@@ -29,8 +29,12 @@ public sealed class AgentRuns {
     /// <summary>How old a supervisor's beat can be while it still shows its turn alive. A reader inside a sandbox can
     /// neither see nor open the supervisor's process, but it reads the summary the supervisor publishes on every beat.</summary>
     public static readonly TimeSpan HeartbeatFresh = (3 * AgentSupervisor.Heartbeat);
+    /// <summary>How long <see cref="NextLegAsync"/> gives a relay's next leg to launch once the leg before it has ended:
+    /// its launch resolves the repository's defaults, which can list the CLI's models, before it claims the first turn.</summary>
+    public static readonly TimeSpan NextLegLaunch = TimeSpan.FromMinutes(minutes: 2);
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromSeconds(seconds: 30);
+    private readonly AgentChanges m_changes;
     private readonly TimeProvider m_clock;
     private readonly IAgentLauncher m_launcher;
     private readonly AgentRelays m_relays;
@@ -43,14 +47,13 @@ public sealed class AgentRuns {
     /// <param name="clock">The clock every time and wait runs on.</param>
     /// <param name="launcher">The turn launcher; by default this machine's detached supervisor launcher.</param>
     public AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLauncher? launcher = null) {
-        var changes = new AgentChanges(store: store);
-
         Store = store;
+        m_changes = new AgentChanges(store: store);
         m_clock = clock;
         m_turns = new AgentTurns(clock: clock, store: store);
-        m_relays = new AgentRelays(changes: changes, startLeg: StartAsync, store: store, turns: m_turns);
+        m_relays = new AgentRelays(changes: m_changes, startLeg: StartAsync, store: store, turns: m_turns);
         m_statuses = new AgentStatuses(relays: m_relays, store: store, turns: m_turns);
-        m_statistics = new AgentStatistics(changes: changes, store: store, turns: m_turns);
+        m_statistics = new AgentStatistics(changes: m_changes, store: store, turns: m_turns);
         m_launcher = (launcher ?? new AgentLauncher(store: store, turns: m_turns));
     }
 
@@ -95,16 +98,37 @@ public sealed class AgentRuns {
         }
         return await AnswerAsync(cancellationToken: cancellationToken, run: source).ConfigureAwait(continueOnCapturedContext: false);
     }
-    /// <summary>Settles the relay asked of a run once its latest turn has ended: starts the next leg, or holds the request
-    /// with why. Called by the run's supervisor when its turn ends, by <see cref="StopAsync"/>, by a launch that failed, and
-    /// by <see cref="RelayAsync"/>.</summary>
-    /// <param name="id">The run whose relay to fire.</param>
+    /// <summary>Settles a run whose latest turn has ended: keeps what the run's commits changed through the commit the turn
+    /// ended on, while its worktree and branch can still say, so removing them later erases nothing; then starts the next
+    /// leg of the relay asked of the run, or holds the request with why. While the turn runs, the request waits. Called by
+    /// the run's supervisor once it has recorded the end; <see cref="StopAsync"/>, a launch that failed and
+    /// <see cref="RelayAsync"/> settle in its place.</summary>
+    /// <param name="id">The run.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The next leg's answer, or <see langword="null"/> when no leg is due to start.</returns>
-    public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default) {
+    public async Task<AgentAnswer?> SettleAsync(string id, CancellationToken cancellationToken = default) {
         using var hold = await Store.HoldAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
-        return await m_relays.FireAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
+        if (Store.Run(id: id) is not { } run) { return null; }
+        return await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+    }
+    /// <summary>Waits for the leg a run's relay starts once the run's turn has ended: until that leg's first turn is claimed,
+    /// the request is held, or <see cref="NextLegLaunch"/> passes on the runs' clock.</summary>
+    /// <param name="id">The run whose next leg to wait for.</param>
+    /// <param name="cancellationToken">Ends the wait early.</param>
+    /// <returns>The next leg's full status, or <see langword="null"/> when no leg started: none was asked, the request was
+    /// held, or the leg did not launch in time.</returns>
+    public async Task<AgentStatus?> NextLegAsync(string id, CancellationToken cancellationToken = default) {
+        var deadline = (m_clock.GetUtcNow() + NextLegLaunch);
+
+        while (true) {
+            if (Store.Relay(id: id) is not { } relay) { return null; }
+            if ((m_relays.Successor(id: id, relay: relay) is { } next) && (Store.LastTurn(id: next.Id) > 0)) {
+                return await m_statuses.FullAsync(cancellationToken: cancellationToken, run: next).ConfigureAwait(continueOnCapturedContext: false);
+            }
+            if ((Store.RelayHold(id: id) is not null) || (m_clock.GetUtcNow() >= deadline)) { return null; }
+            await Task.Delay(cancellationToken: cancellationToken, delay: PollInterval, timeProvider: m_clock).ConfigureAwait(continueOnCapturedContext: false);
+        }
     }
     /// <summary>Continues a run with another turn in the same CLI session.</summary>
     /// <param name="id">The run.</param>
@@ -156,8 +180,8 @@ public sealed class AgentRuns {
             // process record, so a stop racing the agent's start is seen by one of the two.
             if (Store.Supervisor(id: id, turn: turn) is { } supervisor) { AgentProcesses.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
             if (Store.Process(id: id, turn: turn) is { } agent) { AgentProcesses.Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
-            // The supervisor that would have settled a queued relay is gone: hold it here, so the caller can ask again.
-            await m_relays.FireAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
+            // The supervisor that would have settled the turn is gone: a queued relay holds here, so the caller can ask again.
+            await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
         }
         return await AnswerAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
     }
@@ -206,6 +230,9 @@ public sealed class AgentRuns {
 
         foreach (var run in Store.Runs()) {
             cancellationToken.ThrowIfCancellationRequested();
+            // An ended run is passed over from its end record alone, its stream unread; one that ends while it is read is
+            // passed over by its status.
+            if (running && !m_turns.IsRunning(run: run)) { continue; }
             var status = m_statuses.Brief(run: run);
 
             if (!running || (status.State == AgentRunState.Running)) { statuses.Add(item: status); }
@@ -299,10 +326,19 @@ public sealed class AgentRuns {
             var why = $"the supervisor did not start: {exception.Message}";
 
             await TryEndAsync(cancellationToken: cancellationToken, detail: why, reason: AgentEndReason.NotStarted, run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
-            await m_relays.FireAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
+            await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
             return AgentAnswer.Refuse(why: why);
         }
         return await AnswerAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+    }
+    // What follows a turn's end, whoever recorded it, under the store's hold. A turn's changes are facts of the turn: kept
+    // now, while its worktree and branch still answer, so that neither removing the worktree nor deleting its branch and
+    // collecting its commits loses them.
+    private async Task<AgentAnswer?> SettleHeldAsync(AgentRunRecord run, CancellationToken cancellationToken) {
+        if ((Store.LastTurn(id: run.Id) is > 0 and var turn) && (Store.End(id: run.Id, turn: turn) is { EndCommit: { } ended })) {
+            await m_changes.OfAsync(cancellationToken: cancellationToken, run: run, until: ended).ConfigureAwait(continueOnCapturedContext: false);
+        }
+        return await m_relays.FireAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
     }
     // Records how a turn ended, with the commit its worktree is on, unless its supervisor recorded it first.
     private async Task<bool> TryEndAsync(AgentRunRecord run, int turn, AgentEndReason reason, string detail, CancellationToken cancellationToken) {

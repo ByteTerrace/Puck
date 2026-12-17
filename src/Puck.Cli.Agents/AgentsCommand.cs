@@ -10,9 +10,6 @@ public static class AgentsCommand {
     public const int StillRunning = 3;
     private const string Verb = "agents";
     private const string StatusJson = "Write the status as one JSON object.";
-    // How long relay --wait gives the next leg to launch once the run's turn has ended.
-    private static readonly TimeSpan NextLegLaunch = TimeSpan.FromMinutes(minutes: 2);
-    private static readonly TimeSpan NextLegPoll = TimeSpan.FromSeconds(seconds: 2);
 
     /// <summary>Creates <c>puck agents</c>.</summary>
     /// <param name="clock">The CLI host's clock, which every run, wait and age runs on.</param>
@@ -399,21 +396,10 @@ public static class AgentsCommand {
                 Print(json: json, status: answer.Status);
                 return CliExit.Success;
             }
-            // The next leg starts when this run's turn ends: wait for that, give the next leg its launch, then wait for its
-            // first turn. A held relay starts no leg.
+            // The next leg starts when this run's turn ends: wait for that, then for the next leg's launch and its first
+            // turn. A held relay starts no leg.
             await runs.WaitAsync(cancellationToken: cancellationToken, id: id, progress: Progress, timeout: null).ConfigureAwait(continueOnCapturedContext: false);
-            var next = runs.Store.Relay(id: id)?.Next;
-            var deadline = (clock.GetUtcNow() + NextLegLaunch);
-
-            while ((next is not null) && ((runs.Store.Run(id: next)?.RelayOf != id) || (runs.Store.LastTurn(id: next) == 0)) &&
-                (runs.Store.RelayHold(id: id) is null) && (clock.GetUtcNow() < deadline)) {
-                await Task.Delay(cancellationToken: cancellationToken, delay: NextLegPoll, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
-            }
-            var started = (((next is not null) && (runs.Store.Run(id: next)?.RelayOf == id) && (runs.Store.LastTurn(id: next) > 0))
-                ? await runs.StatusAsync(cancellationToken: cancellationToken, id: next).ConfigureAwait(continueOnCapturedContext: false)
-                : null);
-
-            if (started is null) {
+            if (await runs.NextLegAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } started) {
                 Print(json: json, status: (await runs.StatusAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) ?? answer.Status));
                 return CliExit.Failed;
             }
@@ -443,7 +429,7 @@ public static class AgentsCommand {
             and under the effort it was asked for, or default. Tokens are the CLI's own counts, cache reads
             included. Changes run from the starting commit to the recorded end commit, falling back to the
             next run's start in that worktree or HEAD; a range between two commits is counted once and kept.
-            Recorded commit ranges remain readable from the shared repository after worktree removal.
+            A turn's end keeps its range while the worktree and branch exist, so removing them erases nothing.
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.
             Group totals exclude overlapping runs. The count of lines changed after a run excludes pairs where
             either run shared its worktree. A converged leg is a relay leg that succeeded without a commit.
