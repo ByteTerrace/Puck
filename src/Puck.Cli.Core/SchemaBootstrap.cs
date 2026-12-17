@@ -25,7 +25,7 @@ public static class SchemaBootstrap {
         false;
 #endif
 
-    internal static int Run(string repositoryRoot, bool check, TimeProvider clock) {
+    public static int Run(string repositoryRoot, bool check, TimeProvider clock) {
         using var run = RunDirectory.Create(prefix: "puck-schema-bootstrap-");
 
         return run.Conclude(exitCode: RunInDirectory(
