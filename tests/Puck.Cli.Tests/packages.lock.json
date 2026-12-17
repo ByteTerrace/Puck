@@ -101,10 +101,10 @@
       },
       "Microsoft.Build.Framework": {
         "type": "Transitive",
-        "resolved": "18.12.2",
-        "contentHash": "+sSdqeFtdZKl7AITUkqirWOfrJPrQJ74wHtiwHoVqaGkTrXie5vELQzGxvgF4b4+p0i09t2KrdT3ml8MOIjFzw==",
+        "resolved": "18.13.1",
+        "contentHash": "t5HP+XRk9pQQZGd6yv4AudY8doBhHehBJBz01hr0FC1BY4Qvlx7x+d4zlek4MekfRP2UBC1dvBcg/2/j1KPaIg==",
         "dependencies": {
-          "Microsoft.NET.StringTools": "[18.12.2]"
+          "Microsoft.NET.StringTools": "[18.13.1]"
         }
       },
       "Microsoft.CodeAnalysis.Analyzers": {
@@ -440,8 +440,8 @@
       },
       "Microsoft.NET.StringTools": {
         "type": "Transitive",
-        "resolved": "18.12.2",
-        "contentHash": "qw/bBa2GCn4jBm/zCTOxyEGN6xUkd5QeXe119DLMtv+umudhMT1ZT16r/FPz+mqPgQYodaaLVG0CmB/5X8/pqg=="
+        "resolved": "18.13.1",
+        "contentHash": "QzkNG8LuG8p2XF3ZLPIkx70EsPs6GDch3d8MP6AH05nITTfYl7+q+8vUTYcne3reqocVrGfJbG66Zj4Sm/FxeA=="
       },
       "Microsoft.Orleans.Analyzers": {
         "type": "Transitive",
@@ -979,6 +979,7 @@
         "type": "Project",
         "dependencies": {
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "Microsoft.Build.Framework": "[18.*, )",
           "Puck.Cli.Agents": "[1.0.0, )",
           "Puck.Cli.Bench": "[1.0.0, )",
           "Puck.Cli.Content": "[1.0.0, )",
@@ -990,7 +991,7 @@
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Shaders": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",
-          "Puck.Cli.Tools": "[1.0.0, )",
+          "Puck.Cli.Tools": "[0.1.0-alpha, )",
           "Puck.Cli.Worktrees": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )"
         }
@@ -1287,7 +1288,7 @@
         "dependencies": {
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Shaders": "[0.1.0-alpha, )",
-          "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.12.0, 5.12.0]",
           "Microsoft.Diagnostics.Tracing.TraceEvent": "[4.*, )",
           "Microsoft.Extensions.FileSystemGlobbing": "[11.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
@@ -1302,7 +1303,7 @@
           "ByteTerrace.Puck.Assets": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Commands": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
-          "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.12.0, 5.12.0]",
           "Puck.Cli.Core": "[1.0.0, )"
         }
       },
@@ -1343,9 +1344,10 @@
         "type": "Project",
         "dependencies": {
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
-          "Microsoft.CodeAnalysis.CSharp": "[5.*, )",
-          "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.*, )",
-          "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.*, )",
+          "Microsoft.CodeAnalysis.CSharp": "[5.12.0, 5.12.0]",
+          "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.12.0, 5.12.0]",
+          "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.12.0, 5.12.0]",
+          "Microsoft.Extensions.Logging": "[11.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
           "Puck.Cli.Harness": "[1.0.0, )",
           "Wasmtime": "[50.0.1, 50.0.1]"
@@ -1589,6 +1591,7 @@
         "dependencies": {
           "ByteTerrace.Puck.Commands": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
+          "Microsoft.CodeAnalysis.Workspaces.Common": "[5.12.0, 5.12.0]",
           "Microsoft.Orleans.Server": "[10.*, )",
           "Puck.Launcher": "[1.0.0, )",
           "Puck.Platform.Linux": "[1.0.0, )",

@@ -3,12 +3,39 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text;
 using Puck.Abstractions;
+using Puck.Cli.Locks;
 using Xunit;
 
 namespace Puck.Cli.Tests;
 
 public sealed class CliResolverLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
+    [Theory]
+    [InlineData(CliSources.Project)]
+    [InlineData(CliSources.EngineProject)]
+    public void EachShippedImageUsesOneRoslynVersion(string image) {
+        var root = RepositoryPaths.RequireRoot();
+        var closure = ProjectClosure.Walk(repositoryRoot: root, start: image);
+        var resolved = new List<(string Project, string Package, string Version)>();
+
+        foreach (var project in closure.Projects) {
+            // The SDK loads this compiler extension outside the image's runtime.
+            if (Path.GetFileNameWithoutExtension(path: project) == "Puck.Analyzers") { continue; }
+            var lockPath = Path.Combine(root, Path.GetDirectoryName(path: project)!, LockFiles.FileName);
+
+            foreach (var (id, _, version) in LockPins.Resolved(text: File.ReadAllText(path: lockPath))) {
+                if (id.StartsWith(value: "Microsoft.CodeAnalysis.", comparisonType: StringComparison.Ordinal) && (id != "Microsoft.CodeAnalysis.Analyzers")) {
+                    resolved.Add(item: (project, id, version));
+                }
+            }
+        }
+
+        Assert.NotEmpty(resolved);
+        var versions = resolved.Select(selector: static entry => entry.Version).Distinct(comparer: StringComparer.Ordinal);
+
+        Assert.True(condition: (versions.Count() == 1), userMessage: $"{image} resolves mixed Roslyn versions:\n{string.Join(separator: '\n', values: resolved.Select(selector: static entry => $"{entry.Project}: {entry.Package} {entry.Version}"))}");
+    }
 
     [Fact]
     public void OnlyExplicitRepairsCanRunBeforeAFullBuild() {

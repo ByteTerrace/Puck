@@ -12,7 +12,7 @@ runs:
         cache-dependency-path: ${{ inputs.cache-dependency-path }}
         node-version-file: .node-version
     # A Node release bundles an older npm; the one every machine runs is pinned here, since npm writes the lock files
-    # `puck deps update` commits. Machines install the same release (docs/development/contributing.md).
+    # `puck deps update` commits. Machines install the same release (docs/contributing.md).
     - name: Install the pinned npm
       run: npm install --global npm@12.2.3
       shell: bash

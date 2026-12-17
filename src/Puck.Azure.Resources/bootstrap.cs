@@ -1,12 +1,13 @@
 #!/usr/bin/env dotnet
 #:sdk Microsoft.NET.Sdk
 #:property PuckProvider=Azure
+// 1.827.0 requires Microsoft.PowerPlatform.ResourceStack 7.0.0.2134, which NuGet.org does not carry.
 #:package Azure.Deployments.Expression@1.812.0
 #:package Azure.Identity@1.21.0
 #:package Azure.ResourceManager.Authorization@1.1.7
 #:package Azure.ResourceManager.ManagedServiceIdentities@1.4.1
 #:package Azure.ResourceManager.Resources@1.12.0
-#:package Microsoft.Graph@6.12.0
+#:package Microsoft.Graph@6.13.0
 #:package Microsoft.Kiota.Abstractions@2.2.0
 #:package Microsoft.TeamFoundationServer.Client@20.256.2
 #:package Microsoft.VisualStudio.Services.Client@20.256.2
