@@ -33,6 +33,12 @@ public static class AgentSupervisor {
         }
 
         if ((store.Run(id: id) is not { } run) || (AgentCli.Named(name: run.Cli) is not { } cli)) { return Fail(detail: "the run's record is missing or names no CLI.", reason: "not-started"); }
+        // `stop` may end a turn while it is still being launched, before there is a process to end: a turn already ended
+        // is not started.
+        if (store.End(id: id, turn: turn) is { } ended) {
+            Note(text: $"the turn ended ({ended.Reason}) before its agent started; it is not started.");
+            return CliExit.Failed;
+        }
         string prompt;
         string executable;
 
@@ -59,6 +65,12 @@ public static class AgentSupervisor {
             try { job?.Assign(process: process); } catch (InvalidOperationException exception) { Note(text: exception.Message); }
             store.TryWriteProcess(id: id, process: new AgentProcessRecord(Executable: executable, ProcessId: process.Id, StartTicks: process.StartTime.ToUniversalTime().Ticks), turn: turn);
             Note(text: $"started {executable} as {process.Id}: {string.Join(separator: ' ', values: arguments.Select(selector: DetachedProcess.Quote))}");
+            // `stop` records the end before it reads the process record, and this reads the end after writing the
+            // process record, so a stop racing the start is seen by one of the two: here, the agent is ended at once.
+            if (store.End(id: id, turn: turn) is { } stopped) {
+                Note(text: $"the turn ended ({stopped.Reason}) as its agent started; stopping the process tree.");
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+            }
             using var release = new CancellationTokenSource();
             var events = Pump(reader: ChildProcess.OpenOutputReader(reader: process.StandardOutput, release: release.Token), path: store.EventsOf(id: id, turn: turn));
             var errors = Pump(reader: ChildProcess.OpenOutputReader(reader: process.StandardError, release: release.Token), path: store.ErrorsOf(id: id, turn: turn));
