@@ -880,7 +880,7 @@ public sealed class WorldPopulationCommandModule(PlayerRoster roster, WorldServe
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.population",
-            description: $"Sets the simulated peer count and its between-tape source: {WorldPopulationForms.Spelling} (tokens are order-independent; no argument reads both).",
+            description: $"Reads how many bodies the world holds and what drives them, or sets the simulated peer count and its between-tape source: {WorldPopulationForms.Spelling} (tokens are order-independent; no argument reads).",
             forms: WorldPopulationForms,
             handler: (context, args) => {
                 if (args.Count == 0) {

@@ -3,196 +3,314 @@ using Puck.Assets.Documents;
 namespace Puck.Commands;
 
 /// <summary>
-/// Which registered verbs a line that names none probably meant, read from the registry alone: the refusal of an
-/// unknown verb and of a <c>help</c> prefix that matches nothing answer with these, each with the grammar it takes, so
-/// the next line can be right without a round of <c>help</c>.
+/// What answers a line that names no registered verb: the verbs it was probably after, each with the grammar it takes
+/// and what it says it does, or that there is none and where to look. The refusal of an unknown verb and of a
+/// <c>help</c> prefix that matches nothing both end with it, so the next line can be right without a round of
+/// <c>help</c>.
 /// </summary>
 /// <remarks>
-/// <para>A verb is near the written name in any of three ways. It <b>holds a word</b> the name used after its namespace
-/// (<c>world.go</c> → <c>debug.go</c>; <c>world.instances</c> → <c>world.instance.status</c>; <c>world.bodies</c> → the
-/// <c>body.*</c> verbs), singular and plural read as one word; a word that is several verbs' namespace, or that more
-/// verbs share under one prefix than <see cref="ListedPerPrefix"/>, is named as the prefix with <c>help</c> on it. Its
-/// <b>form spells that word</b> as a literal, including optional clauses, or as an argument in the same namespace
-/// (<c>world.tick</c> → <c>world.wait until &lt;tick&gt;</c>), answered as that one form. Or it is
-/// the same name <b>misspelled</b>: as many dotted segments, each differing one near by
-/// <see cref="DocumentNearestNames.Distance"/>, the rule every document refusal suggests by
-/// (<c>world.stat</c> → <c>world.state</c>), measured per segment so a shared namespace never makes two unrelated words
-/// near.</para>
-/// <para>A verb in the written name's own namespace ranks above one in another, a word met where the name had it (a
-/// verb's last segment) above one met deeper in, a verb named for the word or led by it above one that only accepts it
-/// in a clause, and a one-edit slip beside the own-namespace matches; each further
-/// edit ranks a misspelling lower. Ties go in ordinal order, so the same registry answers the same line the same way. A
-/// name nothing is near answers nothing: no suggestion is invented.</para>
+/// <para>Everything is read from what the verbs say about themselves: their names, the forms they declare
+/// (<see cref="CommandForms"/>) and their purpose, the opening clause of their description
+/// (<see cref="PurposeOf"/>). A guess is a namespace and words (<c>world.step</c>); one whose first segment no verb uses
+/// as a namespace is words alone. How near a verb is to it, nearest first, is a <see cref="Nearness"/>.</para>
+/// <para>Only the nearest and what stands one step behind it are answered, at most <see cref="MaxSuggestions"/>, so one
+/// good answer is not buried under passing matches. Within a step a verb that only reads comes before one that changes
+/// something, then one whose purpose speaks the word sooner, then ordinal order, so the same registry answers the same
+/// line the same way. Evidence many verbs share (a clause a dozen take, such as <c>[instance:&lt;name&gt;]</c>, or a word
+/// dozens of purposes hold) says nothing of any one of them and is not evidence. Each suggestion carries its verb's
+/// purpose, so a guess several verbs could answer is left to the caller to settle instead of being settled
+/// wrongly.</para>
 /// </remarks>
 internal static class CommandNearestVerbs {
     /// <summary>The most suggestions one refusal carries.</summary>
-    internal const int MaxSuggestions = 5;
-    /// <summary>The most verbs sharing a word under one prefix that are named one by one; more are named as the
-    /// prefix.</summary>
+    internal const int MaxSuggestions = 4;
+    /// <summary>The most verbs of one prefix that are named one by one; more are named as the prefix.</summary>
     internal const int ListedPerPrefix = 4;
-    // The longest one suggestion's text, its forms included, before it is cut.
-    private const int SuggestionCharacters = 200;
-    // The longest run of a verb's forms a suggestion spells out; the forms past it are named by `help <verb>`.
+    // The most verbs of other namespaces, or verbs taking one optional clause, that still say which was meant.
+    private const int SharedByFew = 3;
+    // The most verbs whose purposes may hold a word before the word stops telling them apart.
+    private const int SpokenByFew = 10;
+    // A purpose that speaks the word within this many words is about it; a later one mentions it.
+    private const int LeadingWords = 8;
+    // The longest form text and purpose a suggestion spells.
     private const int FormCharacters = 80;
+    private const int PurposeCharacters = 100;
+
+    // How near a verb is to a written name.
+    private enum Nearness {
+        // The same name in another number (world.rows, world.row) or with a slip of the finger (world.wiat, world.wait).
+        Slip,
+        // The written name goes on past a registered verb, which takes what follows as arguments (world.row.get).
+        Parent,
+        // Named for the words: its name goes on past the written one (world.state.cell), is the same words in another
+        // order (world.state.body, body.state), or is in the written namespace, holds them and only reads
+        // (world.instances, world.instance.status); a form that leads with the word (world.pause, world.rate pause); or
+        // a whole namespace of that name (world.bodies, body.*).
+        Named,
+        // In the written namespace and about the words: leads a form with an argument of that name, opens its purpose with
+        // them, or, when nothing else is found, takes them in a clause few others do.
+        Related,
+        // In the written namespace and holds the words, but changes something of its own (world.step, world.row.step).
+        Narrower,
+        // The same words under another namespace (host.window, world.window).
+        Elsewhere,
+        // Mentions the words later in its purpose.
+        Passing,
+    }
 
     /// <summary>One verb a suggestion may name.</summary>
     /// <param name="Name">The verb's canonical name.</param>
+    /// <param name="Grammar">The text that follows the verb in a line, or <see langword="null"/> when it declares none.</param>
     /// <param name="Forms">Its declared argument forms, or <see langword="null"/> for a verb that declares none.</param>
-    internal readonly record struct Candidate(string Name, CommandForms? Forms);
+    /// <param name="Purpose">What it does, in a clause (<see cref="PurposeOf"/>).</param>
+    internal readonly record struct Candidate(string Name, string? Grammar, CommandForms? Forms, string Purpose);
 
-    /// <summary>Spells the suggestions for a written name as one clause, or nothing when no verb is near.</summary>
+    private readonly record struct Suggestion(string Text, string Key, Nearness Nearness, bool Reads, int Spoken);
+
+    // A guess read against the registry: its segments, the namespace it names (null when no verb uses it), and its words.
+    private readonly record struct Guess(string[] Segments, string? Space, string[] Words);
+
+    /// <summary>Spells what answers a written name as the clause a refusal ends with.</summary>
     /// <param name="written">The name the line led with.</param>
     /// <param name="candidates">The verbs the caller could have named.</param>
-    /// <returns>For example <c>debug.go; gallery.go</c>; empty when nothing is near.</returns>
-    internal static string Spell(string written, IEnumerable<Candidate> candidates) => string.Join(separator: "; ", values: Among(candidates: candidates, written: written));
+    /// <returns>For example <c>nearest: world.rate pause [instance:&lt;name&gt;] (reads …); `help &lt;verb&gt;` describes
+    /// one</c>, or that no verb is named for it or says it does it and where the verbs are listed.</returns>
+    internal static string Answer(string written, IEnumerable<Candidate> candidates) {
+        var verbs = candidates.DistinctBy(keySelector: static candidate => candidate.Name, comparer: StringComparer.OrdinalIgnoreCase).ToArray();
+        var near = Among(candidates: verbs, written: written);
 
+        if (near.Length > 0) { return $"nearest: {string.Join(separator: "; ", values: near)}; `help <verb>` describes one"; }
+
+        var space = written.Split(separator: '.')[0];
+        var family = verbs.Count(predicate: verb => IsIn(space: space, verb: verb.Name));
+
+        return "no verb here is named for it or says it does it; `help --names` lists every verb" +
+            ((family > 0) ? $", `help {space}.` describes the {family} under {space}" : string.Empty);
+    }
     /// <summary>Finds the verbs nearest a written name, each as the text a suggestion names it by: the verb with its
-    /// declared forms, the one form that spells the written word, or a prefix with its verb count.</summary>
+    /// grammar, or the form that matched, then its purpose; or a prefix with its verb count.</summary>
     /// <param name="written">The name the line led with.</param>
     /// <param name="candidates">The verbs the caller could have named.</param>
     /// <returns>Up to <see cref="MaxSuggestions"/> suggestions, nearest first; empty when none is near.</returns>
     internal static string[] Among(string written, IEnumerable<Candidate> candidates) {
-        var segments = written.Split(separator: '.', options: StringSplitOptions.RemoveEmptyEntries);
-
-        if (segments.Length == 0) {
-            return [];
-        }
-
-        // The namespace is the written name's first segment when it has several; its words are the rest, or the whole
-        // name when it has one segment.
-        var space = ((segments.Length > 1) ? segments[0] : null);
-        var words = ((segments.Length > 1) ? segments[1..] : segments);
-        var stems = words.SelectMany(selector: Stems).ToHashSet(comparer: StringComparer.Ordinal);
         var verbs = candidates.DistinctBy(keySelector: static candidate => candidate.Name, comparer: StringComparer.OrdinalIgnoreCase).ToArray();
-        var found = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
+        var segments = written.ToLowerInvariant().Split(separator: '.', options: StringSplitOptions.RemoveEmptyEntries);
 
-        void Offer(string text, int rank) {
-            var clipped = ((text.Length > SuggestionCharacters) ? (text[..(SuggestionCharacters - 1)] + "…") : text);
+        if (segments.Length == 0) { return []; }
 
-            if (!found.TryGetValue(key: clipped, value: out var held) || (rank < held)) {
-                found[clipped] = rank;
-            }
+        var space = (((segments.Length > 1) && verbs.Any(predicate: verb => IsIn(space: segments[0], verb: verb.Name))) ? segments[0] : null);
+        var found = Find(guess: new Guess(Segments: segments, Space: space, Words: WordsOf(segments: ((segments.Length > 1) ? segments[1..] : segments))), verbs: verbs);
+
+        // A first segment no verb uses as a namespace may name what the guess is about (channel.logical, body.channels); a
+        // verb that only speaks of it does not answer the rest.
+        if ((found.Count == 0) && (segments.Length > 1) && (space is null)) {
+            found = [.. Find(guess: new Guess(Segments: segments, Space: null, Words: WordsOf(segments: segments[..1])), verbs: verbs).Where(predicate: static suggestion => (suggestion.Nearness <= Nearness.Named))];
         }
-        bool InSpace(string[] parts) => ((space is not null) && string.Equals(a: parts[0], b: space, comparisonType: StringComparison.OrdinalIgnoreCase));
-        bool Holds(string word) => Stems(word: word).Any(predicate: stems.Contains);
-
-        // A verb that holds one of the written words, grouped by its prefix through that word.
-        var holding = new List<(Candidate Verb, string[] Parts, int At)>();
-
-        foreach (var verb in verbs) {
-            var parts = verb.Name.Split(separator: '.');
-            var at = Array.FindIndex(array: parts, match: Holds);
-
-            if (at >= 0) {
-                holding.Add(item: (verb, parts, at));
-            }
-        }
-        foreach (var group in holding.GroupBy(keySelector: static entry => string.Join(separator: '.', values: entry.Parts[..(entry.At + 1)]), comparer: StringComparer.OrdinalIgnoreCase)) {
-            var members = group.ToArray();
-            var nested = members.Count(predicate: static entry => (entry.At < (entry.Parts.Length - 1)));
-
-            // A word that is the namespace of several verbs, or that more verbs share than a refusal lists, names its prefix.
-            if ((members.Length > ListedPerPrefix) || ((members[0].At == 0) && (nested > 1))) {
-                Offer(rank: (InSpace(parts: members[0].Parts) ? 2 : 4), text: $"{group.Key}.* ({members.Length} verbs; help {group.Key})");
-
-                continue;
-            }
-            foreach (var (verb, parts, at) in members) {
-                // Met where the written name had it: the verb's last segment, as the written word was the name's.
-                Offer(rank: ((InSpace(parts: parts) ? 1 : 3) + ((at == (parts.Length - 1)) ? 0 : 1)), text: Describe(verb: verb));
-            }
-        }
-
-        // Look inside optional clauses too. A slot names a subject a command takes, never a literal to type.
-        // Only match slots in the guessed namespace, so a common argument like <name> does not match every verb.
-        bool NamesSlot(IReadOnlyList<CommandUsageToken> tokens) {
-            foreach (var token in tokens) {
-                if (((token.Kind == CommandUsageTokenKind.Slot) && token.Names.Any(predicate: Holds)) ||
-                    ((token.Kind == CommandUsageTokenKind.Optional) && NamesSlot(tokens: token.Group))) { return true; }
-            }
-            return false;
-        }
-
-        foreach (var verb in verbs) {
-            if (verb.Forms is not { } forms) {
-                continue;
-            }
-
-            var local = InSpace(parts: verb.Name.Split(separator: '.'));
-            for (var index = 0; (index < forms.Forms.Count); index++) {
-                var tokens = forms.Usages[index].Tokens;
-
-                // A word or an argument the form leads its line with says what the verb does. One inside an optional
-                // clause ([instance:<name>]) or a compound one the argument parser cannot read is only something the
-                // verb accepts, and many verbs accept the same clause, so it never outranks a verb named for the word.
-                if (tokens.Any(predicate: token => ((token.Kind == CommandUsageTokenKind.Word) && token.Names.Any(predicate: Holds)))) {
-                    Offer(rank: (local ? 1 : 3), text: $"{verb.Name} {forms.Forms[index]}");
-                } else if (!local) {
-                    continue;
-                } else if (tokens.Any(predicate: token => ((token.Kind == CommandUsageTokenKind.Slot) && token.Names.Any(predicate: Holds)))) {
-                    Offer(rank: 2, text: $"{verb.Name} {forms.Forms[index]}");
-                } else if (CommandUsage.LiteralWords(form: forms.Forms[index]).Any(predicate: Holds)) {
-                    Offer(rank: 3, text: $"{verb.Name} {forms.Forms[index]}");
-                } else if (NamesSlot(tokens: tokens)) {
-                    Offer(rank: 4, text: $"{verb.Name} {forms.Forms[index]}");
-                }
-            }
-        }
-
-        // The same name misspelled: as many segments, each that differs near by the document rule; a closer spelling
-        // ranks higher.
-        foreach (var verb in verbs) {
-            var parts = verb.Name.Split(separator: '.');
-
-            if (parts.Length != segments.Length) {
-                continue;
-            }
-
-            var edits = 0;
-
-            for (var index = 0; (index < parts.Length) && (edits >= 0); index++) {
-                if (!string.Equals(a: parts[index], b: segments[index], comparisonType: StringComparison.OrdinalIgnoreCase)) {
-                    edits = ((DocumentNearestNames.Distance(candidate: parts[index], name: segments[index]) is { } distance) ? (edits + distance) : -1);
-                }
-            }
-            if (edits > 0) {
-                Offer(rank: (2 * edits), text: Describe(verb: verb));
-            }
-        }
+        if (found.Count == 0) { return []; }
+        var nearest = found.Min(selector: static suggestion => suggestion.Nearness);
 
         return [.. found
-            .OrderBy(keySelector: static entry => entry.Value)
-            .ThenBy(keySelector: static entry => entry.Key, comparer: StringComparer.Ordinal)
+            .Where(predicate: suggestion => (suggestion.Nearness <= ((nearest == Nearness.Slip) ? nearest : (nearest + 1))))
+            .OrderBy(keySelector: static suggestion => suggestion.Nearness)
+            .ThenByDescending(keySelector: static suggestion => suggestion.Reads)
+            .ThenBy(keySelector: static suggestion => suggestion.Spoken)
+            .ThenBy(keySelector: static suggestion => suggestion.Key, comparer: StringComparer.Ordinal)
             .Take(count: MaxSuggestions)
-            .Select(selector: static entry => entry.Key)];
+            .Select(selector: static suggestion => suggestion.Text)];
     }
+    /// <summary>Returns what a verb says it does: the opening clause of its description, past a leading spelling of its
+    /// own usage, cut to a short run of whole words.</summary>
+    /// <param name="name">The verb's name.</param>
+    /// <param name="description">Its description, as <c>help --full</c> lists it.</param>
+    /// <param name="forms">Its declared forms, or <see langword="null"/>.</param>
+    /// <returns>The clause, with no closing period; empty for an empty description.</returns>
+    internal static string PurposeOf(string name, string description, CommandForms? forms) {
+        var text = description.AsSpan().Trim();
 
-    // A verb as a suggestion names it: with the forms it declares, so the line can be written from the refusal, as many
-    // whole forms as fit a short run and `| …` for the rest, which `help <verb>` spells.
-    private static string Describe(Candidate verb) {
-        if (verb.Forms is not { } forms) { return verb.Name; }
-        var shown = new List<string>();
-        var length = 0;
-
-        foreach (var form in forms.Forms) {
-            if ((shown.Count > 0) && ((length + form.Length) > FormCharacters)) { return $"{verb.Name} {string.Join(separator: " | ", values: shown)} | …"; }
-            if ((shown.Count == 0) && (form.Length > FormCharacters)) { return $"{verb.Name} …"; }
-            shown.Add(item: form);
-            length += (form.Length + 3);
+        if ((forms is not null) && text.StartsWith(value: forms.Spelling, comparisonType: StringComparison.Ordinal)) {
+            text = text[forms.Spelling.Length..];
+        } else if (text.StartsWith(value: name, comparisonType: StringComparison.Ordinal) && (text.IndexOf(value: " — ", comparisonType: StringComparison.Ordinal) is >= 0 and var dash)) {
+            text = text[dash..];
         }
-        return $"{verb.Name} {string.Join(separator: " | ", values: shown)}";
+        text = text.TrimStart(trimChars: " —-:.");
+        foreach (var stop in (ReadOnlySpan<string>)[". ", ": ", " — ", " ("]) {
+            if (text.IndexOf(value: stop, comparisonType: StringComparison.Ordinal) is > 0 and var at) { text = text[..at]; }
+        }
+        text = text.TrimEnd(trimChars: " .;,");
+        return Clip(length: PurposeCharacters, text: text.ToString());
     }
-    // A word and its singular readings, lower-cased (bodies, body; instances, instance; boxes, box), so the plural a
-    // line guessed meets the singular a verb is spelled with; one-letter readings are dropped.
-    private static IEnumerable<string> Stems(string word) {
-        var lower = word.ToLowerInvariant();
-        string[] readings = [
-            lower,
-            .. (lower.EndsWith(value: "ies", comparisonType: StringComparison.Ordinal) ? [lower[..^3] + "y"] : (string[])[]),
-            .. (lower.EndsWith(value: "es", comparisonType: StringComparison.Ordinal) ? [lower[..^2]] : (string[])[]),
-            .. (lower.EndsWith(value: 's') ? [lower[..^1]] : (string[])[]),
-        ];
 
-        return readings.Where(predicate: static reading => (reading.Length >= 2));
+    private static List<Suggestion> Find(Guess guess, Candidate[] verbs) {
+        var (segments, space, words) = guess;
+        var found = new List<Suggestion>();
+        var spoken = Spoken(guess: guess, verbs: verbs);
+        // The verbs the written name leads into, and those of its namespace whose names hold its words, by the prefix they
+        // share through the last of them.
+        var holding = new List<(Candidate Verb, string Prefix, Nearness Nearness)>();
+        var elsewhere = new List<Candidate>();
+        var accepting = new List<Candidate>();
+        var named = false;
+
+        void Offer(Candidate verb, Nearness nearness, string? grammar = null) => found.Add(item: new Suggestion(
+            Key: verb.Name,
+            Nearness: nearness,
+            Reads: Reads(purpose: verb.Purpose),
+            Spoken: spoken.GetValueOrDefault(defaultValue: int.MaxValue, key: verb.Name),
+            Text: Describe(grammar: (grammar ?? verb.Grammar), purpose: verb.Purpose, verb: verb.Name)
+        ));
+
+        foreach (var verb in verbs) {
+            var parts = verb.Name.ToLowerInvariant().Split(separator: '.');
+            var local = ((space is null) || (parts[0] == space));
+            var own = WordsOf(segments: ((parts.Length > 1) ? parts[1..] : parts));
+
+            if (IsSlip(parts: parts, segments: segments)) {
+                named = true;
+                Offer(nearness: Nearness.Slip, verb: verb);
+            } else if ((parts.Length >= 2) && (parts.Length < segments.Length) && segments.AsSpan(start: 0, length: parts.Length).SequenceEqual(other: parts)) {
+                Offer(nearness: Nearness.Parent, verb: verb);
+            } else if ((parts.Length > segments.Length) && (segments.Length > 1) && parts.AsSpan(start: 0, length: segments.Length).SequenceEqual(other: segments)) {
+                holding.Add(item: (verb, string.Join(separator: '.', value: segments), Nearness.Named));
+            } else if ((words.Length > 1) && IsSameWords(left: words, right: WordsOf(segments: parts))) {
+                named = true;
+                Offer(nearness: Nearness.Named, verb: verb);
+            } else if (IsSameWords(left: words, right: own)) {
+                named = true;
+                if (space is null) { Offer(nearness: Nearness.Named, verb: verb); } else { elsewhere.Add(item: verb); }
+            } else if (local && Holds(words: words, within: own)) {
+                holding.Add(item: (verb, PrefixThrough(parts: parts, word: words[^1]), (Reads(purpose: verb.Purpose) ? Nearness.Named : Nearness.Narrower)));
+            } else if (local && (words.Length == 1) && LedForms(slots: false, verb: verb, word: words[0]) is { } keyword) {
+                Offer(grammar: keyword, nearness: Nearness.Named, verb: verb);
+            } else if ((space is not null) && local && (words.Length == 1) && LedForms(slots: true, verb: verb, word: words[0]) is { } argument) {
+                Offer(grammar: argument, nearness: Nearness.Related, verb: verb);
+            } else if (spoken.TryGetValue(key: verb.Name, value: out var at)) {
+                Offer(nearness: ((at < LeadingWords) ? Nearness.Related : Nearness.Passing), verb: verb);
+            } else if ((space is not null) && local && (verb.Forms is { } forms) && words.All(predicate: word => forms.Forms.Any(predicate: form => CommandUsage.LiteralWords(form: form).Any(predicate: literal => IsSameWord(left: word, right: literal))))) {
+                accepting.Add(item: verb);
+            }
+        }
+        foreach (var group in holding.GroupBy(comparer: StringComparer.Ordinal, keySelector: static entry => entry.Prefix)) {
+            var members = group.ToArray();
+
+            if (members.Length > ListedPerPrefix) {
+                found.Add(item: Family(count: members.Length, nearness: members.Min(selector: static entry => entry.Nearness), prefix: group.Key));
+            } else {
+                foreach (var (verb, _, nearness) in members) { Offer(nearness: nearness, verb: verb); }
+            }
+        }
+        if (elsewhere.Count <= SharedByFew) { foreach (var verb in elsewhere) { Offer(nearness: Nearness.Elsewhere, verb: verb); } }
+        if ((accepting.Count <= SharedByFew) && !found.Any(predicate: static suggestion => (suggestion.Nearness < Nearness.Elsewhere))) { foreach (var verb in accepting) { Offer(nearness: Nearness.Related, verb: verb); } }
+        // A word that is a namespace names its verbs, unless a verb itself has that name: world.go is after the verb that
+        // goes somewhere, not the game of Go.
+        if (!named && (words.Length == 1)) {
+            foreach (var family in verbs.Where(predicate: static verb => verb.Name.Contains(value: '.')).GroupBy(comparer: StringComparer.OrdinalIgnoreCase, keySelector: static verb => verb.Name.Split(separator: '.')[0])) {
+                if (!string.Equals(a: family.Key, b: space, comparisonType: StringComparison.OrdinalIgnoreCase) && IsSameWord(left: family.Key.ToLowerInvariant(), right: words[0])) {
+                    found.Add(item: Family(count: family.Count(), nearness: Nearness.Named, prefix: family.Key));
+                }
+            }
+        }
+        return found;
+    }
+    // Where each verb's purpose first speaks the words, over the written namespace or every verb when it names none. A word
+    // that is a namespace speaks for that namespace's own verbs, so they are left to it, and a word many purposes hold
+    // tells none apart, so it is no evidence.
+    private static Dictionary<string, int> Spoken(Guess guess, Candidate[] verbs) {
+        var spoken = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
+
+        foreach (var verb in verbs) {
+            if ((guess.Space is { } space) ? !IsIn(space: space, verb: verb.Name) : guess.Words.Any(predicate: word => IsIn(space: word, verb: verb.Name))) { continue; }
+            var purpose = WordsIn(text: verb.Purpose);
+
+            if (Holds(within: purpose, words: guess.Words)) {
+                spoken[verb.Name] = Array.FindIndex(array: purpose, match: word => IsSameWord(left: guess.Words[0], right: word));
+            }
+        }
+        if (spoken.Count > SpokenByFew) { spoken.Clear(); }
+        return spoken;
+    }
+    // The forms of a verb that name a word where their line starts, or null when none does: as a keyword (pause, until
+    // <tick>'s until), or as the argument that leads or follows one keyword (<ticks>, until <tick>). A form's optional words
+    // are only something it accepts.
+    private static string? LedForms(Candidate verb, string word, bool slots) {
+        if (verb.Forms is not { } forms) { return null; }
+        bool Names(CommandUsageToken token, CommandUsageTokenKind kind) => ((token.Kind == kind) && token.Names.Any(predicate: name => IsSameWord(left: word, right: name.ToLowerInvariant())));
+        var led = new List<string>();
+
+        for (var index = 0; (index < forms.Forms.Count); index++) {
+            var tokens = forms.Usages[index].Tokens;
+
+            if (tokens.Count == 0) { continue; }
+            if (slots
+                ? (Names(kind: CommandUsageTokenKind.Slot, token: tokens[0]) || ((tokens.Count == 2) && (tokens[0].Kind == CommandUsageTokenKind.Word) && Names(kind: CommandUsageTokenKind.Slot, token: tokens[1])))
+                : Names(kind: CommandUsageTokenKind.Word, token: tokens[0])) { led.Add(item: forms.Forms[index]); }
+        }
+        return ((led.Count == 0) ? null : string.Join(separator: " | ", values: led));
+    }
+    private static Suggestion Family(string prefix, int count, Nearness nearness) => new(
+        Key: prefix,
+        Nearness: nearness,
+        Reads: true,
+        Spoken: 0,
+        Text: $"{prefix}.* ({count} verbs, `help {prefix}.`)"
+    );
+    // A suggestion's text: the verb, as much of its grammar as fits a short run, and its purpose.
+    private static string Describe(string verb, string? grammar, string purpose) =>
+        $"{verb}{((grammar is null) ? string.Empty : $" {Clip(length: FormCharacters, text: grammar)}")}{((purpose.Length == 0) ? string.Empty : $" ({char.ToLowerInvariant(c: purpose[0])}{purpose[1..]})")}";
+    private static string Clip(string text, int length) {
+        if (text.Length <= length) { return text; }
+        var cut = text.LastIndexOf(startIndex: (length - 1), value: ' ');
+
+        return $"{text[..((cut > 0) ? cut : length)].TrimEnd(trimChars: [' ', ',', '|'])} …";
+    }
+
+    private static bool IsIn(string space, string verb) => ((verb.Length > space.Length) && (verb[space.Length] == '.') && verb.StartsWith(value: space, comparisonType: StringComparison.OrdinalIgnoreCase));
+    // Whether a purpose opens by saying the verb reads something back.
+    private static bool Reads(string purpose) => ((WordsIn(text: purpose) is [var first, ..]) && (first is "reads" or "reports" or "lists" or "echoes" or "shows" or "prints" or "counts" or "measures"));
+    // The same segments, each in another number or misspelled where it differs.
+    private static bool IsSlip(string[] segments, string[] parts) => ((segments.Length == parts.Length) &&
+        segments.Zip(second: parts).All(predicate: static pair => (IsSameWord(left: pair.First, right: pair.Second) || IsMisspelled(meant: pair.Second, written: pair.First))));
+    // A misspelling is two neighbouring letters swapped, or one edit per three letters of the rule document refusals
+    // measure by: tighter than theirs, since a console's short words lie close together (rays, rate; bake, save). Words
+    // too short to tell a slip from another word (get, set) are never one.
+    private static bool IsMisspelled(string written, string meant) {
+        if (written.Length < 4) { return false; }
+        if (DocumentNearestNames.Distance(candidate: meant, name: written) is not { } edits) { return false; }
+        if (edits <= Math.Max(val1: 1, val2: (written.Length / 3))) { return true; }
+        var at = written.AsSpan().CommonPrefixLength(other: meant);
+
+        return ((written.Length == meant.Length) && ((at + 1) < written.Length) && (written[at] == meant[at + 1]) && (written[at + 1] == meant[at]) &&
+            written.AsSpan(start: (at + 2)).SequenceEqual(other: meant.AsSpan(start: (at + 2))));
+    }
+    private static bool Holds(string[] words, string[] within) => words.All(predicate: word => within.Any(predicate: other => IsSameWord(left: word, right: other)));
+    private static bool IsSameWords(string[] left, string[] right) => ((left.Length == right.Length) && Holds(within: right, words: left) && Holds(within: left, words: right));
+    // A verb's name through its last segment that holds a word: world.instance for world.instance.status and instances.
+    private static string PrefixThrough(string[] parts, string word) =>
+        string.Join(separator: '.', value: parts[..(Array.FindLastIndex(array: parts, match: part => Holds(within: WordsOf(segments: [part]), words: [word])) + 1)]);
+    private static string[] WordsOf(string[] segments) => [.. segments.SelectMany(selector: static segment => segment.Split(separator: '-', options: StringSplitOptions.RemoveEmptyEntries))];
+    // A text's words, lower-cased, a possessive read as its owner (the world's, world).
+    private static string[] WordsIn(string text) {
+        var words = new List<string>();
+        var start = -1;
+
+        for (var index = 0; (index <= text.Length); index++) {
+            if ((index < text.Length) && (char.IsLetterOrDigit(c: text[index]) || ((start >= 0) && (text[index] is '\'' or '’')))) {
+                if (start < 0) { start = index; }
+                continue;
+            }
+            if (start < 0) { continue; }
+            var word = text[start..index].ToLowerInvariant().Replace(newChar: '\'', oldChar: '’').TrimEnd(trimChar: '\'');
+
+            words.Add(item: (word.EndsWith(value: "'s", comparisonType: StringComparison.Ordinal) ? word[..^2] : word));
+            start = -1;
+        }
+        return [.. words];
+    }
+    // Whether two lower-cased words are one, singular and plural read alike (bodies, body; boxes, box; ticks, tick).
+    private static bool IsSameWord(string left, string right) => ((left == right) || Stems(word: left).Intersect(second: Stems(word: right)).Any());
+    private static IEnumerable<string> Stems(string word) {
+        yield return word;
+        if (word.EndsWith(value: "ies", comparisonType: StringComparison.Ordinal) && (word.Length > 4)) { yield return (word[..^3] + "y"); }
+        if (word.EndsWith(value: "es", comparisonType: StringComparison.Ordinal) && (word.Length > 3)) { yield return word[..^2]; }
+        if (word.EndsWith(value: 's') && (word.Length > 2)) { yield return word[..^1]; }
     }
 }

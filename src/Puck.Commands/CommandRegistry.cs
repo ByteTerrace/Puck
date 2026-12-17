@@ -1501,24 +1501,37 @@ public sealed partial class CommandRegistry {
     }
     // The one refusal for a line whose leading token names nothing this registry registered, written once so both
     // places that can reach that verdict — the parse that resolved no subcommand, and the resolved-but-unregistered
-    // fallback — say the same thing, and say it before any parser text. It names the verbs nearest the token, with the
-    // forms they take, from what help lists for the session (CommandNearestVerbs), so the next line can be right.
-    private CommandResult UnknownCommand(ReadOnlySpan<char> verb, int slot, Func<CommandMetadata, bool>? authorize) {
-        var nearest = CommandNearestVerbs.Spell(candidates: SuggestedVerbs(authorize: authorize, slot: slot), written: verb.ToString());
-
-        return CommandResult.Error(output: ((nearest.Length == 0)
-            ? $"[wire.reject: unknown command '{verb}' — run `help` for the registered verbs]"
-            : $"[wire.reject: unknown command '{verb}' — nearest: {nearest}; `help <prefix>` lists the registered verbs]"));
-    }
+    // fallback — say the same thing, and say it before any parser text. It ends with what answers the guess
+    // (AnswerGuess), so the next line can be right.
+    private CommandResult UnknownCommand(ReadOnlySpan<char> verb, int slot, Func<CommandMetadata, bool>? authorize) =>
+        CommandResult.Error(output: $"[wire.reject: unknown command '{verb}' — {AnswerGuess(authorize: authorize, slot: slot, written: verb.ToString())}]");
+    // What a name that no verb here has is answered with: that another boot shape registers it, when the wired catalog
+    // holds it, else the registered verbs nearest it with what each says it does, or that there is none
+    // (CommandNearestVerbs).
+    private string AnswerGuess(string written, int slot, Func<CommandMetadata, bool>? authorize) =>
+        ((m_verbCatalog?.Invoke(arg: written) is { } absent) && ((authorize is null) || authorize(absent)))
+            ? $"this host does not register it; another boot shape (a rendered World) does{((absent.Forms is { Count: > 0 } forms) ? $", as {absent.Name} {string.Join(separator: " | ", values: forms)}" : string.Empty)}"
+            : CommandNearestVerbs.Answer(candidates: SuggestedVerbs(authorize: authorize, slot: slot), written: written);
     // The verbs a refusal may suggest: every one help lists for the slot, the registered verbs with their forms and the
-    // slot's authored commands, less any the session may not run.
+    // slot's authored commands with their usage, each with the purpose its description opens with, less any the session
+    // may not run.
     private IEnumerable<CommandNearestVerbs.Candidate> SuggestedVerbs(int slot, Func<CommandMetadata, bool>? authorize) => m_root.Subcommands
         .Select(selector: command => m_byTextCommand[command])
         .Where(predicate: definition => ((authorize is null) || authorize(definition.Metadata)))
-        .Select(selector: static definition => new CommandNearestVerbs.Candidate(Forms: definition.Forms, Name: definition.Metadata.Name))
+        .Select(selector: static definition => new CommandNearestVerbs.Candidate(
+            Forms: definition.Forms,
+            Grammar: definition.Forms?.Form,
+            Name: definition.Metadata.Name,
+            Purpose: CommandNearestVerbs.PurposeOf(description: definition.Description, forms: definition.Forms, name: definition.Metadata.Name)
+        ))
         .Concat(second: AuthoredCommandsFor(slot: slot).Commands
             .Where(predicate: command => ((authorize is null) || authorize(AuthoredMetadata(name: command.Name))))
-            .Select(selector: static command => new CommandNearestVerbs.Candidate(Forms: null, Name: command.Name)));
+            .Select(selector: static command => new CommandNearestVerbs.Candidate(
+                Forms: null,
+                Grammar: ((command.Parameters.Length == 0) ? null : command.Usage[(command.Name.Length + 1)..]),
+                Name: command.Name,
+                Purpose: CommandNearestVerbs.PurposeOf(description: command.Help, forms: null, name: command.Name)
+            )));
     // The content of a verb token that is one whole double-quoted run, or an empty span for anything else. A token
     // carrying a further '"' inside it is not one run — the parser splices such a token together from several — and is
     // left to the parse rather than being guessed at here.
@@ -1720,11 +1733,7 @@ public sealed partial class CommandRegistry {
             return new CommandResult(Output: text);
         }
 
-        var nearest = CommandNearestVerbs.Spell(candidates: SuggestedVerbs(authorize: null, slot: slot), written: (prefix ?? string.Empty));
-
-        return CommandResult.Error(output: ((nearest.Length == 0)
-            ? $"[{HelpCommandName}: no command is named '{prefix}' or starts with it]"
-            : $"[{HelpCommandName}: no command is named '{prefix}' or starts with it — nearest: {nearest}]"));
+        return CommandResult.Error(output: $"[{HelpCommandName}: no command is named '{prefix}' or starts with it — {AnswerGuess(authorize: null, slot: slot, written: (prefix ?? string.Empty))}]");
     }
 
     /// <summary>Gets the canonical name for an interned command id.</summary>
