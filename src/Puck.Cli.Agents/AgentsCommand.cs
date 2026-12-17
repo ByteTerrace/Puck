@@ -187,9 +187,10 @@ public static class AgentsCommand {
         command.Detail(detail: """
             Use: puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>] [--wait] [--json]
             The CLI continues the session the run's turns have used (codex exec resume, agy --conversation,
-            claude --resume), so the agent keeps what it already holds.
+            claude --resume). Send settles a queued relay before resuming. A leg can resume only when
+            the whole relay is idle.
             Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
-            succeeding; 2 refused (no such run, its last turn still running, or no session to continue).
+            succeeding; 2 refused (no such run, its relay still busy, a running turn, or no session to continue).
             """);
         command.SetAction(action: WithRuns(clock: clock, verb: "send", act: async (result, runs, cancellationToken) => {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {

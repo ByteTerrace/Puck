@@ -14,6 +14,78 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentRelayEndLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    // The supervisor wrote the end but has yet to settle the queued request. A continuation must never
+    // supply the outcome for a request made on the preceding turn.
+    [Fact]
+    public async Task Send_settles_a_failed_turn_before_continuing_its_session() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+        scratch.Claim(id: "source", turn: 1);
+        Relay(cli: "codex", id: "source", store: store);
+        StandInLauncher.End(id: "source", store: store, stream: "failed");
+
+        var resumed = StandInLauncher.Status(await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Retry."));
+        Assert.Equal(2, resumed.Turn);
+        Assert.Equal(AgentHoldReason.Failed, resumed.Relay?.Held);
+        StandInLauncher.End(id: "source", store: store);
+        Assert.Null(await runs.SettleAsync(cancellationToken: Token, id: "source"));
+        Assert.Null(store.Run(id: "source-codex"));
+    }
+
+    [Fact]
+    public async Task Send_cannot_overtake_a_hand_off_or_share_the_chain_with_another_writer() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+        scratch.Claim(id: "source", turn: 1);
+        Relay(cli: "codex", id: "source", store: store, whenChanged: false);
+        StandInLauncher.End(id: "source", store: store);
+
+        var refused = await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Continue.");
+        Assert.Contains("source-codex", refused.Refusal);
+        Assert.Null(store.Turn(id: "source", turn: 2));
+        Assert.Equal("source-codex", Assert.Single(runs.List(running: true, cancellationToken: Token)).Id);
+        StandInLauncher.End(id: "source-codex", store: store);
+
+        // Once the chain is idle either session can resume, but the other must wait. Even a new relay
+        // from its tail cannot launch while an earlier leg is working again.
+        var resumed = StandInLauncher.Status(await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Continue."));
+        Assert.Equal(2, resumed.Turn);
+        Assert.Contains("source", (await runs.SendAsync(cancellationToken: Token, id: "source-codex", prompt: "Wait.")).Refusal);
+        var another = await runs.RelayAsync(cancellationToken: Token, id: "source-codex", request: new AgentRelayRequest(Cli: "agy"));
+        Assert.Contains("source", another.Refusal);
+        Assert.Null(store.Relay(id: "source-codex"));
+        Assert.Equal("source", Assert.Single(runs.List(running: true, cancellationToken: Token)).Id);
+    }
+
+    [Fact]
+    public async Task Two_callers_continuing_different_legs_compete_for_one_chain() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        AgentRuns Caller() => new(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+        scratch.Claim(id: "first", turn: 1);
+        StandInLauncher.End(id: "first", store: store);
+        StandInLauncher.Status(await Caller().RelayAsync(cancellationToken: Token, id: "first", request: new AgentRelayRequest(Cli: "codex", Id: "last")));
+        StandInLauncher.End(id: "last", store: store);
+
+        Task<AgentAnswer> first;
+        Task<AgentAnswer> last;
+        using (var gate = Puck.Abstractions.FileLock.TryAcquire(path: store.FileOf(id: "first", name: "relay.lock"))) {
+            Assert.NotNull(gate);
+            first = Caller().SendAsync(cancellationToken: Token, id: "first", prompt: "Go.");
+            last = Caller().SendAsync(cancellationToken: Token, id: "last", prompt: "Go.");
+            Assert.False(first.IsCompleted);
+            Assert.False(last.IsCompleted);
+            Assert.Empty(Caller().List(cancellationToken: Token, running: true));
+        }
+        var answers = await Task.WhenAll(first, last).WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 10), cancellationToken: Token);
+        var winner = Assert.Single(Caller().List(cancellationToken: Token, running: true));
+        Assert.Equal(2, winner.Turn);
+        Assert.Equal(winner.Id, Assert.Single(answers, static answer => !answer.Refused).Status?.Id);
+        Assert.Contains(winner.Id, Assert.Single(answers, static answer => answer.Refused).Refusal);
+    }
+
     [Fact]
     public async Task A_name_taken_while_a_relay_waits_is_not_a_successor_and_the_owner_can_retry() {
         using var scratch = new ScratchStore();

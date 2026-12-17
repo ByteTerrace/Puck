@@ -95,18 +95,22 @@ public sealed class AgentRunStoreLawTests {
         var request = new AgentRelayRecord(Cli: AgentCli.Claude, Effort: null, Extra: [], Model: null, Next: "original", Note: null, RequestedUtc: DateTimeOffset.UtcNow, TimeoutMinutes: null);
         var hold = new AgentRelayHold(HeldUtc: DateTimeOffset.UtcNow, Reason: AgentHoldReason.Failed);
 
-        Assert.True(store.TryCreate(run: scratch.Run(id: "lane")));
+        scratch.Claim(id: "lane", turn: 1);
+        StandInLauncher.End(id: "lane", store: store, stream: "failed");
         Assert.True(store.TryWriteRelay(id: "lane", relay: request));
         Assert.True(store.TryWriteRelayHold(id: "lane", hold: hold));
-        var attempts = Enumerable.Range(start: 0, count: 8).Select(writer => Task.Run(
-            () => store.TryWriteRelay(id: "lane", relay: request with { Next = $"next-{writer}" }, replace: hold),
-            TestContext.Current.CancellationToken));
+        var token = TestContext.Current.CancellationToken;
+        var attempts = Enumerable.Range(start: 0, count: 8).Select(writer => Task.Run(async () => {
+            var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+            var answer = await runs.RelayAsync(id: "lane", request: new AgentRelayRequest(Cli: "claude", Id: $"next-{writer}"), cancellationToken: token);
+            return !answer.Refused;
+        }, token));
         var won = await Task.WhenAll(attempts);
 
         Assert.Single(won, static value => value);
         Assert.Equal($"next-{Array.IndexOf(won, true)}", store.Relay(id: "lane")?.Next);
         Assert.Null(store.RelayHold(id: "lane"));
-        Assert.False(store.TryWriteRelay(id: "lane", relay: request, replace: hold));
+        Assert.Equal(2, store.Runs().Count);
         Assert.Contains("original", File.ReadAllText(path: store.FileOf(id: "lane", name: "relay.1.json")));
         Assert.Contains("\"failed\"", File.ReadAllText(path: store.FileOf(id: "lane", name: "relay.1.held.json")));
         Assert.False(File.Exists(path: store.FileOf(id: "lane", name: "relay.2.json")));

@@ -194,32 +194,20 @@ public sealed class AgentRunStore(string root) {
     public AgentRelayHold? RelayHold(string id) => Read(path: FileOf(id: id, name: HoldFile), type: AgentStoreContext.Default.AgentRelayHold);
     /// <summary>Records once why a run's relay was held.</summary>
     public bool TryWriteRelayHold(string id, AgentRelayHold hold) => TryWriteOnce(path: FileOf(id: id, name: HoldFile), type: AgentStoreContext.Default.AgentRelayHold, value: hold);
-    /// <summary>Writes the relay asked of a run, once. A retry may replace only the hold it observed: the earlier request
-    /// and its hold are kept as <c>relay.&lt;n&gt;.json</c> and <c>relay.&lt;n&gt;.held.json</c>.</summary>
-    /// <param name="id">The run.</param>
-    /// <param name="relay">The request.</param>
-    /// <param name="replace">The hold the caller saw, which this request replaces; <see langword="null"/> for a first request.</param>
-    /// <returns>Whether this call wrote it.</returns>
-    public bool TryWriteRelay(string id, AgentRelayRecord relay, AgentRelayHold? replace = null) {
+    /// <summary>Records the first relay asked of a run, once.</summary>
+    public bool TryWriteRelay(string id, AgentRelayRecord relay) =>
+        TryWriteOnce(path: FileOf(id: id, name: RelayFile), type: AgentStoreContext.Default.AgentRelayRecord, value: relay);
+
+    // Only the holder of the chain can retry. Keep relay.json present throughout and archive the old pair.
+    internal void ReplaceHeldRelay(string id, AgentRelayRecord relay) {
         var path = FileOf(id: id, name: RelayFile);
+        using var pending = AtomicFile.StageAllBytes(bytes: JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: AgentStoreContext.Default.AgentRelayRecord, value: relay), path: path);
+        var archive = 1;
 
-        if (replace is null) { return TryWriteOnce(path: path, type: AgentStoreContext.Default.AgentRelayRecord, value: relay); }
-        // Retries are serialized across processes, and relay.json stays present throughout, so a fresh request cannot
-        // claim the run between archiving the old request and publishing its replacement.
-        var gate = FileLock.TryAcquire(path: FileOf(id: id, name: "relay.lock"));
-
-        if (gate is null) { return false; }
-        using (gate) {
-            if (RelayHold(id: id) != replace) { return false; }
-            using var pending = AtomicFile.StageAllBytes(bytes: JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: AgentStoreContext.Default.AgentRelayRecord, value: relay), path: path);
-            var archive = 1;
-
-            while (File.Exists(path: FileOf(id: id, name: $"relay.{archive}.json"))) { archive++; }
-            File.Copy(destFileName: FileOf(id: id, name: $"relay.{archive}.json"), sourceFileName: path);
-            pending.Commit();
-            File.Move(destFileName: FileOf(id: id, name: $"relay.{archive}.held.json"), sourceFileName: FileOf(id: id, name: HoldFile));
-            return true;
-        }
+        while (File.Exists(path: FileOf(id: id, name: $"relay.{archive}.json"))) { archive++; }
+        File.Copy(destFileName: FileOf(id: id, name: $"relay.{archive}.json"), sourceFileName: path);
+        pending.Commit();
+        File.Move(destFileName: FileOf(id: id, name: $"relay.{archive}.held.json"), sourceFileName: FileOf(id: id, name: HoldFile));
     }
 
     private string TurnFile(string id, int turn, string suffix) => FileOf(id: id, name: string.Create(provider: CultureInfo.InvariantCulture, handler: $"turn-{turn}.{suffix}"));

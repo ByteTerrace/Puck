@@ -74,8 +74,13 @@ holds even after a commit. An exhausted turn passes unfinished work to a
 different CLI and holds for the same one. A next leg refused before it is created
 holds as `not-started`. A replacement for a held request archives the earlier
 pair as `relay.<n>.json` and `relay.<n>.held.json`.
-The caller and supervisor settle requests under the same per-run `relay.lock`
-as retries. A successor must point back to its source. If another run takes
+The first leg's `relay.lock` serializes launches, continuations, stops and
+hand-offs for the chain. A `send` that sees an end before the supervisor
+settles it keeps the changes and settles the request itself before claiming
+another turn. Only an idle chain admits a continuation. A running earlier
+leg also prevents a hand-off from the tail. The lock is released after
+launch, so status and other relays can proceed during the turn.
+A successor must point back to its source. If another run takes
 the queued name first, the request holds as `not-started` and can be retried.
 
 The baton is the next run's first prompt: the leg's number and run id, the

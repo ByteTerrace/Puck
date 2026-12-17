@@ -12,9 +12,8 @@ namespace Puck.Cli.Agents;
 /// <param name="Id">The run's name, or <see langword="null"/> to name it from the CLI and the time.</param>
 /// <param name="TimeoutMinutes">When the supervisor stops the first turn, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments every turn passes.</param>
-/// <param name="RelayOf">The run this one takes the work over from, or <see langword="null"/>.</param>
 public sealed record AgentStartRequest(string Cli, string Worktree, string Prompt, string? Model = null, string? Effort = null, string? Id = null,
-    int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, string? RelayOf = null);
+    int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null);
 
 /// <summary>
 /// The operations on agent runs that <c>puck agents</c> and the Operator's <c>puck_agent_*</c> tools share: start a run,
@@ -78,7 +77,7 @@ public sealed class AgentRuns {
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The run's status, or the refusal.</returns>
     public Task<AgentAnswer> StartAsync(AgentStartRequest request, CancellationToken cancellationToken = default) =>
-        StartAsync(cancellationToken: cancellationToken, relay: null, request: request);
+        StartAsync(cancellationToken: cancellationToken, handoff: null, request: request);
     /// <summary>Hands a run's work to another CLI as the next leg of a relay: once the run's latest turn has ended, a new run
     /// of <paramref name="request"/>'s CLI starts in the same worktree, on the same branch, with a baton made from the run
     /// store. A request made after the turn ends fires at once, whatever its outcome; one asked while the turn runs is
@@ -93,6 +92,7 @@ public sealed class AgentRuns {
         if ((hold is null) || (Store.Run(id: id) is not { } source)) { return AgentAnswer.Refuse(why: AgentRefusals.NoRun(id: id)); }
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return AgentAnswer.Refuse(why: AgentRefusals.UnknownCli(name: request.Cli)); }
         if (Admit(cli: cli, id: request.Id) is { } refused) { return AgentAnswer.Refuse(why: refused); }
+        using var chain = await m_relays.HoldAsync(cancellationToken: cancellationToken, run: source).ConfigureAwait(continueOnCapturedContext: false);
         if (await m_relays.RequestAsync(cancellationToken: cancellationToken, cli: cli, request: request, source: source).ConfigureAwait(continueOnCapturedContext: false) is { } why) {
             return AgentAnswer.Refuse(why: why);
         }
@@ -110,6 +110,7 @@ public sealed class AgentRuns {
         using var hold = await Store.HoldAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
         if (Store.Run(id: id) is not { } run) { return null; }
+        using var chain = await m_relays.HoldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
         return await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Waits for the leg a run's relay starts once the run's turn has ended: until that leg's first turn is claimed,
@@ -119,11 +120,12 @@ public sealed class AgentRuns {
     /// <returns>The next leg's full status, or <see langword="null"/> when no leg started: none was asked, the request was
     /// held, or the leg did not launch in time.</returns>
     public async Task<AgentStatus?> NextLegAsync(string id, CancellationToken cancellationToken = default) {
+        if (Store.Run(id: id) is not { } source) { return null; }
         var deadline = (m_clock.GetUtcNow() + NextLegLaunch);
 
         while (true) {
             if (Store.Relay(id: id) is not { } relay) { return null; }
-            if ((m_relays.Successor(id: id, relay: relay) is { } next) && (Store.LastTurn(id: next.Id) > 0)) {
+            if ((m_relays.Successor(id: source.Id, relay: relay) is { } next) && (Store.LastTurn(id: next.Id) > 0)) {
                 return await m_statuses.FullAsync(cancellationToken: cancellationToken, run: next).ConfigureAwait(continueOnCapturedContext: false);
             }
             if ((Store.RelayHold(id: id) is not null) || (m_clock.GetUtcNow() >= deadline)) { return null; }
@@ -141,6 +143,7 @@ public sealed class AgentRuns {
 
         if ((hold is null) || (Store.Run(id: id) is not { } run)) { return AgentAnswer.Refuse(why: AgentRefusals.NoRun(id: id)); }
         if (string.IsNullOrWhiteSpace(value: prompt)) { return AgentAnswer.Refuse(why: AgentRefusals.EmptyPrompt); }
+        using var chain = await m_relays.HoldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
         var last = Store.LastTurn(id: id);
 
         if (last == 0) { return AgentAnswer.Refuse(why: AgentRefusals.NoTurn(id: id)); }
@@ -148,6 +151,10 @@ public sealed class AgentRuns {
         var session = Enumerable.Range(start: 1, count: last).Select(selector: turn => m_turns.Reading(number: turn, run: run).Session).FirstOrDefault(predicate: static found => (found is not null));
 
         if (session is null) { return AgentAnswer.Refuse(why: $"{id} never reported a session to continue; start a new run instead."); }
+        // The end can already be visible while the supervisor is still on its way here. Never let a new
+        // claim replace the turn whose changes and relay decision are due.
+        await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+        if (m_relays.Conflict(run: run) is { } why) { return AgentAnswer.Refuse(why: why); }
         return await LaunchAsync(
             cancellationToken: cancellationToken,
             prompt: prompt,
@@ -166,6 +173,7 @@ public sealed class AgentRuns {
         using var hold = await HoldRunAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
         if ((hold is null) || (Store.Run(id: id) is not { } run)) { return AgentAnswer.Refuse(why: AgentRefusals.NoRun(id: id)); }
+        using var chain = await m_relays.HoldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
         var turn = Store.LastTurn(id: id);
 
         if (turn == 0) { return AgentAnswer.Refuse(why: AgentRefusals.NoTurn(id: id)); }
@@ -265,7 +273,7 @@ public sealed class AgentRuns {
     }
     // A run, or the next leg of a relay, whose own part of the plan is written before its first turn launches: even a turn
     // that ends before its launcher returns must find it.
-    private async Task<AgentAnswer> StartAsync(AgentStartRequest request, AgentRelayRecord? relay, CancellationToken cancellationToken) {
+    private async Task<AgentAnswer> StartAsync(AgentStartRequest request, AgentHandoff? handoff, CancellationToken cancellationToken) {
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return AgentAnswer.Refuse(why: AgentRefusals.UnknownCli(name: request.Cli)); }
         if (!Directory.Exists(path: request.Worktree)) { return AgentAnswer.Refuse(why: $"the worktree {request.Worktree} does not exist."); }
         if (string.IsNullOrWhiteSpace(value: request.Prompt)) { return AgentAnswer.Refuse(why: AgentRefusals.EmptyPrompt); }
@@ -293,7 +301,7 @@ public sealed class AgentRuns {
             Id: id,
             Machine: Environment.MachineName,
             Model: asked.Model,
-            RelayOf: request.RelayOf,
+            RelayOf: handoff?.Source,
             Worktree: worktree
         );
 
@@ -303,7 +311,11 @@ public sealed class AgentRuns {
             if (request.Id is not null) { return AgentAnswer.Refuse(why: $"a run named {request.Id} already exists; name another or continue it with send."); }
             run = run with { Id = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{id}-{suffix}") };
         }
-        if (relay is not null) { m_relays.QueueFollowingLeg(relay: relay); }
+        // A hand-off already holds the chain through the new leg's launch. A standalone run begins its own.
+        using var chain = ((handoff is null)
+            ? await m_relays.HoldAsync(cancellationToken: CancellationToken.None, run: run).ConfigureAwait(continueOnCapturedContext: false)
+            : null);
+        if (handoff is not null) { m_relays.QueueFollowingLeg(relay: handoff.Relay); }
         return await LaunchAsync(
             cancellationToken: cancellationToken,
             prompt: request.Prompt,
@@ -338,7 +350,7 @@ public sealed class AgentRuns {
         if ((Store.LastTurn(id: run.Id) is > 0 and var turn) && (Store.End(id: run.Id, turn: turn) is { EndCommit: { } ended })) {
             await m_changes.OfAsync(cancellationToken: cancellationToken, run: run, until: ended).ConfigureAwait(continueOnCapturedContext: false);
         }
-        return await m_relays.FireAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
+        return await m_relays.FireAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
     }
     // Records how a turn ended, with the commit its worktree is on, unless its supervisor recorded it first.
     private async Task<bool> TryEndAsync(AgentRunRecord run, int turn, AgentEndReason reason, string detail, CancellationToken cancellationToken) {

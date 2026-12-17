@@ -50,7 +50,7 @@ across sessions and worktrees.
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
-| `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session after its turn ends. Resuming an earlier leg can put two writers in the same tree. |
+| `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session once the turn ends and its relay is idle. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
 | `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
 | `prune --days <n> [--dry-run]` | — | Removes ended runs older than `<n>` days, relays whole, never a running run. |
@@ -100,7 +100,11 @@ Once the turn has ended, a request fires or holds with a reason. A stop
 holds it at once. A lost leg's request reads waiting until a fresh `relay`
 settles it and takes its place.
 A request made after the turn ends fires immediately regardless of outcome.
-Each source has at most one successor. If the result is uncertain, `status`
+Each source has at most one successor. A `send` that reaches the end before
+the supervisor settles the queued request does so itself. If the hand-off
+starts a new leg, wait for the relay to finish before resuming an earlier
+session. Separate runs started in the same directory can still overlap.
+If the result is uncertain, `status`
 shows what happened.
 `relayOf` points back one leg and `relay.legs` follows the chain forward.
 A caller outside the run can use `relay --wait` to wait through the next

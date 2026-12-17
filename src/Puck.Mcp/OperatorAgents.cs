@@ -167,8 +167,8 @@ public sealed record OperatorAgents(
             token
         )),
         new("puck_agent_send", "Continue an agent run",
-            "Continue an ended turn's CLI session with another prompt and return at once. If the outcome is unknown, check " +
-            "puck_agent_status before retrying.",
+            "Continue an ended turn's CLI session with another prompt. Settles any queued hand-off first and requires " +
+            "an idle relay. If the outcome is unknown, check puck_agent_status before retrying.",
             new(Id, Prompt, TimeoutMinutes), false, true, StatusSchema,
             static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
         new("puck_agent_stop", "Stop an agent turn",

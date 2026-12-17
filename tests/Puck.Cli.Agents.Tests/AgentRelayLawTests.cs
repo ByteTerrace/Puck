@@ -78,7 +78,8 @@ public sealed class AgentRelayLawTests {
         Assert.Null(await runs.NextLegAsync(id: "one", cancellationToken: bound.Token));
         End(store: store, id: "one");
         Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
-        var next = await runs.NextLegAsync(id: "one", cancellationToken: bound.Token);
+        // The store accepts a different case on Windows. The backlink always uses the recorded spelling.
+        var next = await runs.NextLegAsync(id: (OperatingSystem.IsWindows() ? "ONE" : "one"), cancellationToken: bound.Token);
 
         Assert.Equal(("two", "one", AgentRunState.Running), (next?.Id, next?.RelayOf, next?.State));
         Status(await runs.RelayAsync(id: "two", request: new AgentRelayRequest(Cli: "agy", Id: "three"), cancellationToken: Token));

@@ -6364,7 +6364,12 @@ request, an unavailable CLI or a taken name.
 
 `puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>]
 [--wait] [--json]` launches the next turn in the first session id recorded
-across prior turns once the latest turn is no longer `running`. It inherits
+across prior turns once the latest turn ends and its relay is idle. If the
+turn has ended with a queued request, `send` settles it first, including
+starting the successor when due. A running leg or another leg's pending
+hand-off prevents continuation. An earlier session can resume once the
+chain finishes. While it runs, a new hand-off from another leg is refused.
+Independent runs started in the same directory can still overlap. A new turn inherits
 `model`, `effort`, and `extra` from `run.json`, while `--timeout-minutes` (minimum `1`
 minute) is per-turn and defaults to unlimited when omitted.
 
