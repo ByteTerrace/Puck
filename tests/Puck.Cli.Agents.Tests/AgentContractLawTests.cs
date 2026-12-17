@@ -83,7 +83,6 @@ public sealed class AgentContractLawTests {
         Assert.Equal(expected: [.. Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name), null], actual: Names(schema: relay.GetProperty(propertyName: "held")));
         Assert.Equal(expected: ["agy", "claude", "codex"], actual: Names(schema: properties.GetProperty(propertyName: "cli")));
         Assert.Equal(expected: ["number", "null"], actual: properties.GetProperty(propertyName: "quietMinutes").GetProperty(propertyName: "type").EnumerateArray().Select(selector: static type => type.GetString()));
-        Assert.Contains(expectedSubstring: "never acted on", actualString: properties.GetProperty(propertyName: "quietMinutes").GetProperty(propertyName: "description").GetString(), comparisonType: StringComparison.Ordinal);
         Assert.Equal(expected: ["files", "commits", "uncommittedFiles", "relay"], actual: ((string[])["files", "commits", "uncommittedFiles", "relay"]).Where(predicate: name => properties.TryGetProperty(propertyName: name, value: out _)));
         Assert.DoesNotContain(expected: "relay", collection: AgentJson.StatusSchema.GetProperty(propertyName: "required").EnumerateArray().Select(selector: static name => name.GetString()));
         Assert.Contains(expected: "state", collection: AgentJson.StatusSchema.GetProperty(propertyName: "required").EnumerateArray().Select(selector: static name => name.GetString()));

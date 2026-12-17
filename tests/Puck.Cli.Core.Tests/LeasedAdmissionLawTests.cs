@@ -65,12 +65,22 @@ public sealed class LeasedAdmissionLawTests : IDisposable {
 
     [Fact]
     public async Task CancellationAndFailedReservationReleaseTheGuardAndRemoveBlockedTickets() {
+        // Synthetic fixture: injected admission delegates trigger both cancellation and a refused reservation.
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(Token);
         HostAdmit admit = (_, _, _, _, _, grant, _, _, _) => grant ? throw new OperationCanceledException(cancel.Token) : Task.FromResult(true);
         await Assert.ThrowsAsync<OperationCanceledException>(() => LeasedAdmission.AcquireAsync(m_root, "heavy", "a", "a", admit,
             m_root, "law", false, true, TimeProvider.System, TimeSpan.Zero, TextWriter.Null, null, cancel.Token));
         Assert.False(CliLease.Inspect(m_root, "heavy", DateTimeOffset.UtcNow).HolderAlive);
         Assert.Empty(CliLease.Inspect(m_root, "heavy", DateTimeOffset.UtcNow).Queue);
+
+        HostAdmit refuse = (_, _, _, _, _, _, _, _, _) => Task.FromResult(false);
+        await Assert.ThrowsAsync<HostAdmissionRefusedException>(() => LeasedAdmission.AcquireAsync(m_root, "heavy", "refused", "refused", refuse,
+            m_root, "law", false, true, TimeProvider.System, TimeSpan.Zero, TextWriter.Null, null, Token));
+        Assert.False(CliLease.Inspect(m_root, "heavy", DateTimeOffset.UtcNow).HolderAlive);
+        Assert.Empty(CliLease.Inspect(m_root, "heavy", DateTimeOffset.UtcNow).Queue);
+        var blocked = Path.Combine(m_root, "heavy.queue.blocked");
+        if (Directory.Exists(blocked)) { Assert.Empty(Directory.EnumerateFileSystemEntries(blocked)); }
+
         using var next = await CliLease.AcquireAsync(m_root, "heavy", "b", TimeSpan.Zero, TimeProvider.System, m_root, Token);
     }
 

@@ -19,17 +19,28 @@ public sealed class CanaryLineOrderLawTests {
     ];
 
     [Fact]
-    public void LinesInTheirOrderPass() =>
+    public void LinesInTheirOrderPass() {
         Assert.True(condition: Evaluate(
             lines: ["work upload executed: dispatches=3", "work sky skipped", "work outside: command-buffers=1"],
             match: CanaryLineMatch.Exact
         ));
+        // A substring alone must not satisfy Exact mode.
+        Assert.False(condition: Evaluate(
+            lines: ["submission=5"],
+            match: CanaryLineMatch.Exact
+        ));
+    }
     [Fact]
-    public void ContainedLinesInTheirOrderPass() =>
+    public void ContainedLinesInTheirOrderPass() {
         Assert.True(condition: Evaluate(
             lines: ["submission=5", "dispatches.indirect=1"],
             match: CanaryLineMatch.Contains
         ));
+        Assert.False(condition: Evaluate(
+            lines: ["dispatches.indirect=1", "submission=5"],
+            match: CanaryLineMatch.Contains
+        ));
+    }
     [Fact]
     public void ALineOnlyBeforeItsPredecessorFails() =>
         Assert.False(condition: Evaluate(

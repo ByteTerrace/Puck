@@ -165,21 +165,42 @@ public sealed class LeaseCommandLawTests : IDisposable {
     }
     [Fact]
     public async Task StatusMatchesListInTextAndJson() {
-        var command = Lease();
+        var clock = VirtualClock.AtThePresent();
+        using var held = await CliLease.AcquireAsync(checkout: Root, clock: clock, holder: "active-holder", name: "gpu", root: Root, wait: TimeSpan.Zero, cancellationToken: Token);
+        using var cancel = new CancellationTokenSource();
+        var queued = CliLease.AcquireAsync(checkout: Root, clock: clock, holder: "queued-waiter", name: "gpu", root: Root, wait: TimeSpan.FromMinutes(minutes: 1), cancellationToken: cancel.Token);
 
-        var (listExit, listOut, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "list"], root: command));
-        var (statusExit, statusOut, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "status"], root: command));
+        await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: TimeSpan.FromMilliseconds(milliseconds: 100));
+        try {
+            var command = Lease();
+            var (listExit, listOut, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "list"], root: command));
+            var (statusExit, statusOut, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "status"], root: command));
 
-        Assert.Equal(actual: listExit, expected: CliExit.Success);
-        Assert.Equal(actual: statusExit, expected: CliExit.Success);
-        Assert.Equal(actual: statusOut, expected: listOut);
+            Assert.Equal(actual: listExit, expected: CliExit.Success);
+            Assert.Equal(actual: statusExit, expected: CliExit.Success);
+            Assert.Equal(actual: statusOut, expected: listOut);
 
-        var (listJsonExit, listJson, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "list", "--json"], root: command));
-        var (statusJsonExit, statusJson, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "status", "--json"], root: command));
+            var (listJsonExit, listJson, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "list", "--json"], root: command));
+            var (statusJsonExit, statusJson, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "status", "--json"], root: command));
 
-        Assert.Equal(actual: listJsonExit, expected: CliExit.Success);
-        Assert.Equal(actual: statusJsonExit, expected: CliExit.Success);
-        Assert.Equal(actual: statusJson, expected: listJson);
+            Assert.Equal(actual: listJsonExit, expected: CliExit.Success);
+            Assert.Equal(actual: statusJsonExit, expected: CliExit.Success);
+            Assert.Equal(actual: statusJson, expected: listJson);
+
+            var records = statusJson.Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries)
+                .Select(selector: static line => JsonDocument.Parse(json: line).RootElement)
+                .ToArray();
+
+            Assert.Equal(expected: ["quiet", "build", "gpu", "heavy"], actual: records.Select(selector: static record => record.GetProperty(propertyName: "lease").GetString()));
+            Assert.All(collection: records, action: static record => Assert.Equal(expected: CliLease.Protocol, actual: record.GetProperty(propertyName: "protocol").GetInt32()));
+            var gpu = records[2];
+
+            Assert.Equal(expected: "active-holder", actual: gpu.GetProperty(propertyName: "holder").GetString());
+            Assert.Equal(expected: "queued-waiter", actual: gpu.GetProperty(propertyName: "queue")[0].GetProperty(propertyName: "holder").GetString());
+        } finally {
+            await cancel.CancelAsync();
+            try { using var abandoned = await queued; } catch (OperationCanceledException) { }
+        }
     }
     [Fact]
     public async Task HolderDefaultsToLaneOrCheckoutName() {

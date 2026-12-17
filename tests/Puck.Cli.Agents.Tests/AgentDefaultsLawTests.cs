@@ -18,7 +18,7 @@ public sealed class AgentDefaultsLawTests {
     }
     [Fact]
     public void A_family_of_several_words_needs_all_of_them() {
-        var catalog = Slugs("gemini-pro-orchestrator", "gemini-pro-orchestrator-argon", "gemini-pro-orchestrator-neon", "gemini-4-neon-xhigh");
+        var catalog = Catalog(cli: AgentCli.Antigravity, file: "agy.txt");
 
         Assert.Equal(expected: ("gemini-pro-orchestrator-neon", null), actual: AgentCli.Antigravity.ResolveFamily(catalog: catalog, effort: null, family: "orchestrator-neon"));
     }

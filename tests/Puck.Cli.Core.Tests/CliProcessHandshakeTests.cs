@@ -55,9 +55,13 @@ public sealed class CliProcessHandshakeTests {
         Assert.Contains(collection: result.OutputLines, filter: line => ((line.Stream == CliProcessOutputStream.Stdout) && (line.Line == "finished")));
     }
     [Fact]
-    public void EarlyExitDoesNotWaitForAnAbsentResponse() {
-        var result = CliProcess.RunCaptured("dotnet", ["--version"], "", Timeout.InfiniteTimeSpan,
-            continueWhen: _ => false, continuationInput: "unused\n", cancellationToken: TestContext.Current.CancellationToken);
+    public async Task EarlyExitDoesNotWaitForAnAbsentResponse() {
+        var token = TestContext.Current.CancellationToken;
+        var result = await Task.Run(
+            function: () => CliProcess.RunCaptured("dotnet", ["--version"], "", Timeout.InfiniteTimeSpan,
+                continueWhen: _ => false, continuationInput: "unused\n", cancellationToken: token),
+            cancellationToken: token
+        ).WaitAsync(timeout: TestLiveness.Bound, cancellationToken: token);
 
         Assert.Equal(actual: result.ExitCode, expected: 0);
     }

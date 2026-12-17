@@ -37,6 +37,7 @@ public sealed class TestSchedulingLawTests {
             Leg(run: () => {
                 running.Set();
                 cancellation.Token.WaitHandle.WaitOne();
+                Thread.Sleep(millisecondsTimeout: 150);
                 waiterSawCancellation = cancellation.IsCancellationRequested;
                 waiterEnded = true;
 
@@ -115,6 +116,7 @@ public sealed class TestSchedulingLawTests {
             Leg(run: () => {
                 firstDone.Wait();
                 cancellation.Token.WaitHandle.WaitOne();
+                Thread.Sleep(millisecondsTimeout: 150);
                 waiterEnded = true;
 
                 throw new OperationCanceledException(token: cancellation.Token);
@@ -124,13 +126,14 @@ public sealed class TestSchedulingLawTests {
             }),
         };
 
-        _ = Assert.Throws<InvalidOperationException>(testCode: () => TestScheduler.Run(
+        var thrown = Assert.Throws<InvalidOperationException>(testCode: () => TestScheduler.Run(
             cancellation: cancellation,
             completed: (_, _) => throw new InvalidOperationException(message: "report failed"),
             capacity: new TestCapacity(GpuLegs: 1, Processes: 2),
             work: work
         ));
 
+        Assert.Equal(expected: "report failed", actual: thrown.Message);
         Assert.True(condition: waiterEnded);
     }
     // Drives the slots over a mixed selection, ending the oldest running leg each step, and holds every state they pass

@@ -106,22 +106,29 @@ public sealed class MotionRouteComparisonLawTests {
 
     [Fact]
     public void ActualTicksAndObserverBoundariesMustMatchTheRequestedWindow() {
+        // Synthetic fixture: compare each corrupted trace with itself so cross-leg DeepEquals cannot mask a broken per-leg check.
+        static IReadOnlyList<string> CompareSelf(JsonObject trace) {
+            var json = trace.ToJsonString();
+
+            return MotionRouteReport.Compare(Leg(json), Leg(json), Plan);
+        }
+
         var repeated = Trace();
         repeated["samples"]![1]!["tick"] = 1;
-        Assert.NotEmpty(Compare(repeated));
+        Assert.Contains(CompareSelf(repeated), problem => problem.Contains("has the wrong tick", StringComparison.Ordinal));
         var header = Trace();
         header["measureFirstTick"] = 3;
-        Assert.NotEmpty(Compare(header));
+        Assert.Contains(CompareSelf(header), problem => problem.Contains("tick coverage", StringComparison.Ordinal));
         var duplicate = Trace();
         duplicate["duplicateTicks"]!.AsArray().Add(2);
-        Assert.NotEmpty(Compare(duplicate));
+        Assert.Contains(CompareSelf(duplicate), problem => problem.Contains("tick coverage", StringComparison.Ordinal));
         var policy = Trace();
         policy["samples"]![1]!["convergesLighting"] = true;
-        Assert.NotEmpty(Compare(policy));
+        Assert.Contains(CompareSelf(policy), problem => problem.Contains("fixed tick clocks", StringComparison.Ordinal));
         var opaque = Trace();
         opaque["samples"]![1]!["unsupportedIdentityCount"] = 1;
         opaque["unsupportedIdentityTypes"]!.AsArray().Add("opaque");
-        Assert.NotEmpty(Compare(opaque));
+        Assert.Contains(CompareSelf(opaque), problem => problem.Contains("unsupported semantic identities", StringComparison.Ordinal));
     }
 
     [Fact]

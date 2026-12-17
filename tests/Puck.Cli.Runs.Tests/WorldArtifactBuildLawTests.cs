@@ -369,6 +369,8 @@ public sealed class WorldArtifactBuildLawTests {
         TimeSpan? given = null;
 
         using var holder = await CliLease.AcquireAsync(checkout: leases.RootPath, clock: TimeProvider.System, holder: "holder", name: "build", root: leases.RootPath, wait: TimeSpan.Zero, cancellationToken: TestContext.Current.CancellationToken);
+        var waitWatch = System.Diagnostics.Stopwatch.StartNew();
+        long waitedMs = 0;
         var release = Task.Run(action: () => { Thread.Sleep(millisecondsTimeout: 1500); holder.Dispose(); }, cancellationToken: TestContext.Current.CancellationToken);
 
         Assert.True(
@@ -376,6 +378,7 @@ public sealed class WorldArtifactBuildLawTests {
                 cancellationToken: TestContext.Current.CancellationToken,
                 artifact: out var artifact,
                 builder: (arguments, timeout) => {
+                    waitedMs = waitWatch.ElapsedMilliseconds;
                     given = timeout;
                     File.WriteAllText(contents: "built", path: Path.Combine(path1: arguments[^1], path2: WorldArtifactBuild.ArtifactName));
 
@@ -394,15 +397,14 @@ public sealed class WorldArtifactBuildLawTests {
         );
         await release;
         artifact.Dispose();
+        Assert.True(condition: (waitedMs >= 1000), userMessage: $"expected lease wait >= 1000 ms, observed {waitedMs} ms");
         Assert.Equal(actual: given, expected: buildTimeout);
     }
-    [InlineData("world")]
-    [InlineData("stub")]
-    [Theory]
-    public void ABuildLogDirectoryExistsOnlyWhenABuildWritesItsLog(string id) {
+    [Fact]
+    public void ABuildLogDirectoryExistsOnlyWhenABuildWritesItsLog() {
         using var checkout = new Checkout();
         var builder = new CountingBuilder();
-        string LogDirectory() => Path.Combine(path1: Path.GetTempPath(), path2: $"puck-test-{id}-build-{Environment.ProcessId}-{Guid.NewGuid():N}");
+        string LogDirectory() => Path.Combine(path1: Path.GetTempPath(), path2: $"puck-test-world-build-{Environment.ProcessId}-{Guid.NewGuid():N}");
         var builtLogDirectory = LogDirectory();
         var reusedLogDirectory = LogDirectory();
         var namedLogDirectory = LogDirectory();
@@ -747,6 +749,7 @@ public sealed class WorldArtifactBuildLawTests {
         var store = checkout.Store;
         var builder = new CountingBuilder();
         var edits = (BuildArtifactStore.KeepCount + 2);
+        var buildDirs = new List<string>();
         BuildArtifact? held = null;
 
         try {
@@ -762,6 +765,7 @@ public sealed class WorldArtifactBuildLawTests {
                     store: store
                 );
 
+                buildDirs.Add(item: Path.GetDirectoryName(path: artifact.Path)!);
                 if (edit == 0) {
                     // The oldest build stays leased, as by a run whose legs are still going.
                     held = artifact;
@@ -781,6 +785,10 @@ public sealed class WorldArtifactBuildLawTests {
                 expected: (BuildArtifactStore.KeepCount + 1)
             );
             Assert.True(condition: File.Exists(path: held!.Path));
+            Assert.False(condition: Directory.Exists(path: buildDirs[1]));
+            foreach (var kept in buildDirs.Skip(count: 2)) {
+                Assert.True(condition: Directory.Exists(path: kept));
+            }
         } finally {
             held?.Dispose();
         }
@@ -874,6 +882,9 @@ public sealed class WorldArtifactBuildLawTests {
             using var again = Resolve(builder: builder, checkout: checkout, store: store);
 
             Assert.Equal(actual: builder.Builds, expected: 1);
+            if (OperatingSystem.IsWindows()) {
+                Assert.True(condition: File.Exists(path: orphan));
+            }
         } finally {
             File.SetAttributes(fileAttributes: FileAttributes.Normal, path: orphan);
         }

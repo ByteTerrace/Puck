@@ -31,9 +31,15 @@ public sealed class CanaryAccountingLawTests {
 
         return writer.ToString().ReplaceLineEndings(replacementText: "\n").TrimEnd(trimChar: '\n').Split('\n');
     }
-    private static CanaryCommandClaim Accepted(string verb, int occurrence) => new(
+    private static CanaryCommandClaim Accepted(string verb, int occurrence, CanaryStream? streamOverride = null) => new(
         Occurrence: occurrence,
         Outcome: CanaryCommandOutcome.Accepted,
+        StreamOverride: streamOverride,
+        Verb: verb
+    );
+    private static CanaryCommandClaim Refused(string verb, int occurrence) => new(
+        Occurrence: occurrence,
+        Outcome: CanaryCommandOutcome.Refused,
         StreamOverride: null,
         Verb: verb
     );
@@ -44,23 +50,50 @@ public sealed class CanaryAccountingLawTests {
     [InlineData("world.state.cell.remove")]
     [Theory]
     public void ARegisteredVerbsAcceptedClaimDefaultsToStdout(string verb) {
-        var commands = new[] { Accepted(
-            occurrence: 1,
-            verb: verb
-        ) };
-        var lines = new[] { Line(
-            sequence: 1,
-            stream: CliProcessOutputStream.Stdout,
-            text: $"[{verb}: applied]"
-        ) };
-        var results = CanaryRun.EvaluateCommandAccounting(
-            commands: commands,
-            outputLines: lines
+        var accepted = CanaryRun.EvaluateCommandAccounting(
+            commands: [Accepted(occurrence: 1, verb: verb)],
+            outputLines: [Line(sequence: 1, stream: CliProcessOutputStream.Stdout, text: $"[{verb}: applied]")]
         );
 
         Assert.Contains(
-            collection: results,
+            collection: accepted,
             filter: result => ((result.Detail == $"{verb} occurrence 1 was accepted") && result.Passed)
+        );
+
+        var wrongAcceptedStream = CanaryRun.EvaluateCommandAccounting(
+            commands: [Accepted(occurrence: 1, verb: verb)],
+            outputLines: [Line(sequence: 1, stream: CliProcessOutputStream.Stderr, text: $"[{verb}: applied]")]
+        );
+
+        Assert.Contains(
+            collection: wrongAcceptedStream,
+            filter: result => ((result.Detail == $"{verb} occurrence 1 was accepted") && !result.Passed)
+        );
+
+        var refused = CanaryRun.EvaluateCommandAccounting(
+            commands: [Refused(occurrence: 1, verb: verb)],
+            outputLines: [
+                Line(sequence: 1, stream: CliProcessOutputStream.Stderr, text: $"[{verb}: refused]"),
+                Line(sequence: 2, stream: CliProcessOutputStream.Stdout, text: "[wire.errors: 1 rejected]"),
+            ]
+        );
+
+        Assert.Contains(
+            collection: refused,
+            filter: result => ((result.Detail == $"{verb} occurrence 1 was refused") && result.Passed)
+        );
+
+        var wrongRefusedStream = CanaryRun.EvaluateCommandAccounting(
+            commands: [Refused(occurrence: 1, verb: verb)],
+            outputLines: [
+                Line(sequence: 1, stream: CliProcessOutputStream.Stdout, text: $"[{verb}: refused]"),
+                Line(sequence: 2, stream: CliProcessOutputStream.Stdout, text: "[wire.errors: 1 rejected]"),
+            ]
+        );
+
+        Assert.Contains(
+            collection: wrongRefusedStream,
+            filter: result => ((result.Detail == $"{verb} occurrence 1 was refused") && !result.Passed)
         );
     }
     // The World writes a multi-line answer to one stream while the other stream carries narration from the same frame,
@@ -100,16 +133,20 @@ public sealed class CanaryAccountingLawTests {
         ),
         };
         var results = CanaryRun.EvaluateCommandAccounting(
-            commands: [Accepted(
-                occurrence: 1,
-                verb: "world.state"
-            )],
+            commands: [
+                Accepted(occurrence: 1, verb: "world.state"),
+                Accepted(occurrence: 1, streamOverride: CanaryStream.Stderr, verb: "world.mutation"),
+            ],
             outputLines: lines
         );
 
         Assert.Contains(
             collection: results,
             filter: static result => ((result.Detail == "accounted world.state: 1 response(s) for 1 authored occurrence(s)") && result.Passed)
+        );
+        Assert.Contains(
+            collection: results,
+            filter: static result => ((result.Detail == "accounted world.mutation: 1 response(s) for 1 authored occurrence(s)") && result.Passed)
         );
     }
     // A script of back-to-back row reads, each a header plus its cells, while the tick-boundary narration of
@@ -145,16 +182,20 @@ public sealed class CanaryAccountingLawTests {
         }
 
         var results = CanaryRun.EvaluateCommandAccounting(
-            commands: [.. Enumerable.Range(count: 4, start: 1).Select(selector: static occurrence => Accepted(
-                occurrence: occurrence,
-                verb: "world.state"
-            ))],
+            commands: [
+                .. Enumerable.Range(count: 4, start: 1).Select(selector: static occurrence => Accepted(occurrence: occurrence, verb: "world.state")),
+                .. Enumerable.Range(count: 4, start: 1).Select(selector: static occurrence => Accepted(occurrence: occurrence, streamOverride: CanaryStream.Stderr, verb: "world.mutation")),
+            ],
             outputLines: lines
         );
 
         Assert.Contains(
             collection: results,
             filter: static result => ((result.Detail == "accounted world.state: 4 response(s) for 4 authored occurrence(s)") && result.Passed)
+        );
+        Assert.Contains(
+            collection: results,
+            filter: static result => ((result.Detail == "accounted world.mutation: 4 response(s) for 4 authored occurrence(s)") && result.Passed)
         );
     }
     [Fact]
