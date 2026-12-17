@@ -167,8 +167,12 @@ public sealed class HostWaitScreen {
             ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] the wait screen showed at {Seconds(from: m_processStart, to: now):0.00} s: the image had stood still for {Seconds(from: m_stillSince, to: now):0.00} s ({render.Reason ?? "no reason given"})")
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] the wait screen showed at {Seconds(from: m_processStart, to: now):0.00} s, {Seconds(from: m_windowOpened, to: now):0.00} s after the window opened")));
     }
+    // Gives the display back and lets the screen's pixels go, so a world that shows holds nothing of it.
     private void End(long now) {
         m_active = false;
+        m_pixels = [];
+        m_width = 0U;
+        m_height = 0U;
         Note(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] the world's image replaced the wait screen at {Seconds(from: m_processStart, to: now):0.00} s, after {Seconds(from: m_activeSince, to: now):0.00} s"));
     }
     // The screen's surface when a redraw is due (its interval passed, what it says changed, the extent changed, its glyphs
