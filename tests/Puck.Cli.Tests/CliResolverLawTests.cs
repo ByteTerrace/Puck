@@ -161,41 +161,68 @@ public sealed class CliResolverLawTests {
         Assert.Null(CliSources.OpenHelper(directory: launcher));
     }
 
-    // Law: build/cli.inputs names the CLI's project closure and the files git lists at the root, so every checkout of the
-    // same sources generates the same text: a linked worktree's .git file and ignored leftovers never enter it, and an
-    // edit outside the closure leaves the key alone.
     [Fact]
-    public async Task TheInputsAreTheClosureAndEveryCheckoutGeneratesTheSameText() {
+    public async Task LiveProjectAndImportChangesMoveTheClosureWithoutRegeneratingAnything() {
         using var tree = new GitScratchCheckout();
 
+        tree.Write(CliSources.Inputs, $"{CliSources.Protocol}\nbuild\n");
         tree.Write(".gitignore", "bin/\nobj/\njunk.txt\n");
         tree.Write("global.json", "{}\n");
-        tree.Write("README.md", "readme\n");
-        tree.Write("src/Puck.Cli/Puck.Cli.csproj", "<Project><ItemGroup><ProjectReference Include=\"../Puck.Lib/Puck.Lib.csproj\" /></ItemGroup></Project>\n");
-        tree.Write("src/Puck.Lib/Puck.Lib.csproj", "<Project />\n");
-        tree.Write("src/Puck.World/Puck.World.csproj", "<Project />\n");
-        tree.Write("src/Puck.World/World.cs", "world\n");
+        tree.Write(CliSources.Project, """<Project><ItemGroup><ProjectReference Include="../Puck.Lib/Puck.Lib.csproj" /></ItemGroup></Project>""");
+        tree.Write("src/Puck.Lib/Puck.Lib.csproj", """<Project><Import Project="../../config/lib.props" /></Project>""");
+        tree.Write("config/lib.props", "<Project />");
+        tree.Write("src/Other/Other.csproj", "<Project />");
+        tree.Write("src/Other/Other.cs", "original");
         _ = tree.Commit(message: "graph");
-        tree.Write("junk.txt", "ignored\n");
-        var text = CliInputs.Text(repositoryRoot: tree.Root);
+        var peer = tree.AddWorktree(name: "peer", revision: "HEAD", detached: true);
 
-        Assert.Equal($"{CliSources.Protocol}\n.gitignore\nglobal.json\nsrc/Puck.Cli\nsrc/Puck.Lib\n", text);
-        Assert.Equal(text, CliInputs.Text(repositoryRoot: tree.AddWorktree(name: "peer", revision: "HEAD", detached: true)));
-        tree.Write(CliSources.Inputs, text);
-        Assert.Null(CliInputs.Drift(repositoryRoot: tree.Root));
-        var before = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+        async Task<string> Key() => (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key;
 
-        tree.Write("src/Puck.World/World.cs", "edited\n");
-        Assert.Equal(before.Key, (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
-        tree.Write("src/Puck.Lib/Lib.cs", "edited\n");
-        Assert.NotEqual(before.Key, (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
-        tree.Write("src/Puck.Cli/Puck.Cli.csproj", "<Project><ItemGroup><ProjectReference Include=\"../Puck.World/Puck.World.csproj\" /></ItemGroup></Project>\n");
-        Assert.Contains("puck generate cli-inputs", CliInputs.Drift(repositoryRoot: tree.Root), StringComparison.Ordinal);
+        var original = await Key();
+
+        tree.Write("junk.txt", "ignored");
+        tree.Write("src/Other/Other.cs", "outside");
+        Assert.Equal(original, await Key());
+        Assert.Equal(original, (await CliSources.ReadAsync(checkout: peer, cancellationToken: Token)).Key);
+
+        tree.Write("config/lib.props", """<Project><ItemGroup><ProjectReference Include="../Other/Other.csproj" /></ItemGroup></Project>""");
+        var expanded = await Key();
+
+        Assert.NotEqual(original, expanded);
+        tree.Write("src/Other/Other.cs", "now inside");
+        Assert.NotEqual(expanded, await Key());
+        _ = tree.Git("add", "--all");
+        var staged = await Key();
+
+        tree.Write("src/Other/Extra.cs", "untracked");
+        Assert.NotEqual(staged, await Key());
+        tree.Write(CliSources.Project, "<Project />");
+        var narrowed = await Key();
+
+        tree.Write("src/Other/Other.cs", "outside again");
+        Assert.Equal(narrowed, await Key());
+        tree.Write("Directory.Build.props", "<Project />");
+        Assert.NotEqual(narrowed, await Key());
+    }
+
+    [Fact]
+    public async Task ANewLauncherStillHitsThePublicationOfAnEarlierCheckout() {
+        using var tree = Tree();
+
+        tree.Write(CliSources.Inputs, "1\nbuild\nsrc\n");
+        var expected = ReferenceKey(checkout: tree.Root, roots: ["build", "src"], protocol: 1);
+        var sources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+
+        _ = Publish(store: sources.Store, key: expected);
+        using var build = await CliResolver.ResolveAsync(sources: sources, cancellationToken: Token);
+
+        Assert.Equal(expected, build.Key);
+        Assert.True(build.Reused);
     }
 
     // Reference implementation matching the original two-git-query key computation so the direct index reader,
     // pathspec-less status partition, and in-process blob hasher are proved bit-for-bit identical across index versions.
-    private static string ReferenceKey(string checkout, string[] roots) {
+    private static string ReferenceKey(string checkout, string[] roots, int protocol = CliSources.Protocol) {
         Assert.True(SourceTreeStamp.TryGit(checkout: checkout, arguments: ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", .. roots], stdout: out var stage, reason: out var stageReason), stageReason);
         Assert.True(SourceTreeStamp.TryGit(checkout: checkout, arguments: ["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", .. roots], stdout: out var status, reason: out var statusReason), statusReason);
         var files = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
@@ -214,7 +241,7 @@ public sealed class CliResolverLawTests {
         }
         var listing = new StringBuilder();
 
-        _ = listing.Append(value: $"puck.cli.{CliSources.Protocol} {RuntimeInformation.RuntimeIdentifier} CI={Environment.GetEnvironmentVariable(variable: "CI")}").Append(value: '\0');
+        _ = listing.Append(value: $"puck.cli.{protocol} {RuntimeInformation.RuntimeIdentifier} CI={Environment.GetEnvironmentVariable(variable: "CI")}").Append(value: '\0');
         foreach (var path in files.Keys.Order(comparer: StringComparer.Ordinal)) {
             if (!SourceTreeStamp.IsBuildInput(path: path)) { continue; }
             _ = listing.Append(value: path).Append(value: '\0').Append(value: files[path]).Append(value: '\0');
@@ -228,7 +255,7 @@ public sealed class CliResolverLawTests {
     [Theory]
     public async Task DirectIndexReaderAndInProcessHasherMatchGitAcrossIndexVersions(int indexVersion) {
         using var tree = new GitScratchCheckout();
-        string[] roots = ["build", "src/Puck.Cli", "src/Puck.Platform.Windows/WindowsCaptureProjection.targets"];
+        string[] roots = ["Puck.slnx", "build", "src/Puck.Cli", "src/Puck.Platform.Windows/WindowsCaptureProjection.targets"];
 
         tree.Write("Puck.slnx", "<Solution />\n");
         tree.Write(CliSources.Inputs, $"{CliSources.Protocol}\n{string.Join(separator: '\n', value: roots)}\n");

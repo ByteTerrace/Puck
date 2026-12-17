@@ -8,12 +8,12 @@ using System.Text.Unicode;
 namespace Puck.Cli;
 
 /// <summary>One worktree's CLI inputs. Line one of build/cli.inputs is the minimum resolver protocol.
-/// The remaining lines name the roots the CLI's build reads, as <c>puck generate cli-inputs</c> walks them.</summary>
+/// The remaining lines name inputs in addition to the CLI's live project graph.</summary>
 public sealed record CliSources(string Checkout, string CommonDirectory, string Key, int RequiredProtocol) {
     public const string StoreName = "puck-cli";
     public const string Entry = "Puck.Cli.dll";
     public BuildArtifactStore Store => new(root: Path.Combine(path1: CommonDirectory, path2: StoreName), capacity: 16);
-    public const int Protocol = 1;
+    public const int Protocol = 2;
     public const string Project = "src/Puck.Cli/Puck.Cli.csproj";
     public const string Inputs = "build/cli.inputs";
     /// <summary>The machine's shared lease directory: <c>LeaseFiles.DirectoryUnderCheckout</c> in the main checkout.</summary>
@@ -52,6 +52,8 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
     // calling thread (overlapping I/O with git startup and avoiding a second `git ls-files` process). Untracked
     // directories touching any input root are expanded on demand, and changed files are hashed in process.
     public static async Task<CliSources> ReadAsync(string checkout, CancellationToken cancellationToken = default) {
+        // References resolve to full paths. A caller may spell the same worktree with mixed separators.
+        checkout = Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: checkout));
         var manifest = Path.Combine(path1: checkout, path2: Inputs);
         var inputs = (File.Exists(path: manifest) ? File.ReadAllText(path: manifest) : LegacyInputs).ReplaceLineEndings(replacementText: "\n").TrimEnd().Split(separator: '\n');
 
@@ -61,13 +63,14 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
         if (required > Protocol) {
             throw new InvalidOperationException(message: $"This checkout needs puck launcher protocol {required}, this launcher supports {Protocol}. Update the launcher from this checkout (docs/reference/cli.md#installing-the-checkouts-cli-on-path).");
         }
-        var roots = inputs[1..];
         var (gitDirectory, commonDirectory) = GitDirectoriesOf(checkout: checkout);
-        var filter = new RootFilter(roots: roots);
         var statusTask = QueryGitAsync(checkout: checkout, arguments: ["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=normal"], cancellationToken: cancellationToken);
+        // Protocol one listed the complete closure. Keep its key across upgrades, including on a read-only hit.
+        var roots = inputs[1..];
+        var filter = new RootFilter(roots: (required == 1) ? roots : roots.Concat(second: ProjectClosure.IndexRoots(repositoryRoot: checkout, start: Project)));
         var files = GitIndexReader.TryRead(gitDirectory: gitDirectory, checkout: checkout, filter: filter, files: out var parsed)
             ? parsed!
-            : await QueryIndexFallbackAsync(checkout: checkout, roots: roots, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            : await QueryIndexFallbackAsync(checkout: checkout, filter: filter, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
         var statusOutput = await statusTask.ConfigureAwait(continueOnCapturedContext: false);
         var (unstaged, untrackedDirs) = PartitionStatus(statusOutput: statusOutput, filter: filter);
@@ -86,16 +89,17 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
         SourceTreeStamp.TryGit(checkout: checkout, arguments: ["--literal-pathspecs", .. arguments], stdout: out var text, reason: out var reason)
             ? text : throw new IOException(message: reason), cancellationToken: cancellationToken);
 
-    private static async Task<Dictionary<string, string>> QueryIndexFallbackAsync(string checkout, string[] roots, CancellationToken cancellationToken) {
-        var stage = await QueryGitAsync(checkout: checkout, arguments: ["ls-files", "--stage", "-z", "--", .. roots], cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+    private static async Task<Dictionary<string, string>> QueryIndexFallbackAsync(string checkout, RootFilter filter, CancellationToken cancellationToken) {
+        var stage = await QueryGitAsync(checkout: checkout, arguments: ["ls-files", "--stage", "-z"], cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         var files = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
         foreach (var entry in stage.Split(separator: '\0', options: StringSplitOptions.RemoveEmptyEntries)) {
             var tab = entry.IndexOf(value: '\t');
 
-            if ((tab < 10) || (entry[tab - 1] != '0')) { throw new IOException(message: $"Unmerged CLI input in {checkout}: {entry}"); }
             var path = entry[(tab + 1)..];
 
+            if (!filter.Matches(path: path)) { continue; }
+            if ((tab < 10) || (entry[tab - 1] != '0')) { throw new IOException(message: $"Unmerged CLI input in {checkout}: {entry}"); }
             if (SourceTreeStamp.IsBuildInput(path: path)) { files[path] = entry[7..(tab - 2)]; }
         }
         return files;
@@ -223,8 +227,8 @@ internal sealed class RootFilter {
     private readonly HashSet<string> m_roots;
     private readonly HashSet<string>.AlternateLookup<ReadOnlySpan<char>> m_lookup;
 
-    public RootFilter(string[] roots) {
-        m_roots = new HashSet<string>(comparer: StringComparer.Ordinal);
+    public RootFilter(IEnumerable<string> roots) {
+        m_roots = new HashSet<string>(comparer: Puck.Confinement.FileSystemCase.Comparer);
         foreach (var root in roots) { _ = m_roots.Add(item: root.TrimEnd(trimChar: '/')); }
         m_lookup = m_roots.GetAlternateLookup<ReadOnlySpan<char>>();
     }
@@ -239,7 +243,7 @@ internal sealed class RootFilter {
 
     public bool IsAncestorOfAnyRoot(string directoryWithSlash) {
         foreach (var root in m_roots) {
-            if (root.StartsWith(value: directoryWithSlash, comparisonType: StringComparison.Ordinal)) { return true; }
+            if (root.StartsWith(value: directoryWithSlash, comparisonType: Puck.Confinement.FileSystemCase.Comparison)) { return true; }
         }
         return false;
     }

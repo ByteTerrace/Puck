@@ -1,12 +1,12 @@
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using Puck.Confinement;
 
 namespace Puck.Cli;
 
 /// <summary>
 /// The paths a Release build of one project reads from the checkout, found by reading the project files themselves
-/// rather than by asking MSBuild, so that computing them costs no evaluation. The World build key walks
-/// <c>src/Puck.World</c> on every run; <c>build/cli.inputs</c> records the CLI's walk (<see cref="CliInputs"/>).
+/// without asking MSBuild for an evaluation. Both the World and CLI build keys walk the live project graph.
 /// <para>
 /// The walk starts at the project and follows every <c>ProjectReference</c>, including the ones that carry no assembly
 /// (the analyzers). For each project it
@@ -105,57 +105,122 @@ public static partial class ProjectClosure {
             }
         }
     }
-    // The file-system path one token names: the anchored form resolves against the file or the project directory, a
-    // plain relative Include against the project directory. A token naming anything the walk cannot know is null.
-    private static IEnumerable<string> Resolve(string text, string fileDirectory, string projectDirectory, bool plainIsProjectRelative) {
-        // MSBuild reads a backslash as a directory separator on every platform, and the project files spell most of
-        // their references that way; off Windows a backslash is an ordinary file-name character, so the walk reads
-        // it as MSBuild does before any path is combined.
-        text = Puck.Abstractions.PuckPaths.Slashed(path: text);
+    private enum Kind { Input, Project, Import }
 
-        var anchored = false;
+    // Imports are shared by many projects. Parse each file once per walk, resolving paths anchored at the
+    // file immediately and keeping project-relative paths for the project that imports them.
+    private readonly record struct Reference(Kind Kind, string Path, bool ProjectRelative);
 
-        foreach (Match match in AnchoredPath().Matches(input: text)) {
-            anchored = true;
+    private static Reference[] Read(string file) {
+        var directory = Path.GetDirectoryName(path: file)!;
+        var references = new List<Reference>();
 
-            var path = match.Groups["path"].Value.TrimStart(trimChar: '/');
+        void Add(string text, Kind kind, bool include) {
+            if (!include && !text.Contains(value: "$(", comparisonType: StringComparison.Ordinal)) { return; }
+            text = PortablePath.Slashed(path: text);
+            var anchored = false;
 
-            yield return Path.GetFullPath(path: Path.Combine(
-                path1: ((match.Groups["property"].Value == "MSBuildThisFileDirectory")
-                    ? fileDirectory
-                    : projectDirectory),
-                path2: path
-            ));
+            foreach (Match match in AnchoredPath().Matches(input: text)) {
+                anchored = true;
+                var path = match.Groups["path"].Value.TrimStart(trimChar: '/');
+                var relative = match.Groups["property"].Value == "MSBuildProjectDirectory";
+
+                references.Add(item: new Reference(Kind: kind, Path: relative ? path : Path.GetFullPath(path: Path.Combine(path1: directory, path2: path)), ProjectRelative: relative));
+            }
+            if (anchored || !include) { return; }
+            foreach (var token in text.Split(options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries, separator: ';')) {
+                if (token.IndexOfAny(anyOf: ['$', '@', '%']) >= 0) { continue; }
+                var wildcard = token.IndexOfAny(anyOf: ['*', '?']);
+                var literal = (wildcard < 0) ? token : token[..wildcard];
+
+                if (literal.Length != 0) { references.Add(item: new Reference(Kind: kind, Path: literal, ProjectRelative: true)); }
+            }
         }
 
-        if (
-            anchored ||
-            !plainIsProjectRelative
-        ) {
-            yield break;
+        XDocument document;
+
+        try {
+            using var stream = File.OpenRead(path: file);
+
+            document = XDocument.Load(stream: stream);
+        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException or System.Xml.XmlException) {
+            // A conditional import may not exist. A malformed project's own bytes still enter the key.
+            return [];
         }
 
-        foreach (var token in text.Split(
-            options: StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries,
-            separator: ';'
-        )) {
-            if (token.IndexOfAny(anyOf: ['$', '@', '%']) >= 0) {
-                continue;
+        foreach (var element in document.Descendants()) {
+            foreach (var attribute in element.Attributes()) {
+                var include = attribute.Name.LocalName == "Include";
+                var import = (element.Name.LocalName == "Import") && (attribute.Name.LocalName == "Project");
+                var kind = import ? Kind.Import : (include && (element.Name.LocalName == "ProjectReference")) ? Kind.Project : Kind.Input;
+
+                Add(text: (import && !attribute.Value.Contains(value: '$')) ? $"$(MSBuildThisFileDirectory){attribute.Value}" : attribute.Value, kind: kind, include: include);
+            }
+            foreach (var text in element.Nodes().OfType<XText>()) {
+                Add(text: text.Value, kind: Kind.Input, include: false);
+            }
+        }
+        return [.. references];
+    }
+
+    private static (HashSet<string> Paths, HashSet<string> Projects) Collect(string repositoryRoot, string start) {
+        var found = new HashSet<string>(comparer: FileSystemCase.Comparer);
+        var projects = new HashSet<string>(comparer: FileSystemCase.Comparer);
+        var parsed = new Dictionary<string, Reference[]>(comparer: FileSystemCase.Comparer);
+        var pending = new Queue<string>();
+        var prefix = Path.TrimEndingDirectorySeparator(path: repositoryRoot) + Path.DirectorySeparatorChar;
+
+        pending.Enqueue(item: Path.GetFullPath(path: start, basePath: repositoryRoot));
+        while (pending.TryDequeue(result: out var project)) {
+            if (!project.StartsWith(value: prefix, comparisonType: FileSystemCase.Comparison) ||
+                projects.Contains(item: project) || !File.Exists(path: project)) { continue; }
+            _ = projects.Add(item: project);
+            var projectDirectory = Path.GetDirectoryName(path: project)!;
+
+            _ = found.Add(item: projectDirectory);
+            var files = new Queue<string>();
+            var visitedFiles = new HashSet<string>(comparer: FileSystemCase.Comparer);
+
+            foreach (var automatic in ((string?[])[
+                Nearest(fileName: "Directory.Build.props", projectDirectory: projectDirectory, repositoryRoot: repositoryRoot),
+                project,
+                Nearest(fileName: "Directory.Build.targets", projectDirectory: projectDirectory, repositoryRoot: repositoryRoot),
+            ])) {
+                if (automatic is not null) { files.Enqueue(item: automatic); }
             }
 
-            var wildcard = token.IndexOfAny(anyOf: ['*', '?']);
-            var literal = ((wildcard < 0)
-                ? token
-                : token[..wildcard]);
+            while (files.TryDequeue(result: out var file)) {
+                if (!file.StartsWith(value: prefix, comparisonType: FileSystemCase.Comparison) || !visitedFiles.Add(item: file)) { continue; }
+                _ = found.Add(item: file);
+                if (!parsed.TryGetValue(key: file, value: out var references)) {
+                    parsed[file] = references = Read(file: file);
+                }
+                foreach (var reference in references) {
+                    var path = reference.ProjectRelative
+                        ? Path.GetFullPath(path: Path.Combine(path1: projectDirectory, path2: reference.Path))
+                        : reference.Path;
 
-            if (literal.Length == 0) {
-                continue;
+                    switch (reference.Kind) {
+                        case Kind.Project: pending.Enqueue(item: path); break;
+                        case Kind.Import: files.Enqueue(item: path); break;
+                        default: _ = found.Add(item: path); break;
+                    }
+                }
             }
+        }
 
-            yield return Path.GetFullPath(path: Path.Combine(
-                path1: projectDirectory,
-                path2: literal
-            ));
+        foreach (var file in Directory.EnumerateFiles(path: repositoryRoot)) { _ = found.Add(item: file); }
+        return (found, projects);
+    }
+
+    // The index supplies actual casing and existence. Avoid probing every segment of every candidate on startup.
+    internal static IEnumerable<string> IndexRoots(string repositoryRoot, string start) {
+        var prefix = Path.TrimEndingDirectorySeparator(path: repositoryRoot) + Path.DirectorySeparatorChar;
+
+        foreach (var path in Collect(repositoryRoot: repositoryRoot, start: start).Paths) {
+            if (path.StartsWith(value: prefix, comparisonType: FileSystemCase.Comparison)) {
+                yield return PortablePath.Slashed(path: path[prefix.Length..]);
+            }
         }
     }
 
@@ -167,114 +232,11 @@ public static partial class ProjectClosure {
     public static (IReadOnlyList<string> Roots, IReadOnlyList<string> Projects) Walk(string repositoryRoot, string start = WorldProject) {
         repositoryRoot = Path.GetFullPath(path: repositoryRoot);
 
-        var found = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+        var (found, reached) = Collect(repositoryRoot: repositoryRoot, start: start);
         var projects = new SortedSet<string>(comparer: StringComparer.Ordinal);
-        var visitedProjects = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
-        var pending = new Queue<string>();
 
-        pending.Enqueue(item: Path.GetFullPath(path: Path.Combine(
-            path1: repositoryRoot,
-            path2: start
-        )));
-
-        while (pending.TryDequeue(result: out var project)) {
-            if (
-                !visitedProjects.Add(item: project) ||
-                !File.Exists(path: project)
-            ) {
-                continue;
-            }
-
-            var projectDirectory = Path.GetDirectoryName(path: project)!;
-
-            if (Canonical(
-                fullPath: project,
-                repositoryRoot: repositoryRoot
-            ) is { } projectRelative) {
-                _ = projects.Add(item: projectRelative);
-            }
-
-            _ = found.Add(item: projectDirectory);
-
-            var files = new Queue<string>();
-            var visitedFiles = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
-
-            foreach (var automatic in ((string?[])[
-                Nearest(
-                    fileName: "Directory.Build.props",
-                    projectDirectory: projectDirectory,
-                    repositoryRoot: repositoryRoot
-                ),
-                project,
-                Nearest(
-                    fileName: "Directory.Build.targets",
-                    projectDirectory: projectDirectory,
-                    repositoryRoot: repositoryRoot
-                ),
-            ])) {
-                if (automatic is not null) {
-                    files.Enqueue(item: automatic);
-                }
-            }
-
-            while (files.TryDequeue(result: out var file)) {
-                if (!visitedFiles.Add(item: file)) {
-                    continue;
-                }
-
-                _ = found.Add(item: file);
-
-                XDocument document;
-
-                try {
-                    document = XDocument.Load(uri: file);
-                } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or System.Xml.XmlException)) {
-                    continue;
-                }
-
-                var fileDirectory = Path.GetDirectoryName(path: file)!;
-
-                foreach (var element in document.Descendants()) {
-                    foreach (var attribute in element.Attributes()) {
-                        var isImport = ((element.Name.LocalName == "Import") && (attribute.Name.LocalName == "Project"));
-                        var isInclude = (attribute.Name.LocalName == "Include");
-
-                        foreach (var path in Resolve(
-                            fileDirectory: fileDirectory,
-                            plainIsProjectRelative: isInclude,
-                            projectDirectory: projectDirectory,
-                            text: ((isImport && !attribute.Value.Contains(comparisonType: StringComparison.Ordinal, value: '$'))
-                                ? $"$(MSBuildThisFileDirectory){attribute.Value}"
-                                : attribute.Value)
-                        )) {
-                            if (
-                                (element.Name.LocalName == "ProjectReference") &&
-                                isInclude
-                            ) {
-                                pending.Enqueue(item: path);
-                            } else if (isImport) {
-                                files.Enqueue(item: path);
-                            } else {
-                                _ = found.Add(item: path);
-                            }
-                        }
-                    }
-                    foreach (var text in element.Nodes().OfType<XText>()) {
-                        foreach (var path in Resolve(
-                            fileDirectory: fileDirectory,
-                            plainIsProjectRelative: false,
-                            projectDirectory: projectDirectory,
-                            text: text.Value
-                        )) {
-                            _ = found.Add(item: path);
-                        }
-                    }
-                }
-            }
-        }
-
-        foreach (var file in Directory.EnumerateFiles(path: repositoryRoot)) {
-            _ = found.Add(item: file);
+        foreach (var project in reached) {
+            if (Canonical(fullPath: project, repositoryRoot: repositoryRoot) is { } relative) { _ = projects.Add(item: relative); }
         }
 
         var roots = new SortedSet<string>(comparer: StringComparer.Ordinal);

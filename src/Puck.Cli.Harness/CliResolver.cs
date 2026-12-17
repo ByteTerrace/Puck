@@ -135,7 +135,6 @@ public static class CliResolver {
                 throw new CliBuildFailedException(key: key, message: "The CLI publish has no source revision stamp.");
             }
             await CheckSourcesAsync().ConfigureAwait(continueOnCapturedContext: false);
-            if (CliInputs.Drift(repositoryRoot: checkout) is { } drift) { Console.Error.WriteLine(value: drift); }
             return store.Publish(claim: claim, staging: staging, artifactName: Entry, clock: Stopwatch.StartNew(), budget: wait, cancellationToken: cancellationToken)
                 ?? throw new TimeoutException(message: $"Timed out publishing CLI build {key}.");
         } finally {

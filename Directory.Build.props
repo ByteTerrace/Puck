@@ -157,6 +157,7 @@
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Hosting/LiveFiles.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Core/CliLeaseSpeaker.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Harness/CliSources.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Harness/ProjectClosure.cs" />
         <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Harness/PublishedBuild.cs" />
     </ItemGroup>
     <ItemGroup Condition="'$(IsFileBasedProgram)' != 'true' AND ('@(Compile)' == '' OR !$([System.String]::Copy('@(Compile)').Contains('OpensGpuDeviceAttribute.cs')))">

@@ -211,12 +211,14 @@ A running command can finish from its existing image and helper while setup
 refreshes them.
 
 The first line of `build/cli.inputs` names the minimum launcher protocol.
-The remaining lines are the roots the CLI's build reads, which
-`puck generate cli-inputs` walks from its project graph and
-`puck generate --check` verifies. An edit outside them, such as to the World
-runtime or the dashboard, never rebuilds `puck`. A publication warns when the
-file no longer matches the graph. The launcher reads Git's index under those
-roots and overlays unstaged changes, deletions and untracked files. Markdown
+Starting with protocol 2, the launcher follows the CLI's project references
+and imports in the worktree on each invocation. The remaining lines add
+input roots such as `build`. Adding a project reference takes effect
+immediately, including edits to the referenced project before either is
+committed. An edit outside the inputs, such as to the World runtime or the
+dashboard, leaves the build current. For protocol 1 the file lists the
+complete set of roots. The launcher reads Git's index under the roots and
+overlays unstaged changes, deletions and untracked files. Markdown
 and ignored outputs have no effect. The key includes the runtime identifier
 and CI setting. Worktrees with the same inputs share
 a Release build in `puck-cli` under the common Git directory, including
@@ -225,10 +227,11 @@ the build. A change outside the inputs can leave that commit behind HEAD.
 
 On a miss, a helper takes the shared build lease, checks the inputs again,
 publishes into a fresh directory and checks the inputs before making the
-entry visible. It never runs from `bin`. The helper is the published CLI that
-`.claude/leases/protocol` names on its fourth line, which speaks the lease
-protocol the directory records. The installed
-helper is used only when no build in this checkout's store is named there. If
+entry visible. It never runs from `bin`. The launcher prefers the published
+CLI that `.claude/leases/protocol` names on its fourth line. That CLI speaks
+the recorded lease protocol. Line five gives its launcher protocol, which
+defaults to 1 in older records. If the named build is missing or its reader
+is too old for the worktree, the launcher uses the installed helper. If
 the installed helper is older than the lease directory, the refusal names the
 command that refreshes it. An MCP front (`puck mcp operator`) resolves the
 same build before each tool call and builds a miss itself, through the named
@@ -4145,7 +4148,6 @@ project) run only by name; the gate runs each as a step of its own.
 |---|---|---|
 | [`branding`](#puck-generate-brandingmaintained-assets) | every distributed copy of the maintained branding assets | no |
 | [`browser-parity`](#puck-generate-browser-paritytest-baselines) | the browser cost-report parity baseline | yes |
-| [`cli-inputs`](#installing-the-checkouts-cli-on-path) | `build/cli.inputs`, the roots that key the launcher's CLI build | no |
 | [`library`](#puck-librarythe-standard-library) | `docs/reference/standard-library.md` | no |
 | [`packages`](#puck-generate-packagespublished-nuget-package-report) | the package list in `docs/site/index.html` | no |
 | [`project-map`](../project-map.md#layering) | the layering block of `docs/project-map.md` | no |
