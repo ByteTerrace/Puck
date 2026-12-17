@@ -52,6 +52,22 @@ public sealed class AgentsVerbLawTests {
         Assert.Contains(expectedSubstring: "names no CLI: no-such-cli (one of agy, claude, codex)", actualString: (output + error), comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: run));
     }
+    [Fact]
+    public async Task Start_refuses_before_creating_a_new_worktree_and_requires_new_worktree_for_base() {
+        const string Branch = "agents-tests-never-created";
+        var root = SuiteRoot.Create();
+
+        Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: ["agents", "start", "--cli", "codex", "--base", "HEAD", "--prompt", "go"])));
+        Assert.Empty(CliRoot.UsageErrors(result: root.Parse(args: ["agents", "start", "--cli", "codex", "--new-worktree", Branch, "--base", "HEAD", "--prompt", "go"])));
+        var worktree = Path.GetFullPath(path: Path.Combine(path1: StoreRoot(), path2: "..", path3: "worktrees", path4: Branch));
+
+        Assert.False(condition: Directory.Exists(path: worktree));
+        var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "start", "--cli", "no-such-cli", "--new-worktree", Branch, "--prompt", "Reply OK."]));
+
+        Assert.Equal(expected: 2, actual: exitCode);
+        Assert.Contains(expectedSubstring: "names no CLI: no-such-cli", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.False(condition: Directory.Exists(path: worktree));
+    }
     [Theory]
     [InlineData("status", "no run is named agents-tests-no-such-run.")]
     [InlineData("wait", "no run is named agents-tests-no-such-run.")]

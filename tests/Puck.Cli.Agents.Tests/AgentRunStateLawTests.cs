@@ -391,6 +391,27 @@ public sealed class AgentRunStateLawTests {
         Assert.Empty(collection: scratch.Store.Runs());
     }
     [Fact]
+    public void ValidateStart_checks_CLI_installation_prompt_and_run_name() {
+        using var scratch = new ScratchStore();
+        scratch.Claim(id: "taken", turn: 1);
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: scratch.Store), store: scratch.Store);
+
+        Assert.Null(runs.ValidateStart(cli: "codex", id: "fresh", prompt: "Work."));
+        Assert.Contains("names no CLI", runs.ValidateStart(cli: "gemini", prompt: "Work."));
+        Assert.Equal(AgentRefusals.EmptyPrompt, runs.ValidateStart(cli: "codex", prompt: "  "));
+        Assert.Equal(AgentRefusals.InvalidId(id: "-bad"), runs.ValidateStart(cli: "codex", id: "-bad", prompt: "Work."));
+        Assert.Contains("already exists", runs.ValidateStart(cli: "codex", id: "taken", prompt: "Work."));
+
+        var uninstalled = new AgentRuns(clock: TimeProvider.System, launcher: new UninstalledLauncher(), store: scratch.Store);
+
+        Assert.Equal(AgentRefusals.NotInstalled(cli: AgentCli.Codex), uninstalled.ValidateStart(cli: "codex", prompt: "Work."));
+    }
+
+    private sealed class UninstalledLauncher : IAgentLauncher {
+        public bool Installed(AgentCli cli) => false;
+        public Task LaunchAsync(AgentRunRecord run, int turn) => Task.CompletedTask;
+    }
+    [Fact]
     public async Task Send_refuses_an_empty_prompt() {
         using var scratch = new ScratchStore();
 

@@ -338,6 +338,7 @@ public static class McpCommand {
                 var worktree = Path.GetFullPath(basePath: root, path: (request.Worktree ?? "."));
 
                 if (request.NewWorktree is { } name) {
+                    if (runs.ValidateStart(cli: request.Cli, id: request.Name, prompt: request.Prompt) is { } refused) { return Refused(why: refused); }
                     var (created, refusal) = await AgentWorktree.CreateAsync(baseRef: request.Base, cancellationToken: token, checkout: root, name: name).ConfigureAwait(continueOnCapturedContext: false);
 
                     if (created is null) { return Refused(why: (refusal ?? $"the worktree {name} was not created.")); }

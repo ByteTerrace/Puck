@@ -115,6 +115,11 @@ public static class AgentsCommand {
 
         CliOptions.Exclusive(command, worktreeOption, newWorktreeOption);
         CliOptions.Exclusive(command, briefOption, promptOption);
+        command.Validators.Add(item: result => {
+            if ((result.GetValue(option: baseOption) is not null) && (result.GetValue(option: newWorktreeOption) is null)) {
+                result.AddError(errorMessage: "--base requires --new-worktree.");
+            }
+        });
         command.Detail(detail: """
             Use: puck agents start --cli <claude|codex|agy> [--worktree <dir> | --new-worktree <name> [--base <ref>]]
                    (--brief <file> | --prompt <text>) [--model <m>] [--effort <e>] [--name <id>] [--timeout-minutes <minutes>]
@@ -130,24 +135,29 @@ public static class AgentsCommand {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {
                 return CliExit.Refuse(verb: $"{Verb} start", what: "the prompt", why: why);
             }
+            var cli = result.GetRequiredValue(option: cliOption);
+            var name = result.GetValue(option: nameOption);
             var worktree = (result.GetValue(option: worktreeOption) ?? Environment.CurrentDirectory);
 
-            if (result.GetValue(option: newWorktreeOption) is { } name) {
+            if (result.GetValue(option: newWorktreeOption) is { } newWorktree) {
+                if (runs.ValidateStart(cli: cli, id: name, prompt: prompt) is { } refused) {
+                    return CliExit.Refuse(verb: $"{Verb} start", what: "the run", why: refused);
+                }
                 var (created, refusal) = await AgentWorktree.CreateAsync(
                     baseRef: result.GetValue(option: baseOption),
                     cancellationToken: cancellationToken,
                     checkout: Environment.CurrentDirectory,
-                    name: name
+                    name: newWorktree
                 ).ConfigureAwait(continueOnCapturedContext: false);
 
-                if (created is null) { return CliExit.Refuse(verb: $"{Verb} start", what: $"--new-worktree {name}", why: (refusal ?? "it was not created.")); }
+                if (created is null) { return CliExit.Refuse(verb: $"{Verb} start", what: $"--new-worktree {newWorktree}", why: (refusal ?? "it was not created.")); }
                 worktree = created;
             }
             var answer = await runs.StartAsync(cancellationToken: cancellationToken, request: new AgentStartRequest(
-                Cli: result.GetRequiredValue(option: cliOption),
+                Cli: cli,
                 Effort: result.GetValue(option: effortOption),
                 Extra: (result.GetValue(argument: cliArguments) ?? []),
-                Id: result.GetValue(option: nameOption),
+                Id: name,
                 Model: result.GetValue(option: modelOption),
                 Prompt: prompt,
                 TimeoutMinutes: result.GetValue(option: timeoutOption),

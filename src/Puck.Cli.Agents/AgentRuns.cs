@@ -57,6 +57,19 @@ public sealed class AgentRuns {
     /// <summary>Gets the store.</summary>
     public AgentRunStore Store { get; }
 
+    /// <summary>Checks what a start request can settle before creating a worktree: CLI, prompt and run name.</summary>
+    /// <param name="cli">The CLI's name or alias.</param>
+    /// <param name="prompt">The first turn's prompt.</param>
+    /// <param name="id">The run's name, or <see langword="null"/> to name it at start.</param>
+    /// <returns>Why the request is refused, or <see langword="null"/> when it passes upfront checks.</returns>
+    public string? ValidateStart(string cli, string prompt, string? id = null) {
+        if (AgentCli.Named(name: cli) is not { } resolved) { return AgentRefusals.UnknownCli(name: cli); }
+        if (string.IsNullOrWhiteSpace(value: prompt)) { return AgentRefusals.EmptyPrompt; }
+        if (Admit(cli: resolved, id: id) is { } refused) { return refused; }
+        if ((id is not null) && (Store.Run(id: id) is not null)) { return $"a run named {id} already exists; name another or continue it with send."; }
+        return null;
+    }
+
     /// <summary>Starts a run: records it, claims its first turn, writes its prompt and starts the supervisor that runs it.</summary>
     /// <param name="request">The run.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>

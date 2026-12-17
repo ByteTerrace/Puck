@@ -6261,11 +6261,12 @@ with `--wait`.
   there, it becomes `baseCommit`; otherwise `baseCommit` is null.
 - `--new-worktree <name>` (valid `AgentRunStore.IsValidId`) creates a worktree
   under the main checkout's `.claude/worktrees/<name>` on a new branch `<name>`
-  from `--base` (default `HEAD`; `--base` is ignored without `--new-worktree`),
-  refuses an existing directory, gives `git worktree add` 5 minutes, and runs
-  `puck setup` before `StartAsync` validates `--cli`, executable presence, blank
-  prompt, or `--name`; failures after `git worktree add` do not roll back the
-  created worktree or branch. Setup diagnostics go to standard error.
+  from `--base` (default `HEAD`; `--base` requires `--new-worktree`),
+  refuses an existing directory, validates `--cli`, executable presence, blank
+  prompt and `--name` before `git worktree add` runs, gives `git worktree add`
+  5 minutes, and runs `puck setup`; failures after `git worktree add` (such as
+  `puck setup` or default resolution) do not roll back the created worktree or
+  branch. Setup diagnostics go to standard error.
 - `--brief` (`-` for stdin) and `--prompt` are mutually exclusive (one required;
   whitespace-only prompts are refused). `--name` defaults to
   `<canonical-cli>-yyyyMMdd-HHmmss` in UTC (suffixed `-2`, `-3`, … on collision;
