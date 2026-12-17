@@ -132,7 +132,7 @@ public sealed class CodeAnalysisLawTests {
             await edit();
             // What an analysis let go of, and what it compiled before it was asked, changes nothing it says.
             switch (states.Count % 4) {
-                case 1: await followed.TrimAsync(); break;
+                case 1: followed.Settle(); break;
                 case 2: followed.Release(); break;
                 case 3: await followed.WarmAsync(cancellationToken: TestContext.Current.CancellationToken, jobs: 2); break;
                 default: break;
@@ -140,7 +140,7 @@ public sealed class CodeAnalysisLawTests {
             var warm = await AskAsync(analysis: followed, scratch: scratch);
 
             if ((states.Count % 4) == 1) {
-                await followed.TrimAsync();
+                followed.Release();
                 Assert.Equal(actual: await AskAsync(analysis: followed, scratch: scratch), expected: warm);
             }
 

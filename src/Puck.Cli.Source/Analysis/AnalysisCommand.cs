@@ -22,12 +22,11 @@ public static class AnalysisCommand {
             Console.Out.WriteLine(value: $"no analysis service runs for {CliPaths.ToDisplay(fullPath: solution)}");
             return CliExit.Failed;
         }
-        Console.Out.WriteLine(value: $"{(stop ? "stopped" : "running")}: process {status.ProcessId} for {PuckPaths.Slashed(path: status.Target)}, {status.Answered} answers since {status.StartedUtc.ToLocalTime():HH:mm:ss}, idle {status.IdleSeconds}s, holding {Ready(holding: status.Holding)}{(status.CompilingAhead ? " (compiling ahead)" : "")} in {status.HeldMb} MiB ({status.MemoryMb} MiB of the machine's; it may keep {status.LimitMb} MiB now), build {status.Build}");
+        Console.Out.WriteLine(value: $"{(stop ? "stopped" : "running")}: process {status.ProcessId} for {PuckPaths.Slashed(path: status.Target)}, {status.Answered} answers since {status.StartedUtc.ToLocalTime():HH:mm:ss}, idle {status.IdleSeconds}s, holding {Ready(holding: status.Holding)}{(status.CompilingAhead ? " (compiling ahead)" : "")}, {status.HeldMb} MiB managed at last idle, {status.CommittedMb} MiB GC commit at last collection, {status.MemoryMb} MiB private ({status.PeakMb} MiB peak, {status.LimitMb} MiB idle budget), build {status.Build}");
         return CliExit.Success;
     }
     private static string Ready(CodeServiceHolding holding) => holding switch {
         CodeServiceHolding.Compiled => "compiled projects",
-        CodeServiceHolding.Parsed => "parsed sources",
         _ => "project facts",
     };
 
@@ -49,8 +48,8 @@ public static class AnalysisCommand {
         command.Detail(detail: $"""
             `puck references`, `puck anatomy` and `puck declarations` share one process for each
             checkout, which keeps the projects compiled so that the next question answers in about a
-            second. The first question starts it. After {CodeServiceLifetime.Cooling.TotalMinutes:0} minutes without one it keeps the parsed
-            sources alone, and after {CodeServiceLifetime.Patience.TotalMinutes:0} it ends; it lets go sooner when the machine has little memory
+            second. The first question starts it. After {CodeServiceLifetime.Cooling.TotalMinutes:0} minutes without one it keeps project
+            facts alone, and after {CodeServiceLifetime.Patience.TotalMinutes:0} it ends; it lets go sooner when the machine has little memory
             to spare, and ends when the checkout is removed. Every verb answers
             without it, and their --in-process option does not look for it.
 

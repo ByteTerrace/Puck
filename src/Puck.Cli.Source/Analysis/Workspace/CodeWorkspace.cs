@@ -155,44 +155,24 @@ public sealed class CodeWorkspace : IDisposable {
             _ = m_gate.Release();
         }
     }
-    /// <summary>Compiles the projects of the state last moved to that no question has needed yet, the ones most others
+    /// <summary>Compiles source projects of the last state that no question has needed yet, the ones most others
     /// reference first, so that the next question about a new name finds them ready.</summary>
     /// <param name="jobs">How many to compile at once.</param>
     /// <param name="cancellationToken">Stops it; what is compiled stays.</param>
     public async Task WarmAsync(int jobs, CancellationToken cancellationToken) {
         if (m_current is not { } current) { return; }
+        var production = Path.Combine(path1: Target.Root, path2: "src");
+        var projects = current.Solution.GetProjectDependencyGraph().GetTopologicallySortedProjects(cancellationToken: cancellationToken);
+        // Do not parse and bind every test just in case. A query still searches every project.
+        if (System.IO.Directory.Exists(path: production)) {
+            projects = projects.Where(predicate: id => PuckPaths.IsWithin(path: current.Solution.GetProject(projectId: id)!.FilePath!, root: production));
+        }
+
         await Parallel.ForEachAsync(
             body: async (id, token) => _ = await current.Solution.GetProject(projectId: id)!.GetCompilationAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false),
             parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = jobs },
-            source: current.Solution.GetProjectDependencyGraph().GetTopologicallySortedProjects(cancellationToken: cancellationToken)
+            source: projects
         ).ConfigureAwait(continueOnCapturedContext: false);
-    }
-    /// <summary>Lets go of everything compiled and keeps the sources in their parsed form, from which a project compiles
-    /// again in moments. The parsed form kept is the one the parser made: the larger one that walking it and compiling it
-    /// built around it goes too.</summary>
-    /// <returns>Whether there was anything to let go of.</returns>
-    public async Task<bool> TrimAsync() {
-        await m_gate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
-        try {
-            if (m_current is null) { return false; }
-            // Built anew: a project keeps the compilation an edit started from, so changing one lets go of nothing.
-            var solution = m_host.CurrentSolution;
-            var outputs = OutputsOf(facts: m_current.Facts);
-
-            foreach (var project in m_current.Facts.Projects) { solution = solution.AddProject(projectInfo: Describe(outputs: outputs, project: project, tree: m_current.Tree)); }
-            foreach (var project in m_current.Solution.Projects) {
-                solution = Attach(files: (m_attached.GetValueOrDefault(key: project.Id) ?? []), id: project.Id, solution: solution);
-                var documents = solution.GetProject(projectId: project.Id)!.Documents.ToDictionary(comparer: PuckPaths.Comparer, elementSelector: static document => document.Id, keySelector: static document => document.FilePath!);
-
-                foreach (var document in project.Documents) {
-                    if (document.TryGetSyntaxRoot(root: out var root)) { solution = solution.WithDocumentSyntaxRoot(documentId: documents[document.FilePath!], root: root.SyntaxTree.WithFilePath(path: string.Empty).GetRoot()); }
-                }
-            }
-            m_current = (m_current with { Solution = solution });
-            return true;
-        } finally {
-            _ = m_gate.Release();
-        }
     }
     /// <summary>Keeps in the store what the last moves made, which no answer needs to wait for.</summary>
     public void Save() => Generation.Save();

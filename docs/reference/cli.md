@@ -5508,16 +5508,18 @@ made is kept beside the command lines, and one runs again only when its
 project's own files or a declaration it can see in another project changed.
 
 **The process** serves one checkout for one build of the CLI. It keeps no file of
-the checkout open and takes no lock. After an answer it compiles the remaining
-projects on a quarter of the processors, so that a first question about a new
-name is quick too. What it holds follows what the machine can spare: at most a
-quarter of the memory that is free or its own, so services of several checkouts
-leave most of it alone. Past that, or after two minutes without a question, it
-keeps the parsed sources and compiles again when asked; past it again, or when
-the machine is short of memory, it keeps the project facts alone. It ends after
+the checkout open and takes no lock. When there is room, after an answer it
+compiles projects under `src` on a quarter of the processors. Queries still
+cover the entire solution, including tests. The idle budget is a quarter of
+available memory plus the process's own private bytes, added before division.
+The process drops the entire Roslyn workspace and keeps project facts and
+generator results when private memory exceeds that budget, the host signals
+pressure or two minutes pass without a question. It ends after
 fifteen minutes without a question, after one on a machine short of memory, when
 the checkout is gone, and when a service of another build takes its place.
-`puck analysis status` says what it holds.
+`puck analysis status` reports managed memory after the last idle collection,
+GC commit at the last collection and current and peak process private memory.
+Answering a question can temporarily take more than the idle budget.
 
 **A sandboxed session** asks the running process when it can reach the pipe.
 On Windows the pipe admits app containers to connect. Before answering, the

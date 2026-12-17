@@ -32,11 +32,19 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
     private Task m_warming = Task.CompletedTask;
 
-    // The collector sees the machine's memory, or a container's share of it, as it was at the last collection.
+    private static long PrivateBytes() {
+        using var process = System.Diagnostics.Process.GetCurrentProcess();
+
+        return process.PrivateMemorySize64;
+    }
+
+    // An idle service can see no collections for minutes. Use live host readings as well.
     private static (long Limit, bool Strained) Room(long held) {
         var memory = GC.GetGCMemoryInfo();
 
-        return (CodeServiceLifetime.LimitOf(free: Math.Max(val1: 0, val2: (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes)), held: held), (memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes));
+        var free = (Puck.Hosting.HostMemory.AdmissibleBytes() ?? Math.Max(val1: 0, val2: (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes)));
+
+        return (CodeServiceLifetime.LimitOf(free: free, held: held), Puck.Hosting.HostMemory.LowMemorySignaled() || (memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes));
     }
 
     /// <summary>Serves until its life ends.</summary>
@@ -148,10 +156,11 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     // Compiles the rest while nobody waits, on a quarter of the processors: someone who asked once asks about more.
     private void Warm() {
         lock (m_lock) {
-            var (limit, strained) = Room(held: m_held);
+            var held = PrivateBytes();
+            var (limit, strained) = Room(held: held);
 
             m_holding = CodeServiceHolding.Compiled;
-            if (m_warming.IsCompleted && CodeServiceLifetime.MayWarm(limit: limit, strained: strained, warm: m_warm)) {
+            if (m_warming.IsCompleted && CodeServiceLifetime.MayWarm(limit: limit, strained: strained, warm: Math.Max(val1: m_warm, val2: held))) {
                 m_warming = Task.Run(cancellationToken: m_stop.Token, function: () => {
                     // First what the answer made, which a service that is ended early would lose.
                     m_analysis.Settle();
@@ -162,6 +171,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     }
     private CodeServiceStatus Describe() {
         lock (m_lock) {
+            using var process = System.Diagnostics.Process.GetCurrentProcess();
             return new CodeServiceStatus(
                 Answered: m_answered,
                 Build: m_build,
@@ -169,18 +179,15 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                 HeldMb: (m_held >> 20),
                 Holding: m_holding,
                 IdleSeconds: ((int)clock.GetElapsedTime(startingTimestamp: m_quietSince).TotalSeconds),
-                LimitMb: (Room(held: m_held).Limit >> 20),
-                MemoryMb: (System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 >> 20),
+                LimitMb: (Room(held: process.PrivateMemorySize64).Limit >> 20),
+                MemoryMb: (process.PrivateMemorySize64 >> 20),
+                PeakMb: (process.PeakPagedMemorySize64 >> 20),
+                CommittedMb: (GC.GetGCMemoryInfo().TotalCommittedBytes >> 20),
                 ProcessId: Environment.ProcessId,
                 StartedUtc: m_started,
                 Target: target.Path
             );
         }
-    }
-    private void LetGo(CodeServiceHolding to) {
-        // A question that came meanwhile compiled again what it needed.
-        lock (m_lock) { if (m_busy == 0) { m_holding = to; } }
-        GiveBack();
     }
     // Twice: what finalizers held is only free once they have run.
     private void GiveBack() {
@@ -208,13 +215,16 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                     GiveBack();
                     lock (m_lock) {
                         m_settled = (m_busy == 0);
-                        if (m_holding == CodeServiceHolding.Compiled) { m_warm = m_held; }
+                        if (m_holding == CodeServiceHolding.Compiled) { m_warm = PrivateBytes(); }
                     }
                 }
-                var (limit, strained) = Room(held: m_held);
+                // Do not discard an answer for its temporary allocations before settling it.
+                if (!settled && (idle <= Look)) { continue; }
+                var held = PrivateBytes();
+                var (limit, strained) = Room(held: held);
 
                 switch (CodeServiceLifetime.Next(condition: new CodeServiceCondition(
-                    Held: m_held,
+                    Held: held,
                     Holding: m_holding,
                     Idle: idle,
                     Limit: limit,
@@ -224,13 +234,13 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                     case CodeServiceStep.Exit:
                         await m_stop.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
                         return;
-                    case CodeServiceStep.Trim:
-                        await m_analysis.TrimAsync().ConfigureAwait(continueOnCapturedContext: false);
-                        LetGo(to: CodeServiceHolding.Parsed);
-                        break;
                     case CodeServiceStep.Release:
-                        m_analysis.Release();
-                        LetGo(to: CodeServiceHolding.Facts);
+                        lock (m_lock) {
+                            if ((m_busy > 0) || !m_settled) { continue; }
+                            m_analysis.Release();
+                            m_holding = CodeServiceHolding.Facts;
+                        }
+                        GiveBack();
                         break;
                     default:
                         break;

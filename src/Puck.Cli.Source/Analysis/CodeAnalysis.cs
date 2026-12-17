@@ -56,8 +56,6 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
     }
     /// <summary>Compiles what no question has needed yet, for the next one.</summary>
     public Task WarmAsync(int jobs, CancellationToken cancellationToken) => m_workspace.WarmAsync(cancellationToken: cancellationToken, jobs: jobs);
-    /// <summary>Lets go of everything compiled and keeps the parsed sources.</summary>
-    public Task TrimAsync() => m_workspace.TrimAsync();
     /// <summary>Lets go of everything but the facts and what generators made. The next question reads the sources again.</summary>
     public void Release() {
         // A question still being answered keeps the snapshot it has.
