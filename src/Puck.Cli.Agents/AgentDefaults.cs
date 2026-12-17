@@ -74,7 +74,9 @@ public static class AgentDefaults {
             return new AgentAsk(Defaulted: false, Effort: null, Model: null, Refusal: $"{exception.Message}; fix it, or name the model and effort.");
         }
         if (fallback is null) { return new AgentAsk(Defaulted: false, Effort: effort, Model: model); }
-        if ((model is not null) || (fallback.Family is not { } family)) { return new AgentAsk(Defaulted: ((effort is null) && (fallback.Effort is not null)), Effort: (effort ?? fallback.Effort), Model: model); }
+        if ((model is not null) || (fallback.Family is not { } family)) {
+            return new AgentAsk(Defaulted: ((effort is null) && (fallback.Effort is not null)), Effort: (effort ?? fallback.Effort), Model: model);
+        }
         var (catalog, unlisted) = await CatalogAsync(cancellationToken: cancellationToken, cli: cli, worktree: worktree).ConfigureAwait(continueOnCapturedContext: false);
         var (resolved, resolvedEffort) = cli.ResolveFamily(catalog: catalog, effort: (effort ?? fallback.Effort), family: family);
 
@@ -99,7 +101,13 @@ public static class AgentDefaults {
     private static async Task<(IReadOnlyList<AgentModel> Catalog, string? Failure)> CatalogAsync(AgentCli cli, string worktree, CancellationToken cancellationToken) {
         if (cli.ModelArguments is not { } listing) { return ([], null); }
         try {
-            var result = await ChildProcess.RunAsync(arguments: listing, cancellationToken: cancellationToken, fileName: ChildProcess.FindExecutable(name: cli.Name), timeout: CatalogTimeout, workingDirectory: worktree).ConfigureAwait(continueOnCapturedContext: false);
+            var result = await ChildProcess.RunAsync(
+                arguments: listing,
+                cancellationToken: cancellationToken,
+                fileName: ChildProcess.FindExecutable(name: cli.Name),
+                timeout: CatalogTimeout,
+                workingDirectory: worktree
+            ).ConfigureAwait(continueOnCapturedContext: false);
 
             return (result.TimedOut ? ([], $"{string.Join(separator: ' ', values: listing)} timed out")
                 : ((result.ExitCode != 0) ? ([], $"{string.Join(separator: ' ', values: listing)} exited {result.ExitCode}") : (cli.Models(stdout: result.Stdout), null)));

@@ -57,7 +57,18 @@ public static partial class DetachedProcess {
 
     [LibraryImport(libraryName: "kernel32.dll", EntryPoint = "CreateProcessW", SetLastError = true, StringMarshalling = StringMarshalling.Utf16)]
     [return: MarshalAs(unmanagedType: UnmanagedType.Bool)]
-    private static unsafe partial bool CreateProcess(string? applicationName, char* commandLine, nint processAttributes, nint threadAttributes, [MarshalAs(unmanagedType: UnmanagedType.Bool)] bool inheritHandles, uint creationFlags, nint environment, string? currentDirectory, ref StartupInfo startupInfo, out ProcessInformation processInformation);
+    private static unsafe partial bool CreateProcess(
+        string? applicationName,
+        char* commandLine,
+        nint processAttributes,
+        nint threadAttributes,
+        [MarshalAs(unmanagedType: UnmanagedType.Bool)] bool inheritHandles,
+        uint creationFlags,
+        nint environment,
+        string? currentDirectory,
+        ref StartupInfo startupInfo,
+        out ProcessInformation processInformation
+    );
     [LibraryImport(libraryName: "kernel32.dll", SetLastError = true)]
     [return: MarshalAs(unmanagedType: UnmanagedType.Bool)]
     private static partial bool CloseHandle(nint handle);
@@ -72,18 +83,28 @@ public static partial class DetachedProcess {
         if (OperatingSystem.IsWindows()) {
             var commandLine = string.Join(separator: ' ', values: [Quote(argument: fileName), .. arguments.Select(selector: Quote)]);
 
-            if (TryCreate(commandLine: commandLine, fileName: fileName, flags: (CreateBreakawayFromJob | CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment), started: out var started, workingDirectory: workingDirectory, error: out var error)) {
+            const uint Detaching = (CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment);
+
+            var flags = (Detaching | CreateBreakawayFromJob);
+
+            if (TryCreate(commandLine: commandLine, error: out var error, fileName: fileName, flags: flags, started: out var started, workingDirectory: workingDirectory)) {
                 return started with { Detached = true };
             }
             if (error != ErrorAccessDenied) { throw new Win32Exception(error: error); }
             // The job the launcher runs in forbids breaking away: the process stays in it.
-            if (TryCreate(commandLine: commandLine, fileName: fileName, flags: (CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment), started: out started, workingDirectory: workingDirectory, error: out error)) {
+            if (TryCreate(commandLine: commandLine, error: out error, fileName: fileName, flags: Detaching, started: out started, workingDirectory: workingDirectory)) {
                 return started with { Detached = false };
             }
             throw new Win32Exception(error: error);
         }
         var setsid = (File.Exists(path: "/usr/bin/setsid") ? "/usr/bin/setsid" : (File.Exists(path: "/bin/setsid") ? "/bin/setsid" : null));
-        var info = new ProcessStartInfo(fileName: (setsid ?? fileName)) { RedirectStandardError = true, RedirectStandardInput = true, RedirectStandardOutput = true, UseShellExecute = false, WorkingDirectory = workingDirectory };
+        var info = new ProcessStartInfo(fileName: (setsid ?? fileName)) {
+            RedirectStandardError = true,
+            RedirectStandardInput = true,
+            RedirectStandardOutput = true,
+            UseShellExecute = false,
+            WorkingDirectory = workingDirectory,
+        };
 
         if (setsid is not null) { info.ArgumentList.Add(item: fileName); }
         foreach (var argument in arguments) { info.ArgumentList.Add(item: argument); }
@@ -103,7 +124,18 @@ public static partial class DetachedProcess {
         ProcessInformation information;
 
         fixed (char* line = buffer) {
-            created = CreateProcess(applicationName: fileName, commandLine: line, creationFlags: flags, currentDirectory: workingDirectory, environment: 0, inheritHandles: false, processAttributes: 0, processInformation: out information, startupInfo: ref startup, threadAttributes: 0);
+            created = CreateProcess(
+                applicationName: fileName,
+                commandLine: line,
+                creationFlags: flags,
+                currentDirectory: workingDirectory,
+                environment: 0,
+                inheritHandles: false,
+                processAttributes: 0,
+                processInformation: out information,
+                startupInfo: ref startup,
+                threadAttributes: 0
+            );
         }
         if (!created) {
             error = Marshal.GetLastPInvokeError();

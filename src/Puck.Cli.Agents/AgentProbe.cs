@@ -86,9 +86,18 @@ public static class AgentProbe {
     /// <param name="includeAllRuns">Whether to include every run's brief status in <see cref="AgentProbeRuns.All"/>.</param>
     /// <param name="cancellationToken">Cancels the CLIs' reports.</param>
     /// <returns>The report.</returns>
-    public static async Task<AgentProbeReport> ReadAsync(string checkout, AgentRuns? runs, IReadOnlyList<AgentCli>? clis = null, bool includeAllRuns = false, CancellationToken cancellationToken = default) {
+    public static async Task<AgentProbeReport> ReadAsync(
+        string checkout,
+        AgentRuns? runs,
+        IReadOnlyList<AgentCli>? clis = null,
+        bool includeAllRuns = false,
+        CancellationToken cancellationToken = default
+    ) {
         var reports = Task.WhenAll(tasks: (clis ?? AgentCli.All).Select(selector: cli => ReadAsync(cancellationToken: cancellationToken, checkout: checkout, cli: cli)));
-        var host = await Task.Run(cancellationToken: cancellationToken, function: () => new HostProbe(checkoutRoot: checkout).Sample(firstInterval: TimeSpan.FromMilliseconds(milliseconds: 250))).ConfigureAwait(continueOnCapturedContext: false);
+        var host = await Task.Run(
+            cancellationToken: cancellationToken,
+            function: () => new HostProbe(checkoutRoot: checkout).Sample(firstInterval: TimeSpan.FromMilliseconds(milliseconds: 250))
+        ).ConfigureAwait(continueOnCapturedContext: false);
         // The load sample reads device memory only while something holds the GPU; the meter reads it at any time.
         var device = (double.IsFinite(d: host.DeviceTotalGb) ? new HostDeviceMemory(TotalGb: host.DeviceTotalGb, UsedGb: host.DeviceUsedGb) : new HostGpuMeter().Read());
         var machine = new AgentMachineReport(
@@ -112,7 +121,12 @@ public static class AgentProbe {
 
             listed = new AgentProbeRuns(
                 All: (includeAllRuns ? statuses : null),
-                Running: [.. statuses.Where(predicate: static status => (status.State == AgentRunState.Running)).Select(selector: static status => new AgentRunPlace(Cli: status.Cli, Id: status.Id, Machine: status.Machine, Worktree: status.Worktree))],
+                Running: [.. statuses.Where(predicate: static status => (status.State == AgentRunState.Running)).Select(selector: static status => new AgentRunPlace(
+                    Cli: status.Cli,
+                    Id: status.Id,
+                    Machine: status.Machine,
+                    Worktree: status.Worktree
+                ))],
                 Store: runs.Store.Root
             );
         }
@@ -161,7 +175,13 @@ public static class AgentProbe {
     // A report that timed out or could not start says nothing; the probe shows that as an absent value.
     private static async Task<ChildProcessResult?> RunAsync(string path, IReadOnlyList<string> arguments, string checkout, CancellationToken cancellationToken) {
         try {
-            var result = await ChildProcess.RunAsync(arguments: arguments, cancellationToken: cancellationToken, fileName: path, timeout: CallTimeout, workingDirectory: checkout).ConfigureAwait(continueOnCapturedContext: false);
+            var result = await ChildProcess.RunAsync(
+                arguments: arguments,
+                cancellationToken: cancellationToken,
+                fileName: path,
+                timeout: CallTimeout,
+                workingDirectory: checkout
+            ).ConfigureAwait(continueOnCapturedContext: false);
 
             return (result.TimedOut ? null : result);
         } catch (Exception exception) when (exception is InvalidOperationException or Win32Exception or IOException) {

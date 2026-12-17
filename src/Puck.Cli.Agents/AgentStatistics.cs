@@ -88,7 +88,9 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
             foreach (var fact in worktree) {
                 var others = worktree.Where(predicate: other => (other.Run.Id != fact.Run.Id));
 
-                if ((fact.EndedUtc is { } ended) && (others.Where(predicate: other => (other.Run.CreatedUtc >= ended)).MinBy(keySelector: static other => other.Run.CreatedUtc) is { } next)) { after[fact.Run.Id] = next; }
+                var next = ((fact.EndedUtc is { } ended) ? others.Where(predicate: other => (other.Run.CreatedUtc >= ended)).MinBy(keySelector: static other => other.Run.CreatedUtc) : null);
+
+                if (next is not null) { after[fact.Run.Id] = next; }
                 if (others.Any(predicate: other => (fact.Run.CreatedUtc < other.SpanEnd) && (other.Run.CreatedUtc < fact.SpanEnd))) { shared.Add(item: fact.Run.Id); }
             }
         }
@@ -178,7 +180,11 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
             InputTokens: group.Sum(selector: static row => row.InputTokens),
             LinesChanged: alone.Sum(selector: static row => (row.LinesChanged ?? 0)),
             // A successor's changes count only across a pair where neither run shared its worktree.
-            LinesChangedAfter: alone.Select(selector: static row => row.FollowedBy).OfType<AgentFollower>().Where(predicate: next => !shared.Contains(item: next.Id)).Sum(selector: static next => (next.LinesChanged ?? 0)),
+            LinesChangedAfter: alone
+                .Select(selector: static row => row.FollowedBy)
+                .OfType<AgentFollower>()
+                .Where(predicate: next => !shared.Contains(item: next.Id))
+                .Sum(selector: static next => (next.LinesChanged ?? 0)),
             MedianMinutes: Math.Round(digits: 1, value: OrderStatistics.Quantile(ascending: minutes, fraction: 0.5)),
             Model: group[0].Model,
             OutputTokens: group.Sum(selector: static row => row.OutputTokens),

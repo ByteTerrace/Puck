@@ -41,7 +41,10 @@ internal sealed class AgentLauncher(AgentRunStore store, AgentTurns turns) : IAg
     }
     public async Task LaunchAsync(AgentRunRecord run, int turn) {
         var host = Environment.ProcessPath;
-        var dotnet = (((host is not null) && Path.GetFileNameWithoutExtension(path: host).Equals(comparisonType: StringComparison.OrdinalIgnoreCase, value: "dotnet")) ? host : ChildProcess.FindExecutable(name: "dotnet"));
+        var dotnet = (((host is not null) && Path.GetFileNameWithoutExtension(path: host).Equals(
+            comparisonType: StringComparison.OrdinalIgnoreCase,
+            value: "dotnet"
+        )) ? host : ChildProcess.FindExecutable(name: "dotnet"));
         var copy = SupervisorCopy(run: run, turn: turn);
         var launch = await ChildProcess.RunAsync(
             arguments: [Path.Combine(path1: copy, path2: CliPaths.ToolAssembly), .. AgentSupervisor.Arguments(id: run.Id, store: store, turn: turn), "--launch"],
@@ -66,7 +69,10 @@ internal sealed class AgentLauncher(AgentRunStore store, AgentTurns turns) : IAg
         if (File.Exists(path: Path.Combine(path1: copy, path2: CliPaths.ToolAssembly))) { return copy; }
         Prune(keep: build, launching: (run.Id, turn));
         using var self = System.Diagnostics.Process.GetCurrentProcess();
-        var staging = Path.Combine(path1: store.Builds, path2: string.Create(provider: CultureInfo.InvariantCulture, handler: $".{build}.{self.Id}-{AgentProcesses.StartTicksOf(process: self)}.{Guid.NewGuid():N}"));
+        var staging = Path.Combine(
+            path1: store.Builds,
+            path2: string.Create(provider: CultureInfo.InvariantCulture, handler: $".{build}.{self.Id}-{AgentProcesses.StartTicksOf(process: self)}.{Guid.NewGuid():N}")
+        );
 
         CliFiles.CopyDirectory(destination: staging, intoEmpty: true, source: source);
         try {

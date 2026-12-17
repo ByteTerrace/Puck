@@ -31,7 +31,9 @@ public static class AgentText {
         if (status.Error is { } error) { text.Append(handler: $"\n  error: {error}"); }
         if (status.RelayOf is { } relayOf) { text.Append(handler: $"\n  took the work over from {relayOf}"); }
         if (status.Relay is { } relay) {
-            text.Append(handler: $"\n  relay: {string.Join(separator: " -> ", values: relay.Legs.Select(selector: static leg => $"{leg.Id} ({leg.Cli.Name}, {Name(state: leg.State)}, {Count(value: leg.Commits)} commits)"))}");
+            var legs = relay.Legs.Select(selector: static leg => $"{leg.Id} ({leg.Cli.Name}, {Name(state: leg.State)}, {Count(value: leg.Commits)} commits)");
+
+            text.Append(handler: $"\n  relay: {string.Join(separator: " -> ", values: legs)}");
             if (relay.Next is { } next) { text.Append(handler: $" -> {next.Id} ({next.Cli.Name}, waiting for this turn to end)"); }
             if (relay.Converged) {
                 text.Append(value: "; converged: its last leg changed nothing");
@@ -47,7 +49,8 @@ public static class AgentText {
     /// <param name="status">The status.</param>
     /// <returns>The line.</returns>
     public static string Line(AgentStatus status) =>
-        $"{status.Id}  {status.Cli.Name}  {Name(state: status.State)}  turn {status.Turn}{Quiet(minutes: status.QuietMinutes)}  {status.Worktree}{((status.Activity is { } activity) ? $"  · {activity}" : string.Empty)}";
+        $"{status.Id}  {status.Cli.Name}  {Name(state: status.State)}  turn {status.Turn}{Quiet(minutes: status.QuietMinutes)}  {status.Worktree}" +
+        ((status.Activity is { } activity) ? $"  · {activity}" : string.Empty);
     /// <summary>Describes a stats report: one line per CLI, model and effort; with <paramref name="runs"/>, one per run after
     /// them.</summary>
     /// <param name="report">The report.</param>
@@ -58,13 +61,16 @@ public static class AgentText {
 
         foreach (var group in report.Groups) {
             if (text.Length > 0) { text.Append(value: '\n'); }
-            text.Append(handler: $"{group.Cli.Name} {group.Model} effort {group.Effort}: {group.Runs} runs ({string.Join(separator: ", ", values: group.States.Select(selector: static state => $"{state.Value} {Name(state: state.Key)}"))})");
+            var states = group.States.Select(selector: static state => $"{state.Value} {Name(state: state.Key)}");
+
+            text.Append(handler: $"{group.Cli.Name} {group.Model} effort {group.Effort}: {group.Runs} runs ({string.Join(separator: ", ", values: states)})");
             text.Append(handler: $", median {Number(value: group.MedianMinutes)} min, {group.InputTokens} in / {group.OutputTokens} out tokens, {group.Commits} commits, {group.LinesChanged} lines");
             if (group.SharedWorktreeRuns > 0) { text.Append(handler: $" (not counting {group.SharedWorktreeRuns} that shared a worktree)"); }
             text.Append(handler: $"; {group.FollowedRuns} taken over after, who changed {group.LinesChangedAfter} lines; {group.ConvergedLegs} converged legs");
         }
         foreach (var row in (runs ? report.Runs : [])) {
-            text.Append(handler: $"\n  {row.Id}  {row.Cli.Name} {row.Model} {row.Effort}  {Name(state: row.State)}  {Number(value: row.Minutes)} min  {Count(value: row.Commits)} commits {Count(value: row.LinesChanged)} lines");
+            text.Append(handler: $"\n  {row.Id}  {row.Cli.Name} {row.Model} {row.Effort}  {Name(state: row.State)}  {Number(value: row.Minutes)} min");
+            text.Append(handler: $"  {Count(value: row.Commits)} commits {Count(value: row.LinesChanged)} lines");
             if (row.FollowedBy is { } next) { text.Append(handler: $"  then {next.Id} ({next.Cli.Name}): {Count(value: next.Commits)} commits {Count(value: next.LinesChanged)} lines"); }
             if (row.Converged) { text.Append(value: "  converged"); }
             if (row.SharedWorktree) { text.Append(value: "  (shared its worktree: changes not its own alone)"); }
@@ -78,8 +84,11 @@ public static class AgentText {
         var text = new StringBuilder();
         var machine = report.Machine;
 
-        text.Append(handler: $"machine {machine.Name}: {machine.Cores} cores, {Number(value: machine.MemoryGb)} GB memory ({Number(value: machine.FreeMemoryGb)} free), CPU {Number(value: machine.CpuPercent)}%");
-        if (machine.GpuMemoryGb is { } gpu) { text.Append(handler: $", GPU memory {Number(value: gpu)} GB{((machine.GpuMemoryUsedGb is { } used) ? $" ({Number(value: used)} used)" : string.Empty)}"); }
+        text.Append(handler: $"machine {machine.Name}: {machine.Cores} cores, {Number(value: machine.MemoryGb)} GB memory ({Number(value: machine.FreeMemoryGb)} free)");
+        text.Append(handler: $", CPU {Number(value: machine.CpuPercent)}%");
+        if (machine.GpuMemoryGb is { } gpu) {
+            text.Append(handler: $", GPU memory {Number(value: gpu)} GB{((machine.GpuMemoryUsedGb is { } used) ? $" ({Number(value: used)} used)" : string.Empty)}");
+        }
         if (machine.GpuHolder is { } holder) { text.Append(handler: $", GPU held by {holder}"); }
         foreach (var cli in report.Clis) {
             if (!cli.Installed) {

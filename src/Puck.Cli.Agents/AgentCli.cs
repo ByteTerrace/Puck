@@ -194,7 +194,10 @@ public abstract partial class AgentCli {
     /// <see langword="null"/>); the first listed wins a tie.</summary>
     protected static AgentModel? Newest(IReadOnlyList<AgentModel> catalog, string family, Func<string[], bool>? keep) => catalog
         .Select(selector: static (model, index) => (Model: model, Index: index, Words: model.Slug.Split(separator: '-')))
-        .Where(predicate: entry => family.Split(separator: '-').All(predicate: word => entry.Words.Contains(value: word, comparer: StringComparer.OrdinalIgnoreCase)) && ((keep is null) || keep(arg: entry.Words)))
+        .Where(predicate: entry => family.Split(separator: '-').All(predicate: word => entry.Words.Contains(
+            value: word,
+            comparer: StringComparer.OrdinalIgnoreCase
+        )) && ((keep is null) || keep(arg: entry.Words)))
         .OrderByDescending(keySelector: static entry => Version(words: entry.Words))
         .ThenBy(keySelector: static entry => entry.Index)
         .Select(selector: static entry => entry.Model)
@@ -213,7 +216,10 @@ public abstract partial class AgentCli {
     /// <returns>The refusal, or <see langword="null"/>.</returns>
     public static string? ExhaustionIn(string? text) => (((text is not null) && Refusal().IsMatch(input: text)) ? Clip(text: text, length: 240) : null);
     // The words a provider uses when it refuses a turn for its account rather than for anything the agent did.
-    [GeneratedRegex(options: (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant), pattern: @"usage[ _-]limit|rate[ _-]?limit|(?<!disk )quota|resource[ _]exhausted|\b429\b|at capacity|no capacity|credit balance|insufficient credits|out of credits")]
+    [GeneratedRegex(
+        options: (RegexOptions.IgnoreCase | RegexOptions.CultureInvariant),
+        pattern: @"usage[ _-]limit|rate[ _-]?limit|(?<!disk )quota|resource[ _]exhausted|\b429\b|at capacity|no capacity|credit balance|insufficient credits|out of credits"
+    )]
     private static partial Regex Refusal();
     /// <summary>Clips <paramref name="text"/> to one line of at most <paramref name="length"/> characters.</summary>
     /// <param name="text">The text.</param>

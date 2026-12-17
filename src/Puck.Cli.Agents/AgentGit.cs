@@ -16,7 +16,11 @@ internal static class AgentGit {
     /// Git cannot list them.</summary>
     public static async Task<IReadOnlyList<AgentCommit>?> LogAsync(string worktree, string from, CancellationToken cancellationToken) {
         if (!Directory.Exists(path: worktree)) { return null; }
-        var log = await CliGit.ReadOnlyAsync(arguments: ["log", "--reverse", "--format=%h%x09%s", $"{from}..HEAD"], cancellationToken: cancellationToken, repository: worktree).ConfigureAwait(continueOnCapturedContext: false);
+        var log = await CliGit.ReadOnlyAsync(
+            arguments: ["log", "--reverse", "--format=%h%x09%s", $"{from}..HEAD"],
+            cancellationToken: cancellationToken,
+            repository: worktree
+        ).ConfigureAwait(continueOnCapturedContext: false);
 
         return ((log.ExitCode != 0) ? null : [.. log.Stdout
             .Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries)
@@ -27,7 +31,11 @@ internal static class AgentGit {
     /// cannot say.</summary>
     public static async Task<int?> UncommittedFilesAsync(string worktree, CancellationToken cancellationToken) {
         if (!Directory.Exists(path: worktree)) { return null; }
-        var changes = await CliGit.ReadOnlyAsync(arguments: ["status", "--porcelain", "--untracked-files=normal"], cancellationToken: cancellationToken, repository: worktree).ConfigureAwait(continueOnCapturedContext: false);
+        var changes = await CliGit.ReadOnlyAsync(
+            arguments: ["status", "--porcelain", "--untracked-files=normal"],
+            cancellationToken: cancellationToken,
+            repository: worktree
+        ).ConfigureAwait(continueOnCapturedContext: false);
 
         return ((changes.ExitCode == 0) ? changes.Stdout.Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries).Length : null);
     }
@@ -64,7 +72,9 @@ internal sealed class AgentChanges(AgentRunStore store) {
     public async Task<AgentChangeRecord?> OfAsync(AgentRunRecord run, string? until, CancellationToken cancellationToken) {
         if ((run.BaseCommit is not { } from) || (until is null)) { return null; }
         if ((store.Change(id: run.Id) is { } kept) && (kept.From == from) && (kept.To == until)) { return kept; }
-        if (await AgentGit.ChangeAsync(cancellationToken: cancellationToken, from: from, to: until, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false) is not (var commits, var lines)) { return null; }
+        var counted = await AgentGit.ChangeAsync(cancellationToken: cancellationToken, from: from, to: until, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (counted is not var (commits, lines)) { return null; }
         var change = new AgentChangeRecord(Commits: commits, From: from, Lines: lines, To: until);
 
         if (AgentGit.IsCommit(revision: from) && AgentGit.IsCommit(revision: until)) {

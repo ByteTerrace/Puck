@@ -43,7 +43,9 @@ public static class AgentSupervisor {
         );
         var build = new DirectoryInfo(path: AppContext.BaseDirectory).Name;
 
-        if (store.TryWriteSupervisor(id: id, turn: turn, supervisor: new AgentSupervisorRecord(Build: build, Detached: started.Detached, ProcessId: started.ProcessId, StartTicks: started.StartTicks))) { return CliExit.Success; }
+        var supervisor = new AgentSupervisorRecord(Build: build, Detached: started.Detached, ProcessId: started.ProcessId, StartTicks: started.StartTicks);
+
+        if (store.TryWriteSupervisor(id: id, supervisor: supervisor, turn: turn)) { return CliExit.Success; }
         AgentProcesses.Kill(processId: started.ProcessId, startTicks: started.StartTicks);
         throw new IOException(message: $"turn {turn} of {id} already has a supervisor.");
     }
@@ -100,7 +102,10 @@ public static class AgentSupervisor {
             // The summary is whole before the end is recorded, so a reader that sees the end reads no stream; and the job is
             // closed first, since an outside relay request can fire as soon as the end is visible.
             PublishNow();
-            var head = ((store.Run(id: id) is { } run) ? await AgentGit.HeadAsync(cancellationToken: CancellationToken.None, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false) : null);
+            var head = ((store.Run(id: id) is { } run) ? await AgentGit.HeadAsync(
+                cancellationToken: CancellationToken.None,
+                worktree: run.Worktree
+            ).ConfigureAwait(continueOnCapturedContext: false) : null);
 
             store.TryWriteEnd(end: end with { EndCommit = head }, id: id, turn: turn);
             return (end.ExitCode ?? CliExit.Failed);
@@ -181,7 +186,9 @@ public static class AgentSupervisor {
                 if (await Task.WhenAny(task1: exit, task2: Task.WhenAny(task1: expiry, task2: linger)).ConfigureAwait(continueOnCapturedContext: false) != exit) {
                     timedOut = expiry.IsCompletedSuccessfully;
                     lingered = !timedOut;
-                    Note(text: (timedOut ? $"timed out after {launch.TimeoutMinutes} minutes; stopping the process tree." : $"still running {EndGrace.TotalSeconds:0} s after its end-of-turn event; ending it and what it left running."));
+                    Note(text: (timedOut
+                        ? $"timed out after {launch.TimeoutMinutes} minutes; stopping the process tree."
+                        : $"still running {EndGrace.TotalSeconds:0} s after its end-of-turn event; ending it and what it left running."));
                     Kill(process: process);
                     await exit.ConfigureAwait(continueOnCapturedContext: false);
                 }
@@ -190,7 +197,9 @@ public static class AgentSupervisor {
             await ChildProcess.DrainAfterExitAsync(clock: clock, pumps: [events, errors], release: release).ConfigureAwait(continueOnCapturedContext: false);
             Note(text: $"exited {process.ExitCode}{(timedOut ? " (timed out)" : (lingered ? " (ended after its turn)" : string.Empty))}");
             return new AgentEndRecord(
-                Detail: (timedOut ? $"stopped after {launch.TimeoutMinutes} minutes" : (lingered ? $"{cli.Name} kept running {EndGrace.TotalSeconds:0} s after its end-of-turn event; it and what it left running were ended" : null)),
+                Detail: (timedOut
+                    ? $"stopped after {launch.TimeoutMinutes} minutes"
+                    : (lingered ? $"{cli.Name} kept running {EndGrace.TotalSeconds:0} s after its end-of-turn event; it and what it left running were ended" : null)),
                 EndedUtc: clock.GetUtcNow(),
                 ExitCode: process.ExitCode,
                 Reason: (timedOut ? AgentEndReason.TimedOut : AgentEndReason.Exited)

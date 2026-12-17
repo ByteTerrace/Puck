@@ -111,7 +111,14 @@ public sealed class AgentRuns {
         var session = Enumerable.Range(start: 1, count: last).Select(selector: turn => m_turns.Reading(number: turn, run: run).Session).FirstOrDefault(predicate: static found => (found is not null));
 
         if (session is null) { return AgentAnswer.Refuse(why: $"{id} never reported a session to continue; start a new run instead."); }
-        return await LaunchAsync(cancellationToken: cancellationToken, prompt: prompt, run: run, session: session, timeoutMinutes: timeoutMinutes, turn: (last + 1)).ConfigureAwait(continueOnCapturedContext: false);
+        return await LaunchAsync(
+            cancellationToken: cancellationToken,
+            prompt: prompt,
+            run: run,
+            session: session,
+            timeoutMinutes: timeoutMinutes,
+            turn: (last + 1)
+        ).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Stops a run's running turn: records it stopped, then ends its supervisor (whose job ends every process the
     /// agent started) and the agent's own tree. A queued relay holds as stopped.</summary>
@@ -124,7 +131,13 @@ public sealed class AgentRuns {
 
         if (turn == 0) { return AgentAnswer.Refuse(why: AgentRefusals.NoTurn(id: id)); }
         if (m_turns.IsRunning(run: run)) {
-            await EndAsync(cancellationToken: cancellationToken, detail: "stopped by puck agents stop", reason: AgentEndReason.Stopped, run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
+            await EndAsync(
+                cancellationToken: cancellationToken,
+                detail: "stopped by puck agents stop",
+                reason: AgentEndReason.Stopped,
+                run: run,
+                turn: turn
+            ).ConfigureAwait(continueOnCapturedContext: false);
             // The end is recorded before the process records are read, and the supervisor reads the end after writing the
             // process record, so a stop racing the agent's start is seen by one of the two.
             if (Store.Supervisor(id: id, turn: turn) is { } supervisor) { AgentProcesses.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
@@ -242,7 +255,13 @@ public sealed class AgentRuns {
         if (Admit(cli: cli, id: request.Id) is { } refused) { return AgentAnswer.Refuse(why: refused); }
         var worktree = Path.GetFullPath(path: request.Worktree);
         // What the run asks for: as given, and what it leaves unset from the repository's defaults.
-        var asked = await AgentDefaults.ResolveAsync(cancellationToken: cancellationToken, cli: cli, effort: request.Effort, model: request.Model, worktree: worktree).ConfigureAwait(continueOnCapturedContext: false);
+        var asked = await AgentDefaults.ResolveAsync(
+            cancellationToken: cancellationToken,
+            cli: cli,
+            effort: request.Effort,
+            model: request.Model,
+            worktree: worktree
+        ).ConfigureAwait(continueOnCapturedContext: false);
 
         if (asked.Refusal is { } unresolved) { return AgentAnswer.Refuse(why: unresolved); }
         var now = m_clock.GetUtcNow();
@@ -266,7 +285,14 @@ public sealed class AgentRuns {
             run = run with { Id = string.Create(provider: CultureInfo.InvariantCulture, handler: $"{id}-{suffix}") };
         }
         if (relay is not null) { m_relays.QueueFollowingLeg(relay: relay); }
-        return await LaunchAsync(cancellationToken: cancellationToken, prompt: request.Prompt, run: run, session: null, timeoutMinutes: request.TimeoutMinutes, turn: 1).ConfigureAwait(continueOnCapturedContext: false);
+        return await LaunchAsync(
+            cancellationToken: cancellationToken,
+            prompt: request.Prompt,
+            run: run,
+            session: null,
+            timeoutMinutes: request.TimeoutMinutes,
+            turn: 1
+        ).ConfigureAwait(continueOnCapturedContext: false);
     }
     // Claims a turn, writes its prompt and starts its detached supervisor. A supervisor that does not start ends the turn
     // as not started, and the relay queued on the run, which no supervisor will settle, is settled here.

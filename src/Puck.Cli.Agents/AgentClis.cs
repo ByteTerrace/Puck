@@ -42,8 +42,10 @@ public abstract partial class AgentCli {
             switch (Text(member: "type", node: element)) {
                 case "system" when (Text(member: "subtype", node: element) == "init"):
                     return reading with { Model = (reading.Model ?? Text(member: "model", node: element)) };
-                case "rate_limit_event" when (Text(member: "status", node: Member(member: "rate_limit_info", node: element)) is { } limit and not ("allowed" or "allowed_warning")):
-                    return reading with { Exhausted = (reading.Exhausted ?? $"rate limit {limit} ({Text(member: "rateLimitType", node: Member(member: "rate_limit_info", node: element)) ?? "unknown window"})") };
+                // A rate limit that is not allowed is the provider refusing the account.
+                case "rate_limit_event" when (Member(member: "rate_limit_info", node: element) is var limit) &&
+                    (Text(member: "status", node: limit) is { } status and not ("allowed" or "allowed_warning")):
+                    return reading with { Exhausted = (reading.Exhausted ?? $"rate limit {status} ({Text(member: "rateLimitType", node: limit) ?? "unknown window"})") };
                 case "assistant" when (Member(member: "content", node: Member(member: "message", node: element)) is { ValueKind: JsonValueKind.Array } content):
                     foreach (var block in content.EnumerateArray()) {
                         reading = Text(member: "type", node: block) switch {
@@ -85,7 +87,10 @@ public abstract partial class AgentCli {
         public override string Name => "codex";
         public override string Product => "Codex";
         public override IReadOnlyList<string> Aliases { get; } = ["openai-codex"];
-        public override string BatonHint => "You run in Codex's sandbox. It ends whatever a command leaves running when the command returns, and it may refuse writes outside this worktree until they are approved. To start, wait on or relay another agent, use the Operator's puck_agent_* tools, which run outside the sandbox, or puck agents with --wait.";
+        public override string BatonHint =>
+            "You run in Codex's sandbox. It ends whatever a command leaves running when the command returns, and it may refuse writes outside this " +
+            "worktree until they are approved. To start, wait on or relay another agent, use the Operator's puck_agent_* tools, which run outside the " +
+            "sandbox, or puck agents with --wait.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["debug", "models"];
         // Each turn reports the session's running total.
@@ -106,7 +111,10 @@ public abstract partial class AgentCli {
             try {
                 using var catalog = JsonDocument.Parse(json: stdout);
                 var root = catalog.RootElement;
-                var listed = ((root.ValueKind == JsonValueKind.Object) ? ((Member(member: "models", node: root) is { ValueKind: JsonValueKind.Array } models) ? models : Member(member: "data", node: root)) : root);
+                var listed = ((root.ValueKind == JsonValueKind.Object) ? ((Member(
+                    member: "models",
+                    node: root
+                ) is { ValueKind: JsonValueKind.Array } models) ? models : Member(member: "data", node: root)) : root);
 
                 return (listed.ValueKind != JsonValueKind.Array) ? [] : [.. listed.EnumerateArray()
                     .Where(predicate: static model => (Text(member: "visibility", node: model) is null or "list"))
@@ -161,7 +169,9 @@ public abstract partial class AgentCli {
         public override string Name => "agy";
         public override string Product => "Antigravity";
         public override IReadOnlyList<string> Aliases { get; } = ["antigravity"];
-        public override string BatonHint => "You run in Antigravity. Run git, builds, tests and puck commands with BypassSandbox: true, since its terminal sandbox refuses writes outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
+        public override string BatonHint =>
+            "You run in Antigravity. Run git, builds, tests and puck commands with BypassSandbox: true, since its terminal sandbox refuses writes " +
+            "outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["models"];
         // Each turn reports the session's running total.
@@ -172,7 +182,11 @@ public abstract partial class AgentCli {
         // Antigravity's slugs carry their effort (gemini-4-neon-xhigh): the newest of the family at the effort asked for,
         // which then needs no effort option; failing that, the family's newest with the effort passed beside it.
         public override (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) =>
-            (((effort is not null) && (Newest(catalog: catalog, family: family, keep: words => string.Equals(a: words[^1], b: effort, comparisonType: StringComparison.OrdinalIgnoreCase)) is { } exact))
+            (((effort is not null) && (Newest(
+                catalog: catalog,
+                family: family,
+                keep: words => string.Equals(a: words[^1], b: effort, comparisonType: StringComparison.OrdinalIgnoreCase)
+            ) is { } exact))
                 ? (exact.Slug, null)
                 : (Newest(catalog: catalog, family: family, keep: null)?.Slug, effort));
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
@@ -208,9 +222,10 @@ public abstract partial class AgentCli {
                 case "result":
                     var result = Payload(element: element, name: "result");
                     var succeeded = (Text(member: "status", node: result) == "SUCCESS");
+                    var failure = (Text(member: "error", node: result) ?? Json(length: 400, member: "error", node: result));
 
                     return reading with {
-                        Error = (succeeded ? reading.Error : $"{Text(member: "status", node: result)}: {Clip(length: 400, text: (Text(member: "error", node: result) ?? Json(length: 400, member: "error", node: result)))}"),
+                        Error = (succeeded ? reading.Error : $"{Text(member: "status", node: result)}: {Clip(length: 400, text: failure)}"),
                         Finished = true,
                         Message = (Text(member: "response", node: result) ?? reading.Message),
                         Session = (reading.Session ?? Id(member: "conversation_id", node: result)),

@@ -62,9 +62,11 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         };
         var error = state switch {
             AgentRunState.Exhausted => $"the provider refused the turn for its account: {refusal}",
-            AgentRunState.Lost when ((supervisor is null) && (store.Process(id: id, turn: number) is null)) => "the turn's launch never recorded a supervisor: whoever launched it was ended mid-launch.",
+            AgentRunState.Lost when ((supervisor is null) && (store.Process(id: id, turn: number) is null)) =>
+                "the turn's launch never recorded a supervisor: whoever launched it was ended mid-launch.",
             AgentRunState.Lost => "the turn's supervisor is gone and recorded no end: the machine restarted, or its process was ended from outside.",
-            AgentRunState.Failed when (reading.Error is null) && end is { Reason: AgentEndReason.Exited } => $"{run.Cli.Name} exited {end.ExitCode} without ending its turn{((Tail() is { Length: > 0 } said) ? $": {said}" : ".")}",
+            AgentRunState.Failed when (reading.Error is null) && end is { Reason: AgentEndReason.Exited } =>
+                $"{run.Cli.Name} exited {end.ExitCode} without ending its turn{((Tail() is { Length: > 0 } said) ? $": {said}" : ".")}",
             AgentRunState.Failed when (reading.Error is null) && end is { Reason: AgentEndReason.NotStarted } => end.Detail,
             _ => reading.Error,
         };

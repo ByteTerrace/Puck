@@ -98,16 +98,28 @@ public sealed class AgentRunStore(string root) {
     /// <summary>Reads a turn's supervisor record.</summary>
     public AgentSupervisorRecord? Supervisor(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "supervisor.json"), type: AgentStoreContext.Default.AgentSupervisorRecord);
     /// <summary>Writes a turn's supervisor record once.</summary>
-    public bool TryWriteSupervisor(string id, int turn, AgentSupervisorRecord supervisor) => TryWriteOnce(path: TurnFile(id: id, turn: turn, suffix: "supervisor.json"), type: AgentStoreContext.Default.AgentSupervisorRecord, value: supervisor);
+    public bool TryWriteSupervisor(string id, int turn, AgentSupervisorRecord supervisor) => TryWriteOnce(
+        path: TurnFile(id: id, turn: turn, suffix: "supervisor.json"),
+        type: AgentStoreContext.Default.AgentSupervisorRecord,
+        value: supervisor
+    );
     /// <summary>Reads a turn's process record.</summary>
     public AgentProcessRecord? Process(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "process.json"), type: AgentStoreContext.Default.AgentProcessRecord);
     /// <summary>Writes a turn's process record once.</summary>
-    public bool TryWriteProcess(string id, int turn, AgentProcessRecord process) => TryWriteOnce(path: TurnFile(id: id, turn: turn, suffix: "process.json"), type: AgentStoreContext.Default.AgentProcessRecord, value: process);
+    public bool TryWriteProcess(string id, int turn, AgentProcessRecord process) => TryWriteOnce(
+        path: TurnFile(id: id, turn: turn, suffix: "process.json"),
+        type: AgentStoreContext.Default.AgentProcessRecord,
+        value: process
+    );
     /// <summary>Reads a turn's end record.</summary>
     public AgentEndRecord? End(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "end.json"), type: AgentStoreContext.Default.AgentEndRecord);
     /// <summary>Writes a turn's end record unless one is already written.</summary>
     /// <returns>Whether this call wrote it.</returns>
-    public bool TryWriteEnd(string id, int turn, AgentEndRecord end) => TryWriteOnce(path: TurnFile(id: id, turn: turn, suffix: "end.json"), type: AgentStoreContext.Default.AgentEndRecord, value: end);
+    public bool TryWriteEnd(string id, int turn, AgentEndRecord end) => TryWriteOnce(
+        path: TurnFile(id: id, turn: turn, suffix: "end.json"),
+        type: AgentStoreContext.Default.AgentEndRecord,
+        value: end
+    );
     /// <summary>Reads what a turn's supervisor last published about it.</summary>
     public AgentTurnSummary? Summary(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "summary.json"), type: AgentStoreContext.Default.AgentTurnSummary);
     /// <summary>Publishes what a turn's supervisor knows of it, replacing what it published before; only the supervisor
@@ -152,7 +164,14 @@ public sealed class AgentRunStore(string root) {
         FileStream gate;
 
         try {
-            gate = new FileStream(access: FileAccess.ReadWrite, bufferSize: 1, mode: FileMode.OpenOrCreate, options: FileOptions.DeleteOnClose, path: FileOf(id: id, name: "relay.lock"), share: FileShare.None);
+            gate = new FileStream(
+                access: FileAccess.ReadWrite,
+                bufferSize: 1,
+                mode: FileMode.OpenOrCreate,
+                options: FileOptions.DeleteOnClose,
+                path: FileOf(id: id, name: "relay.lock"),
+                share: FileShare.None
+            );
         } catch (IOException) {
             // Another retry holds the gate: it wins.
             return false;
