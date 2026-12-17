@@ -469,18 +469,18 @@ scripted driver depends on them:
 
   1. the same name in another number or with a slip of the finger
      (`world.rows` → `world.row`, `world.wiat` → `world.wait`), answered alone;
-  2. a verb the written name goes on past, which takes the rest as arguments
-     (`world.row.get` → `world.row <path> <key>`);
-  3. named for the words: its name continues the written one, holds its words
-     and only reads (`world.instances` → `world.instance.status`), or one of
-     its forms leads with the word (`world.bake` → `world.wait bakes`); or a
-     whole namespace of that name (`world.bodies` → `body.*`);
-  4. about the words in the written namespace: it leads a form with an argument
+  2. named for the words: a verb the written name goes on past
+     (`world.row.get` → `world.row <path> <key>`), a verb whose name continues
+     the written one (`world.state.cell` → `world.state.cell.set`), is the same
+     words in another order (`world.state.body` → `body.state`), holds the
+     words in the written namespace (`world.instances` →
+     `world.instance.status`), leads a form with the word (`world.pause` →
+     `world.rate pause`), or is a whole namespace of that name (`world.bodies` →
+     `body.*`);
+  3. about the words in the written namespace: it leads a form with an argument
      of that name (`world.tick` → `world.wait <ticks>`), or opens its purpose
      with them (`world.journal` → `world.status`);
-  5. in the written namespace and holds the words, but changes something
-     narrower (`world.spawn` → `world.population.spawn`);
-  6. the same words under another namespace (`host.window` → `world.window`).
+  4. the same words under another namespace (`host.window` → `world.window`).
 
   When nothing in the written namespace fits, every namespace is searched
   (`world.teleport` → `body.pose`, which teleports a body).

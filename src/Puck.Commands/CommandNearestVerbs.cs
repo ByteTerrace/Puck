@@ -15,22 +15,19 @@ namespace Puck.Commands;
 /// as a namespace is words alone. How near a verb is to it, nearest first, is a <see cref="Nearness"/>.</para>
 /// <para>Only the nearest and what stands one step behind it are answered, at most <see cref="MaxSuggestions"/>, so one
 /// good answer is not buried under passing matches. Within a step a verb that only reads comes before one that changes
-/// something, then one whose purpose speaks the word sooner, then one whose purpose is shorter and so more about it, then
-/// ordinal order, so the same registry answers the same line the same way. Evidence many verbs share (a clause a dozen take, such as <c>[instance:&lt;name&gt;]</c>, or a word
+/// something, then one whose purpose speaks the word sooner, then ordinal order, so the same registry answers the same
+/// line the same way. Evidence many verbs share (a clause a dozen take, such as <c>[instance:&lt;name&gt;]</c>, or a word
 /// dozens of purposes hold) says nothing of any one of them and is not evidence. Each suggestion carries its verb's
 /// purpose, so a guess several verbs could answer is left to the caller to settle instead of being settled
 /// wrongly.</para>
 /// </remarks>
 internal static class CommandNearestVerbs {
-    /// <summary>The most suggestions one refusal carries.</summary>
+    /// <summary>The most suggestions one refusal carries (and the most of one prefix named one by one, or of another
+    /// namespace or optional clause).</summary>
     internal const int MaxSuggestions = 4;
-    /// <summary>The most verbs of one prefix that are named one by one; more are named as the prefix.</summary>
-    internal const int ListedPerPrefix = 4;
-    // The most verbs of other namespaces, or verbs taking one optional clause, that still say which was meant.
-    private const int SharedByFew = 3;
     // The most verbs whose purposes may hold a word before the word stops telling them apart.
     private const int SpokenByFew = 10;
-    // A purpose that speaks the word within this many words is about it; a later one mentions it.
+    // A purpose that speaks the word within this many words is about it; a later mention is not offered.
     private const int LeadingWords = 8;
     // The longest form text and purpose a suggestion spells.
     private const int FormCharacters = 80;
@@ -40,22 +37,16 @@ internal static class CommandNearestVerbs {
     private enum Nearness {
         // The same name in another number (world.rows, world.row) or with a slip of the finger (world.wiat, world.wait).
         Slip,
-        // The written name goes on past a registered verb, which takes what follows as arguments (world.row.get).
-        Parent,
-        // Named for the words: its name goes on past the written one (world.state.cell), is the same words in another
-        // order (world.state.body, body.state), or is in the written namespace, holds them and only reads
-        // (world.instances, world.instance.status); a form that leads with the word (world.pause, world.rate pause); or
-        // a whole namespace of that name (world.bodies, body.*).
+        // Named for the words: a verb whose name the written one goes on past (world.row.get), or goes on past the written
+        // one (world.state.cell), is the same words in another order (world.state.body, body.state), holds the words in the
+        // written namespace (world.instances, world.instance.status), leads a form with the word (world.pause, world.rate
+        // pause), or is a whole namespace of that name (world.bodies, body.*).
         Named,
         // In the written namespace and about the words: leads a form with an argument of that name, opens its purpose with
-        // them, or, when nothing else is found, takes them in a clause few others do.
+        // them within LeadingWords, or, when nothing else is found, takes them in a clause few others do.
         Related,
-        // In the written namespace and holds the words, but changes something of its own (world.step, world.row.step).
-        Narrower,
-        // The same words under another namespace (host.window, world.window).
+        // The same words under another namespace (host.window, world.window), when few share them.
         Elsewhere,
-        // Mentions the words later in its purpose.
-        Passing,
     }
 
     /// <summary>One verb a suggestion may name.</summary>
@@ -65,7 +56,7 @@ internal static class CommandNearestVerbs {
     /// <param name="Purpose">What it does, in a clause (<see cref="PurposeOf"/>).</param>
     internal readonly record struct Candidate(string Name, string? Grammar, CommandForms? Forms, string Purpose);
 
-    private readonly record struct Suggestion(string Text, string Key, Nearness Nearness, bool Reads, int Spoken, int PurposeWords);
+    private readonly record struct Suggestion(string Text, string Key, Nearness Nearness, bool Reads, int Spoken);
 
     // A guess read against the registry: its segments, the namespace it names (null when no verb uses it), and its words.
     private readonly record struct Guess(string[] Segments, string? Space, string[] Words);
@@ -118,7 +109,6 @@ internal static class CommandNearestVerbs {
             .OrderBy(keySelector: static suggestion => suggestion.Nearness)
             .ThenByDescending(keySelector: static suggestion => suggestion.Reads)
             .ThenBy(keySelector: static suggestion => suggestion.Spoken)
-            .ThenBy(keySelector: static suggestion => suggestion.PurposeWords)
             .ThenBy(keySelector: static suggestion => suggestion.Key, comparer: StringComparer.Ordinal)
             .Take(count: MaxSuggestions)
             .Select(selector: static suggestion => suggestion.Text)];
@@ -157,7 +147,7 @@ internal static class CommandNearestVerbs {
         var telling = (spoken.Count <= SpokenByFew);
         // The verbs the written name leads into, and those of its namespace whose names hold its words, by the prefix they
         // share through the last of them.
-        var holding = new List<(Candidate Verb, string Prefix, Nearness Nearness)>();
+        var holding = new List<(Candidate Verb, string Prefix)>();
         var elsewhere = new List<Candidate>();
         var accepting = new List<Candidate>();
         var named = false;
@@ -165,7 +155,6 @@ internal static class CommandNearestVerbs {
         void Offer(Candidate verb, Nearness nearness, string? grammar = null) => found.Add(item: new Suggestion(
             Key: verb.Name,
             Nearness: nearness,
-            PurposeWords: WordsIn(text: verb.Purpose).Length,
             Reads: Reads(purpose: verb.Purpose),
             Spoken: spoken.GetValueOrDefault(defaultValue: int.MaxValue, key: verb.Name),
             Text: Describe(grammar: (grammar ?? verb.Grammar), purpose: verb.Purpose, verb: verb.Name)
@@ -180,9 +169,9 @@ internal static class CommandNearestVerbs {
                 named = true;
                 Offer(nearness: Nearness.Slip, verb: verb);
             } else if ((parts.Length >= 2) && (parts.Length < segments.Length) && segments.AsSpan(start: 0, length: parts.Length).SequenceEqual(other: parts)) {
-                Offer(nearness: Nearness.Parent, verb: verb);
+                Offer(nearness: Nearness.Named, verb: verb);
             } else if ((parts.Length > segments.Length) && (segments.Length > 1) && parts.AsSpan(start: 0, length: segments.Length).SequenceEqual(other: segments)) {
-                holding.Add(item: (verb, string.Join(separator: '.', value: segments), Nearness.Named));
+                holding.Add(item: (verb, string.Join(separator: '.', value: segments)));
             } else if ((words.Length > 1) && IsSameWords(left: words, right: WordsOf(segments: parts))) {
                 named = true;
                 Offer(nearness: Nearness.Named, verb: verb);
@@ -190,13 +179,13 @@ internal static class CommandNearestVerbs {
                 named = true;
                 if (space is null) { Offer(nearness: Nearness.Named, verb: verb); } else { elsewhere.Add(item: verb); }
             } else if (local && Holds(words: words, within: own)) {
-                holding.Add(item: (verb, PrefixThrough(parts: parts, word: words[^1]), (Reads(purpose: verb.Purpose) ? Nearness.Named : Nearness.Narrower)));
+                holding.Add(item: (verb, PrefixThrough(parts: parts, word: words[^1])));
             } else if (local && (words.Length == 1) && LedForms(slots: false, verb: verb, word: words[0]) is { } keyword) {
                 Offer(grammar: keyword, nearness: Nearness.Named, verb: verb);
             } else if ((space is not null) && local && (words.Length == 1) && LedForms(slots: true, verb: verb, word: words[0]) is { } argument) {
                 Offer(grammar: argument, nearness: Nearness.Related, verb: verb);
-            } else if (telling && spoken.TryGetValue(key: verb.Name, value: out var at)) {
-                Offer(nearness: ((at < LeadingWords) ? Nearness.Related : Nearness.Passing), verb: verb);
+            } else if (telling && spoken.TryGetValue(key: verb.Name, value: out var at) && (at < LeadingWords)) {
+                Offer(nearness: Nearness.Related, verb: verb);
             } else if ((space is not null) && local && (verb.Forms is { } forms) && words.All(predicate: word => forms.Forms.Any(predicate: form => CommandUsage.LiteralWords(form: form).Any(predicate: literal => IsSameWord(left: word, right: literal))))) {
                 accepting.Add(item: verb);
             }
@@ -204,14 +193,14 @@ internal static class CommandNearestVerbs {
         foreach (var group in holding.GroupBy(comparer: StringComparer.Ordinal, keySelector: static entry => entry.Prefix)) {
             var members = group.ToArray();
 
-            if (members.Length > ListedPerPrefix) {
-                found.Add(item: Family(count: members.Length, nearness: members.Min(selector: static entry => entry.Nearness), prefix: group.Key));
+            if (members.Length > MaxSuggestions) {
+                found.Add(item: Family(count: members.Length, nearness: Nearness.Named, prefix: group.Key));
             } else {
-                foreach (var (verb, _, nearness) in members) { Offer(nearness: nearness, verb: verb); }
+                foreach (var (verb, _) in members) { Offer(nearness: Nearness.Named, verb: verb); }
             }
         }
-        if (elsewhere.Count <= SharedByFew) { foreach (var verb in elsewhere) { Offer(nearness: Nearness.Elsewhere, verb: verb); } }
-        if ((accepting.Count <= SharedByFew) && !found.Any(predicate: static suggestion => (suggestion.Nearness < Nearness.Elsewhere))) { foreach (var verb in accepting) { Offer(nearness: Nearness.Related, verb: verb); } }
+        if (elsewhere.Count <= MaxSuggestions) { foreach (var verb in elsewhere) { Offer(nearness: Nearness.Elsewhere, verb: verb); } }
+        if ((accepting.Count <= MaxSuggestions) && !found.Any(predicate: static suggestion => (suggestion.Nearness < Nearness.Elsewhere))) { foreach (var verb in accepting) { Offer(nearness: Nearness.Related, verb: verb); } }
         // A word that is a namespace names its verbs, unless a verb itself has that name: world.go is after the verb that
         // goes somewhere, not the game of Go.
         if (!named && (words.Length == 1)) {
@@ -259,7 +248,6 @@ internal static class CommandNearestVerbs {
     private static Suggestion Family(string prefix, int count, Nearness nearness) => new(
         Key: prefix,
         Nearness: nearness,
-        PurposeWords: 0,
         Reads: true,
         Spoken: 0,
         Text: $"{prefix}.* ({count} verbs, `help {prefix}.`)"
@@ -280,13 +268,12 @@ internal static class CommandNearestVerbs {
     // The same segments, each in another number or misspelled where it differs.
     private static bool IsSlip(string[] segments, string[] parts) => ((segments.Length == parts.Length) &&
         segments.Zip(second: parts).All(predicate: static pair => (IsSameWord(left: pair.First, right: pair.Second) || IsMisspelled(meant: pair.Second, written: pair.First))));
-    // A misspelling is two neighbouring letters swapped, or one edit per three letters of the rule document refusals
-    // measure by: tighter than theirs, since a console's short words lie close together (rays, rate; bake, save). Words
-    // too short to tell a slip from another word (get, set) are never one.
+    // A misspelling is two neighbouring letters swapped, or one edit: tighter than DocumentNearestNames, since a
+    // console's short words lie close together (rays, rate; pipeline, timeline; federation, iteration). Words too short
+    // to tell a slip from another word (get, set) are never one.
     private static bool IsMisspelled(string written, string meant) {
         if (written.Length < 4) { return false; }
-        if (DocumentNearestNames.Distance(candidate: meant, name: written) is not { } edits) { return false; }
-        if (edits <= Math.Max(val1: 1, val2: (written.Length / 3))) { return true; }
+        if (DocumentNearestNames.Distance(candidate: meant, name: written) is <= 1) { return true; }
         var at = written.AsSpan().CommonPrefixLength(other: meant);
 
         return ((written.Length == meant.Length) && ((at + 1) < written.Length) && (written[at] == meant[at + 1]) && (written[at + 1] == meant[at]) &&

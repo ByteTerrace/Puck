@@ -31,12 +31,12 @@ public sealed class CommandNearestVerbLawTests {
     // Reading the tick, pinning a line to one, and running to one; never a verb that seeks or prices by it.
     [InlineData("world.tick", "world.rate world.at world.wait")]
     [InlineData("world.ticks", "world.rate world.at world.wait")]
-    // Stepping through the world's history and letting it step on; never a document field's step, or a patrol's.
-    [InlineData("world.step", "world.history world.wait")]
+    // Stepping through the world's history and letting it step on; never a patrol.
+    [InlineData("world.step", "world.row.step world.history world.wait")]
     // A namespace guessed as a plural word, then what reads the bodies a world holds.
     [InlineData("world.bodies", "body.* world.parked world.population")]
     // The verbs of that name, the one that lists them first; never the many that take the word in a clause.
-    [InlineData("world.instances", "world.instance.status world.instance.seats world.rate")]
+    [InlineData("world.instances", "world.instance.status world.instance.seats world.instance.stop world.instance.start")]
     [InlineData("world.seats", "world.instance.seats world.view.motion")]
     [InlineData("seat", "world.instance.seats world.view.motion")]
     // A keyword that leads another verb's form is answered as that form.
@@ -47,16 +47,20 @@ public sealed class CommandNearestVerbLawTests {
     [InlineData("world.row.get", "world.row")]
     [InlineData("world.state.cell.get", "world.state")]
     [InlineData("world.state.cell", "world.state world.state.cell.remove world.state.cell.set")]
-    [InlineData("world.state.body", "world.state body.state")]
-    // Only its purpose names the word.
+    [InlineData("world.state.body", "body.state world.state")]
+    // Only its purpose names the word, or a hyphenated verb/family holds it.
     [InlineData("world.journal", "world.status")]
     [InlineData("day", "gallery.time")]
     [InlineData("body.teleport", "body.pose")]
+    [InlineData("world.gpu", "world.gpu-timing world.view.pick")]
+    [InlineData("world.pipeline", "pipeline.*")]
+    [InlineData("world.federation", "world.links")]
+    [InlineData("world.clocks", "world.timeline")]
     // Nothing in the guessed namespace does it, and a verb of another says it does.
     [InlineData("world.teleport", "body.pose")]
     [InlineData("world.day", "gallery.time")]
-    // Of two purposes that speak the word as soon, the shorter is more about it.
-    [InlineData("input", "body.rig player.signal player.calibrate")]
+    // Of two purposes that speak the word as soon, the same order stays stable.
+    [InlineData("input", "body.rig player.calibrate player.signal")]
     // A first segment that is no namespace was a word too.
     [InlineData("channel.logical", "body.channels")]
     // The same name in another number or with a slip of the finger.
@@ -96,7 +100,7 @@ public sealed class CommandNearestVerbLawTests {
             actual: Ask(typed: "world.pause").Output,
             expected: "[wire.reject: unknown command 'world.pause' — nearest: world.rate pause [instance:<name>] (reads an instance's completed ticks, rate and state, or pauses and resumes it); `help <verb>` describes one]"
         );
-        Assert.Contains(actualString: Ask(typed: "world.tick").Output, expectedSubstring: "world.wait <ticks> | until <tick> (waits while the world steps on a number of fixed ticks, or until a condition holds)");
+        Assert.Contains(actualString: Ask(typed: "world.tick").Output, expectedSubstring: "world.wait <ticks> | until <tick> (waits while the world steps through a number of fixed ticks, or until a condition holds)");
         Assert.Contains(actualString: Ask(typed: "world.bodies").Output, expectedSubstring: "body.* (6 verbs, `help body.`)");
     }
 
@@ -237,17 +241,23 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb("player.signal", "Synthesizes one raw input signal", "<source> <press|release|value>");
             foreach (var game in (string[])["domino", "hearts", "klondike", "poker"]) { yield return Verb($"{game}.match", $"Starts a new match of {game} at a game station"); }
             yield return Verb("pipeline.step", "Pauses and advances exactly one pipeline frame by 1/60 second", "<name>");
+            yield return Verb("pipeline.time", "Reads the pipeline clock", "<name>");
             foreach (var accepting in (string[])["world.adjacencies", "world.attachments", "world.destinations", "world.grants", "world.placements", "world.portals"]) {
                 yield return Verb(accepting, $"Reports the {accepting["world.".Length..]} census", "[instance:<name>]");
             }
             yield return Verb("world.at", "Pins console lines to exact ticks of the boot world, so a script gives the same ticks on every run", "<tick>|+<ticks> [seat <1..4>] <console line>", "clear", "--json");
             yield return Verb("world.benchmark", "Plays a route through the running world in real time", "run <route> [at <tick>] [seats <n>]", "stop");
             yield return Verb("world.debug-view", "Shows one of the engine's debug views", "report [colliders|contacts]", "proximity [<tolerance-mm>] [band <m>]");
+            yield return Verb("world.flock", "Echoes each kit's authored local flock steering");
+            yield return Verb("world.gpu-timing", "Enables observational per-pass timestamps", "on|off|timeline|summary", "[on|off|summary] all");
             yield return Verb("world.history", "Deterministic time travel over a running world", "on [<seconds>] [instance:<name>]", "row [instance:<name>]", "seek <tick> [instance:<name>]", "step <±n> [instance:<name>]");
             yield return Verb("world.instance.seats", "Reports every local seat's occupancy for one named instance or, with no name, every one", "[<name>]");
             yield return Verb("world.instance.start", "Starts another world beside this one", "<name> <path>");
             yield return Verb("world.instance.status", "Reports every running world instance, or one by name", "[<name>]");
             yield return Verb("world.instance.stop", "Retires a running world instance and disposes what it owned", "<name>");
+            yield return Verb("world.iteration", "Reads how long each edit loop took to show in the presented frames", "[begin <name> [live]]");
+            yield return Verb("world.links", "Lists every authored adjacency row's federation link");
+            yield return Verb("world.looks", "Reports the LOOK census");
             yield return Verb("world.match", "Finds the rows a pattern matches", "<pattern> <row> [<attribute>]");
             yield return Verb("world.parked", "Reports every PARKED body");
             yield return Verb("world.patrol", "Walks a grid of its current level and reports, per point, what a view draws", "<x0> <z0> <x1> <z1> <step> [yawDegrees|-]");
@@ -262,14 +272,16 @@ public sealed class CommandNearestVerbLawTests {
             yield return Verb("world.state.cell.set", "Writes one cell of an already-declared row", "<row> <key> <value> [add]");
             yield return Verb("world.status", "Reports the live world definition and journal state");
             yield return Verb("world.text", "Reads the world text catalog", "[font]");
+            yield return Verb("world.timeline", "Reports authored clocks and their presentation readings", "hold|run <clock>", "at <clock> <engine-tick>", "rate <clock> <rate>");
             yield return Verb("world.view.motion", "Echoes how evenly a seat's view moves", "seat <n>");
+            yield return Verb("world.view.pick", "Requests or reads a presentation-only GPU pixel pick", "[<view-or-instance>] [<x> <y>]", "[<view-or-instance>] finding <id>");
             // A word this many purposes hold says nothing of which verb was meant.
             foreach (var lever in (string[])["bar", "boom", "dock", "focus", "frame", "hud", "lens", "orbit", "pane", "pointer", "theme"]) { yield return Verb($"world.{lever}-lever", $"Sets a seat's {lever}", "<value>"); }
             yield return Verb("world.window", "Reads or changes the host window's placement while the World runs", "size <width> <height>", "center");
             yield return CommandDefinition.WithWireArgs(
                 audience: CommandAudience.Anyone,
                 bindability: CommandBindability.Unbindable,
-                description: $"Waits while the world steps on a number of fixed ticks, or until a condition holds: {WaitForms.Spelling}.",
+                description: $"Waits while the world steps through a number of fixed ticks, or until a condition holds: {WaitForms.Spelling}.",
                 forms: WaitForms,
                 handler: static (_, args) => ((args.Count == 0) ? WaitForms.Refuse(args: in args) : ((args.Count == 1) && !args.Is(index: 0, value: "until")) ? CommandResult.None : WaitForms.Refuse(args: in args)),
                 name: "world.wait"
