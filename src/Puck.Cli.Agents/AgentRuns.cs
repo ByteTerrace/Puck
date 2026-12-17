@@ -16,7 +16,6 @@ namespace Puck.Cli.Agents;
 /// <param name="Extra">Further CLI arguments every turn passes.</param>
 public sealed record AgentStartRequest(string Cli, string Worktree, string Prompt, string? Model = null, string? Effort = null, string? Id = null,
     int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null);
-
 /// <summary>
 /// The operations on agent runs that <c>puck agents</c> and the Operator's <c>puck_agent_*</c> tools share: start a run,
 /// read its status, wait for its turn to end, continue it, relay it, stop it, list, report and prune runs. A run's state
@@ -38,6 +37,7 @@ public sealed class AgentRuns {
     public const int RecentRuns = 8;
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromSeconds(seconds: 30);
+
     private readonly AgentChanges m_changes;
     private readonly TimeProvider m_clock;
     private readonly IAgentLauncher m_launcher;
@@ -76,7 +76,6 @@ public sealed class AgentRuns {
         if ((id is not null) && Store.Exists(id: id)) { return $"a run named {id} already exists; name another or continue it with send."; }
         return null;
     }
-
     /// <summary>Starts a run: records it, claims its first turn, writes its prompt and starts the supervisor that runs it.</summary>
     /// <param name="request">The run.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
@@ -104,6 +103,7 @@ public sealed class AgentRuns {
             if (AgentCli.Named(name: request.Cli) is not { } cli) { return AgentAnswer.Refuse(why: AgentRefusals.UnknownCli(name: request.Cli)); }
             if (Admit(cli: cli, id: request.Id) is { } refused) { return AgentAnswer.Refuse(why: refused); }
             using var chain = await m_relays.HoldAsync(cancellationToken: cancellationToken, run: source).ConfigureAwait(continueOnCapturedContext: false);
+
             if (await m_relays.RequestAsync(cancellationToken: cancellationToken, cli: cli, request: request, source: source).ConfigureAwait(continueOnCapturedContext: false) is { } why) {
                 return AgentAnswer.Refuse(why: why);
             }
@@ -125,6 +125,7 @@ public sealed class AgentRuns {
 
         if (Store.Run(id: id) is not { } run) { return null; }
         using var chain = await m_relays.HoldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+
         return await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Waits for the leg a run's relay starts once the run's turn has ended: until that leg's first turn is claimed,
@@ -164,7 +165,7 @@ public sealed class AgentRuns {
             if (last == 0) { return AgentAnswer.Refuse(why: AgentRefusals.NoTurn(id: id)); }
             if (m_turns.IsRunning(run: run)) { return AgentAnswer.Refuse(why: $"turn {last} of {id} is still running; wait for it or stop it first."); }
             if (!Directory.Exists(path: run.Worktree)) { return AgentAnswer.Refuse(why: AgentRefusals.MissingWorktree(path: run.Worktree)); }
-            var session = Enumerable.Range(start: 1, count: last).Select(selector: turn => m_turns.Reading(number: turn, run: run).Session).FirstOrDefault(predicate: static found => (found is not null));
+            var session = Enumerable.Range(count: last, start: 1).Select(selector: turn => m_turns.Reading(number: turn, run: run).Session).FirstOrDefault(predicate: static found => (found is not null));
 
             if (session is null) { return AgentAnswer.Refuse(why: $"{id} never reported a session to continue; start a new run instead."); }
             // The end can already be visible while the supervisor is still on its way here. Never let a new
@@ -206,8 +207,8 @@ public sealed class AgentRuns {
                 ).ConfigureAwait(continueOnCapturedContext: false)) {
                 // The end is recorded before the process records are read, and the supervisor reads the end after writing the
                 // process record, so a stop racing the agent's start is seen by one of the two.
-                if (Store.Supervisor(id: id, turn: turn) is { } supervisor) { AgentProcesses.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
-                if (Store.Process(id: id, turn: turn) is { } agent) { AgentProcesses.Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
+                if (Store.Supervisor(id: id, turn: turn) is { } supervisor) { RecordedProcess.Kill(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks); }
+                if (Store.Process(id: id, turn: turn) is { } agent) { RecordedProcess.Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
                 // The supervisor that would have settled the turn is gone: a queued relay holds here, so the caller can ask again.
                 await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
             }
@@ -218,8 +219,7 @@ public sealed class AgentRuns {
     }
     /// <summary>Follows the whole relay from any leg until it needs its caller or the optional wait expires.</summary>
     public Task<AgentRelayResult> WaitRelayAsync(string id, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
-        new AgentRelayWait(store: Store.ForWait(), clock: m_clock).WaitAsync(id: id, timeout: timeout, cancellationToken: cancellationToken);
-
+        new AgentRelayWait(store: Store.ForWait(), clock: m_clock).WaitAsync(cancellationToken: cancellationToken, id: id, timeout: timeout);
     /// <summary>Waits for a run's latest turn to end, or for <paramref name="timeout"/>, on the runs' clock.</summary>
     /// <param name="id">The run.</param>
     /// <param name="timeout">How long to wait; <see langword="null"/> waits until the turn ends.</param>
@@ -324,7 +324,6 @@ public sealed class AgentRuns {
         ((AgentRunStore.IsValidId(id: id) && Directory.Exists(path: Store.RunDirectory(id: id)))
             ? Store.HoldAsync(cancellationToken: cancellationToken)
             : Task.FromResult<FileStream?>(result: null));
-
     // A run's name and its CLI, judged before anything is recorded.
     private string? Admit(AgentCli cli, string? id) {
         if ((id is not null) && !AgentRunStore.IsValidId(id: id)) { return AgentRefusals.InvalidId(id: id); }
@@ -374,6 +373,7 @@ public sealed class AgentRuns {
         using var chain = ((handoff is null)
             ? await m_relays.HoldAsync(cancellationToken: CancellationToken.None, run: run).ConfigureAwait(continueOnCapturedContext: false)
             : null);
+
         if (handoff is not null) { m_relays.QueueFollowingLeg(relay: handoff.Relay); }
         return await LaunchAsync(
             cancellationToken: cancellationToken,
@@ -393,7 +393,7 @@ public sealed class AgentRuns {
         }
         try {
             await m_launcher.LaunchAsync(run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is Win32Exception or IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is Win32Exception or IOException or UnauthorizedAccessException)) {
             var why = $"the supervisor did not start: {exception.Message}";
 
             await TryEndAsync(cancellationToken: cancellationToken, detail: why, reason: AgentEndReason.NotStarted, run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);

@@ -19,60 +19,34 @@ public static partial class DeclarationsCommand {
     /// <param name="relativeTo">The base of returned file paths.</param>
     /// <returns>Each declared type's source path and simple name.</returns>
     public static IReadOnlyList<(string Path, string Name)> ReadTypes(IReadOnlyList<string> files, string relativeTo) {
-        var options = new DeclarationsOptions {
-            Attribute = null,
-            Base = null,
-            Exclude = [],
-            Include = [],
-            Json = false,
-            Kinds = AnalysisKinds.TypeKinds,
-            Members = false,
-            Name = null,
-            Quiet = false,
-            Roots = [],
-        };
-
-        return [.. DeclarationsWalker.Collect(corpus: SourceCorpus.Parse(files: files, relativeTo: relativeTo), options: options)
+        return [.. DeclarationsWalker.Collect(corpus: SourceCorpus.Parse(files: files, relativeTo: relativeTo), query: new DeclarationsQuery { Kinds = AnalysisKinds.TypeKinds })
             .Select(selector: static record => (record.Path, record.SimpleName!))];
     }
 
-    private static int Run(
+    private static async Task<int> RunAsync(
         string? attribute,
         string? baseFragment,
         bool contains,
         string[] exclude,
         bool ignoreCase,
         string[] include,
+        bool inProcess,
         bool json,
         string? kind,
         bool members,
         string? name,
         bool quiet,
-        string[] roots) {
+        string[] roots,
+        CancellationToken cancellationToken) {
         if (AnalysisKinds.Parse(absent: AnalysisKinds.TypeKinds, namespaces: false, raw: kind, verb: "declarations") is not { } kinds) {
             return CliExit.Refused;
         }
 
-        var options = new DeclarationsOptions {
-            Attribute = attribute,
-            Base = baseFragment,
-            Contains = contains,
-            Exclude = [.. exclude.Select(selector: static glob => new CliGlob(glob: glob))],
-            IgnoreCase = ignoreCase,
-            Include = [.. include.Select(selector: static glob => new CliGlob(glob: glob))],
-            Json = json,
-            Kinds = kinds,
-            Members = members,
-            Name = name,
-            Quiet = quiet,
-            Roots = roots,
-        };
-
         var files = FileWalk.Enumerate(
             verb: "declarations",
-            roots: options.Roots,
-            include: options.Include,
-            exclude: options.Exclude,
+            roots: roots,
+            include: [.. include.Select(selector: static glob => new CliGlob(glob: glob))],
+            exclude: [.. exclude.Select(selector: static glob => new CliGlob(glob: glob))],
             extension: ".cs",
             onMissing: missing => {
                 if ((name is null) && BareIdentifier().IsMatch(input: missing)) {
@@ -87,19 +61,22 @@ public static partial class DeclarationsCommand {
             return CliExit.Refused;
         }
 
-        var corpus = SourceCorpus.Parse(
-            files: files,
-            relativeTo: Directory.GetCurrentDirectory()
-        );
+        var start = Directory.GetCurrentDirectory();
 
-        return AnalysisEmitter.Emit(
-            records: DeclarationsWalker.Collect(
-                corpus: corpus,
-                options: options
-            ),
-            json: options.Json,
-            quiet: options.Quiet
-        );
+        // The service of the checkout the question is asked in reads the files; outside one, this process does.
+        return (await CodeQueries.AskAsync(cancellationToken: cancellationToken, inProcess: inProcess, query: new CodeQuery(AllowPartial: true, Base: start, Configuration: "Release", Solution: (CodeQueries.SolutionAbove(start: start) ?? Path.Combine(path1: start, path2: "none.csproj"))) {
+            Declarations = new DeclarationsQuery {
+                Attribute = attribute,
+                Base = baseFragment,
+                Contains = contains,
+                Files = files,
+                IgnoreCase = ignoreCase,
+                Json = json,
+                Kinds = kinds,
+                Members = members,
+                Name = name,
+            },
+        })).Write(quiet: quiet, verb: "declarations");
     }
 
     public static Command Create() {
@@ -109,6 +86,7 @@ public static partial class DeclarationsCommand {
         var excludeOption = new Option<string[]>(name: "--not") { DefaultValueFactory = static _ => [], Description = "Exclude glob (repeatable; a glob with no '/' matches a file OR directory basename)." };
         var ignoreCaseOption = new Option<bool>(name: "--ignore-case") { Description = "Match --name case-insensitively." };
         var includeOption = new Option<string[]>(name: "--glob") { DefaultValueFactory = static _ => [], Description = "Include glob (repeatable; a glob with no '/' matches the basename)." };
+        var inProcessOption = CodeQueries.InProcessOption();
         var jsonOption = CliOptions.Json();
         var kindOption = new Option<string?>(name: "--kind") { Description = $"Comma-separated kinds, as references takes them: {AnalysisKinds.Known(namespaces: false)}; type and member name every kind of each. Absent means type." };
         var membersOption = new Option<bool>(name: "--members") { Description = "List members inside each type (implied by a member --kind)." };
@@ -130,6 +108,7 @@ public static partial class DeclarationsCommand {
             excludeOption,
             ignoreCaseOption,
             includeOption,
+            inProcessOption,
             jsonOption,
             kindOption,
             membersOption,
@@ -164,13 +143,15 @@ public static partial class DeclarationsCommand {
 
             Exit codes: 0 found, 1 nothing found, 2 usage error.
             """);
-        command.SetAction(action: parseResult => Run(
+        command.SetAction(action: (parseResult, cancellationToken) => RunAsync(
             attribute: parseResult.GetValue(option: attributeOption),
             baseFragment: parseResult.GetValue(option: baseOption),
+            cancellationToken: cancellationToken,
             contains: parseResult.GetValue(option: containsOption),
             exclude: parseResult.GetRequiredValue(option: excludeOption),
             ignoreCase: parseResult.GetValue(option: ignoreCaseOption),
             include: parseResult.GetRequiredValue(option: includeOption),
+            inProcess: parseResult.GetValue(option: inProcessOption),
             json: parseResult.GetValue(option: jsonOption),
             kind: parseResult.GetValue(option: kindOption),
             members: parseResult.GetValue(option: membersOption),
