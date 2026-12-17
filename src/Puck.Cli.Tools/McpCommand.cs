@@ -338,7 +338,7 @@ public static class McpCommand {
     private static Action<CliBuildFailedException, BuildArtifact> Stale(CliSources sources) => (error, last) =>
         Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {sources.Checkout} does not build {sources.ProjectFile} ({error.FirstError}); serving its last build {last.Key}.");
 
-    // Activation and connection run under the front's gate. Hold the selected build until its worker
+    // The front gives one activation at a time its turn, connection included. Hold the selected build until its worker
     // has pinned itself, including the gap between choosing a version and starting the process.
     private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
         using var activation = new FrontActivation(checkout: checkout);
