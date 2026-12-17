@@ -276,11 +276,11 @@ public static class AgentsCommand {
             Use: puck agents stats [--runs] [--json]
             Reads every run in the store. Each run is counted under the model its CLI's stream reported running
             (Claude Code's and Antigravity's do; Codex's does not), else the one it was asked for, else default;
-            and under the effort it was asked for, or default. Tokens are the CLI's own counts, cache reads included. A run's changes are the commits and lines
-            from its start to the start of the next run in its worktree (or its head); "taken over after" counts
-            the runs some later run in the same worktree followed, and how many lines that later run changed; a
-            converged leg is a relay leg that ended succeeded without a commit. It recommends nothing and reads no
-            quota.
+            and under the effort it was asked for, or default. Tokens are the CLI's own counts, cache reads
+            included. Changes run from the starting commit to the recorded end commit, falling back to the
+            next run's start in that worktree or HEAD. Group totals exclude overlapping runs. The count of
+            lines changed after a run excludes pairs where either run shared its worktree. A converged leg
+            is a relay leg that succeeded without a commit.
             Exit codes: 0 printed; 2 refused (not in a git repository).
             """);
         command.SetAction(action: async (result, cancellationToken) => {

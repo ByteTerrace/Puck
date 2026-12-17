@@ -88,22 +88,32 @@ public sealed class AgentRunStatsLawTests {
         Assert.Null(one["followedBy"]);
     }
 
-    [Fact]
-    public async Task A_runs_followedBy_counts_its_successors_changes_up_to_its_own_end_commit() {
+    [Theory]
+    [InlineData(null)]
+    [InlineData("one")]
+    [InlineData("two")]
+    public async Task FollowedBy_reports_the_successors_changes_but_totals_exclude_either_run_sharing_the_worktree(string? shared) {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
 
+        async Task ShareWorktreeAsync() {
+            StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "side", Worktree: checkout.Root, Prompt: "Look around."), cancellationToken: Token));
+            StandInLauncher.End(store: store, id: "side");
+        }
+
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "baseline");
         StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        if (shared == "one") { await ShareWorktreeAsync(); }
         checkout.Write(name: "file", text: "fixed");
         var firstEnd = checkout.Commit(message: "fix it");
 
         File.WriteAllText(path: store.EventsOf(id: "one", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
         Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: "exited", ExitCode: 0, Detail: null, EndCommit: firstEnd)));
         StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        if (shared == "two") { await ShareWorktreeAsync(); }
         checkout.Write(name: "file", text: "refined");
         var secondEnd = checkout.Commit(message: "refine it");
 
@@ -119,6 +129,27 @@ public sealed class AgentRunStatsLawTests {
 
         Assert.Equal((1, 2), (two["commits"]!.GetValue<int>(), two["linesChanged"]!.GetValue<int>()));
         Assert.Equal(("two", 1, 2), (one["followedBy"]!["id"]!.GetValue<string>(), one["followedBy"]!["commits"]!.GetValue<int>(), one["followedBy"]!["linesChanged"]!.GetValue<int>()));
-        Assert.Equal(2, claude["linesChangedAfter"]!.GetValue<int>());
+        Assert.Equal(1, claude["followedRuns"]!.GetValue<int>());
+        Assert.Equal((shared is null) ? 2 : 0, claude["linesChangedAfter"]!.GetValue<int>());
+    }
+
+    [Fact]
+    public async Task The_group_median_interpolates_the_two_middle_durations() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System);
+
+        foreach (var minutes in new[] { 9, 1, 5, 2 }) {
+            var id = $"r-{minutes}";
+            var start = DateTimeOffset.UnixEpoch.AddHours(hours: minutes);
+
+            Assert.True(store.TryCreate(run: scratch.Run(id: id) with { CreatedUtc = start }));
+            File.WriteAllText(path: store.PromptOf(id: id, turn: 1), contents: "Work.");
+            Assert.True(store.TryWriteTurn(id: id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: start, Session: null, TimeoutMinutes: null, SupervisorId: 1, SupervisorStartTicks: 1, Detached: true)));
+            Assert.True(store.TryWriteEnd(id: id, turn: 1, end: new AgentEndRecord(EndedUtc: start.AddMinutes(minutes: minutes), Reason: "stopped", ExitCode: null, Detail: null)));
+        }
+        var group = Group(report: await runs.StatsAsync(cancellationToken: Token), cli: "claude");
+
+        Assert.Equal(3.5, group["medianMinutes"]!.GetValue<double>());
     }
 }

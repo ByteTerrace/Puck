@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 
+using Puck.Maths;
+
 namespace Puck.Cli.Agents;
 
 public sealed partial class AgentRuns {
@@ -17,6 +19,7 @@ public sealed partial class AgentRuns {
         var records = store.Ids().Select(selector: id => store.Run(id: id)).OfType<AgentRunRecord>().ToList();
         var rows = new List<JsonObject>();
         var ownById = new Dictionary<string, (int Commits, int Lines)?>(comparer: StringComparer.Ordinal);
+        var shared = new HashSet<string>(comparer: StringComparer.Ordinal);
         var followUps = new List<(JsonObject Row, AgentRunRecord After)>();
 
         foreach (var run in records) {
@@ -50,7 +53,7 @@ public sealed partial class AgentRuns {
                 ["relayOf"] = run.RelayOf,
                 ["state"] = state,
                 ["turns"] = turns,
-                ["minutes"] = Math.Round(digits: 1, value: minutes),
+                ["minutes"] = minutes,
                 ["inputTokens"] = input,
                 ["outputTokens"] = output,
                 ["commits"] = own?.Commits,
@@ -61,6 +64,7 @@ public sealed partial class AgentRuns {
             };
 
             ownById[run.Id] = own;
+            if (overlapped) { shared.Add(item: run.Id); }
             if (after is not null) { followUps.Add(item: (row, after)); }
             rows.Add(item: row);
         }
@@ -72,12 +76,15 @@ public sealed partial class AgentRuns {
         var groups = new JsonArray();
 
         foreach (var group in rows.GroupBy(keySelector: static row => (Cli: row["cli"]!.GetValue<string>(), Model: row["model"]!.GetValue<string>(), Effort: row["effort"]!.GetValue<string>())).OrderBy(keySelector: static group => group.Key.Cli, comparer: StringComparer.Ordinal).ThenBy(keySelector: static group => group.Key.Model, comparer: StringComparer.Ordinal)) {
-            var minutes = group.Select(selector: static row => row["minutes"]!.GetValue<double>()).Order().ToList();
+            var minutes = group.Select(selector: static row => row["minutes"]!.GetValue<double>()).Order().ToArray();
             var states = new JsonObject();
 
             foreach (var byState in group.GroupBy(keySelector: static row => row["state"]!.GetValue<string>()).OrderBy(keySelector: static byState => byState.Key, comparer: StringComparer.Ordinal)) { states[byState.Key] = byState.Count(); }
             var followed = group.Where(predicate: static row => (row["followedBy"] is JsonObject)).ToList();
             var alone = group.Where(predicate: static row => (row["sharedWorktree"]?.GetValue<bool>() is not true)).ToList();
+            // Keep every successor on the individual rows, but only attribute changes across an unshared pair.
+            var successors = alone.Select(selector: static row => row["followedBy"]).OfType<JsonObject>()
+                .Where(predicate: next => !shared.Contains(item: next["id"]!.GetValue<string>()));
 
             groups.Add(item: new JsonObject {
                 ["cli"] = group.Key.Cli,
@@ -85,17 +92,18 @@ public sealed partial class AgentRuns {
                 ["effort"] = group.Key.Effort,
                 ["runs"] = group.Count(),
                 ["states"] = states,
-                ["medianMinutes"] = ((minutes.Count == 0) ? 0 : Math.Round(digits: 1, value: minutes[minutes.Count / 2])),
+                ["medianMinutes"] = Math.Round(digits: 1, value: OrderStatistics.Quantile(ascending: minutes, fraction: 0.5)),
                 ["inputTokens"] = group.Sum(selector: static row => row["inputTokens"]!.GetValue<long>()),
                 ["outputTokens"] = group.Sum(selector: static row => row["outputTokens"]!.GetValue<long>()),
                 ["commits"] = alone.Sum(selector: static row => (row["commits"]?.GetValue<int>() ?? 0)),
                 ["linesChanged"] = alone.Sum(selector: static row => (row["linesChanged"]?.GetValue<int>() ?? 0)),
                 ["sharedWorktreeRuns"] = (group.Count() - alone.Count),
                 ["followedRuns"] = followed.Count,
-                ["linesChangedAfter"] = followed.Sum(selector: static row => (row["followedBy"]?["linesChanged"]?.GetValue<int>() ?? 0)),
+                ["linesChangedAfter"] = successors.Sum(selector: static next => (next["linesChanged"]?.GetValue<int>() ?? 0)),
                 ["convergedLegs"] = group.Count(predicate: static row => (row["converged"]?.GetValue<bool>() is true)),
             });
         }
+        foreach (var row in rows) { row["minutes"] = Math.Round(digits: 1, value: row["minutes"]!.GetValue<double>()); }
         return new JsonObject { ["store"] = store.Root, ["runs"] = new JsonArray([.. rows]), ["groups"] = groups };
     }
 

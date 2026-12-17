@@ -53,7 +53,8 @@ leg receives forwarded arguments.
 with states, time, each CLI's own token counts, commits and lines, the next
 run in the worktree and converged legs. Changes end at the supervisor's
 `AgentEndRecord.EndCommit`. Runs whose spans overlap in one worktree are flagged
-and left out of change totals.
+and left out of change totals. `linesChangedAfter` counts a successor's
+changes only when neither run shared its worktree.
 
 ## Turn lifetime
 

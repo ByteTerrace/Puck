@@ -6430,6 +6430,9 @@ running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
 `groups` sums runs by CLI, model and effort: `runs`, `states`, `medianMinutes`,
 tokens, `commits` and `linesChanged` over runs that did not share a worktree,
 `sharedWorktreeRuns`, `followedRuns`, `linesChangedAfter` and `convergedLegs`.
+The median uses unrounded durations and averages the two middle values
+for an even group. `followedRuns` counts every run with a successor.
+`linesChangedAfter` excludes pairs where either run shared its worktree.
 Text output prints one line per group, and with `--runs` one per run.
 
 Exit codes: **0** printed; **2** refused (outside a git repository).
