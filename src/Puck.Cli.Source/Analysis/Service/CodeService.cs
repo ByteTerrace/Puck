@@ -135,7 +135,11 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
             m_holding = CodeServiceHolding.Compiled;
             if (m_warming.IsCompleted && CodeServiceLifetime.MayWarm(limit: limit, strained: strained, warm: m_warm)) {
-                m_warming = Task.Run(cancellationToken: m_stop.Token, function: () => m_analysis.WarmAsync(cancellationToken: m_stop.Token, jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4))));
+                m_warming = Task.Run(cancellationToken: m_stop.Token, function: () => {
+                    // First what the answer made, which a service that is ended early would lose.
+                    m_analysis.Settle();
+                    return m_analysis.WarmAsync(cancellationToken: m_stop.Token, jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)));
+                });
             }
         }
     }
