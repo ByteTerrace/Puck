@@ -100,7 +100,7 @@ public static class CliOptions {
                 name: name,
                 result: result,
                 whole: true
-            ) ?? defaultValue ?? default),
+            ) ?? (defaultValue ?? default)),
             Description = description,
         };
 
@@ -155,6 +155,7 @@ public static class CliOptions {
 
         return option;
     }
+
     // The one number parser every count and amount shares: invariant culture, finite, inside its bounds. A refusal is
     // an error on the result, so the parser reports it as a usage error and nothing reads a value that failed.
     private static T? ParseNumber<T>(ArgumentResult result, string name, T minimum, T? maximum, bool whole) where T : struct, INumber<T> {
@@ -187,6 +188,7 @@ public static class CliOptions {
 
         return null;
     }
+
     /// <summary>Creates a text option whose value names something (a holder, a lane, a symbol, a channel): a blank value,
     /// or one spanning several lines, is a usage error at parse time.</summary>
     /// <param name="name">The option's name.</param>
@@ -213,6 +215,7 @@ public static class CliOptions {
         ),
         Description = description,
     };
+
     private static string? ParseName(ArgumentResult result, string name) {
         if (result.Tokens.Count == 0) {
             return null;
@@ -232,6 +235,7 @@ public static class CliOptions {
 
         return token;
     }
+
     /// <summary>Refuses, at parse time, any invocation of <paramref name="command"/> that passes more than one of
     /// <paramref name="options"/>. It reads only whether each option was typed, never a value, so it can never read a
     /// value that failed to parse.</summary>
@@ -323,3 +327,8 @@ public sealed class CliForwardedArgument(string name) : Argument<string[]>(name:
     /// <summary>Gets whether every token of the argument must follow a literal <c>--</c>.</summary>
     public bool AfterSeparator { get; init; }
 }
+/// <summary>A repeatable option whose value is arbitrary text, including option spellings.
+/// Each occurrence consumes one token, so the following tokens still get normal option checks.</summary>
+/// <param name="name">Canonical option name.</param>
+/// <param name="aliases">Other option spellings.</param>
+public sealed class CliVerbatimOption(string name, params string[] aliases) : Option<string[]>(name: name, aliases: aliases);

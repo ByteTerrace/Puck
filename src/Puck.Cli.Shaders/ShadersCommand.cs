@@ -28,6 +28,9 @@ public static class ShadersCommand {
         }.Concat(second: composed).OrderBy(keySelector: static subcommand => subcommand.Name, comparer: StringComparer.Ordinal)) {
             command.Subcommands.Add(item: subcommand);
         }
+
+        _ = command.HintSubcommand(hint: "To check generated shader includes, run 'puck generate shaders --check'.", foreignSubcommands: "check");
+
         return command;
     }
 }

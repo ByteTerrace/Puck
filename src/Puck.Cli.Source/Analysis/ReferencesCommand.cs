@@ -348,6 +348,7 @@ public static class ReferencesCommand {
     // A stable identity key for a definition, used to tell two same-position records apart.
     private static string Identity(ISymbol symbol) =>
         (symbol.GetDocumentationCommentId() ?? symbol.ToDisplayString());
+
     // A symbol's kind in the analysis verbs' one vocabulary (AnalysisKinds): what its records print and what --kind
     // holds it to, decided on the found symbol rather than inside the search.
     internal static string KindOf(ISymbol symbol) => symbol switch {
@@ -364,6 +365,7 @@ public static class ReferencesCommand {
         IEventSymbol => "event",
         _ => "method",
     };
+
     // Whether a reference location sits inside XML documentation. `<see cref="..."/>` targets come back
     // as ordinary reference locations — neither implicit nor candidate — so a symbol whose only inbound
     // references are documentation crefs is not actually used by any code.
@@ -379,6 +381,7 @@ public static class ReferencesCommand {
 
         return (token.Parent?.FirstAncestorOrSelf<DocumentationCommentTriviaSyntax>() is not null);
     }
+
     // The --relation words, each the relation column its records print.
     private static readonly IReadOnlyDictionary<string, ReferencesMode> Relations = new Dictionary<string, ReferencesMode>(comparer: StringComparer.Ordinal) {
         ["decl"] = ReferencesMode.Declarations,
@@ -619,6 +622,13 @@ public static class ReferencesCommand {
         relationOption.AcceptOnlyFromAmong(values: [.. Relations.Keys.Order(comparer: StringComparer.Ordinal)]);
         CliOptions.Exclusive(command, projectOption, solutionOption);
         CliOptions.Exclusive(command, jsonOption, quietOption);
+        _ = command.HintOption(hint: "Pass the symbol name positionally, as in 'puck references WorldPlacement'. To narrow the scope, add '--project <file.csproj>'.", foreignOptions: ["--symbol", "--name"]);
+        _ = command.HintOption(hint: "References has no result cap. Drop the option and its count.", foreignOptions: ["-M", "--limit"]);
+        _ = command.HintOption(hint: "references has no count mode; pass '--json' to process records.", foreignOptions: "--count");
+        _ = command.Examples(
+            "puck references FileWalk --project src/Puck.Cli.Source/Puck.Cli.Source.csproj --no-doc",
+            "puck references WorldPlacement --kind type"
+        );
         command.Detail(detail: """
             Output is `path:line:col <relation> <kind> <resolved definition>`, grouped by
             definition and sorted by position within a group: each matched declaration's `decl`

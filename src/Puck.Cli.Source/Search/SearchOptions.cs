@@ -32,10 +32,16 @@ internal sealed class SearchOptions {
     public bool FilesOnly { get; private set; }
     public bool FilesWithMatches { get; private set; }
     public bool IgnoreCase { get; private set; }
+    public bool InvertMatch { get; private set; }
     public bool Literal { get; private set; }
-    public string? Pattern { get; private set; }
+    public int? MaxCount { get; private set; }
+    public bool OnlyMatching { get; private set; }
+
+    public IReadOnlyList<string> Patterns { get; private set; } = [];
+
     public bool Quiet { get; private set; }
     public bool Span { get; private set; }
+    public bool WordRegexp { get; private set; }
 
     public List<CliGlob> Exclude { get; } = [];
     public List<CliGlob> Include { get; } = [];
@@ -44,8 +50,8 @@ internal sealed class SearchOptions {
     public List<string> Paths { get; } = [];
 
     // Builds the options from the parsed command line. `after`/`before`/`context` are null when their flag is absent,
-    // so -C supplies whichever side -A/-B did not name. `operands` is the positional run: the pattern followed by the
-    // paths, or paths only under --files.
+    // so -C supplies whichever side -A/-B did not name. `operands` is the positional run: the pattern (when neither
+    // --files nor -e/--regexp was passed) followed by the paths, or paths only under --files or -e/--regexp.
     public static SearchOptions Create(
         int? after,
         int? before,
@@ -56,13 +62,24 @@ internal sealed class SearchOptions {
         bool filesWithMatches,
         bool ignoreCase,
         string[] include,
+        bool invertMatch,
         bool literal,
+        int? maxCount,
         int maxResults,
         bool noLineNumbers,
+        bool onlyMatching,
         string[] operands,
         bool quiet,
-        bool span
+        string[] regexps,
+        bool span,
+        bool wordRegexp
     ) {
+        var hasExplicitPatterns = (regexps.Length > 0);
+        IReadOnlyList<string> patterns = (filesOnly
+            ? []
+            : (hasExplicitPatterns
+                ? regexps
+                : ((operands.Length > 0) ? [operands[0]] : [])));
         var options = new SearchOptions {
             After = ((after ?? context) ?? 0),
             Before = ((before ?? context) ?? 0),
@@ -70,14 +87,16 @@ internal sealed class SearchOptions {
             FilesOnly = filesOnly,
             FilesWithMatches = filesWithMatches,
             IgnoreCase = ignoreCase,
+            InvertMatch = invertMatch,
             LineNumbers = !noLineNumbers,
             Literal = literal,
+            MaxCount = maxCount,
             MaxResults = maxResults,
-            Pattern = ((filesOnly || (operands.Length == 0))
-            ? null
-            : operands[0]),
+            OnlyMatching = onlyMatching,
+            Patterns = patterns,
             Quiet = quiet,
             Span = span,
+            WordRegexp = wordRegexp,
         };
 
         foreach (var glob in include) {
@@ -88,8 +107,8 @@ internal sealed class SearchOptions {
             options.Exclude.Add(item: new CliGlob(glob: glob));
         }
 
-        // --files consumes no pattern, so every operand is a path; otherwise the paths start after it.
-        for (var index = (filesOnly
+        // --files and -e/--regexp consume no positional pattern, so every operand is a path; otherwise paths start after it.
+        for (var index = ((filesOnly || hasExplicitPatterns)
             ? 0
             : 1
         ); (index < operands.Length); index++) {

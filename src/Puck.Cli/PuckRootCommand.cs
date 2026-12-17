@@ -49,12 +49,14 @@ public static class PuckRootCommand {
     /// <returns>The root command: its verbs in ordinal name order, its help naming the tool <see cref="CliHelp.ToolName"/>,
     /// and every action guarded by <see cref="CliExit.Guard"/>.</returns>
     public static RootCommand Create(TimeProvider clock) => Create(clock: clock, schemaBootstrap: SchemaBootstrap.IsBootstrap);
+
     // The verbs installed extensions provide, which the root lists whether or not one is installed. Only an invocation of
     // one composes the installation: building the tree for any other verb loads no extension, so an installation no verb
     // reads can never break one.
     private static readonly (string Name, string Extension, string Description)[] ExtensionVerbs = [
         ("azure", "Puck.Cli.Azure", "Build, deploy, publish and verify the Azure production; provided by the Puck.Cli.Azure extension."),
     ];
+
     // An extension verb: its own command when the invocation names it and its extension is installed, otherwise one that
     // refuses with the reason it is unavailable.
     private static Command ExtensionVerb((string Name, string Extension, string Description) verb, string? invoked, TimeProvider clock) {
@@ -79,6 +81,7 @@ public static class PuckRootCommand {
             }
         };
     }
+
     /// <summary>The verbs whose measured commands <c>puck measure</c> runs: every timed bench lane, and the sweep.</summary>
     /// <returns>The verbs, made afresh.</returns>
     public static IEnumerable<Command> MeasuredCommands() => [BenchRunner.Create(), SweepCommand.Create()];
@@ -151,8 +154,12 @@ public static class PuckRootCommand {
 
         var root = CliRoot.Compose(
             description: "The Puck developer CLI: every repository operation is a verb here.",
+            retired: (schemaBootstrap ? null : PuckRetiredVerbs.All),
             verbs: verbs
         );
+
+        _ = root.HintSubcommand(hint: "Use 'puck --help' or 'puck <verb> --help'.", foreignSubcommands: "help");
+        _ = root.HintSubcommand(hint: "Did you mean 'puck format'?", foreignSubcommands: "fmt");
 
         root.Options.OfType<VersionOption>().Single().Action = new RevisionVersionAction();
 

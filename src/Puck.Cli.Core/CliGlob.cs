@@ -11,19 +11,24 @@ public sealed class CliGlob {
 
     public bool BasenameOnly { get; }
 
-    public CliGlob(string glob) {
+    /// <summary>Compiles a glob pattern against the search regex engine.</summary>
+    /// <param name="glob">The glob pattern (<c>*</c>, <c>?</c>, <c>**/</c>, <c>**</c>).</param>
+    /// <param name="ignoreCase">Whether matching is case-insensitive.</param>
+    public CliGlob(string glob, bool ignoreCase = false) {
         var normalized = Puck.Abstractions.PuckPaths.Slashed(path: glob);
+        var options = ResharpOptions.HighThroughputDefaults;
 
+        options.IgnoreCase = ignoreCase;
         BasenameOnly = !normalized.Contains(value: '/');
         m_regex = new Regex(
             pattern: GlobToRegex(glob: normalized),
-            options: ResharpOptions.HighThroughputDefaults
+            options: options
         );
     }
 
-    // Anchored whole-string translation. `**` -> any (incl. '/'), `*` -> any run except '/',
-    // `?` -> one non-'/'. Every other char is a literal, escaping the engine's metacharacters
-    // (which include _ & ~ on top of the usual set).
+    // Anchored whole-string translation. `**/` -> zero or more directories, `**` -> any (incl. '/'),
+    // `*` -> any run except '/', `?` -> one non-'/'. Every other char is a literal, escaping the engine's
+    // metacharacters (which include _ & ~ on top of the usual set).
     private static string GlobToRegex(string glob) {
         var sb = new StringBuilder(value: "^");
         var i = 0;
@@ -36,8 +41,16 @@ public sealed class CliGlob {
                     ((i + 1) < glob.Length) &&
                     (glob[(i + 1)] == '*')
                 ) {
-                    sb.Append(value: ".*");
-                    i += 2;
+                    if (
+                        ((i + 2) < glob.Length) &&
+                        (glob[(i + 2)] == '/')
+                    ) {
+                        sb.Append(value: "(?:.*/)?");
+                        i += 3;
+                    } else {
+                        sb.Append(value: ".*");
+                        i += 2;
+                    }
                 } else {
                     sb.Append(value: "[^/]*");
                     i++;
