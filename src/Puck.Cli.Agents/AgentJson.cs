@@ -30,6 +30,8 @@ public static class AgentJson {
     /// <param name="indented">Whether to indent it, or write it on one line.</param>
     /// <returns>The JSON.</returns>
     public static string Write(AgentStatus status, bool indented = true) => JsonSerializer.Serialize(jsonTypeInfo: (indented ? AgentContractContext.Default : Compact).AgentStatus, value: status);
+    public static string Write(AgentRelayResult relay) => JsonSerializer.Serialize(jsonTypeInfo: AgentContractContext.Default.AgentRelayResult, value: relay);
+    public static JsonElement Element(AgentRelayResult relay) => JsonSerializer.SerializeToElement(jsonTypeInfo: AgentContractContext.Default.AgentRelayResult, value: relay);
     /// <summary>Writes a probe report.</summary>
     /// <param name="report">The report.</param>
     /// <returns>The JSON, indented.</returns>
@@ -100,6 +102,7 @@ internal sealed partial class AgentStoreContext : JsonSerializerContext;
 
 // What callers read: every member written, null or not, so each one the schema requires is there.
 [JsonSerializable(typeof(AgentStatus))]
+[JsonSerializable(typeof(AgentRelayResult))]
 [JsonSerializable(typeof(AgentProbeReport))]
 [JsonSerializable(typeof(AgentStatsReport))]
 [JsonSerializable(typeof(AgentPruneReport))]

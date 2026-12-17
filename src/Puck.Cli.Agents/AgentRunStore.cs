@@ -27,6 +27,9 @@ public sealed class AgentRunStore(string root) {
 
     /// <summary>Gets the store's directory.</summary>
     public string Root { get; } = root;
+    // A waiter must distinguish an absent record (no relay, no end) from a failed read.
+    private bool Strict { get; init; }
+    internal AgentRunStore ForWait() => new(root: Root) { Strict = true };
     /// <summary>Gets the directory holding the supervisors' private CLI copies, one per build.</summary>
     public string Builds => Path.Combine(path1: Root, path2: ".cli");
 
@@ -109,7 +112,9 @@ public sealed class AgentRunStore(string root) {
         var run = Read(path: FileOf(id: id, name: RunFile), type: AgentStoreContext.Default.AgentRunRecord);
 
         // A record copied to the wrong directory must never direct an operation at a different run.
-        return (((run is not null) && PuckPaths.Comparer.Equals(x: run.Id, y: id)) ? run : null);
+        if ((run is null) || PuckPaths.Comparer.Equals(x: run.Id, y: id)) { return run; }
+        if (Strict) { throw new InvalidDataException(message: $"Expected run {id}, read {run.Id}."); }
+        return null;
     }
     /// <summary>Removes a run's directory and everything in it.</summary>
     internal void Remove(string id) => ConfinedDirectory.RemoveTree(path: RunDirectory(id: id));
@@ -215,11 +220,11 @@ public sealed class AgentRunStore(string root) {
     private string TurnFile(string id, int turn, string suffix) => FileOf(id: id, name: string.Create(provider: CultureInfo.InvariantCulture, handler: $"turn-{turn}.{suffix}"));
     // A record that is missing, not whole JSON, or not the record's shape reads as absent rather than failing whoever reads
     // the run: a reader that finds a record torn by a crash sees the run as if that writer never wrote.
-    private static T? Read<T>(string path, JsonTypeInfo<T> type) where T : class {
-        if (!File.Exists(path: path)) { return null; }
+    private T? Read<T>(string path, JsonTypeInfo<T> type) where T : class {
+        if (!Strict && !File.Exists(path: path)) { return null; }
         try {
-            return JsonSerializer.Deserialize(jsonTypeInfo: type, utf8Json: AtomicFile.ReadAllBytes(path: path));
-        } catch (Exception exception) when (exception is JsonException or IOException) {
+            return JsonSerializer.Deserialize(jsonTypeInfo: type, utf8Json: AtomicFile.ReadAllBytes(path: path)) ?? throw new JsonException(message: $"Empty record: {path}.");
+        } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException) || (!Strict && (exception is JsonException or IOException))) {
             return null;
         }
     }

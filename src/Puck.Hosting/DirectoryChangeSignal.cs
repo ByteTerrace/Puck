@@ -16,9 +16,9 @@ namespace Puck.Hosting;
 /// existing ancestor, whose every change counts and moves the watch onto whatever now exists. A directory with no
 /// watchable ancestor, or a host that refuses a watcher, leaves the signal <see cref="Blind"/>, and its owner reads on
 /// its own interval as it would without one.</para>
-/// <para>Every member is the owner thread's. The watchers' callbacks run on pool threads and write two flags.</para>
+/// <para>One owner watches and takes changes. Pool callbacks set the flags and wake an optional waiter.</para>
 /// </remarks>
-public sealed class DirectoryChangeSignal : IDisposable {
+public sealed class DirectoryChangeSignal(string filter = "*") : IDisposable {
     private readonly List<string> m_requested = [];
     // One watcher for each directory actually watched: a requested directory, or the nearest existing ancestor of one
     // that does not exist.
@@ -27,6 +27,7 @@ public sealed class DirectoryChangeSignal : IDisposable {
     // Written by the watchers' callbacks, taken by the owner.
     private int m_changed;
     private int m_failed;
+    private volatile TaskCompletionSource? m_wake;
     // Whether any watcher stands in for a directory that did not exist when the watchers were built.
     private bool m_standsIn;
 
@@ -53,6 +54,7 @@ public sealed class DirectoryChangeSignal : IDisposable {
     /// <summary>Answers whether a notification arrived since the last call, and forgets it.</summary>
     /// <returns><see langword="true"/> when the owner owes the directories' files a look.</returns>
     public bool TakeChanged() {
+        m_wake = null;
         var failed = (Interlocked.Exchange(location1: ref m_failed, value: 0) != 0);
         var changed = ((Interlocked.Exchange(location1: ref m_changed, value: 0) != 0) || failed);
 
@@ -60,6 +62,13 @@ public sealed class DirectoryChangeSignal : IDisposable {
         // it: either way the set of directories to watch may have moved.
         if (failed || (changed && m_standsIn)) { Build(replaceAll: failed); }
         return changed;
+    }
+    /// <summary>Completes when a look is due, including changes between the last <see cref="TakeChanged"/>
+    /// and this call. The owner takes the change after waking, before reading the files again.</summary>
+    public Task WhenChanged() {
+        var wake = (m_wake ??= new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously));
+        if ((Volatile.Read(location: ref m_changed) != 0) || (Volatile.Read(location: ref m_failed) != 0)) { wake.TrySetResult(); }
+        return wake.Task;
     }
     /// <inheritdoc/>
     public void Dispose() {
@@ -98,7 +107,7 @@ public sealed class DirectoryChangeSignal : IDisposable {
         foreach (var target in targets) {
             if (m_watchers.ContainsKey(key: target)) { continue; }
             try {
-                var watcher = new FileSystemWatcher(path: target) {
+                var watcher = new FileSystemWatcher(path: target, filter: (m_standsIn ? "*" : filter)) {
                     IncludeSubdirectories = false,
                     NotifyFilter = (NotifyFilters.FileName | NotifyFilters.DirectoryName | NotifyFilters.LastWrite | NotifyFilters.Size | NotifyFilters.CreationTime),
                 };
@@ -117,8 +126,15 @@ public sealed class DirectoryChangeSignal : IDisposable {
             }
         }
         // A change made before a new watcher began raising events was notified to nobody.
-        if (created) { _ = Interlocked.Exchange(location1: ref m_changed, value: 1); }
+        if (created) { Changed(); }
     }
-    private void OnChanged(object sender, FileSystemEventArgs arguments) => Interlocked.Exchange(location1: ref m_changed, value: 1);
-    private void OnError(object sender, ErrorEventArgs arguments) => Interlocked.Exchange(location1: ref m_failed, value: 1);
+    private void Changed() {
+        Interlocked.Exchange(location1: ref m_changed, value: 1);
+        m_wake?.TrySetResult();
+    }
+    private void OnChanged(object sender, FileSystemEventArgs arguments) => Changed();
+    private void OnError(object sender, ErrorEventArgs arguments) {
+        Interlocked.Exchange(location1: ref m_failed, value: 1);
+        m_wake?.TrySetResult();
+    }
 }

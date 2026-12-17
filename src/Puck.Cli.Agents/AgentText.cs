@@ -15,6 +15,12 @@ public static class AgentText {
     /// <summary>A hold reason's name.</summary>
     public static string Name(AgentHoldReason reason) => EnumWireName<AgentHoldReason>.Of(value: reason);
 
+    public static string Describe(AgentRelayResult relay) =>
+        $"{relay.Id}  {relay.Reason}  {string.Join(separator: " -> ", values: relay.Legs)}" +
+        ((relay.State is { } state) ? $" ({Name(state: state)})" : string.Empty) +
+        ((relay.Next is { } next) ? $"  requested {next}" : string.Empty) +
+        ((relay.Error is { } error) ? $"  {error}" : string.Empty);
+
     /// <summary>Describes a status: a summary line, then the worktree, the run's tokens, the latest step, the error, the relay,
     /// the commits and the message.</summary>
     /// <param name="status">The status.</param>

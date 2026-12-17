@@ -125,7 +125,7 @@ public sealed class AgentRuns {
 
         while (true) {
             if (Store.Relay(id: id) is not { } relay) { return null; }
-            if ((m_relays.Successor(id: source.Id, relay: relay) is { } next) && (Store.LastTurn(id: next.Id) > 0)) {
+            if ((AgentRelays.Successor(store: Store, id: source.Id, relay: relay) is { } next) && (Store.LastTurn(id: next.Id) > 0)) {
                 return await m_statuses.FullAsync(cancellationToken: cancellationToken, run: next).ConfigureAwait(continueOnCapturedContext: false);
             }
             if ((Store.RelayHold(id: id) is not null) || (m_clock.GetUtcNow() >= deadline)) { return null; }
@@ -194,6 +194,10 @@ public sealed class AgentRuns {
         }
         return await AnswerAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
     }
+    /// <summary>Follows the whole relay from any leg until it needs its caller or the optional wait expires.</summary>
+    public Task<AgentRelayResult> WaitRelayAsync(string id, TimeSpan? timeout = null, CancellationToken cancellationToken = default) =>
+        new AgentRelayWait(store: Store.ForWait(), clock: m_clock).WaitAsync(id: id, timeout: timeout, cancellationToken: cancellationToken);
+
     /// <summary>Waits for a run's latest turn to end, or for <paramref name="timeout"/>, on the runs' clock.</summary>
     /// <param name="id">The run.</param>
     /// <param name="timeout">How long to wait; <see langword="null"/> waits until the turn ends.</param>

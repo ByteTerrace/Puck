@@ -6489,7 +6489,27 @@ per line using brief status. It retains `relayOf`, skips Git, `relay` and
 Exit codes: **0** printed (an empty store prints nothing); **2** refused
 (outside a git repository).
 
-### `puck agents wait`—wait for a turn to end
+### `puck agents wait`—wait for a turn or a relay
+
+`puck agents wait <id> --relay [--seconds <n>] [--json]` follows the whole
+relay from any leg. It waits silently for changes to the last leg or its
+requested successor and checks liveness when a heartbeat would expire.
+It reads the shared records without Git, model calls or launching successors.
+The wait retries unreadable records twice, one second apart, bounding each
+read to ten seconds. It keeps the original id even if all three fail.
+
+The answer gives `id`, ordered leg ids in `legs`, the last leg's `state`,
+the requested `next`, `reason`, any `error` and `exitCode`.
+
+- **0** means `converged`, `max-legs` or `ended` with a successful last turn
+  and no successor. Only `converged` names a convergence hold.
+- **1** means a failure hold, an unsuccessful final turn, `lost` even with
+  a queued successor, `unreadable`, or `successor-timeout`. A successor has
+  two minutes from the later of the predecessor's end and the request.
+  A created run gets its ordinary launch grace to claim a turn.
+- **2** means `no-run` or `not-relay`.
+- **3** means `pending` at the optional deadline. Repeat with the same id.
+  A repeated wait observes the current chain and preserves the original grace.
 
 `puck agents wait <id> [--seconds <n>] [--json]` polls every 2 seconds,
 following `LastTurn` on each poll, until the latest turn leaves `running`,
