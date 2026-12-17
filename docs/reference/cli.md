@@ -225,6 +225,14 @@ A hit only reads files and holds a shared handle. If a read-only session
 reports a miss, run `puck --version` in that worktree from a writable session
 and retry. A verb that writes files still needs its own permissions.
 
+Two explicit repairs can run before a full CLI builds. On a miss,
+`puck generate schema --bootstrap` builds the checkout's schema-only CLI
+under the build lease. If a locked restore blocks publication with NU1004,
+`puck locks` reports that it is using the launcher's restore helper and runs
+the requested restore under the lease. Its `--check` and `--update` options
+retain their usual meanings. Neither repair publishes a partial build.
+Other commands report the build failure.
+
 The publish layout carries a `BuildHost-netcore/` directory (and its `net472`
 sibling) beside the executable. That is the out-of-process build host
 `references` launches to load the project graph; it arrives as package

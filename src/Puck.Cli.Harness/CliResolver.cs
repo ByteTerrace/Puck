@@ -3,6 +3,9 @@ using Puck.Hosting;
 
 namespace Puck.Cli;
 
+/// <summary>A locked restore prevented the CLI from building. Only an explicit locks request can repair it.</summary>
+public sealed class CliLockedRestoreException(string message) : InvalidOperationException(message);
+
 /// <summary>The checkout build both the installed tool and a persistent Operator front follow.</summary>
 public static class CliResolver {
     private const string StoreName = CliSources.StoreName;
@@ -63,10 +66,14 @@ public static class CliResolver {
         try {
             Console.Error.WriteLine(value: $"puck: building {CliSources.Project} for {key}.");
             if (!CliProjectBuild.TryBuild(
-                artifactName: Entry, build: out _, cancellationToken: cancellationToken, error: out var error,
+                artifactName: Entry, build: out var build, cancellationToken: cancellationToken, error: out var error,
                 logDirectory: Path.Combine(path1: checkout, path2: "obj"), nodes: Math.Clamp(value: Environment.ProcessorCount / 2, min: 2, max: 8),
                 outputDirectory: staging, project: CliSources.Project, publish: true, repositoryRoot: checkout,
                 properties: ["-p:CreateHardLinksForPublishFilesIfPossible=false"], timeout: TimeSpan.FromMinutes(minutes: 30))) {
+                if ((build is not null) && (build.Stdout.Contains(value: "error NU1004", comparisonType: StringComparison.Ordinal) ||
+                    build.Stderr.Contains(value: "error NU1004", comparisonType: StringComparison.Ordinal))) {
+                    throw new CliLockedRestoreException(message: $"The CLI's locked restore failed. Run 'puck locks' in {checkout} and retry. {error}");
+                }
                 throw new IOException(message: error);
             }
             if (!BuildStamp.OfExecutable(entryAssembly: Path.Combine(path1: staging, path2: Entry)).Known) {

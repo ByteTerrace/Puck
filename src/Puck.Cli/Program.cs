@@ -6,8 +6,16 @@ using Puck.Confinement;
 if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } checkout)) {
     try {
         args = args[1..];
-        using var build = await CliResolver.ResolveAsync(checkout: checkout);
-        return (await Puck.Abstractions.ChildProcess.RunAsync(fileName: "dotnet", arguments: [build.Path, .. args], capture: false)).ExitCode;
+        if (CliBootstrap.SchemaRequested(args: args)) {
+            return await CliBootstrap.RunAsync(args: args, checkout: checkout);
+        }
+        try {
+            using var build = await CliResolver.ResolveAsync(checkout: checkout);
+            return (await Puck.Abstractions.ChildProcess.RunAsync(fileName: "dotnet", arguments: [build.Path, .. args], capture: false)).ExitCode;
+        } catch (CliLockedRestoreException) when (CliBootstrap.LocksRequested(args: args)) {
+            Console.Error.WriteLine(value: "puck: NU1004 prevented a locked CLI build. Running the requested restore with the launcher's build helper.");
+            return await CliBootstrap.RunAsync(args: args, checkout: checkout);
+        }
     } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or InvalidDataException) {
         Console.Error.WriteLine(value: $"puck: {error.Message}");
         return 2;

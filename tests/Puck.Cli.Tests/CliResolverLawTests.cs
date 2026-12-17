@@ -6,6 +6,21 @@ namespace Puck.Cli.Tests;
 public sealed class CliResolverLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
+    [Fact]
+    public void OnlyExplicitRepairsCanRunBeforeAFullBuild() {
+        Assert.True(CliBootstrap.SchemaRequested(["generate", "schema", "--bootstrap"]));
+        Assert.True(CliBootstrap.SchemaRequested(["generate", "schema", "--check", "--bootstrap"]));
+        Assert.True(CliBootstrap.SchemaRequested(["generate", "schema", "--bootstrap", "--check"]));
+        Assert.False(CliBootstrap.SchemaRequested(["generate", "schema"]));
+        Assert.False(CliBootstrap.SchemaRequested(["generate", "--check"]));
+        Assert.False(CliBootstrap.SchemaRequested(["lease", "build", "--", "puck", "generate", "schema", "--bootstrap"]));
+        Assert.True(CliBootstrap.LocksRequested(["locks"]));
+        Assert.True(CliBootstrap.LocksRequested(["locks", "--check"]));
+        Assert.True(CliBootstrap.LocksRequested(["locks", "--update"]));
+        Assert.False(CliBootstrap.LocksRequested(["locks", "--help"]));
+        Assert.False(CliBootstrap.LocksRequested(["gate"]));
+    }
+
     private static GitScratchCheckout Tree() {
         var tree = new GitScratchCheckout();
 
