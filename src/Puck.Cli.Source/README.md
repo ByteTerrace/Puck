@@ -22,6 +22,10 @@ to its consumers. It measures the entire requested type family. For other types
 it reads only possible callers, including target-typed constructions whose
 parameters can supply state. The full report reads all types.
 
+Generators run in dependency order. Projects ready together can run in
+parallel. A consumer's key includes declarations from the current generated
+sources of its dependencies, including constant values and attribute arguments.
+
 ## Documentation
 
 - [`puck analysis`](../../docs/reference/cli.md#puck-analysiswhat-keeps-code-questions-quick) says what an answer covers and how the process behaves.

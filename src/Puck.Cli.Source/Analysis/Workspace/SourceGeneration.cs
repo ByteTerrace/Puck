@@ -12,13 +12,11 @@ using Puck.Confinement;
 namespace Puck.Cli.Analysis;
 
 /// <summary>What a project's generators made, and what it was made from.</summary>
-/// <param name="Own">Names the project's own command line, files and generators.</param>
-/// <param name="Whole">Names those and everything it references, byte for byte.</param>
-/// <param name="Seen">Names those and what it can see of everything it references: their declarations.</param>
+/// <param name="Seen">Names the project's inputs, including the declarations it can see in its references.</param>
 /// <param name="Surface">Names what projects that reference it can see of it.</param>
 /// <param name="Files">The generated files, by the path they are shown under.</param>
 /// <param name="Problems">What went wrong.</param>
-public sealed record GeneratedProject(string Own, string Whole, string Seen, string Surface, IReadOnlyList<CodeFile> Files, IReadOnlyList<string> Problems);
+public sealed record GeneratedProject(string Seen, string Surface, IReadOnlyList<CodeFile> Files, IReadOnlyList<string> Problems);
 /// <summary>
 /// Runs the source generators of a target's projects and keeps what they made, in memory and in the checkout's store. A
 /// generator is most of what a compilation costs, and an edit seldom changes what one makes: it runs again only when its
@@ -29,7 +27,7 @@ public sealed record GeneratedProject(string Own, string Whole, string Seen, str
 /// </summary>
 /// <param name="directory">The directory kept results are in.</param>
 public sealed class SourceGeneration(string directory) {
-    private const int Format = 2;
+    private const int Format = 3;
     // An edit that is undone, or a branch switched back to, finds its result again.
     private const int KeptPerProject = 3;
 
@@ -46,15 +44,14 @@ public sealed class SourceGeneration(string directory) {
     private bool m_unsaved;
 
     // A result as the store names it: what it was made from, and the content it made.
-    private sealed record Named(string Own, string Whole, string Seen, string Surface, string Made);
+    private sealed record Named(string Seen, string Surface, string Made);
 
-    private string FilesFolder => Path.Combine(path1: directory, path2: "generated");
+    private string FilesFolder => Path.Combine(path1: directory, path2: $"generated-{Format}");
     private string NamesPath => Path.Combine(path1: FilesFolder, path2: "names");
 
     /// <summary>Finds an earlier result for a project, from this process or the store.</summary>
     /// <param name="project">The project.</param>
-    /// <param name="whole">What <see cref="GeneratedProject.Whole"/> must be, or <see langword="null"/>.</param>
-    /// <param name="seen">What <see cref="GeneratedProject.Seen"/> must be, or <see langword="null"/>. With neither, the
+        /// <param name="seen">What <see cref="GeneratedProject.Seen"/> must be, or <see langword="null"/>. With neither, the
     /// latest result is found, whatever it was made from.</param>
     /// <returns>The result, or <see langword="null"/>.</returns>
     public GeneratedProject? Find(ProjectFacts project, string? whole = null, string? seen = null) {
@@ -62,9 +59,9 @@ public sealed class SourceGeneration(string directory) {
 
         lock (m_lock) {
             Open();
-            named = m_names.GetValueOrDefault(key: KeyOf(project: project))?.Find(match: candidate => (((whole is null) && (seen is null)) || (candidate.Whole == whole) || (candidate.Seen == seen)));
+            named = m_names.GetValueOrDefault(key: KeyOf(project: project))?.Find(match: candidate => (candidate.Seen == seen));
         }
-        return (((named is not null) && (FilesOf(made: named.Made) is { } files)) ? new GeneratedProject(Files: files, Own: named.Own, Problems: [], Seen: named.Seen, Surface: named.Surface, Whole: named.Whole) : null);
+        return (((named is not null) && (FilesOf(made: named.Made) is { } files)) ? new GeneratedProject(Files: files, Problems: [], Seen: named.Seen, Surface: named.Surface) : null);
     }
     /// <summary>Replaces each file a project's last result already holds with that one, so that what was read of it stays
     /// known.</summary>
@@ -87,8 +84,8 @@ public sealed class SourceGeneration(string directory) {
             var key = KeyOf(project: project);
             var results = (m_names.GetValueOrDefault(key: key) ?? (m_names[key] = []));
 
-            _ = results.RemoveAll(match: candidate => ((candidate.Whole == result.Whole) || (candidate.Seen == result.Seen)));
-            results.Insert(index: 0, item: new Named(Made: made, Own: result.Own, Seen: result.Seen, Surface: result.Surface, Whole: result.Whole));
+            _ = results.RemoveAll(match: candidate => (candidate.Seen == result.Seen));
+            results.Insert(index: 0, item: new Named(Made: made, Seen: result.Seen, Surface: result.Surface));
             if (results.Count > KeptPerProject) { results.RemoveRange(count: (results.Count - KeptPerProject), index: KeptPerProject); }
             if (made.Length > 0) { _ = m_files.TryAdd(key: made, value: result.Files); }
             m_unsaved = true;
@@ -118,7 +115,7 @@ public sealed class SourceGeneration(string directory) {
                 foreach (var (key, results) in names) {
                     writer.Write(value: key);
                     writer.Write(value: results.Count);
-                    foreach (var named in results) { foreach (var name in new[] { named.Own, named.Whole, named.Seen, named.Surface, named.Made }) { writer.Write(value: name); } }
+                    foreach (var named in results) { foreach (var name in new[] { named.Seen, named.Surface, named.Made }) { writer.Write(value: name); } }
                 }
             });
             var kept = names.Values.SelectMany(selector: static results => results).Select(selector: static named => named.Made).Append(element: "names").ToHashSet(comparer: StringComparer.Ordinal);
@@ -158,8 +155,8 @@ public sealed class SourceGeneration(string directory) {
         return ([.. files.OrderBy(comparer: StringComparer.Ordinal, keySelector: static file => file.Path)], problems);
     }
     /// <summary>Names what other projects can see of a project: what its reference assembly would show. The insides of
-    /// bodies are no part of it, nor are private and internal members unless it makes them visible to a friend, nor the
-    /// values its generated code holds (a digest of its sources, say), which name nothing.</summary>
+    /// bodies are no part of it, nor are private members or internals not visible to a friend. Generated
+    /// declarations count just as authored ones do.</summary>
     /// <param name="project">The project, without what its generators made.</param>
     /// <param name="texts">Its source files, by full path.</param>
     /// <param name="generated">What its generators made.</param>
@@ -182,7 +179,7 @@ public sealed class SourceGeneration(string directory) {
                     ? await CSharpSyntaxTree.ParseText(cancellationToken: token, options: options, text: CodeText.Of(file: file)).GetRootAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false)
                     : (await documents[index].GetSyntaxRootAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false))!);
 
-                known[context] = (shape = (ShapeOf(hasFriends: hasFriends, root: root, values: !isGenerated) ?? string.Empty));
+                known[context] = (shape = (ShapeOf(hasFriends: hasFriends, root: root) ?? string.Empty));
             }
             shapes[index] = shape;
         }, cancellationToken: cancellationToken, fromInclusive: 0, toExclusive: shapes.Length).ConfigureAwait(continueOnCapturedContext: false);
@@ -193,13 +190,12 @@ public sealed class SourceGeneration(string directory) {
     /// nullable context. Comments and layout are no part of it.</summary>
     /// <param name="root">The file's syntax.</param>
     /// <param name="hasFriends">Whether internal members are visible to another project.</param>
-    /// <param name="values">Whether the values of constants and the arguments of attributes count.</param>
     /// <returns>The name, or <see langword="null"/> when the file shows other projects nothing.</returns>
-    public static string? ShapeOf(SyntaxNode root, bool hasFriends, bool values) {
+    public static string? ShapeOf(SyntaxNode root, bool hasFriends) {
         var buffer = new StringBuilder();
         var shows = false;
 
-        foreach (var token in root.DescendantTokens(descendIntoChildren: node => !IsHidden(hasFriends: hasFriends, node: node, values: values))) {
+        foreach (var token in root.DescendantTokens(descendIntoChildren: node => !IsHidden(hasFriends: hasFriends, node: node))) {
             // A usings-only file shows nothing, unless it is every file's usings, or speaks for the assembly.
             shows |= ((token.Parent is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax or AttributeTargetSpecifierSyntax or GlobalStatementSyntax) || token.IsKind(kind: SyntaxKind.GlobalKeyword));
             if (token.HasLeadingTrivia && token.ContainsDirectives) {
@@ -211,11 +207,9 @@ public sealed class SourceGeneration(string directory) {
     }
 
     // What no reference assembly would carry.
-    private static bool IsHidden(SyntaxNode node, bool hasFriends, bool values) => node switch {
+    private static bool IsHidden(SyntaxNode node, bool hasFriends) => node switch {
         BlockSyntax => (node.Parent is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax),
         ArrowExpressionClauseSyntax => (node.Parent is BaseMethodDeclarationSyntax or AccessorDeclarationSyntax or BasePropertyDeclarationSyntax),
-        AttributeArgumentListSyntax => !values,
-        EqualsValueClauseSyntax { Parent.Parent.Parent: FieldDeclarationSyntax } => !values,
         // A structure's fields decide how it is laid out and used, whoever may name them.
         FieldDeclarationSyntax { Parent: StructDeclarationSyntax or RecordDeclarationSyntax { RawKind: ((int)SyntaxKind.RecordStructDeclaration) } } => false,
         MemberDeclarationSyntax member and not (BaseNamespaceDeclarationSyntax or EnumMemberDeclarationSyntax or GlobalStatementSyntax) => IsUnseen(hasFriends: hasFriends, member: member),
@@ -262,7 +256,7 @@ public sealed class SourceGeneration(string directory) {
             var results = new List<Named>();
 
             _ = m_names.TryAdd(key: reader.ReadString(), value: results);
-            for (var index = reader.ReadInt32(); (index > 0); index--) { results.Add(item: new Named(Own: reader.ReadString(), Whole: reader.ReadString(), Seen: reader.ReadString(), Surface: reader.ReadString(), Made: reader.ReadString())); }
+            for (var index = reader.ReadInt32(); (index > 0); index--) { results.Add(item: new Named(Seen: reader.ReadString(), Surface: reader.ReadString(), Made: reader.ReadString())); }
         }
     }
     private static void WriteFiles(string path, IReadOnlyList<CodeFile> files) => WriteSealed(path: path, write: writer => {

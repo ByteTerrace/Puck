@@ -353,16 +353,12 @@ public sealed class CodeWorkspace : IDisposable {
         m_metadata[path] = (file?.Digest, reference);
         return reference;
     }
-    // Adds what each project's generators make. A generator sees what the projects its own references declare, generated or
-    // not, so one waiting for the next would take as long as the longest chain. Instead each is taken to make what it made
-    // last time, all that must run do so at once, and only where what a project shows turns out different are the projects
-    // that see it done again. What stands at the end is what running them in order gives. A project without an earlier
-    // result holds its dependents back, so the first time they do run in order.
+    // A generator can read generated declarations and constants in any referenced project. Run each
+    // ready frontier together, and publish its outputs before deciding which dependents need a run.
     private async Task<Solution> WithGeneratedAsync(Solution solution, CodeTree tree, ProjectFactsSet facts, IReadOnlyDictionary<string, ProjectFacts> outputs, Dictionary<string, CodeFile> texts, List<(string Project, string Gap)> gaps, List<(string Analyzer, string Project)> missing, bool mayBuild, CancellationToken cancellationToken) {
         var made = new Dictionary<ProjectFacts, GeneratedProject>();
         var names = new Dictionary<ProjectFacts, (string Own, string Whole)>();
         var seen = new Dictionary<ProjectFacts, (IReadOnlyList<ProjectFacts> References, IReadOnlyList<ProjectFacts> Generators)>();
-        var sure = new HashSet<ProjectFacts>();
 
         foreach (var project in facts.Projects) {
             var command = ProjectCommandLine.Of(project: project);
@@ -379,20 +375,15 @@ public sealed class CodeWorkspace : IDisposable {
         while (true) {
             var running = new List<(ProjectFacts Project, string Seen)>();
 
-            foreach (var project in order.Where(predicate: project => (!sure.Contains(item: project) && seen[project].References.All(predicate: made.ContainsKey)))) {
-                var (own, whole) = names[project];
+            foreach (var project in order.Where(predicate: project => (!made.ContainsKey(key: project) && seen[project].References.All(predicate: made.ContainsKey) && seen[project].Generators.All(predicate: made.ContainsKey)))) {
+                var own = names[project].Own;
                 var key = SourceGeneration.Join(names: [own, .. seen[project].References.Select(selector: referenced => made[referenced].Surface)]);
 
-                if ((Generation.Find(project: project, whole: whole) ?? Generation.Find(project: project, seen: key)) is { } known) {
-                    made[project] = (known with { Whole = whole });
-                    _ = sure.Add(item: project);
-                    if (known.Whole != whole) { Generation.Keep(project: project, result: made[project]); }
+                if (Generation.Find(project: project, seen: key) is { } known) {
+                    made[project] = known;
                     continue;
                 }
                 running.Add(item: (project, key));
-                if (Generation.Find(project: project) is { } last) {
-                    made[project] = new GeneratedProject(Files: last.Files, Own: own, Problems: [], Seen: key, Surface: await SourceGeneration.SurfaceOfAsync(cancellationToken: cancellationToken, generated: last.Files, project: Bare(id: m_ids[(project.Path, project.Framework)], solution: solution), texts: tree.Files).ConfigureAwait(continueOnCapturedContext: false), Whole: whole);
-                }
             }
             foreach (var (project, result) in made) { solution = Attach(files: result.Files, id: m_ids[(project.Path, project.Framework)], solution: solution); }
             if (running.Count == 0) { break; }
@@ -401,15 +392,8 @@ public sealed class CodeWorkspace : IDisposable {
 
             await Parallel.ForEachAsync(body: async (run, token) => {
                 results[run.Project] = await GenerateAsync(cancellationToken: token, mayBuild: mayBuild, names: names, outputs: outputs, project: run.Project, seen: run.Seen, solution: at, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
-            }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Environment.ProcessorCount }, source: running).ConfigureAwait(continueOnCapturedContext: false);
-            foreach (var (project, _) in running) {
-                var result = results[project];
-                var differs = (made.TryGetValue(key: project, value: out var taken) && (taken.Surface != result.Surface));
-
-                made[project] = result;
-                _ = sure.Add(item: project);
-                if (differs) { foreach (var user in order.Where(predicate: user => seen[user].References.Contains(value: project))) { _ = sure.Remove(item: user); } }
-            }
+            }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)) }, source: running).ConfigureAwait(continueOnCapturedContext: false);
+            foreach (var (project, result) in results) { made[project] = result; }
         }
         foreach (var project in facts.Projects) {
             if (!made.TryGetValue(key: project, value: out var result)) { continue; }
@@ -481,11 +465,9 @@ public sealed class CodeWorkspace : IDisposable {
         files = Generation.Reuse(files: files, project: project);
         var result = new GeneratedProject(
             Files: files,
-            Own: names[project].Own,
             Problems: [.. problems, .. failed],
             Seen: seen,
-            Surface: await SourceGeneration.SurfaceOfAsync(cancellationToken: cancellationToken, generated: files, project: bare, texts: tree.Files).ConfigureAwait(continueOnCapturedContext: false),
-            Whole: names[project].Whole
+            Surface: await SourceGeneration.SurfaceOfAsync(cancellationToken: cancellationToken, generated: files, project: bare, texts: tree.Files).ConfigureAwait(continueOnCapturedContext: false)
         );
 
         Generation.Keep(project: project, result: result);

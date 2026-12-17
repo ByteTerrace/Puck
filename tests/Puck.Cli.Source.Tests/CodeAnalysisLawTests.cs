@@ -38,6 +38,60 @@ public sealed class CodeAnalysisLawTests {
     }
 
     [Fact]
+    public async Task AGeneratorSeesTheCurrentGeneratedConstantsOfItsDependency() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+        scratch.Write(name: "src/Lib/Lib.csproj", text: """
+            <Project Sdk="Microsoft.NET.Sdk"><ItemGroup>
+              <ProjectReference Include="../Gen/Gen.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
+            </ItemGroup></Project>
+            """);
+        scratch.Write(name: "src/Gen/StampGenerator.cs", text: """
+            using Microsoft.CodeAnalysis;
+
+            [Generator]
+            public sealed class StampGenerator : IIncrementalGenerator {
+                public void Initialize(IncrementalGeneratorInitializationContext context) =>
+                    context.RegisterSourceOutput(context.CompilationProvider, static (output, compilation) => {
+                        if (compilation.AssemblyName == "Lib") {
+                            var value = ((IFieldSymbol)compilation.GetTypeByMetadataName("Lib.Counter").GetMembers("Zero")[0]).ConstantValue;
+                            output.AddSource("Key.g.cs", "public static class Key { public const int Value = " + value + "; }");
+                        } else {
+                            var key = (IFieldSymbol)compilation.GetTypeByMetadataName("Key").GetMembers("Value")[0];
+                            output.AddSource("Read.g.cs", "public class Read" + key.ConstantValue + " { }");
+                        }
+                    });
+            }
+            """);
+        await scratch.RestoreAsync();
+        using var analysis = new CodeAnalysis(target: scratch.Target);
+        var token = TestContext.Current.CancellationToken;
+        Assert.Equal(actual: (await analysis.AnswerAsync(cancellationToken: token, mayBuild: true, query: scratch.References(name: "Read0"))).ExitCode, expected: 0);
+        scratch.Replace(from: "Zero = 0", name: "src/Lib/Counter.cs", to: "Zero = 1");
+        var query = scratch.References(name: "Read1");
+        var warm = await analysis.AnswerAsync(cancellationToken: token, mayBuild: true, query: query);
+
+        scratch.Forget();
+        var cold = await AnswerAsync(query: query, scratch: scratch);
+        Assert.Equal(actual: cold.ExitCode, expected: 0);
+        Assert.Equal(actual: Spell(answer: warm), expected: Spell(answer: cold));
+    }
+    [Fact]
+    public async Task UnicodeIdentifiersSurviveEveryCandidateFilter() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+        scratch.Write(name: "src/Lib/Escaped.cs", text: """public class \U00000045scaped { }""");
+        scratch.Write(name: "src/App/Caller.cs", text: """public class Caller { public void Call() { _ = new \U00000045scaped(); } }""");
+        using var analysis = new CodeAnalysis(target: scratch.Target);
+        var token = TestContext.Current.CancellationToken;
+        var declared = scratch.Declarations();
+        var declaration = await analysis.AnswerAsync(cancellationToken: token, mayBuild: true, query: declared with { Declarations = declared.Declarations! with { Name = "Escaped" } });
+        var anatomy = await analysis.AnswerAsync(cancellationToken: token, mayBuild: true, query: scratch.Anatomy(every: false, "Escaped"));
+        var references = await analysis.AnswerAsync(cancellationToken: token, mayBuild: true, query: scratch.References(name: "Escaped"));
+
+        _ = Assert.Single(collection: declaration.Output);
+        Assert.Contains(collection: anatomy.Output, filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "used by 1 types"));
+        Assert.Contains(collection: references.Output, filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "src/App/Caller.cs"));
+    }
+    [Fact]
     public async Task CommittingTheSameBytesUpdatesEvenACachedAnswersCommit() {
         using var scratch = await CodeScratchSolution.CreateAsync();
         using var analysis = new CodeAnalysis(target: scratch.Target);
@@ -274,10 +328,9 @@ public sealed class CodeAnalysisLawTests {
     [MemberData(memberName: nameof(Changes))]
     [Theory]
     public void AReferencingProjectsGeneratorsSeeWhatItsReferenceAssemblyShows(string from, string to, bool seen) {
-        static string? Shape(string member, bool hasFriends = false, bool values = true, string type = "public class T") => SourceGeneration.ShapeOf(
+        static string? Shape(string member, bool hasFriends = false, string type = "public class T") => SourceGeneration.ShapeOf(
             hasFriends: hasFriends,
-            root: Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(text: $"using System;\nnamespace N;\n{type} {{\n{member}\n}}\n").GetRoot(cancellationToken: TestContext.Current.CancellationToken),
-            values: values
+            root: Microsoft.CodeAnalysis.CSharp.CSharpSyntaxTree.ParseText(text: $"using System;\nnamespace N;\n{type} {{\n{member}\n}}\n").GetRoot(cancellationToken: TestContext.Current.CancellationToken)
         );
 
         Assert.NotNull(@object: Shape(member: from));
@@ -286,7 +339,5 @@ public sealed class CodeAnalysisLawTests {
         Assert.Null(@object: Shape(member: from, type: "internal class T"));
         Assert.Null(@object: Shape(member: to, type: "class T"));
         Assert.NotEqual(actual: Shape(hasFriends: true, member: "internal void A() { }"), expected: Shape(hasFriends: true, member: ""));
-        // Generated code's values name nothing.
-        Assert.Equal(actual: Shape(member: "public const ulong Key = 0x1UL;", values: false), expected: Shape(member: "public const ulong Key = 0x2UL;", values: false));
     }
 }
