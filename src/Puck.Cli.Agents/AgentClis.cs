@@ -1,0 +1,248 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+using Puck.Abstractions;
+
+namespace Puck.Cli.Agents;
+
+public abstract partial class AgentCli {
+    // Claude Code in print mode: the prompt on standard input as text, the stream as stream-json (which needs --verbose).
+    // Nobody answers a permission prompt, so one is denied rather than left waiting; the permission mode is the user's.
+    private sealed class ClaudeCli : AgentCli {
+        public override string Name => "claude";
+        public override string Product => "Claude Code";
+        public override IReadOnlyList<string> Aliases { get; } = ["claude-code"];
+        public override IReadOnlyList<string> SignInArguments { get; } = ["auth", "status"];
+        // Each turn reports its own usage.
+        protected override bool UsageIsCumulative => false;
+        protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+
+        // Claude Code lists no models: its model option takes a family's alias (opus, sonnet, haiku, fable), which it
+        // resolves itself to that family's newest model.
+        public override (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) => (family, effort);
+        public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
+            "--print", "--output-format", "stream-json", "--verbose", "--input-format", "text", "--permission-prompts", "none",
+            .. ((launch.Session is { } session) ? (string[])["--resume", session] : []),
+            .. ModelAndEffort(launch: launch),
+            .. launch.Extra,
+        ];
+        public override bool SignedIn(ChildProcessResult result) {
+            if (result.ExitCode != 0) { return false; }
+            try {
+                using var report = JsonDocument.Parse(json: result.Stdout);
+
+                return (Flag(member: "loggedIn", node: report.RootElement) ?? false);
+            } catch (JsonException) {
+                return false;
+            }
+        }
+        protected override AgentTurnReading Fold(AgentTurnReading reading, JsonElement element) {
+            reading = reading with { Session = (reading.Session ?? Id(member: "session_id", node: element)) };
+            switch (Text(member: "type", node: element)) {
+                case "system" when (Text(member: "subtype", node: element) == "init"):
+                    return reading with { Model = (reading.Model ?? Text(member: "model", node: element)) };
+                // A rate limit that is not allowed is the provider refusing the account.
+                case "rate_limit_event" when (Member(member: "rate_limit_info", node: element) is var limit) &&
+                    (Text(member: "status", node: limit) is { } status and not ("allowed" or "allowed_warning")):
+                    return reading with { Exhausted = (reading.Exhausted ?? $"rate limit {status} ({Text(member: "rateLimitType", node: limit) ?? "unknown window"})") };
+                case "assistant" when (Member(member: "content", node: Member(member: "message", node: element)) is { ValueKind: JsonValueKind.Array } content):
+                    foreach (var block in content.EnumerateArray()) {
+                        reading = Text(member: "type", node: block) switch {
+                            "text" when (Text(member: "text", node: block) is var text) => reading with { Activity = Clip(text: text), Message = text },
+                            "tool_use" => reading with { Activity = $"{Text(member: "name", node: block)} {Json(length: 120, member: "input", node: block)}" },
+                            _ => reading,
+                        };
+                    }
+                    return reading;
+                case "result":
+                    var succeeded = ((Flag(member: "is_error", node: element) is false) && (Text(member: "subtype", node: element) == "success"));
+                    var said = Text(member: "result", node: element);
+
+                    reading = reading with { Finished = true, Message = (said ?? reading.Message), Succeeded = succeeded, Usage = Usage(node: element) };
+                    if (succeeded) { return reading; }
+                    // A failed turn can still say "success" as its subtype (an API error is reported as is_error with subtype
+                    // success), so the error is named by the subtype only when that is an error's, and otherwise by why the
+                    // turn ended. A 429 from the API is the provider refusing the account, whatever the text says.
+                    var kind = ((Text(member: "subtype", node: element) is { } subtype and not "success") ? subtype : (Text(member: "terminal_reason", node: element) ?? "error"));
+                    var throttled = Member(member: "api_error_status", node: element) switch {
+                        { ValueKind: JsonValueKind.Number } status => (status.GetRawText() == "429"),
+                        { ValueKind: JsonValueKind.String } status => (status.GetString() == "429"),
+                        _ => false,
+                    };
+
+                    return reading with {
+                        Error = $"{kind}: {Clip(length: 400, text: said)}",
+                        Exhausted = (reading.Exhausted ?? (throttled ? $"HTTP 429: {Clip(length: 200, text: said)}" : null)),
+                    };
+                default:
+                    return reading;
+            }
+        }
+    }
+
+    // Codex exec: the prompt on standard input (`-`), the stream as --json JSONL. A resumed session keeps the working
+    // directory and sandbox it was started with.
+    private sealed class CodexCli : AgentCli {
+        public override string Name => "codex";
+        public override string Product => "Codex";
+        public override IReadOnlyList<string> Aliases { get; } = ["openai-codex"];
+        public override string BatonHint =>
+            "You run in Codex's sandbox. It ends whatever a command leaves running when the command returns, and it may refuse writes outside this " +
+            "worktree until they are approved. To start, wait on or relay another agent, use the Operator's puck_agent_* tools, which run outside the " +
+            "sandbox, or puck agents with --wait.";
+        public override IReadOnlyList<string> SignInArguments { get; } = ["login", "status"];
+        public override IReadOnlyList<string>? ModelArguments { get; } = ["debug", "models"];
+        // Each turn reports the session's running total.
+        protected override bool UsageIsCumulative => true;
+        protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens"];
+
+        public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
+            "exec",
+            .. ((launch.Session is { } session) ? (string[])["resume", session] : ["--cd", launch.Worktree]),
+            "--json",
+            .. ((launch.Model is { Length: > 0 } model) ? (string[])["--model", model] : []),
+            .. ((launch.Effort is { Length: > 0 } effort) ? (string[])["--config", $"model_reasoning_effort=\"{effort}\""] : []),
+            .. launch.Extra,
+            "-",
+        ];
+        public override IReadOnlyList<AgentModel> Models(string stdout) {
+            try {
+                using var catalog = JsonDocument.Parse(json: stdout);
+                var root = catalog.RootElement;
+                var listed = ((root.ValueKind == JsonValueKind.Object) ? ((Member(
+                    member: "models",
+                    node: root
+                ) is { ValueKind: JsonValueKind.Array } models) ? models : Member(member: "data", node: root)) : root);
+
+                return (listed.ValueKind != JsonValueKind.Array) ? [] : [.. listed.EnumerateArray()
+                    .Where(predicate: static model => (Text(member: "visibility", node: model) is null or "list"))
+                    .Select(selector: static model => new AgentModel(
+                        DefaultEffort: Text(member: "default_reasoning_level", node: model),
+                        Efforts: Efforts(levels: Member(member: "supported_reasoning_levels", node: model)),
+                        Name: Text(member: "display_name", node: model),
+                        Slug: (Text(member: "slug", node: model) ?? string.Empty)
+                    ))
+                    .Where(predicate: static model => (model.Slug.Length > 0))];
+            } catch (JsonException) {
+                return [];
+            }
+
+            // A level is listed by name, or as an object naming its effort.
+            static string[] Efforts(JsonElement levels) => ((levels.ValueKind != JsonValueKind.Array) ? [] : [.. levels.EnumerateArray()
+                .Select(selector: static level => level.ValueKind switch {
+                    JsonValueKind.Object => Text(member: "effort", node: level),
+                    JsonValueKind.String => level.GetString(),
+                    _ => null,
+                })
+                .OfType<string>()]);
+        }
+        protected override AgentTurnReading Fold(AgentTurnReading reading, JsonElement element) {
+            var item = Member(member: "item", node: element);
+
+            return Text(member: "type", node: element) switch {
+                "thread.started" => reading with { Session = (reading.Session ?? Id(member: "thread_id", node: element)) },
+                "item.started" or "item.completed" => Text(member: "type", node: item) switch {
+                    "agent_message" when (Text(member: "text", node: item) is var said) => reading with { Activity = Clip(text: said), Message = said },
+                    "command_execution" => reading with { Activity = $"{Clip(length: 120, text: Text(member: "command", node: item))} ({Text(member: "status", node: item)})" },
+                    "file_change" => reading with { Activity = "file change" },
+                    "mcp_tool_call" => reading with { Activity = $"{Text(member: "server", node: item)}/{Text(member: "tool", node: item)} ({Text(member: "status", node: item)})" },
+                    "error" when (Text(member: "severity", node: item) != "warning") => reading with { Error = Clip(length: 400, text: Text(member: "message", node: item)) },
+                    _ => reading,
+                },
+                "turn.completed" => reading with { Error = null, Finished = true, Succeeded = true, Usage = Usage(node: element) },
+                "turn.failed" => reading with {
+                    Error = Clip(length: 400, text: (Text(member: "message", node: Member(member: "error", node: element)) ?? Json(length: 400, member: "error", node: element))),
+                    Finished = true,
+                    Succeeded = false,
+                },
+                "error" => reading with { Error = Clip(length: 400, text: Text(member: "message", node: element)) },
+                _ => reading,
+            };
+        }
+    }
+
+    // Antigravity: the prompt as one stream-json user event on standard input (closing the input ends the session after
+    // the turn), the stream as stream-json; a continuation names the conversation.
+    private sealed class AntigravityCli : AgentCli {
+        public override string Name => "agy";
+        public override string Product => "Antigravity";
+        public override IReadOnlyList<string> Aliases { get; } = ["antigravity"];
+        public override string BatonHint =>
+            "You run in Antigravity. Run git, builds, tests and puck commands with BypassSandbox: true, since its terminal sandbox refuses writes " +
+            "outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
+        public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
+        public override IReadOnlyList<string>? ModelArguments { get; } = ["models"];
+        // Each turn reports the session's running total.
+        protected override bool UsageIsCumulative => true;
+        protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens", "cache_read_tokens"];
+
+        // Antigravity's slugs carry their effort (gemini-4-neon-xhigh): the newest of the family at the effort asked for,
+        // which then needs no effort option; failing that, the family's newest with the effort passed beside it.
+        public override (string? Model, string? Effort) ResolveFamily(string family, string? effort, IReadOnlyList<AgentModel> catalog) =>
+            (((effort is not null) && (Newest(
+                catalog: catalog,
+                family: family,
+                keep: words => string.Equals(a: words[^1], b: effort, comparisonType: StringComparison.OrdinalIgnoreCase)
+            ) is { } exact))
+                ? (exact.Slug, null)
+                : (Newest(catalog: catalog, family: family, keep: null)?.Slug, effort));
+        public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
+            "--input-format", "stream-json", "--output-format", "stream-json",
+            .. ((launch.Session is { } session) ? (string[])["--conversation", session] : []),
+            .. ModelAndEffort(launch: launch),
+            .. launch.Extra,
+        ];
+        public override string TurnInput(string prompt) => (new JsonObject { ["event"] = "user", ["message"] = new JsonObject { ["content"] = prompt } }.ToJsonString() + "\n");
+        public override IReadOnlyList<AgentModel> Models(string stdout) => [.. stdout.Split(separator: '\n')
+            .Select(selector: static line => line.TrimEnd(trimChar: '\r').Split(separator: '\t'))
+            .Where(predicate: static fields => ((fields.Length == 2) && (fields[0].Length > 0) && !fields[0].Contains(value: ' ')))
+            .Select(selector: static fields => new AgentModel(DefaultEffort: null, Efforts: [], Name: fields[1].Trim(), Slug: fields[0].Trim()))];
+        protected override AgentTurnReading Fold(AgentTurnReading reading, JsonElement element) {
+            switch (Text(member: "event", node: element)) {
+                case "init":
+                    var init = Member(member: "init", node: element);
+
+                    return reading with {
+                        Model = (reading.Model ?? Text(member: "model", node: ((init.ValueKind == JsonValueKind.Object) ? init : element))),
+                        Session = (reading.Session ?? Id(member: "conversation_id", node: element) ?? Id(member: "conversation_id", node: init)),
+                    };
+                case "step_update":
+                    var step = Payload(element: element, name: "step_update");
+
+                    reading = reading with { Session = (reading.Session ?? Id(member: "conversation_id", node: step)) };
+                    if (Text(member: "state", node: step) != "DONE") { return reading; }
+                    return Text(member: "step_type", node: step) switch {
+                        "tool" => reading with { Activity = Tool(step: step) },
+                        "agent_response" when (Clip(text: Text(member: "text_delta", node: step)) is { Length: > 0 } said) => reading with { Activity = said },
+                        _ => reading,
+                    };
+                case "result":
+                    var result = Payload(element: element, name: "result");
+                    var succeeded = (Text(member: "status", node: result) == "SUCCESS");
+                    var failure = (Text(member: "error", node: result) ?? Json(length: 400, member: "error", node: result));
+
+                    return reading with {
+                        Error = (succeeded ? reading.Error : $"{Text(member: "status", node: result)}: {Clip(length: 400, text: failure)}"),
+                        Finished = true,
+                        Message = (Text(member: "response", node: result) ?? reading.Message),
+                        Session = (reading.Session ?? Id(member: "conversation_id", node: result)),
+                        Succeeded = succeeded,
+                        Usage = Usage(node: result),
+                    };
+                default:
+                    return reading;
+            }
+
+            // An event's payload is nested under its name, or is the event itself.
+            static JsonElement Payload(JsonElement element, string name) => ((Member(member: name, node: element) is { ValueKind: JsonValueKind.Object } nested) ? nested : element);
+            static string Tool(JsonElement step) {
+                var tool = Member(member: "tool_info", node: step);
+                var called = $"{(Text(member: "name", node: tool) ?? Text(member: "tool_name", node: step))} {Json(length: 120, member: "parameters", node: tool)}";
+
+                return ((Member(member: "error", node: tool) is { ValueKind: not (JsonValueKind.Undefined or JsonValueKind.Null) } failure)
+                    ? $"{called} failed: {Clip(length: 160, text: ((failure.ValueKind == JsonValueKind.Object) ? Text(member: "message", node: failure) : null) ?? failure.GetRawText())}"
+                    : called);
+            }
+        }
+    }
+}

@@ -470,22 +470,22 @@ The session owns no agent runs. Closing it leaves them running.
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `puck_agents` | Optional `clis` array of CLI names (`claude`, `codex`, `agy`). Omit or pass an empty array to probe all three. | The probe's `machine` (with `gpuMemoryUsedGb` null if above `gpuMemoryGb`), `clis` (including each CLI's resolved repository `default`), `runs.store` and `runs.running`, plus every brief status in `runs.all`, oldest first. The filter applies only to the CLI reports. |
+| `puck_agents` | Optional `clis` array of CLI names (`claude`, `codex`, `agy`). Omit or pass an empty array to probe all three. | The probe's `machine` (with `gpuMemoryUsedGb` null if above `gpuMemoryGb`), `clis` (including each CLI's resolved repository `default`), `runs.store` and `runs.running`, plus every brief status in `runs.all`, oldest first. The filter applies only to the CLI reports. Text names each run on one line; messages stay in `runs.all`. |
 | `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (see below). | Returns the run's status as soon as the supervisor starts. Keep the `id` for later calls. |
 | `puck_agent_relay` | Required `id` and **cli**. Optional `model`, `effort`, `name` (next run id), `note`, `timeoutMinutes` and `args`. Optional plan: `then` (array of `cli[:model[:effort]]` legs after the next one), `cycle` (repeat the plan; requires `maxLegs`) and `maxLegs` (2 or more, the first leg included). | Returns the source run's full status with its relay. The next run takes over the same worktree and branch. |
 | `puck_agent_status` | Required `id`. | Full status of the latest turn. |
-| `puck_agent_stats` | None. | `puck agents stats --json`: every run's `runs` entry and the `groups` summed by CLI, model and effort. Text is one line per group. Read-only. |
+| `puck_agent_stats` | None. | `puck agents stats --json` with each run in `runs` and totals by CLI, model and effort in `groups`. Output tokens include reasoning. A turn's end keeps its commit range's figures, so removing the worktree or branch afterwards erases nothing. Text is one line per group. Read-only. |
 | `puck_agent_wait` | Required `id`. Optional `timeoutMs` (1–120000, default 20000). | Full status when the turn ends or the wait expires. If `state` is `running`, wait again with the same id. |
-| `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Starts another turn in the same CLI session after the last turn ends and returns its status immediately. |
-| `puck_agent_stop` | Required `id`. | Stops the running turn and its process tree and returns the status. A relay queued on the turn holds as `stopped`. Completed turns, worktrees and logs are kept. |
+| `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Continues the same session after the turn ends. Requires the worktree to exist. Settles any queued hand-off first and refuses to resume while the relay is busy. |
+| `puck_agent_stop` | Required `id`. | Records `stopped`, ends the process tree and holds a queued relay. The supervisor also checks for a stop every five seconds. Send and relay can refuse until the processes exit. Completed turns, worktrees and logs are kept. |
 
-Turns have no time limit by default. An explicit `timeoutMinutes` bounds
-the requested turn, or the first turn of each leg a plan launches. A later
+Turns have no time limit by default. An explicit `timeoutMinutes` includes
+prompt delivery and bounds the requested turn or the first turn of each leg a plan launches. A later
 `puck_agent_send` has its own limit if supplied. The wait tool's `timeoutMs`
 only bounds the call. Full and brief status report `quietMinutes` since
-the running turn's last event stream write, counting from launch before
-the stream exists. The field is null when unavailable or ended. Only the
-caller judges whether a long quiet warrants stopping the turn.
+the latest event line the turn's supervisor saw arrive, counting from the
+turn's claim before the first. The field is null once the turn has ended.
+Only the caller judges whether a long quiet warrants stopping the turn.
 
 When `model` or `effort` is omitted on `puck_agent_start` or
 `puck_agent_relay`, the run resolves the repository's default in
@@ -493,9 +493,16 @@ When `model` or `effort` is omitted on `puck_agent_start` or
 CLI's configured default. Each status includes the CLI name, `id`, `worktree`, `turn` and `state`
 (`running`, `succeeded`, `failed`, `exhausted`, `stopped`, `timed-out` or `lost`), with activity,
 usage, errors and Git changes when available. Full status includes the latest
-`message` and log paths in `files`. A brief status skips Git and log paths, omits the message
-while running and clips it afterward. A failed turn is a valid status.
-A refused operation returns `isError` with the reason in text.
+`message`, the relay and log paths in `files`. A brief status skips Git, the
+relay and log paths and clips the message to 400 characters. A failed turn is a
+valid status. A refused operation returns `isError` with the reason in text.
+
+The tools' output schemas are the CLI's: `OperatorAgents.Schemas` carries the
+schemas `AgentJson` exports from the records the CLI answers with (a status, a
+probe report, a stats report), and each answer's structured content is that
+record serialized by the same metadata, so a tool's schema and its answers
+cannot drift apart. The adapter removes `additionalProperties: false` as it
+does for every output schema.
 
 For start and relay, `args` is the argument list after `--` in
 [`puck agents`](../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs).
@@ -510,7 +517,8 @@ if the turn committed. A provider
 refusal in failure events or stderr on an unsuccessful exit reads `exhausted`.
 That turn passes unfinished work to a different CLI even without a commit,
 and holds for the same CLI. A next leg refused before it starts holds the
-request as `not-started`; one whose supervisor never starts reads `failed`
+request as `not-started`. This includes a queued name taken by another run.
+A leg whose supervisor never starts reads `failed`
 and holds its own plan leg. The next session gets the first prompt of the first
 leg, the previous leg's message and state, commits so far and the optional note,
 with its own run id and what its CLI's environment needs.
@@ -534,6 +542,10 @@ that succeeded with zero commits. Check `uncommittedFiles` separately.
 
 The supervisor's 30-second heartbeat keeps a running turn visible for up to
 90 seconds after each beat even if the reader cannot see the process.
+On Windows the open supervisor log writer also shows liveness across a
+sandbox even if summary publication fails.
+For a lost turn, stats use the last heartbeat or, without one, the launch
+as the estimated end for timing, overlap and succession.
 After an end event the CLI has 60 seconds to exit before the supervisor ends
 its tree and evaluates the event. On Windows the turn job allows explicit
 breakaway, so a nested supervisor can outlive it when enclosing jobs permit.

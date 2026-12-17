@@ -77,14 +77,29 @@ public sealed class McpInteropTests {
         var store = AgentRunStore.Of(checkout: checkout.Root)!;
 
         try {
+            // The first launch of a build collects unused copies. Even a supervisor hidden from this process
+            // needs its copy for the lifetime of the turn.
+            var unused = Directory.CreateDirectory(Path.Combine(store.Builds, "unused"));
+            var live = Directory.CreateDirectory(Path.Combine(store.Builds, "live"));
+            var now = DateTimeOffset.UtcNow;
+            Assert.True(store.TryCreate(run: new AgentRunRecord(
+                Id: "other", Cli: AgentCli.Codex, Worktree: directory.RootPath, Extra: [], CreatedUtc: now, Machine: Environment.MachineName
+            )));
+            Assert.True(store.TryClaimTurn(id: "other", turn: new AgentTurnRecord(Turn: 1, CreatedUtc: now)));
+            Assert.True(store.TryWriteSupervisor(id: "other", turn: 1, supervisor: new AgentSupervisorRecord(
+                Build: live.Name, Detached: true, ProcessId: int.MaxValue, StartTicks: 0
+            )));
+            store.WriteSummary(id: "other", turn: 1, summary: new AgentTurnSummary(BeatUtc: now, Through: 0, Reading: AgentTurnReading.Empty));
             var started = await client.CallToolAsync("puck_agent_start", new Dictionary<string, object?> {
                 ["cli"] = "claude", ["name"] = "fixture", ["prompt"] = "Finish the work.", ["worktree"] = ".",
                 ["args"] = new[] { "--release", signal },
             }, cancellationToken: Token);
 
             Assert.NotEqual(true, started.IsError);
+            Assert.False(Directory.Exists(unused.FullName));
+            Assert.True(Directory.Exists(live.FullName));
             Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
-            using var supervisor = Process.GetProcessById(store.Turn(id: "fixture", turn: 1)!.SupervisorId);
+            using var supervisor = Process.GetProcessById(store.Supervisor(id: "fixture", turn: 1)!.ProcessId);
             var queued = await client.CallToolAsync("puck_agent_relay", new Dictionary<string, object?> {
                 ["id"] = "fixture", ["cli"] = "claude", ["name"] = "successor", ["then"] = new[] { "claude" },
                 ["args"] = new[] { "--release", successorSignal },
@@ -100,11 +115,18 @@ public sealed class McpInteropTests {
             await using var next = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: Configure);
             var waited = await next.Client.CallToolAsync("puck_agent_wait", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
 
+            // A complete reading must already be published when wait sees the end, even for a turn much shorter
+            // than the periodic publication interval. Wait can otherwise mask a missing summary by folding the log.
+            var summary = Assert.IsType<AgentTurnSummary>(store.Summary(id: "fixture", turn: 1));
+            Assert.NotNull(summary.LastEventUtc);
+            Assert.Equal(new FileInfo(store.EventsOf(id: "fixture", turn: 1)).Length, summary.Through);
+            Assert.True(summary.Reading.Succeeded);
+            Assert.Equal("finished", summary.Reading.Message);
             await supervisor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
             Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
 
-            using var successor = Process.GetProcessById(store.Turn(id: "successor", turn: 1)!.SupervisorId);
+            using var successor = Process.GetProcessById(store.Supervisor(id: "successor", turn: 1)!.ProcessId);
 
             releaseSuccessor.Set();
             await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
@@ -125,7 +147,7 @@ public sealed class McpInteropTests {
 
             Assert.Equal(2, sent.StructuredContent!.Value.GetProperty("turn").GetInt32());
             Assert.Equal("fixture-session", sent.StructuredContent.Value.GetProperty("session").GetString());
-            using var continuation = Process.GetProcessById(store.Turn(id: "successor", turn: 2)!.SupervisorId);
+            using var continuation = Process.GetProcessById(store.Supervisor(id: "successor", turn: 2)!.ProcessId);
             var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "successor" }, cancellationToken: Token);
 
             await continuation.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
@@ -215,6 +237,13 @@ public sealed class McpInteropTests {
             tools,
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
+        // The agent tools advertise the schemas exported from the records they answer with.
+        foreach (var (tool, schema) in new[] { ("puck_agent_status", AgentJson.StatusSchema), ("puck_agent_wait", AgentJson.StatusSchema), ("puck_agents", AgentJson.ProbeSchema), ("puck_agent_stats", AgentJson.StatsSchema) }) {
+            Assert.True(
+                condition: System.Text.Json.JsonElement.DeepEquals(element1: schema, element2: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value),
+                userMessage: tool
+            );
+        }
         Assert.All(
             tools,
             tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))

@@ -142,9 +142,13 @@ internal static class McpOutput {
     /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed.</summary>
     /// <param name="schema">The output schema as written, naming every member a build answers with.</param>
     /// <returns>The schema clients are shown.</returns>
-    public static JsonElement Schema(string schema) {
-        var root = JsonNode.Parse(json: schema)!;
+    public static JsonElement Schema(string schema) => Schema(root: JsonNode.Parse(json: schema)!);
+    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed.</summary>
+    /// <param name="schema">The output schema as exported, naming every member a build answers with.</param>
+    /// <returns>The schema clients are shown.</returns>
+    public static JsonElement Schema(JsonElement schema) => Schema(root: JsonNode.Parse(json: schema.GetRawText())!);
 
+    private static JsonElement Schema(JsonNode root) {
         Open(node: root);
         return JsonElement.Parse(json: root.ToJsonString());
 

@@ -2,20 +2,40 @@
 
 These laws hold `puck agents` where no live agent is needed. Each CLI's event reader turns the streams that CLI wrote on
 real turns into one reading: the session (never an empty one), success only from that CLI's own end-of-turn event, the
-final message, the usage, an unfinished stream, a failed turn, and a line that is not JSON or is cut short. The run store
-writes each record once, accepts only safe run ids, reads complete event lines only, and counts turns by their prompts.
-A run's state comes from synthetic records in a temporary store. A fresh heartbeat keeps a turn visible even when
-the reader cannot see the supervisor process. A virtual clock measures quiet time separately from liveness.
-The state laws cover running, lost, succeeded, failed, exhausted, stopped, timed-out, a launch under way, a launch whose launcher ended after starting
-it, and a supervisor that never started. A turn stopped while still being launched is never started. `send` is
-refused while a turn runs and when no session was reported. `DetachedProcess.Quote` reads back through
-`CommandLineToArgvW` on Windows. Each CLI gets its own argument vector for a first and a resumed turn, and the prompt
-always goes on standard input. Codex and Antigravity model listings parse, and so does each CLI's sign-in report.
+final message, the usage, an unfinished stream, a failed turn, and a line that is not JSON or is cut short. A fold
+resumed from any line reads what a fold of the whole stream reads, and a status reads a turn from its summary and the
+lines after it, never what the summary covers. The run store writes each record once, accepts only safe run ids, reads
+records and their reasons only by name, counts turns by their claims and lists runs oldest first.
 
-The relay laws use a scratch Git checkout and substitute a launcher that records a turn and a heartbeat.
-They exercise immediate and deferred hand-offs, the baton, per-leg commit counts, held requests and convergence
-without starting a coding CLI. Synthetic provider failures in `AgentRelayEndLawTests` exercise cross-CLI
-handoff and same-CLI holds. The verb laws check argument forwarding after `--` and leave the shared run store untouched.
+A run's state comes from synthetic records in a temporary store, judged on a virtual clock where time matters: a fresh
+summary keeps a turn visible even when the reader cannot see the supervisor process, quiet time comes from the
+supervisor's account of the latest event, and a bounded wait ends at its bound on the runs' clock while telling its
+progress. The state laws cover running, lost, succeeded, failed, exhausted, stopped, timed-out, a launch under way, a
+launch whose launcher ended after starting it, and a supervisor that never started. A turn stopped while still being
+launched is never started. `send` is refused while a turn runs and when no session was reported. `DetachedProcess.Quote`
+reads back through `CommandLineToArgvW` on Windows. Each CLI gets its own argument vector for a first and a resumed
+turn, and the prompt always goes on standard input. Codex and Antigravity model listings parse, and so does each CLI's
+sign-in report. An unreadable defaults file refuses a run that would use it.
+
+`AgentSupervisorLawTests` runs a fixture executable that never reads its
+large prompt. A virtual clock expires the explicit turn limit or the grace
+after a success event while the prompt pipe is full. A stop written after
+launch also ends the fixture even when the caller leaves the processes alive.
+
+The contract laws validate every kind of answer (a full status with its relay, brief statuses, stats and a probe report)
+against the schema the Operator advertises for it, check that states and reasons cross the wire by name, and keep the
+probe's text to a line a run.
+
+The relay laws use a scratch Git checkout and substitute a launcher that records a supervisor and a beat. They exercise
+immediate and deferred hand-offs, the baton, per-leg commit counts, held requests and convergence without starting a
+coding CLI, and the next leg `relay --wait` follows. Synthetic provider failures in `AgentRelayEndLawTests` exercise
+cross-CLI handoff and same-CLI holds. Competing continuations and a send between end and settlement exercise
+exclusive use of the chain. The stats laws cover token counts across resumed sessions, a first count after linked worktree removal, a range kept
+when a turn ends (by its supervisor's settlement or by `stop`) that a report reads once Git can no longer answer, and a
+cached range kept after Git can no longer answer.
+The prune laws remove ended runs by age on a virtual clock, keep active chains, and interleave deletion with launches
+and sends. The verb laws check argument forwarding after `--` and
+leave the shared run store untouched.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
