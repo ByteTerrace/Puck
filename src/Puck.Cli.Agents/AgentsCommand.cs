@@ -78,8 +78,8 @@ public static class AgentsCommand {
         var newWorktreeOption = new Option<string?>(name: "--new-worktree") { Description = "Create a worktree of this name under the main checkout's .claude/worktrees, on a new branch of the same name, set it up (puck setup) and run the agent there." };
         var baseOption = new Option<string?>(name: "--base") { Description = "With --new-worktree: the commit or branch it starts from; the current checkout's HEAD by default." };
         var (briefOption, promptOption) = PromptOptions();
-        var modelOption = new Option<string?>(name: "--model") { Description = "The model to ask the CLI for; its configured default when unset (puck agents probe lists them)." };
-        var effortOption = new Option<string?>(name: "--effort") { Description = "The reasoning effort to ask the CLI for; its configured default when unset." };
+        var modelOption = new Option<string?>(name: "--model") { Description = "The model to ask the CLI for; when unset, the repository's default (.agents/puck-agents.json, its family's newest model), else the CLI's configured default (puck agents probe shows both)." };
+        var effortOption = new Option<string?>(name: "--effort") { Description = "The reasoning effort to ask the CLI for; when unset, the repository's default, else the CLI's configured default." };
         var nameOption = new Option<string?>(name: "--name") { Description = "The run's name; the CLI's name and the time when unset." };
         var timeoutOption = TimeoutOption();
         var cliArguments = CliArguments();
@@ -289,8 +289,8 @@ public static class AgentsCommand {
     private static Command Relay(TimeProvider clock) {
         var idArgument = RunArgument();
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI that takes the work over: claude, codex or agy.", Required = true };
-        var modelOption = new Option<string?>(name: "--model") { Description = "The model to ask the next leg's CLI for; its configured default when unset." };
-        var effortOption = new Option<string?>(name: "--effort") { Description = "The reasoning effort to ask the next leg's CLI for; its configured default when unset." };
+        var modelOption = new Option<string?>(name: "--model") { Description = "The model to ask the next leg's CLI for; when unset, the repository's default, else the CLI's configured default." };
+        var effortOption = new Option<string?>(name: "--effort") { Description = "The reasoning effort to ask the next leg's CLI for; when unset, the repository's default, else the CLI's configured default." };
         var nameOption = new Option<string?>(name: "--name") { Description = "The next leg's run name; this run's name and the CLI's when unset." };
         var (briefOption, promptOption) = PromptOptions(what: "A note added to the baton");
         var timeoutOption = TimeoutOption();

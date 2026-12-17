@@ -18,7 +18,8 @@ namespace Puck.Cli.Agents;
 /// <param name="Machine">The machine it runs on.</param>
 /// <param name="RelayOf">The run this one took the work over from, as the next leg of a relay; <see langword="null"/> for a
 /// run that began its own work.</param>
-public sealed record AgentRunRecord(string Id, string Cli, string Worktree, string? Model, string? Effort, IReadOnlyList<string> Extra, string? BaseCommit, DateTimeOffset CreatedUtc, string Machine, string? RelayOf = null);
+/// <param name="Defaulted">Whether the model or effort came from the repository's defaults rather than the request.</param>
+public sealed record AgentRunRecord(string Id, string Cli, string Worktree, string? Model, string? Effort, IReadOnlyList<string> Extra, string? BaseCommit, DateTimeOffset CreatedUtc, string Machine, string? RelayOf = null, bool Defaulted = false);
 
 /// <summary>A relay asked of a run: the CLI that takes its worktree over once its latest turn ends. Written once, by whoever
 /// asked; fired once, by whichever of the run's supervisor and the asker sees the turn ended first (the next leg's name is
