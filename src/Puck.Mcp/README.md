@@ -452,6 +452,11 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 
 ## Tools and results
 
+On local stdio, `puck_world_start_wait`, `puck_agent_wait` and `puck_test`
+report elapsed seconds every five seconds through `notifications/progress`
+when the request includes `_meta.progressToken`. A progress update leaves the
+call’s deadline unchanged. A wait can return while the work continues.
+
 ### Coding agents
 
 The local stdio Operator offers these tools when it has a checkout. They use

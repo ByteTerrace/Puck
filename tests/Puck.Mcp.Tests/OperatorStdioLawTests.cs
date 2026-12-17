@@ -4,12 +4,13 @@ using System.Text.Json.Nodes;
 
 using ModelContextProtocol.Client;
 using ModelContextProtocol.Protocol;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.Mcp.Tests;
 
 // The real front and worker speak MCP on pipes. Only the checkout operations are substituted.
-public sealed class OperatorAgentLawTests {
+public sealed class OperatorStdioLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static readonly TimeSpan Guard = TimeSpan.FromSeconds(seconds: 30);
 
@@ -54,6 +55,113 @@ public sealed class OperatorAgentLawTests {
                 Assert.Equal(tool.Name is "puck_world_start" or "puck_exec" or "puck_test" or "puck_agents" or "puck_agent_start" or "puck_agent_send", hints.OpenWorldHint);
             }
         } finally { await stop(); }
+    }
+
+    // Drive the current stateless protocol as the stdio clients do, including discovery and per-call metadata.
+    private sealed class Wire(Pipe input, Pipe output) {
+        private readonly StreamWriter m_writer = new(input.Writer.AsStream()) { AutoFlush = true };
+        private readonly StreamReader m_reader = new(output.Reader.AsStream());
+
+        public Task SendAsync(int id, string method, JsonObject? parameters = null, JsonNode? progress = null) {
+            var meta = JsonNode.Parse("""{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"stdio-law","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}""")!;
+
+            if (progress is not null) { meta["progressToken"] = progress.DeepClone(); }
+            parameters ??= new JsonObject();
+            parameters["_meta"] = meta;
+            var request = new JsonObject { ["jsonrpc"] = "2.0", ["id"] = id, ["method"] = method, ["params"] = parameters };
+
+            return m_writer.WriteLineAsync(request.ToJsonString().AsMemory(), Token);
+        }
+        public async Task<JsonElement> ReadAsync() => JsonElement.Parse((await m_reader.ReadLineAsync(Token).AsTask().WaitAsync(Guard, Token))!);
+        public async Task<JsonElement> RequestAsync(int id, string method, JsonObject? parameters = null) {
+            await SendAsync(id, method, parameters);
+            var response = await ReadAsync();
+
+            Assert.Equal(id, response.GetProperty("id").GetInt32());
+            return response.GetProperty("result");
+        }
+    }
+
+    [Theory]
+    [InlineData("puck_world_start_wait", false, true)]
+    [InlineData("puck_agent_wait", false, true)]
+    [InlineData("puck_agent_wait", false, false)]
+    [InlineData("puck_agent_wait", true, true)]
+    [InlineData("puck_test", false, true)]
+    public async Task ProgressFollowsTheRequestTokenUntilTheReply(string tool, bool front, bool requested) {
+        using var directory = new TemporaryDirectory();
+        using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(Token);
+        var clock = new VirtualClock();
+        var input = new Pipe();
+        var output = new Pipe();
+        var wire = new Wire(input, output);
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agents = Operations(worker: "one");
+        var held = agents with {
+            Wait = async (id, timeout, token) => {
+                entered.TrySetResult();
+                await release.Task.WaitAsync(Guard, token);
+                return await agents.Wait(id, timeout, token);
+            },
+        };
+        var language = new OperatorLanguage(Check: (_, _) => throw new InvalidOperationException(), Search: (_, _) => throw new InvalidOperationException(),
+            Test: _ => {
+                entered.TrySetResult();
+                release.Task.WaitAsync(Guard, Token).GetAwaiter().GetResult();
+                return new OperatorTestAnswer(0, "passed", null);
+            });
+        Directory.CreateDirectory(Path.Combine(directory.RootPath, "worlds", "fixture"));
+        var launch = new OperatorWorldLaunch(Checkout: directory.RootPath, Start: async (_, _, token) => {
+            entered.TrySetResult();
+            await release.Task.WaitAsync(Guard, token);
+            return new OperatorWorldStart(null, null, null, "fixture");
+        });
+        var run = (front
+            ? OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(), _ => Task.FromResult("one"),
+                token => WorkerAsync(agents: held, token: token), lifetime.Token, clock)
+            : OperatorMcpServer.RunAsync(directory.RootPath, input.Reader.AsStream(), output.Writer.AsStream(), lifetime.Token, clock, launch, language, held));
+
+        try {
+            _ = await wire.RequestAsync(1, "server/discover");
+            var arguments = new JsonObject();
+
+            if (tool == "puck_world_start_wait") {
+                var started = await wire.RequestAsync(2, "tools/call", new() {
+                    ["name"] = "puck_world_start", ["arguments"] = new JsonObject { ["document"] = "worlds/fixture" },
+                });
+
+                arguments["startId"] = started.GetProperty("structuredContent").GetProperty("startId").GetString();
+            } else if (tool == "puck_test") { arguments["source"] = "fixture"; }
+            else { arguments["id"] = "r"; }
+            var progress = JsonNode.Parse(front ? "42" : "\"ticket\"")!;
+
+            await wire.SendAsync(3, "tools/call", new() { ["name"] = tool, ["arguments"] = arguments }, requested ? progress : null);
+            await entered.Task.WaitAsync(Guard, Token);
+            var period = TimeSpan.FromSeconds(5);
+
+            if (requested) { await clock.WhenArmedAsync(period, 1, Token).WaitAsync(Guard, Token); }
+            foreach (var elapsed in new[] { 5, 10 }) {
+                clock.Advance(period);
+                if (!requested) { continue; }
+                var notification = await wire.ReadAsync();
+
+                Assert.Equal("notifications/progress", notification.GetProperty("method").GetString());
+                var data = notification.GetProperty("params");
+
+                Assert.Equal(progress.ToJsonString(), data.GetProperty("progressToken").GetRawText());
+                Assert.Equal(elapsed, data.GetProperty("progress").GetInt32());
+                Assert.Contains(tool, data.GetProperty("message").GetString());
+            }
+            release.TrySetResult();
+            Assert.Equal(3, (await wire.ReadAsync()).GetProperty("id").GetInt32());
+            clock.Advance(period);
+            _ = await wire.RequestAsync(4, "tools/list");
+        } finally {
+            release.TrySetResult();
+            await lifetime.CancelAsync();
+            await run.WaitAsync(Guard, Token);
+        }
     }
 
     [Fact]

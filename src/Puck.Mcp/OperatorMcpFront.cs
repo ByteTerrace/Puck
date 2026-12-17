@@ -259,6 +259,7 @@ public static class OperatorMcpFront {
             Capabilities = new() { Tools = new() { ListChanged = true } },
             ServerInstructions = OperatorMcpServer.Instructions,
             Filters = new() {
+                Request = new() { CallToolFilters = [OperatorMcpServer.Progress(clock: clock)] },
                 Message = new() {
                     IncomingFilters = [next => (context, token) => {
                 bounded.MessageConsumed(); OperatorMcpJson.ValidateParameters(message: context.JsonRpcMessage); return next(context, token);

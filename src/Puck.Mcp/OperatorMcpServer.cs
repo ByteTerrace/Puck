@@ -590,6 +590,34 @@ public static class OperatorMcpServer {
         return new() { Content = content, IsError = failed, StructuredContent = metadata };
     }
 
+    // Report at the client-facing endpoint. A front forwards only tool arguments to its worker, so each
+    // request has just one reporter, even when routed to the worker that owns an earlier start.
+    internal static McpRequestFilter<CallToolRequestParams, CallToolResult> Progress(TimeProvider clock) => next => async (context, token) => {
+        if (context.Params is not { Name: "puck_world_start_wait" or "puck_agent_wait" or "puck_test", ProgressToken: { } progressToken } request) {
+            return await next(context, token).ConfigureAwait(continueOnCapturedContext: false);
+        }
+
+        var begun = clock.GetTimestamp();
+        using var timer = new PeriodicTimer(period: TimeSpan.FromSeconds(seconds: 5), timeProvider: clock);
+        async Task ReportAsync() {
+            while (await timer.WaitForNextTickAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false)) {
+                var elapsed = clock.GetElapsedTime(startingTimestamp: begun).TotalSeconds;
+
+                await context.Server.NotifyProgressAsync(progressToken: progressToken, progress: new ProgressNotificationValue {
+                    Progress = (float)elapsed, Message = $"{request.Name} pending for {elapsed:0} s",
+                }, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+            }
+        }
+        var reporting = ReportAsync();
+
+        try {
+            return await next(context, token).ConfigureAwait(continueOnCapturedContext: false);
+        } finally {
+            timer.Dispose();
+            await reporting.ConfigureAwait(continueOnCapturedContext: false);
+        }
+    };
+
     // Some local clients expose only text, others only structured content. Mirror the final object after
     // dispatch (including a completed start's startId), without changing a cached reply or a remote call.
     private static CallToolResult WithJsonText(CallToolResult result) {
@@ -658,7 +686,7 @@ public static class OperatorMcpServer {
                 ServerInfo = new() { Name = "puck-operator", Version = "1.0.0" },
                 ServerInstructions = Instructions,
                 Filters = new() {
-                    Request = new() { CallToolFilters = [next => async (context, token) => WithJsonText(result: await next(context, token).ConfigureAwait(continueOnCapturedContext: false))] },
+                    Request = new() { CallToolFilters = [Progress(clock: clock), next => async (context, token) => WithJsonText(result: await next(context, token).ConfigureAwait(continueOnCapturedContext: false))] },
                     Message = new() {
                         IncomingFilters = [next => (context, token) => {
                     bounded.MessageConsumed();
