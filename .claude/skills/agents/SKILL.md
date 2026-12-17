@@ -10,10 +10,10 @@ description: >-
 
 ## Leading, or taking over as lead
 
-Where a machine has a lead plan, it is `.claude/lead/plan.md` under the main
-checkout, untracked because it describes that machine: what is running, what
-is queued, what the owner decided, and how to pick up after a restart. Read it
-first, compare it with `puck agents status`, `puck lease status` and
+Where a machine has a lead plan, it is `plan.md` in the `lead` folder of the
+main checkout's `.claude`, untracked because it describes that machine: what is
+running, what is queued, what the owner decided, and how to pick up after a
+restart. Read it first, compare it with `puck agents probe`, `puck lease status` and
 `git worktree list`, and keep it current. Runs, their trees and their hand-offs
 outlive a session. After a reboot a running leg reads `lost`: `send` resumes
 its session, and a fresh `relay` continues from its tree.
