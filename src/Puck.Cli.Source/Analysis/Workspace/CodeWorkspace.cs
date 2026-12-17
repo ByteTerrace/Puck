@@ -147,6 +147,9 @@ public sealed class CodeWorkspace : IDisposable {
             if (!ReferenceEquals(objA: facts, objB: kept) && m_keeps) { Keep(facts: facts!); }
             if ((m_current is null) || !ReferenceEquals(objA: facts, objB: m_current.Facts) || (tree.State != m_current.Tree.State) || (m_current.Gaps.Count > 0)) {
                 m_current = await BuildAsync(cancellationToken: cancellationToken, facts: facts!, mayBuild: mayBuild, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+                // Finish writes under the same gate as the move. Once the caller has an answer
+                // it can remove the checkout immediately, including the generator store.
+                if (m_keeps) { Generation.Save(); }
             } else if (tree.Commit != m_current.Tree.Commit) {
                 m_current = m_current with { Tree = tree };
             }
@@ -174,8 +177,6 @@ public sealed class CodeWorkspace : IDisposable {
             source: projects
         ).ConfigureAwait(continueOnCapturedContext: false);
     }
-    /// <summary>Keeps in the store what the last moves made, which no answer needs to wait for.</summary>
-    public void Save() => Generation.Save();
     public void Dispose() {
         m_host.Dispose();
         m_gate.Dispose();

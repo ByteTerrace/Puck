@@ -161,11 +161,8 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
 
             m_holding = CodeServiceHolding.Compiled;
             if (m_warming.IsCompleted && CodeServiceLifetime.MayWarm(limit: limit, strained: strained, warm: Math.Max(val1: m_warm, val2: held))) {
-                m_warming = Task.Run(cancellationToken: m_stop.Token, function: () => {
-                    // First what the answer made, which a service that is ended early would lose.
-                    m_analysis.Settle();
-                    return m_analysis.WarmAsync(cancellationToken: m_stop.Token, jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4)));
-                });
+                m_warming = Task.Run(cancellationToken: m_stop.Token, function: () =>
+                    m_analysis.WarmAsync(cancellationToken: m_stop.Token, jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4))));
             }
         }
     }
@@ -211,7 +208,6 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                 // Nothing is let go of in the middle of compiling it.
                 if (!m_warming.IsCompleted) { continue; }
                 if (!settled && (idle > Look)) {
-                    m_analysis.Settle();
                     GiveBack();
                     lock (m_lock) {
                         m_settled = (m_busy == 0);

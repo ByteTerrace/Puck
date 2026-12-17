@@ -132,7 +132,6 @@ public sealed class CodeAnalysisLawTests {
             await edit();
             // What an analysis let go of, and what it compiled before it was asked, changes nothing it says.
             switch (states.Count % 4) {
-                case 1: followed.Settle(); break;
                 case 2: followed.Release(); break;
                 case 3: await followed.WarmAsync(cancellationToken: TestContext.Current.CancellationToken, jobs: 2); break;
                 default: break;

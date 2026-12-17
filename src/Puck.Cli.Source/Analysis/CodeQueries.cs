@@ -29,7 +29,6 @@ public static class CodeQueries {
         var answer = await analysis.AnswerAsync(cancellationToken: cancellationToken, mayBuild: true, query: query).ConfigureAwait(continueOnCapturedContext: false);
         var messages = new List<string>();
 
-        analysis.Settle();
         if (outcome.Trouble is { } trouble) { messages.Add(item: $"{trouble}."); }
         messages.AddRange(collection: answer.Messages);
         if ((answer.ExitCode == CliExit.Refused) && (PipeTrust.Confined || (outcome.NeedsBuild is not null))) {

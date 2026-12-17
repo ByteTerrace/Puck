@@ -79,6 +79,7 @@ public sealed partial class CodeServiceLawTests {
         var client = new CodeServiceClient(target: scratch.Target);
 
         Assert.Equal(actual: (await client.AskAsync(cancellationToken: Token, query: scratch.References(name: "Made"))).Answer!.ExitCode, expected: 0);
+        Assert.NotEmpty(collection: Directory.EnumerateFiles(path: CodeWorkspace.StoreOf(root: scratch.Root), searchOption: SearchOption.AllDirectories, searchPattern: "names"));
         // The generator compiled from the checkout is loaded, the facts are kept, and the pipe is open: the tree still goes.
         foreach (var file in Directory.EnumerateFiles(path: scratch.Root, searchOption: SearchOption.AllDirectories, searchPattern: "*")) { File.SetAttributes(fileAttributes: FileAttributes.Normal, path: file); }
         Directory.Delete(path: scratch.Root, recursive: true);

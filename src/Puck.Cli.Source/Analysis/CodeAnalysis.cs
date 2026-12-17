@@ -64,8 +64,6 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
         m_tree = null;
         lock (m_lock) { m_answers.Clear(); }
     }
-    /// <summary>Does what the last answer left undone and nobody waits for: keeping what it made for the next process.</summary>
-    public void Settle() => m_workspace.Save();
     public void Dispose() => m_workspace.Dispose();
 
     private static string Incomplete(CodeCoverage coverage) => (coverage.Gaps.Any(predicate: static gap => (gap.EndsWith(comparisonType: StringComparison.Ordinal, value: CodeWorkspace.NotRestored) || gap.Contains(comparisonType: StringComparison.Ordinal, value: "NETSDK1004")))
