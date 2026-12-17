@@ -330,8 +330,9 @@ public sealed class McpAdversarialTests {
                 ("puck_world_stop", """{"world":"1","bogus":1}""", "Invalid argument: bogus."),
                 ("puck_world_stop", """{"world":"1"}""", "names no World this adapter started"),
                 ("puck_world_stop", """{"world":"1","startId":"s"}""", "Invalid argument: startId."),
-                ("puck_world_stop", """{"startId":"s"}""", "names no start in this session"),
-                ("puck_world_start_wait", """{"startId":"s","cancel":true}""", "Invalid argument: cancel."),
+                ("puck_world_stop", """{"operationId":"s"}""", "names no start in this session"),
+                ("puck_wait", """{"operationId":"s","cancel":true}""", "names no operation of this session"),
+                ("puck_wait", """{"operationId":"s"}""", "no operation has id 's'"),
             }) {
                 using var answer = await adapter.RequestAsync(
                     id: call++,
@@ -356,12 +357,23 @@ public sealed class McpAdversarialTests {
                 id: 3
             );
             if (closure == "client-cancel") {
-                // A cancelled request is answered by nothing; the next reply belongs to the next request.
+                // A cancelled request is answered by nothing, and ends only its own wait: its operation still runs,
+                // listed with its id, until that id's cancel closes its attachment with an unknown outcome.
                 adapter.Send(line: InProcessAdapter.Request(
                     id: null,
                     method: "notifications/cancelled",
                     parameters: """{"requestId":3}"""
                 ));
+                using var listing = await adapter.RequestAsync(id: 10, parameters: """{"name":"puck_worlds","arguments":{}}""");
+                var running = Assert.Single(collection: listing.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "operations").EnumerateArray(),
+                    predicate: static operation => (operation.GetProperty(propertyName: "status").GetString() == "pending"));
+
+                Assert.Equal(expected: ("exec", "stall", "pending", "running"), actual: (running.GetProperty(propertyName: "kind").GetString(), running.GetProperty(propertyName: "summary").GetString(), running.GetProperty(propertyName: "status").GetString(), running.GetProperty(propertyName: "stage").GetString()));
+                adapter.Send(line: InProcessAdapter.Request(id: 11, parameters: (("""{"name":"puck_wait","arguments":{"operationId":""" + JsonSerializer.Serialize(value: running.GetProperty(propertyName: "operationId").GetString())) + ""","cancel":true}}""")));
+                var ended = await adapter.ResultAsync(id: 11);
+
+                Assert.Equal(expected: "unknown", actual: Status(result: ended));
+                Assert.Contains(expectedSubstring: "was cancelled", actualString: Output(result: ended));
             } else {
                 var deadlines = ((closure == "adapter-deadline")
                     ? adapter.AdapterClock
@@ -414,10 +426,10 @@ public sealed class McpAdversarialTests {
         Assert.Equal(expected: "completed", actual: Status(result: await CaptureAsync(arguments: """{"frames":2}""", id: 2)));
         Assert.Equal(expected: "completed", actual: Status(result: await CaptureAsync(arguments: """{"mode":"settled"}""", id: 3)));
         Assert.StartsWith(expectedStartString: "A settled capture is one frame", actualString: Output(result: await CaptureAsync(arguments: """{"mode":"settled","frames":2}""", id: 4)), comparisonType: StringComparison.Ordinal);
-        Assert.Equal(expected: "Invalid argument: region.", actual: Output(result: await CaptureAsync(arguments: """{"region":{"x":0}}""", id: 5)));
+        Assert.StartsWith(expectedStartString: "Invalid argument: region. It takes an object with x, y, width, height", actualString: Output(result: await CaptureAsync(arguments: """{"region":{"x":0}}""", id: 5)), comparisonType: StringComparison.Ordinal);
         Assert.Equal(expected: "completed", actual: Status(result: await CaptureAsync(arguments: """{"tick":1200}""", id: 6)));
         Assert.StartsWith(expectedStartString: "A presented capture reads the frames", actualString: Output(result: await CaptureAsync(arguments: """{"mode":"presented","tick":1200}""", id: 7)), comparisonType: StringComparison.Ordinal);
-        Assert.Equal(expected: "Invalid argument: tick.", actual: Output(result: await CaptureAsync(arguments: """{"tick":-3}""", id: 8)));
+        Assert.StartsWith(expectedStartString: "Invalid argument: tick. It takes an integer in 0..", actualString: Output(result: await CaptureAsync(arguments: """{"tick":-3}""", id: 8)), comparisonType: StringComparison.Ordinal);
         Assert.Equal(expected: (ControlCapture.Settled, ((ulong?)1200UL)), actual: (seen[3]!.Mode, seen[3]!.Tick));
         Assert.Equal(expected: 4, actual: seen.Count);
         Assert.Equal(expected: (ControlCapture.Presented, 4), actual: (seen[0]!.Mode, seen[0]!.Frames));
@@ -452,16 +464,11 @@ public sealed class McpAdversarialTests {
             method: "tools/call",
             parameters: """{"name":"puck_world_start","arguments":{"document":"worlds/fixture","backend":"vulkan","windowed":true,"timeoutMs":7000}}"""
         );
+        // The start's own call waits for it, so a launch that refuses at once answers that call.
         var structured = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
 
-        Assert.Equal("pending", structured.GetProperty(propertyName: "status").GetString());
-        var startId = structured.GetProperty(propertyName: "startId").GetString();
-        using var finished = await adapter.RequestAsync(id: 3, method: "tools/call",
-            parameters: (("{\"name\":\"puck_world_start_wait\",\"arguments\":{\"startId\":\"" + startId) + "\"}}"));
-
-        structured = finished.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
-
         Assert.Equal(expected: "refused", actual: structured.GetProperty(propertyName: "status").GetString());
+        Assert.Equal(expected: 32, actual: structured.GetProperty(propertyName: "operationId").GetString()!.Length);
         Assert.Contains(expectedSubstring: "the Puck.World build exited 1.", actualString: structured.GetProperty(propertyName: "output").GetString());
         Assert.False(condition: structured.TryGetProperty(propertyName: "processId", value: out _));
         // The launch is asked for a windowed Vulkan World of the checkout, booting no physical device.
@@ -572,30 +579,31 @@ public sealed class McpAdversarialTests {
             )
         );
         using var answer = await adapter.RequestAsync(id: 2, method: "tools/call",
-            parameters: """{"name":"puck_world_start","arguments":{"document":"worlds/fixture","timeoutMs":7000}}""");
-        var startId = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "startId").GetString()!;
+            parameters: """{"name":"puck_world_start","arguments":{"document":"worlds/fixture","timeoutMs":7000,"waitMs":0}}""");
+        var startId = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "operationId").GetString()!;
 
         await waiting.Task.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
         using var listing = await adapter.RequestAsync(id: 3, method: "tools/call", parameters: """{"name":"puck_worlds","arguments":{}}""");
         var listed = listing.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
-        var pending = Assert.Single(collection: listed.GetProperty(propertyName: "starts").EnumerateArray());
+        var pending = Assert.Single(collection: listed.GetProperty(propertyName: "operations").EnumerateArray());
 
-        Assert.Equal(expected: (startId, "waiting for the GPU"), actual: (pending.GetProperty(propertyName: "startId").GetString(), pending.GetProperty(propertyName: "stage").GetString()));
+        Assert.Equal(expected: (startId, "start", "pending", "waiting for the GPU"), actual: (pending.GetProperty(propertyName: "operationId").GetString(), pending.GetProperty(propertyName: "kind").GetString(), pending.GetProperty(propertyName: "status").GetString(), pending.GetProperty(propertyName: "stage").GetString()));
         Assert.Equal(expected: Environment.ProcessId, actual: listed.GetProperty(propertyName: "adapter").GetProperty(propertyName: "processId").GetInt32());
         using var stop = await adapter.RequestAsync(id: 4, method: "tools/call",
-            parameters: (("{\"name\":\"puck_world_stop\",\"arguments\":{\"startId\":\"" + startId) + "\"}}"));
+            parameters: (("{\"name\":\"puck_world_stop\",\"arguments\":{\"operationId\":\"" + startId) + "\"}}"));
         var stopped = stop.RootElement.GetProperty(propertyName: "result");
 
         Assert.False(condition: stopped.GetProperty(propertyName: "isError").GetBoolean());
         Assert.Equal(expected: "stopped", actual: stopped.GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "status").GetString());
         Assert.True(condition: cancelled.Task.IsCompleted);
         using var wait = await adapter.RequestAsync(id: 5, method: "tools/call",
-            parameters: (("{\"name\":\"puck_world_start_wait\",\"arguments\":{\"startId\":\"" + startId) + "\"}}"));
+            parameters: (("{\"name\":\"puck_wait\",\"arguments\":{\"operationId\":\"" + startId) + "\"}}"));
 
         Assert.Contains(expectedSubstring: "was cancelled", actualString: wait.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "output").GetString());
         using var after = await adapter.RequestAsync(id: 6, method: "tools/call", parameters: """{"name":"puck_worlds","arguments":{}}""");
 
-        Assert.Empty(collection: after.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "starts").EnumerateArray());
+        // The ended start is listed among the recently ended, no longer pending.
+        Assert.Equal(expected: "refused", actual: Assert.Single(collection: after.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "operations").EnumerateArray()).GetProperty(propertyName: "status").GetString());
     }
     // Law: a start the launch refuses after holding a lease (the host admission had no headroom, say) records no World,
     // releases what the launch handed back, and reports the launch's wait as the pending start's stage.
@@ -627,10 +635,7 @@ public sealed class McpAdversarialTests {
             method: "tools/call",
             parameters: $$$"""{"name":"puck_world_start","arguments":{"document":"worlds/fixture","windowed":{{{(windowed ? "true" : "false")}}},"timeoutMs":7000}}"""
         );
-        var startId = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "startId").GetString();
-        using var finished = await adapter.RequestAsync(id: 3, method: "tools/call",
-            parameters: (("{\"name\":\"puck_world_start_wait\",\"arguments\":{\"startId\":\"" + startId) + "\"}}"));
-        var structured = finished.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
+        var structured = answer.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent");
 
         Assert.Equal(expected: "refused", actual: structured.GetProperty(propertyName: "status").GetString());
         Assert.Contains(expectedSubstring: "no disk headroom", actualString: structured.GetProperty(propertyName: "output").GetString());

@@ -18,6 +18,7 @@ records say and its processes show, so any process reads and drives any run.
 | `AgentStatistics` | `stats`: each run's figures, and the same summed by CLI, model and effort. |
 | `AgentPruning` | Age and liveness checks for whole relay chains, then deletion under the store's exclusive lock. |
 | `AgentChanges`, `AgentGit` | What Git says of a worktree; a commit range's change is computed once and kept. |
+| `AgentRelayWait` | Follows the chain from any leg with `DirectoryChangeSignal`, the turn liveness clock and a deadline for a missing successor. |
 | `AgentLauncher`, `AgentSupervisor`, `DetachedProcess` | Starting a turn's detached supervisor, and running the turn to its end. |
 | `AgentCli` | Each CLI's arguments, prompt input, event fold, token count, sign-in and model listing. |
 | `AgentDefaults` | `.agents/puck-agents.json` and resolving a family to the newest listed model. |
@@ -109,13 +110,22 @@ and an unknown count as `unknown-commits`. Full status shows the ordered
 ## Stats and pruning
 
 `AgentStatistics` reads each turn once, adding Claude Code's per-turn usage
-or taking Codex's or Antigravity's latest session totals. All three include
-reasoning in `output_tokens`. It visits runs in start order per
-worktree and tracks the latest end for overlap and a queue of ends for
+or taking Codex's or Antigravity's latest session totals. Each CLI's
+`AgentCli` reads a usage report into `AgentTokens`: fresh input, cache
+writes, cache reads and output; every CLI's `output_tokens` already
+includes reasoning. A class the stream does not report, such as
+Antigravity's cache writes, is null. Status folds the same counts through
+`AgentTurns.Tokens`. A group sums each class over the runs that report it
+and counts the runs that reported no usage. It visits runs in start order
+per worktree and tracks the latest end for overlap and a queue of ends for
 succession. A lost turn counts through its last heartbeat or, without one,
 its launch. The report asks
 `AgentChanges` for each run's commits and lines; a range between two commits is
-read from Git once and kept in `.claude/agents/<id>/change.json`.
+read from Git once and kept in `.claude/agents/<id>/own-change.json`.
+The leg owns non-merge commits on the first-parent path, excluding jumps
+that its HEAD reflog records as fast-forwards. Lines are the net additions
+and deletions in each stretch between imports. The store ignores older
+figures that included merged history.
 `AgentRuns.SettleAsync`, which follows every recorded end (the supervisor's,
 `stop`'s and a failed launch's), keeps the range to the turn's `endCommit` while
 the worktree and branch still answer, so removing either, or collecting the

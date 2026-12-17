@@ -30,9 +30,14 @@ public sealed class AgentRunStore(string root) {
     private const string RunFile = "run.json";
     private const string RelayFile = "relay.json";
     private const string HoldFile = "relay.held.json";
+    // Older change.json figures include imported commits and lines.
+    private const string ChangeFile = "own-change.json";
 
     /// <summary>Gets the store's directory.</summary>
     public string Root { get; } = root;
+    // A waiter must distinguish an absent record (no relay, no end) from a failed read.
+    private bool Strict { get; init; }
+    internal AgentRunStore ForWait() => new(root: Root) { Strict = true };
 
     // Lifecycle changes can proceed together. Only pruning needs exclusive access, from discovery through removal.
     private string PruneLock => Path.Combine(path1: Root, path2: ".prune.lock");
@@ -174,7 +179,9 @@ public sealed class AgentRunStore(string root) {
             return null;
         }
         // A record copied to the wrong directory must never direct an operation at a different run.
-        return (PuckPaths.Comparer.Equals(x: run.Id, y: id) ? run : null);
+        if (PuckPaths.Comparer.Equals(x: run.Id, y: id)) { return run; }
+        if (Strict) { throw new InvalidDataException(message: $"Expected run {id}, read {run.Id}."); }
+        return null;
     }
     /// <summary>Removes a run's directory and everything in it.</summary>
     internal void Remove(string id) => ConfinedDirectory.RemoveTree(path: RunDirectory(id: id));
@@ -286,7 +293,7 @@ public sealed class AgentRunStore(string root) {
     );
 
     /// <summary>Reads what a run's commit range changed, as last recorded.</summary>
-    public AgentChangeRecord? Change(string id) => Read(path: FileOf(id: id, name: "change.json"), runId: id, type: AgentStoreContext.Default.AgentChangeRecord);
+    public AgentChangeRecord? Change(string id) => Read(path: FileOf(id: id, name: ChangeFile), runId: id, type: AgentStoreContext.Default.AgentChangeRecord);
     /// <summary>Records what a run's commit range changed. Any reader may: the same range always records the same change.</summary>
     /// <exception cref="IOException">The record could not be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The record could not be written.</exception>
@@ -296,7 +303,7 @@ public sealed class AgentRunStore(string root) {
 
         if ((hold is null) || !File.Exists(path: FileOf(id: id, name: RunFile))) { return; }
         AtomicFile.WriteVerifiedCache(
-            path: FileOf(id: id, name: "change.json"),
+            path: FileOf(id: id, name: ChangeFile),
             state: change,
             write: static (stream, value) => JsonSerializer.Serialize(jsonTypeInfo: AgentStoreContext.Default.AgentChangeRecord, utf8Json: stream, value: value)
         );
@@ -348,12 +355,14 @@ public sealed class AgentRunStore(string root) {
     // the run: a reader that finds a record torn by a crash sees the run as if that writer never wrote. A record or store
     // stamped with an unsupported format always refuses so liveness and quiet time are never misread.
     private T? Read<T>(string path, JsonTypeInfo<T> type, string? runId) where T : class {
-        if (!File.Exists(path: path)) { return null; }
+        if (!Strict && !File.Exists(path: path)) { return null; }
         try {
             var bytes = AtomicFile.ReadAllBytes(path: path);
 
             EnsureSupportedFormat(bytes: bytes, runId: runId);
-            return JsonSerializer.Deserialize(jsonTypeInfo: type, utf8Json: bytes);
+            return JsonSerializer.Deserialize(jsonTypeInfo: type, utf8Json: bytes) ?? throw new JsonException(message: $"Empty record: {path}.");
+        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
+            return null;
         } catch (JsonException) {
             if (StoreFormat() is { Format: > Format } newer) {
                 throw new AgentStoreFormatException(
@@ -365,8 +374,9 @@ public sealed class AgentRunStore(string root) {
                     writer: newer.Writer
                 );
             }
+            if (Strict) { throw; }
             return null;
-        } catch (IOException) {
+        } catch (IOException) when (!Strict) {
             return null;
         }
     }

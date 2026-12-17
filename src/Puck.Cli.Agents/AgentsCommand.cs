@@ -272,6 +272,7 @@ public static class AgentsCommand {
     }
     private static Command Wait(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
+        var relayOption = new Option<bool>(name: "--relay") { Description = "Follow the entire relay from any leg until a hold, final turn, lost leg or missing successor." };
         var secondsOption = CliOptions.OptionalCount<int>(
             description: "Wait at most this many seconds. With no bound, wait until the turn ends.",
             maximum: (int)((uint.MaxValue - 1L) / 1000),
@@ -280,23 +281,31 @@ public static class AgentsCommand {
         );
         var jsonOption = CliOptions.Json(description: StatusJson);
         var command = new Command(
-            description: "Wait for a run's latest turn to end, then print its status.",
+            description: "Wait for a run's latest turn or its whole relay.",
             name: "wait"
-        ) { idArgument, secondsOption, jsonOption };
+        ) { idArgument, relayOption, secondsOption, jsonOption };
 
         command.Detail(detail: $"""
-            Use: puck agents wait <id> [--seconds <n>] [--json]
-            While it waits it prints a progress line on standard error every 30 seconds.
+            Use: puck agents wait <id> [--relay] [--seconds <n>] [--json]
+            --relay waits silently across hand-offs and returns the chain and reason. Repeat with any leg id.
+            Exit codes for --relay: 0 succeeded, converged or max-legs, 1 needs attention, 2 no such relay, {StillRunning} pending.
+            A single turn wait prints a progress line on standard error every 30 seconds.
             Exit codes: 0 the turn succeeded; 1 it ended without succeeding (failed, exhausted, stopped, timed-out or
             lost); {StillRunning} it still runs when --seconds ran out; 2 refused (no such run).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "wait", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
+            TimeSpan? timeout = ((result.GetValue(option: secondsOption) is { } seconds) ? TimeSpan.FromSeconds(seconds: seconds) : null);
+            if (result.GetValue(option: relayOption)) {
+                var relay = await runs.WaitRelayAsync(cancellationToken: cancellationToken, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false);
+                Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(relay: relay) : AgentText.Describe(relay: relay)));
+                return relay.ExitCode;
+            }
             var answer = await runs.WaitAsync(
                 cancellationToken: cancellationToken,
                 id: id,
                 progress: Progress,
-                timeout: ((result.GetValue(option: secondsOption) is { } seconds) ? TimeSpan.FromSeconds(seconds: seconds) : null)
+                timeout: timeout
             ).ConfigureAwait(continueOnCapturedContext: false);
 
             if (answer.Refused) { return CliExit.Refuse(verb: $"{Verb} wait", what: id, why: answer.Refusal); }
@@ -439,9 +448,12 @@ public static class AgentsCommand {
             Use: puck agents stats [--runs] [--json]
             Reads every run in the store. Each run is counted under the model its CLI's stream reported running
             (Claude Code's and Antigravity's do; Codex's does not), else the one it was asked for, else default;
-            and under the effort it was asked for, or default. Tokens are the CLI's own counts, cache reads
-            included. Output already includes reasoning. Changes run from the starting commit to the
-            recorded end commit, falling back to the next run's start in that worktree or HEAD.
+            and under the effort it was asked for, or default. Tokens are the CLI's own counts in four classes:
+            fresh input, cache writes, cache reads and output, which already includes reasoning. A class the
+            CLI's stream does not report (Antigravity's cache writes) is unknown, never 0; a group sums the
+            runs that report each class and counts those that reported no usage. Changes run from the starting
+            commit to the recorded end commit, falling back to the next run's start in that worktree or HEAD.
+            Count first-parent commits excluding merges and recorded fast-forwards, and net lines between imports.
             A range between two commits is counted once and kept.
             A turn's end keeps its range while the worktree and branch exist, so removing them erases nothing.
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.

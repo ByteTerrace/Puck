@@ -30,9 +30,11 @@ The relay laws use a scratch Git checkout and substitute a launcher that records
 immediate and deferred hand-offs, the baton, per-leg commit counts, held requests and convergence without starting a
 coding CLI, and the next leg `relay --wait` follows. Synthetic provider failures in `AgentRelayEndLawTests` exercise
 cross-CLI handoff and same-CLI holds. Competing continuations and a send between end and settlement exercise
-exclusive use of the chain. The stats laws cover token counts across resumed sessions, a first count after linked worktree removal, a range kept
-when a turn ends (by its supervisor's settlement or by `stop`) that a report reads once Git can no longer answer, and a
-cached range kept after Git can no longer answer.
+exclusive use of the chain. The stats laws cover token counts by class (fresh input, cache writes, cache reads, output)
+across resumed sessions, each CLI's usage report with its unreported classes left unknown, group sums that count runs
+without usage apart, a first count after linked worktree removal, a range kept when a turn ends (by its supervisor's
+settlement or by `stop`) that a report reads once Git can no longer answer, and a cached range kept after Git can no
+longer answer.
 The prune laws remove ended runs by age on a virtual clock, keep active chains, and interleave deletion with launches
 and sends. The verb laws check argument forwarding after `--` and
 leave the shared run store untouched.

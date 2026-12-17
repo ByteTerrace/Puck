@@ -109,8 +109,10 @@ includes titles, descriptions, annotations and schemas. Clients can refresh
 with `tools/list`. Earlier backends retain their own Worlds,
 process streams and leases; stops are routed to the backend that started the
 named World. The front checks superseded backends once a second and disposes one
-after its in-flight calls, live Worlds and pending starts end; completed start
-answers remain available in the front's bounded cache. Session shutdown drains
+after its in-flight calls, live Worlds and pending operations end. `puck_worlds`
+asks all serving workers for their operations. It keeps the eight most recently
+ended entries across releases, including workers that have retired. Their
+answers remain available by id from the operation records. Session shutdown drains
 every remaining backend and stops those Worlds. A session ends only when its
 client goes (the end of its input, or a write its end refuses); a client slow to
 read keeps the session and its Worlds. Claude Code records a server's standard
@@ -133,8 +135,9 @@ configuration serves every run. The checkout carries that configuration for ever
 `.vscode/mcp.json`. The adapter outlives Worlds and attaches on each tool call:
 started before any World, or after the World exits, a call is refused with
 nothing dispatched; once a World runs `world.control start`, the next call
-attaches. A call whose attachment closes (timeout, cancellation, World exit or
-`world.control stop`) reports an unknown outcome and is never replayed; the next
+attaches. An operation whose attachment closes is never replayed. While its
+World still runs the answer says
+[what each line came to](#what-a-closed-operation-came-to). The next
 call attaches anew, possibly to a restarted World with fresh state. A World
 started while the adapter is attached elsewhere is not followed by unnamed
 calls. `--attach <printed-file>` pins one World where several run.
@@ -151,9 +154,11 @@ own:
   whether it is the `current` World, which unnamed calls run on, and whether
   this adapter `started` it. A World this adapter started that still runs but
   answers on no attachment is listed too, `unreachable`, so it can be stopped.
-  Beside the Worlds it lists the session's pending `starts` (`startId`, `stage`,
-  `elapsedSeconds`) and the `adapter` that answered (`processId`, `moduleId`,
-  installed `directory` and event `log`). The pending starts are read before the
+  Beside the Worlds it lists the session's `operations` (every pending relay wait, test, start,
+  exec or capture, then the eight most recently ended by `endedUtc`). Entries include `operationId`, `kind`,
+  `summary`, `status`, `stage` while pending, `elapsedSeconds` and the `world`
+  it reached. The `adapter` that answered is also listed (`processId`, `moduleId`,
+  installed `directory` and event `log`). The operations are read before the
   Worlds, so a start that finishes between the two reads is listed as one or the
   other, never neither. Its text content is the same JSON. It takes no arguments
   and never waits behind a call in flight.
@@ -176,8 +181,10 @@ own:
 An agent that needs a World of its own starts it through the adapter rather
 than writing a boot line:
 
-- `puck_world_start` admits a start and promptly returns `status: pending`
-  with a `startId`. It boots a world `document` (default `worlds/gallery/gallery.puck`) from the
+- `puck_world_start` admits a start as an operation and waits for it as a
+  [waiting call](#waiting-for-an-operation) does: it answers `started` once the
+  World accepts an attachment, or `pending` with the start's `operationId` and
+  its `stage` when the call's wait ends first. It boots a world `document` (default `worlds/gallery/gallery.puck`) from the
   Release build of a `checkout`'s current `src/Puck.World` sources, headless
   unless `windowed`. The build comes from the CLI's World build store, one
   build per state of Puck.World's source closure (`WorldArtifactKey`): a commit
@@ -216,40 +223,38 @@ than writing a boot line:
   (`puck lease` and the gate wait on the same one): free disk and, for a windowed start beside a working one,
   a GPU whose video memory is not full. Memory never holds a start back: a World's own memory account paces what it uses. The
   wait is the start's `host-admission` stage, and a start the admission refuses
-  launches nothing and releases its leases. `timeoutMs` (1–7200000, default 900000)
-  bounds the whole admitted start: build, lease and admission waits and the World's
-  boot until it accepts an attachment. The job continues between calls and across
-  activated adapter versions; a client's short call deadline does not bound
-  a cold build. It runs from the build store, leaving the checkout free to rebuild.
+  launches nothing and releases its leases. An optional `timeoutMs` (1–7200000)
+  bounds the whole admitted start, including build, lease and admission waits and the World's
+  boot until it accepts an attachment. The start continues between calls and across
+  activated adapter versions; no call's wait bounds a cold build. It runs from the
+  build store, leaving the checkout free to rebuild. By default there is no
+  overall deadline. The build and host retain their own limits, including
+  the normal two-hour admission wait and ten-minute quiet reservation wait.
   Worktree discovery runs Git with its own closed stdin, because Git for Windows
   probes inherited input during startup and can block behind the adapter's MCP
   read. A discovery refusal distinguishes a 30-second timeout, a failure to start
   Git, and Git's own exit code and stderr.
-- `puck_world_start_wait` takes that `startId` and waits at most `timeoutMs`
-  (1–120000, default 20000). Repeat this wait while `status` is `pending`;
-  repeating the start would admit another World. A pending answer carries
-  `stage` (`building` while the World build of the checkout's sources resolves,
-  `gpu-lease` while a windowed start waits for the lease, `host-admission` or
-  `waiting for <what holds it back>` (for example `waiting for the GPU, held by Puck.World 4120`) while the host admission (`WorldLaunch.AdmitAsync`) holds the start
-  back, `booting` once the
-  process exists, with its last stderr line in `output`) and `elapsedSeconds`
-  since admission. `started` returns the World
-  identity, `processId` and `stdoutLog`/`stderrLog` paths. `refused` returns
-  `output`, `isError: true` and, when a process was launched, `checkout`, `build`,
-  `stateDirectory`, `stdoutLog`, `stderrLog` and any `exitCode`, `killed` or
-  `leaseReleased`. Poll cancellation ends only the poll, so the wait changes
-  nothing; `puck_world_stop` with the `startId` cancels the start.
-  A completed result is repeatable. The session retains up to 64 start records,
-  evicting completed records when admitting more; inspect `puck_worlds` if an
-  older id has expired. Stop a completed start with `puck_world_stop`.
+- A pending start's answer names its `stage`: `building` while the World build
+  of the checkout's sources resolves, `gpu-lease` while a windowed start waits
+  for the lease, `host-admission` or `waiting for <what holds it back>` (for
+  example `waiting for the GPU, held by Puck.World 4120`) while the host
+  admission (`WorldLaunch.AdmitAsync`) holds the start back, and `booting` once
+  the process exists, with its last stderr line in `output`; `elapsedSeconds`
+  counts since admission. `puck_wait` with the `operationId` answers the start
+  the moment it ends; repeating the start would admit another World. `started`
+  returns the World identity, `processId` and `stdoutLog`/`stderrLog` paths.
+  `refused` returns `output`, `isError: true` and, when a process was launched,
+  `checkout`, `build`, `stateDirectory`, `stdoutLog`, `stderrLog` and any
+  `exitCode`, `killed` or `leaseReleased`. `puck_world_stop` with the
+  `operationId` cancels a pending start.
   A start with `pins: true` runs `world.pins restore` once the World accepts its
   attachment and reports that line's answer in `output` (a World with no saved
   pins answers that none are saved; the start still succeeds).
 - `puck_world_stop` ends a World this adapter started, named by `world` (its
-  recorded process or attachment) or by the `startId` that started it. A
-  `startId` still pending is cancelled instead: the job stops any World it had
-  launched and the stop answers `stopped` with that World's exit, while the
-  start's own wait answers its cancelled end. With `pins: true` it first runs
+  recorded process or attachment) or by the `operationId` of the start that
+  started it. A start still pending is cancelled instead: it stops any World it
+  had launched and the stop answers `stopped` with that World's exit, while
+  `puck_wait` on the start answers its cancelled end. With `pins: true` it first runs
   `world.pins save` on the World, then
   it sends `quit`, kills the process tree if the World has not exited
   within `timeoutMs`, releases its lease, deletes its state directory and
@@ -259,6 +264,132 @@ than writing a boot line:
   and left running.
 - When the session exits it cancels pending starts and stops every World it started, so none outlives it
   holding the GPU.
+
+### Waiting for an operation
+
+A start (`puck_world_start`), a console script (`puck_exec`), a capture
+(`puck_capture_frame`), a test run (`puck_test`) and a relay wait (`puck_wait` with `relay`) each run as an **operation** with an `operationId`
+(`OperatorOperations`). The operation runs on its own: no call's wait bounds it,
+and a client that stops waiting (its own timeout, which a client reports as a
+cancellation) ends only that call's wait. The call that dispatched it waits for
+its answer up to the call's window and then answers `pending` with the
+`operationId`, the `kind`, the `stage` (`running`, `queued behind <id>`, or a
+start's stage) and `elapsedSeconds`, plus the `world` it reached; the attachment
+stays open and the operation keeps its place. `puck_wait` takes the
+`operationId` and answers the operation's outcome the moment it ends, in the
+shape its own tool answers, or `pending` again when its own window ends first.
+`cancel: true` cancels the operation first: a start stops any World it launched;
+a console operation drops its queued lines, closes its attachment and answers
+what each line came to; one still queued never ran. A cancelled test run answers
+at once, and the Worlds it had started finish before the next run begins. Every answer of an operation carries its
+`operationId`, and an ended operation's answer repeats.
+
+For a shell wait with no tool-call deadline, run `puck mcp wait "<record>"`
+once with the `record` path from a pending answer. Set `waitMs: 0` to get
+the path immediately. Pending answers also include the command and path in
+their text for clients that hide structured output. An id alone works when the shell and Operator share
+a temporary directory. Keep the owning Operator open. The command wakes
+on the result, prints one JSON answer (a capture's `imagePath` names its
+PNG), and exits 0 on success, 1 on an operation error or 2 for a missing
+record. A relay answer uses the relay's exit code. Interrupting this
+reader leaves the operation running.
+
+Each World's attachment is one ordered lane: operations on it run one at a time
+in arrival order, so a call made while an earlier operation still runs on that
+World is `queued behind` it, and calls to other Worlds never wait. If the preceding
+operation closes the attachment, the queued operation answers `refused`
+before dispatch. Its commands changed nothing. A local
+script or capture runs until completion, cancellation or disconnection
+unless you set `timeoutMs` (1–3600000). At that deadline a hold still standing
+(`world.wait`) ends with a refusal naming
+what stands, and other work still running closes the attachment, with the answer
+the next section describes. A keyword `world.wait` (`bakes`, `residency`, `ready`, `captures`,
+`iteration`) that names no seconds lasts until the condition holds unless the operation ends first.
+
+The window is `waitMs` when the call names it (0 answers at once), else just
+under the time the client itself waits for one tool call: the
+`puck mcp operator --tool-timeout <seconds>` its configuration passes, else its
+known default by the `clientInfo` name it gives, else 55 seconds, less a margin
+of a tenth (5 to 30 seconds). The client-facing endpoint decides it, and a front
+hands it to its worker in the call's `_meta` (`io.puck/callWindowMs`). The
+checkout configures an hour for the adapter's call window calculation in `.codex/config.toml` (`tool_timeout_sec = 3600`),
+`.agents/plugins/puck/mcp_config.json` (`timeoutSeconds: 3600`) and `.mcp.json`.
+
+| Client (`clientInfo` name) | Tool-call limit | Progress | Protocol tasks |
+|---|---|---|---|
+| Claude Code (`claude-code`) | `MCP_TOOL_TIMEOUT`, default 100,000,000 ms, or a server's `timeout`; a 30-minute stdio idle limit | resets the idle limit; interactive sessions move a call past two minutes to a background task | the 2026-07-28 tasks extension only |
+| Codex (`codex-mcp-client`) | `tool_timeout_sec`, documented default 60 s, a wall clock | no extension assumed | none relied upon |
+| Antigravity (`--tool-timeout 3600` overrides `clientInfo`) | `timeoutSeconds`, default 180 s; `-1` turns it off (`.agents/plugins/puck` passes `3600` and passes `agy plugin validate --strict`; live start, exec, `pending`/`puck mcp wait` and `puck_wait` recall verified) | recorded; not shown to extend the limit | none |
+
+Sources: [Claude Code MCP](https://code.claude.com/docs/en/mcp.md) and
+[environment variables](https://code.claude.com/docs/en/env-vars.md);
+[Codex MCP](https://developers.openai.com/codex/mcp) and
+[Antigravity MCP](https://antigravity.google/docs/mcp). The unconfigured
+Codex window uses the documented 60 seconds even on builds allowing 300.
+Claude Code's experimental event subscriptions require a local interactive
+session. The CLI that runs relay legs uses `--print`.
+While a waiting call is open the adapter sends `notifications/progress` every
+five seconds when the request carries a `progressToken`, which keeps Claude
+Code's idle limit from ending it. No client here offers a protocol feature that
+keeps a call alive past its own limit on all three, so the operation, not the
+call, is what lasts.
+
+#### What a closed operation came to
+
+The World keeps what every console operation came to under its `operationId`
+until the adapter has read the answer, the 16 newest, apart from the connection
+that ran it ([outcomes](../../docs/reference/hosting.md#outcomes)). So when an
+operation ends without its World's answer (its own deadline passed, it was
+cancelled, the connection broke, or the session that ran it died) the adapter
+opens a second connection and asks. The answer takes the operation's usual shape
+with `closed` naming why the session ended, and each line carries its own status:
+
+| A line that | Answers |
+|---|---|
+| settled before or after the close | its own status and output |
+| was holding (`world.wait`) | `refused`: it no longer waits |
+| was never reached | `refused`: not run, so it changed nothing |
+| the World took but has not settled (an authority's verdict, a build, a paused World's tick) | `unknown`: in flight |
+| was a capture | `refused`: withdrawn, which changes nothing |
+
+An operation ends `unknown` only while a line is in flight, or when its World
+has exited or no longer holds the outcome. The adapter waits five seconds for
+the last line before it answers `unknown`. A later `puck_wait` on that
+`operationId`, from this session or another, or a shell's
+`puck mcp wait "<record>"`, asks the World again, waits for the line to settle,
+and keeps the answer in the record. Even the original session reads a verdict
+another caller recovered after its first report. A late in-flight report cannot
+overwrite that verdict. Nothing is replayed.
+
+#### Records
+
+An operation's record (`puck-mcp-operations/<operationId>.json` beside the
+Worlds' attachment files, the 512 newest and pending records kept) is written when it is admitted
+and again with its answer, a capture's PNG beside it. A `puck_wait` naming an id
+this session does not hold reads that record: the recorded answer (with
+`recalled` naming the session that left it), `pending` while the adapter holds
+the operation's exclusive file handle, or, when the writer disappeared without
+leaving an answer, what the World says the operation came to. The wait wakes on a record change and checks the
+handle every 30 seconds. This works even when a sandbox shares the record
+directory but cannot see the host process list.
+
+Sessions on different builds share these records. Each one carries its `format`
+and the `writer` that stamped it (the build's directory and source revision). A
+build reads every format up to its own. Format 1 is the first, and a record with
+no `format` is format 1. A later format answers `refused`, naming the writer and
+how to ask it, and leaves the operation alone. The format rises only when the
+build before would misread a record. A member that build can ignore does not
+raise it. The records stay beside the attachment files, apart from the coding
+runs' versioned store under `.claude/agents`, because an operation belongs to a
+World that a session from any checkout can reach.
+
+A World and an adapter built from different sources may not speak the same
+control revision
+([attachment](../../docs/reference/hosting.md#local-console-attachment)), as
+when `checkout` names a worktree on an older commit. `puck_worlds` lists such a
+World as `unreachable` with the `reason`, a call naming it is refused with
+nothing dispatched, and `puck_world_start` stops the World it booted and answers
+`refused` with the same reason.
 
 Every World keeps its newest lines of stdout and stderr in a bounded ring
 (`HostLog`, 4096 lines and 1,048,576 characters), each stamped with the tick
@@ -422,10 +553,11 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 
 ## Tools and results
 
-On local stdio, `puck_world_start_wait`, `puck_agent_wait` and `puck_test`
-report elapsed seconds every five seconds through `notifications/progress`
-when the request includes `_meta.progressToken`. A progress update leaves the
-call’s deadline unchanged. A wait can return while the work continues.
+On local stdio, every call that waits (`puck_exec`, `puck_capture_frame`,
+`puck_world_start`, `puck_wait`, `puck_agent_wait`) and `puck_test` report
+elapsed seconds every five seconds through `notifications/progress` when the
+request includes `_meta.progressToken`. A wait answers within its
+[window](#waiting-for-an-operation) while the work continues.
 
 ### Coding agents
 
@@ -441,14 +573,15 @@ The session owns no agent runs. Closing it leaves them running.
 | `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (see below). | Returns the run's status as soon as the supervisor starts. Keep the `id` for later calls. |
 | `puck_agent_relay` | Required `id` and **cli**. Optional `model`, `effort`, `name` (next run id), `note`, `timeoutMinutes` and `args`. Optional plan: `then` (array of `cli[:model[:effort]]` legs after the next one), `cycle` (repeat the plan; requires `maxLegs`) and `maxLegs` (2 or more, the first leg included). | Returns the source run's full status with its relay. The next run takes over the same worktree and branch. |
 | `puck_agent_status` | Required `id`. | Full status of the latest turn. |
-| `puck_agent_stats` | None. | `puck agents stats --json` with each run in `runs` and totals by CLI, model and effort in `groups`. Output tokens include reasoning. A turn's end keeps its commit range's figures, so removing the worktree or branch afterwards erases nothing. Text is one line per group. Read-only. |
-| `puck_agent_wait` | Required `id`. Optional `timeoutMs` (1–120000, default 20000). | Full status when the turn ends or the wait expires. If `state` is `running`, wait again with the same id. |
+| `puck_agent_stats` | None. | `puck agents stats --json` with each run in `runs` and totals by CLI, model and effort in `groups`. `tokens` gives fresh input, cache writes, cache reads and output (reasoning included) apart, null for a class the CLI does not report; a group sums the runs that report each class and counts in `unreportedUsageRuns` those that reported none. A turn's end keeps its commit range's figures, so removing the worktree or branch afterwards erases nothing. Text is one line per group. Read-only. |
+| `puck_agent_wait` | Required `id`. Optional `waitMs` (0–3600000; default the call's [window](#waiting-for-an-operation)). | Full status the moment the turn ends, or when the wait ends first. If `state` is `running`, wait again with the same id. |
+| `puck_wait` | `relay` set to any leg id, optional `waitMs`. | Follows the entire relay. A completed wait returns the [CLI answer](../../docs/reference/cli.md#puck-agents-waitwait-for-a-turn-or-a-relay) in `relay`, including `legs`, `reason`, `state`, `next` and `exitCode`. A pending wait is an operation. Repeating the leg id joins this session's outstanding wait. Cancelling that operation leaves the relay alone. |
 | `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Continues the same session after the turn ends. Requires the worktree to exist. Settles any queued hand-off first and refuses to resume while the relay is busy. |
 | `puck_agent_stop` | Required `id`. | Records `stopped`, ends the process tree and holds a queued relay. The supervisor also checks for a stop every five seconds. Send and relay can refuse until the processes exit. Completed turns, worktrees and logs are kept. |
 
 Turns have no time limit by default. An explicit `timeoutMinutes` includes
 prompt delivery and bounds the requested turn or the first turn of each leg a plan launches. A later
-`puck_agent_send` has its own limit if supplied. The wait tool's `timeoutMs`
+`puck_agent_send` has its own limit if supplied. The wait tool's `waitMs`
 only bounds the call. Full and brief status report `quietMinutes` since
 the latest event line the turn's supervisor saw arrive, counting from the
 turn's claim before the first. The field is null once the turn has ended.
@@ -499,11 +632,12 @@ the next leg. An unknown CLI in `then` is refused.
 `relayOf` names the predecessor or is null. Full status for a relay includes
 `relay.legs` in order with id, CLI, state and commit count, and `relay.next`
 with the pending id, CLI, `waiting: true`, `onlyIfChanged` and the plan's
-remaining `then`, `cycle` and `maxLegs`, or null. Use the next id to wait for
-that leg once it starts. `relay.held` says why a relay stopped: `converged`,
+remaining `then`, `cycle` and `maxLegs`, or null. Follow any leg with
+`puck_wait` and its `relay` argument. `relay.held` says why a relay stopped: `converged`,
 `failed`, `timed-out`, `exhausted`, `stopped`, `lost`, `unknown-commits`
 when Git cannot establish the count, `max-legs`, or `not-started`. The count ends at the
-leg's recorded `endCommit` when available.
+leg's recorded `endCommit` when available. Stats and plans count first-parent
+commits excluding merges and fast-forwards identified by the worktree reflog.
 `relay.converged` requires multiple legs, no pending successor and a final leg
 that succeeded with zero commits. Check `uncommittedFiles` separately.
 
@@ -516,7 +650,8 @@ as the estimated end for timing, overlap and succession.
 After an end event the CLI has 60 seconds to exit before the supervisor ends
 its tree and evaluates the event. On Windows the turn job allows explicit
 breakaway, so a nested supervisor can outlive it when enclosing jobs permit.
-CLI waits print progress to standard error every 30 seconds. MCP waits use
+CLI turn waits print progress to standard error every 30 seconds. The relay
+wait is silent until it answers. MCP waits use
 the progress notifications described above.
 
 ### Worlds and language tools
@@ -526,12 +661,12 @@ the progress notifications described above.
 | `puck_compile` | Required `source`: a world `.puck` source relative to the adapter's checkout, or an absolute path. Optional `validate` (default true): compose and validate every root, as `puck compile` does. Local stdio only, with a checkout. | `success`, `documents`, `evaluationWork`, `elapsedMilliseconds`, `allocatedBytes`, `heldBytes` (what the process holds live after a compacting collection) and `diagnostics` (`code`, `severity`, `message`, `path`, `line`, `column`), plus `refusal` for a source it does not check. It writes nothing and runs the adapter checkout's compiler in the worker's one compile session, which stays warm for the worker's life; a worktree whose compiler code changed checks with its own CLI. |
 | `puck_library` | Required `query`: words a declaration's name, comment or source path holds; every word must match, ignoring case. Optional `limit` (1 to 200, default 20). Local stdio only, with a checkout. | `searched` (the standard library's declaration count) and `matches`, best first: each `kind` (`template`, `function` or `let`), `signature` with parameter defaults, `summary` (the comment above it), `path` and `line`. It runs the same search as `puck library` over `worlds/standard`, indexed once per change to its sources. |
 | `puck_test` | Required `source`: a test world (a `.puck` source with `test` blocks), a canary directory, a disclosure fixture, or a directory of them, inside the adapter's checkout. Optional `filter` (globs over world names, canary ids and fixture names), `reproduce` (default false) and `jobs` (World processes at once, 1 to 8, default 1). Local stdio only, with a checkout. | `exitCode` (0 pass, 1 fail, 2 refused), `verdict`, `elapsedMilliseconds`, `transcript` (what `puck test` printed for this call alone) and `refusal` for a source outside the checkout; a refused run (exit 2) is the call's error, a failing one is not. It runs one test at a time, each batch in a fresh worker that exits with it, as the CLI does. A directory's sweep stays inside this checkout, and a test world in another worktree runs with that worktree's own `puck test`. |
-| `puck_worlds` | None (local stdio only). | Structured `worlds`: each running World's `attachmentId`, `processId`, `document`, `startedUtc`, and `current`, `started` or `unreachable` when true; `starts`: each pending start's `startId`, `stage` and `elapsedSeconds`; and `adapter`: the answering backend's `processId`, `moduleId`, installed `directory` and, for an installed adapter, its event `log`. The text content is the same JSON. |
-| `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `unbounded` (boots the window able to present unbounded, the World's `--unbounded-presentation`, beginning paced; `world.unbounded on|off` removes or restores the present timer and the refresh wait while the World runs, so a pass timing at a pose sees one GPU state; refused without `windowed`), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `direct3dAgility` (builds the World with the Agility SDK in its `D3D12` folder, `-p:PuckDirect3DAgility=true`, so its Direct3D 12 devices come from that runtime; the build store keeps it apart from a build without), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane` and `timeoutMs` (1–7200000, default 900000; the whole start, including build, lease and admission waits). Local stdio only. | `status: pending` and `startId`, or a validation refusal (`output`, `isError: true`). Poll the id instead of repeating the start. |
-| `puck_world_start_wait` | Required `startId`. Optional `timeoutMs` (1–120000, default 20000). Local stdio only. | Structured `status` (`pending`, `started` or `refused`), `startId`, `stage` and `elapsedSeconds` while pending, `world`, `processId`, `stdoutLog` and `stderrLog` once started, and `output`, `isError: true` (plus `checkout`, `build`, `stateDirectory`, logs and exit fields if launched) when refused. Completed results repeat. |
-| `puck_world_stop` | Exactly one of `world` (the `processId` or `attachmentId` the start returned) and `startId` (a pending start is cancelled; a finished one's World is stopped). Optional `timeoutMs` before the kill, same range/default, and `pins` (run `world.pins save` before `quit`). Local stdio only. | The same shape with `status` `stopped` or `refused`, plus `exitCode`, the save's answer in `output` when `pins` was set and, when true, `killed` and `leaseReleased`. |
-| `puck_exec` | Required `command`: a console line or newline-separated script, at most 8192 characters total and 64 nonblank, noncomment lines. Optional integer `timeoutMs`: 1–120000 for the whole script, default 30000. Optional output filters, applied to each line's answer and never changing what the command does: `lines` (one-based ranges such as `1-20,40,60-`), `match` (keep lines containing any of the case-insensitive literal terms separated by `|`, for example `wall|cpu`), `fields` (array of names: the keys of a `key=value` answer, or property names anywhere in a JSON answer) and integer `maxBytes` (256–1048576; a cut ends in an explicit mark and sets `truncated`). Optional `world` (local stdio only): an attachment id or process id from `puck_worlds`. | Structured decimal-string `requestId`, `status`, `world`, and `output` (single-line text), `data` (single-line JSON) or `commands` (multi-line script), plus `isError`, `clearTranscript` and `truncated` when true. Empty output is `submitted`, not authoritative application. |
-| `puck_capture_frame` | Optional `timeoutMs`, same range/default, and `world`. Optional `mode`: `settled` (default) or `presented`. Optional `tick` (settled): the simulation tick the still shows. Optional `frames` (presented, 1–120, default 1) and `region` (presented: `{x, y, width, height}` in fractions of the frame, origin top-left). No path. | Settled: completed PNG image content, up to 16 MiB, plus completion metadata; the capture holds presentation from the frame it is armed in until it is served, temporal views converge over the held frame, and the PNG is a render of it. The World steps no tick past the one the still is armed at until it is served, and `output` names that tick, its settled-state stamp (`settled` or `partial(<what is still moving>)`), and its state hashes (`Settled still (<stamp>) held at tick=<T> hash=<world.state.hash at T> pose=<pose hash>; the frame shows tick <T>.`). With `tick`, the call holds its session (`world.wait until <tick>`) and arms the still right after that tick completes, so the still is exactly that tick; a tick the World has already completed is refused. Without it, the still is of whichever tick was last completed when the call reached the World. Presented: nothing is held or settled; each frame is read back as the display presented it. One frame returns its PNG inline with a one-frame report in `output`; a burst writes its PNGs to a private temporary directory on the World's machine, kept for the caller, and returns no image: `output` is the report, a line per frame (path, presentation index, the presentation its image was rendered on, tick, and changed pixels and mean and largest absolute Rec. 709 luma change against the frame before, over the region or whole frame) and a summary line. Both include the composed view and overlays and require an initialized renderer. |
+| `puck_worlds` | None (local stdio only). | Structured `worlds`: each running World's `attachmentId`, `processId`, `document`, `startedUtc`, and `current`, `started` or `unreachable` when true (with a `reason` for a World built from other sources); `operations`: each pending operation and the eight most recently ended, with `operationId`, `kind`, `summary`, `status`, `stage` while pending, `elapsedSeconds` and `world`; and `adapter`: the answering backend's `processId`, `moduleId`, installed `directory` and, for an installed adapter, its event `log`. The text content is the same JSON. |
+| `puck_world_start` | Optional `document` (default `worlds/gallery/gallery.puck`), `checkout` (absolute path; default the adapter's), `backend` (`directx` or `vulkan`), `cacheDir` (absolute path of a private device-cache root, the World's `--cache-dir`; an empty one makes the boot bake every mesh), `windowed`, `paused`, `lockstep`, `measure` (hold the machine's quiet reservation for the World's life, so its timings can stamp quiet), `unbounded` (boots the window able to present unbounded, the World's `--unbounded-presentation`, beginning paced; `world.unbounded on|off` removes or restores the present timer and the refresh wait while the World runs, so a pass timing at a pose sees one GPU state; refused without `windowed`), `captureTool` (`pix` or `renderdoc`, requires windowed; PIX requires Direct3D 12), `withholdGpu` (an array of optional capabilities the device is created without, the World's `--withhold-gpu`: `ray-query`, `mapped-buffers`; requires windowed), `debugLayers` (`basic`, `full` or `off`, the World's `--debug-layers`; requires windowed), `direct3dAgility` (builds the World with the Agility SDK in its `D3D12` folder, `-p:PuckDirect3DAgility=true`, so its Direct3D 12 devices come from that runtime; the build store keeps it apart from a build without), `listen` and `connect` (an `ip:port`, the World's `--listen` and `--connect`), `authorityNamespace` (the World's `--authority-namespace`: with `connect`, the namespace the remote must prove at its handshake; otherwise this run's own, in place of the document's `host.authorityNamespace`), `federationKeyFile` and `federationSubject` (the key the World signs federation claims with and the subject it signs under, `--federation-key-file` and `--federation-subject`), `connectKey` (with `connect`, the remote authority's transport key fingerprint from its `[world.listen: bound … peer=…]` line, `--connect-key`), `ownerPlay`, `environment` (an object of driver and profiler variables the World runs with, such as `RADV_THREAD_TRACE` for a RADV thread trace; only names under `RADV_`, `ACO_`, `MESA_`, `VK_` and `AMD_` pass, `OperatorWorlds.AdmitsEnvironment`), `pins` (run `world.pins restore` once attached), `holder`, `lane`, `timeoutMs` (1–7200000, omitted for no overall deadline; the whole start, including build, lease and admission waits) and `waitMs` (this call's [window](#waiting-for-an-operation)). Local stdio only. | `status: started` with the World, `processId` and log paths once it accepts an attachment; `pending` with `operationId`, `stage`, `elapsedSeconds` and the World's last stderr line when the window ends first; or a refusal (`output`, `isError: true`). Every answer of an admitted start carries its `operationId`. Wait by id or record path. |
+| `puck_wait` | Exactly one of `operationId` or `relay` (any leg id). Optional `waitMs` (the call's [window](#waiting-for-an-operation)) and `cancel`. | The operation's own answer the moment it ends, in its tool's shape, or `pending` with its `stage` and `elapsedSeconds` when the window ends first; an ended operation's answer repeats, and an id this session does not hold answers from its record (`recalled`). An id with neither is refused by name. |
+| `puck_world_stop` | Exactly one of `world` (the `processId` or `attachmentId` the start answered) and `operationId` (a start's: a pending start is cancelled; a finished one's World is stopped). Optional `timeoutMs` before the kill (1–3600000, default 30000), and `pins` (run `world.pins save` before `quit`). Local stdio only. | The same shape with `status` `stopped` or `refused`, plus `exitCode`, the save's answer in `output` when `pins` was set and, when true, `killed` and `leaseReleased`. |
+| `puck_exec` | Required `command`: a console line or newline-separated script, at most 8192 characters total and 64 nonblank, noncomment lines. Optional integer `timeoutMs`: the operation's own deadline, 1–3600000 for the whole local script, omitted for no deadline (remote HTTP defaults to 30000 with a maximum of 120000), and `waitMs`: this call's [window](#waiting-for-an-operation). Optional output filters, applied to each line's answer and never changing what the command does: `lines` (one-based ranges such as `1-20,40,60-`), `match` (keep lines containing any of the case-insensitive literal terms separated by `|`, for example `wall|cpu`), `fields` (array of names: the keys of a `key=value` answer, or property names anywhere in a JSON answer) and integer `maxBytes` (256–1048576; a cut ends in an explicit mark and sets `truncated`). Optional `world` (local stdio only): an attachment id or process id from `puck_worlds`. | Structured decimal-string `requestId`, `status`, `world`, and `output` (single-line text), `data` (single-line JSON) or `commands` (multi-line script), plus `isError`, `clearTranscript` and `truncated` when true. Empty output is `submitted`, not authoritative application. |
+| `puck_capture_frame` | Optional `timeoutMs` and `waitMs`, as `puck_exec` takes them, and `world`. Optional `mode`: `settled` (default) or `presented`. Optional `tick` (settled): the simulation tick the still shows. Optional `frames` (presented, 1–120, default 1) and `region` (presented: `{x, y, width, height}` in fractions of the frame, origin top-left). No path. | Settled: completed PNG image content, up to 16 MiB, plus completion metadata; the capture holds presentation from the frame it is armed in until it is served, temporal views converge over the held frame, and the PNG is a render of it. The World steps no tick past the one the still is armed at until it is served, and `output` names that tick, its settled-state stamp (`settled` or `partial(<what is still moving>)`), and its state hashes (`Settled still (<stamp>) held at tick=<T> hash=<world.state.hash at T> pose=<pose hash>; the frame shows tick <T>.`). With `tick`, the call holds its session (`world.wait until <tick>`) and arms the still right after that tick completes, so the still is exactly that tick; a tick the World has already completed is refused. Without it, the still is of whichever tick was last completed when the call reached the World. Presented: nothing is held or settled; each frame is read back as the display presented it. One frame returns its PNG inline with a one-frame report in `output`; a burst writes its PNGs to a private temporary directory on the World's machine, kept for the caller, and returns no image: `output` is the report, a line per frame (path, presentation index, the presentation its image was rendered on, tick, and changed pixels and mean and largest absolute Rec. 709 luma change against the frame before, over the region or whole frame) and a summary line. Both include the composed view and overlays and require an initialized renderer. |
 
 Mutation commands that provide an authority settlement wait for its applied or
 refused verdict. This is console output, not a durable persistence receipt.
@@ -539,13 +674,14 @@ Local rebuild and undo commands (`world.reload`, `world.load`, `world.reset`,
 `world.undo`) wait for their tick-boundary echo and answer with it. A command
 that holds its session answers when the hold ends: `world.wait <ticks>` with
 its release tick, and `world.wait ready|bakes|captures` with the release
-report, a refusal unless the condition came true. A wait the call's deadline
-cannot cover is refused before it arms (`world.wait <ticks>` at the world's
-rate), and a hold still standing shortly before the deadline ends with a
-refusal that names it, so the attachment stays open and the next call runs at
-once ([local console attachment](../../docs/reference/hosting.md#local-console-attachment)).
-Give a long wait a longer `timeoutMs` or wait in shorter steps. A transport
-without a local verdict reports that the outcome is unknown.
+report, a refusal unless the condition came true. A wait the operation's
+deadline cannot cover is refused before it arms (`world.wait <ticks>` at the
+world's rate), and a hold still standing shortly before the deadline ends with
+a refusal that names it, so the attachment stays open and the next operation
+runs at once ([local console attachment](../../docs/reference/hosting.md#local-console-attachment)).
+A call's own window never shortens the hold: the call answers `pending` and
+`puck_wait` answers the release ([waiting for an operation](#waiting-for-an-operation)).
+A transport without a local verdict reports that the outcome is unknown.
 
 For HTTP, add the required `attachmentId` to these arguments. Call serially per
 attachment; concurrent calls return busy. Capture enters this session's
@@ -595,16 +731,18 @@ the `world-operator` skill's
 
 Each tool's arguments are declared once (`McpInput`, a list of `McpParameter`s): the declaration is both the input
 schema a client is shown and the parser that reads a call, so an argument the tool does not declare, a value its
-rule refuses and a missing required one are each refused by name, the same way for every tool. Every output schema leaves its objects open to members it does not name (`McpOutput`): a client keeps the tool list
+rule refuses and a missing required one are each refused by name, the same way for every tool. Every output schema leaves its objects open to members it does not name, and its values to ones its description does not list (`McpOutput`): a client keeps the tool list
 it read at connect while the adapter activates newer builds under it, and a closed schema would make it refuse every
-answer from a build that added a member. `world.reload` answers with its cost beside its verdict: one line per row
+answer from a build that added a member or a value. `world.reload` answers with its cost beside its verdict: one line per row
 that reached its authority with the reading's compile, load, text and delta times and the line's total, and one with
 the process's compiles, compositions, validations and rule compilations since the line began. Console-backed tools advertise an output schema. The local Operator returns the complete JSON object both in
 `structuredContent` and in `content[0].text`, optionally preceded by a single
 summary line. Clients that expose only one channel receive the same facts.
 Captured images remain separate image blocks. Null and false fields with documented defaults are omitted.
 `requestId` is omitted when no reliable host reply exists. `status` is `completed`,
-`submitted`, `refused` or `unknown`; an uncertain outcome is never certified as success.
+`submitted`, `refused` or `unknown`; an uncertain outcome is never certified as
+success. `closed` is present when the operation's session
+[closed before its last line](#what-a-closed-operation-came-to).
 `world` names the World the call reached (`attachmentId` and `processId`) on
 local stdio, including for an unknown outcome, only when the call named none; it
 is omitted over HTTP and for a refusal before any World was reached.
@@ -621,24 +759,35 @@ such as `world.counters <source>` take their own filters. An MCP client may
 cap a tool result well below this limit, so prefer the narrow forms.
 
 Invalid tool arguments, ordinary command errors and capture failures return
-`isError`; unknown tools remain protocol errors. A tool whose output schema is
+`isError`; unknown tools remain protocol errors. Both refusals teach from the
+declarations alone (`McpInput.Explain`): an argument no declaration has is
+answered with the declared names nearest it (sharing a word, such as
+`timeoutSeconds` and `timeoutMs`, or within a third of its length in edits) and
+their shapes, then every declared name; a value its rule refuses, with the shape
+it takes and the value given; a missing required one, with what it is. An unknown
+tool is answered with what took a retired tool's place (`puck_world_start_wait`
+is `puck_wait`) or the tools sharing its words, then every tool. A tool whose output schema is
 its own (`puck_worlds`, `puck_compile`, `puck_library`, `puck_test`, `puck_agents` and `puck_agent_*`) answers an
 argument refusal with the reason as text and no structured content, so the
 refusal never breaks the schema it advertises. `isError` means the call could
 not do its work: a source that compiles with errors or a proof that fails is an
 answer, while a refused test run, a library search that missed an unparsed
 source or an uncheckable source is an error. Malformed JSON string escapes
-are invalid protocol parameters before tool dispatch. Timeout closes the attachment and reports an
-uncertain dispatched outcome. Explicit cancellation follows the selected SDK
-protocol's rules; the adapter sends no extra late result.
+are invalid protocol parameters before tool dispatch. A local call's
+cancellation ends only its wait; its operation continues and `puck_wait`
+answers it. The operation's own deadline or an explicit `cancel` closes the
+attachment and answers what each line came to. A remote call's timeout closes
+its attachment and reports an uncertain dispatched outcome.
+Explicit cancellation follows the selected SDK protocol's rules; the adapter
+sends no extra late result.
 
-A closed attachment never ends the local adapter. A timeout, a cancellation, a
-host that stopped control or exited, or a transport failure closes only the
-attachment: the call that found it closed reports an unknown outcome (a
-cancelled request gets no reply), and the next call attaches anew, to the pinned
-file or the newest World. A new attachment is a new Console session, so waits or
-ordering held by the old one do not carry over. Inspect state before deciding
-whether to retry. Nothing is automatically replayed. With no World to attach, a
+A closed attachment never ends the local adapter. An operation's deadline or
+cancellation, a host that stopped control or exited, or a transport failure
+closes only the attachment: the operation that found it closed answers what its
+World says it came to, or `unknown` when the World is gone, and the next call
+attaches anew, to the pinned file or the newest World. A new attachment is a new Console session, so waits or
+ordering held by the old one do not carry over. Nothing is automatically
+replayed: read the lines' own statuses before deciding what to run again. With no World to attach, a
 call is refused and nothing runs.
 EOF and adapter crashes release the attachment while World and its recordings
 retain their own lifetimes. Local Operator `quit` and reload retain their normal meaning; the remote guard refuses them.

@@ -64,9 +64,9 @@ public sealed class ControlTests {
         );
         var proof = Convert.ToHexString(inArray: HMACSHA256.HashData(
             key: secret,
-            source: Encoding.UTF8.GetBytes(s: $"puck-control:2:{host}:client:{serverNonce}:{nonce}")
+            source: Encoding.UTF8.GetBytes(s: $"puck-control:{LocalEndpointCapability.Revision}:{host}:client:{serverNonce}:{nonce}")
         ));
-        var response = Encoding.UTF8.GetBytes(s: $$"""{"revision":2,"host":"{{host}}","nonce":"{{nonce}}","proof":"{{proof}}"}""");
+        var response = Encoding.UTF8.GetBytes(s: $$"""{"revision":{{LocalEndpointCapability.Revision}},"host":"{{host}}","nonce":"{{nonce}}","proof":"{{proof}}"}""");
 
         await WriteFrameAsync(
             stream,
@@ -279,7 +279,7 @@ public sealed class ControlTests {
             FileOptions.None,
             new FileInfo(fileName: real.AttachmentPath).GetAccessControl()
         )) {
-            file.Write(buffer: Encoding.UTF8.GetBytes(s: $$"""{"revision":2,"host":"{{host}}","port":{{port}},"secret":"{{secret}}","processId":{{Environment.ProcessId}},"startedUtc":"2026-01-01T00:00:00+00:00","world":null}"""));
+            file.Write(buffer: Encoding.UTF8.GetBytes(s: $$"""{"revision":{{LocalEndpointCapability.Revision}},"host":"{{host}}","port":{{port}},"secret":"{{secret}}","processId":{{Environment.ProcessId}},"startedUtc":"2026-01-01T00:00:00+00:00","world":null}"""));
         }
         var attempt = LocalControlClient.ConnectAsync(
             attachmentPath: path,
@@ -290,7 +290,7 @@ public sealed class ControlTests {
             c: 'A',
             count: 64
         );
-        var challenge = Encoding.UTF8.GetBytes(s: $$"""{"revision":2,"host":"{{host}}","nonce":"{{nonce}}","proof":""}""");
+        var challenge = Encoding.UTF8.GetBytes(s: $$"""{"revision":{{LocalEndpointCapability.Revision}},"host":"{{host}}","nonce":"{{nonce}}","proof":""}""");
 
         await WriteFrameAsync(
             peer.GetStream(),
@@ -303,7 +303,7 @@ public sealed class ControlTests {
             4096,
             Token
         ));
-        var forged = Encoding.UTF8.GetBytes(s: $$"""{"revision":2,"host":"{{host}}","nonce":"{{nonce}}","proof":"{{new string(
+        var forged = Encoding.UTF8.GetBytes(s: $$"""{"revision":{{LocalEndpointCapability.Revision}},"host":"{{host}}","nonce":"{{nonce}}","proof":"{{new string(
             c: '0',
             count: 64
         )}}"}""");
@@ -578,14 +578,10 @@ public sealed class ControlTests {
     [InlineData(2)]
     [InlineData(255)]
     [Theory]
-    public async Task WrongOperationFrameKindClosesWithoutDispatch(byte kind) {
+    public async Task WrongOperationFrameKindClosesWithoutOpeningASession(byte kind) {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
-        var calls = 0;
-        var closed = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
-        using var server = new LocalControlServer(createSession: () => new CountingSession(
-            called: () => Interlocked.Increment(location: ref calls),
-            closed: () => closed.TrySetResult()
-        ));
+        var sessions = 0;
+        await using var server = new LocalControlServer(createSession: () => { Interlocked.Increment(location: ref sessions); return new EchoSession(disposed: static () => { }); });
         using var peer = await RawConnectAsync(
             server.AttachmentPath,
             wrongSecret: false
@@ -602,24 +598,14 @@ public sealed class ControlTests {
             ControlLimits.ResponseBytes,
             Token
         ));
-        await closed.Task.WaitAsync(cancellationToken: Token);
+        // The server's workers have all returned, so a session it was still opening would have been counted.
+        await server.DisposeAsync();
         Assert.Equal(
-            actual: calls,
+            actual: Volatile.Read(location: ref sessions),
             expected: 0
         );
     }
 
-    private sealed class CountingSession(Action called, Action closed) : IControlSession {
-        public void Dispose() => closed();
-        public Task<ControlResponse> ExecuteAsync(ControlRequest request, CancellationToken cancellationToken) {
-            called();
-            return Task.FromResult(result: new ControlResponse(
-                request.Id,
-                "completed",
-                "called"
-            ));
-        }
-    }
     private sealed class WaitingSession(TaskCompletionSource entered, TaskCompletionSource cancelled) : IControlSession {
         public void Dispose() { }
         public async Task<ControlResponse> ExecuteAsync(ControlRequest request, CancellationToken cancellationToken) {

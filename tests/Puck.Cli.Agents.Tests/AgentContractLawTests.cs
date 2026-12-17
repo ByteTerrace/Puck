@@ -37,7 +37,7 @@ public sealed class AgentContractLawTests {
     public void A_probe_report_validates_against_the_probe_schema() {
         var status = new AgentStatus(Activity: null, Cli: AgentCli.Codex, CreatedUtc: DateTimeOffset.UnixEpoch, Detached: null, Effort: null, EndedUtc: null, Error: null, Events: 0,
             ExitCode: null, Id: "r", Machine: "m", Message: null, Model: null, PeakCommitGb: null, QuietMinutes: 1.5, RelayOf: null, Session: null, StartedUtc: null,
-            State: AgentRunState.Running, Turn: 1, Usage: null, Worktree: "w");
+            State: AgentRunState.Running, Tokens: new AgentTokens(CacheReads: 3, CacheWrites: null, FreshInput: 1, Output: 4), Turn: 1, Usage: null, Worktree: "w");
         var report = new AgentProbeReport(
             Clis: [
                 new AgentCliReport(Default: null, Installed: false, Models: null, Name: "agy", Path: null, Product: "Antigravity", SignedIn: null, Version: null),
@@ -57,7 +57,7 @@ public sealed class AgentContractLawTests {
     public void A_probe_text_names_each_run_on_one_line_and_leaves_what_it_said_to_the_report() {
         AgentStatus Run(string id, AgentRunState state) => new(Activity: "step", Cli: AgentCli.Codex, CreatedUtc: DateTimeOffset.UnixEpoch, Detached: null,
             Effort: null, EndedUtc: null, Error: null, Events: 3, ExitCode: null, Id: id, Machine: "m", Message: $"{id} said\nmuch more", Model: null,
-            PeakCommitGb: null, QuietMinutes: null, RelayOf: null, Session: null, StartedUtc: null, State: state, Turn: 1, Usage: null, Worktree: "w");
+            PeakCommitGb: null, QuietMinutes: null, RelayOf: null, Session: null, StartedUtc: null, State: state, Tokens: default, Turn: 1, Usage: null, Worktree: "w");
         AgentStatus[] all = [Run(id: "one", state: AgentRunState.Succeeded), Run(id: "two", state: AgentRunState.Running)];
         var report = new AgentProbeReport(
             Clis: [new AgentCliReport(Default: null, Installed: false, Models: null, Name: "agy", Product: "Antigravity", Path: null, SignedIn: null, Version: null)],
@@ -83,14 +83,19 @@ public sealed class AgentContractLawTests {
         Assert.Equal(expected: [.. Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name), null], actual: Names(schema: relay.GetProperty(propertyName: "held")));
         Assert.Equal(expected: ["agy", "claude", "codex"], actual: Names(schema: properties.GetProperty(propertyName: "cli")));
         Assert.Equal(expected: ["number", "null"], actual: properties.GetProperty(propertyName: "quietMinutes").GetProperty(propertyName: "type").EnumerateArray().Select(selector: static type => type.GetString()));
+        // A token class a CLI does not report crosses the wire as null, never as a guessed 0.
+        var tokens = properties.GetProperty(propertyName: "tokens").GetProperty(propertyName: "properties");
+
+        Assert.Equal(expected: ["freshInput", "cacheWrites", "cacheReads", "output"], actual: tokens.EnumerateObject().Select(selector: static member => member.Name));
+        Assert.All(collection: tokens.EnumerateObject(), action: static member => Assert.Equal(expected: ["integer", "null"], actual: member.Value.GetProperty(propertyName: "type").EnumerateArray().Select(selector: static type => type.GetString())));
         Assert.Equal(expected: ["files", "commits", "uncommittedFiles", "relay"], actual: ((string[])["files", "commits", "uncommittedFiles", "relay"]).Where(predicate: name => properties.TryGetProperty(propertyName: name, value: out _)));
         Assert.DoesNotContain(expected: "relay", collection: AgentJson.StatusSchema.GetProperty(propertyName: "required").EnumerateArray().Select(selector: static name => name.GetString()));
         Assert.Contains(expected: "state", collection: AgentJson.StatusSchema.GetProperty(propertyName: "required").EnumerateArray().Select(selector: static name => name.GetString()));
     }
     [Fact]
     public void States_cross_the_wire_by_their_names() {
-        var report = new AgentStatsReport(Groups: [new AgentStatsGroup(Cli: AgentCli.Claude, Commits: 0, ConvergedLegs: 0, Effort: "default", FollowedRuns: 0, InputTokens: 0, LinesChanged: 0,
-            LinesChangedAfter: 0, MedianMinutes: 0, Model: "default", OutputTokens: 0, Runs: 7, SharedWorktreeRuns: 0,
+        var report = new AgentStatsReport(Groups: [new AgentStatsGroup(Cli: AgentCli.Claude, Commits: 0, ConvergedLegs: 0, Effort: "default", FollowedRuns: 0, LinesChanged: 0,
+            LinesChangedAfter: 0, MedianMinutes: 0, Model: "default", Runs: 7, SharedWorktreeRuns: 0, Tokens: default, UnreportedUsageRuns: 7,
             States: Enum.GetValues<AgentRunState>().ToDictionary(elementSelector: static _ => 1, keySelector: static state => state))], Runs: [], Store: "s");
         var states = AgentJson.Element(report: report).GetProperty(propertyName: "groups")[0].GetProperty(propertyName: "states");
 

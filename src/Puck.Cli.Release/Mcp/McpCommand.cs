@@ -70,10 +70,10 @@ public static class McpCommand {
                     lane: world.Lane,
                     progress: stage,
                     root: await CliLease.RootAsync(cancellationToken: cancellationToken, checkout: world.Checkout).ConfigureAwait(continueOnCapturedContext: false),
-                    wait: world.Wait
+                    wait: (world.Wait ?? CliLease.QuietWait)
                 ).ConfigureAwait(continueOnCapturedContext: false);
 
-                var settled = await Puck.Cli.Host.HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: TimeProvider.System, progress: Console.Error, settle: MeasureSettle, timeout: (world.Wait + MeasureSettle)).ConfigureAwait(continueOnCapturedContext: false);
+                var settled = await Puck.Cli.Host.HostQuiet.SettleAsync(cancellationToken: cancellationToken, clock: TimeProvider.System, progress: Console.Error, settle: MeasureSettle, timeout: ((world.Wait ?? CliLease.QuietWait) + MeasureSettle)).ConfigureAwait(continueOnCapturedContext: false);
 
                 unsettled = settled.Refusal;
                 if (unsettled is null) { reservation.RecordBaseline(baseline: settled.Baseline); }
@@ -96,10 +96,9 @@ public static class McpCommand {
         WorldLaunch launch;
 
         try {
-            // A start waits its turn for the GPU lease and the host's headroom until its own timeout: the deadline token
-            // ends the wait, and the bound only keeps a wait from ending before it.
+            // The host's ordinary queue limit applies unless the caller sets its own overall deadline.
             launch = await WorldLaunch.AdmitAsync(cancellationToken: cancellationToken, request: new WorldLaunchRequest(Artifact: build.Path, Step: "puck_world_start") {
-                AdmissionWait = world.Wait,
+                AdmissionWait = (world.Wait ?? CliLease.DefaultWait),
                 Arguments = [
                     "--control",
                     .. (world.Paused ? ["--paused"] : Array.Empty<string>()),
@@ -142,7 +141,7 @@ public static class McpCommand {
             reservation?.Dispose();
             build.Dispose();
 
-            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the whole of the start's {world.Wait.TotalSeconds:0}-second timeout, so no World was started. Retry the start when `puck lease load` reports CAPACITY.");
+            return new OperatorWorldStart(Build: null, Lease: null, Process: null, Refusal: $"Refused: the host had no disk headroom{(world.Windowed ? " (or its GPU stayed busy)" : string.Empty)} for the {(world.Wait ?? CliLease.DefaultWait).TotalSeconds:0}-second admission wait, so no World was started. Retry the start when `puck lease load` reports CAPACITY.");
         } catch {
             reservation?.Dispose();
             build.Dispose();
@@ -364,12 +363,16 @@ public static class McpCommand {
                 ? Answer(answer: AgentAnswer.Of(status: status))
                 : Refused(why: AgentRefusals.NoRun(id: id)))),
             Stop: (id, token) => With(act: async runs => Answer(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
+            WaitRelay: (id, token) => With(act: async runs => {
+                var relay = await runs.WaitRelayAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
+                return new OperatorAgentAnswer(Data: AgentJson.Element(relay: relay), Text: AgentText.Describe(relay: relay));
+            }),
             Wait: (id, timeout, token) => With(act: async runs => Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false)))
         );
     }
 
     // Serves the operator tools for one checkout over this process's standard input and output.
-    private static async Task<int> ServeAsync(string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken) {
+    private static async Task<int> ServeAsync(string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
         // A World the adapter starts boots from this checkout or one of its worktrees through the CLI's one World
         // launch: a windowed one holds the machine's shared GPU lease, the one `puck lease gpu` takes, and every start
         // waits for the host admission `puck lease` and the gate wait on.
@@ -399,7 +402,8 @@ public static class McpCommand {
             cancellationToken: cancellationToken,
             input: Console.OpenStandardInput(),
             launch: launch,
-            output: Console.OpenStandardOutput()
+            output: Console.OpenStandardOutput(),
+            toolTimeout: toolTimeout
         )
             .ConfigureAwait(continueOnCapturedContext: false);
 
@@ -436,26 +440,56 @@ public static class McpCommand {
 
     // Activation and connection run under the front's gate. Hold the selected build until its worker
     // has pinned itself, including the gap between choosing a version and starting the process.
-    private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken) {
+    private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
         using var activation = new FrontActivation(checkout: checkout);
 
         await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
             ["mcp", "worker", "--checkout", checkout, "--attach", (attachmentPath ?? Latest)],
-            activation.ActivateAsync, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            activation.ActivateAsync, cancellationToken, toolTimeout: toolTimeout).ConfigureAwait(continueOnCapturedContext: false);
         return CliExit.Success;
     }
 
     private const string Latest = "latest";
+
+    // The seconds the launching client waits for one tool call, which its own configuration names beside its timeout.
+    private static Option<int?> ToolTimeoutOption() => CliOptions.OptionalCount<int>(
+        name: "--tool-timeout", minimum: 1, maximum: int.MaxValue,
+        description: "Seconds the client waits for a tool call. The Operator answers pending with the operation id just before this limit. Omit to use the client's default."
+    );
+
+    private static Command WaitCommand() {
+        var record = new Argument<string>(name: "record") { Description = "The record path from a pending answer, or its operationId when sharing the Operator's temporary directory." };
+        var command = new Command(name: "wait", description: "Wait for a local Operator operation to end and print its JSON answer.") { record };
+
+        command.Detail(detail: """
+            Use: puck mcp wait <record>
+            Waits without a tool-call deadline. Interrupting this reader leaves the operation running.
+            For a capture, imagePath names the recorded PNG. The owning Operator must stay open while the work runs.
+            Exit codes: 0 completed, 1 the operation failed or needs attention, 2 no record.
+            """);
+        command.SetAction(action: async (parse, cancellationToken) => {
+            var name = parse.GetRequiredValue(argument: record);
+            if (await OperatorMcpServer.WaitForRecordAsync(record: name, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false) is not { } data) {
+                return CliExit.Refuse(verb: "mcp wait", what: name, why: "no operation record found. Use the absolute record path from the pending answer.");
+            }
+            Console.Out.WriteLine(value: data.GetRawText());
+            if (data.TryGetProperty(propertyName: "relay", value: out var relay)) { return relay.GetProperty(propertyName: "exitCode").GetInt32(); }
+            return (data.TryGetProperty(propertyName: "isError", value: out var error) && error.GetBoolean()) ? CliExit.Failed : CliExit.Success;
+        });
+        return command;
+    }
 
     private static Command Mode(bool worker) {
         var attach = new Option<string?>("--attach") {
             Description = $"The attachment file printed by `world.control start` in a running World's console, or `{Latest}` (the default) to follow the newest running World across restarts. Each tool call attaches on demand, so the adapter may start before any World.",
         };
         var checkout = new Option<string?>("--checkout") { Description = "The checkout whose Worlds, sources and tests the tools serve; defaults to the one the working directory is in." };
+        var toolTimeout = (worker ? null : ToolTimeoutOption());
         var command = new Command(name: (worker ? "worker" : "operator"), description: (worker
             ? "Serve one build behind a persistent operator front."
             : "Serve the operator tools to an MCP client over standard input and output, attached to a running World.")) { attach, checkout };
 
+        if (toolTimeout is not null) { command.Options.Add(item: toolTimeout); }
         command.Hidden = worker;
         command.Detail(detail: """
             MCP 2026-07-28; the initialize handshake of earlier revisions is answered too. Standard output carries the
@@ -464,14 +498,15 @@ public static class McpCommand {
             Exit codes: 0 the client closed the session; 2 the session could not be served (named in the adapter log).
             """);
         command.SetAction(action: (parse, cancellationToken) => HostAsync(cancellationToken: cancellationToken, serve: token => {
+            var clientTimeout = (((toolTimeout is not null) && (parse.GetValue(option: toolTimeout) is { } seconds)) ? TimeSpan.FromSeconds(value: seconds) : (TimeSpan?)null);
             var root = SourceTreeStamp.CheckoutAbove(start: (parse.GetValue(option: checkout) ?? Environment.CurrentDirectory));
             var attachment = parse.GetValue(option: attach);
 
             if (root is not null) {
                 Puck.Mcp.AdapterLog.Configure(installRoot: Path.Combine(path1: root, path2: ".claude"));
-                if (!worker) { return FrontAsync(attachmentPath: attachment, cancellationToken: token, checkout: root); }
+                if (!worker) { return FrontAsync(attachmentPath: attachment, cancellationToken: token, checkout: root, toolTimeout: clientTimeout); }
             }
-            return ServeAsync(attachmentPath: attachment, cancellationToken: token, checkoutPath: (root ?? parse.GetValue(option: checkout)));
+            return ServeAsync(attachmentPath: attachment, cancellationToken: token, checkoutPath: (root ?? parse.GetValue(option: checkout)), toolTimeout: clientTimeout);
         }));
         return command;
     }
@@ -481,6 +516,7 @@ public static class McpCommand {
         name: "mcp"
     ) {
         Mode(worker: false),
+        WaitCommand(),
         Mode(worker: true),
     };
 }

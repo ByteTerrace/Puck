@@ -13,9 +13,19 @@ public abstract partial class AgentCli {
         public override string Product => "Claude Code";
         public override IReadOnlyList<string> Aliases { get; } = ["claude-code"];
         public override IReadOnlyList<string> SignInArguments { get; } = ["auth", "status"];
-        // Each turn reports its own usage.
+        // Each turn reports its own usage: its result event sums the turn's requests, whose own usage its assistant events
+        // carry.
         protected override bool UsageIsCumulative => false;
-        protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
+
+        // input_tokens counts only the prompt after its last cache breakpoint, beside what the request wrote to and read
+        // from the cache: a recorded turn's three classes sum to its prompt, and each request reads back the prompt the
+        // one before it read and wrote.
+        protected override AgentTokens Tokens(JsonElement usage) => new(
+            CacheReads: Count(member: "cache_read_input_tokens", node: usage),
+            CacheWrites: Count(member: "cache_creation_input_tokens", node: usage),
+            FreshInput: Count(member: "input_tokens", node: usage),
+            Output: Count(member: "output_tokens", node: usage)
+        );
 
         // Claude Code lists no models: its model option takes a family's alias (opus, sonnet, haiku, fable), which it
         // resolves itself to that family's newest model.
@@ -94,7 +104,23 @@ public abstract partial class AgentCli {
         public override IReadOnlyList<string>? ModelArguments { get; } = ["debug", "models"];
         // Each turn reports the session's running total.
         protected override bool UsageIsCumulative => true;
-        protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens"];
+
+        // Codex counts non-cached input as input minus reads. It exposes writes separately
+        // but does not say whether those tokens overlap the non-cached count. Preserve a
+        // nonzero write count without guessing how much of the remainder is fresh.
+        protected override AgentTokens Tokens(JsonElement usage) {
+            var reads = Count(member: "cached_input_tokens", node: usage);
+            var writes = Count(member: "cache_write_input_tokens", node: usage);
+            var fresh = (Count(member: "input_tokens", node: usage) - reads);
+
+            // A report that counts more cache than input says nothing reliable of its fresh input.
+            return new AgentTokens(
+                CacheReads: reads,
+                CacheWrites: writes,
+                FreshInput: (((fresh >= 0) && (writes is null or 0)) ? fresh : null),
+                Output: Count(member: "output_tokens", node: usage)
+            );
+        }
 
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
             "exec",
@@ -172,9 +198,19 @@ public abstract partial class AgentCli {
             "outside this worktree; and run them in the foreground, since a command left in the background can end your turn before it finishes.";
         public override IReadOnlyList<string> SignInArguments { get; } = ["login", "--status"];
         public override IReadOnlyList<string>? ModelArguments { get; } = ["models"];
-        // Each turn reports the session's running total.
+        // Each turn reports the session's running total, summed over its model calls.
         protected override bool UsageIsCumulative => true;
-        protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens", "cache_read_tokens"];
+
+        // input_tokens leaves out the cache's reads: a long session's cache_read_tokens is many times its input_tokens;
+        // across a recorded turn's calls input plus reads grows as the prompt does, while input alone falls once the cache
+        // warms; and total_tokens is input_tokens and output_tokens alone. The stream reports no cache writes, so they are
+        // unknown.
+        protected override AgentTokens Tokens(JsonElement usage) => new(
+            CacheReads: Count(member: "cache_read_tokens", node: usage),
+            CacheWrites: null,
+            FreshInput: Count(member: "input_tokens", node: usage),
+            Output: Count(member: "output_tokens", node: usage)
+        );
 
         // Antigravity's slugs carry their effort (gemini-4-neon-xhigh): the newest of the family at the effort asked for,
         // which then needs no effort option; failing that, the family's newest with the effort passed beside it.

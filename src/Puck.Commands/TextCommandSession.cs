@@ -131,6 +131,10 @@ public sealed class TextCommandSession : ITextCommandSink, IDisposable {
 
         if (m_disposed) {
             m_wait = null;
+            // The line that armed the hold was promised its answer when the hold ends, and closing the session ends it.
+            if (SettlesResults && (wait.Line is { } held)) {
+                Publish(callback: m_onSettled, line: held, result: CommandResult.Error(output: $"[wire.hold: '{held}' still held its session when the session closed; it no longer waits]"));
+            }
 
             return false;
         }
@@ -287,13 +291,24 @@ public sealed class TextCommandSession : ITextCommandSink, IDisposable {
     /// <summary>Closes this ingress and refuses work still in its queue. Work already taken by the pump and injected
     /// simulation commands retain their normal execution semantics. Safe to call from a worker; disposal does not
     /// stop the host.</summary>
-    public void Dispose() {
+    public void Dispose() => _ = Close();
+    /// <summary>Closes this ingress as <see cref="Dispose"/> does and counts the command lines it dropped. A dropped
+    /// line never ran and settles nothing; every other line this session took settles as it would have, a line whose
+    /// hold the close ended with a refusal in the next drain. So a caller that counts its lines knows what became of
+    /// each one.</summary>
+    /// <returns>The dropped lines, blank and comment lines left out; zero once the session is closed.</returns>
+    public int Close() {
+        var dropped = 0;
+
         lock (m_enqueueGate) {
             m_disposed = true;
             while (m_pending.TryDequeue(result: out var work)) {
+                if ((work.Line is { } line) && (line.AsSpan().TrimStart() is not ([] or ['#', ..]))) { dropped++; }
                 work.Refuse(exception: new ObjectDisposedException(objectName: nameof(TextCommandSession)));
             }
         }
+
+        return dropped;
     }
     /// <inheritdoc/>
     public void Enqueue(string line) {
@@ -331,7 +346,8 @@ public sealed class TextCommandSession : ITextCommandSink, IDisposable {
     /// <param name="hold">A short pump-thread predicate. A new hold replaces the previous session wait.</param>
     /// <param name="released">The release report, run once on the pump as the hold ends; its argument is
     /// <see langword="true"/> when the answer deadline ended the hold while the predicate still held. <see langword="null"/>
-    /// reports nothing. A disposed session's hold ends without a report.</param>
+    /// reports nothing. A disposed session's hold ends without a report; a line that armed it in a session that settles
+    /// results then settles with a refusal.</param>
     /// <param name="publishResult">Also publishes a successful release to a session without settlement callbacks,
     /// such as stdin, when the pending command owes its final result after the hold.</param>
     public void HoldWhile(Func<bool> hold, Func<bool, CommandResult?>? released, bool publishResult = false) {

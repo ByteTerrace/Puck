@@ -72,13 +72,15 @@ public sealed class CommandForms {
         verb: Verb
     );
     /// <summary>Refuses a line whose grammar no form fits, naming only the form nearest the words typed: the form
-    /// leading with the first word, else the placeholder-led form whose word count is nearest. When every form leads
-    /// with a literal the first word is not, no form is nearer and the refusal names them all.</summary>
+    /// leading with the first word, else the placeholder-led form whose word count is nearest. When no word was typed,
+    /// or every form leads with a literal the first word is not, no form is nearer and the refusal names them all.</summary>
     /// <param name="args">The words typed after the verb.</param>
     /// <param name="got">The offending token, or <see langword="null"/> when the grammar as a whole is wrong.</param>
     /// <returns>The grammar refusal.</returns>
     public CommandResult Refuse(in WireArgs args, string? got = null) {
-        if (m_forms.Length == 1) { return Refuse(got: got); }
+        // A bare verb typed nothing that makes one form nearer than another: a count or a placeholder-led form is no
+        // likelier than a keyword-led one, so every form is named.
+        if ((m_forms.Length == 1) || (args.Count == 0)) { return Refuse(got: got); }
 
         var best = 0;
         var bestRank = (int.MaxValue, int.MaxValue);

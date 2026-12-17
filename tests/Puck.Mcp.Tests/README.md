@@ -2,7 +2,11 @@
 
 These laws hold the MCP server, its remote proxy and its hosting over a fixture World server: standard input that ends
 only at a well-formed end of file, a blocked standard output's deadline and bounded reply queue, cancellation, closed
-and followed attachments, hosted configuration and readiness, and grant revocation and the validated caller. The `puck mcp` process interop laws run the composed
+and followed attachments, hosted configuration and readiness, and grant revocation and the validated caller. The
+operation laws (`OperatorOperationLawTests`) hold that a start, script or capture outlives the call that dispatched it:
+a call whose window ends answers pending with its `operationId` and `puck_wait` answers the outcome when it ends; each
+World's attachment keeps its order without holding another World; a later session reads an earlier one's record; the
+window stays under the client's own tool-call limit; and a refused argument or tool names what the caller meant. The `puck mcp` process interop laws run the composed
 `puck` tool and live in [`Puck.Cli.Tests`](../Puck.Cli.Tests/README.md).
 
 ## Verification

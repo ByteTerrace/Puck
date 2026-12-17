@@ -47,6 +47,17 @@ in the same tree from a writable session.
 The CLI and Operator share `.claude/agents/<id>/` under the main checkout
 across sessions and worktrees.
 
+From outside the relay, Claude Code, Codex and Antigravity can all run
+`puck agents wait <id> --relay --json` once in a shell for any leg id.
+Claude Code can also background a long `puck_wait` call in an interactive
+session. Its event subscriptions require an interactive session and are
+unavailable to the relay's `--print` turns. In Codex and Antigravity, use
+`puck_wait` with `relay` set to the id for a wait that outlives the call.
+If any client gets `pending`, run `puck mcp wait "<record>"` once with the
+returned path or resume by `operationId`. The answer gives the chain and
+reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
+2 means no relay, and 3 means a bounded wait expired. Repeating is safe.
+
 | In `puck agents` | Operator | Effect |
 |---|---|---|
 | `probe --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
@@ -55,6 +66,7 @@ across sessions and worktrees.
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
+| `wait <id> --relay` | `puck_wait` with `relay` | Follows every hand-off. A lost leg or a successor overdue by two minutes ends the wait even when the request is still queued. |
 | `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session once the turn ends and its relay is idle. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
 | `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
@@ -68,8 +80,9 @@ when no entry applies; an explicit `--model` or `--effort` overrides. `probe`
 shows how each CLI's default resolves now, and nothing else picks. `stats`
 reports how runs here ended under each, their time and tokens, what they
 committed, what the run after them changed and how many relay legs converged.
-Output tokens already include reasoning. Runs that shared a worktree at
-once are left out of change totals. A turn's
+Tokens come as fresh input, cache writes, cache reads and output, which
+already includes reasoning; a class the CLI does not report is null, never 0.
+Runs that shared a worktree at once are left out of change totals. A turn's
 end keeps what the run committed through it, so removing the worktree or
 deleting its branch erases nothing. A missing worktree cannot supply `HEAD`
 or accept another turn.
@@ -137,7 +150,9 @@ A leg that finds the goal met, sees nothing worth changing and leaves the
 work untouched can say so in its hand-off. That is convergence. Full status
 reports `relay.converged` when multiple legs have started, no successor is
 pending, and the last leg succeeded with exactly zero commits of its own.
-Each count ends at the leg's recorded `endCommit`, falling back to the next
+Stats and plan decisions count first-parent commits, skipping merges and
+fast-forwards identified by the worktree's HEAD reflog. A base merge alone
+can converge. Each count ends at the leg's recorded `endCommit`, falling back to the next
 leg's base or `HEAD` for the last leg. A missing count cannot establish
 convergence. The message, `uncommittedFiles` and
 verification results distinguish a genuine finish from a blocked or dirty

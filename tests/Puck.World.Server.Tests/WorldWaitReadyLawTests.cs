@@ -117,15 +117,15 @@ public sealed partial class WorldWaitReadyLawTests {
         headlessSession.Enqueue(line: "world.wait ready 5");
         headless.Collect();
         renderedSession.Enqueue(line: "world.wait ready 0");
-        renderedSession.Enqueue(line: "world.wait ready 601");
+        renderedSession.Enqueue(line: "world.wait ready 3601");
         rendered.Collect();
 
         Assert.Equal(
             actual: headlessAnswers.Concat(second: renderedAnswers).Select(selector: static answer => (answer.Result.IsError, answer.Result.Output)),
             expected: [
                 (true, "[world.wait: refused (this host composes no renderer, so no engine will ever be ready)]"),
-                (true, "[world.wait: '0' is not a whole number of seconds in 1..600]"),
-                (true, "[world.wait: '601' is not a whole number of seconds in 1..600]"),
+                (true, "[world.wait: '0' is not a whole number of seconds in 1..3600]"),
+                (true, "[world.wait: '3601' is not a whole number of seconds in 1..3600]"),
             ]
         );
     }
@@ -183,6 +183,25 @@ public sealed partial class WorldWaitReadyLawTests {
             actual: bakelessAnswers.Select(selector: static answer => (answer.Result.IsError, answer.Result.Output)),
             expected: [(true, "[world.wait: refused (this host composes no renderer, so no mesh bake will ever settle)]")]
         );
+    }
+    // A wait for a condition names the condition, not a time: with no seconds it holds until the bakes settle.
+    [Fact]
+    public void ABakesWaitWithNoSecondsHoldsUntilTheBakesAreSettled() {
+        using var row = HostRow.Build(definition: Fixtures.BuildDocument(), name: "boot");
+        var bakes = new FlagBakes { Frames = 5 };
+        var (source, session, answered) = Console(row, null, bakes);
+
+        session.Enqueue("world.wait bakes");
+        session.Enqueue("probe");
+        for (var drain = 0; (drain < 8); drain++) { source.Collect(); }
+
+        var armed = Assert.Single(answered);
+
+        Assert.Equal(("world.wait bakes", false, "[world.wait: holding until the bakes are settled, from tick 0]"), (armed.Line, armed.Result.IsError, armed.Result.Output));
+        bakes.IsSettled = true;
+        bakes.Frames = 6;
+        source.Collect();
+        Assert.Equal(["world.wait bakes", "probe"], answered.Select(static answer => answer.Line));
     }
     [Fact]
     public void AResidencyWaitHoldsPastBakeCompletionUntilAdmittedGeometryLands() {
@@ -247,5 +266,27 @@ public sealed partial class WorldWaitReadyLawTests {
             actual: headlessAnswers.Select(selector: static answer => (answer.Result.IsError, answer.Result.Output)),
             expected: [(true, "[world.wait: refused (this host composes no renderer, so no capture will ever land)]")]
         );
+    }
+
+    [Fact]
+    public void AWordOrClauseWaitGuessIsAnsweredWithTheRegisteredForms() {
+        using var row = HostRow.Build(
+            definition: Fixtures.BuildDocument(),
+            name: "boot"
+        );
+        var (source, session, answered) = Console(
+            readiness: new FlagReadiness(),
+            row: row
+        );
+
+        session.Enqueue(line: "world.wait bake");
+        session.Enqueue(line: "world.wait ready=10");
+        source.Collect();
+
+        Assert.Equal(2, answered.Count);
+        Assert.True(answered[0].Result.IsError);
+        Assert.StartsWith("[world.wait: unrecognized 'bake' — expected <ticks> | until <tick> | ready [<seconds>] | bakes [<seconds>]", answered[0].Result.Output);
+        Assert.True(answered[1].Result.IsError);
+        Assert.StartsWith("[world.wait: unrecognized 'ready=10' — write 'ready 10'; expected ", answered[1].Result.Output);
     }
 }

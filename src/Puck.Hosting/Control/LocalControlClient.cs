@@ -34,7 +34,8 @@ public sealed class LocalControlClient : IControlSession {
             request.Command,
             request.TimeoutMilliseconds,
             cancellationToken,
-            request.Capture
+            request.Capture,
+            request.Key
         );
 
     /// <summary>Reads a private host capability and proves both peers know its secret. Connects only to IPv4 loopback.</summary>
@@ -105,14 +106,17 @@ public sealed class LocalControlClient : IControlSession {
         ) == 0) { m_socket.Dispose(); }
     }
     /// <summary>Runs one operation. Concurrent calls refuse immediately; cancellation closes the entire ordered session.</summary>
-    /// <param name="operation">exec or capture.</param>
-    /// <param name="command">One console line, or null for capture.</param>
-    /// <param name="timeoutMilliseconds">Deadline from 1..120000 milliseconds, on the attachment's clock.</param>
+    /// <param name="operation">exec, capture or outcome.</param>
+    /// <param name="command">A console line or script for exec, otherwise null.</param>
+    /// <param name="timeoutMilliseconds">Deadline from 1 through <see cref="ControlLimits.TimeoutMilliseconds"/>, on the attachment's clock,
+    /// or <see cref="Timeout.Infinite"/> for a keyed operation.</param>
     /// <param name="cancellationToken">Cancels queued work; dispatched effects cannot be undone.</param>
     /// <param name="capture">How a capture reads the frame, or <see langword="null"/> for one settled frame and for
-    /// exec.</param>
-    /// <returns>The correlated console result or completed PNG.</returns>
-    public async Task<ControlResponse> ExecuteAsync(string operation, string? command, int timeoutMilliseconds = 30_000, CancellationToken cancellationToken = default, ControlCapture? capture = null) {
+    /// other operations.</param>
+    /// <param name="key">The name the host keeps this request's outcome under until this caller has read it, or for
+    /// outcome, the name of the request asked about.</param>
+    /// <returns>The correlated console result, completed PNG or earlier request's outcome.</returns>
+    public async Task<ControlResponse> ExecuteAsync(string operation, string? command, int timeoutMilliseconds = 30_000, CancellationToken cancellationToken = default, ControlCapture? capture = null, string? key = null) {
         ObjectDisposedException.ThrowIf(
             condition: (Volatile.Read(location: ref m_disposed) != 0),
             instance: this
@@ -134,6 +138,7 @@ public sealed class LocalControlClient : IControlSession {
                 Capture: capture,
                 Command: command,
                 Id: checked((m_sequence + 1)),
+                Key: key,
                 Operation: operation,
                 TimeoutMilliseconds: timeoutMilliseconds
             );
@@ -182,7 +187,7 @@ public sealed class LocalControlClient : IControlSession {
 
                 if (!response.IsValidFor(request)) { throw new InvalidDataException(message: "Invalid or mismatched control response."); }
                 return response;
-            } catch (Exception error) when ((error is IOException) && (m_clock.GetElapsedTime(startingTimestamp: started) >= timeout)) {
+            } catch (Exception error) when ((error is IOException) && (timeout != Timeout.InfiniteTimeSpan) && (m_clock.GetElapsedTime(startingTimestamp: started) >= timeout)) {
                 // The host enforces the same deadline, timed from after this side's, and closes the session when it
                 // passes; a session closed once the deadline has passed is the deadline, whichever timer fired first.
                 Dispose();

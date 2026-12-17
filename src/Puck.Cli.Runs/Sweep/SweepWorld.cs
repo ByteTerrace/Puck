@@ -345,6 +345,9 @@ public sealed class SweepWorld : IDisposable {
 
             try {
                 info = LocalEndpointCapability.ReadDescriptor(path: file).Info;
+            } catch (LocalEndpointRevisionException other) when (other.Info is { } named) {
+                // Named, so connecting refuses it by its revision rather than as a World that does not run.
+                info = named;
             } catch (Exception exception) when ((exception is UnauthorizedAccessException or IOException or InvalidDataException or System.Text.Json.JsonException)) {
                 continue;
             }

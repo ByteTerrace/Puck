@@ -916,8 +916,11 @@ name), its process id and start time, and what it runs (`LocalEndpointInfo`,
 read through `LocalControlClient.Endpoint` and `LocalControlServer.Info`). A
 reader can tell that the host is gone from its process id and start time
 (`LocalEndpointInfo.IsHostRunning`) without connecting, so a file a killed host
-left behind is recognizable; the descriptor revision changes whenever its members
-do, and a reader refuses another revision.
+left behind is recognizable. The descriptor revision changes whenever its members
+do, or a request gains a member or value the revision before would refuse. A
+reader refuses another revision before it connects
+(`LocalEndpointRevisionException`), naming both revisions and the host, since
+the two were built from different sources.
 Creating an instance starts the listener; the host owns its disposal.
 An in-process extension can use `IControlSessionHost` instead. `DescribeAsync`
 returns the identity's admitted command help and renderer availability without
@@ -934,7 +937,8 @@ missing required fields, invalid nulls and depth beyond eight are refused.
 The client also validates response identity, status, output and image placement;
 an authenticated peer cannot silently change those result semantics.
 Request IDs increase strictly from one within a connection. Duplicate/out-of-order
-IDs close it. There is no retry cache or automatic replay after disconnect.
+IDs close it. Nothing is replayed after a disconnect; a later connection can ask
+what a request [came to](#outcomes).
 Client-side admission refusals carry ID zero and do not advance that sequence.
 
 | Boundary | Limit |
@@ -947,7 +951,7 @@ Client-side admission refusals carry ID zero and do not advance that sequence.
 | Console output | 1048576 UTF-16 code units, delivered whole; longer output is cut with a marker |
 | Completed PNG | 16 MiB |
 | Response JSON payload | 24 MiB |
-| Request deadline | 1–120000 milliseconds; client default 30000 |
+| Request deadline | 1–3600000 milliseconds, client default 30000. A keyed operation accepts `-1` for no deadline. |
 
 Every deadline runs on a `TimeProvider`, the system clock unless one is passed.
 The clock given to `LocalControlClient.ConnectAsync` bounds connecting and
@@ -972,7 +976,8 @@ request kept: a long answer is a completed read, never an unknown outcome.
 `ConsoleControlSession` and the server both apply it, so any session's long
 answer crosses the wire that way. JSON escapes a code unit to at most six bytes,
 so the longest output encodes to 6 MiB, inside the response payload limit. Cancellation disposes only this text session:
-queued work is refused, but already-dispatched commands may have effects.
+queued work is refused, but already-dispatched commands may have effects, which
+the request's outcome reports.
 The server enforces deadlines even when a supplied session ignores cancellation,
 disposes the session once, and observes late task failures. An invalid host result
 or unexpected operation failure reports `unknown`, with no automatic retry.
@@ -982,7 +987,7 @@ deadlines; disposing it cancels an accepted capture wait promptly.
 A `ConsoleControlSession` settles each line, and its simulation lines are due
 in the next step that takes input, as stdin's are. A line that holds the
 session (`world.wait`, a shader reload, a pipeline wait) answers when its hold
-ends, so the call waits out the hold and the next call runs at once. Each call
+ends, so the call waits out the hold and the next call runs at once. Only a call with a deadline
 sets the session's `AnswerDeadline` to the request deadline less a tenth of
 it, at most `ConsoleControlSession.AnswerMargin` (two seconds), which leaves
 the answer time to travel back. A verb can refuse a hold that cannot end by
@@ -990,7 +995,12 @@ then (`world.wait <ticks>` compares its ticks at the world's rate), and a hold
 still standing when it passes ends with a refusal that names it. Either way
 the answer arrives inside the request deadline and the attachment stays open.
 The margin cannot cover a pump stalled for longer than it, such as a frame that
-takes seconds; that call still ends at its deadline with an unknown outcome.
+takes seconds; that call still ends at its deadline, and its outcome says what
+each line came to.
+A request is one operation, so its deadline is the operation's own, up to an
+hour: a caller that stops waiting sooner (the Operator adapter's call window,
+[waiting for an operation](../../src/Puck.Mcp/README.md#waiting-for-an-operation))
+keeps the connection and the operation, and the answer arrives when the hold ends.
 
 Captures arm through `TextCommandSession.InvokeAsync`, then await the exact
 `FrameCaptureRequest.Completion` off the pump. A settled capture whose
@@ -1006,6 +1016,26 @@ until completion. Successful reads and failed captures also clean that path.
 A process crash can leave a temporary artifact; crash recovery is not promised.
 Headless hosts retain exec but refuse capture. Existing synchronous console
 handlers and GPU readback retain their pump cost.
+
+### Outcomes
+
+A request can carry a `key`, its caller's own name for it (1–64 ASCII letters,
+digits and hyphens). The server keeps a keyed exec or capture's outcome from its
+admission until its caller has read the answer, which that caller's next request
+proves, and holds the 16 newest. Any later connection can send
+`{"operation":"outcome","key":"<key>"}` to read it. Reading spends nothing.
+
+Closing a session decides every line (`IControlOutcome`, `ControlScript`). Lines
+the pump had not taken never run (`TextCommandSession.Close` counts them). A line
+whose hold the close ended settles as a refusal in the next drain. A line that
+waits for a tick or an authority's verdict settles when that arrives. The answer
+waits for the last line as long as the request's `timeoutMilliseconds` allows,
+then names what is still in flight with status `unknown`. `unknown` also answers
+a key the host does not hold. A capture cut short is withdrawn and refused, since
+it changes nothing.
+
+A connection opens its console session with its first exec or capture, so one
+that only asks for an outcome takes no place in the console.
 
 Disposal closes connections and removes discovery. It does not stop World,
 cancel recordings or issue an implicit gameplay action.
