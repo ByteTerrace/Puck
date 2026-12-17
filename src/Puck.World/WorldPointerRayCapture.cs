@@ -70,7 +70,7 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
     /// <summary>Initializes a new instance of the <see cref="WorldPointerRayCapture"/> class.</summary>
     /// <param name="pointer">The live pointer store, read non-destructively.</param>
     /// <param name="viewports">The per-seat view publication of the frame on screen.</param>
-    /// <param name="roster">The roster that says which seat holds the mouse the position is attributed to.</param>
+    /// <param name="roster">The roster that says which seat holds the device that positioned the cursor.</param>
     /// <param name="definition">Reads the delivered definition whose screens the ray may map through.</param>
     /// <param name="router">The router whose seat lanes carry the ray.</param>
     /// <param name="contacts">The contact store whose transitions the capture casts into the seats' submissions, or

@@ -242,7 +242,7 @@ public sealed class WorldPointer {
         ) != held);
     }
 
-    /// <summary>Gets the seat the process's one OS pointer rides and the device that put it there, read together under
+    /// <summary>Gets the seat and device that last positioned the cursor, read together under
     /// the lock <see cref="SetPosition"/> writes them under, so the pair never tears whatever thread reads it: the seat
     /// and device of the latest reported position, or <see langword="null"/> before any position was reported and after
     /// <see cref="ForgetPosition"/>. Non-destructive, like <see cref="Position"/>.</summary>
@@ -280,8 +280,7 @@ public sealed class WorldPointer {
     /// <summary>Records a seat's new absolute cursor position.</summary>
     /// <param name="slot">The 0-based seat slot.</param>
     /// <param name="position">The absolute position in client pixels.</param>
-    /// <param name="device">The device the position is attributed to: the physical mouse that moved it, or the
-    /// default id when the platform names none.</param>
+    /// <param name="device">The device that supplied this point, or the default id for an anonymous position.</param>
     /// <param name="fromBinding">Whether a seat binding supplied this point through the router.</param>
     public void SetPosition(int slot, Vector2 position, InputDeviceId device = default, bool fromBinding = false) {
         if (!InRange(slot: slot)) {
@@ -359,10 +358,9 @@ public sealed class WorldPointer {
         return DrainWheel(slot: slot);
     }
 }
-/// <summary>The seat the process's one OS pointer rides and the device that put it there, read together
+/// <summary>The seat and device that last positioned the cursor, read together
 /// (<see cref="WorldPointer.Positioned"/>).</summary>
 /// <param name="Slot">The 0-based seat slot of the latest reported position.</param>
-/// <param name="Device">The device the position is attributed to: the physical mouse that moved it, or the default id
-/// when the platform names none.</param>
+/// <param name="Device">The device that supplied this point, or the default id for an anonymous position.</param>
 /// <param name="FromBinding">Whether a seat binding supplied this point.</param>
 public readonly record struct WorldPointerPositioned(int Slot, InputDeviceId Device, bool FromBinding = false);
