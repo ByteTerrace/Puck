@@ -72,10 +72,11 @@ jobs:
             echo "::notice::No deployment has published a sign-in configuration that is still kept; this release plays offline."
           fi
         shell: bash
-      # The version is 0.2.<run>: this workflow counts its runs from one, and the releases before it were 0.1.<run>.
+      # The version is 0.2.<run>: this workflow counts its runs from one, and the releases before it were 0.1.<run>. The
+      # commit checked out is the one under test, so the release is measured against itself.
       - name: Make the release
         run: >-
-          puck channel release worlds/official --channel player --release-version "0.2.$GITHUB_RUN_NUMBER" --output artifacts/player
+          puck channel release worlds/official --channel player --release-version "0.2.$GITHUB_RUN_NUMBER" --output artifacts/player --base HEAD
           --no-bake --caches "$PLAYER_CHANNEL_URL" $SIGN_IN
         shell: bash
       - name: Upload the release

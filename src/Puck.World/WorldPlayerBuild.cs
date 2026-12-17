@@ -25,16 +25,17 @@ internal sealed record WorldPlayerBuild(string? World, string? CacheDirectory, s
             return new WorldPlayerBuild(CacheDirectory: null, Description: "a local build", IsPlayer: false, SavesDirectory: PuckUserDirectory.Resolve(name: "world"), World: null);
         }
 
-        var commit = ((string?)record["commit"] ?? "unknown");
+        // A release's record says what it was made from (ReleaseProvenance); a folder assembled alone, only its commit.
+        var commit = ((string?)record["provenance"] ?? $"commit {((string?)record["commit"] ?? "unknown")}");
         var world = Path.Join(path1: folder, path2: ((string?)record["world"] ?? string.Empty));
         var caches = Path.Join(path1: folder, path2: PlayerBuildLayout.CacheDirectoryName);
 
         if ((ChannelSubscription.ProcessInstallRoot() is not { } root) || !ChannelSubscription.TryLoad(error: out _, installRoot: root, subscription: out var channel)) {
-            return new WorldPlayerBuild(CacheDirectory: caches, Description: $"a player folder of commit {commit}, installed from no channel", IsPlayer: true, SavesDirectory: PlayerBuildLayout.SavesDirectory(channel: Unpacked), World: world);
+            return new WorldPlayerBuild(CacheDirectory: caches, Description: $"a player folder of {commit}, installed from no channel", IsPlayer: true, SavesDirectory: PlayerBuildLayout.SavesDirectory(channel: Unpacked), World: world);
         }
         return new WorldPlayerBuild(
             CacheDirectory: caches,
-            Description: $"release {InstallRegistration.Process!.Version} of commit {commit}, from the {(channel!.Test ? $"test channel '{channel.Channel}', not an official release" : $"channel '{channel.Channel}'")}",
+            Description: $"release {InstallRegistration.Process!.Version} ({commit}), from the {(channel!.Test ? $"test channel '{channel.Channel}', not an official release" : $"channel '{channel.Channel}'")}",
             IsPlayer: true,
             // The launcher copies and puts back exactly the folder its configuration names, so this reads it from there.
             SavesDirectory: (Configured(root: root) ?? PlayerBuildLayout.SavesDirectory(channel: channel.Channel)),

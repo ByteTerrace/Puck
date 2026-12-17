@@ -35,10 +35,12 @@ public static class ChannelReleaseCommand {
         var bakeSeconds = CliOptions.Count(defaultValue: 600, description: "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.", maximum: 600, minimum: 1, name: "--bake-seconds");
         var stateGeneration = CliOptions.Count(defaultValue: 0, description: "The generation of the saves this release writes: one more than the last release's when an older release could not read them. The launcher then keeps a copy of the saves until the new version has started.", minimum: 0, name: "--state-generation");
         var minimumSupported = new Option<string?>(name: "--minimum-supported") { Description = "The oldest version this release upgrades from. Absent leaves no floor." };
-        var notes = new Option<string?>(name: "--notes") { Description = "The release notes." };
+        var notes = new Option<string?>(name: "--notes") { Description = "The release notes. The line saying what the release is made from follows them." };
+        var baseBranch = new Option<string?>(name: "--base") { Description = "The branch the release must contain all of. Absent, the integration branch: the one the main checkout holds." };
+        var behindOk = new Option<bool>(name: "--behind-ok") { Description = "Make the release although the checkout lacks commits of --base, which it then says wherever it names itself." };
         var wait = HeavyLease.WaitOption();
         var command = new Command(description: "Make one player release for every platform from this checkout: assemble, publish as one tree, check, and sign.", name: "release") {
-            package, output, test, channel, version, sequence, signingKey, extensions, signIn, noBake, caches, targets, bakeSeconds, stateGeneration, minimumSupported, notes, wait,
+            package, output, test, channel, version, sequence, signingKey, extensions, signIn, noBake, caches, targets, bakeSeconds, stateGeneration, minimumSupported, notes, baseBranch, behindOk, wait,
         };
 
         command.Detail(detail: $"""
@@ -47,6 +49,10 @@ public static class ChannelReleaseCommand {
             launcher are published for it, and the worlds and caches, which no platform changes, are taken from the first.
             Each platform ships the baked meshes of the graphics backend it uses and of no other. The release tree in
             <output>/channel holds all of them under one manifest, each file compressed where that helps.
+
+            It is refused before anything is built when the checkout lacks commits of --base, the branch everybody tests,
+            unless --behind-ok; it then says so in its notes. Each release says its commit, how far behind --base it is and the
+            branches merged into it last: as it is made, in its notes, in each platform's player.json, and in every run's log.
 
             The release is refused, signed or not, when a platform is missing, was built from other sources (the commit and
             every uncommitted build input) or ships another world, or when the sources changed while it was made. The
@@ -76,6 +82,19 @@ public static class ChannelReleaseCommand {
                 return CliExit.Refuse(verb: Verb, what: $"--channel {name}", why: "is the official channel, which no key file of your own may sign; name another, or leave --signing-key out and push with the official host.");
             }
             if (!OperatingSystem.IsWindows()) { return CliExit.Refuse(verb: Verb, what: "win-x64", why: "cannot be made here: only Windows compiles the Direct3D 12 shaders it ships."); }
+            if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository)) { return CliExit.Refused; }
+
+            var measured = (parse.GetValue(option: baseBranch) ?? (CliGit.TryResolveIntegrationBranch(branch: out var integration, repository: repository) ? integration : null));
+
+            if (measured is null) { return CliExit.Refuse(verb: Verb, what: "--base", why: "is needed: the main checkout holds no branch to measure this one against."); }
+            if (!ReleaseProvenance.TryRead(baseBranch: measured, provenance: out var provenance, repository: repository, why: out var unmeasured)) { return CliExit.Refuse(verb: Verb, what: $"--base {measured}", why: $"{unmeasured}."); }
+            if (provenance!.Behind > 0) {
+                var lacks = $"this checkout lacks {provenance.Behind} commit(s) of {measured}, the newest {provenance.Newest}";
+
+                if (!parse.GetValue(option: behindOk)) { return CliExit.Refuse(verb: Verb, what: "the release", why: $"would be made from an old state: {lacks}. Merge {measured} first, or pass --behind-ok to make it anyway."); }
+                Console.Error.WriteLine(value: $"{(CliGitHub.IsActions ? "::warning::" : string.Empty)}{Verb}: MADE FROM AN OLD STATE: {lacks}.");
+            }
+            Console.Out.WriteLine(value: $"{Verb}: made from {provenance.Line}.");
 
             var root = Path.GetFullPath(path: parse.GetRequiredValue(option: output));
             var host = new PlayerAssembly(
@@ -109,8 +128,18 @@ public static class ChannelReleaseCommand {
                 builds.Add(item: other);
             }
 
+            // Every platform's record says what it was made from, and so does every run of it.
+            foreach (var build in builds) {
+                var recordPath = Path.Combine(path1: build.Output, path2: PlayerBuildLayout.RecordName);
+                var record = CliFiles.ReadJson(path: recordPath);
+
+                record["provenance"] = provenance.Line;
+                CliFiles.WriteJson(path: recordPath, value: record);
+            }
+
             var tree = Path.Combine(path1: root, path2: "channel");
-            var manifest = new ReleaseManifest(App: App, Channel: name, MinimumSupported: parse.GetValue(option: minimumSupported), Notes: parse.GetValue(option: notes), Payloads: [], Revoked: null,
+            var said = ((parse.GetValue(option: notes) is { Length: > 0 } written) ? $"{written} ({provenance.Line})" : $"Made from {provenance.Line}.");
+            var manifest = new ReleaseManifest(App: App, Channel: name, MinimumSupported: parse.GetValue(option: minimumSupported), Notes: said, Payloads: [], Revoked: null,
                 Rollout: new ReleaseRollout(Percent: 100), Schema: ReleaseManifest.CurrentSchema, Signature: null, StateGeneration: parse.GetValue(option: stateGeneration), Version: label);
 
             if (ChannelPublishCommand.Publish(inputs: [.. builds.Select(selector: static build => (build.Rid, build.Output))], manifest: manifest, outputRoot: tree, verb: Verb) is not 0 and var published) { return published; }
