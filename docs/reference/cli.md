@@ -6358,10 +6358,12 @@ this run: the `next` leg's id and whether it is still `waiting`, or why it is
   under the main checkout's `.claude/worktrees/<name>` on a new branch `<name>`
   from `--base` (default `HEAD`; `--base` requires `--new-worktree`),
   refuses an existing directory, validates `--cli`, executable presence, blank
-  prompt and `--name` before `git worktree add` runs, gives `git worktree add`
-  5 minutes, and runs `puck setup`; failures after `git worktree add` (such as
-  `puck setup` or default resolution) do not roll back the created worktree or
-  branch. Setup diagnostics go to standard error.
+  prompt and `--name` before `git worktree add` runs. Git gets five minutes to
+  populate a private detached worktree. On timeout the launcher removes that
+  checkout and reports whether cleanup succeeded. Only a completed checkout
+  gets the requested branch and directory name. Later failures such as
+  `puck setup` or default resolution leave that worktree and branch in place.
+  Setup diagnostics go to standard error.
 - `--brief` (`-` for stdin) and `--prompt` are mutually exclusive (one required;
   whitespace-only prompts are refused). `--name` defaults to
   `<canonical-cli>-yyyyMMdd-HHmmss` in UTC (suffixed `-2`, `-3`, … on collision;

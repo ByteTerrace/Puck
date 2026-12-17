@@ -37,7 +37,9 @@ settlement or by `stop`) that a report reads once Git can no longer answer, and 
 longer answer.
 The prune laws remove ended runs by age on a virtual clock, keep active chains, and interleave deletion with launches
 and sends. The verb laws check argument forwarding after `--` and
-leave the shared run store untouched.
+leave the shared run store untouched. A Git filter stalls a real worktree checkout
+until the virtual five-minute deadline. The law checks the other worktrees,
+registration and branches and retries the same name at the requested base.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
