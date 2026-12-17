@@ -20,6 +20,7 @@ namespace Puck.Cli.Runs.Tests;
 /// these readings, and the package check tells a ReadyToRun entry assembly from an IL-only one.
 /// </summary>
 public sealed class SoakVerdictLawTests {
+    // Synthetic cells, device readings and compiler paths make each admission and verdict boundary reproducible.
     private const long Limit = 1000L;
 
     private static readonly SoakCell Cell = new(

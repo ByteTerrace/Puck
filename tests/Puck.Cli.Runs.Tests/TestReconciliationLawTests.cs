@@ -10,6 +10,7 @@ namespace Puck.Cli.Runs.Tests;
 /// declared. A truncated run's export is a real export of a real tick, so nothing downstream can tell it apart;
 /// this is the only check that can.</summary>
 public sealed class TestReconciliationLawTests {
+    // Synthetic schedules and readings vary one submission, outcome or export boundary at a time.
     private static TestReading Reading(ulong exportTick, bool truncated, params TestSubmission[] submissions) => new(
         Echoes: [],
         ExportBytes: [],

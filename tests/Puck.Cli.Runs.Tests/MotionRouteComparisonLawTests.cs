@@ -8,6 +8,7 @@ namespace Puck.Cli.Runs.Tests;
 
 /// <summary>The proof door rejects absent or mismatched semantic workloads, independently of runner diagnostics.</summary>
 public sealed class MotionRouteComparisonLawTests {
+    // Synthetic two-tick trace. Each corruption below changes one independent claim about the run.
     private static readonly MotionRoutePlan Plan = new(MotionRoutePlan.SchemaName, "route", 1, 3, [], [], [], []);
     private static JsonObject Trace() => JsonSerializer.SerializeToNode(new {
         firstTick = 2, lastTick = 3, measureFirstTick = 2, sampleCount = 2, complete = true,
