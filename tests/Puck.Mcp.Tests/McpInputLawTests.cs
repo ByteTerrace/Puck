@@ -39,6 +39,7 @@ public sealed class McpInputLawTests {
             Status: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Stats: _ => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Wait: (_, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
+            WaitRelay: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Send: (_, _, _, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok")),
             Stop: (_, _) => Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "ok"))
         );
