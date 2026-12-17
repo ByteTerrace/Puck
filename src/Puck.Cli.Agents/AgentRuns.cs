@@ -145,7 +145,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         }
         if ((state == "failed") && (error is null) && (end?.Reason == "not-started")) { error = end.Detail; }
         if (state == "lost") {
-            error = ((launch is null)
+            error = (((launch is null) && (store.Process(id: id, turn: turn) is null))
                 ? "the turn's launch never recorded a supervisor: whoever launched it was ended mid-launch."
                 : "the turn's supervisor is gone and recorded no end: the machine restarted, or its process was ended from outside.");
         }
@@ -223,11 +223,16 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
     // The state of one turn: running while its supervisor lives and no end is recorded; otherwise what the end record and
     // the CLI's own end-of-turn event say.
     private (string State, AgentEndRecord? End) State(string id, int turn) {
-        if (turn == 0) { return ("lost", null); }
+        // A run with no turn is one whose first launch is writing its prompt now, unless it has had longer than any launch
+        // takes.
+        if (turn == 0) { return (((store.Run(id: id) is { } run) && ((clock.GetUtcNow() - run.CreatedUtc) < LaunchGrace)) ? "running" : "lost", null); }
         var end = store.End(id: id, turn: turn);
 
         if (end is null) {
             if (store.Turn(id: id, turn: turn) is { } launch) { return (Alive(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks) ? "running" : "lost", null); }
+            // A launcher that ended after starting the supervisor recorded no launch, but the supervisor recorded the
+            // agent it started, which runs as long as the turn does.
+            if (store.Process(id: id, turn: turn) is { } agent) { return (Alive(processId: agent.ProcessId, startTicks: agent.StartTicks) ? "running" : "lost", null); }
             // A turn whose prompt is written and whose launch is not is being launched now, unless its launcher has had
             // longer than any launch takes.
             var prompted = File.GetLastWriteTimeUtc(path: store.PromptOf(id: id, turn: turn));
