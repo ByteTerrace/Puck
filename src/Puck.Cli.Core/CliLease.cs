@@ -254,9 +254,10 @@ public sealed class CliLease : IDisposable {
     /// <summary>Refuses a lease root a newer CLI has stamped, and raises an older stamp to this CLI's protocol. Called only under
     /// <see cref="AdmissionGuard"/>, so a raise and every grant under the old protocol are ordered.
     /// <para>The record's lines are the protocol, the revision and checkout of a CLI speaking it, and, when that CLI runs
-    /// from a published build, the build's directory. Older readers consult only line one. A published CLI that takes a
-    /// lease names itself, so the record names the most recent published build speaking the recorded protocol: the PATH
-    /// launcher builds a cache miss with that build, never with a helper older than the root.</para></summary>
+    /// from a published build, the build's directory. Older readers consult only line one. A published CLI names itself
+    /// when it raises the protocol or the record names no build that still exists, so the record names a published build
+    /// speaking the recorded protocol: the PATH launcher builds a cache miss with that build, never with a helper older
+    /// than the root. Waiters of different builds leave a live name alone rather than rewriting it on every pass.</para></summary>
     private static void AgreeOnProtocol(string root, string checkout) {
         var path = Path.Combine(path1: root, path2: ProtocolFile);
         var lines = ReadLines(path: path);
@@ -266,7 +267,7 @@ public sealed class CliLease : IDisposable {
         var build = (CliRevision.ResolvedKey is null) ? null : Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory);
 
         // Backfill a legacy record even if the protocol itself did not change.
-        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) || ((build is not null) && (lines is not [_, _, _, var named, ..] || (named != build)))) {
+        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) || ((build is not null) && (lines is not [_, _, _, var named, ..] || !Directory.Exists(path: named)))) {
             var stamp = BuildStamp.Running;
 
             WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n{((build is null) ? "" : (build + "\n"))}", path: path);

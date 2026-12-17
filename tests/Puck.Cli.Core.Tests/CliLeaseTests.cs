@@ -162,23 +162,29 @@ public sealed class CliLeaseTests : IDisposable {
         Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.queue")));
         Assert.Equal((CliLease.Protocol + 1), CliLease.RecordedProtocol(root: m_root));
     }
-    // Law: a CLI running from a published build names that build in the protocol record, so the PATH launcher can build a
-    // cache miss with a CLI that speaks the root's protocol; a CLI run from anywhere else leaves the named build alone.
-    // ResolvedKey is process state, so this law lives with the other record laws, which run one at a time.
+    // Law: a CLI running from a published build names that build in the protocol record when the record names none that
+    // still exists, so the PATH launcher can build a cache miss with a CLI that speaks the root's protocol; a live name
+    // stays, and a CLI run from anywhere else never names itself. ResolvedKey is process state, so this law lives with the
+    // other record laws, which run one at a time.
     [Fact]
     public async Task APublishedCliNamesItsBuildInTheProtocolRecord() {
         var record = Path.Combine(path1: m_root, path2: "protocol");
+        var gone = Path.Combine(path1: m_root, path2: "gone.build-1");
+        var live = Directory.CreateDirectory(path: Path.Combine(path1: m_root, path2: "live.build-1")).FullName;
 
-        Directory.CreateDirectory(path: m_root);
-        File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n/elsewhere/build\n");
+        File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{gone}\n");
         using (var unpublished = await Take(holder: "unpublished")) { }
-        Assert.Equal("/elsewhere/build", File.ReadAllLines(path: record)[3]);
+        Assert.Equal(gone, File.ReadAllLines(path: record)[3]);
         CliRevision.ResolvedKey = new string(c: 'a', count: 32);
         try {
-            using var published = await Take(holder: "published");
-
-            Assert.Equal(Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory), File.ReadAllLines(path: record)[3]);
-            Assert.Equal(CliLease.Protocol, CliLease.RecordedProtocol(root: m_root));
+            using (var published = await Take(holder: "published")) {
+                Assert.Equal(Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory), File.ReadAllLines(path: record)[3]);
+                Assert.Equal(CliLease.Protocol, CliLease.RecordedProtocol(root: m_root));
+            }
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n");
+            using (var again = await Take(holder: "again")) {
+                Assert.Equal(live, File.ReadAllLines(path: record)[3]);
+            }
         } finally {
             CliRevision.ResolvedKey = null;
         }

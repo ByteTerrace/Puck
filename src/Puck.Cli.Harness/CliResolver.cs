@@ -55,8 +55,8 @@ public static class CliResolver {
         try {
             return await PublishAsync(sources: sources, store: store, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         } catch (LeaseProtocolException) when (sources.OpenLeaseSpeaker() is { } speaker) {
-            // A long-lived process (an MCP front) can outlive a lease protocol raise. The newest published CLI that took a
-            // lease speaks it: let it publish the build, as the PATH launcher would.
+            // A long-lived process (an MCP front) can outlive a lease protocol raise. The published CLI the lease record
+            // names speaks it: let it publish the build, as the PATH launcher would.
             using (speaker) {
                 if (CliPaths.Same(left: speaker.Path, right: CliPaths.Tool)) { throw; }
                 var built = await Puck.Abstractions.ChildProcess.RunAsync(arguments: [speaker.Path, "--resolve-cli", "--version"], cancellationToken: cancellationToken,

@@ -16,8 +16,8 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
     /// <summary>The machine's shared lease directory: <c>LeaseFiles.DirectoryUnderCheckout</c> in the main checkout.</summary>
     public string LeaseRoot => Path.Combine(path1: Path.GetDirectoryName(path: CommonDirectory)!, path2: ".claude", path3: "leases");
 
-    /// <summary>Opens the build the lease root's protocol record names (<c>CliLease.AgreeOnProtocol</c>): the most recent
-    /// published CLI to take a lease, which speaks the recorded lease protocol and so can take the build lease a cache miss
+    /// <summary>Opens the build the lease root's protocol record names (<c>CliLease.AgreeOnProtocol</c>): a published
+    /// CLI that took a lease there, which speaks the recorded lease protocol and so can take the build lease a cache miss
     /// needs when an installed helper is older. Only a build this checkout's store publishes is run. Null otherwise.</summary>
     public BuildArtifact? OpenLeaseSpeaker() {
         if (Puck.Hosting.LiveFiles.ReadLines(path: Path.Combine(path1: LeaseRoot, path2: "protocol")) is not [_, _, _, var build, ..] ||

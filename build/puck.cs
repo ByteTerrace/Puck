@@ -18,7 +18,7 @@ try {
     if (held is not null) {
         start.ArgumentList.Add(item: held.Path);
     } else {
-        // A miss builds with the newest published CLI that took a lease, so a lease protocol raised since
+        // A miss builds with the published CLI the lease record names, so a lease protocol raised since
         // this launcher was installed never refuses it. Only a store with no such build needs the installed helper.
         held = sources?.OpenLeaseSpeaker() ?? CliSources.OpenHelper(directory: AppContext.BaseDirectory)
             ?? throw new IOException(message: $"The launcher in {AppContext.BaseDirectory} has no build helper. Install it again (docs/reference/cli.md#installing-the-checkouts-cli-on-path).");
