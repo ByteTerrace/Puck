@@ -29,8 +29,8 @@ namespace Puck.World;
 /// <param name="TargetHertz">The boot present-pacing target in Hz (<c>0</c> = automatic display pacing).</param>
 /// <param name="ExitAfterSeconds">The effective auto-exit seconds (<c>0</c> runs until the window is closed).</param>
 /// <param name="Genlock">The external-clock election policy (shape-only validation; the registry interprets the id), or <see langword="null"/> for automatic election.</param>
-/// <param name="Listen">The effective QUIC listen endpoint (<c>host:port</c>), or <see langword="null"/> to stay
-/// loopback-only.</param>
+/// <param name="Listen">The QUIC listen endpoint (<c>ip:port</c>) the person allowed, or <see langword="null"/> to open
+/// none. A document's own <c>host.listen</c> never reaches here; see <see cref="ListenWithheld"/>.</param>
 /// <param name="Title">The authored window title, or <see langword="null"/> for the engine's own. Pure author
 /// branding: durable configuration with no CLI reflection, because nothing about a single run wants a different
 /// caption.</param>
@@ -68,6 +68,9 @@ public sealed record WorldHostSettings(
     /// pipeline with no window and no swapchain. One of the three predicates <c>Program.cs</c> branches boot-shape
     /// registration on.</summary>
     public bool Offscreen => (Presentation == WorldHostPresentation.Offscreen);
+    /// <summary>Gets the line saying that the document asked for a listener nobody allowed, and how to allow it, or
+    /// <see langword="null"/> when none was withheld (<see cref="Puck.Abstractions.WorldFolderTrust.Listener"/>).</summary>
+    public string? ListenWithheld { get; init; }
     /// <summary>Gets whether this window boots able to present unbounded (<c>--unbounded-presentation</c>): immediate
     /// presentation that begins paced; <c>world.unbounded</c>, and a measured benchmark play for its span, remove the present
     /// timer and the refresh wait.</summary>
@@ -93,8 +96,8 @@ public sealed record WorldHostSettings(
     /// <param name="presentationOverride">The parsed <c>--headless</c> reflection (<see cref="WorldHostPresentation.None"/>
     /// for a bare/true flag, <see cref="WorldHostPresentation.Windowed"/> for an explicit <c>--headless false</c>), or
     /// <see langword="null"/> to let the document's <see cref="WorldHostDefaults.Presentation"/> decide.</param>
-    /// <param name="listenOverride">The <c>--listen</c> value, or <see langword="null"/> to let the document's
-    /// <see cref="WorldHostDefaults.Listen"/> decide.</param>
+    /// <param name="allowedListen">The <c>--listen</c> value, or <see langword="null"/> when the person allowed no
+    /// listener: the document's <see cref="WorldHostDefaults.Listen"/> is then reported, never opened.</param>
     /// <returns>The effective host settings.</returns>
     public static WorldHostSettings Resolve(
         WorldHostDefaults defaults,
@@ -105,7 +108,7 @@ public sealed record WorldHostSettings(
         int? exitAfterSecondsOverride,
         PresentMode? presentModeOverride,
         WorldHostPresentation? presentationOverride = null,
-        string? listenOverride = null
+        string? allowedListen = null
     ) {
         ArgumentNullException.ThrowIfNull(argument: defaults);
 
@@ -138,6 +141,12 @@ public sealed record WorldHostSettings(
             }
         }
 
+        var listener = Puck.Abstractions.WorldFolderTrust.Listener(
+            allowed: allowedListen,
+            asked: defaults.Listen,
+            howToAllow: $"start it with --listen {defaults.Listen}"
+        );
+
         return new WorldHostSettings(
             Presentation: (presentationOverride ?? defaults.Presentation),
             HostsOnDirectX: wantsDirectX,
@@ -159,11 +168,11 @@ public sealed record WorldHostSettings(
             TargetHertz: defaults.TargetHertz,
             ExitAfterSeconds: (exitAfterSecondsOverride ?? defaults.ExitAfterSeconds),
             Genlock: defaults.Genlock,
-            Listen: (listenOverride ?? defaults.Listen),
+            Listen: listener.Endpoint,
             Title: defaults.Title,
             Icon: defaults.Icon,
             ColorSpace: defaults.ColorSpace,
             PaperWhiteNits: (defaults.PaperWhiteNits ?? DisplayOutput.SdrWhiteNits)
-        );
+        ) { ListenWithheld = listener.Withheld };
     }
 }

@@ -69,6 +69,10 @@ directory's content-addressed asset store. Its declared hash stays unchanged,
 so staging preserves the runtime hash check. Same-drive references stay relative,
 and fonts with an authored absolute path remain invalid. The staging directory
 owns the copied bytes along with its sibling world documents.
+When a test or federation run follows references such as `../b/mid`, staging
+finds the source directories' common ancestor before publishing any files.
+It mirrors that tree inside the run directory and returns the resulting entry
+path. A relative reference can therefore climb without writing above the run.
 The composer's optional `WorldDocumentOrigins` follows the winning source field
 through import merges, aliases and tombstones, so staging checks the
 effective font's original spelling; an overridden or dropped font contributes

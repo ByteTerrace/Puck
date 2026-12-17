@@ -88,11 +88,13 @@ public static class WorldArtifactBuild {
     /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK (<see cref="BuildProperties"/>); a
     /// different source state, so the store keeps it apart from a build without.</param>
     /// <returns><see langword="true"/> when an artifact is available.</returns>
-    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out BuildArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) =>
+    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out BuildArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) {
+        RecordEnrolment(repositoryRoot: repositoryRoot, verb: verb);
+
         // The build's identity is its closure's content (WorldArtifactKey), so a commit or an edit outside the closure
         // reuses it; the binary keeps the stamp of the tree it was built from, which provenance reports beside the
         // checkout's own position (ReadingProvenance.Checkout).
-        TryResolve(
+        return TryResolve(
             cancellationToken: cancellationToken,
             artifact: out artifact,
             builder: null,
@@ -107,6 +109,20 @@ public static class WorldArtifactBuild {
             verb: verb,
             wait: wait
         );
+    }
+    // A World in the per-user store no longer sits in the checkout it was built from, so it cannot tell by itself that the
+    // person already runs that checkout's code. This CLI can, and records it. A checkout this CLI does not already trust is
+    // never recorded here: that takes the person's own puck setup.
+    private static void RecordEnrolment(string verb, string repositoryRoot) {
+        var trust = Puck.Abstractions.WorldFolderTrust.Process;
+
+        if (!trust.IsEnrolled(checkout: repositoryRoot)) { return; }
+        try {
+            _ = trust.Enroll(checkout: repositoryRoot);
+        } catch (Exception failure) when (failure is IOException or UnauthorizedAccessException) {
+            Console.Error.WriteLine(value: $"{verb}: this checkout's enrolment could not be recorded ({failure.Message}), so the World refuses to build its Rust guests.");
+        }
+    }
     /// <summary>Resolves the World a verb boots: the build a caller names with <c>--world-artifact</c> (a producer-built
     /// package's entry assembly, say), used as given, or else the build of the checkout's current sources.</summary>
     /// <param name="named">The entry assembly the caller named, or <see langword="null"/> for the checkout's build.</param>

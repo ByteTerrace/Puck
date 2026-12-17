@@ -797,10 +797,10 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
     private bool TryBuildFederationIdentity(WorldDefinition definition, WorldSiloWorldRow worldRow, Func<IReadOnlyList<WorldAdmissionEntry>?> trustEntries, out WorldFederationIdentity federation, out string reason) {
         if (
             string.IsNullOrEmpty(value: definition.Host.Authority) &&
-            !string.IsNullOrEmpty(value: definition.Host.Listen)
+            !string.IsNullOrEmpty(value: worldRow.Listen)
         ) {
             federation = default;
-            reason = $"'{worldRow.World}' declares host.listen without host.authority — a listening row needs an advertised endpoint";
+            reason = $"'{worldRow.World}' listens without host.authority — a listening row needs an advertised endpoint";
 
             return false;
         }
@@ -1397,6 +1397,14 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                 server: server,
                 timeProvider: m_clock
             );
+            var listener = Puck.Abstractions.WorldFolderTrust.Listener(
+                allowed: worldRow.Listen,
+                asked: definition.Host.Listen,
+                howToAllow: $"give world '{worldRow.World}' \"listen\": \"{definition.Host.Listen}\" in the silo document"
+            );
+
+            if (listener.Withheld is { } withheld) { Console.Error.WriteLine(value: withheld); }
+
             var row = new WorldInstance(
                 documentOrigin: origin,
                 federation: federation,
@@ -1412,7 +1420,8 @@ public sealed partial class WorldSiloHost : IWorldAuthorityHost, IWorldWaitGateR
                 AwaitingMirrors = true,
                 ConsoleLink = ConsoleLinkFor(link: link, row: identity.World.Value),
                 Door = door,
-                ListenEndpoint = definition.Host.Listen,
+                ListenEndpoint = listener.Endpoint,
+                ListenWithheld = listener.Withheld,
                 AdvertisedEndpoint = definition.Host.Authority,
                 Tape = tape,
             };

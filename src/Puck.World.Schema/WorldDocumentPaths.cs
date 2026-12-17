@@ -6,7 +6,9 @@ namespace Puck.World;
 /// <summary>The one resolver for a relative path a world document authors: an asset row's source, an addon's module,
 /// a pipeline, graph or probe track, a window icon, a machine's content, a neighbour or basis reference. Every such
 /// path resolves beside the document that authored it, so a document and the files it names move together. A rooted
-/// path is honored as written. A document with no directory (read from stdin, built in memory, delivered over the
+/// path is honored as written, except that a network path (<see cref="PuckPaths.IsNetwork"/>) is refused unless it stays on
+/// the share the document itself was opened from: opening one signs in to whatever server it names with the person's own
+/// credentials. A document with no directory (read from stdin, built in memory, delivered over the
 /// wire) resolves no relative path: the refusal names the path. Files the engine ships beside its executable resolve
 /// through <see cref="PuckPaths.Shipped"/> instead.</summary>
 public static class WorldDocumentPaths {
@@ -40,6 +42,10 @@ public static class WorldDocumentPaths {
 
         try {
             if (Path.IsPathRooted(path: path)) {
+                if (PuckPaths.IsNetwork(path: path) && ((documentDirectory is null) || !PuckPaths.Comparer.Equals(x: Path.GetPathRoot(path: Path.GetFullPath(path: path)), y: Path.GetPathRoot(path: Path.GetFullPath(path: documentDirectory))))) {
+                    reason = $"'{path}' is on another computer, and opening it would sign in there as you; put the file beside the document";
+                    return false;
+                }
                 resolved = PuckPaths.Normalize(path: path);
             } else if (documentDirectory is null) {
                 reason = $"'{path}' is relative, and this document has no directory to resolve it beside; load the document from a file or author an absolute path";

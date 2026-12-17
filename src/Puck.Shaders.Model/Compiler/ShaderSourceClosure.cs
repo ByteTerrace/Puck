@@ -238,6 +238,15 @@ public sealed partial class ShaderSourceClosure {
 
             foreach (Match match in IncludePattern().Matches(input: text)) {
                 var written = match.Groups[1].Value;
+
+                // A source travels with the world that names it, so an include never opens a path on another computer.
+                if (Puck.Abstractions.PuckPaths.IsNetwork(path: written)) {
+                    throw new ShaderClosureRefusedException(
+                        code: ShaderClosureRefusedException.OutsideClosure,
+                        message: $"'{path}' includes '{written}', which is on another computer."
+                    );
+                }
+
                 string? includePath = null;
                 string? included = null;
                 var through = -1;

@@ -282,6 +282,31 @@ internal static class SourceTreeStamp {
         return (int.TryParse(count.Trim(), System.Globalization.NumberStyles.None, System.Globalization.CultureInfo.InvariantCulture, out var behind) ? behind : null);
     }
 
+    /// <summary>Finds a program on PATH by its bare name. Started by that name instead, Windows and .NET would look in the
+    /// current directory first, so a git or dotnet inside a downloaded folder would run in place of the installed one; a
+    /// relative PATH entry names the current directory too, and is skipped.</summary>
+    /// <param name="name">The program's name, without an extension.</param>
+    /// <returns>The program's full path, or <see langword="null"/> when PATH holds none.</returns>
+    internal static string? OnPath(string name) {
+        var windows = (System.IO.Path.DirectorySeparatorChar == '\\');
+        var file = (windows ? (name + ".exe") : name);
+
+        foreach (var entry in (Environment.GetEnvironmentVariable("PATH") ?? string.Empty).Split(System.IO.Path.PathSeparator)) {
+            var directory = entry.Trim().Trim('"');
+
+            // A drive or a share on Windows, where a leading separator alone still depends on the current drive.
+            if (windows
+                ? ((directory.Length < 3) || !((directory[1] == ':') || directory.StartsWith("\\\\", StringComparison.Ordinal)))
+                : !directory.StartsWith("/", StringComparison.Ordinal)) { continue; }
+
+            var candidate = System.IO.Path.Combine(directory, file);
+
+            if (File.Exists(candidate)) { return candidate; }
+        }
+
+        return null;
+    }
+
     internal static bool TryGit(string checkout, string[] arguments, out string stdout, out string reason) => TryGit(checkout, arguments, null, out stdout, out reason);
 
     // Runs one read-only git query in the checkout: no optional locks (a status never rewrites the index another process
@@ -289,7 +314,13 @@ internal static class SourceTreeStamp {
     // and a bound past which git is killed. Nothing writes to the object store: hash-object runs without -w.
     private static bool TryGit(string checkout, string[] arguments, string? input, out string stdout, out string reason) {
         stdout = string.Empty;
-        var start = new ProcessStartInfo("git") {
+        if (OnPath("git") is not { } git) {
+            reason = "git is not on PATH.";
+
+            return false;
+        }
+
+        var start = new ProcessStartInfo(git) {
             CreateNoWindow = true,
             RedirectStandardError = true,
             RedirectStandardInput = true,

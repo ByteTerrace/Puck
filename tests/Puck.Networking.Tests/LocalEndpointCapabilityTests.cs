@@ -43,7 +43,7 @@ public sealed class LocalEndpointCapabilityTests {
         using var directory = new TemporaryDirectory(prefix: "puck-info-test-");
 
         var path = directory.PathOf(name: "capability.json");
-        var capability = new LocalEndpointCapability(port: 12345, world: new string(c: 'w', count: 600));
+        var capability = new LocalEndpointCapability(notice: new string(c: 'n', count: 1100), port: 12345, world: new string(c: 'w', count: 600));
 
         using (capability.WriteDescriptor(path: path)) { }
         var info = LocalEndpointCapability.ReadDescriptor(path: path).Info;
@@ -51,6 +51,7 @@ public sealed class LocalEndpointCapabilityTests {
         Assert.Equal(expected: capability.Info, actual: info);
         Assert.Equal(expected: Environment.ProcessId, actual: info.ProcessId);
         Assert.Equal(expected: 512, actual: info.World!.Length);
+        Assert.Equal(expected: 1024, actual: info.Notice!.Length);
         Assert.True(condition: info.IsHostRunning());
         Assert.False(condition: (info with { StartedUtc = info.StartedUtc.AddHours(hours: -1) }).IsHostRunning());
 

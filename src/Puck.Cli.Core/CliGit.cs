@@ -8,11 +8,13 @@ namespace Puck.Cli;
 /// arrive exactly as git wrote them, read as git writes them so no pipe fills. Git never inherits the caller's standard
 /// input: it reads the text a call supplies, or nothing, and its input is closed at once, so a caller started with an
 /// open pipe on its own input cannot hold git waiting on it. Every call is bounded (<see cref="Bound"/> unless the call
-/// names its own), and one that outlives its bound is killed and refused with the git command it ran.
+/// names its own), and one that outlives its bound is killed and refused with the git command it ran. No call starts the
+/// file-system monitor a repository's own configuration names (<c>core.fsmonitor</c>), which is a command of that
+/// repository's choosing: a verb may be reading a folder somebody downloaded.
 /// </summary>
 public static class CliGit {
     private static readonly Lazy<bool> AcceptsNoLazyFetch = new(valueFactory: static () => (Run(repository: ".", "--no-lazy-fetch", "version").ExitCode == 0));
-    private static readonly string[] ReadOptions = ["--no-optional-locks", "-c", "core.fsmonitor=false", "-c", "maintenance.auto=false", "-c", "gc.auto=0"];
+    private static readonly string[] ReadOptions = ["--no-optional-locks", "-c", "maintenance.auto=false", "-c", "gc.auto=0"];
 
     /// <summary>Whether this Git supports forbidding object downloads during a local report.</summary>
     public static bool GitAcceptsNoLazyFetch => AcceptsNoLazyFetch.Value;
@@ -85,7 +87,7 @@ public static class CliGit {
     /// <returns>The exit code and both captured streams; a nonzero exit is an answer, not a failure.</returns>
     /// <exception cref="TimeoutException">Git outlived its bound and was killed; the message names the command.</exception>
     public static async Task<ChildProcessResult> RunAsync(string repository, IEnumerable<string> arguments, CancellationToken cancellationToken = default, string? input = null, TimeSpan? timeout = null) {
-        string[] command = ["-C", repository, .. arguments];
+        string[] command = ["-C", repository, "-c", "core.fsmonitor=false", .. arguments];
         var bound = (timeout ?? Bound);
         var run = await ChildProcess.RunAsync(
             arguments: command,

@@ -16,7 +16,8 @@ public sealed class LocalEndpointCapability {
     /// <summary>The revision of the descriptor and of the request contract behind it. It changes whenever the descriptor's
     /// members do, or a request gains a member or a value a host of the revision before would refuse; a reader refuses
     /// every other revision by name (<see cref="LocalEndpointRevisionException"/>) before anything is sent.</summary>
-    public const int Revision = 3;
+    public const int Revision = 4;
+    private const int MaxNoticeCharacters = 1024;
     private const int MaxWorldCharacters = 512;
 
     private readonly LocalEndpointDescriptor m_descriptor;
@@ -26,7 +27,9 @@ public sealed class LocalEndpointCapability {
     /// <param name="world">What the endpoint's host is running, such as a world document path, published in the
     /// descriptor so an adapter can tell hosts apart; <see langword="null"/> publishes none. Cut to its last 512
     /// characters.</param>
-    public LocalEndpointCapability(int port, string? world = null) {
+    /// <param name="notice">What the host withholds that whoever attaches should know, or <see langword="null"/> for
+    /// nothing. Cut to its first 1024 characters.</param>
+    public LocalEndpointCapability(int port, string? world = null, string? notice = null) {
         ArgumentOutOfRangeException.ThrowIfLessThan(
             port,
             1
@@ -44,7 +47,10 @@ public sealed class LocalEndpointCapability {
             ProcessStart(),
             (((world is not null) && (world.Length > MaxWorldCharacters))
                 ? world[^MaxWorldCharacters..]
-                : world)
+                : world),
+            (((notice is not null) && (notice.Length > MaxNoticeCharacters))
+                ? notice[..MaxNoticeCharacters]
+                : notice)
         );
     }
 
@@ -53,6 +59,7 @@ public sealed class LocalEndpointCapability {
     /// <summary>What this capability publishes beside its secret: the incarnation id, the host process and what it runs.</summary>
     public LocalEndpointInfo Info => new(
         Id: m_descriptor.Host,
+        Notice: m_descriptor.Notice,
         ProcessId: m_descriptor.ProcessId,
         StartedUtc: m_descriptor.StartedUtc,
         World: m_descriptor.World
@@ -370,7 +377,9 @@ public sealed class LocalEndpointRevisionException : IOException {
 /// <param name="ProcessId">The host process.</param>
 /// <param name="StartedUtc">When the host process started.</param>
 /// <param name="World">What the host runs, such as its world document path, or <see langword="null"/>.</param>
-public sealed record LocalEndpointInfo(string Id, int ProcessId, DateTimeOffset StartedUtc, string? World) {
+/// <param name="Notice">What the host withholds that whoever attaches should know, such as a read-only account, or
+/// <see langword="null"/>.</param>
+public sealed record LocalEndpointInfo(string Id, int ProcessId, DateTimeOffset StartedUtc, string? World, string? Notice = null) {
     /// <summary>Whether the host process is still running: a descriptor left behind by an exited or crashed host, or
     /// whose process id another process now holds, is not. A process this one cannot inspect counts as running, since
     /// the connection then decides.</summary>
@@ -385,7 +394,7 @@ public sealed record LocalEndpointInfo(string Id, int ProcessId, DateTimeOffset 
         }
     }
 }
-internal sealed record LocalEndpointDescriptor(int Revision, string Host, int Port, string Secret, int ProcessId, DateTimeOffset StartedUtc, string? World);
+internal sealed record LocalEndpointDescriptor(int Revision, string Host, int Port, string Secret, int ProcessId, DateTimeOffset StartedUtc, string? World, string? Notice);
 internal sealed record LocalEndpointHello(int Revision, string Host, string Nonce, string Proof);
 [JsonSerializable(typeof(LocalEndpointDescriptor))]
 [JsonSerializable(typeof(LocalEndpointHello))]

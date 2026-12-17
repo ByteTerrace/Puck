@@ -170,7 +170,9 @@ public sealed class WorldSiloLifecycleService(WorldSiloHost silo, IHostApplicati
 
     /// <inheritdoc/>
     protected override async Task ExecuteAsync(CancellationToken stoppingToken) {
-        var builder = WebApplication.CreateSlimBuilder();
+        var builder = WebApplication.CreateSlimBuilder(options: new WebApplicationOptions {
+            ContentRootPath = WorldFolderTrust.Process.HostContentRoot,
+        });
         var endpoint = new IPEndPoint(
             address: IPAddress.Parse(ipString: m_options.HealthAddress),
             port: m_options.HealthPort

@@ -10733,7 +10733,7 @@ export type WorldHostDefaults = {
    */
   genlock?: string | null;
   /**
-   * The QUIC listen endpoint (host:port) the authoritative host binds for remote peer admission, or null to stay loopback-only (no socket ever opens). Durable configuration per the unification contract — the --listen CLI flag reflects it for a single run without editing the document. Shape-only validation (null or a non-whitespace host:port pair with a port 0..65535, where 0 binds any free port and the [world.listen: bound …] narration names the one bound); Server.WorldPeerHost is what actually parses and binds it.
+   * The QUIC listen endpoint (ip:port) this world asks the authoritative host to bind for remote peer admission, or null to ask for none. It is a request: the person allows one with --listen, or a silo document's row does, and a host nobody allowed one runs the world with no socket and says what it asked. Shape-only validation (null or a non-whitespace host:port pair with a port 0..65535, where 0 binds any free port and the [world.listen: bound …] narration names the one bound); Server.WorldPeerHost is what actually parses and binds it.
    */
   listen?: string | null;
   /**

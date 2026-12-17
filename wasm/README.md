@@ -152,6 +152,11 @@ cannot override those sources. A miss compiles offline with the locked
 workspace; a missing Cargo, Rust compiler or target is a named refusal with
 the setup link. Hits, misses and derivation milliseconds are counted.
 
+Only a checkout you [enrolled](../docs/reference/world-folder-trust.md#enrolled-checkouts)
+is built, since a build runs its build scripts. The checkout the engine was built
+in, and every worktree of it, needs no step. In any other folder the module file
+itself is read, and a module that is missing is refused by name.
+
 To export the variants for inspection, run `puck export wasm` from the root.
 It uses that same runtime derivation path and writes ignored `dist` outputs,
 printing each output's full content pin. No generated module is committed.

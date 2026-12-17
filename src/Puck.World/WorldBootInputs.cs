@@ -35,6 +35,8 @@ public sealed record WorldBootInputs(
     /// <summary>Gets the GPU capture tool the boot loaded before any device (<c>--capture-tool</c>), which
     /// <c>gpu.capture</c> drives, or <see langword="null"/> for none.</summary>
     public IGpuCaptureTool? CaptureTool { get; init; }
+    /// <summary>Gets the physical camera and desktop sources the person allowed at launch.</summary>
+    public WorldFolderTrust.LiveCapture LiveCapture { get; init; }
     /// <summary>Gets the authority namespace the remote at <see cref="ConnectEndpoint"/> must prove
     /// (<c>--authority-namespace</c> beside <c>--connect</c>), or <see langword="null"/> to expect the one the boot
     /// document declares.</summary>

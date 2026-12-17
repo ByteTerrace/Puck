@@ -535,7 +535,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
     private static CallToolResult Result(OperatorMcpWorldRun metadata) {
         var element = JsonSerializer.SerializeToElement(value: metadata, jsonTypeInfo: OperatorMcpJson.Default.OperatorMcpWorldRun);
         var text = metadata.Status switch {
-            "started" => $"started {metadata.ProcessId} {metadata.World?.AttachmentId}{((metadata.Output is { } restored) ? $" {restored}" : string.Empty)}",
+            "started" => $"started {metadata.ProcessId} {metadata.World?.AttachmentId}{((metadata.Output is { } restored) ? $" {restored}" : string.Empty)}{((metadata.World?.Notice is { } notice) ? $"\n{notice}" : string.Empty)}",
             "stopped" => $"stopped {metadata.ProcessId} exit={metadata.ExitCode}{((metadata.Output is { } saved) ? $" {saved}" : string.Empty)}",
             _ => (metadata.Output ?? metadata.Status),
         };

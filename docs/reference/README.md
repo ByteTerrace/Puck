@@ -15,6 +15,7 @@ For an introduction, start with the [engine overview](../overview.md) or the
 | [Hosting and simulation](hosting.md) | Host loop, the render root, fixed-step clocks, and capability trees. |
 | [The job system](jobs.md) | The one job pool and its classes, units, channels and settlement; the bounded waits; the deterministic parallel tick; and how the bake, GI, the presentation and the host's builds run on it, with the analyzers that hold them there. |
 | [Extensions](extensions.md) | The one extension contract, keyed contributions, discovery and load contexts, and how every host composes and refuses them. |
+| [What a world folder may do](world-folder-trust.md) | The one decision over native code, building a folder's sources, listening and writing, enrolled checkouts, and what each refusal asks for. |
 | [Wire framing and substrate](networking.md) | Dialect-agnostic length-prefixed framing and local token authentication. |
 | [Offline attestation](attestation.md) | Signed claims, key bindings, deterministic CBOR envelopes, and trust pinning. |
 | [The install record](install-record.md) | The one durable record the updater, the launcher stub, process registration and the pruner consult: rejection, revocation, rollback and its failure schedules. |

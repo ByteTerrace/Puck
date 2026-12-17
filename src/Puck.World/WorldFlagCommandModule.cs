@@ -118,6 +118,9 @@ public sealed partial class WorldFlagCommandModule(IServerLink link, WorldClient
                 path1: packageDirectory(),
                 path2: FolderName
             );
+            if (!Puck.Abstractions.WorldFolderTrust.Process.MayWrite(path: Path.Combine(path1: folder, path2: (exhibit + ".json")), refusal: out var refusal)) {
+                return CommandResult.Error(output: $"[world.flag: {refusal}]");
+            }
             _ = Directory.CreateDirectory(path: folder);
             recordPath = Path.GetFullPath(path: Path.Combine(
                 path1: folder,

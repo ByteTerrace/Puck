@@ -12,7 +12,7 @@ BuildArtifact? held = null;
 try {
     var checkout = SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory);
     var sources = ((checkout is null) ? null : await CliSources.ReadAsync(checkout: checkout));
-    var start = new ProcessStartInfo(fileName: "dotnet") { UseShellExecute = false };
+    var start = new ProcessStartInfo(fileName: (SourceTreeStamp.OnPath(name: "dotnet") ?? throw new IOException(message: "dotnet is not on PATH."))) { UseShellExecute = false };
 
     held = sources?.Store.OpenPublished(key: sources.Key, artifactName: sources.Artifact);
     if (held is not null) {

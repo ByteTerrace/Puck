@@ -49,7 +49,9 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
     /// newest World looks; <see langword="null"/> is the user's temporary directory.</param>
     /// <param name="world">What this host runs, such as its world document path, published in the attachment file so an
     /// adapter can list hosts; <see langword="null"/> publishes none.</param>
-    public LocalControlServer(Func<IControlSession> createSession, TimeProvider? clock = null, string? directory = null, string? world = null) {
+    /// <param name="notice">What this host withholds that whoever attaches should know, such as an account it could only
+    /// open read-only, published beside <paramref name="world"/>; <see langword="null"/> publishes none.</param>
+    public LocalControlServer(Func<IControlSession> createSession, TimeProvider? clock = null, string? directory = null, string? world = null, string? notice = null) {
         ArgumentNullException.ThrowIfNull(createSession);
         m_clock = (clock ?? TimeProvider.System);
         m_createSession = createSession;
@@ -62,6 +64,7 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
         try {
             m_listener.Start(backlog: 4);
             m_descriptor = new(
+                notice: notice,
                 port: ((IPEndPoint)m_listener.LocalEndpoint).Port,
                 world: world
             );

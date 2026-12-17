@@ -6194,12 +6194,18 @@ push to `main`, a force push and `Co-Authored-By` trailers. Git keeps the settin
 in the repository's configuration, which every worktree shares, and each worktree
 resolves the relative path against itself.
 
-Repeated runs leave a correct link and setting alone. `--check` inspects both
+It also [enrolls](world-folder-trust.md#enrolled-checkouts) the repository for
+your user account, so any Puck engine you run may build the Rust guests of its
+worktrees and load the extensions installed in them. An engine built in a
+checkout trusts that checkout without this. `--withdraw` takes the enrolment back
+and does nothing else.
+
+Repeated runs leave a correct link and setting alone. `--check` inspects all three
 without writing. An ordinary file or directory at `.agents/skills`, a link aimed
 elsewhere, a local `core.hooksPath` naming another directory, or a checkout with
 no `.claude/skills` or `.githooks` is refused without replacement. The verb never
 edits home configuration, global git configuration or hook trust. Exit 0 means
-both are set up, exit 1 means `--check` found either missing or wrong, and exit 2
+all are set up, exit 1 means `--check` found one missing or wrong, and exit 2
 means setting up was refused or git could not be asked.
 
 ## `puck agents`—coding-agent CLIs and runs

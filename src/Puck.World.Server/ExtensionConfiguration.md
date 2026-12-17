@@ -21,8 +21,8 @@ and authentication arrangement for the resource you intend to operate. Choose a
 new lineage UUID for a new authority, then retain it across ordinary restarts.
 Never reuse an example's lineage for independent deployments. Install the
 extension that contributes each provider and participant type the file names
-before the host starts: no host references `Puck.World.Azure`, so a World run from
-the repository root reads it from `extensions/Puck.World.Azure`.
+before the host starts: no host references `Puck.World.Azure`, so a World built in
+a checkout reads it from that checkout's `extensions/Puck.World.Azure`.
 
 ```text
 dotnet publish src/Puck.World.Azure -c Release -nodeReuse:false -o extensions/Puck.World.Azure
