@@ -6,7 +6,6 @@ using EvaluationFrame = Puck.State.Rules.EvaluationFrame;
 using OperandAddress = Puck.State.Rules.OperandAddress;
 using RuleExpressions = Puck.State.Rules.RuleExpressions;
 using RuleOperand = Puck.State.Rules.RuleOperand;
-using RuleReads = Puck.State.Rules.RuleReads;
 
 namespace Puck.Cli.Bench;
 
@@ -82,6 +81,15 @@ public sealed class StateKernelReader : IStateReader {
 
     public int BoundIndex(BoundKey key) => -1;
 
+    // The probe and cursor both hold integers. A lift to Q48.16 would turn every selector into a
+    // multiple of the row capacity and every indirect read into a read of key zero.
+    internal static long ReadInt(ref EvaluationFrame frame, int row, CellKey key) {
+        var time = frame.Time;
+
+        _ = frame.Arena.TryReadLiveNumber(key: key, rowOrdinal: row, time: in time, value: out var value);
+        return value;
+    }
+
     private int Resolve(string name) => (Catalog.TryResolve(
         handle: out var handle,
         lane: StateLane.Document,
@@ -103,11 +111,7 @@ public sealed class StateKernelDirectOperand : RuleOperand {
     public override RuleWork Cost(IRuleCostContext context) => 1L;
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => Fact.Finite(
         kind: CellKind.Int,
-        value: ((long)RuleReads.ReadFixed(
-            key: m_key,
-            reader: frame.Reader,
-            rowOrdinal: m_row
-        ).Value)
+        value: StateKernelReader.ReadInt(frame: ref frame, key: m_key, row: m_row)
     );
 }
 // A state read under a key another cell's value resolves: the read depends on a prior read's result.
@@ -126,20 +130,15 @@ public sealed class StateKernelIndirectOperand : RuleOperand {
 
     public override RuleWork Cost(IRuleCostContext context) => 2L;
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) {
-        var reader = frame.Reader;
-        var selected = ((long)RuleReads.ReadFixed(
-            key: m_selector,
-            reader: reader,
-            rowOrdinal: m_cursor
-        ).Value);
+        var selected = StateKernelReader.ReadInt(frame: ref frame, key: m_selector, row: m_cursor);
 
         return Fact.Finite(
             kind: CellKind.Int,
-            value: ((long)RuleReads.ReadFixed(
+            value: StateKernelReader.ReadInt(
+                frame: ref frame,
                 key: m_keys[((int)(((ulong)selected) % ((ulong)m_keys.Count)))],
-                reader: reader,
-                rowOrdinal: m_row
-            ).Value)
+                row: m_row
+            )
         );
     }
 }
@@ -165,11 +164,7 @@ public sealed class StateKernelComputedKeyOperand : RuleOperand {
     public override RuleWork Cost(IRuleCostContext context) => 1L;
     public override Fact Read(ref EvaluationFrame frame, scoped ReadOnlySpan<ResolvedKey> keys) => Fact.Finite(
         kind: CellKind.Int,
-        value: ((long)RuleReads.ReadFixed(
-            key: keys[0].Key,
-            reader: frame.Reader,
-            rowOrdinal: m_row
-        ).Value)
+        value: StateKernelReader.ReadInt(frame: ref frame, key: keys[0].Key, row: m_row)
     );
 }
 // Builds a compiled program of exactly the requested token count. Values and operations alternate for a dependent
