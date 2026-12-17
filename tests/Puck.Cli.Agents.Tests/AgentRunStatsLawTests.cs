@@ -15,6 +15,49 @@ public sealed class AgentRunStatsLawTests {
     private static AgentStatsRun Row(AgentStatsReport report, string id) => report.Runs.Single(row => (row.Id == id));
     private static AgentStatsGroup Group(AgentStatsReport report, string cli) => report.Groups.Single(group => (group.Cli.Name == cli));
 
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Imported_history_neither_credits_the_leg_nor_fires_the_plan(bool fastForward, bool edits) {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        checkout.Git("switch", "-c", "shared");
+        checkout.Write(name: "import", text: "one\ntwo\n");
+        checkout.Commit(message: "another relay");
+        checkout.Write(name: "other", text: "three\n");
+        checkout.Commit(message: "another model");
+        checkout.Git("switch", "main");
+        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        StandInLauncher.End(store: store, id: "one");
+        StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: AgentCli.Claude)]), cancellationToken: Token));
+        if (edits) {
+            checkout.Write(name: "file", text: "mine");
+            checkout.Commit(message: "before");
+        }
+        checkout.Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "shared");
+        if (edits) {
+            checkout.Write(name: "more", text: "mine");
+            checkout.Commit(message: "after");
+        }
+        var head = checkout.Git("rev-parse", "HEAD").Trim();
+        StandInLauncher.End(store: store, id: "two", endCommit: head);
+        var next = await runs.SettleAsync(id: "two", cancellationToken: Token);
+        var status = await runs.StatusAsync(id: "two", cancellationToken: Token);
+        var row = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "two");
+
+        Assert.Equal(edits, next is not null);
+        Assert.Equal(edits ? null : AgentHoldReason.Converged, status!.Relay!.Held);
+        Assert.Equal(edits ? ["before", "after"] : Array.Empty<string>(), status.Commits!.Select(commit => commit.Subject));
+        Assert.Equal(edits ? (2, 3) : (0, 0), (row.Commits, row.LinesChanged));
+        Assert.Equal(!edits, row.Converged);
+    }
+
     [Fact]
     public async Task A_lost_turn_counts_only_until_its_last_beat_and_does_not_overlap_later_work() {
         using var scratch = new ScratchStore();

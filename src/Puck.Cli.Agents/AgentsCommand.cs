@@ -434,6 +434,7 @@ public static class AgentsCommand {
             CLI's stream does not report (Antigravity's cache writes) is unknown, never 0; a group sums the
             runs that report each class and counts those that reported no usage. Changes run from the starting
             commit to the recorded end commit, falling back to the next run's start in that worktree or HEAD.
+            Count first-parent commits excluding merges and recorded fast-forwards, and net lines between imports.
             A range between two commits is counted once and kept.
             A turn's end keeps its range while the worktree and branch exist, so removing them erases nothing.
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.

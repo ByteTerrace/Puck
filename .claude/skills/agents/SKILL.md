@@ -133,7 +133,9 @@ A leg that finds the goal met, sees nothing worth changing and leaves the
 work untouched can say so in its hand-off. That is convergence. Full status
 reports `relay.converged` when multiple legs have started, no successor is
 pending, and the last leg succeeded with exactly zero commits of its own.
-Each count ends at the leg's recorded `endCommit`, falling back to the next
+Stats and plan decisions count first-parent commits, skipping merges and
+fast-forwards identified by the worktree's HEAD reflog. A base merge alone
+can converge. Each count ends at the leg's recorded `endCommit`, falling back to the next
 leg's base or `HEAD` for the last leg. A missing count cannot establish
 convergence. The message, `uncommittedFiles` and
 verification results distinguish a genuine finish from a blocked or dirty

@@ -22,7 +22,7 @@ internal sealed class AgentStatuses(AgentRunStore store, AgentTurns turns, Agent
         var status = Compose(view: view);
 
         if (run.BaseCommit is { } from) {
-            var commits = AgentGit.LogAsync(cancellationToken: cancellationToken, from: from, worktree: run.Worktree);
+            var commits = AgentGit.LogAsync(cancellationToken: cancellationToken, from: from, to: (view.End?.EndCommit ?? "HEAD"), worktree: run.Worktree);
             var uncommitted = AgentGit.UncommittedFilesAsync(cancellationToken: cancellationToken, worktree: run.Worktree);
 
             await Task.WhenAll(tasks: new Task[] { commits, uncommitted }).ConfigureAwait(continueOnCapturedContext: false);

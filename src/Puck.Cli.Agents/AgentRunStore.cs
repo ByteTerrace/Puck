@@ -22,6 +22,8 @@ public sealed class AgentRunStore(string root) {
     private const string RunFile = "run.json";
     private const string RelayFile = "relay.json";
     private const string HoldFile = "relay.held.json";
+    // Older change.json figures include imported commits and lines.
+    private const string ChangeFile = "own-change.json";
 
     /// <summary>Gets the store's directory.</summary>
     public string Root { get; } = root;
@@ -172,7 +174,7 @@ public sealed class AgentRunStore(string root) {
     );
 
     /// <summary>Reads what a run's commit range changed, as last recorded.</summary>
-    public AgentChangeRecord? Change(string id) => Read(path: FileOf(id: id, name: "change.json"), type: AgentStoreContext.Default.AgentChangeRecord);
+    public AgentChangeRecord? Change(string id) => Read(path: FileOf(id: id, name: ChangeFile), type: AgentStoreContext.Default.AgentChangeRecord);
     /// <summary>Records what a run's commit range changed. Any reader may: the same range always records the same change.</summary>
     /// <exception cref="IOException">The record could not be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The record could not be written.</exception>
@@ -182,7 +184,7 @@ public sealed class AgentRunStore(string root) {
 
         if ((hold is null) || !File.Exists(path: FileOf(id: id, name: RunFile))) { return; }
         AtomicFile.WriteVerifiedCache(
-            path: FileOf(id: id, name: "change.json"),
+            path: FileOf(id: id, name: ChangeFile),
             state: change,
             write: static (stream, value) => JsonSerializer.Serialize(jsonTypeInfo: AgentStoreContext.Default.AgentChangeRecord, utf8Json: stream, value: value)
         );

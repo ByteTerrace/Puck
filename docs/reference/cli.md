@@ -6144,7 +6144,7 @@ Every run name must be 1–80 ASCII letters, digits, `-`, `_`, or `.`, starting
 with an ASCII letter or digit (`AgentRunStore.IsValidId`). A run directory holds
 `run.json`; on request, `relay.json` naming the successor; when a relay is
 held there, `relay.held.json` saying why; and, once a turn has ended on a
-recorded commit, `change.json` (`AgentChangeRecord`: the commits and changed
+recorded commit, `own-change.json` (`AgentChangeRecord`: the commits and changed
 lines from the run's base to that commit, kept because such a range never
 changes). A replacement request archives the pair as
 `relay.<n>.json` and `relay.<n>.held.json`, numbered from 1.
@@ -6430,7 +6430,7 @@ launch on the same turn, or supervisor failed to start).
 
 `puck agents status <id> [--json]` reads the run record, latest turn state,
 parsed event stream, git changes when `baseCommit` is set and the worktree
-directory still exists (`git log --reverse --format=%h%x09%s <baseCommit>..HEAD`
+directory still exists (own commits through `endCommit` or `HEAD`
 and `git status --porcelain --untracked-files=normal`), and turn file paths.
 
 - For a running turn, `quietMinutes` measures minutes since the latest event
@@ -6468,7 +6468,7 @@ and `git status --porcelain --untracked-files=normal`), and turn file paths.
   turn's `endCommit`. Without that record the count ends at the next leg's
   base or `HEAD` for the last leg. An unknown count is null. A count between
   two recorded commits is read from Git once and kept in the leg's
-  `change.json`. `relay.next` is null or
+  `own-change.json`. `relay.next` is null or
   the pending `id` and `"cli"` with `waiting: true`, `onlyIfChanged` (a plan
   leg), the plan's remaining `then` legs, `cycle` and `maxLegs`. `relay.held`
   is the last leg's hold reason or null. `relay.converged` requires multiple
@@ -6536,12 +6536,16 @@ running), `tokens`, `commits` and `linesChanged`, `converged`,
   else to the start of the next run created in its worktree after it ended,
   else `HEAD` (null when either end is unknown). Whoever records a turn's end
   (its supervisor, `stop`, a failed launch) keeps the range to its `endCommit`
-  in the run's `change.json` while the worktree and branch still answer, so
+  in the run's `own-change.json` while the worktree and branch still answer, so
   removing the worktree, deleting the branch or collecting its commits loses
   nothing, and an ended run's figures cost no Git call on later reports. A
   range not yet kept is counted once and kept, from the shared repository if
-  its worktree is gone. A missing worktree's `HEAD` stays unknown. Line counts sum additions and deletions
-  from Git's `--numstat`, excluding binary files. `followedBy` names that next run
+  its worktree is gone. A missing worktree's `HEAD` stays unknown. Stats and
+  plan decisions count non-merge commits along the first-parent path. They skip
+  fast-forwards while the worktree's HEAD reflog identifies them. Once that
+  evidence is gone an uncached fast-forward looks like local commits. Line
+  counts sum net additions and deletions between imports from Git's `--numstat`,
+  excluding binary files. `followedBy` names that next run
   and reports that run's own commits and lines changed.
 - `converged` marks a relay leg that succeeded with zero commits.
   `sharedWorktree` marks a run whose span overlapped another run's in the same
