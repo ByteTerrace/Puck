@@ -1,16 +1,16 @@
 using Puck.Maths;
 using System.Text;
 using Puck.Cli.Source;
-using Resharp;
 
 namespace Puck.Cli.Search;
 
 // One file's scan result. Count is the number `-c` prints — matching lines, or spans under `-s` — except at the
 // Existence detail (-q/-l), where the scan stops at the first match and it is 1. Lines and Hits are filled only for
-// the line-block modes that print them, Spans only for span mode. Produced by SearchScanner, consumed by SearchEmitter.
-internal sealed record SearchFileResult(string Path, int Count, string[]? Lines, List<int>? Hits, List<(int Start, int End)>? Spans);
-// File discovery and per-file scanning. The engine builds its DFA lazily and is NOT safe under concurrent access to one
-// Regex, so callers give each worker its own instance via MakeRegex.
+// the line-block modes that print them, Spans only for span mode, OnlyMatches only for -o. Produced by SearchScanner,
+// consumed by SearchEmitter.
+internal sealed record SearchFileResult(string Path, int Count, string[]? Lines, List<int>? Hits, List<(int Start, int End)>? Spans, List<(int LineIndex, string Match)>? OnlyMatches = null);
+// File discovery and per-file scanning. Each worker receives its own SearchMatcher.SearchWorker because Resharp builds
+// its DFA lazily and is not thread-safe.
 internal static class SearchScanner {
     private static readonly UTF8Encoding Utf8 = new(
         encoderShouldEmitUTF8Identifier: false,
@@ -45,19 +45,21 @@ internal static class SearchScanner {
         }
     }
     // Count-only searches use the same line reader as locations without allocating per-line strings.
-    private static int CountMatchingLines(string text, Regex regex, bool stopAtFirstMatch) {
+    private static int CountMatchingLines(string text, SearchMatcher.SearchWorker matcher, SearchOptions opt, bool stopAtFirstMatch) {
         var count = 0;
 
         foreach (var line in CliText.EnumerateLines(text: text.AsSpan(), emptyIsLine: true)) {
-            if (!regex.IsMatch(input: line)) { continue; }
+            var matched = (opt.InvertMatch ? !matcher.IsMatch(input: line) : matcher.IsMatch(input: line));
+
+            if (!matched) { continue; }
             count++;
-            if (stopAtFirstMatch) { break; }
+            if (stopAtFirstMatch || ((opt.MaxCount is { } max) && (count >= max))) { break; }
         }
         return count;
     }
     private static int LineOf(int[] starts, int offset) => Math.Max(
         val1: 0,
-        val2: (PartitionPoint.Of(span: starts, state: offset, isBefore: static (at, start) => (start <= at)) - 1)
+        val2: (PartitionPoint.Of(isBefore: static (at, start) => (start <= at), span: starts, state: offset) - 1)
     );
     private static int[] LineStartOffsets(string text) {
         var starts = new List<int>();
@@ -107,19 +109,20 @@ internal static class SearchScanner {
             include: opt.Include,
             exclude: opt.Exclude,
             admit: path => Admit(faults: faults, path: path),
-            faults: faults
-        );
-    public static Regex MakeRegex(string pattern, bool ignoreCase) {
-        var options = ResharpOptions.HighThroughputDefaults;
+            faults: faults,
+            onMissing: missing => {
+                var display = CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: missing));
 
-        options.IgnoreCase = ignoreCase;
-
-        return new Regex(
-            options: options,
-            pattern: pattern
+                if (opt.FilesOnly) {
+                    Console.Error.WriteLine(value: $"search: no such file or directory: {display} (--files lists candidate files without a pattern; to list files matching a pattern, use '-l' / '--files-with-matches').");
+                } else if (missing.StartsWith(value: '-')) {
+                    Console.Error.WriteLine(value: $"search: no such file or directory: {missing} (options must appear before '--').");
+                } else {
+                    Console.Error.WriteLine(value: $"search: no such file or directory: {display}");
+                }
+            }
         );
-    }
-    public static SearchFileResult? ScanLines(string path, Regex regex, SearchOptions opt, FileFaults faults) {
+    public static SearchFileResult? ScanLines(string path, SearchMatcher.SearchWorker matcher, SearchOptions opt, FileFaults faults) {
         var text = ReadText(faults: faults, path: path);
 
         if (text is null) {
@@ -130,9 +133,10 @@ internal static class SearchScanner {
         // them; only the line-block modes, which print the text, materialize it.
         if (opt.Detail != SearchDetail.Locations) {
             var count = CountMatchingLines(
-                text: text,
-                regex: regex,
-                stopAtFirstMatch: (opt.Detail == SearchDetail.Existence)
+                matcher: matcher,
+                opt: opt,
+                stopAtFirstMatch: (opt.Detail == SearchDetail.Existence),
+                text: text
             );
 
             return ((count == 0)
@@ -148,11 +152,55 @@ internal static class SearchScanner {
         }
 
         var lines = CliText.AllLines(emptyIsLine: true, text: text);
+
+        if (opt.OnlyMatching) {
+            var onlyMatches = new List<(int LineIndex, string Match)>();
+            var matchedLines = 0;
+
+            for (var i = 0; (i < lines.Length); i++) {
+                var lineMatches = matcher.Matches(input: lines[i]);
+
+                if (lineMatches.Count == 0) {
+                    continue;
+                }
+
+                matchedLines++;
+
+                foreach (var match in lineMatches) {
+                    onlyMatches.Add(item: (i, lines[i].Substring(startIndex: match.Index, length: match.Length)));
+                }
+
+                if ((opt.MaxCount is { } max) && (matchedLines >= max)) {
+                    break;
+                }
+            }
+
+            return ((onlyMatches.Count == 0)
+                ? null
+                : new SearchFileResult(
+                    Count: matchedLines,
+                    Hits: null,
+                    Lines: null,
+                    OnlyMatches: onlyMatches,
+                    Path: path,
+                    Spans: null
+                )
+            );
+        }
+
         var hits = new List<int>();
 
         for (var i = 0; (i < lines.Length); i++) {
-            if (regex.IsMatch(input: lines[i])) {
-                hits.Add(item: i);
+            var matched = (opt.InvertMatch ? !matcher.IsMatch(input: lines[i]) : matcher.IsMatch(input: lines[i]));
+
+            if (!matched) {
+                continue;
+            }
+
+            hits.Add(item: i);
+
+            if ((opt.MaxCount is { } max) && (hits.Count >= max)) {
+                break;
             }
         }
 
@@ -167,7 +215,7 @@ internal static class SearchScanner {
             )
         );
     }
-    public static SearchFileResult? ScanSpan(string path, Regex regex, SearchOptions opt, FileFaults faults) {
+    public static SearchFileResult? ScanSpan(string path, SearchMatcher.SearchWorker matcher, SearchOptions opt, FileFaults faults) {
         var text = ReadText(faults: faults, path: path);
 
         if (text is null) {
@@ -175,7 +223,7 @@ internal static class SearchScanner {
         }
 
         if (opt.Detail == SearchDetail.Existence) {
-            return (regex.IsMatch(input: text)
+            return (matcher.IsMatch(input: text)
                 ? new SearchFileResult(
                     Count: 1,
                     Hits: null,
@@ -187,17 +235,19 @@ internal static class SearchScanner {
             );
         }
 
-        var matches = regex.Matches(input: text);
+        var matches = matcher.Matches(input: text);
 
-        if (matches.Length == 0) {
+        if (matches.Count == 0) {
             return null;
         }
+
+        var limit = ((opt.MaxCount is { } max) ? Math.Min(val1: max, val2: matches.Count) : matches.Count);
 
         // Only the locator mode needs offsets resolved to line numbers.
         if (opt.Detail == SearchDetail.Count) {
             return new SearchFileResult(
                 Path: path,
-                Count: matches.Length,
+                Count: limit,
                 Lines: null,
                 Hits: null,
                 Spans: null
@@ -205,9 +255,10 @@ internal static class SearchScanner {
         }
 
         var starts = LineStartOffsets(text: text);
-        var spans = new List<(int Start, int End)>(capacity: matches.Length);
+        var spans = new List<(int Start, int End)>(capacity: limit);
 
-        foreach (var m in matches) {
+        for (var index = 0; (index < limit); index++) {
+            var m = matches[index];
             var startLine = LineOf(
                 starts: starts,
                 offset: m.Index

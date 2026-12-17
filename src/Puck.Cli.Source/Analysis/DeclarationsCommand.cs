@@ -1,4 +1,5 @@
 using System.CommandLine;
+using System.Text.RegularExpressions;
 
 using Puck.Cli.Source;
 
@@ -8,7 +9,10 @@ namespace Puck.Cli.Analysis;
 // no restore. It answers structure questions — what is declared, where, with what base list or attribute
 // — and it is the tier that can see files no project compiles. Exit 0 when anything was found, 1 when
 // nothing was, 2 on a usage error.
-public static class DeclarationsCommand {
+public static partial class DeclarationsCommand {
+    [GeneratedRegex(pattern: "\\A[A-Za-z_][A-Za-z0-9_]*\\z")]
+    private static partial Regex BareIdentifier();
+
     /// <summary>Reads the same syntax-backed type inventory as the declaration verb for callers selecting a project.
     /// Comments and string literals cannot declare a type.</summary>
     /// <param name="files">The source files to parse.</param>
@@ -69,7 +73,14 @@ public static class DeclarationsCommand {
             roots: options.Roots,
             include: options.Include,
             exclude: options.Exclude,
-            extension: ".cs"
+            extension: ".cs",
+            onMissing: missing => {
+                if ((name is null) && BareIdentifier().IsMatch(input: missing)) {
+                    Console.Error.WriteLine(value: $"declarations: no such file or directory: {missing}. Paths are positional; to filter by symbol name, run 'puck declarations --name {missing}'.");
+                } else {
+                    Console.Error.WriteLine(value: $"declarations: no such file or directory: {CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: missing))}");
+                }
+            }
         );
 
         if (files is null) {
@@ -127,6 +138,14 @@ public static class DeclarationsCommand {
         };
 
         CliOptions.Exclusive(command, jsonOption, quietOption);
+        _ = command.HintOption(hint: "Exact simple-name matching is the default for '--name'; drop '--exact' (pass '--contains' for substring match).", foreignOptions: "--exact");
+        _ = command.HintOption(hint: "Use '--name <symbol>' (add '--contains' for substring match).", foreignOptions: ["--symbol", "--filter"]);
+        _ = command.HintOption(hint: "declarations has no result cap; drop this option.", foreignOptions: ["-M", "--limit"]);
+        _ = command.HintOption(hint: "Pass paths positionally: 'puck declarations [path...] --name <symbol>'.", foreignOptions: ["-p", "--path", "--paths"]);
+        _ = command.Examples(
+            "puck declarations src/Puck.World --name WorldPlacement",
+            "puck declarations --name World --contains --kind class"
+        );
         command.Validators.Add(item: result => {
             if ((result.GetResult(option: nameOption) is not { Implicit: false }) && ((result.GetResult(option: containsOption) is { Implicit: false }) || (result.GetResult(option: ignoreCaseOption) is { Implicit: false }))) {
                 result.AddError(errorMessage: "--contains and --ignore-case say how --name matches and require --name.");

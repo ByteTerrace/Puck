@@ -11,10 +11,12 @@ public static class FileWalk {
     // that is outside a git work tree or that git ignores. A root inside a work tree uses git's ignore rules
     // instead. Naming one as a root still walks it, and so does naming a file inside it.
     public static IReadOnlySet<string> SkipDirectories => CliTreeFiles.SkippedDirectories;
+
     // The quarantined prior-art tree, read-only by AGENTS.md. The verbs that rewrite or judge live sources (format,
     // migrate, lint) exclude it by name below a root (Quarantine); search and declarations read it as prior art. A root
     // named inside it still walks it.
     public const string QuarantineDirectory = "experimental";
+
     public static IReadOnlyList<CliGlob> Quarantine { get; } = [new CliGlob(glob: QuarantineDirectory)];
 
     // The walk as a verb's help describes it, so no help text keeps a copy of the rules or the prune list.
@@ -273,7 +275,8 @@ public static class FileWalk {
         IReadOnlyList<CliGlob> exclude,
         string? extension = null,
         Func<string, bool>? admit = null,
-        FileFaults? faults = null
+        FileFaults? faults = null,
+        Action<string>? onMissing = null
     ) {
         var acc = new List<string>();
 
@@ -283,19 +286,7 @@ public static class FileWalk {
         var seen = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
         var missing = false;
 
-        foreach (var root in roots) {
-            // Path.GetFullPath throws on an empty argument; a scripted call with an unset variable gets
-            // the missing-path channel instead of a stack trace.
-            if (string.IsNullOrWhiteSpace(value: root)) {
-                Console.Error.WriteLine(value: $"{verb}: no such file or directory: (empty)");
-
-                missing = true;
-
-                continue;
-            }
-
-            var full = Path.GetFullPath(path: root);
-
+        void ProcessPath(string full) {
             if (File.Exists(path: full)) {
                 // An explicitly named file bypasses include-globs (the caller was explicit) but still
                 // honors the extension filter, --not, and the per-file gate. A named file of the wrong
@@ -307,7 +298,7 @@ public static class FileWalk {
                 )) {
                     Console.Error.WriteLine(value: $"{verb}: skipping {CliPaths.ToDisplay(fullPath: full)}: not a {extension} file.");
 
-                    continue;
+                    return;
                 }
 
                 if (
@@ -321,15 +312,7 @@ public static class FileWalk {
                     acc.Add(item: full);
                 }
 
-                continue;
-            }
-
-            if (!Directory.Exists(path: full)) {
-                Console.Error.WriteLine(value: $"{verb}: no such file or directory: {CliPaths.ToDisplay(fullPath: full)}");
-
-                missing = true;
-
-                continue;
+                return;
             }
 
             if (TryListGitView(
@@ -348,7 +331,7 @@ public static class FileWalk {
                     seen: seen
                 );
 
-                continue;
+                return;
             }
 
             WalkDirectory(
@@ -364,6 +347,80 @@ public static class FileWalk {
             );
         }
 
+        foreach (var root in roots) {
+            // Path.GetFullPath throws on an empty argument; a scripted call with an unset variable gets
+            // the missing-path channel instead of a stack trace.
+            if (string.IsNullOrWhiteSpace(value: root)) {
+                Console.Error.WriteLine(value: $"{verb}: no such file or directory: (empty)");
+
+                missing = true;
+
+                continue;
+            }
+
+            var full = Path.GetFullPath(path: root);
+
+            if (File.Exists(path: full) || Directory.Exists(path: full)) {
+                ProcessPath(full: full);
+
+                continue;
+            }
+
+            if (ContainsWildcard(value: root)) {
+                var (baseDir, pattern) = SplitGlobRoot(normalized: Puck.Abstractions.PuckPaths.Slashed(path: root));
+                var baseFull = Path.GetFullPath(path: baseDir);
+
+                if (!Directory.Exists(path: baseFull)) {
+                    if (onMissing is not null) {
+                        onMissing(obj: root);
+                    } else {
+                        Console.Error.WriteLine(value: $"{verb}: no such file or directory: {CliPaths.ToDisplay(fullPath: baseFull)}");
+                    }
+
+                    missing = true;
+
+                    continue;
+                }
+
+                var expanded = (pattern.Contains(comparisonType: StringComparison.Ordinal, value: "**")
+                    ? ExpandRecursiveGlob(
+                        baseFull: baseFull,
+                        faults: faults,
+                        pattern: pattern,
+                        verb: verb
+                    )
+                    : ExpandSegmentedGlob(
+                        baseFull: baseFull,
+                        faults: faults,
+                        pattern: pattern,
+                        verb: verb
+                    ));
+
+                if (expanded.Count == 0) {
+                    Console.Error.WriteLine(value: $"{verb}: no files or directories match glob: {root}");
+                    missing = true;
+
+                    continue;
+                }
+
+                expanded.Sort(comparer: StringComparer.Ordinal);
+
+                foreach (var matched in expanded) {
+                    ProcessPath(full: matched);
+                }
+
+                continue;
+            }
+
+            if (onMissing is not null) {
+                onMissing(obj: root);
+            } else {
+                Console.Error.WriteLine(value: $"{verb}: no such file or directory: {CliPaths.ToDisplay(fullPath: full)}");
+            }
+
+            missing = true;
+        }
+
         if (missing) {
             return null;
         }
@@ -372,6 +429,181 @@ public static class FileWalk {
 
         return acc;
     }
+
+    private static bool ContainsWildcard(string value) => (value.Contains(value: '*') || value.Contains(value: '?'));
+    private static (string BaseDir, string Pattern) SplitGlobRoot(string normalized) {
+        var firstWild = normalized.IndexOfAny(anyOf: ['*', '?']);
+        var slash = normalized.LastIndexOf(startIndex: firstWild, value: '/');
+
+        if (slash < 0) {
+            return (".", normalized);
+        }
+        if (slash == 0) {
+            return ("/", normalized[1..]);
+        }
+        if ((slash == 2) && (normalized[1] == ':')) {
+            return (normalized[..3], normalized[3..]);
+        }
+
+        return (normalized[..slash], normalized[(slash + 1)..]);
+    }
+    private static List<string> ExpandRecursiveGlob(string verb, string baseFull, string pattern, FileFaults? faults) {
+        var results = new List<string>();
+        var glob = new CliGlob(glob: pattern, ignoreCase: OperatingSystem.IsWindows());
+
+        if (TryListGitView(dir: baseFull, relative: out var relative, verb: verb)) {
+            var seenDirs = new HashSet<string>(comparer: (OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
+
+            foreach (var rel in relative) {
+                if (rel.EndsWith(value: '/')) {
+                    continue;
+                }
+
+                var fullFile = Path.GetFullPath(path: Path.Combine(path1: baseFull, path2: rel));
+
+                if (!File.Exists(path: fullFile)) {
+                    continue;
+                }
+
+                if (glob.IsMatch(value: rel)) {
+                    results.Add(item: fullFile);
+                }
+
+                var slash = rel.IndexOf(value: '/');
+
+                while (slash > 0) {
+                    var dirRel = rel[..slash];
+
+                    if (seenDirs.Add(item: dirRel) && glob.IsMatch(value: dirRel)) {
+                        var fullDir = Path.GetFullPath(path: Path.Combine(path1: baseFull, path2: dirRel));
+
+                        if (Directory.Exists(path: fullDir)) {
+                            results.Add(item: fullDir);
+                        }
+                    }
+
+                    slash = rel.IndexOf(startIndex: (slash + 1), value: '/');
+                }
+            }
+
+            return results;
+        }
+
+        var stack = new Stack<string>();
+
+        stack.Push(item: baseFull);
+
+        while (stack.Count > 0) {
+            var current = stack.Pop();
+            IEnumerable<string> entries;
+
+            try {
+                entries = Directory.EnumerateFileSystemEntries(path: current);
+            } catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException)) {
+                WarnUnreadable(exception: ex, faults: faults, path: current, verb: verb);
+
+                continue;
+            }
+
+            foreach (var entry in entries) {
+                if (Directory.Exists(path: entry)) {
+                    var name = Path.GetFileName(path: entry);
+
+                    if (
+                        SkipDirectories.Contains(item: name) ||
+                        (0 != (File.GetAttributes(path: entry) & FileAttributes.ReparsePoint)) ||
+                        IsAgentWorktreeRoot(name: name, parent: current)
+                    ) {
+                        continue;
+                    }
+
+                    var dirRel = Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: baseFull);
+
+                    if (glob.IsMatch(value: dirRel)) {
+                        results.Add(item: Path.GetFullPath(path: entry));
+                    }
+
+                    stack.Push(item: entry);
+
+                    continue;
+                }
+
+                var rel = Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: baseFull);
+
+                if (glob.IsMatch(value: rel)) {
+                    results.Add(item: Path.GetFullPath(path: entry));
+                }
+            }
+        }
+
+        return results;
+    }
+    private static List<string> ExpandSegmentedGlob(string verb, string baseFull, string pattern, FileFaults? faults) {
+        var segments = pattern.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '/');
+
+        if (segments.Length == 0) {
+            return [baseFull];
+        }
+
+        var current = new List<string> { baseFull };
+
+        for (var i = 0; (i < segments.Length); i++) {
+            var segment = segments[i];
+            var isLast = (i == (segments.Length - 1));
+            var next = new List<string>();
+
+            if (!ContainsWildcard(value: segment)) {
+                foreach (var dir in current) {
+                    var candidate = Path.GetFullPath(path: Path.Combine(path1: dir, path2: segment));
+
+                    if (isLast ? (File.Exists(path: candidate) || Directory.Exists(path: candidate)) : Directory.Exists(path: candidate)) {
+                        next.Add(item: candidate);
+                    }
+                }
+            } else {
+                var segGlob = new CliGlob(glob: segment, ignoreCase: OperatingSystem.IsWindows());
+
+                foreach (var dir in current) {
+                    IEnumerable<string> entries;
+
+                    try {
+                        entries = Directory.EnumerateFileSystemEntries(path: dir);
+                    } catch (Exception ex) when ((ex is UnauthorizedAccessException or IOException)) {
+                        WarnUnreadable(exception: ex, faults: faults, path: dir, verb: verb);
+
+                        continue;
+                    }
+
+                    foreach (var entry in entries) {
+                        var name = Path.GetFileName(path: entry);
+
+                        if (!segGlob.IsMatch(value: name)) {
+                            continue;
+                        }
+
+                        if (Directory.Exists(path: entry)) {
+                            if (!isLast && (0 != (File.GetAttributes(path: entry) & FileAttributes.ReparsePoint))) {
+                                continue;
+                            }
+
+                            next.Add(item: Path.GetFullPath(path: entry));
+                        } else if (isLast) {
+                            next.Add(item: Path.GetFullPath(path: entry));
+                        }
+                    }
+                }
+            }
+
+            current = next;
+
+            if (current.Count == 0) {
+                break;
+            }
+        }
+
+        return current;
+    }
+
     // The per-path failure channel shared by enumeration and by the callers' own file reads: one stderr line, the walk
     // continues, and a caller that passes its faults learns the path went unread, so its exit code can say the answer
     // is incomplete.
@@ -380,7 +612,6 @@ public static class FileWalk {
         Console.Error.WriteLine(value: $"{verb}: cannot read {CliPaths.ToDisplay(fullPath: path)}: {exception.Message}");
     }
 }
-
 /// <summary>The paths one run could not read or search, counted across threads, so a verb whose answer missed some of
 /// its input can exit <see cref="CliExit.Refused"/> rather than report a partial answer as whole.</summary>
 public sealed class FileFaults {
