@@ -578,14 +578,10 @@ public sealed class ControlTests {
     [InlineData(2)]
     [InlineData(255)]
     [Theory]
-    public async Task WrongOperationFrameKindClosesWithoutDispatch(byte kind) {
+    public async Task WrongOperationFrameKindClosesWithoutOpeningASession(byte kind) {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
-        var calls = 0;
-        var closed = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
-        using var server = new LocalControlServer(createSession: () => new CountingSession(
-            called: () => Interlocked.Increment(location: ref calls),
-            closed: () => closed.TrySetResult()
-        ));
+        var sessions = 0;
+        await using var server = new LocalControlServer(createSession: () => { Interlocked.Increment(location: ref sessions); return new EchoSession(disposed: static () => { }); });
         using var peer = await RawConnectAsync(
             server.AttachmentPath,
             wrongSecret: false
@@ -602,24 +598,14 @@ public sealed class ControlTests {
             ControlLimits.ResponseBytes,
             Token
         ));
-        await closed.Task.WaitAsync(cancellationToken: Token);
+        // The server's workers have all returned, so a session it was still opening would have been counted.
+        await server.DisposeAsync();
         Assert.Equal(
-            actual: calls,
+            actual: Volatile.Read(location: ref sessions),
             expected: 0
         );
     }
 
-    private sealed class CountingSession(Action called, Action closed) : IControlSession {
-        public void Dispose() => closed();
-        public Task<ControlResponse> ExecuteAsync(ControlRequest request, CancellationToken cancellationToken) {
-            called();
-            return Task.FromResult(result: new ControlResponse(
-                request.Id,
-                "completed",
-                "called"
-            ));
-        }
-    }
     private sealed class WaitingSession(TaskCompletionSource entered, TaskCompletionSource cancelled) : IControlSession {
         public void Dispose() { }
         public async Task<ControlResponse> ExecuteAsync(ControlRequest request, CancellationToken cancellationToken) {

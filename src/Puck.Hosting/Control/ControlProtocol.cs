@@ -23,16 +23,24 @@ public static class ControlLimits {
     /// deadline is the operation's own, never a caller's patience: a caller that stops waiting sooner keeps the
     /// operation and its connection, so a long hold (a bake, a far tick) answers when it ends.</summary>
     public const int TimeoutMilliseconds = 3_600_000;
+    /// <summary>Maximum length of a request's key, in characters.</summary>
+    public const int KeyCharacters = 64;
 }
-/// <summary>A single request. IDs increase strictly within one connection; operations are exec or capture.</summary>
+/// <summary>A single request. IDs increase strictly within one connection; operations are exec, capture, or outcome,
+/// which answers what an earlier request came to.</summary>
 /// <param name="Id">Positive decimal sequence, starting at one.</param>
 /// <param name="Operation">The operation discriminator.</param>
-/// <param name="Command">A console line or newline-separated script for exec; null for capture.</param>
+/// <param name="Command">A console line or newline-separated script for exec; otherwise null.</param>
 /// <param name="TimeoutMilliseconds">Deadline on the serving host's clock, from one through the transport ceiling.</param>
 /// <param name="Capture">How a capture reads the frame, or <see langword="null"/> for one settled frame; always
-/// <see langword="null"/> for exec.</param>
+/// <see langword="null"/> for other operations.</param>
+/// <param name="Key">The caller's own name for this exec or capture, unique across connections, or
+/// <see langword="null"/>. The host keeps a keyed request's outcome until its caller has read the answer, so a later
+/// connection can ask for it: an outcome request names that key. One to <see cref="ControlLimits.KeyCharacters"/>
+/// ASCII letters, digits and hyphens.</param>
 public sealed record ControlRequest(long Id, string Operation, string? Command, int TimeoutMilliseconds,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ControlCapture? Capture = null) {
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] ControlCapture? Capture = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Key = null) {
     internal (int Line, string Command)[] ReadCommands() {
         List<(int, string)> commands = [];
         using var reader = new StringReader(s: (Command ?? string.Empty));
@@ -148,23 +156,23 @@ public sealed record ControlResponse(long Id, string Status, string Output, bool
     /// <param name="request">The admitted request that produced this response.</param>
     /// <returns>Whether the response satisfies the control contract.</returns>
     public bool IsValidFor(ControlRequest request) => ((Id == request.Id) && (Output is not null) && (Output.Length <= ControlLimits.OutputCharacters) &&
-        ((Commands is null) || ((request.Operation == "exec") && (Commands.Length is > 0 and <= ControlLimits.ScriptLines) &&
-            Commands.All(predicate: static line => ((line is not null) && (line.Line > 0) && (line.Command is not null) && (line.Output is not null) &&
-                (line.IsError ? (line.Status == "refused") : (line.Status is "completed" or "submitted")))) &&
+        ((Commands is null) || ((request.Operation is "exec" or "outcome") && (Commands.Length is > 0 and <= ControlLimits.ScriptLines) &&
+            Commands.All(predicate: line => ((line is not null) && (line.Line > 0) && (line.Command is not null) && (line.Output is not null) &&
+                (line.IsError ? ((line.Status == "refused") || ((line.Status == "unknown") && (request.Operation == "outcome"))) : (line.Status is "completed" or "submitted")))) &&
             (Commands.Sum(selector: static line => ((long)line.Output.Length)) <= ControlLimits.OutputCharacters))) &&
         (IsError
         ? (Status is "refused" or "unknown")
         : (Status is "completed" or "submitted")) &&
         ((Png is null)
         ? ((request.Operation != "capture") || IsError || (request.Capture is { IsBurst: true }))
-        : ((request.Operation == "capture") && (request.Capture is not { IsBurst: true }) && !IsError && (Status == "completed") && !ClearTranscript && !Truncated && (Png.Length is > 0 and <= ControlLimits.ImageBytes))));
+        : ((request.Operation is "capture" or "outcome") && (request.Capture is not { IsBurst: true }) && !IsError && (Status == "completed") && !ClearTranscript && !Truncated && (Png.Length is > 0 and <= ControlLimits.ImageBytes))));
 }
 /// <summary>One executed script line's settled answer. Blank and comment lines have no entry.</summary>
 /// <param name="Line">One-based line number in the submitted script.</param>
 /// <param name="Command">The submitted console line.</param>
-/// <param name="Status">Completed, submitted or refused.</param>
+/// <param name="Status">Completed, submitted or refused; in an outcome, also unknown for a line not yet settled.</param>
 /// <param name="Output">The line's bounded output.</param>
-/// <param name="IsError">Whether the line was refused.</param>
+/// <param name="IsError">Whether the line was refused, never ran, or has not settled.</param>
 /// <param name="ClearTranscript">Whether the line requested a cleared transcript.</param>
 /// <param name="Truncated">Whether the line's output exceeded its remaining script budget.</param>
 public sealed record ControlCommandResult(int Line, string Command, string Status, string Output, bool IsError, bool ClearTranscript, bool Truncated);
@@ -175,6 +183,10 @@ public interface IControlSession : IDisposable {
     /// <param name="cancellationToken">The connection and request deadline.</param>
     /// <returns>The operation's correlated result.</returns>
     Task<ControlResponse> ExecuteAsync(ControlRequest request, CancellationToken cancellationToken);
+    /// <summary>Gets what the request most recently passed to <see cref="ExecuteAsync"/> came to, set by the time that
+    /// call returns its task and readable after the session closes; <see langword="null"/> when that request was
+    /// refused admission, or for a session that keeps no outcome.</summary>
+    IControlOutcome? Outcome => null;
 }
 
 [JsonSerializable(typeof(ControlRequest))]

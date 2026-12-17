@@ -3,6 +3,7 @@ using System.IO.Pipelines;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using Puck.Commands;
 using Puck.Hosting;
 using Puck.Testing;
 using Xunit;
@@ -226,6 +227,103 @@ public sealed class OperatorOperationLawTests {
         Assert.Contains("The relay is unaffected; follow it again with puck_wait or puck agents wait --relay.", Text(refused, "output"));
     }
 
+    // Law: an operation's own deadline leaves no outcome unknown. The World says what each line came to, the one still in
+    // flight is named, and puck_wait answers it once it settles, as a later session's does from the record.
+    [Fact]
+    public async Task AnOperationPastItsOwnDeadlineAnswersWhatEachLineCameTo() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-outcome-");
+        using var world = new ConsoleWorld(directory: directory.RootPath);
+        JsonElement settled;
+        string id;
+
+        await using (var adapter = await Adapter.StartAsync(directory: directory.RootPath)) {
+            var calling = adapter.CallAsync("puck_exec", new() { ["command"] = "now 1\nedit\nnow 2", ["world"] = world.Id, ["timeoutMs"] = 60_000, ["waitMs"] = 600_000 });
+
+            await world.Editing.Task.WaitAsync(Guard, Token);
+            adapter.Clock.Advance(TimeSpan.FromSeconds(60));
+            // The World waits most of the adapter's five seconds for the line before it answers what it knows.
+            await world.Clock.WhenArmedAsync(TimeSpan.FromSeconds(4.5), 1, Token).WaitAsync(Guard, Token);
+            world.Clock.Advance(TimeSpan.FromSeconds(4.5));
+            var known = await calling;
+
+            id = Text(known, "operationId")!;
+            Assert.Equal("unknown", Text(known, "status"));
+            Assert.Equal("its own 60000-millisecond deadline passed with work still running", Text(known, "closed"));
+            Assert.Equal(["completed", "unknown", "refused"], Statuses(known));
+            var waiting = adapter.CallAsync("puck_wait", new() { ["operationId"] = id });
+
+            // This wait lasts until the line settles, not until the World first says what it knows.
+            await world.Clock.WhenArmedAsync(TimeSpan.FromSeconds(47.5), 1, Token).WaitAsync(Guard, Token);
+            Assert.False(waiting.IsCompleted);
+            world.Verdict.Settle(new CommandResult("[edit applied]"));
+            settled = await waiting;
+        }
+        Assert.Equal("refused", Text(settled, "status"));
+        Assert.Equal(["completed", "completed", "refused"], Statuses(settled));
+        Assert.Equal("[edit applied]", Text(settled.GetProperty("commands")[1], "output"));
+        Assert.Contains("not run", Text(settled.GetProperty("commands")[2], "output"));
+        await using var later = await Adapter.StartAsync(directory: directory.RootPath);
+        var recalled = await later.CallAsync("puck_wait", new() { ["operationId"] = id });
+
+        Assert.True(JsonElement.DeepEquals(settled.GetProperty("commands"), recalled.GetProperty("commands")));
+    }
+    // Law: cancelling an operation answers what each line came to, and one still queued behind another never ran.
+    [Fact]
+    public async Task ACancelledOperationAnswersWhatRan() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-cancel-");
+        using var world = new ConsoleWorld(directory: directory.RootPath);
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath);
+        var holding = Text(await adapter.CallAsync("puck_exec", new() { ["command"] = "now 1\nhold\nnow 2", ["world"] = world.Id, ["waitMs"] = 0 }), "operationId");
+        await world.Holding.Task.WaitAsync(Guard, Token);
+        var queued = Text(await adapter.CallAsync("puck_exec", new() { ["command"] = "now 3", ["world"] = world.Id, ["waitMs"] = 0 }), "operationId");
+        var never = await adapter.CallAsync("puck_wait", new() { ["operationId"] = queued, ["cancel"] = true });
+
+        Assert.Equal("refused", Text(never, "status"));
+        Assert.Contains("nothing ran", Text(never, "output"));
+        var ended = await adapter.CallAsync("puck_wait", new() { ["operationId"] = holding, ["cancel"] = true });
+
+        Assert.Equal(("refused", "it was cancelled"), (Text(ended, "status"), Text(ended, "closed")));
+        Assert.Equal(["completed", "refused", "refused"], Statuses(ended));
+        Assert.Contains("still held its session when the session closed", Text(ended.GetProperty("commands")[1], "output"));
+        Assert.Equal(1, world.Ran);
+    }
+    // Law: a session that dies mid-operation records no answer, and a later session's wait reads it from the World
+    // instead of reporting it lost. So does a shell's.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ADeadSessionsOperationAnswersFromItsWorld(bool shell) {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-dead-");
+        using var world = new ConsoleWorld(directory: directory.RootPath);
+        string record;
+        string id;
+
+        await using (var dying = await Adapter.StartAsync(directory: directory.RootPath)) {
+            var pending = await dying.CallAsync("puck_exec", new() { ["command"] = "now 1\nhold\nnow 2", ["world"] = world.Id, ["waitMs"] = 0 });
+
+            (id, record) = (Text(pending, "operationId")!, Text(pending, "record")!);
+            await world.Holding.Task.WaitAsync(Guard, Token);
+        }
+        // A killed adapter writes no end at all.
+        var admitted = JsonNode.Parse(File.ReadAllText(record))!.AsObject();
+        admitted.Remove("answer");
+        File.WriteAllText(record, admitted.ToJsonString());
+        await using var later = await Adapter.StartAsync(directory: directory.RootPath);
+        var answer = (shell
+            ? (await OperatorMcpServer.WaitForRecordAsync(record: record, cancellationToken: Token).WaitAsync(Guard, Token))!.Value
+            : await later.CallAsync("puck_wait", new() { ["operationId"] = id }));
+
+        Assert.Equal(("refused", "the session that ran it ended", id), (Text(answer, "status"), Text(answer, "closed"), Text(answer, "operationId")));
+        Assert.Equal(["completed", "refused", "refused"], Statuses(answer));
+        // The answer is now the record's, so it outlives the World too.
+        world.Dispose();
+        var kept = await later.CallAsync("puck_wait", new() { ["operationId"] = id });
+
+        Assert.True(JsonElement.DeepEquals(answer.GetProperty("commands"), kept.GetProperty("commands")));
+    }
     // Law: a call that waits answers just before the client's own tool-call limit: the one its configuration names
     // (--tool-timeout), else the known default of the client it says it is, else the unknown client's 55 seconds, each
     // less a tenth (between five and thirty seconds) for the answer to travel.
@@ -277,6 +375,7 @@ public sealed class OperatorOperationLawTests {
     }
 
     private static string? Text(JsonElement data, string name) => (data.TryGetProperty(name, out var value) ? value.GetString() : null);
+    private static string?[] Statuses(JsonElement data) => [.. data.GetProperty("commands").EnumerateArray().Select(static line => Text(line, "status"))];
     private static (string?, string?) Valued(JsonElement data) => (Text(data, "status"), Text(data, "output"));
 
     // A World's console as an attachment reaches it: "hold" answers once released, every other line with itself.
@@ -300,6 +399,49 @@ public sealed class OperatorOperationLawTests {
                 }
                 return new(request.Id, "completed", request.Command!);
             }
+        }
+    }
+
+    // A World's real console behind its control endpoint, drained as its frames would drain it. "now" answers at once,
+    // "hold" holds its session for good, and "edit" answers when Verdict settles.
+    private sealed class ConsoleWorld : ICommandModule, IDisposable {
+        private readonly CancellationTokenSource m_stop = new();
+        private readonly Task m_pump;
+        private readonly LocalControlServer m_server;
+
+        public readonly VirtualClock Clock = new();
+        public readonly TaskCompletionSource Editing = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Holding = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly CommandSettlement Verdict = new();
+        public int Ran;
+
+        public ConsoleWorld(string directory) {
+            var source = new TextCommandSource(registry: new CommandRegistry(modules: [this]));
+
+            m_server = new LocalControlServer(clock: Clock, createSession: () => new ConsoleControlSession(capture: static _ => { }, clock: Clock, source: source), directory: directory, world: "console.puck");
+            m_pump = Task.Run(async () => {
+                while (!m_stop.IsCancellationRequested) {
+                    source.Collect();
+                    await Task.Delay(TimeSpan.FromMilliseconds(1));
+                }
+            });
+        }
+
+        public string Id => m_server.Info.Id;
+
+        public IEnumerable<CommandDefinition> GetCommands() {
+            yield return Line("now", (_, args) => { Interlocked.Increment(ref Ran); return new($"[now {args[0]}]"); });
+            yield return Line("hold", (context, _) => { context.TextSession!.HoldWhile(static () => true); Holding.TrySetResult(); return new("[held]"); });
+            yield return Line("edit", (_, _) => { Editing.TrySetResult(); return CommandResult.Settling(Verdict); });
+        }
+        private static CommandDefinition Line(string name, Func<CommandContext, WireArgs, CommandResult> handler) => CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone, bindability: CommandBindability.Unbindable, description: name, handler: handler, name: name);
+
+        public void Dispose() {
+            if (m_stop.IsCancellationRequested) { return; }
+            m_stop.Cancel();
+            m_server.Dispose();
+            m_pump.Wait(Guard);
         }
     }
 

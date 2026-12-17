@@ -40,6 +40,9 @@ internal sealed class OperatorOperation {
     public Func<string?>? Detail;
     /// <summary>Gets or sets the World the operation reached once it is known, as an unnamed call's answer names it.</summary>
     public OperatorMcpWorldRef? World;
+    /// <summary>Gets how a World's later report of this operation becomes its answer, given why its session closed, or
+    /// <see langword="null"/> for an operation no World reports on.</summary>
+    public Func<ControlResponse, string?, CallToolResult>? Shape { get; init; }
     /// <summary>Gets the operation's work, which completes with its answer and never faults.</summary>
     public Task<CallToolResult> Work { get; internal set; } = Task.FromResult(result: new CallToolResult());
 }
@@ -51,7 +54,9 @@ internal sealed class OperatorOperation {
 /// a file of its own (<c>puck-mcp-operations/&lt;id&gt;.json</c> beside the Worlds' attachment files) when it is
 /// admitted and again when it ends, so its outcome is answerable after this session ends, and a session that holds no
 /// operation by an id reads, or waits on, that record. Disposal cancels every operation still running, and their
-/// records say so.
+/// records say so. An operation that ended without its World's answer (its own deadline, a cancel, a lost session) is
+/// not left unknown: the World keeps what each operation came to under the same id, so this asks it, at the end and again
+/// on every later wait until it can tell.
 /// </summary>
 internal sealed class OperatorOperations : IDisposable {
     // Completed operations kept in memory for their answers, images included.
@@ -61,6 +66,9 @@ internal sealed class OperatorOperations : IDisposable {
     // The most recently ended operations puck_worlds lists beside the pending ones.
     private const int ListedEnded = 8;
     private static readonly TimeSpan AdapterCheck = TimeSpan.FromSeconds(seconds: 30);
+    // How long an operation that ended without its World's answer waits for the World to report it before it ends
+    // unknown. A running pump reports in its next drain; a line waiting on a paused World's tick does not.
+    private static readonly TimeSpan ReportPatience = TimeSpan.FromSeconds(seconds: 5);
 
     private readonly TimeProvider m_clock;
     private readonly string m_directory;
@@ -68,14 +76,18 @@ internal sealed class OperatorOperations : IDisposable {
     private readonly CancellationTokenSource m_shutdown = new();
     private readonly Lock m_admission = new();
     private int m_disposed;
+    private readonly Func<string, string, TimeSpan, CancellationToken, Task<ControlResponse?>>? m_outcome;
     private readonly DateTimeOffset m_sessionStarted = new(dateTime: System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime());
 
     /// <summary>Initializes a new instance of the <see cref="OperatorOperations"/> class.</summary>
     /// <param name="directory">The directory the operation records live in.</param>
     /// <param name="clock">The clock elapsed times and windows run on.</param>
-    public OperatorOperations(string directory, TimeProvider clock) {
+    /// <param name="outcome">Asks a World, by attachment id, what an operation came to, waiting at most the given time
+    /// (<see cref="OperatorAttachment.OutcomeAsync"/>); <see langword="null"/> when no World can be asked.</param>
+    public OperatorOperations(string directory, TimeProvider clock, Func<string, string, TimeSpan, CancellationToken, Task<ControlResponse?>>? outcome = null) {
         m_clock = clock;
         m_directory = directory;
+        m_outcome = outcome;
     }
 
     /// <summary>Gets the directory the operation records live in.</summary>
@@ -101,8 +113,10 @@ internal sealed class OperatorOperations : IDisposable {
     /// stage (queued behind another, or running) is set before the admission answers; work that may run long before its
     /// first wait starts on the pool.</param>
     /// <param name="stage">Where the operation is when admitted, before its work says otherwise.</param>
+    /// <param name="shape">Shapes the World's later report of the operation as its answer, given why its session closed;
+    /// <see langword="null"/> for work no World reports on.</param>
     /// <returns>The admitted operation.</returns>
-    public OperatorOperation Admit(string kind, string summary, Func<OperatorOperation, CancellationToken, Task<CallToolResult>> run, OperatorMcpWorldRef? world = null, bool inline = false, string stage = "running") {
+    public OperatorOperation Admit(string kind, string summary, Func<OperatorOperation, CancellationToken, Task<CallToolResult>> run, OperatorMcpWorldRef? world = null, bool inline = false, string stage = "running", Func<ControlResponse, string?, CallToolResult>? shape = null) {
         ObjectDisposedException.ThrowIf(condition: (Volatile.Read(location: ref m_disposed) != 0), instance: this);
         OperatorOperation operation;
 
@@ -112,7 +126,7 @@ internal sealed class OperatorOperations : IDisposable {
                 if (m_operations.TryRemove(key: old.Id, value: out var removed)) { removed.Stop.Dispose(); }
             }
             operation = new OperatorOperation(begun: m_clock.GetTimestamp(), id: Guid.NewGuid().ToString(format: "N"), kind: kind,
-                stop: CancellationTokenSource.CreateLinkedTokenSource(token: m_shutdown.Token), summary: summary) { Stage = stage, World = world };
+                stop: CancellationTokenSource.CreateLinkedTokenSource(token: m_shutdown.Token), summary: summary) { Shape = shape, Stage = stage, World = world };
         }
         // The shell may share the record directory without seeing host processes. Hold the
         // marker from before publication until after the answer replaces the pending record.
@@ -130,13 +144,21 @@ internal sealed class OperatorOperations : IDisposable {
             try {
                 result = await run(arg1: operation, arg2: operation.Stop.Token).ConfigureAwait(continueOnCapturedContext: false);
             } catch (OperationCanceledException) when (operation.Stop.IsCancellationRequested) {
-                result = Ended(operation: operation, output: ((operation.Kind == "relay")
-                    ? $"Wait cancelled. The relay is unaffected. Follow it again with puck_wait relay={operation.Summary}."
-                    : m_shutdown.IsCancellationRequested
-                    ? $"Operation {operation.Id} was cancelled when its session ended; work it had already dispatched may have applied, so inspect state before retrying."
-                    : $"Operation {operation.Id} was cancelled; work it had already dispatched may have applied, so inspect state before retrying."));
+                var ended = m_shutdown.IsCancellationRequested;
+
+                result = ((operation.Kind == "relay")
+                    ? Ended(operation: operation, output: $"Wait cancelled. The relay is unaffected. Follow it again with puck_wait relay={operation.Summary}.", refused: true)
+                    : operation.Stage.StartsWith(comparisonType: StringComparison.Ordinal, value: "queued")
+                    ? Ended(operation: operation, output: $"Operation {operation.Id} was cancelled while {operation.Stage}, before it reached its World, so nothing ran.", refused: true)
+                    : Ended(closed: (ended ? "its session ended" : "it was cancelled"), operation: operation, output: (ended
+                        ? $"Operation {operation.Id} was cancelled when its session ended; work it had already dispatched may have applied. While its World runs, puck_wait asks it what each line came to."
+                        : $"Operation {operation.Id} was cancelled; work it had already dispatched may have applied, so inspect state before retrying.")));
             } catch (Exception error) {
                 result = Ended(operation: operation, output: $"Operation {operation.Id} failed: {error.Message}");
+            }
+            // A session that is ending asks nothing: its records say so, and a later wait asks the World.
+            if (!m_shutdown.IsCancellationRequested) {
+                result = (await ReportedAsync(answer: result, cancellationToken: m_shutdown.Token, id: operation.Id, patience: ReportPatience, shape: operation.Shape, world: operation.World).ConfigureAwait(continueOnCapturedContext: false) ?? result);
             }
             result = Stamped(id: operation.Id, result: result);
             Persist(operation: operation, result: result);
@@ -163,10 +185,22 @@ internal sealed class OperatorOperations : IDisposable {
     /// <param name="cancellationToken">Ends this call's wait.</param>
     /// <returns>The answer, a pending answer, or <see langword="null"/> when no operation or record has the id.</returns>
     public async Task<CallToolResult?> AwaitAsync(string id, TimeSpan window, CancellationToken cancellationToken) {
-        if (m_operations.TryGetValue(key: id, value: out var held)) {
-            return await AwaitAsync(cancellationToken: cancellationToken, operation: held, window: window).ConfigureAwait(continueOnCapturedContext: false);
-        }
         var begun = m_clock.GetTimestamp();
+        TimeSpan Left() {
+            var left = (window - m_clock.GetElapsedTime(startingTimestamp: begun));
+
+            return ((left > TimeSpan.Zero) ? left : TimeSpan.Zero);
+        }
+
+        if (m_operations.TryGetValue(key: id, value: out var held)) {
+            var answer = await AwaitAsync(cancellationToken: cancellationToken, operation: held, window: window).ConfigureAwait(continueOnCapturedContext: false);
+
+            if (!held.Work.IsCompleted || (await ReportedAsync(answer: answer, cancellationToken: cancellationToken, id: id, patience: Left(), shape: held.Shape, world: held.World).ConfigureAwait(continueOnCapturedContext: false) is not { } reported)) { return answer; }
+            reported = Stamped(id: id, result: reported);
+            held.Work = Task.FromResult(result: reported);
+            Persist(operation: held, result: reported);
+            return reported;
+        }
         if ((id.Length != 32) || !id.All(predicate: char.IsAsciiHexDigitLower)) { return null; }
         using var signal = new DirectoryChangeSignal(filter: $"{id}.json");
         var seen = false;
@@ -189,8 +223,14 @@ internal sealed class OperatorOperations : IDisposable {
             seen = true;
             transientErrors = 0;
             var recalled = state.Recalled!.Value;
-            var left = (window - m_clock.GetElapsedTime(startingTimestamp: begun));
-            if (!recalled.Pending || (left <= TimeSpan.Zero)) { return recalled.Answer; }
+            var left = Left();
+            if (!recalled.Pending) {
+                // The session that ran it can no longer ask its World, so this one does, and leaves the answer for the next.
+                if (await ReportedAsync(answer: recalled.Answer, cancellationToken: cancellationToken, id: id, patience: left, shape: null, world: recalled.World).ConfigureAwait(continueOnCapturedContext: false) is not { } reported) { return recalled.Answer; }
+                Record(answer: Stamped(id: id, result: reported), id: id, record: recalled.Record);
+                return ((RecallState(id: id) is { Recalled: { } kept }) ? kept.Answer : Stamped(id: id, result: reported));
+            }
+            if (left <= TimeSpan.Zero) { return recalled.Answer; }
             signal.Watch(directories: [m_directory]);
             if (signal.TakeChanged()) { continue; }
             var check = (signal.Blind ? TimeSpan.FromSeconds(seconds: 1) : AdapterCheck);
@@ -259,9 +299,41 @@ internal sealed class OperatorOperations : IDisposable {
         if (world.AttachmentId is { } attachment) { named["attachmentId"] = attachment; }
         return named;
     }
+    // What the World reports about an operation whose answer is unknown, shaped as its answer; null when the answer is
+    // known, or no World can add to it.
+    private async Task<CallToolResult?> ReportedAsync(string id, CallToolResult answer, OperatorMcpWorldRef? world, Func<ControlResponse, string?, CallToolResult>? shape, TimeSpan patience, CancellationToken cancellationToken) {
+        if ((m_outcome is null) || (world?.AttachmentId is not { } attachment) || (answer.StructuredContent is not { } data) || (Text(data: data, name: "status") != "unknown")) { return null; }
+        ControlResponse? response;
+
+        try {
+            response = await m_outcome(arg1: attachment, arg2: id, arg3: patience, arg4: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        } catch (OperationCanceledException) when (m_shutdown.IsCancellationRequested) {
+            return null;
+        }
+        if (response is null) { return null; }
+        var closed = Text(data: data, name: "closed");
+
+        // A World that cannot tell yet still says what it knows: beside the reason for a lone line, and for a script as
+        // each line's own status.
+        if ((response.Status == "unknown") && (response.Commands is null)) {
+            var said = $" Its World says: {response.Output}";
+            var known = Text(data: data, name: "output");
+            var output = (((known?.IndexOf(comparisonType: StringComparison.Ordinal, value: " Its World says: ") ?? -1) is >= 0 and var cut) ? known![..cut] : known);
+
+            return Failed(closed: closed, output: (output + said), status: "unknown");
+        }
+
+        return (shape ?? (static (reported, why) => OperatorMcpServer.Answer(closed: why, response: reported)))(arg1: response, arg2: closed);
+
+        static string? Text(JsonElement data, string name) => ((data.TryGetProperty(propertyName: name, value: out var value) && (value.ValueKind == JsonValueKind.String)) ? value.GetString() : null);
+    }
     // An operation the work could not answer itself, refused with a reason, in its kind's shape.
-    private static CallToolResult Ended(OperatorOperation operation, string output) {
-        var data = new JsonObject { ["status"] = ((operation.Kind is "start" or "relay") ? "refused" : "unknown"), ["output"] = output, ["isError"] = true };
+    private static CallToolResult Ended(OperatorOperation operation, string output, bool refused = false, string? closed = null) =>
+        Failed(closed: closed, output: output, status: ((refused || (operation.Kind is "start" or "relay")) ? "refused" : "unknown"));
+    private static CallToolResult Failed(string status, string output, string? closed) {
+        var data = new JsonObject { ["status"] = status, ["output"] = output, ["isError"] = true };
+
+        if (closed is not null) { data["closed"] = closed; }
 
         return new CallToolResult { Content = [new TextContentBlock { Text = output }], IsError = true, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) };
     }
@@ -290,7 +362,11 @@ internal sealed class OperatorOperations : IDisposable {
 
     // What a record says, read back: the answer it holds and whether the operation was still running when it was last
     // written by an adapter that still runs.
-    private readonly record struct Recalled(CallToolResult Answer, bool Pending);
+    private readonly record struct Recalled(CallToolResult Answer, bool Pending, JsonObject Record) {
+        public OperatorMcpWorldRef? World => ((Record["world"] is JsonObject world) && (world["attachmentId"]?.GetValue<string>() is { } attachment)
+            ? new OperatorMcpWorldRef(AttachmentId: attachment, ProcessId: (world["processId"]?.GetValue<int>() ?? 0))
+            : null);
+    }
     private enum RecallKind { Found, Missing, TransientFailure }
     private readonly record struct RecallResult(RecallKind Kind, Recalled? Recalled = null);
 
@@ -334,26 +410,34 @@ internal sealed class OperatorOperations : IDisposable {
             };
 
             if (operation.World is { } world) { record["world"] = World(world: world); }
-            if (result is not null) {
-                var image = result.Content.OfType<ImageContentBlock>().FirstOrDefault();
+            Record(answer: result, id: operation.Id, record: record);
+        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
+            AdapterLog.Write(line: $"[mcp.operations] could not record {operation.Id}: {error.Message}");
+        }
+    }
+    // Writes a record with the answer it holds, if any, and a capture's image beside it.
+    private void Record(string id, JsonObject record, CallToolResult? answer) {
+        try {
+            if (answer is not null) {
+                var image = answer.Content.OfType<ImageContentBlock>().FirstOrDefault();
 
                 if (image is not null) {
-                    using var write = AtomicFile.StageAllBytes(path: ImagePath(id: operation.Id), bytes: image.DecodedData.Span);
+                    using var write = AtomicFile.StageAllBytes(path: ImagePath(id: id), bytes: image.DecodedData.Span);
 
                     write.Commit();
                 }
                 record["answer"] = new JsonObject {
-                    ["text"] = string.Join(separator: "\n", values: result.Content.OfType<TextContentBlock>().Select(selector: static block => block.Text)),
-                    ["isError"] = (result.IsError ?? false),
-                    ["structuredContent"] = ((result.StructuredContent is { } data) ? JsonNode.Parse(json: data.GetRawText()) : null),
+                    ["text"] = string.Join(separator: "\n", values: answer.Content.OfType<TextContentBlock>().Select(selector: static block => block.Text)),
+                    ["isError"] = (answer.IsError ?? false),
+                    ["structuredContent"] = ((answer.StructuredContent is { } data) ? JsonNode.Parse(json: data.GetRawText()) : null),
                     ["image"] = (image is not null),
                 };
             }
-            using var pending = AtomicFile.StageAllText(contents: record.ToJsonString(), path: RecordPath(id: operation.Id));
+            using var pending = AtomicFile.StageAllText(contents: record.ToJsonString(), path: RecordPath(id: id));
 
             pending.Commit();
         } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or InvalidDataException)) {
-            AdapterLog.Write(line: $"[mcp.operations] could not record {operation.Id}: {error.Message}");
+            AdapterLog.Write(line: $"[mcp.operations] could not record {id}: {error.Message}");
         }
     }
     // Reads a record this session does not hold: the answer it ended with, or, for one still running, a pending answer
@@ -392,12 +476,12 @@ internal sealed class OperatorOperations : IDisposable {
             if ((answer["image"]?.GetValue<bool>() == true) && File.Exists(path: ImagePath(id: id))) {
                 content.Add(item: ImageContentBlock.FromBytes(bytes: File.ReadAllBytes(path: ImagePath(id: id)), mimeType: "image/png"));
             }
-            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = content, IsError = (answer["isError"]?.GetValue<bool>() ?? false), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: false));
+            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = content, IsError = (answer["isError"]?.GetValue<bool>() ?? false), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: false, Record: record));
         }
         if (active) {
             var data = new JsonObject { ["status"] = "pending", ["operationId"] = id, ["record"] = RecordPath(id: id), ["kind"] = kind, ["stage"] = "running in another session", ["recalled"] = $"{note} That adapter still runs it; this wait reads its record." };
 
-            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true));
+            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true, Record: record));
         }
         var lost = $"Operation {id} ({kind}: {record["summary"]?.GetValue<string>()}) has no active writer and no recorded outcome from adapter process {adapter}." +
             ((kind == "relay")
@@ -407,7 +491,9 @@ internal sealed class OperatorOperations : IDisposable {
                     : string.Empty));
         var unknown = new JsonObject { ["status"] = ((kind is "start" or "relay") ? "refused" : "unknown"), ["operationId"] = id, ["output"] = lost, ["isError"] = true, ["recalled"] = note };
 
-        return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = lost }], IsError = true, StructuredContent = JsonElement.Parse(json: unknown.ToJsonString()) }, Pending: false));
+        if (kind is not ("start" or "relay")) { unknown["closed"] = "the session that ran it ended"; }
+
+        return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = lost }], IsError = true, StructuredContent = JsonElement.Parse(json: unknown.ToJsonString()) }, Pending: false, Record: record));
     }
     private static bool IsVisible(int processId) {
         if (processId <= 0) { return false; }

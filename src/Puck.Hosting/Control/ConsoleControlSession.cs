@@ -19,8 +19,9 @@ public sealed class ConsoleControlSession : IControlSession {
 
     private bool m_busy;
     private bool m_disposed;
+    private IControlOutcome? m_outcome;
     private TaskCompletionSource<CommandResult>? m_result;
-    private Action<CommandResult>? m_scriptResult;
+    private ControlScript? m_script;
 
     /// <summary>Creates a dedicated Console session. The capture delegate runs only on the ordinary command pump.</summary>
     /// <param name="source">The running host's existing text source.</param>
@@ -48,14 +49,17 @@ public sealed class ConsoleControlSession : IControlSession {
             // applies, an edit answers nothing until the authority decides it, and a line that holds the session
             // answers when its hold ends.
             onSettled: (_, result) => {
-                if (Volatile.Read(location: ref m_scriptResult) is { } scriptResult) {
-                    scriptResult(result);
+                if (Volatile.Read(location: ref m_script) is { } script) {
+                    script.Settle(result: in result);
                 } else {
                     Volatile.Read(location: ref m_result)?.TrySetResult(result: result);
                 }
             }
         );
     }
+
+    /// <inheritdoc/>
+    public IControlOutcome? Outcome => Volatile.Read(location: ref m_outcome);
 
     /// <summary>The longest margin <see cref="AnswerBudget"/> keeps back from a call's deadline.</summary>
     public static readonly TimeSpan AnswerMargin = TimeSpan.FromSeconds(seconds: 2);
@@ -214,21 +218,32 @@ public sealed class ConsoleControlSession : IControlSession {
         }
     }
 
+    // Closes the text ingress and tells the script it ran what the close dropped.
+    private void CloseIngress() {
+        var dropped = m_session.Close();
+
+        Volatile.Read(location: ref m_script)?.Closed(dropped: dropped);
+    }
+
     /// <inheritdoc/>
     public void Dispose() {
         lock (m_gate) {
             if (m_disposed) { return; }
             m_disposed = true;
             m_lifetime.Cancel();
-            m_session.Dispose();
+            CloseIngress();
             if (!m_busy) { m_lifetime.Dispose(); }
         }
     }
     /// <inheritdoc/>
     public async Task<ControlResponse> ExecuteAsync(ControlRequest request, CancellationToken cancellationToken) {
         OperationDeadline deadline;
+        ControlScript? script = null;
+        ControlCaptureOutcome? capture = null;
 
         lock (m_gate) {
+            // An outcome belongs to the request it was read after, so a request refused here leaves none.
+            if (!m_busy) { Volatile.Write(location: ref m_outcome, value: null); }
             ObjectDisposedException.ThrowIf(
                 condition: m_disposed,
                 instance: this
@@ -242,6 +257,7 @@ public sealed class ConsoleControlSession : IControlSession {
             );
             }
             if (LocalControlServer.Validate(request: request) is { } refusal) { return refusal; }
+            if (request.Operation == "outcome") { return new(request.Id, "refused", "A console session runs exec and capture; its host answers outcomes.", true); }
             deadline = new(
                 caller: cancellationToken,
                 lifetime: m_lifetime.Token,
@@ -249,11 +265,19 @@ public sealed class ConsoleControlSession : IControlSession {
                 timeProvider: m_clock
             );
             m_busy = true;
+            if (request.Operation == "capture") {
+                capture = new ControlCaptureOutcome(requestId: request.Id);
+            } else {
+                script = new ControlScript(request: request);
+            }
+            // Before the cancellation below can close the ingress, so a close always finds the script it ends.
+            Volatile.Write(location: ref m_script, value: script);
+            Volatile.Write(location: ref m_outcome, value: ((IControlOutcome?)capture ?? script));
         }
         cancellationToken = deadline.Token;
         using var close = cancellationToken.Register(
-            callback: static state => ((TextCommandSession)state!).Dispose(),
-            state: m_session
+            callback: static state => ((ConsoleControlSession)state!).CloseIngress(),
+            state: this
         );
 
         m_session.AnswerDeadline = new TextAnswerDeadline(
@@ -262,62 +286,39 @@ public sealed class ConsoleControlSession : IControlSession {
         );
 
         try {
-            if (request.Operation == "capture") {
-                return await CaptureAsync(
+            if (capture is not null) {
+                var answer = await CaptureAsync(
                 id: request.Id,
                 options: request.Capture,
                 token: cancellationToken
             ).ConfigureAwait(continueOnCapturedContext: false);
+
+                capture.Answer(response: answer);
+                return answer;
             }
-            var lines = request.ReadCommands();
-            var completion = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
-            List<ControlCommandResult> results = [];
-            var remaining = ControlLimits.OutputCharacters;
+            await QueueAsync(script: script!, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            await script!.Settled.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            // Lines a close dropped are the outcome's to report, never this call's answer.
+            if (!script.Ran) { cancellationToken.ThrowIfCancellationRequested(); }
 
-            Volatile.Write(location: ref m_scriptResult, value: result => {
-                var line = lines[results.Count];
-                var bounded = new ControlResponse(request.Id,
-                    (result.IsError ? "refused" : (string.IsNullOrEmpty(value: result.Output) ? "submitted" : "completed")),
-                    result.Output, result.IsError, result.ClearTranscript)
-                    .BoundedTo(maximumCharacters: (remaining - (256 * ((lines.Length - results.Count) - 1))));
-
-                remaining -= bounded.Output.Length;
-                results.Add(item: new(line.Line, line.Command, bounded.Status, bounded.Output, bounded.IsError, bounded.ClearTranscript, bounded.Truncated));
-                if (results.Count == lines.Length) { completion.TrySetResult(); }
-            });
-            // Queue the entire script on the pump. No tick can observe just a prefix arriving from the worker.
-            if (lines.Length == 1) {
-                m_session.Enqueue(line: lines[0].Command);
-            } else {
-                await m_session.InvokeAsync(() => {
-                    foreach (var line in lines) { m_session.Enqueue(line: line.Command); }
-                    return true;
-                }, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            }
-            await completion.Task.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            var failed = results.Any(predicate: static result => result.IsError);
-            var multiline = (request.Command!.IndexOfAny(anyOf: ['\r', '\n']) >= 0);
-            var output = (multiline ? string.Empty : results[0].Output);
-
-            return new ControlResponse(
-                request.Id,
-                (failed ? "refused" : (results.Any(predicate: static result => !string.IsNullOrEmpty(value: result.Output)) ? "completed" : "submitted")),
-                output,
-                failed,
-                results.Any(predicate: static result => result.ClearTranscript),
-                Truncated: results.Any(predicate: static result => result.Truncated),
-                Commands: (multiline ? [.. results] : null)
-            ).Bounded();
+            return script.Read();
+        } catch (Exception error) when ((cancellationToken.IsCancellationRequested && (error is not OperationCanceledException))) {
+            throw new OperationCanceledException(innerException: error, message: error.Message, token: cancellationToken);
         } catch (Exception error) when ((error is IOException or InvalidOperationException or UnauthorizedAccessException or NotSupportedException)) {
-            return new(
+            var refused = new ControlResponse(
                 request.Id,
                 "refused",
                 error.Message,
                 true
             );
+
+            capture?.Answer(response: refused);
+            return refused;
         } finally {
+            capture?.Withdraw();
             m_session.AnswerDeadline = null;
-            Volatile.Write(location: ref m_scriptResult, value: null);
+            // A line still in flight settles into its script after this call; the closed session takes no other.
+            if (script?.Settled.IsCompleted ?? true) { Volatile.Write(location: ref m_script, value: null); }
             Volatile.Write(
                 location: ref m_result,
                 value: null
@@ -328,6 +329,27 @@ public sealed class ConsoleControlSession : IControlSession {
                 m_busy = false;
                 if (m_disposed) { m_lifetime.Dispose(); }
             }
+        }
+    }
+
+    // Queues the entire script on the pump. No tick can observe just a prefix arriving from the worker.
+    private async Task QueueAsync(ControlScript script, CancellationToken cancellationToken) {
+        void Enqueue(string command) {
+            m_session.Enqueue(line: command);
+            script.Queued();
+        }
+
+        try {
+            if (script.Lines.Count == 1) {
+                Enqueue(command: script.Lines[0].Command);
+            } else {
+                await m_session.InvokeAsync(() => {
+                    foreach (var line in script.Lines) { Enqueue(command: line.Command); }
+                    return true;
+                }, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            }
+        } finally {
+            script.QueueingEnded();
         }
     }
 }

@@ -15,7 +15,8 @@ internal readonly record struct OperatorMcpResultMetadata(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Truncated,
     OperatorMcpWorldRef? World,
     JsonElement? Data,
-    OperatorMcpCommandResult[]? Commands
+    OperatorMcpCommandResult[]? Commands,
+    string? Closed
 );
 // One script line's answer; the caller wrote the script, so its one-based source line number names the command.
 internal readonly record struct OperatorMcpCommandResult(

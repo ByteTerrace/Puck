@@ -113,6 +113,28 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
             }
         }
     }
+    /// <summary>Asks a World what an operation came to, on a connection of its own: the one that ran the operation has
+    /// closed, and another operation may hold the World's lane.</summary>
+    /// <param name="attachmentId">The World the operation reached.</param>
+    /// <param name="key">The operation's id.</param>
+    /// <param name="patience">How long the World may wait for the operation's last line to settle before it answers
+    /// what it knows.</param>
+    /// <param name="cancellationToken">Cancels asking.</param>
+    /// <returns>What the World answered, whose status is <c>unknown</c> while it cannot tell, or
+    /// <see langword="null"/> when no such World runs or it did not answer.</returns>
+    public async Task<ControlResponse?> OutcomeAsync(string attachmentId, string key, TimeSpan patience, CancellationToken cancellationToken) {
+        var (path, info) = Discover().FirstOrDefault(predicate: entry => string.Equals(a: entry.Info.Id, b: attachmentId, comparisonType: StringComparison.Ordinal));
+
+        if (info is null) { return null; }
+        try {
+            using var client = await LocalControlClient.ConnectAsync(attachmentPath: path, cancellationToken: cancellationToken, clock: clock).ConfigureAwait(continueOnCapturedContext: false);
+
+            return await client.ExecuteAsync(cancellationToken: cancellationToken, command: null, key: key, operation: "outcome",
+                timeoutMilliseconds: (int)Math.Clamp(value: patience.TotalMilliseconds, min: 250d, max: ControlLimits.TimeoutMilliseconds)).ConfigureAwait(continueOnCapturedContext: false);
+        } catch (Exception error) when (IsAttachFailure(cancellationToken: cancellationToken, error: error)) {
+            return null;
+        }
+    }
 
     private static bool IsAttachFailure(Exception error, CancellationToken cancellationToken) =>
         ((error is IOException or InvalidDataException or UnauthorizedAccessException or System.Net.Sockets.SocketException or System.Text.Json.JsonException) ||

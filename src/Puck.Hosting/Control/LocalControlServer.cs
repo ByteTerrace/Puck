@@ -30,6 +30,7 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
 
     private readonly TimeProvider m_clock;
     private readonly Func<IControlSession> m_createSession;
+    private readonly ControlOutcomes m_outcomes = new();
     private readonly LocalEndpointCapability m_descriptor;
     private readonly FileStream m_descriptorFile;
 
@@ -40,7 +41,8 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
     private int m_disposed;
 
     /// <summary>Starts listening and creates a unique, user-only attachment file. The host owns this lifetime.</summary>
-    /// <param name="createSession">Creates an independent Console ingress after authentication, on a worker.</param>
+    /// <param name="createSession">Creates a connection's independent Console ingress, on a worker, when its first exec
+    /// or capture arrives.</param>
     /// <param name="clock">Drives each connection's five-second handshake deadline and each request's deadline;
     /// <see langword="null"/> is <see cref="TimeProvider.System"/>.</param>
     /// <param name="directory">The directory the attachment file is published in, where an adapter following the
@@ -136,11 +138,34 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
             );
         }
     }
+    // Answers what a keyed request of an earlier connection came to, waiting for it to settle within this request's own
+    // deadline. Unknown says the host cannot tell yet, or never could.
+    private async Task<ControlResponse> OutcomeAsync(ControlRequest request, CancellationToken token) {
+        if (m_outcomes.Find(key: request.Key!) is not { } outcome) {
+            return new(
+                request.Id,
+                "unknown",
+                $"This host owes no outcome for '{request.Key}': the request never reached it, its caller received the answer, or {ControlOutcomes.Retained} later ones replaced it.",
+                true
+            );
+        }
+        try {
+            await outcome.Settled.WaitAsync(
+                cancellationToken: token,
+                timeProvider: m_clock,
+                timeout: ConsoleControlSession.AnswerBudget(timeout: TimeSpan.FromMilliseconds(value: request.TimeoutMilliseconds))
+            ).ConfigureAwait(continueOnCapturedContext: false);
+        } catch (TimeoutException) { }
+
+        return (outcome.Read() with { Id = request.Id });
+    }
     private static bool IsConnectionError(Exception error) => (error is IOException or InvalidDataException or SocketException or OperationCanceledException or ObjectDisposedException or JsonException or UnauthorizedAccessException or ArgumentException or OverflowException);
     private async Task ServeAsync(TcpClient client) {
         using (client)
         using (var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: m_stop.Token)) {
             Task<ReadOnlyMemory<byte>?>? next = null;
+            // Opened by the first exec or capture: a connection that only asks for an outcome needs no console.
+            IControlSession? session = null;
 
             try {
                 var stream = client.GetStream();
@@ -156,8 +181,8 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
                         handshake.Token
                     ).ConfigureAwait(continueOnCapturedContext: false);
                 }
-                using var session = m_createSession();
                 var sequence = 0L;
+                string? owed = null;
 
                 next = ControlWire.ReadAsync(
                     stream,
@@ -172,7 +197,12 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
                     ) ?? throw new InvalidDataException(message: "Missing request."));
 
                     if (request.Id != checked(++sequence)) { throw new InvalidDataException(message: "Duplicate or out-of-order request ID."); }
+                    // A serial caller asks again only once it has read the answer before, which a completed write to
+                    // the socket does not prove.
+                    if (owed is not null) { m_outcomes.Received(key: owed); owed = null; }
                     var refusal = Validate(request);
+
+                    if ((refusal is null) && (request.Operation != "outcome")) { session ??= m_createSession(); }
                     using var deadline = new OperationDeadline(
                         caller: lifetime.Token,
                         timeout: ((refusal is null)
@@ -189,14 +219,25 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
                         ControlLimits.RequestBytes,
                         lifetime.Token
                     );
-                    var operation = ((refusal is null)
-                        ? ExecuteSessionAsync(
-                            session,
-                            request,
-                            deadline.Token
+                    var operation = ((refusal is not null)
+                        ? Task.FromResult(result: refusal)
+                        : ((request.Operation == "outcome")
+                            ? OutcomeAsync(
+                                request,
+                                deadline.Token
+                            )
+                            : ExecuteSessionAsync(
+                                session!,
+                                request,
+                                deadline.Token
+                            )
                         )
-                        : Task.FromResult(result: refusal)
                     );
+                    // Owed from admission: the connection can close at any moment from here on.
+                    if ((refusal is null) && (request is { Key: { } key, Operation: not "outcome" }) && (session!.Outcome is { } outcome)) {
+                        m_outcomes.Keep(key: key, outcome: outcome);
+                        owed = key;
+                    }
 
                     if (await Task.WhenAny(
                         task1: operation,
@@ -235,6 +276,7 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
             } catch (Exception error) when (IsConnectionError(error: error)) {
                 // A deadline, malformed frame, or disconnect invalidates this ingress. No uncertain action is replayed.
             } finally {
+                session?.Dispose();
                 lifetime.Cancel();
                 client.Dispose();
                 if (next is not null) {
@@ -274,7 +316,10 @@ public sealed class LocalControlServer : IAsyncDisposable, IDisposable {
         ArgumentNullException.ThrowIfNull(request);
         string? error = null;
 
-        if (request.TimeoutMilliseconds is < 1 or > ControlLimits.TimeoutMilliseconds) { error = $"Deadline must be 1..{ControlLimits.TimeoutMilliseconds} milliseconds."; } else if (request.Operation == "capture") { error = ((request.Command is not null) ? "Capture accepts no command or path." : request.Capture?.RefusalOf()); } else if (request.Operation != "exec") { error = "Unknown control operation."; } else if (request.Capture is not null) { error = "Exec takes no capture options."; } else if (
+        if (request.TimeoutMilliseconds is < 1 or > ControlLimits.TimeoutMilliseconds) { error = $"Deadline must be 1..{ControlLimits.TimeoutMilliseconds} milliseconds."; } else if (
+            (request.Key is { } key) &&
+            ((key.Length is 0 or > ControlLimits.KeyCharacters) || !key.All(predicate: static character => (char.IsAsciiLetterOrDigit(c: character) || (character == '-'))))
+        ) { error = $"A key is 1..{ControlLimits.KeyCharacters} ASCII letters, digits and hyphens."; } else if (request.Operation == "outcome") { error = (((request.Key is null) || (request.Command is not null) || (request.Capture is not null)) ? "Outcome takes the key of an earlier request and nothing else." : null); } else if (request.Operation == "capture") { error = ((request.Command is not null) ? "Capture accepts no command or path." : request.Capture?.RefusalOf()); } else if (request.Operation != "exec") { error = "Unknown control operation."; } else if (request.Capture is not null) { error = "Exec takes no capture options."; } else if (
             string.IsNullOrWhiteSpace(value: request.Command) ||
             request.Command.Contains(value: '\0')
         ) { error = "Exec requires console commands without NUL characters."; } else if (request.Command.Length > ControlLimits.CommandCharacters) { error = $"Console script exceeds {ControlLimits.CommandCharacters} characters."; } else {

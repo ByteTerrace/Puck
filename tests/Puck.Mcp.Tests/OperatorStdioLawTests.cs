@@ -69,7 +69,7 @@ public sealed class OperatorStdioLawTests {
 
             foreach (var tool in new[] { "puck_exec", "puck_capture_frame" }) {
                 Assert.Contains("world from puck_worlds", descriptions[tool]);
-                Assert.Contains("inspect state before retrying", descriptions[tool]);
+                Assert.Contains("ask again with puck_wait and the operationId before retrying", descriptions[tool]);
             }
             foreach (var tool in new[] { "puck_worlds", "puck_world_start", "puck_wait", "puck_world_stop" }) {
                 Assert.Contains("across adapter updates", descriptions[tool]);
