@@ -259,20 +259,6 @@ floorSlab(id: "floor", halfX: 16, halfZ: 16)
 
 ---
 
-## Playing with a pad
-
-View (Back) switches between play and Build. Hold a trigger to change the
-binding bar and release it to return. The letters below use the Deck layout.
-
-| Page | Controls |
-|---|---|
-| Play | Left stick moves, right stick looks. Click left to toggle run or right to fly. A jumps or rises, B descends, X dashes, Y toggles flight. RB interacts. Hold LB, aim with the right stick and release to use the wheel. |
-| Play with LT | D-pad up/down zooms in/out, right stick click resets the camera, X runs while held, View sends Select. LT + Menu toggles the console in play and Build. |
-| Play with RT | Move the cursor with the left stick. Press X to tap or hold to drag. Hold A to orbit or B to steer while moving the cursor. |
-| Build | Move and look with the sticks. B cycles pieces, A places, Menu removes. D-pad nudges, shoulders turn. Y shows the grid, X toggles snap, left stick click reverses snap while held, right stick click undoes. |
-| Build with LT | Y cycles grid mode, X aligns, left/right halves/doubles pitch, up/down nudges vertically, LB/RB shrinks/grows. |
-| Build with RT | LB/RB cycles pieces in either direction. A selects, X copies, Y takes, right stick click redoes. Move the cursor with the left stick and hold B over the history row to scrub. |
-
 ## Contexts
 
 Inputs and camera modes in Puck switch cleanly by **context** (what a seat is currently doing). Each module under [`contexts/`](contexts/) pairs a binding group with state selectors from [`contexts/modes.puck`](contexts/modes.puck):

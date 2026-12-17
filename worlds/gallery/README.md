@@ -830,8 +830,9 @@ The owner's ruling, in the plan's words: go digital. The console is one
 seamless interactive screen, like the consoles in Star Trek: The Next
 Generation: the face the buttons and panels rested on, tastefully integrated,
 in place of the three panes, the two knobs and the button. It is multi-purpose
-and will later host easter eggs. The player uses it by tapping: with a finger on a touchscreen,
-a mouse or the pad's left stick and X. Its first layout is a simple shape enumeration:
+and will later host easter eggs. The player uses it by tapping: with a real
+finger on a real touchscreen, fully diegetic, and with the mouse; keyboard and
+gamepad bindings come later. Its first layout is a simple shape enumeration:
 the player scrolls through every shape in the catalog, across every display and
 not just this station's group, and tapping one shows it on this station's
 turntable.
@@ -1437,10 +1438,9 @@ yet, and its points in the building's frame are still to be chosen.
   pointer's ray meets any console's glass, as the `$pointer:` read does, so a
   console far behind a wall under the cursor still takes the press from the
   camera's drag.
-- **The pad drives the station cursor.** Move the left stick, tap X or hold
-  it to drag, and use the d-pad to scroll. Y toggles the station command line
-  where available. A submits text, X erases, and B closes the line or leaves
-  the station.
+- **The station's pad controls are the leave buttons alone.** While a seat uses
+  a display, the pad steps back (RB, B) but does not yet drive the list; a pad
+  cursor or a focus over the list is the console's keyboard and gamepad work.
 - **Touch reaches the console through contacts.** The console's rules read the
   first pointing seat's ray and its tap channel. A touchscreen's contacts (a
   finger, a pen tip, the mouse while its button is held) carry their own phase

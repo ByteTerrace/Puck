@@ -29,7 +29,7 @@ function onFootControls() = {
         group: "play"
         page {
           id: "base"
-          label: "View Build   LT Camera   RT Pointer   LB Wheel"
+          label: "Move"
           entries [
             { id: "forward", channel: "forward", scale: 1, sources ["keyboard.w", "gamepad.dpadUp"] }
             { id: "back", channel: "forward", scale: -1, sources ["keyboard.s", "gamepad.dpadDown"] }
@@ -71,6 +71,7 @@ function onFootControls() = {
               sources ["keyboard.controlLeft", "gamepad.buttonEast"]
             }
             { id: "start", channel: "start", scale: 1, sources ["gamepad.start"] }
+            { id: "select", channel: "select", scale: 1, sources ["gamepad.back"] }
             // The context button: engage what is in reach (a terminal, a screen, a table, a craft), and leave it again.
             { id: "interact", channel: "interact", label: "Interact", scale: 1, sources ["gamepad.rightShoulder"] }
           ]

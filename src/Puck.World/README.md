@@ -693,8 +693,7 @@ neutral default of none:
   reads what the seat holds, its pitch, whether it snaps and its current
   placement.
 
-See [playing with a pad](../../worlds/standard/README.md#playing-with-a-pad)
-for the trigger pages. The build page shows on the world's own bar in the resting page's place, while
+The build page shows on the world's own bar in the resting page's place, while
 the seat's `building` cell selects the `build` group (`{state:building, 1,
 build}`). The page replaces the play page, so the movement keys nudge instead of
 walking. A seat whose principal may not mutate placements still builds; its
@@ -706,20 +705,20 @@ body. The standard starts a building seat with its grid shown and snapping on.
 | Channel | Build page | What its rule does |
 |---|---|---|
 | `build` | Back (every resting page), the wheel's Build | Builds, or stops building. |
-| `editGrid`, `editGridMode` | G, North; H, LT + North | Shows or hides the grid; steps where it draws: on every surface, on a plane following the aimed surface, on a fixed plane. |
-| `editGridFiner`, `editGridCoarser` | `-`, `=`, LT + left/right | Halves or doubles the pitch, within 1/16 m and 64 m. |
+| `editGrid`, `editGridMode` | G, North; H | Shows or hides the grid; steps where it draws: on every surface, on a plane following the aimed surface, on a fixed plane. |
+| `editGridFiner`, `editGridCoarser` | `-`, `=` | Halves or doubles the pitch, within 1/16 m and 64 m. |
 | `editSnap`, `editSnapFree` | N, West; Left Alt, left stick press (held) | Snaps on or off; snaps the other way while held. |
-| `editSnapReference` | C, LT + West | Aligns the grid to the current placement's own lattice and faces, drawn orange; again to stop. |
-| `editHoldNext`, `editHoldPrevious` | X, East or RT + RB; V or RT + LB | Steps through the creations the world places. |
-| `editPick` | B, RT + West | Holds the aimed placement's creation as it stands. |
+| `editSnapReference` | C | Aligns the grid to the current placement's own lattice and faces, drawn orange; again to stop. |
+| `editHoldNext`, `editHoldPrevious` | X, East; V | Steps through the creations the world places. |
+| `editPick` | B | Holds the aimed placement's creation as it stands. |
 | `editPlace` | Enter, South | Puts down what the seat holds where its ghost stands (holding nothing, a copy of its current placement); it becomes the current placement. |
-| `editRemove`, `editTake` | Backspace, Start; T, RT + North | Removes the aimed placement; take also holds it, so placing it again moves it. |
-| `editSelect` | Tab, RT + South | Makes the aimed placement the current one. |
-| `editNudge*` | WASD, R, F, d-pad, LT + up/down | Moves the current placement by whole grid steps, along the reference's axes while aligned. |
+| `editRemove`, `editTake` | Backspace, Start; T | Removes the aimed placement; take also holds it, so placing it again moves it. |
+| `editSelect` | Tab | Makes the aimed placement the current one. |
+| `editNudge*` | WASD, R, F, d-pad | Moves the current placement by whole grid steps, along the reference's axes while aligned. |
 | `editTurnLeft`, `editTurnRight` | Q, E, shoulders | Turns what the seat holds, else its current placement, by whole angle steps. |
-| `editScaleDown`, `editScaleUp` | K, L, LT + LB/RB | Scales what the seat holds, else its current placement about its base, by whole grid steps. |
-| `world.undo`, `world.redo` (commands) | Z, Y, right stick press (undo), RT + right stick press (redo) | Takes back the seat's last edit, or puts it back. |
-| `world.history.drag` (command) | Left mouse button, RT + East with the left stick | Held over the scrubber row, seeks to the tick under the pointer. |
+| `editScaleDown`, `editScaleUp` | K, L | Scales what the seat holds, else its current placement about its base, by whole grid steps. |
+| `world.undo`, `world.redo` (commands) | Z, Y, right stick press (undo) | Takes back the seat's last edit, or puts it back. |
+| `world.history.drag` (command) | Left mouse button | Held over the scrubber row, seeks to the tick under the pointer. |
 
 A console or script presses a channel for a seat's body with `body.press
 <channel>`. The editing rules (place, remove, take, nudge, turn, scale) land at
@@ -1930,7 +1929,7 @@ destination as `input:<destination>`. The mapping and its laws are described in
 The seat cursor accepts OS input and two binding destinations. A held
 `player.pointer.move` axis moves it within the seat viewport. A held
 `player.pointer.press` drives the same primary contact and drag capture as
-a mouse button. Pair it with the action a surface reads, such as `tap`.
+a mouse button. The surface action is independent of capture.
 On a windowed host, `WorldPointerRayCapture` casts the seat cursor through its
 seat's camera each frame and holds the two commands on that seat's lane, the
 seat folds them into its intent's `SourceRay`, and a rule reads the mapped hit

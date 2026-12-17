@@ -297,11 +297,6 @@ little-endian sensor words and the converted acceleration in g and angular
 velocity in rad/s. This lets a player or developer compare signs with a known
 movement during ordinary play. No button history or controller serial is recorded.
 
-The [standard controls](../../worlds/standard/README.md#playing-with-a-pad)
-use the virtual pad alone, including the editor and the pointer. Steam may
-send additional keys or mouse events from the trackpads or rear buttons.
-Puck requires no template or per-game setup.
-
 ### Motion fusion
 
 The motion-capable parsers map their sensor frames to one right-handed frame

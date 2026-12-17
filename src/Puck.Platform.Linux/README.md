@@ -28,8 +28,7 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
   `EvdevGamepadSource` (Xbox pads, Steam's virtual pads and any pad the kernel maps
   as a gamepad). `LinuxGamepadRule` gives each physical controller one path and
   says what may be written to it; `LinuxGamepadDirectory` keeps its plan current
-  from inotify and Steam's files. Steam's ordinary virtual pad covers the standard
-  controls. The rule and the Deck's shared motion path are in
+  from inotify and Steam's files. The rule and the Deck's shared motion path are in
   [Device input](../../docs/reference/input.md#linux-one-path-for-each-controller).
 - **Precise waiting**—`LinuxPrecisionWaiter`, a `clock_nanosleep` on
   `CLOCK_MONOTONIC` behind `Puck.Abstractions.Pacing.IPrecisionWaiter`

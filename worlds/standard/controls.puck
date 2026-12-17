@@ -93,8 +93,6 @@ icons {
 
     // Pad buttons: the Xbox letters by default, with the PlayStation shapes, the Switch's swapped letters and the Steam
     // Deck's shoulder names.
-    { name: "pad.ls", label: "LS" }
-    { name: "pad.rs", label: "RS" }
     { name: "pad.a", label: "A" }
     { name: "pad.b", label: "B" }
     { name: "pad.x", label: "X" }
@@ -129,13 +127,6 @@ icons {
     { name: "arrow.right", glyph { font: mono, glyph: "U+2192" } }
 
     // Actions.
-    { name: "act.zoomIn", label: "Z+" }
-    { name: "act.zoomOut", label: "Z-" }
-    { name: "act.reset", label: "RC" }
-    { name: "act.pointer", label: "PT" }
-    { name: "act.play", label: "GO" }
-    { name: "act.start", label: "ST" }
-    { name: "act.select", label: "SL" }
     { name: "act.move", glyph { font: mono, glyph: "U+2295" } }
     { name: "act.look", glyph { font: mono, glyph: "U+25CE" } }
     { name: "act.orbit", glyph { font: mono, glyph: "U+25CC" } }
@@ -242,8 +233,6 @@ icons {
         { family: "SwitchPro", icon: "pad.r" }
       ]
     }
-    { source: "gamepad.leftStick", icon: "pad.ls" }
-    { source: "gamepad.rightStick", icon: "pad.rs" }
     { source: "gamepad.leftStickPress", icon: "pad.l3" }
     { source: "gamepad.rightStickPress", icon: "pad.r3" }
     {
@@ -272,21 +261,6 @@ state {
       back = "arrow.down"
       left = "arrow.left"
       right = "arrow.right"
-      zoomIn = "act.zoomIn"
-      zoomOut = "act.zoomOut"
-      cameraReset = "act.reset"
-      recenter = "act.reset"
-      console = "act.console"
-      terminalConsole = "act.console"
-      terminalConsoleClose = "act.cancel"
-      terminalEnter = "act.confirm"
-      terminalErase = "arrow.left"
-      scrollUp = "arrow.up"
-      scrollDown = "arrow.down"
-      point = "act.pointer"
-      start = "act.start"
-      select = "act.select"
-      play = "act.play"
       move = "act.move"
       look = "act.look"
       orbit = "act.orbit"
@@ -334,7 +308,7 @@ state {
 bindingOverlays [
   // The bar: the plates every page shows on, whichever context's page is active. It is the first row, which is where
   // a world's bar is read from, and binds nothing itself. One bank a page: Move (the resting page, and whichever
-  // context's page takes its place), View on the left trigger, Pointer on the right trigger.
+  // context's page takes its place), View on the left trigger, Debug on the right trigger.
   {
     id: "bar"
     document {
@@ -347,7 +321,7 @@ bindingOverlays [
       banks [
         { id: "move", pageId: "base", alpha: 0.5, activeAlpha: 1 }
         { id: "view", pageId: "pad-lt", alpha: 0.5, activeAlpha: 1 }
-        { id: "pointer", pageId: "pad-rt", alpha: 0.5, activeAlpha: 1 }
+        { id: "debug", pageId: "pad-rt", alpha: 0.5, activeAlpha: 1 }
       ]
       iconRow: "state.barIcons"
       // The modifier row on the anchor line lights the page-holding triggers (the two the pad-pages row declares) held, and
@@ -367,8 +341,6 @@ bindingOverlays [
           anchor { edge: Bottom, inset: 4.8888889 }
           tables {
             left [
-              { source: "gamepad.leftStick", x: -6.6, y: 0, badge [-1, 0] }
-              { source: "gamepad.back", x: -5.5, y: -1, badge [-1, -1] }
               { source: "gamepad.dpadUp", x: -4.333333, y: 1, badge [0, 1] }
               { source: "gamepad.dpadRight", x: -3.333333, y: 0, badge [1, 0] }
               { source: "gamepad.dpadDown", x: -4.333333, y: -1, badge [0, -1] }
@@ -377,8 +349,6 @@ bindingOverlays [
               { source: "gamepad.leftStickPress", x: -4.333333, y: 0, badge [-1, 1] }
             ]
             right [
-              { source: "gamepad.rightStick", x: 6.6, y: 0, badge [1, 0] }
-              { source: "gamepad.start", x: 5.5, y: -1, badge [1, -1] }
               { source: "gamepad.buttonNorth", x: 4.333333, y: 1, badge [0, 1] }
               { source: "gamepad.buttonWest", x: 3.333333, y: 0, badge [-1, 0] }
               { source: "gamepad.buttonSouth", x: 4.333333, y: -1, badge [0, -1] }
@@ -397,7 +367,7 @@ bindingOverlays [
               pieces [{ table: "left", at [1, 2] }, { table: "right", at [-1, 2] }]
               anchor { edge: Bottom, inset: 1.8888889 }
             }
-            pointer {
+            debug {
               pieces [{ table: "left", at [-2, 2] }, { table: "right", at [2, 2] }]
               anchor { edge: Bottom, inset: 1.8888889 }
             }
@@ -410,10 +380,6 @@ bindingOverlays [
           anchor { edge: Bottom, inset: 3.35 }
           tables {
             strip [
-              { source: "gamepad.leftStick", x: -7.5, y: 0 }
-              { source: "gamepad.back", x: -6.5, y: 0 }
-              { source: "gamepad.start", x: 6.5, y: 0 }
-              { source: "gamepad.rightStick", x: 7.5, y: 0 }
               { source: "gamepad.dpadUp", x: -5.5, y: 0 }
               { source: "gamepad.dpadRight", x: -4.5, y: 0 }
               { source: "gamepad.dpadDown", x: -3.5, y: 0 }
@@ -428,10 +394,6 @@ bindingOverlays [
               { source: "gamepad.rightStickPress", x: 5.5, y: 0 }
             ]
             column [
-              { source: "gamepad.leftStick", x: 0, y: 7.5 }
-              { source: "gamepad.back", x: 0, y: 6.5 }
-              { source: "gamepad.start", x: 0, y: -6.5 }
-              { source: "gamepad.rightStick", x: 0, y: -7.5 }
               { source: "gamepad.dpadUp", x: 0, y: 5.5 }
               { source: "gamepad.dpadRight", x: 0, y: 4.5 }
               { source: "gamepad.dpadDown", x: 0, y: 3.5 }
@@ -449,7 +411,7 @@ bindingOverlays [
           banks {
             move { pieces [{ table: "strip" }], anchor { edge: Bottom, inset: 0.75 } }
             view { pieces [{ table: "column" }], anchor { edge: Left, inset: 0.75 } }
-            pointer { pieces [{ table: "column" }], anchor { edge: Right, inset: 0.75 } }
+            debug { pieces [{ table: "column" }], anchor { edge: Right, inset: 0.75 } }
           }
         }
 
@@ -467,7 +429,7 @@ bindingOverlays [
   // toggle is the editor's (editor.puck's `build` toggle), and the wheel's Build sector is another door to it. While it
   // is open the d-pad steps its ring, Up to the next and Down to the previous, and the mouse wheel steps it too, in
   // place of the resting page's zoom. The page is the wheel's own mechanism (select, commit, step), not a bind of the
-  // game. Left and right give single scroll steps.
+  // game: it stays while every modifier page below is empty.
   {
     id: "play-wheel"
     document {
@@ -483,8 +445,6 @@ bindingOverlays [
             label: "Wheel"
             entries [
               { command: "player.wheel.scroll", sources ["mouse.wheel"] }
-              { command: "player.wheel.scroll", activateOn: Started, value { kind: "Axis2D", raw [0, 1, 0, 0] }, sources: padRight }
-              { command: "player.wheel.scroll", activateOn: Started, value { kind: "Axis2D", raw [0, -1, 0, 0] }, sources: padLeft }
               {
                 command: "player.wheel.select"
                 sources ["gamepad.rightStick"]
@@ -516,8 +476,9 @@ bindingOverlays [
     }
   }
 
-  // The editor uses View on every resting page. Select moves to the camera page.
-  // The pointer page leaves the right thumb free to hold a drag while the left moves the cursor.
+  // The shared trigger pages: the left trigger holds View and the right trigger holds Debug. Both are defined and empty,
+  // blank for the binds the standard's authors fill in. A page inherits `base`, so the sticks and the movement keys keep
+  // working while it is held.
   {
     id: "pad-pages"
     document {
@@ -530,15 +491,8 @@ bindingOverlays [
           page {
             id: "pad-lt"
             inherits: "base"
-            label: "Up/Down Zoom  R3 Reset  X Run  Menu Console"
-            entries [
-              { id: "run", label: "Run", channel: "run", scale: 1, sources: padWest }
-              { id: "zoomIn", label: "Zoom in", command: "player.camera.boom", activateOn: Started, value { kind: "Axis2D", raw [0, 1, 0, 0] }, sources: padUp }
-              { id: "zoomOut", label: "Zoom out", command: "player.camera.boom", activateOn: Started, value { kind: "Axis2D", raw [0, -1, 0, 0] }, sources: padDown }
-              { id: "cameraReset", label: "Reset", command: "player.camera.reset", activateOn: Started, sources: padRightStick }
-              { id: "select", label: "Select", channel: "select", scale: 1, sources ["gamepad.back"] }
-              { id: "console", label: "Console", command: "console", activateOn: Started, sources ["gamepad.start"] }
-            ]
+            label: "View"
+            entries []
           }
         }
         {
@@ -547,14 +501,8 @@ bindingOverlays [
           page {
             id: "pad-rt"
             inherits: "base"
-            label: "LS Point   X Tap/drag   A Orbit   B Steer"
-            entries [
-              { id: "point", label: "Point", command: "player.pointer.move", sources ["gamepad.leftStick"] }
-              { id: "tap", label: "Tap", channel: "tap", scale: 1, sources: padWest }
-              { id: "press", command: "player.pointer.press", sources: padWest }
-              { id: "orbit", label: "Orbit", command: "player.orbit", sources: padSouth }
-              { id: "steer", label: "Steer", command: "player.steer", sources: padEast }
-            ]
+            label: "Debug"
+            entries []
           }
         }
       ]
