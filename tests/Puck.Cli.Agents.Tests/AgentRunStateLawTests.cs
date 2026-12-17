@@ -372,6 +372,7 @@ public sealed class AgentRunStateLawTests {
 
         Assert.NotEqual(expected: 0, actual: exitCode);
         Assert.Null(@object: store.Process(id: "lane", turn: 1));
+        Assert.Null(@object: store.Summary(id: "lane", turn: 1));
         Assert.Equal(expected: AgentEndReason.Stopped, actual: store.End(id: "lane", turn: 1)?.Reason);
         Assert.Contains(expectedSubstring: "the turn ended (stopped) before its agent started; it is not started.", actualString: File.ReadAllText(path: store.SupervisorLogOf(id: "lane", turn: 1)), comparisonType: StringComparison.Ordinal);
     }

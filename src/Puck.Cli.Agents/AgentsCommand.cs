@@ -79,7 +79,7 @@ public static class AgentsCommand {
 
             foreach (var name in (result.GetValue(option: cliOption) ?? [])) {
                 if (AgentCli.Named(name: name) is not { } cli) { return CliExit.Refuse(verb: $"{Verb} probe", what: "--cli", why: AgentRefusals.UnknownCli(name: name)); }
-                clis.Add(item: cli);
+                if (!clis.Contains(item: cli)) { clis.Add(item: cli); }
             }
             var checkout = Environment.CurrentDirectory;
             var report = await AgentProbe.ReadAsync(
@@ -405,7 +405,8 @@ public static class AgentsCommand {
             var next = runs.Store.Relay(id: id)?.Next;
             var deadline = (clock.GetUtcNow() + NextLegLaunch);
 
-            while ((next is not null) && (runs.Store.LastTurn(id: next) == 0) && (runs.Store.RelayHold(id: id) is null) && (clock.GetUtcNow() < deadline)) {
+            while ((next is not null) && ((runs.Store.Run(id: next)?.RelayOf != id) || (runs.Store.LastTurn(id: next) == 0)) &&
+                (runs.Store.RelayHold(id: id) is null) && (clock.GetUtcNow() < deadline)) {
                 await Task.Delay(cancellationToken: cancellationToken, delay: NextLegPoll, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
             }
             var started = (((next is not null) && (runs.Store.Run(id: next)?.RelayOf == id) && (runs.Store.LastTurn(id: next) > 0))

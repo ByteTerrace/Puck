@@ -94,37 +94,37 @@ public static class AgentSupervisor {
         public void Note(string text) => log.WriteLine(value: $"{clock.GetUtcNow():O} {text}");
 
         public async Task<AgentEndRecord?> RunAsync() {
-            AgentEndRecord? end;
+            // `stop` may end a turn while it is still being launched, before there is a process to end: a turn already ended
+            // is not started and publishes no summary.
+            if (store.End(id: id, turn: turn) is { } ended) {
+                Note(text: $"the turn ended ({AgentText.Name(reason: ended.Reason)}) before its agent started; it is not started.");
+                return null;
+            }
+            if ((store.Run(id: id) is not { } run) || (store.Turn(id: id, turn: turn) is not { } launch)) {
+                return NotStarted(detail: "the run's record or the turn's claim is missing.");
+            }
+            AgentEndRecord end;
 
             using (var publishing = new CancellationTokenSource()) {
                 var publisher = PublishAsync(cancellationToken: publishing.Token);
 
                 try {
-                    end = await RunTurnAsync().ConfigureAwait(continueOnCapturedContext: false);
+                    end = await RunTurnAsync(launch: launch, run: run).ConfigureAwait(continueOnCapturedContext: false);
                 } finally {
                     await publishing.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
                     await publisher.ConfigureAwait(continueOnCapturedContext: false);
                 }
             }
-            if (end is null) { return null; }
             // The summary is whole before the end is recorded, so a reader that sees the end reads no stream; and the job is
             // closed first, since an outside relay request can fire as soon as the end is visible.
             PublishNow();
-            var worktree = store.Run(id: id)?.Worktree;
-            var head = ((worktree is null) ? null : await AgentGit.HeadAsync(cancellationToken: CancellationToken.None, worktree: worktree).ConfigureAwait(continueOnCapturedContext: false));
+            var head = await AgentGit.HeadAsync(cancellationToken: CancellationToken.None, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
 
             return end with { EndCommit = head };
         }
 
-        // Runs the turn's CLI to its end: the end to record, or null for a turn that ended before its agent started.
-        private async Task<AgentEndRecord?> RunTurnAsync() {
-            // `stop` may end a turn while it is still being launched, before there is a process to end: a turn already ended
-            // is not started.
-            if (store.End(id: id, turn: turn) is { } ended) {
-                Note(text: $"the turn ended ({AgentText.Name(reason: ended.Reason)}) before its agent started; it is not started.");
-                return null;
-            }
-            if ((store.Run(id: id) is not { } run) || (store.Turn(id: id, turn: turn) is not { } launch)) { return NotStarted(detail: "the run's record or the turn's claim is missing."); }
+        // Runs the turn's CLI to its end.
+        private async Task<AgentEndRecord> RunTurnAsync(AgentRunRecord run, AgentTurnRecord launch) {
             var cli = run.Cli;
             string prompt;
             string executable;
@@ -188,7 +188,7 @@ public static class AgentSupervisor {
                 var expiry = Task.Delay(cancellationToken: waits.Token, delay: limit, timeProvider: clock);
                 var linger = LingerAsync(finished: finished.Task, cancellationToken: waits.Token);
 
-                if (await Task.WhenAny(task1: exit, task2: Task.WhenAny(task1: expiry, task2: linger)).ConfigureAwait(continueOnCapturedContext: false) != exit) {
+                if (await Task.WhenAny(exit, expiry, linger).ConfigureAwait(continueOnCapturedContext: false) != exit) {
                     timedOut = expiry.IsCompletedSuccessfully;
                     lingered = !timedOut;
                     Note(text: (timedOut
