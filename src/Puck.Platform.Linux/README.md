@@ -22,7 +22,10 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
   placement (`*.Placement`): the X11 window sizes and moves through
   `ConfigureWindow` and centres on its root screen; the Wayland window takes a
   size and refuses `move` and `center`, since xdg-shell gives a client no
-  position to set. Neither has a fullscreen mode.
+  position to set. The X11 window opens within its screen, and at its screen's
+  size, asking for EWMH fullscreen, when it starts fullscreen or runs under
+  Gamescope (`LinuxWindowExtent`), where a window of another size is scaled
+  down between bars; the Wayland window has no fullscreen mode.
 - **Gamepads**—`LinuxInputTransports` builds the gamepad manager over two
   sources: `LinuxHidDeviceSource` (`hidraw`, for the engine's own parsers) and
   `EvdevGamepadSource` (Xbox pads, Steam's virtual pads and any pad the kernel maps

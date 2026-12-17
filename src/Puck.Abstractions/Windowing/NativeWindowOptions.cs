@@ -31,7 +31,8 @@ public sealed class NativeWindowOptions {
     /// icon resource. Best-effort: only the Win32 backend honors it today. Defaults to
     /// <see langword="null"/>.</summary>
     public string? IconPath { get; set; }
-    /// <summary>Whether the window enters borderless fullscreen when first shown. Best-effort: only the Win32 backend
-    /// honors it today (Alt+Enter toggles it thereafter). Defaults to <see langword="false"/>.</summary>
+    /// <summary>Whether the window enters borderless fullscreen when first shown. Best-effort: the Win32 backend honors it
+    /// (Alt+Enter toggles it thereafter), and the X11 backend opens at its screen's size and asks its window manager for
+    /// fullscreen, as it does under Gamescope whatever this reads. Defaults to <see langword="false"/>.</summary>
     public bool StartFullscreen { get; set; }
 }

@@ -2,6 +2,7 @@ using System.Numerics;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Extensions.Options;
+using Puck.Abstractions;
 using Puck.Commands;
 using Puck.Input;
 using Puck.Platform.Linux.Interop;
@@ -85,8 +86,6 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         ArgumentNullException.ThrowIfNull(options);
 
         m_options = options.Value;
-        Width = m_options.Width;
-        Height = m_options.Height;
 
         m_connection = Xcb.xcb_connect(
             displayName: 0,
@@ -125,18 +124,26 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             ofs: 32,
             ptr: screen
         ));
+        // The display decides beside the host: under Gamescope, or asked to start fullscreen, the window takes its screen
+        // (LinuxWindowExtent).
+        var fills = (m_options.StartFullscreen || LinuxWindowExtent.InGamescope(environment: Environment.GetEnvironmentVariable));
+        (Width, Height) = LinuxWindowExtent.Fit(fills: fills, height: m_options.Height, screenHeight: m_screenHeight, screenWidth: m_screenWidth, width: m_options.Width);
+
+        if ((Width != m_options.Width) || (Height != m_options.Height)) {
+            EngineDiagnostics.For(source: "Puck.Platform.Linux")?.WriteLine(value: $"[window] {Width}x{Height}, {(fills ? "filling" : "within")} its {m_screenWidth}x{m_screenHeight} screen{(fills && !m_options.StartFullscreen ? " under Gamescope" : string.Empty)}; the host asked for {m_options.Width}x{m_options.Height}");
+        }
 
         m_window = Xcb.xcb_generate_id(connection: m_connection);
         _ = Xcb.xcb_create_window(
             borderWidth: 0,
             connection: m_connection,
             depth: XcbCopyFromParent,
-            height: ((ushort)m_options.Height),
+            height: ((ushort)Height),
             parent: rootWindow,
             valueList: [0u, (XcbEventMaskExposure | XcbEventMaskKeyPress | XcbEventMaskKeyRelease | XcbEventMaskButtonPress | XcbEventMaskButtonRelease | XcbEventMaskPointerMotion | XcbEventMaskStructureNotify | XcbEventMaskFocusChange)],
             valueMask: XcbCwBackPixel | XcbCwEventMask,
             visual: rootVisual,
-            width: ((ushort)m_options.Width),
+            width: ((ushort)Width),
             windowClass: XcbWindowClassInputOutput,
             windowId: m_window,
             x: 0,
@@ -144,6 +151,7 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         );
 
         ApplyTitle();
+        if (fills) { RequestFullscreen(); }
         m_deleteWindowAtom = RegisterDeleteWindowProtocol();
         SelectTouch();
         _ = Xcb.xcb_flush(connection: m_connection);
@@ -484,6 +492,27 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         }
 
         EmitKey(isDown: false, keycode: pendingKeycode, state: 0);
+    }
+    // Asks the window manager, before the window maps, to show it fullscreen (EWMH's _NET_WM_STATE_FULLSCREEN), which
+    // Gamescope answers by sizing a game's window to its screen.
+    private void RequestFullscreen() {
+        var stateAtom = InternAtom(name: "_NET_WM_STATE");
+        var fullscreenAtom = InternAtom(name: "_NET_WM_STATE_FULLSCREEN");
+
+        if ((stateAtom == 0) || (fullscreenAtom == 0)) {
+            return;
+        }
+
+        _ = Xcb.xcb_change_property_atom(
+            connection: m_connection,
+            data: [fullscreenAtom],
+            dataLength: 1,
+            format: 32,
+            mode: XcbPropModeReplace,
+            property: stateAtom,
+            type: XcbAtomAtom,
+            windowId: m_window
+        );
     }
     private uint RegisterDeleteWindowProtocol() {
         var protocolsAtom = InternAtom(name: "WM_PROTOCOLS");
