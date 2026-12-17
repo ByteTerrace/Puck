@@ -14,6 +14,7 @@ namespace Puck.Cli.Runs.Tests;
 /// World writes; and the reproduce report counts pixels and names a pose mismatch.
 /// </summary>
 public sealed class MotionLawTests {
+    // Synthetic scenarios and transcripts give each reset, pose and capture a known tick.
     private const string Valid = """
         {
           "schema": "puck.motion.scenarios.v1",

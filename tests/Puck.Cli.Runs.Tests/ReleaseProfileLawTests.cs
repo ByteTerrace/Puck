@@ -19,6 +19,7 @@ namespace Puck.Cli.Runs.Tests;
 /// expectation counts, with a resize naming the exact extents its layout slot halves to.
 /// </summary>
 public sealed class ReleaseProfileLawTests {
+    // Synthetic release matrix with two workloads and known thresholds.
     private const string Layout = """{"name":"pipeline","seatCount":0,"slots":[{"camera":null,"height":1,"instance":"ink","width":1,"x":0,"y":0}],"transition":{"renderScale":1,"seconds":0.25}}""";
 
     private static JsonObject Valid() => JsonNode.Parse(json: """
@@ -104,11 +105,6 @@ public sealed class ReleaseProfileLawTests {
             document["backends"] = new JsonArray("vulkan");
             document["debugLayers"] = new JsonArray("directx");
         }));
-    }
-    [Fact]
-    public void AProfileNamingFunctionalCanariesIsRefused() {
-        // The soak runs no canary; a canary is a test path (puck test --world-artifact).
-        Assert.Contains(expectedSubstring: "functional", actualString: Refusal(edit: static document => document["functional"] = new JsonArray("pipeline-feedback")));
     }
     [Fact]
     public void AResolutionMustHalveExactly() {

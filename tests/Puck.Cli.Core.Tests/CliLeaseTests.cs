@@ -124,6 +124,10 @@ public sealed class CliLeaseTests : IDisposable {
         await clock.WhenArmedAsync(count: 1, ct: Token, dueTime: tick);
         Assert.False(waiting.IsCompleted);
         Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.child")));
+        // The waiter re-routed to the lease itself and left no ticket queued for the child it never took.
+        var childQueue = Path.Combine(path1: m_root, path2: "gpu.child.queue");
+
+        Assert.False(Directory.Exists(path: childQueue) && Directory.EnumerateFileSystemEntries(path: childQueue).Any());
         other.Dispose();
         clock.Advance(by: tick);
         using var granted = await waiting.WaitAsync(cancellationToken: Token);
@@ -331,7 +335,9 @@ public sealed class CliLeaseTests : IDisposable {
         using var reader = new FileStream(path: Path.Combine(path1: m_root, path2: "gpu/holder"), mode: FileMode.Open, access: FileAccess.Read, share: FileShare.ReadWrite);
 
         first.Dispose();
-        using var second = await Take();
+        using var second = await Take(holder: "second");
+
+        Assert.Equal(expected: "second", actual: File.ReadAllLines(path: Path.Combine(path1: m_root, path2: "gpu/holder"))[0]);
     }
     [Fact]
     public async Task WaitersAreAdmittedInArrivalOrderAndAReacquiringHolderQueuesBehindThem() {

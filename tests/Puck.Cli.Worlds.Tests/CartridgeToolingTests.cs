@@ -4,11 +4,11 @@ using Puck.Cli.Transpiler;
 using Puck.GamingBricks.Forge;
 using Puck.GamingBricks.Transpiler;
 using Puck.Testing;
-using Puck.World.Transpiler.Lsp;
 using Xunit;
 
 namespace Puck.Cli.Worlds.Tests;
 
+// Synthetic cartridges exercise schema dispatch and validation in an unsaved LSP buffer.
 public sealed class CartridgeToolingTests {
     private static string Source(string target) => CartridgeDecompiler.Decompile(document: JsonNode.Parse(CartridgeDocuments.Canonicalize(document: CartridgeDocuments.Create(
         target: target,
@@ -97,10 +97,7 @@ public sealed class CartridgeToolingTests {
         using var output = new MemoryStream();
         // The server `puck lsp` builds: a source's declared schema selects its vocabulary, and a vocabulary other
         // than the world's is diagnosed by the dispatcher.
-        var server = new PuckLanguageServer(
-            diagnoseDocument: CartridgeLanguageServices.Diagnose,
-            vocabularyResolver: Puck.Cli.Format.CliVocabularyResolver.Instance
-        );
+        var server = LspCommand.CreateServer();
 
         await server.RunAsync(
             cancellationToken: TestContext.Current.CancellationToken,
@@ -115,7 +112,15 @@ public sealed class CartridgeToolingTests {
         );
         Assert.Contains(
             actualString: messages,
+            expectedSubstring: "PUCK030"
+        );
+        Assert.Contains(
+            actualString: messages,
             expectedSubstring: "initial"
+        );
+        Assert.Matches(
+            "\"line\":[1-9][0-9]*",
+            messages
         );
         Assert.DoesNotContain(
             actualString: messages,

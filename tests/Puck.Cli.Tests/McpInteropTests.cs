@@ -174,7 +174,7 @@ public sealed class McpInteropTests {
             "puck_world_start",
             new Dictionary<string, object?> { ["checkout"] = directory.RootPath, ["windowed"] = false },
             cancellationToken: Token
-        );
+        ).AsTask().WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
         Assert.True(condition: result.IsError);
         Assert.Contains(expectedSubstring: "is not a checkout of this repository", actualString: result.StructuredContent!.Value.GetProperty(propertyName: "output").GetString());

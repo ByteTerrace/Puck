@@ -113,13 +113,16 @@ public sealed class EmittedNameLawTests {
         Assert.DoesNotContain(collection: report, expected: "bar.world.json");
         Assert.Equal(actual: ShippedDocumentId(directory: directory, name: "foo.world.json"), expected: "foo");
     }
-    /// <summary>A source of another stem declaring a name beside the document of that name makes two claims to it,
-    /// and only a source beside the document of its own exact stem wins, so both places refuse the pair by name.</summary>
-    [Fact]
-    public void ASourceOfAnotherStemBesideTheDocumentOfItsNameIsRefusedInBothPlaces() {
+    /// <summary>A source of another stem or differing only in case declaring a name beside the document of that name
+    /// makes two claims to it, and only a source beside the document of its own exact stem wins, so both places refuse
+    /// the pair by name.</summary>
+    [InlineData("bar.puck")]
+    [InlineData("Foo.puck")]
+    [Theory]
+    public void ASourceWhoseStemIsNotTheExactNameBesideTheDocumentOfItsNameIsRefusedInBothPlaces(string fileName) {
         using var directory = new TemporaryDirectory();
 
-        directory.WriteText(name: "worlds/bar.puck", text: (Module + "world foo = room(1)\n"));
+        directory.WriteText(name: $"worlds/{fileName}", text: (Module + "world foo = room(1)\n"));
         directory.WriteText(name: "worlds/foo.world.json", text: Authored);
 
         var (composed, _, reason) = ComposeFoo(tree: directory.PathOf(name: "worlds"));
@@ -193,24 +196,23 @@ public sealed class EmittedNameLawTests {
         Assert.Equal(actual: indexed, expected: lowered);
         Assert.Equal(actual: indexed, expected: compilation.DocumentNames(sourcePath: path));
     }
-    /// <summary>A source whose file stem differs only in case from the name it emits is not that name's own source, so
-    /// beside the document of that name both carry it, and both places refuse the pair by name.</summary>
     [Fact]
-    public void ACaseVariantSourceBesideTheDocumentItEmitsIsRefusedInBothPlaces() {
+    public void TheIndexReadsMultiWorldCompositionsAsLowered() {
+        // Synthetic fixture: exercises WorldSourceIndex on a multi-world composition (absent from TrackedSources).
         using var directory = new TemporaryDirectory();
+        var path = directory.WriteText(name: "estate.puck", text: (Module + "entry world north = room(1)\nworld south = room(2)\n"));
+        var compilation = WorldCompileSession.Shared.CompileFile(
+            allowMultiple: true,
+            cancellationToken: TestContext.Current.CancellationToken,
+            path: path
+        );
 
-        directory.WriteText(name: "worlds/Foo.puck", text: (Module + "world foo = room(1)\n"));
-        directory.WriteText(name: "worlds/foo.world.json", text: Authored);
+        Assert.True(condition: compilation.Success, userMessage: compilation.Diagnostics.FormatReport(filePath: path));
+        Assert.Equal(expected: 2, actual: compilation.Worlds.Count);
+        var lowered = compilation.Worlds.Select(selector: static world => world.Name).ToArray();
+        var indexed = WorldSourceIndex.Claims(directory: directory.RootPath).Single().Names;
 
-        var (composed, _, reason) = ComposeFoo(tree: directory.PathOf(name: "worlds"));
-
-        Assert.False(condition: composed);
-        Assert.Contains(actualString: reason, expectedSubstring: Refusal);
-
-        var (exitCode, log, report) = CompileTree(directory: directory);
-
-        Assert.Equal(actual: exitCode, expected: 1);
-        Assert.Contains(actualString: log, expectedSubstring: Refusal);
-        Assert.Empty(collection: report);
+        Assert.Equal(expected: lowered, actual: indexed);
+        Assert.Equal(expected: compilation.DocumentNames(sourcePath: path), actual: indexed);
     }
 }

@@ -95,6 +95,8 @@ public sealed class McpAdversarialTests {
     // An output filter narrows each answer's text and never what the command did: selected lines, lines containing a text,
     // the fields of a key=value answer, and a byte cap that ends in an explicit mark and sets truncated.
     [InlineData("""{"command":"tick=7 hash=ab yaw=3","fields":["tick","yaw"]}""", "tick=7 yaw=3", false)]
+    [InlineData("""{"command":"one\ntwo\nthree","lines":"-2"}""", "one\ntwo", false)]
+    [InlineData("""{"command":"one\ntwo\nthree","lines":"3-"}""", "three", false)]
     [InlineData("""{"command":"one\ntwo\nthree","lines":"2-3"}""", "two\nthree", false)]
     [InlineData("""{"command":"one\ntwo\nthree","match":"TW"}""", "two", false)]
     [InlineData("""{"command":"{\"a\":{\"keep\":1,\"drop\":2},\"b\":[{\"keep\":3,\"x\":4}]}","fields":["keep"]}""", "", true)]
@@ -115,8 +117,19 @@ public sealed class McpAdversarialTests {
         } else {
             var text = answer.GetProperty(propertyName: "output").GetString()!;
 
-            Assert.Contains(expectedSubstring: expected, actualString: text);
-            Assert.Equal(expected: expected.StartsWith(value: "truncated"), actual: answer.TryGetProperty(propertyName: "truncated", value: out var truncated) && truncated.GetBoolean());
+            var cut = answer.TryGetProperty(propertyName: "truncated", value: out var truncated) && truncated.GetBoolean();
+
+            if (expected.StartsWith(value: "truncated", comparisonType: StringComparison.Ordinal)) {
+                Assert.True(condition: cut);
+                Assert.InRange(actual: System.Text.Encoding.UTF8.GetByteCount(s: text), low: 1, high: 256);
+                Assert.Contains(expectedSubstring: expected, actualString: text);
+            } else {
+                Assert.False(condition: cut);
+                // The scripted session echoes the command. A filter that returns the whole echo also contains the match.
+                var kept = text.Split(separator: '\n').TakeWhile(predicate: static line => !line.StartsWith(value: "[puck_exec:", comparisonType: StringComparison.Ordinal));
+
+                Assert.Equal(expected: expected, actual: string.Join(separator: '\n', values: kept));
+            }
         }
     }
     // Law: stdin ends the adapter cleanly only at a well-formed EOF. Every input fault fails the adapter with its cause

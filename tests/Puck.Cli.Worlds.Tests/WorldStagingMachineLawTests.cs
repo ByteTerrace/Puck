@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Puck.Cli.Worlds.Tests;
 
+// Synthetic worlds reuse folder names to expose collisions in staged machine content.
 /// <summary>A staged world's machine configuration names its content where it lands: the content path a cabinet
 /// authors beside its source is relocated to the staged document, as its fonts and asset rows are.</summary>
 public sealed class WorldStagingMachineLawTests {

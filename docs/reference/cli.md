@@ -129,6 +129,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) |
 | [`puck migrate`](#the-puck-dsl-verbs) |
 | [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) |
+| [`puck mutate`](#puck-mutatesampled-mutation-testing) |
 | [`puck nuget`](../contributing.md) |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) |
 | [`puck profile`](#puck-profile-heapthe-large-object-heap-of-another-process) |
@@ -2420,6 +2421,63 @@ The output's second line says how many tiles were read back and how many derived
 probes and field samples the derived tiles took, and how many regions the field's index recorded. The highland
 basin's 386-by-372 map derives from nothing in about six seconds on the Steam Machine's twelve threads. Scatter copies
 cost more than the ground, since each is a ground projection of its own; `--no-scatter` leaves them out.
+
+## `puck mutate`—sampled mutation testing
+
+Build the suites in Release first. Run from the checkout with the source project name.
+
+```text
+puck lease build --holder audit -- dotnet build tests/Puck.Cli.Agents.Tests/Puck.Cli.Agents.Tests.csproj -c Release
+puck lease heavy --holder audit -- puck mutate Puck.Cli.Agents --file src/Puck.Cli.Agents/AgentRunStore.cs --sample 60 --json
+puck lease heavy --holder audit -- puck mutate Puck.Cli.Core --suite Puck.Cli.Core.Tests --suite Puck.Cli.Tests --sample 100
+```
+
+The verb lists every edit of the selected sources (negate an `if`, `while` or `?:` condition, swap a comparison,
+equality or short-circuit operator, change an `int` or `bool` constant, omit a call statement, return early from a
+method) and compiles them all into one assembly, a mutant schema, in which each edit stays inert until the
+`PUCK_MUTANT` environment variable names it. An edit the compiler rejects alone is not a mutant and is counted as
+invalid; an edit that compiles alone but not beside the others is counted as unrepresented, a real gap in the
+measurement. `MutationSchemaLawTests` holds the schema to the single edits it stands for.
+
+Each invocation makes a disposable local copy of the checkout, including its index and uncommitted inputs.
+Allow temporary space for the Git object store, the files and the selected Release outputs. The copy shares
+no Git directory, hard links or remote with the checkout. The schema goes into private copies of the suites
+there so even a test that locates its repository from the assembly path finds the disposable copy.
+Each host has its own temporary files and Git configuration. Git discovery stops above both the launch
+directory and the directory xUnit switches to. A Git call that loses its `-C` cannot find the caller's repository.
+This protects against accidental changes in trusted tests. It does not restrict arbitrary filesystem access.
+
+The first control run of each suite records which test method reaches which edit. An edit no test reaches is reported as unreached and never run. The
+sample (`--sample`, default 40) is drawn from the reached edits in an order fixed by `--seed` (default zero) and
+each edit's coordinates. Each sampled edit runs only the tests that reached it, or the whole suite when it was
+reached outside any test (a fixture or a child process) or during type initialization. `--all-tests` runs every
+test against every sampled edit, to check that selection loses nothing. `--jobs` runs several test hosts at once,
+which can fail a test that shares a machine-wide resource and credit the failure to the edit, so confirm a verdict you
+act on with `--jobs 1`.
+
+Use `--suite` once per suite that carries the source assembly (default `<project>.Tests`), `--file` once per
+source file or directory, and `--line` with a single `--file` to revisit one line. Reach and score describe only the
+suites named. Other suites exercise much of a shared project, so name every suite that carries the assembly before
+calling its code untested. Each control must pass. A failure of a case the control passed detects the edit whatever
+else ran. Without one, a run survives only if it executed the same cases as the control did for its tests, and any
+other run is a host error. A reach recorded by a test the control
+never ran (a helper another test starts in a child process) also runs the whole suite. Each test host and its child
+processes are bounded by `--memory-limit-mb` (default 2048 MiB, enforced through `DOTNET_GCHeapHardLimit` and, on
+Windows, a job-wide commit limit). A run that exceeds its deadline (default four times the slowest control plus a
+minute, or `--timeout-seconds`), exceeds its memory limit, or whose host the operating system ends (a stack overflow)
+counts as detected: the change stopped the suite. A hung run is laid at the tests xUnit names as still running. An
+edit that makes a test start a build can reach the memory limit before any test fails, so repeat an `oom` that names
+no test with a higher limit before acting on it. Only
+the selected assembly is recompiled, so a constant copied into another assembly or a separate executable started from
+its usual build location never sees the edit.
+
+The summary reports how many edits a test reaches, and of the sample the share detected with its 95% Wilson
+interval, and the estimated score (reached share times detected share). `--json` writes one record per schema,
+control, edit (`killed`, `timeout`, `crashed`, `oom`, `survived`, `error`, `unreached`, `invalid` or `unrepresented`, with
+the failing test methods), test method (edits it reaches, sampled edits it ran against, edits it failed on, and those
+it alone failed on) and summary. A surviving edit can be equivalent or a gap; inspect it before changing a law.
+Exit 0 reports a completed measurement even with survivors. A failed control, a host error or no scorable edit
+exits 2.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 

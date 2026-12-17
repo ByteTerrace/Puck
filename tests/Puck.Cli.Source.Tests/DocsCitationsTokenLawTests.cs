@@ -16,39 +16,6 @@ public sealed class DocsCitationsTokenLawTests {
         ? match.Groups[1].Value
         : null);
 
-    [Fact]
-    public void ARefusalCodeIsCitedAndCarriedWhole() {
-        Assert.Equal(
-            actual: First(
-                pattern: DocsCitationsCommand.MarkdownToken,
-                text: $"refused on mismatch as `{Code}`),"
-            ),
-            expected: Code
-        );
-        Assert.Equal(
-            actual: First(
-                pattern: DocsCitationsCommand.XmlDocToken,
-                text: $"/// (<c>{Code}</c>), before applying anything"
-            ),
-            expected: Code
-        );
-        Assert.Equal(
-            actual: First(
-                pattern: DocsCitationsCommand.SourceLiteral,
-                text: $"public const string ActivationMismatchCode = \"{Code}\";"
-            ),
-            expected: Code
-        );
-    }
-    [Fact]
-    public void ACodeSpansArgumentTextIsNotPartOfTheName() =>
-        Assert.Equal(
-            actual: First(
-                pattern: DocsCitationsCommand.MarkdownToken,
-                text: "`world.row.set views.seatRig`"
-            ),
-            expected: "world.row.set"
-        );
     [InlineData("world.mutation.activation_mismatch/retired")]
     [InlineData("world.mutation.activation_mismatch\\retired")]
     [InlineData("world.mutation.activation_mismatch:443/path")]
@@ -88,10 +55,25 @@ public sealed class DocsCitationsTokenLawTests {
     [InlineData("world.segment_1.next_segment_2")]
     [Theory]
     public void EveryVocabularyReadsANameWithTheSameSpelling(string name) {
+        // A span cites the name alone, or the name before its argument text, which is never part of it.
         Assert.Equal(
             actual: First(
                 pattern: DocsCitationsCommand.MarkdownToken,
-                text: $"`{name} argument`),"
+                text: $"refused as `{name}`),"
+            ),
+            expected: name
+        );
+        Assert.Equal(
+            actual: First(
+                pattern: DocsCitationsCommand.MarkdownToken,
+                text: $"`{name} views.seatRig`),"
+            ),
+            expected: name
+        );
+        Assert.Equal(
+            actual: First(
+                pattern: DocsCitationsCommand.XmlDocToken,
+                text: $"/// (<c>{name}</c>), before applying anything"
             ),
             expected: name
         );

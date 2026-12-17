@@ -315,6 +315,39 @@ public sealed class OperatorStdioLawTests {
         }
     }
 
+    // An agent tool's input schema is the contract its parser enforces: a call naming no argument is refused by the first
+    // argument the schema requires, or accepted when it requires none, and an argument the schema does not declare is
+    // refused by name.
+    [Fact]
+    public async Task EachAgentToolRefusesExactlyWhatItsInputSchemaRequiresOrDoesNotDeclare() {
+        var (client, stop, _) = await WorkerAsync(agents: Operations(worker: "one"), token: Token);
+
+        try {
+            var tools = (await client.ListToolsAsync(cancellationToken: Token)).Where(predicate: static tool => tool.Name.StartsWith(value: "puck_agent", comparisonType: StringComparison.Ordinal)).ToArray();
+
+            Assert.Equal(8, tools.Length);
+            foreach (var tool in tools) {
+                var schema = tool.ProtocolTool.InputSchema;
+                string[] required = (schema.TryGetProperty("required", out var list) ? [.. list.EnumerateArray().Select(selector: static item => item.GetString()!)] : []);
+                var bare = await client.CallToolAsync(tool.Name, new Dictionary<string, object?>(), cancellationToken: Token);
+                var undeclared = await client.CallToolAsync(tool.Name, new Dictionary<string, object?> { ["undeclared"] = 1 }, cancellationToken: Token);
+
+                // The name refused is the contract; the explanation after it is the argument refusal laws' (OperatorOperationLawTests).
+                Assert.Equal((tool.Name, required.FirstOrDefault()), (tool.Name, Refused(answer: bare)));
+                Assert.Equal((tool.Name, "undeclared"), (tool.Name, Refused(answer: undeclared)));
+            }
+        } finally { await stop(); }
+
+        // The argument a refusal names, or null for a call that was accepted.
+        static string? Refused(CallToolResult answer) {
+            if (answer.IsError != true) { return null; }
+            var text = Assert.IsType<TextContentBlock>(Assert.Single(answer.Content)).Text;
+
+            Assert.StartsWith("Invalid argument: ", text);
+            return text["Invalid argument: ".Length..text.IndexOf('.')];
+        }
+    }
+
     [Fact]
     public async Task TheFrontRoutesRunsByIdToTheCurrentWorkerAcrossUpdates() {
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: Token);

@@ -52,6 +52,8 @@ session ids from Claude Code and Codex, a clipped message) are one-event shapes 
 
 | Stream | Turn |
 |---|---|
+| `init` (Antigravity) | First event of agents-docs turn 1. The session id is beside the nested model. |
+| `retries` (Antigravity) | Last event of consult-agy turn 2, trimmed to the session, status and error. Generation retries ran out without an account refusal. |
 | `first` | A first turn that wrote a file, committed it and replied with the commit. |
 | `resumed` | The second turn of that session, replying without running anything. |
 | `stopped` (Claude Code) | A turn that started a background sleep, reported success, and was ended by `puck agents stop`. |

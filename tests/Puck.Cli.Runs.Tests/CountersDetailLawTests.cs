@@ -13,6 +13,7 @@ namespace Puck.Cli.Runs.Tests;
 public sealed class CountersDetailLawTests {
     [Fact]
     public void ReadingRetainsExecutedAndSkippedDetailsWithTheirPassClass() {
+        // Synthetic GPU reading with the same detail label under an executed and a skipped pass.
         using var json = JsonDocument.Parse(json: """
             {"sources":[],"gpu":{"device":{"backend":"vulkan","adapter":"GPU","vendor":1,"device":2,"driver":"d","driver.raw":0,"api":"a","driver.name":"","driver.id":0,"conformance":""},
             "nodes":[{"name":"world","sample":{"submission":1,"revision":1,"passes":[

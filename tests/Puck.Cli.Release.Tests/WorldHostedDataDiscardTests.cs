@@ -7,6 +7,7 @@ using Xunit;
 
 namespace Puck.Cli.Release.Tests;
 
+// Synthetic group data keeps destructive discard and failed-stop scenarios local to this test.
 /// <summary>The one door that deletes reachable hosted data (<see cref="WorldHostedData.DiscardAsync"/>): its live
 /// policy read, its one-group scope, its marker against a half-discarded record, and what it keeps.</summary>
 public sealed class WorldHostedDataDiscardTests {
