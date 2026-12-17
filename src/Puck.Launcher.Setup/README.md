@@ -29,7 +29,9 @@ itself, and the next start opens it.
 | `<Puck folder>/logs/<channel>` | The log of each run, the installer's included. |
 
 The Puck folder is `%LOCALAPPDATA%\Puck` on Windows and `~/.local/share/Puck` on
-Linux. Nothing is written elsewhere but the icons and, on SteamOS, the library
+Linux. Each run's log is one file there, named for when it started and what ran
+(`play` for the game and its launcher, `setup` for this program); a log opens with
+the version, its commit, the system, the GPU and the saves it opened. Nothing is written elsewhere but the icons and, on SteamOS, the library
 entry's artwork.
 
 ## Usage
@@ -44,6 +46,12 @@ Puck.Launcher.Setup <address> --channel <name> --trust <root key fingerprint> [-
 `--help` lists the rest: `--to` and `--data` for other folders, `--no-shortcuts`,
 `--window`, and what hosting machines pass. Exit 0 means it is done, 1 that nothing
 could be installed, removed or collected, and 2 a usage error.
+
+`--report` writes `puck-report-<date>-<time>.zip` in your home folder: the last
+runs' logs and what the install says about itself, never saves, keys or passwords.
+Send that file. The installer that does this is in the install itself, beside the
+game (`Puck.Launcher.Setup.exe` in `%LOCALAPPDATA%\Puck\player` on Windows,
+`~/.local/share/Puck/player/Puck.Launcher.Setup` on Linux).
 
 ## Whom it trusts
 
