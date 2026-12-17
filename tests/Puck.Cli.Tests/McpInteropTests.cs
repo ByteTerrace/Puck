@@ -74,7 +74,7 @@ public sealed class McpInteropTests {
 
         // The published tools must serve semantic questions even when the engine cannot build.
         var references = await Run(peer, TimeSpan.FromMinutes(2), "references", "CliLeaseSpeaker", "--project", "src/Puck.Cli.Core/Puck.Cli.Core.csproj");
-        var service = await Run(peer, HangGuard, "analysis", "stop");
+        var service = await Run(peer, HangGuard, "analysis", "status");
 
         Assert.Contains("CliLease.cs:", references, StringComparison.Ordinal);
         Assert.Contains($"build {sources.Key}", service, StringComparison.Ordinal);
@@ -161,6 +161,10 @@ public sealed class McpInteropTests {
             ["declarations", "--name", "CliResolver", "src/Puck.Cli.Harness"],
             ["agents", "stats", "--json"], ["worktrees", "status"], ["docs", "check"], ["--help"], ["bench", "--help"]
         }) { _ = await Run(peer, HangGuard, args); }
+
+        // This fixture owns the entire repository, including the published tools under .git.
+        // Close the service after the last code question so it releases that publication too.
+        Assert.Contains($"build {sources.Key}", await Run(peer, HangGuard, "analysis", "stop"), StringComparison.Ordinal);
 
         await using var session = await Session(owner: false);
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(Token);
