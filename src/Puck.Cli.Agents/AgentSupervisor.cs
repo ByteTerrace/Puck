@@ -14,6 +14,28 @@ namespace Puck.Cli.Agents;
 /// nothing it leaves running outlives the turn. It has no console: what goes wrong is written to the turn's supervisor log.
 /// </summary>
 public static class AgentSupervisor {
+    internal static string[] Arguments(AgentRunStore store, string id, int turn, string? session, int? timeoutMinutes) => [
+        "agents", "supervise", id, "--turn", turn.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--store", store.Root,
+        .. ((session is null) ? (string[])[] : ["--session", session]),
+        .. ((timeoutMinutes is { } minutes) ? (string[])["--timeout", minutes.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : []),
+    ];
+
+    // Runs in a short-lived dotnet process from the private CLI copy. Only the supervisor outlives this call.
+    internal static int Launch(AgentRunStore store, string id, int turn, string? session, int? timeoutMinutes, TimeProvider clock) {
+        var arguments = Arguments(store: store, id: id, turn: turn, session: session, timeoutMinutes: timeoutMinutes);
+        var started = DetachedProcess.Start(fileName: Environment.ProcessPath!, workingDirectory: Environment.CurrentDirectory,
+            arguments: [Path.Combine(path1: AppContext.BaseDirectory, path2: CliPaths.ToolAssembly), .. arguments]);
+
+        try {
+            if (store.TryWriteTurn(id: id, turn: new AgentTurnRecord(CreatedUtc: clock.GetUtcNow(), Detached: started.Detached, Session: session,
+                SupervisorId: started.ProcessId, SupervisorStartTicks: started.StartTicks, TimeoutMinutes: timeoutMinutes, Turn: turn))) { return CliExit.Success; }
+            throw new IOException(message: $"Turn {turn} of {id} is already recorded.");
+        } catch {
+            AgentRuns.Kill(processId: started.ProcessId, startTicks: started.StartTicks);
+            throw;
+        }
+    }
+
     /// <summary>Runs one turn to its end.</summary>
     /// <param name="store">The run store.</param>
     /// <param name="id">The run.</param>

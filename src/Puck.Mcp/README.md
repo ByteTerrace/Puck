@@ -452,6 +452,38 @@ also limits headers to 16 KiB and connections to 64, with a ten-second header de
 
 ## Tools and results
 
+On local stdio, `puck_world_start_wait`, `puck_agent_wait` and `puck_test`
+report elapsed seconds every five seconds through `notifications/progress`
+when the request includes `_meta.progressToken`. A progress update leaves the
+call’s deadline unchanged. A wait can return while the work continues.
+
+### Coding agents
+
+The local stdio Operator offers these tools when it has a checkout. They use
+the same run ids and records as `puck agents` in the main checkout's
+`.claude/agents`. Runs outlive the client, adapter and updates. Any process
+in any worktree of this repository can read, continue or stop a run by id.
+The session owns no agent runs. Closing it leaves them running.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `puck_agents` | Optional `clis` array of CLI names (`claude`, `codex`, `agy`). Omit or pass an empty array to probe all three. | The probe's `machine`, `clis`, `runs.store` and `runs.running`, plus every brief status in `runs.all`, oldest first. The filter applies only to the CLI reports. |
+| `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (array of extra CLI arguments for every turn). | Returns the run's status as soon as the supervisor starts. Keep the `id` for later calls. |
+| `puck_agent_status` | Required `id`. | Full status of the latest turn. |
+| `puck_agent_wait` | Required `id`. Optional `timeoutMs` (1–120000, default 20000). | Full status when the turn ends or the wait expires. If `state` is `running`, wait again with the same id. |
+| `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | Starts another turn in the same CLI session after the last turn ends and returns its status immediately. |
+| `puck_agent_stop` | Required `id`. | Stops the running turn and its process tree and returns the status. Completed turns, worktrees and logs are kept. |
+
+The supervisor applies `timeoutMinutes` to the requested turn only. Omit it
+for no limit. Each status includes the CLI name, `id`, `worktree`, `turn` and `state`
+(`running`, `succeeded`, `failed`, `stopped`, `timed-out` or `lost`), with activity,
+usage, errors and Git changes when available. Full status includes the latest
+`message` and log paths in `files`. A brief status skips Git and log paths, omits the message
+while running and clips it afterward. A failed turn is a valid status.
+A refused operation returns `isError` with the reason in text.
+
+### Worlds and language tools
+
 | Tool | Arguments | Result |
 |---|---|---|
 | `puck_compile` | Required `source`: a world `.puck` source relative to the adapter's checkout, or an absolute path. Optional `validate` (default true): compose and validate every root, as `puck compile` does. Local stdio only, with a checkout. | `success`, `documents`, `evaluationWork`, `elapsedMilliseconds`, `allocatedBytes`, `heldBytes` (what the process holds live after a compacting collection) and `diagnostics` (`code`, `severity`, `message`, `path`, `line`, `column`), plus `refusal` for a source it does not check. It writes nothing and runs the adapter checkout's compiler in the worker's one compile session, which stays warm for the worker's life; a worktree whose compiler code changed checks with its own CLI. |
@@ -530,9 +562,10 @@ rule refuses and a missing required one are each refused by name, the same way f
 it read at connect while the adapter activates newer builds under it, and a closed schema would make it refuse every
 answer from a build that added a member. `world.reload` answers with its cost beside its verdict: one line per row
 that reached its authority with the reading's compile, load, text and delta times and the line's total, and one with
-the process's compiles, compositions, validations and rule compilations since the line began. Console-backed tools advertise an output schema. Metadata is returned in `structuredContent`
-with a short status line in `content[0].text` (or the refusal message on error), so no payload
-is serialized twice. Null and false fields with documented defaults are omitted.
+the process's compiles, compositions, validations and rule compilations since the line began. Console-backed tools advertise an output schema. The local Operator returns the complete JSON object both in
+`structuredContent` and in `content[0].text`, optionally preceded by a single
+summary line. Clients that expose only one channel receive the same facts.
+Captured images remain separate image blocks. Null and false fields with documented defaults are omitted.
 `requestId` is omitted when no reliable host reply exists. `status` is `completed`,
 `submitted`, `refused` or `unknown`; an uncertain outcome is never certified as success.
 `world` names the World the call reached (`attachmentId` and `processId`) on
@@ -552,7 +585,7 @@ cap a tool result well below this limit, so prefer the narrow forms.
 
 Invalid tool arguments, ordinary command errors and capture failures return
 `isError`; unknown tools remain protocol errors. A tool whose output schema is
-its own (`puck_worlds`, `puck_compile`, `puck_library`, `puck_test`) answers an
+its own (`puck_worlds`, `puck_compile`, `puck_library`, `puck_test`, `puck_agents` and `puck_agent_*`) answers an
 argument refusal with the reason as text and no structured content, so the
 refusal never breaks the schema it advertises. `isError` means the call could
 not do its work: a source that compiles with errors or a proof that fails is an

@@ -19,9 +19,10 @@ public static class AgentProbe {
     /// <param name="checkout">A checkout of the repository, whose leases and runs are read.</param>
     /// <param name="runs">The run store's operations, or <see langword="null"/> outside a repository.</param>
     /// <param name="clis">The CLIs to read; every CLI when <see langword="null"/>.</param>
+    /// <param name="includeAllRuns">Include every brief status in runs.all, deriving runs.running from the same listing.</param>
     /// <param name="cancellationToken">Cancels the CLIs' reports.</param>
     /// <returns>The report.</returns>
-    public static async Task<JsonObject> ReadAsync(string checkout, AgentRuns? runs, IReadOnlyList<AgentCli>? clis = null, CancellationToken cancellationToken = default) {
+    public static async Task<JsonObject> ReadAsync(string checkout, AgentRuns? runs, IReadOnlyList<AgentCli>? clis = null, bool includeAllRuns = false, CancellationToken cancellationToken = default) {
         var reports = await Task.WhenAll(tasks: (clis ?? AgentCli.All).Select(selector: cli => ReadAsync(cancellationToken: cancellationToken, checkout: checkout, cli: cli))).ConfigureAwait(continueOnCapturedContext: false);
         var host = await Task.Run(cancellationToken: cancellationToken, function: () => new HostProbe(checkoutRoot: checkout).Sample(firstInterval: TimeSpan.FromMilliseconds(milliseconds: 250))).ConfigureAwait(continueOnCapturedContext: false);
         var memory = GC.GetGCMemoryInfo();
@@ -41,9 +42,11 @@ public static class AgentProbe {
         var report = new JsonObject { ["machine"] = machine, ["clis"] = new JsonArray([.. reports]) };
 
         if (runs is not null) {
-            var running = await runs.ListAsync(cancellationToken: cancellationToken, running: true).ConfigureAwait(continueOnCapturedContext: false);
+            var statuses = await runs.ListAsync(cancellationToken: cancellationToken, running: !includeAllRuns).ConfigureAwait(continueOnCapturedContext: false);
+            var running = statuses.Where(predicate: static status => (status["state"]?.GetValue<string>() == "running"));
 
             report["runs"] = new JsonObject { ["store"] = runs.Store.Root, ["running"] = new JsonArray([.. running.Select(selector: static status => (JsonNode)new JsonObject { ["id"] = status["id"]?.DeepClone(), ["cli"] = status["cli"]?.DeepClone(), ["worktree"] = status["worktree"]?.DeepClone(), ["machine"] = status["machine"]?.DeepClone() })]) };
+            if (includeAllRuns) { report["runs"]!["all"] = new JsonArray([.. statuses]); }
         }
         return report;
     }
@@ -108,7 +111,9 @@ public static class AgentProbe {
             text.Append(value: $"{cli["name"]} ({cli["product"]} {cli["version"]}): {((cli["signedIn"]?.GetValue<bool>() is true) ? "signed in" : "NOT signed in")}");
             if (cli["models"] is JsonArray models) { text.Append(value: $"; models {string.Join(separator: ", ", values: models.Select(selector: static model => model?["slug"]?.ToString()))}"); }
         }
-        if (report["runs"]?["running"] is JsonArray running) {
+        if (report["runs"]?["all"] is JsonArray all) {
+            foreach (var status in all.OfType<JsonObject>()) { text.Append(value: '\n').Append(value: AgentRuns.Describe(status: status)); }
+        } else if (report["runs"]?["running"] is JsonArray running) {
             text.Append(value: '\n').Append(value: $"runs running: {running.Count}");
             foreach (var run in running) { text.Append(value: $"\n  {run?["id"]} ({run?["cli"]}) in {run?["worktree"]}"); }
         }

@@ -1,4 +1,7 @@
 using System.Diagnostics;
+using Microsoft.CodeAnalysis;
+using Microsoft.CodeAnalysis.CSharp;
+using Puck.Cli.Agents;
 using Puck.Hosting;
 using Puck.Testing;
 
@@ -21,6 +24,88 @@ public sealed class McpInteropTests {
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static string Cli => CliPaths.Tool;
+
+    // A forced front shutdown kills the worker's entire process tree. Hold a fixture CLI across that kill,
+    // then let a different adapter wait for its answer from the same checkout.
+    [Fact]
+    public async Task AnAgentTurnSurvivesForcedWorkerTreeShutdown() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The fixture CLI uses the Windows desktop runtime."); return; }
+        var runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll");
+
+        if (!File.Exists(runtime)) { Assert.Skip(reason: "Requires the Windows desktop runtime."); return; }
+        using var checkout = new GitScratchCheckout();
+        using var directory = new TemporaryDirectory();
+        var signal = $"puck-agent-{Guid.NewGuid():N}";
+        using var release = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+        var compilation = CSharpCompilation.Create(
+            assemblyName: "fixture-agent",
+            options: new CSharpCompilationOptions(outputKind: OutputKind.ConsoleApplication),
+            references: [MetadataReference.CreateFromFile(path: runtime)],
+            syntaxTrees: [CSharpSyntaxTree.ParseText(text: """
+                using System;
+                using System.Threading;
+                class Program {
+                    static void Main() {
+                        using (var release = EventWaitHandle.OpenExisting(Console.In.ReadToEnd())) {
+                            if (release.WaitOne(30000)) {
+                                Console.WriteLine("{\"type\":\"result\",\"session_id\":\"fixture-session\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"finished\"}");
+                            }
+                        }
+                    }
+                }
+                """, cancellationToken: Token)]
+        );
+        using (var file = File.Create(directory.PathOf(name: "claude.exe"))) {
+            var emitted = compilation.Emit(peStream: file, cancellationToken: Token);
+
+            Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+        }
+        void Configure(ProcessStartInfo start) {
+            start.ArgumentList.Add("--checkout");
+            start.ArgumentList.Add(checkout.Root);
+            start.Environment["PATH"] = directory.RootPath + Path.PathSeparator + start.Environment["PATH"];
+        }
+        using var process = Start(attach: "latest", directory: directory, configure: Configure);
+        await using var client = await McpClient.CreateAsync(new StreamClientTransport(process.StandardInput.BaseStream, process.StandardOutput.BaseStream),
+            new() { DiscoverProbeTimeout = Timeout.InfiniteTimeSpan, ProtocolVersion = "2025-11-25" }, cancellationToken: Token);
+        var store = AgentRunStore.Of(checkout: checkout.Root)!;
+
+        try {
+            var started = await client.CallToolAsync("puck_agent_start", new Dictionary<string, object?> {
+                ["cli"] = "claude", ["name"] = "fixture", ["prompt"] = signal, ["worktree"] = ".",
+            }, cancellationToken: Token);
+
+            Assert.NotEqual(true, started.IsError);
+            Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
+            using var supervisor = Process.GetProcessById(store.Turn(id: "fixture", turn: 1)!.SupervisorId);
+
+            process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
+            release.Set();
+            await using var next = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: Configure);
+            var waited = await next.Client.CallToolAsync("puck_agent_wait", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
+
+            await supervisor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
+            Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
+            Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
+
+            release.Reset();
+            var sent = await next.Client.CallToolAsync("puck_agent_send", new Dictionary<string, object?> {
+                ["id"] = "fixture", ["prompt"] = signal, ["timeoutMinutes"] = 1,
+            }, cancellationToken: Token);
+
+            Assert.Equal(2, sent.StructuredContent!.Value.GetProperty("turn").GetInt32());
+            Assert.Equal("fixture-session", sent.StructuredContent.Value.GetProperty("session").GetString());
+            using var continuation = Process.GetProcessById(store.Turn(id: "fixture", turn: 2)!.SupervisorId);
+            var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
+
+            await continuation.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
+            Assert.Equal("stopped", stopped.StructuredContent!.Value.GetProperty("state").GetString());
+        } finally {
+            release.Set();
+            if (!process.HasExited) { process.Kill(entireProcessTree: true); }
+        }
+    }
 
     // The harness launcher leaves the adapter reading a real, open MCP stdin pipe. A different checkout forces the
     // Git query even on CI with no linked worktrees; a foreign-checkout refusal proves Git finished without booting.
@@ -92,7 +177,8 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
+            ["puck_agent_send", "puck_agent_start", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
+             "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );
         Assert.All(
@@ -100,9 +186,18 @@ public sealed class McpInteropTests {
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
         Assert.All(
-            tools.Where(predicate: tool => (tool.Name is not ("puck_compile" or "puck_library" or "puck_test" or "puck_worlds" or "puck_world_start" or "puck_world_start_wait" or "puck_world_stop"))),
-            tool => Assert.True(condition: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
+            tools,
+            tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
         );
+        var missing = await client.CallToolAsync(
+            "puck_agent_status",
+            new Dictionary<string, object?> { ["id"] = "invalid/id" },
+            cancellationToken: Token
+        );
+
+        Assert.True(condition: missing.IsError);
+        Assert.Null(missing.StructuredContent);
+        Assert.Contains("no run is named invalid/id", Assert.IsType<TextContentBlock>(Assert.Single(missing.Content)).Text);
         // A source with a parse error answers located, structured findings and the warm session's held bytes; its open
         // output schema admits members a later build adds.
         var broken = Path.Combine(path1: directory.RootPath, path2: "broken.puck");
@@ -173,10 +268,7 @@ public sealed class McpInteropTests {
             "refused",
             absent.StructuredContent!.Value.GetProperty(propertyName: "status").GetString()
         );
-        Assert.Equal(
-            expected: "completed",
-            actual: echo.Content.OfType<TextContentBlock>().Single().Text
-        );
+        Assert.Equal($"completed\n{echo.StructuredContent.Value.GetRawText()}", echo.Content.OfType<TextContentBlock>().Single().Text);
         var image = await client.CallToolAsync(
             "puck_capture_frame",
             cancellationToken: Token
