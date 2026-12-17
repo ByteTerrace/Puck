@@ -1,7 +1,9 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Xml.Linq;
+using Puck.Abstractions;
 using Puck.Cli.Analysis;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.Cli.Source.Tests;
@@ -40,12 +42,29 @@ public sealed class MutationMemoryLawTests {
     }
 
     [Fact]
-    public async Task ANormalTestHostSucceedsUnderTheMemoryLimit() {
+    public async Task AHostCanUseItsOwnGitRepositoryButDroppingTheRepositoryCannotReachTheCaller() {
+        using var outer = new TemporaryDirectory();
+        var initialized = await ChildProcess.RunAsync(fileName: "git", arguments: ["-C", outer.RootPath, "init", "--quiet"],
+            removeEnvironmentPrefix: "GIT_", cancellationToken: TestContext.Current.CancellationToken);
+
+        Assert.Equal(0, initialized.ExitCode);
+        var config = outer.PathOf(name: ".git/config");
+        var before = File.ReadAllBytes(path: config);
         var run = await RunChildAsync(
+            inherited: new Dictionary<string, string?> {
+                ["GIT_DIR"] = outer.PathOf(name: ".git"),
+                ["GIT_WORK_TREE"] = outer.RootPath,
+                ["GIT_CONFIG_GLOBAL"] = outer.WriteText(name: "global", text: "[fixture]\n global = inherited\n"),
+                ["GIT_CONFIG_SYSTEM"] = outer.WriteText(name: "system", text: "[fixture]\n system = inherited\n"),
+                ["GIT_CONFIG_COUNT"] = "1",
+                ["GIT_CONFIG_KEY_0"] = "fixture.override",
+                ["GIT_CONFIG_VALUE_0"] = "inherited",
+            },
             memoryLimitBytes: LimitBytes,
             method: nameof(BoundedControlChild)
         );
 
+        Assert.Equal(before, File.ReadAllBytes(path: config));
         Assert.Empty(collection: run.Failed);
         Assert.Single(collection: run.Executed);
         if (OperatingSystem.IsWindows()) {
@@ -122,24 +141,36 @@ public sealed class MutationMemoryLawTests {
     }
 
     [Fact(Explicit = true)]
-    public void BoundedControlChild() {
-        var buffer = new byte[64 * 1024];
+    public async Task BoundedControlChild() {
+        var token = TestContext.Current.CancellationToken;
+        // A synthetic git wrapper mutant drops both -C and its argument. Probe before the write so even a
+        // broken runner cannot write to the developer's checkout when the law is run by itself.
+        var probe = await ChildProcess.RunAsync(fileName: "git", arguments: ["rev-parse", "--git-dir"], cancellationToken: token);
 
-        buffer[0] = 42;
-        Assert.Equal(expected: 42, actual: buffer[0]);
+        Assert.True(probe.ExitCode != 0, $"git in {Environment.CurrentDirectory} reached {probe.Stdout}");
+        var write = await ChildProcess.RunAsync(fileName: "git", arguments: ["config", "--local", "core.hooksPath", "wrong"], cancellationToken: token);
+        Assert.NotEqual(0, write.ExitCode);
+        using var scratch = new TemporaryDirectory();
+        Assert.Equal(0, CliGit.Run(scratch.RootPath, "init", "--quiet").ExitCode);
+        Assert.Equal(1, CliGit.Run(scratch.RootPath, "config", "--get-regexp", "^fixture\\.").ExitCode);
+        Assert.Equal(0, CliGit.Run(scratch.RootPath, "config", "--local", "core.hooksPath", ".githooks").ExitCode);
+        Assert.Equal(".githooks", CliGit.Run(scratch.RootPath, "config", "--local", "--get", "core.hooksPath").Stdout.Trim());
     }
 
-    private static Task<MutationRun> RunChildAsync(string method, long memoryLimitBytes) {
+    private static Task<MutationRun> RunChildAsync(string method, long memoryLimitBytes, Dictionary<string, string?>? inherited = null) {
         var assembly = typeof(MutationMemoryLawTests).Assembly;
         var directory = Path.GetDirectoryName(path: assembly.Location)!;
         var suite = assembly.GetName().Name!;
         var fullName = $"{typeof(MutationMemoryLawTests).FullName}.{method}";
+        var environment = MutateCommand.HostEnvironment(active: null, hits: null, memoryLimitBytes: memoryLimitBytes);
+
+        foreach (var (key, value) in inherited ?? []) { environment[key] = value; }
 
         return MutationRun.ReadAsync(
             cancellationToken: TestContext.Current.CancellationToken,
-            control: false,
+            control: true,
             directory: directory,
-            environment: MutateCommand.HostEnvironment(active: null, hits: null, memoryLimitBytes: memoryLimitBytes, temporary: Path.GetTempPath()),
+            environment: environment,
             explicitOnly: true,
             memoryLimitBytes: memoryLimitBytes,
             methods: [fullName],

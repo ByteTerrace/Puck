@@ -97,6 +97,7 @@ public static class ChildProcess {
     /// <param name="clock">The clock the timeout runs on; system time when it is <see langword="null"/>.</param>
     /// <param name="cancellationToken">The token that cancels the run.</param>
     /// <param name="environment">Explicit child environment overrides; null values remove inherited variables.</param>
+    /// <param name="removeEnvironmentPrefix">Strip inherited names with this prefix before applying overrides.</param>
     /// <param name="priority">The priority class the child runs at once started, or <see langword="null"/> for the one it
     /// inherits. A child that exits first, or one the host refuses the change for, keeps its own.</param>
     /// <param name="started">Called immediately after the child process starts; if it throws, the process tree is killed
@@ -108,7 +109,7 @@ public static class ChildProcess {
     /// <exception cref="OperationCanceledException"><paramref name="cancellationToken"/> was cancelled. A token already
     /// cancelled starts nothing; one cancelled during the run first kills the whole tree and drains both streams.</exception>
     /// <exception cref="InvalidOperationException">The child could not be started.</exception>
-    public static async Task<ChildProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, string? workingDirectory = null, bool capture = true, string? input = null, TimeSpan? timeout = null, TimeProvider? clock = null, CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string?>? environment = null, ProcessPriorityClass? priority = null, Action<Process>? started = null) {
+    public static async Task<ChildProcessResult> RunAsync(string fileName, IEnumerable<string> arguments, string? workingDirectory = null, bool capture = true, string? input = null, TimeSpan? timeout = null, TimeProvider? clock = null, CancellationToken cancellationToken = default, IReadOnlyDictionary<string, string?>? environment = null, ProcessPriorityClass? priority = null, Action<Process>? started = null, string? removeEnvironmentPrefix = null) {
         cancellationToken.ThrowIfCancellationRequested();
 
         // A child that does not capture shares the caller's console. Given a hidden console of its own instead, a tool
@@ -124,6 +125,11 @@ public static class ChildProcess {
 
         if (capture) { info.StandardErrorEncoding = Encoding.UTF8; info.StandardOutputEncoding = Encoding.UTF8; }
         foreach (var argument in arguments) { info.ArgumentList.Add(item: argument); }
+        if (removeEnvironmentPrefix is not null) {
+            foreach (var name in info.Environment.Keys.ToArray()) {
+                if (name.StartsWith(value: removeEnvironmentPrefix, comparisonType: StringComparison.OrdinalIgnoreCase)) { _ = info.Environment.Remove(key: name); }
+            }
+        }
         if (environment is not null) {
             foreach (var (name, value) in environment) {
                 if (value is null) { info.Environment.Remove(name); }

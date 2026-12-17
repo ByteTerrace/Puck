@@ -2439,9 +2439,15 @@ method) and compiles them all into one assembly, a mutant schema, in which each 
 invalid; an edit that compiles alone but not beside the others is counted as unrepresented, a real gap in the
 measurement. `MutationSchemaLawTests` holds the schema to the single edits it stands for.
 
-The schema goes into a private copy of each suite under `.claude/scratch`, and every host gets a temporary
-directory of the run's own, because faulty code can write outside the directory its test owns. The first control run of each suite
-records which test method reaches which edit. An edit no test reaches is reported as unreached and never run. The
+Each invocation makes a disposable local copy of the checkout, including its index and uncommitted inputs.
+Allow temporary space for the Git object store, the files and the selected Release outputs. The copy shares
+no Git directory, hard links or remote with the checkout. The schema goes into private copies of the suites
+there so even a test that locates its repository from the assembly path finds the disposable copy.
+Each host has its own temporary files and Git configuration. Git discovery stops above both the launch
+directory and the directory xUnit switches to. A Git call that loses its `-C` cannot find the caller's repository.
+This protects against accidental changes in trusted tests. It does not restrict arbitrary filesystem access.
+
+The first control run of each suite records which test method reaches which edit. An edit no test reaches is reported as unreached and never run. The
 sample (`--sample`, default 40) is drawn from the reached edits in an order fixed by `--seed` (default zero) and
 each edit's coordinates. Each sampled edit runs only the tests that reached it, or the whole suite when it was
 reached outside any test (a fixture or a child process) or during type initialization. `--all-tests` runs every

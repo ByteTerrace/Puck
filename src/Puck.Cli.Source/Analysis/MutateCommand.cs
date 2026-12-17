@@ -120,14 +120,11 @@ public static class MutateCommand {
         report.Write(record: new { kind = "schema", project = request.Project, candidates = candidates.Length, compiled = schema.Compiled.Count, invalid = schema.Invalid.Count, unrepresented = schema.Unrepresented.Count, rounds = schema.Rounds, ms = started.ElapsedMilliseconds },
             text: $"{request.Project}: {candidates.Length} edits, {schema.Compiled.Count} compiled in one schema after {schema.Rounds} rounds; {schema.Invalid.Count} do not compile alone and {schema.Unrepresented.Count} compile alone but not in the schema");
 
-        // Keep the tree stamp check and repository discovery intact. The configuration name is read by build laws.
-        var scratch = Path.Combine(paths: [root, ".claude", "scratch", $"mutate-{Guid.NewGuid():N}"]);
-        // Faulty code can write outside the directory its test owns, as an edit that drops a path check does. Every host
-        // gets a temporary directory of this run's own, so such a write never reaches the machine's shared one. Its path is
-        // short because some laws read path lengths.
-        var temporary = Directory.CreateTempSubdirectory(prefix: "pm-").FullName;
-
+        var checkout = Directory.CreateTempSubdirectory(prefix: "pc-").FullName;
         try {
+            await MutationCheckout.CreateAsync(root: root, scratch: checkout, cancellationToken: cancellationToken);
+            await MutationCheckout.CopyToolsAsync(root: root, scratch: checkout, suites: suites, cancellationToken: cancellationToken);
+            var scratch = Path.Combine(path1: checkout, path2: ".claude", path3: "scratch");
             var hosts = new List<MutationSuite>();
 
             foreach (var suite in suites) {
@@ -150,7 +147,7 @@ public static class MutateCommand {
                             cancellationToken: cancellationToken,
                             control: true,
                             directory: host.Directory,
-                            environment: HostEnvironment(active: null, hits: (reach ? host.Hits : null), memoryLimitBytes: request.MemoryLimitBytes, temporary: temporary),
+                            environment: HostEnvironment(active: null, hits: (reach ? host.Hits : null), memoryLimitBytes: request.MemoryLimitBytes),
                             memoryLimitBytes: request.MemoryLimitBytes,
                             methods: null,
                             suite: host.Name,
@@ -195,7 +192,7 @@ public static class MutateCommand {
             await Task.WhenAll(tasks: sampled.Select(selector: async (mutation, index) => {
                 await gate.WaitAsync(cancellationToken: cancellationToken);
                 try {
-                    outcomes[index] = await JudgeAsync(allTests: request.AllTests, cancellationToken: cancellationToken, hosts: hosts, memoryLimitBytes: request.MemoryLimitBytes, mutation: mutation, temporary: temporary, timeout: request.Timeout);
+                    outcomes[index] = await JudgeAsync(allTests: request.AllTests, cancellationToken: cancellationToken, hosts: hosts, memoryLimitBytes: request.MemoryLimitBytes, mutation: mutation, timeout: request.Timeout);
                 } finally {
                     _ = gate.Release();
                 }
@@ -235,24 +232,15 @@ public static class MutateCommand {
 
             return ((errors > 0) || (scored == 0)) ? CliExit.Refused : CliExit.Success;
         } finally {
-            ConfinedDirectory.RemoveTree(path: scratch);
-            try {
-                ConfinedDirectory.RemoveTree(path: temporary);
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-                // A host killed at its deadline can leave a link or a locked file; the directory is this run's alone.
-                Console.Error.WriteLine(value: $"mutate: {temporary} was not removed: {exception.Message}");
-            }
+            ConfinedDirectory.RemoveTree(path: checkout, removeLinks: true);
         }
     }
 
     /// <summary>Builds the isolated environment variables for one mutation test host.</summary>
-    public static Dictionary<string, string?> HostEnvironment(int? active, string? hits, string temporary, long? memoryLimitBytes = null) {
+    public static Dictionary<string, string?> HostEnvironment(int? active, string? hits, long? memoryLimitBytes = null) {
         var environment = new Dictionary<string, string?>(comparer: StringComparer.OrdinalIgnoreCase) {
             [MutationSchema.ActiveVariable] = active?.ToString(provider: CultureInfo.InvariantCulture),
             [MutationSchema.HitsVariable] = hits,
-            ["TEMP"] = temporary,
-            ["TMP"] = temporary,
-            ["TMPDIR"] = temporary,
         };
 
         if (memoryLimitBytes is { } limit) {
@@ -262,7 +250,7 @@ public static class MutateCommand {
         }
         return environment;
     }
-    private static async Task<MutationOutcome> JudgeAsync(IReadOnlyList<MutationSuite> hosts, Mutation mutation, bool allTests, string temporary, TimeSpan? timeout, long memoryLimitBytes, CancellationToken cancellationToken) {
+    private static async Task<MutationOutcome> JudgeAsync(IReadOnlyList<MutationSuite> hosts, Mutation mutation, bool allTests, TimeSpan? timeout, long memoryLimitBytes, CancellationToken cancellationToken) {
         var failed = new List<string>();
         var selected = 0;
         var milliseconds = 0L;
@@ -282,7 +270,7 @@ public static class MutateCommand {
                     cancellationToken: cancellationToken,
                     control: false,
                     directory: host.Directory,
-                    environment: HostEnvironment(active: mutation.Id, hits: null, memoryLimitBytes: memoryLimitBytes, temporary: temporary),
+                    environment: HostEnvironment(active: mutation.Id, hits: null, memoryLimitBytes: memoryLimitBytes),
                     memoryLimitBytes: memoryLimitBytes,
                     methods: methods,
                     suite: host.Name,

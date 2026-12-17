@@ -1,11 +1,43 @@
 using System.Xml.Linq;
 using Puck.Cli.Analysis;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.Cli.Source.Tests;
 
 // Reduced xUnit TRX shape from a Puck suite. Synthetic outcomes exercise inconsistent and incomplete hosts.
 public sealed class MutationRunLawTests {
+    [Fact]
+    public async Task ExplicitRepositoryWritesReachOnlyTheCopyIncludingFromALinkedWorktree() {
+        using var checkout = new GitScratchCheckout();
+        using var copy = new TemporaryDirectory();
+        var token = TestContext.Current.CancellationToken;
+
+        checkout.Write(name: "tracked", text: "original");
+        var head = checkout.Commit(message: "base");
+        var linked = checkout.AddWorktree(name: "second tree", revision: head, detached: true);
+        var path = Path.Combine(path1: linked, path2: "tracked");
+        File.WriteAllText(path: path, contents: "staged");
+        Assert.Equal(0, CliGit.Run(linked, "add", "tracked").ExitCode);
+        File.WriteAllText(path: path, contents: "unstaged");
+        File.WriteAllText(path: Path.Combine(path1: linked, path2: "new"), contents: "untracked");
+        var before = checkout.Read(name: ".git/config");
+
+        await MutationCheckout.CreateAsync(root: linked, scratch: copy.RootPath, cancellationToken: token);
+        Assert.Equal(head, await CliGit.CommitAsync(repository: copy.RootPath));
+        Assert.Equal("staged", CliGit.Run(copy.RootPath, "show", ":tracked").Stdout);
+        Assert.Equal("unstaged", File.ReadAllText(path: copy.PathOf(name: "tracked")));
+        Assert.Equal("untracked", File.ReadAllText(path: copy.PathOf(name: "new")));
+        Assert.Empty(CliGit.Run(copy.RootPath, "remote").Stdout);
+        var common = await CliGit.CommonDirectoryAsync(repository: copy.RootPath, cancellationToken: token);
+        Assert.NotNull(common);
+        Assert.True(CliPaths.Same(left: copy.PathOf(name: ".git"), right: common));
+        Assert.Equal(0, CliGit.Run(copy.RootPath, "config", "--local", "core.hooksPath", "changed").ExitCode);
+        File.WriteAllText(path: copy.PathOf(name: "tracked"), contents: "changed");
+        Assert.Equal(before, checkout.Read(name: ".git/config"));
+        Assert.Equal("unstaged", File.ReadAllText(path: path));
+    }
+
     private static MutationRun Run(int exit = 0, string outcome = "Passed", int failed = 0, string name = "a") =>
         MutationRun.Read(exit: exit, milliseconds: 10, report: XDocument.Parse(text: $$"""
             <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Xml.Linq;
 
 using Puck.Abstractions;
+using Puck.Confinement;
 
 namespace Puck.Cli.Analysis;
 
@@ -21,7 +22,38 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
     /// <summary>Runs one test host and reads its TRX report under optional timeout and job memory bounds.</summary>
     public static async Task<MutationRun> ReadAsync(string directory, string suite, TimeSpan timeout, IReadOnlyCollection<string>? methods,
         IReadOnlyDictionary<string, string?> environment, bool control, CancellationToken cancellationToken, long? memoryLimitBytes = null, bool explicitOnly = false) {
-        var report = $"{Guid.NewGuid():N}.trx";
+        // Never inherit a checkout. A dropped git -C must fail, even if the caller put TEMP inside a
+        // repository. A fresh directory per host also keeps git init and escaped fixture writes local.
+        var temporary = Directory.CreateTempSubdirectory(prefix: "pm-").FullName;
+
+        try {
+            return await RunHostAsync(directory: directory, suite: suite, timeout: timeout, methods: methods,
+                environment: environment, control: control, cancellationToken: cancellationToken, memoryLimitBytes: memoryLimitBytes,
+                explicitOnly: explicitOnly, temporary: temporary);
+        } finally {
+            try {
+                ConfinedDirectory.RemoveTree(path: temporary, removeLinks: true);
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                Console.Error.WriteLine(value: $"mutate: {temporary} was not removed: {exception.Message}");
+            }
+        }
+    }
+
+    private static async Task<MutationRun> RunHostAsync(string directory, string suite, TimeSpan timeout, IReadOnlyCollection<string>? methods,
+        IReadOnlyDictionary<string, string?> environment, bool control, CancellationToken cancellationToken, long? memoryLimitBytes, bool explicitOnly, string temporary) {
+        const string Report = "run.trx";
+        var working = Directory.CreateDirectory(path: Path.Combine(path1: temporary, path2: "cwd")).FullName;
+        var settings = MutationCheckout.GitEnvironment(temporary: temporary);
+
+        // Repository selection, index, object store, config injections and trace destinations can all be inherited.
+        foreach (var (name, value) in environment) {
+            if (!name.StartsWith(value: "GIT_", comparisonType: StringComparison.OrdinalIgnoreCase)) { settings[name] = value; }
+        }
+        // xUnit changes to the assembly directory before running tests. Fence both working directories.
+        var parent = Directory.GetParent(path: Path.TrimEndingDirectorySeparator(path: directory))!.FullName;
+
+        settings["GIT_CEILING_DIRECTORIES"] = $"{temporary}{Path.PathSeparator}{parent}";
+        settings["TEMP"] = settings["TMP"] = settings["TMPDIR"] = Directory.CreateDirectory(path: Path.Combine(path1: temporary, path2: "t")).FullName;
         var arguments = new List<string> { "exec", Path.Combine(path1: directory, path2: $"{suite}.dll") };
 
         if (explicitOnly) {
@@ -32,10 +64,10 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             // A host that hangs names the tests still running, so a hang can be laid at the tests it stopped.
             arguments.AddRange(collection: ["--long-running", Math.Max(val1: 5, val2: (int)(timeout.TotalSeconds / 3)).ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--xunit-diagnostics", "on"]);
         }
-        arguments.AddRange(collection: CliTestRun.Report(directory: directory, fileName: report));
+        arguments.AddRange(collection: CliTestRun.Report(directory: temporary, fileName: Report));
         if (methods is not null) {
             // A response file carries any number of methods past the command line's length limit.
-            var selection = Path.Combine(path1: directory, path2: $"{Path.GetFileNameWithoutExtension(path: report)}.rsp");
+            var selection = Path.Combine(path1: temporary, path2: "tests.rsp");
 
             await File.WriteAllLinesAsync(cancellationToken: cancellationToken, contents: methods.SelectMany(selector: static method => CliTestRun.Method(fullName: method)), path: selection);
             arguments.Add(item: $"@{selection}");
@@ -46,14 +78,16 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         var run = await ChildProcess.RunAsync(
             arguments: arguments,
             cancellationToken: cancellationToken,
-            environment: environment,
+            environment: settings,
             fileName: "dotnet",
+            removeEnvironmentPrefix: "GIT_",
             started: ((job is null) ? null : process => job.Assign(process: process)),
-            timeout: timeout
+            timeout: timeout,
+            workingDirectory: working
         );
         watch.Stop();
         var peakMb = ((job?.PeakCommitGb is { } gb) ? Math.Round(digits: 1, value: (gb * 1024.0)) : (double?)null);
-        var path = Path.Combine(path1: directory, path2: report);
+        var path = Path.Combine(path1: temporary, path2: Report);
 
         if (job?.MemoryLimitExceeded == true) {
             var limitMb = (memoryLimitBytes!.Value / (1024.0 * 1024.0));
@@ -97,7 +131,6 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             // The private directory is removed on exit. Keep the first assertion diagnostic for a failed control.
             Console.Error.WriteLine(value: reportXml.Descendants().FirstOrDefault(predicate: static element => (element.Name.LocalName == "Message"))?.Value);
         }
-        File.Delete(path: path);
         return result;
     }
 
