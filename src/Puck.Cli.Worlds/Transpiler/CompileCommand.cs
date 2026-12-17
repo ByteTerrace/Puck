@@ -286,7 +286,7 @@ public static partial class CompileCommand {
 
     public static Command Create() {
         var pathArgument = new Argument<string[]>(name: "paths") { Arity = ArgumentArity.OneOrMore, Description = "Paths to .puck sources, or .world.json documents to write only the compiled world of, compiled in input order in one process. Stops on the first failure." };
-        var outputOption = new Option<string?>(name: "--output") { Description = "Destination JSON path, or destination directory for a source with world declarations; for a .world.json document, the path its compiled world sits beside (or the .puckb file itself). Absent, each document is written beside its source." };
+        var outputOption = new Option<string?>(name: "--output", aliases: ["-o", "--out"]) { Description = "Destination JSON path, or destination directory for a source with world declarations; for a .world.json document, the path its compiled world sits beside (or the .puckb file itself). Absent, each document is written beside its source." };
         var strictOption = new Option<bool>(name: "--strict") { Description = "Treat warnings as errors." };
         var measureOption = new Option<bool>(name: "--measure") { Description = "Report compile time, work, allocation and kept record publication." };
         var profileOption = CliOptions.Count(description: "Report the functions and templates whose expansions spent the most evaluation work, this many by inclusive work (their callees' included) and as many by their own; the profiled compiles are served no kept evaluation, so each expansion's work is charged where it is spent.", minimum: 1, name: "--profile");
@@ -307,6 +307,8 @@ public static partial class CompileCommand {
             assetsOption,
         };
 
+        _ = command.HintOption(hint: "Every compile validates. To check without writing, run 'puck lint <path>...'.", foreignOptions: ["--validate", "--check"]);
+        _ = command.HintOption(hint: "To package a tree, run 'puck assemble worlds --tree <directory> --output <folder>'.", foreignOptions: ["--tree", "--entry"]);
         _ = command.Examples(
             "puck compile worlds/debug/debug.puck",
             "puck compile worlds/debug/debug.puck --output artifacts/debug.world.json"
@@ -327,7 +329,7 @@ public static partial class CompileCommand {
             if ((result.GetValue(option: ruleCalibrationOption) is not null) && (result.GetValue(option: budgetOption) == 0)) {
                 result.AddError(errorMessage: "--rule-calibration prices a sheet and requires --budget.");
             } else if ((result.GetValue(argument: pathArgument)?.Length > 1) && (result.GetValue(option: outputOption) is not null)) {
-                result.AddError(errorMessage: "--output requires exactly one source file.");
+                result.AddError(errorMessage: "--output requires exactly one source file. For several sources, omit --output to write each document beside its source.");
             }
         });
         command.SetAction(action: parseResult => {

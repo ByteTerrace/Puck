@@ -24,8 +24,9 @@ half of these rules on every command, with no exemptions.
    abbreviation, and one job has one verb. Related operations form one verb with
    subcommands, such as `pull-request format` and `pull-request submit-format`.
    A command with subcommands takes no positional argument of its own.
-3. **Options use the GNU long form.** Every option is `--kebab-case`, and the only
-   short alias is help's `-h`/`-?`. One spelling means one thing on every verb
+3. **Options use the GNU long form.** Every option has a `--kebab-case` spelling.
+   Help accepts `-h` and `-?`. The compiler accepts `-o` and `--out` for `--output`.
+   One spelling means one thing on every verb
    that has it: `--check` is the only dry mode (write nothing, exit 1 on drift),
    `--json` switches results to one JSON object per line, `--output` names the one
    path a verb writes (never a positional argument), and `--configuration`, `--jobs`, `--timeout-seconds`
@@ -4838,6 +4839,10 @@ puck lint <path>... [--strict] [--json]
 puck lsp
 puck migrate <name> <path> [--check] [--keep]
 ```
+
+`puck compile` accepts `-o` and `--out` as aliases for `--output`. With several
+sources, omit the output option to write each document beside its source.
+Every compile validates. Use `puck lint` to check without writing.
 
 `eval` reads the source's top-level `let`s, functions and library imports.
 It prints a standalone Puck value, including records and lists.

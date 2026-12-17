@@ -74,8 +74,8 @@ public static class MeshCommand {
         ) { worldArgument, worldOption, prototypeOption, groupOption, cacheOption, buildOption, identityOption, backendOption, topOption, worstOption, imagesOption, historyOption, cpuOption, poseOption, levelOption, fieldLevelsOption, aimOption, tierOption, eyeOption, viewHeightOption, waitOption, chooseOption };
 
         _ = command.Examples(
-            "puck mesh audit worlds/debug/debug.puck --cpu --prototype pod",
-            "puck mesh audit --world worlds/debug/debug.puck --top 0"
+            "puck mesh audit worlds/debug/labs/attachments.puck --cpu --prototype attach-figure --tier 4",
+            "puck mesh audit --world worlds/debug/labs/attachments.puck --cpu --tier 4 --top 0"
         );
         command.Validators.Add(item: result => {
             var hasArg = !string.IsNullOrWhiteSpace(value: result.GetValue(argument: worldArgument));

@@ -143,7 +143,7 @@ public static partial class DeclarationsCommand {
         _ = command.HintOption(hint: "declarations has no result cap; drop this option.", foreignOptions: ["-M", "--limit"]);
         _ = command.HintOption(hint: "Pass paths positionally: 'puck declarations [path...] --name <symbol>'.", foreignOptions: ["-p", "--path", "--paths"]);
         _ = command.Examples(
-            "puck declarations src/Puck.World --name WorldPlacement",
+            "puck declarations src/Puck.World.Schema --name WorldPlacement",
             "puck declarations --name World --contains --kind class"
         );
         command.Validators.Add(item: result => {

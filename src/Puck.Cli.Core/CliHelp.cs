@@ -103,8 +103,14 @@ public static class CliHelp {
             var prefix = ("  " + RootCommand.ExecutableName);
             var lines = buffer.ToString().ReplaceLineEndings(replacementText: "\n").TrimEnd(trimChar: '\n').Split('\n');
             var inUsage = false;
-            var examples = ExamplesOf(command: parseResult.CommandResult.Command);
-            var wroteExamples = false;
+
+            if (ExamplesOf(command: parseResult.CommandResult.Command) is { Count: > 0 } examples) {
+                output.Write(value: "Examples:\n");
+                foreach (var example in examples) {
+                    output.Write(value: $"  {example}\n");
+                }
+                output.Write(value: "\n");
+            }
 
             foreach (var line in lines) {
                 var text = line;
@@ -119,20 +125,6 @@ public static class CliHelp {
                         comparisonType: StringComparison.Ordinal
                     );
 
-                    if (
-                        inUsage &&
-                        !wroteExamples &&
-                        (examples is { Count: > 0 })
-                    ) {
-                        wroteExamples = true;
-                        output.Write(value: "Examples:\n");
-
-                        foreach (var example in examples) {
-                            output.Write(value: $"  {example}\n");
-                        }
-
-                        output.Write(value: "\n");
-                    }
                 } else if (
                     inUsage &&
                     text.StartsWith(

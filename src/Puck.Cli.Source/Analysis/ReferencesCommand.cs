@@ -627,7 +627,7 @@ public static class ReferencesCommand {
         _ = command.HintOption(hint: "references has no count mode; pass '--json' to process records.", foreignOptions: "--count");
         _ = command.Examples(
             "puck references WorldPlacement --kind type",
-            "puck references WorldPlacement --relation impl --no-doc"
+            "puck references FileWalk --project src/Puck.Cli.Source/Puck.Cli.Source.csproj --no-doc"
         );
         command.Detail(detail: """
             Output is `path:line:col <relation> <kind> <resolved definition>`, grouped by

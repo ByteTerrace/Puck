@@ -29,6 +29,11 @@ description: >-
 
 ## Key verification verbs
 
+Help examples live on the commands (`CliHelp.Examples`). Use a real input and
+exercise it from the checkout, including `puck test <path> --plan` for a test
+selection. `puck compile <source> -o <path>` (also `--out` or `--output`) writes
+one source's results. Use `puck lint <paths>...` for validation without writes.
+
 ```text
 puck generate schema --bootstrap  # regenerate schema + TS world types after model changes
 puck generate --check             # verify every generated product that builds nothing (gate & CI run it)

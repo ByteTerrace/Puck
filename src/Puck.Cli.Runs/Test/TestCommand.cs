@@ -112,8 +112,8 @@ public static partial class TestCommand {
         };
 
         _ = command.Examples(
-            "puck test worlds/debug/debug.puck",
-            "puck test worlds/debug --filter \"*dash*\" --plan"
+            "puck test worlds/debug/auction-tests.puck --plan",
+            "puck test worlds/debug/auction-tests.puck --filter \"*highest*\""
         );
         command.Detail(detail: """
             A path names proofs of three kinds, and every path's proofs run as one set, under one build of Puck.World (or

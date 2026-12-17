@@ -39,8 +39,8 @@ public static partial class CreationCommand {
         ) { worldArgument, worldOption, prototypeOption, chooseOption };
 
         _ = command.Examples(
-            "puck creation stats worlds/debug/debug.puck",
-            "puck creation stats worlds/debug/debug.puck --prototype pod"
+            "puck creation stats worlds/debug/labs/attachments.puck",
+            "puck creation stats worlds/debug/labs/attachments.puck --prototype attach-figure"
         );
         command.Validators.Add(item: result => {
             var hasArg = !string.IsNullOrWhiteSpace(value: result.GetValue(argument: worldArgument));

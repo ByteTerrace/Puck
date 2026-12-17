@@ -318,12 +318,12 @@ internal static partial class CliConventions {
         Alphabetical, BalancedUsage, BannedName, CheckIsBool, Described, ExitGuarded, GnuLongName, KebabCase, NoAlias,
         NoArgumentWithSubcommands, OneLineDescription, PositionalOutput, UsageName, ValidatedNumber,
     ];
+
     // The value types a number option carries: each is parsed and bounded by CliOptions.Count or CliOptions.Amount,
     // so a token that is not a number is a usage error naming the option rather than a fault.
     private static readonly HashSet<Type> NumberTypes = [
         typeof(int), typeof(long), typeof(uint), typeof(ulong), typeof(short), typeof(double), typeof(float), typeof(decimal),
     ];
-
     // Option names, without their leading dashes, that a verb must not use: each has one replacement every verb
     // shares, or names a style knob canonical output does not have.
     private static readonly Dictionary<string, string> BannedOptions = new(comparer: StringComparer.Ordinal) {
@@ -462,8 +462,13 @@ internal static partial class CliConventions {
                 Report(rule: KebabCase, detail: option.Name);
             }
 
-            foreach (var alias in option.Aliases.Where(predicate: alias => !(mirror && ShortFlag().IsMatch(input: alias)))) {
-                Report(rule: NoAlias, detail: $"{option.Name} {alias}");
+            // Compiler output spellings are aliases of the same canonical option, never independent switches.
+            bool CompilerOutput(string alias) => ((name == "compile") && (option.Name == "--output") && (alias is "-o" or "--out"));
+
+            foreach (var alias in option.Aliases) {
+                if (!CompilerOutput(alias: alias) && !(mirror && ShortFlag().IsMatch(input: alias))) {
+                    Report(rule: NoAlias, detail: $"{option.Name} {alias}");
+                }
             }
 
             if (string.IsNullOrWhiteSpace(value: option.Description)) {
@@ -487,7 +492,7 @@ internal static partial class CliConventions {
             foreach (var spelling in option.Aliases.Prepend(element: option.Name).Where(predicate: static spelling => spelling.StartsWith(comparisonType: StringComparison.Ordinal, value: "--"))) {
                 if (
                     BannedOptions.TryGetValue(key: spelling[2..], value: out var replacement) &&
-                    !(mirror && (spelling == "--files"))
+                    !(mirror && (spelling == "--files")) && !CompilerOutput(alias: spelling)
                 ) {
                     Report(detail: $"{spelling} -> {replacement}", rule: BannedName);
                 }

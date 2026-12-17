@@ -89,8 +89,8 @@ public sealed class FirstGuessLawTests {
         Assert.Contains(actualString: error, expectedSubstring: expected);
     }
     [InlineData(new[] { "format", "--chek" }, "Unrecognized option '--chek'. Did you mean '--check'?")]
-    [InlineData(new[] { "compile", "a.puck", "-o", "b.json" }, "Unrecognized option '-o'. Use '--output' instead.")]
-    [InlineData(new[] { "compile", "a.puck", "--out", "b.json" }, "Unrecognized option '--out'. Use '--output' instead.")]
+    [InlineData(new[] { "compile", "a.puck", "--validate" }, "puck lint <path>...")]
+    [InlineData(new[] { "compile", "--tree", "worlds" }, "puck assemble worlds --tree")]
     [InlineData(new[] { "help" }, "Use 'puck --help' or 'puck <verb> --help'.")]
     [InlineData(new[] { "formt" }, "Did you mean 'puck format'?")]
     [InlineData(new[] { "lease", "lst" }, "Did you mean 'puck lease list'?")]
@@ -118,6 +118,17 @@ public sealed class FirstGuessLawTests {
                     var parse = root.Parse(args: tokens[1..]);
 
                     Assert.Empty(collection: CliRoot.UsageErrors(result: parse));
+                    var target = parse.CommandResult;
+
+                    while ((target.Command != command) && (target.Parent is System.CommandLine.Parsing.CommandResult parent)) {
+                        target = parent;
+                    }
+                    Assert.True(condition: (target.Command == command), userMessage: example);
+                    foreach (var path in tokens.Where(predicate: static t => t.StartsWith(comparisonType: StringComparison.Ordinal, value: "worlds/"))) {
+                        var full = RepositoryPaths.Resolve(relativePath: path);
+
+                        Assert.True(condition: (File.Exists(path: full) || Directory.Exists(path: full)), userMessage: example);
+                    }
                 }
             }
 
@@ -127,6 +138,29 @@ public sealed class FirstGuessLawTests {
         }
 
         Walk(command: root);
+    }
+    [Fact]
+    public void FirstQueryExamplesFindResultsInThisCheckout() {
+        var root = PuckRootCommand.Create(clock: TimeProvider.System);
+
+        foreach (var verb in new[] { "search", "declarations", "test" }) {
+            var command = Resolve(path: [verb], root: root)!;
+            var example = CliHelp.ExamplesOf(command: command)![0];
+            var args = SplitTokens(commandLine: example)[1..];
+
+            // A test plan exercises selection without building or booting a World.
+            if (verb == "test") {
+                Assert.Contains(collection: args, expected: "--plan");
+            }
+            for (var i = 0; (i < args.Length); i++) {
+                if (args[i].StartsWith(comparisonType: StringComparison.Ordinal, value: "src/") || args[i].StartsWith(comparisonType: StringComparison.Ordinal, value: "worlds/")) {
+                    args[i] = RepositoryPaths.Resolve(relativePath: args[i]);
+                }
+            }
+            var (exit, _, error) = ConsoleCapture.RunSplit(run: () => CliRoot.Invoke(args: args, root: root));
+
+            Assert.True(condition: (exit == CliExit.Success), userMessage: $"{example} failed: {error}");
+        }
     }
     [Fact]
     public void TheTopHelpVerbsLeadWithExamples() {
@@ -154,7 +188,7 @@ public sealed class FirstGuessLawTests {
             var examplesIndex = output.IndexOf(comparisonType: StringComparison.Ordinal, value: "Examples:");
             var usageIndex = output.IndexOf(comparisonType: StringComparison.Ordinal, value: "Usage:");
 
-            Assert.True(condition: (examplesIndex >= 0), userMessage: $"'puck {string.Join(separator: ' ', values: path)} --help' lacks Examples:");
+            Assert.Equal(actual: examplesIndex, expected: 0);
             Assert.True(condition: (usageIndex > examplesIndex), userMessage: $"'puck {string.Join(separator: ' ', values: path)} --help' does not lead with Examples: before Usage:");
         }
     }
