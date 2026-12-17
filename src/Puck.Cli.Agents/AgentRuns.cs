@@ -2,31 +2,29 @@ using System.Diagnostics;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
-using Puck.Abstractions;
-
 namespace Puck.Cli.Agents;
 
 /// <summary>A request to start an agent run.</summary>
 /// <param name="Cli">The CLI's name or alias.</param>
 /// <param name="Worktree">The directory the agent works in.</param>
 /// <param name="Prompt">The first turn's prompt.</param>
-/// <param name="Model">The model to ask for, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">The effort to ask for, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">The model to ask for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">The effort to ask for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Id">The run's name, or <see langword="null"/> to name it from the CLI and the time.</param>
-/// <param name="TimeoutMinutes">When the supervisor stops each turn, or <see langword="null"/> for never.</param>
+/// <param name="TimeoutMinutes">When the supervisor stops the first turn, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments every turn passes.</param>
 /// <param name="RelayOf">The run this one takes the work over from, or <see langword="null"/>.</param>
 public sealed record AgentStartRequest(string Cli, string Worktree, string Prompt, string? Model = null, string? Effort = null, string? Id = null, int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, string? RelayOf = null);
 
 /// <summary>A request to hand a run's work to another CLI as the next leg of a relay.</summary>
 /// <param name="Cli">The next leg's CLI's name or alias.</param>
-/// <param name="Model">Its model, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">Its effort, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">Its model, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">Its effort, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Id">The next leg's run name, or <see langword="null"/> to name it from this run and the CLI.</param>
 /// <param name="Note">What to add to the baton, or <see langword="null"/>.</param>
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
-/// <param name="Then">The legs to relay to after the next one, each only while the leg before it changed something.</param>
+/// <param name="Then">The legs after the next one. A successful leg must commit to advance the plan.</param>
 /// <param name="Cycle">Whether the plan repeats until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
 /// <param name="MaxLegs">The most legs the relay runs, its first included; <see langword="null"/> for no bound.</param>
 public sealed record AgentRelayRequest(string Cli, string? Model = null, string? Effort = null, string? Id = null, string? Note = null, int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null);
@@ -38,13 +36,15 @@ public sealed record AgentAnswer(JsonObject? Status, string? Refusal);
 
 /// <summary>
 /// The operations on agent runs that <c>puck agents</c> and the Operator's <c>puck_agent_*</c> tools share: start a run,
-/// read its status, wait for its turn to end, continue it with another turn, stop it, and list them. A run's state is
+/// read its status, wait for its turn to end, continue it, relay it, stop it, and list runs. A run's state is
 /// only what its store records and its processes show, so any process (another agent, another session, the CLI after the
 /// MCP adapter that started the run has gone) reads and drives it the same way.
 /// </summary>
 /// <param name="store">The run store.</param>
 /// <param name="clock">The clock every time and wait runs on.</param>
-public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
+/// <param name="launcher">The turn launcher, by default the local machine's detached supervisor launcher.</param>
+public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock, IAgentLauncher? launcher = null) {
+    private readonly IAgentLauncher m_launcher = (launcher ?? new AgentLauncher(store: store));
     /// <summary>A run's states, as <see cref="StatusAsync"/> reports them.</summary>
     public static readonly IReadOnlyList<string> States = ["running", "succeeded", "failed", "exhausted", "stopped", "timed-out", "lost"];
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
@@ -62,12 +62,14 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// <param name="request">The run.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The run's status, or the refusal.</returns>
-    public async Task<AgentAnswer> StartAsync(AgentStartRequest request, CancellationToken cancellationToken = default) {
+    public Task<AgentAnswer> StartAsync(AgentStartRequest request, CancellationToken cancellationToken = default) =>
+        StartAsync(request: request, relay: null, cancellationToken: cancellationToken);
+    private async Task<AgentAnswer> StartAsync(AgentStartRequest request, AgentRelayRecord? relay, CancellationToken cancellationToken) {
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return Refused(why: $"names no CLI: {request.Cli} (one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static known => known.Name))})."); }
         if (!Directory.Exists(path: request.Worktree)) { return Refused(why: $"the worktree {request.Worktree} does not exist."); }
         if (string.IsNullOrWhiteSpace(value: request.Prompt)) { return Refused(why: "the prompt is empty."); }
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
-        try { ChildProcess.FindExecutable(name: cli.Name); } catch (FileNotFoundException) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
+        if (!m_launcher.Installed(cli: cli)) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
         var worktree = Path.GetFullPath(path: request.Worktree);
         // What the run asks for: as given, and what it leaves unset from the repository's defaults.
         var (model, effort, defaulted, unresolved) = await AgentDefaults.ResolveAsync(cancellationToken: cancellationToken, cli: cli, effort: request.Effort, model: request.Model, worktree: worktree).ConfigureAwait(continueOnCapturedContext: false);
@@ -82,6 +84,8 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
             if (request.Id is not null) { return Refused(why: $"a run named {request.Id} already exists; name another or continue it with send."); }
             run = run with { Id = $"{id}-{suffix}" };
         }
+        // Even a turn that exits before its launcher returns must find its own part of the plan.
+        if (relay is not null) { QueueFollowingLeg(relay: relay); }
         return await LaunchAsync(cancellationToken: cancellationToken, prompt: request.Prompt, run: run, session: null, timeoutMinutes: request.TimeoutMinutes, turn: 1).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>
@@ -89,9 +93,9 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// <paramref name="request"/>'s CLI starts in the same worktree, on the same branch, with a baton made from the run
     /// store: the relay's goal (its first leg's first prompt), the previous leg's hand-off, the commits so far and the
     /// asker's note. The next leg owns the work: it fixes what it judges wrong and carries the work on, rather than
-    /// reporting findings back. A leg that changes nothing ends the relay (<c>converged</c> in its status). Asked while the
-    /// turn runs, the relay is recorded and fired by the turn's supervisor when it ends, so two agents never work in the
-    /// worktree at once; asked after, it fires at once.
+    /// reporting findings back. A successful leg with no commits ends a plan as <c>converged</c>. The supervisor evaluates
+    /// a queued request after turn cleanup. A request made after the turn ends fires immediately regardless of outcome.
+    /// A held request can be replaced.
     /// </summary>
     /// <param name="id">The run to hand over.</param>
     /// <param name="request">The next leg.</param>
@@ -101,62 +105,69 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
         if (store.Run(id: id) is null) { return Refused(why: $"no run is named {id}."); }
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return Refused(why: $"names no CLI: {request.Cli} (one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static known => known.Name))})."); }
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
-        try { ChildProcess.FindExecutable(name: cli.Name); } catch (FileNotFoundException) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
-        if (store.Relay(id: id) is { } asked) {
-            if ((store.RelayHold(id: id) is null) || (store.Run(id: asked.Next) is not null)) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
-            // A held relay (converged, failed, exhausted, at its most legs) can be asked again: after switching accounts, or
-            // waiting, or to carry a converged relay on with a new note.
-            store.ArchiveRelay(id: id);
+        if (!m_launcher.Installed(cli: cli)) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
+        var asked = store.Relay(id: id);
+
+        // Settle a request already asked before judging this one: once the turn has ended it fires, or holds if it never
+        // can (its leg was lost, or the supervisor that would have settled it was gone first).
+        if ((asked is not null) && (store.RelayHold(id: id) is null) && (store.Run(id: asked.Next) is null)) {
+            await FireRelayAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
         }
+        var held = ((asked is null) ? null : store.RelayHold(id: id));
+
+        if ((asked is not null) && ((held is null) || (store.Run(id: asked.Next) is not null))) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
         var next = (request.Id ?? NextLegName(cli: cli, id: id));
 
         if (store.Run(id: next) is not null) { return Refused(why: $"a run named {next} already exists; name the next leg."); }
         if (request.Cycle && ((request.MaxLegs is null) || (request.MaxLegs < 2))) { return Refused(why: "a cycling relay needs --max-legs of 2 or more, so it ends even if no leg converges."); }
-        if (!store.TryWriteRelay(id: id, relay: new AgentRelayRecord(Cli: cli.Name, Cycle: request.Cycle, Effort: request.Effort, Extra: (request.Extra ?? []), MaxLegs: request.MaxLegs, Model: request.Model, Next: next, Note: request.Note, RequestedUtc: clock.GetUtcNow(), Then: request.Then, TimeoutMinutes: request.TimeoutMinutes))) {
+        // Only replace a held request after validating the new one. Record whether the caller could already see
+        // the outcome so the supervisor and requester make the same decision if they race to fire the relay.
+        var afterEnd = !Running(id: id, turn: store.LastTurn(id: id));
+
+        if (!store.TryWriteRelay(id: id, replace: held, relay: new AgentRelayRecord(AfterEnd: afterEnd, Cli: cli.Name, Cycle: request.Cycle, Effort: request.Effort, Extra: (request.Extra ?? []), MaxLegs: request.MaxLegs, Model: request.Model, Next: next, Note: request.Note, RequestedUtc: clock.GetUtcNow(), Then: request.Then, TimeoutMinutes: request.TimeoutMinutes))) {
             return Refused(why: $"{id} was relayed by someone else at the same time.");
         }
         // Fired here when the turn has already ended; otherwise the supervisor fires it when the turn ends. Asked just as
         // the turn ended, both may try, and the next leg's fixed name lets only one succeed.
-        if (!Running(id: id, turn: store.LastTurn(id: id)) && (await FireRelayAsync(asked: true, cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is { Refusal: { } refusal })) {
+        if (await FireRelayAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is { Refusal: { } refusal }) {
             return Refused(why: $"the relay could not start: {refusal}");
         }
         return await AnswerAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
     }
-    /// <summary>Starts the next leg a run's relay asked for, if one was asked and it has not started: called by the run's
-    /// supervisor when its turn ends, and by <see cref="RelayAsync"/>.</summary>
+    /// <summary>Settles the relay asked of a run once its latest turn has ended: starts the next leg if the request and
+    /// the turn's end allow it, and otherwise holds the request with why, so a caller can ask again. While the turn runs,
+    /// the request waits. Called by the run's supervisor when its turn ends, by <see cref="StopAsync"/>, by a launch that
+    /// failed, and by <see cref="RelayAsync"/>.</summary>
     /// <param name="id">The run whose relay to fire.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
-    /// <param name="asked">Whether the relay is being asked now of a turn already ended, by a caller who can see how it
-    /// ended: it then fires whatever that end was. A relay fired as its turn ends (by the supervisor) is held instead when
-    /// the turn did not succeed.</param>
-    /// <returns>The next leg's answer, or <see langword="null"/> when there is no relay or it has already started.</returns>
-    public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default, bool asked = false) {
+    /// <returns>The next leg's answer, or <see langword="null"/> when no leg is due to start.</returns>
+    public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default) {
         if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is not { } relay) || (store.Run(id: relay.Next) is not null) || (store.RelayHold(id: id) is not null)) { return null; }
-        // Only a leg that succeeded hands its work on, or, having changed nothing in a plan, ends the relay converged. A leg
-        // the provider refused for its account hands the work to the next leg if that leg runs on another CLI (whose
-        // account is not the one that ran out), and holds otherwise. Any other end (failed, timed out) holds the relay with
-        // that reason, so a failure is never mistaken for agreement.
-        var (state, _) = State(id: id, turn: store.LastTurn(id: id));
+        var (state, end) = State(id: id, turn: store.LastTurn(id: id));
 
-        if (asked) {
-            // The caller saw how the turn ended and asked anyway: after switching accounts, or waiting, or to salvage.
-        } else if (state == "exhausted") {
-            if (string.Equals(a: relay.Cli, b: run.Cli, comparisonType: StringComparison.Ordinal)) {
-                store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "exhausted"), id: id);
+        if (state == "running") { return null; }
+        // A caller asking after the end knows the outcome. An automatic hand-off requires success, except when
+        // the provider refused the account and a different CLI can take over the unfinished work. A turn that was
+        // stopped, never started or was lost holds its request as well: nothing else would ever fire it.
+        if (!relay.AfterEnd) {
+            if ((state != "succeeded") && !((state == "exhausted") && (relay.Cli != run.Cli))) {
+                Hold(id: id, reason: state);
                 return null;
             }
-        } else if (state != "succeeded") {
-            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: state), id: id);
-            return null;
-        } else if (relay.WhenChanged && (await LegCommitsAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false) == 0)) {
-            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "converged"), id: id);
-            return null;
+            if ((state == "succeeded") && relay.WhenChanged) {
+                var commits = await LegCommitsAsync(cancellationToken: cancellationToken, run: run, until: (end?.EndCommit ?? "HEAD")).ConfigureAwait(continueOnCapturedContext: false);
+
+                if (commits is null or 0) {
+                    Hold(id: id, reason: ((commits is null) ? "unknown-commits" : "converged"));
+                    return null;
+                }
+            }
         }
         if ((relay.MaxLegs is { } most) && (Legs(id: id).Count >= most)) {
-            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "max-legs"), id: id);
+            Hold(id: id, reason: "max-legs");
             return null;
         }
-        var answer = await StartAsync(cancellationToken: cancellationToken, request: new AgentStartRequest(
+        var answer = await StartAsync(cancellationToken: cancellationToken, relay: relay, request: new AgentStartRequest(
             Cli: relay.Cli,
             Effort: relay.Effort,
             Extra: relay.Extra,
@@ -168,10 +179,16 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
             Worktree: run.Worktree
         )).ConfigureAwait(continueOnCapturedContext: false);
 
-        // Another firing that won the name is no failure.
-        if (answer.Refusal is not null) { return ((store.Run(id: relay.Next) is not null) ? null : answer); }
-        // The plan goes on from the leg just started: its next leg is the plan's first, asked of it to fire only if it
-        // changes something; a cycling plan puts the leg just fired back at the plan's end.
+        if (answer.Refusal is null) { return answer; }
+        // Another firing that won the name is no failure. A next leg refused before it was created (its CLI gone, its
+        // default unresolvable, its worktree removed) holds the request, which a caller can ask again.
+        if (store.Run(id: relay.Next) is not null) { return null; }
+        Hold(id: id, reason: "not-started");
+        return answer;
+    }
+    private void Hold(string id, string reason) => store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: reason), id: id);
+    // A cycling plan puts the leg about to start back at the end.
+    private void QueueFollowingLeg(AgentRelayRecord relay) {
         List<AgentLegSpec> plan = [.. (relay.Then ?? []), .. (relay.Cycle ? (AgentLegSpec[])[new AgentLegSpec(Cli: relay.Cli, Effort: relay.Effort, Model: relay.Model)] : [])];
 
         if ((plan.Count > 0) && (AgentCli.Named(name: plan[0].Cli) is { } following)) {
@@ -190,21 +207,23 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
                 WhenChanged: true
             ));
         }
-        return answer;
     }
-    // How many commits a leg made: from its start to the worktree's head, or, once a later leg started, to that leg's start.
-    private async Task<int> LegCommitsAsync(AgentRunRecord run, CancellationToken cancellationToken) {
-        if (run.BaseCommit is not { } from) { return -1; }
-        var count = await CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..HEAD"], cancellationToken: cancellationToken, repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
+    // A missing count proves neither a change nor convergence.
+    private static async Task<int?> LegCommitsAsync(AgentRunRecord run, string? until, CancellationToken cancellationToken) {
+        if ((run.BaseCommit is not { } from) || (until is null) || !Directory.Exists(path: run.Worktree)) { return null; }
+        var count = await CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..{until}"], cancellationToken: cancellationToken, repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
 
-        return (((count.ExitCode == 0) && int.TryParse(provider: System.Globalization.CultureInfo.InvariantCulture, result: out var made, s: count.Stdout.Trim())) ? made : -1);
+        return (((count.ExitCode == 0) && int.TryParse(provider: System.Globalization.CultureInfo.InvariantCulture, result: out var made, s: count.Stdout.Trim())) ? made : null);
     }
     // The relay's legs, first to last: back through each leg's predecessor, then forward through each started next leg.
     private List<AgentRunRecord> Legs(string id) {
         List<AgentRunRecord> legs = [];
+        HashSet<string> seen = new(comparer: StringComparer.Ordinal);
 
-        for (var leg = store.Run(id: id); (leg is not null) && (legs.Count < 64); leg = ((leg.RelayOf is { } previous) ? store.Run(id: previous) : null)) { legs.Insert(index: 0, item: leg); }
-        for (var leg = legs.LastOrDefault(); (leg is not null) && (store.Relay(id: leg.Id) is { } relay) && (store.Run(id: relay.Next) is { } next) && (legs.Count < 64); leg = next) { legs.Add(item: next); }
+        // Detect a loop by id. Truncating a long chain would lose its goal and defeat a larger --max-legs.
+        for (var leg = store.Run(id: id); (leg is not null) && seen.Add(item: leg.Id); leg = ((leg.RelayOf is { } previous) ? store.Run(id: previous) : null)) { legs.Add(item: leg); }
+        legs.Reverse();
+        for (var leg = legs.LastOrDefault(); (leg is not null) && (store.Relay(id: leg.Id) is { } relay) && (store.Run(id: relay.Next) is { } next) && (next.RelayOf == leg.Id) && seen.Add(item: next.Id); leg = next) { legs.Add(item: next); }
         return legs;
     }
     private string NextLegName(string id, AgentCli cli) {
@@ -258,22 +277,17 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
         if ((legs.Count < 2) && (store.Relay(id: id) is null)) { return null; }
         var entries = new JsonArray();
         string? lastState = null;
-        var lastCommits = -1;
+        int? lastCommits = null;
 
         for (var index = 0; index < legs.Count; index++) {
             var leg = legs[index];
-            var (state, _) = State(id: leg.Id, turn: store.LastTurn(id: leg.Id));
-            var until = (((index + 1) < legs.Count) ? legs[index + 1].BaseCommit : "HEAD");
-            int? commits = null;
+            var (state, end) = State(id: leg.Id, turn: store.LastTurn(id: leg.Id));
+            var until = (end?.EndCommit ?? (((index + 1) < legs.Count) ? legs[index + 1].BaseCommit : "HEAD"));
+            var commits = await LegCommitsAsync(cancellationToken: cancellationToken, run: leg, until: until).ConfigureAwait(continueOnCapturedContext: false);
 
-            if ((leg.BaseCommit is { } from) && (until is not null)) {
-                var count = await CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..{until}"], cancellationToken: cancellationToken, repository: leg.Worktree).ConfigureAwait(continueOnCapturedContext: false);
-
-                if ((count.ExitCode == 0) && int.TryParse(s: count.Stdout.Trim(), provider: System.Globalization.CultureInfo.InvariantCulture, result: out var made)) { commits = made; }
-            }
             entries.Add(item: new JsonObject { ["id"] = leg.Id, ["cli"] = leg.Cli, ["state"] = state, ["commits"] = commits });
             lastState = state;
-            lastCommits = (commits ?? -1);
+            lastCommits = commits;
         }
         var held = store.RelayHold(id: legs[^1].Id);
         var pending = ((held is null) && (store.Relay(id: legs[^1].Id) is { } relay) && (store.Run(id: relay.Next) is null)) ? relay : null;
@@ -317,6 +331,8 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
         // task included; the agent's own tree is ended too where there is no job.
         if (store.Turn(id: id, turn: turn) is { } launch) { Kill(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks); }
         if (store.Process(id: id, turn: turn) is { } agent) { Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
+        // The supervisor that would have settled a queued relay is gone: hold it here, so the caller can ask again.
+        await FireRelayAsync(id: id).ConfigureAwait(continueOnCapturedContext: false);
         return await AnswerAsync(id: id).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Waits for a run's latest turn to end, or for <paramref name="timeout"/>.</summary>
@@ -449,16 +465,11 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
             return Refused(why: $"turn {turn} of {run.Id} was launched by someone else at the same time.");
         }
         try {
-            // A worker can be forcibly retired with Kill(entireProcessTree: true). Breaking away from a job
-            // does not sever that parent chain. Wait for a short-lived launcher to start and record the
-            // supervisor, then exit, so the supervisor is no longer in the worker's tree when we answer.
-            var (executable, arguments) = Self(arguments: AgentSupervisor.Arguments(store: store, id: run.Id, turn: turn, session: session, timeoutMinutes: timeoutMinutes));
-            var launch = await ChildProcess.RunAsync(arguments: [.. arguments, "--launch"], fileName: executable, input: string.Empty,
-                workingDirectory: run.Worktree, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
-
-            if (store.Turn(id: run.Id, turn: turn) is null) { throw new IOException(message: $"launcher exited {launch.ExitCode} without recording the turn: {launch.Stderr.Trim()}"); }
+            await m_launcher.LaunchAsync(run: run, session: session, timeoutMinutes: timeoutMinutes, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
         } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or IOException or UnauthorizedAccessException) {
             store.TryWriteEnd(end: new AgentEndRecord(Detail: $"the supervisor did not start: {exception.Message}", EndedUtc: clock.GetUtcNow(), ExitCode: null, Reason: "not-started"), id: run.Id, turn: turn);
+            // No supervisor will settle the plan leg queued on this run: hold it as failed.
+            await FireRelayAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
             return Refused(why: $"the supervisor did not start: {exception.Message}");
         }
         return await AnswerAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
@@ -528,49 +539,6 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
     }
     private static string? Clip(string? text, int length) => ((text is null) || (text.Length <= length)) ? text : (text[..(length - 1)] + "…");
     private static AgentAnswer Refused(string why) => new(Refusal: why, Status: null);
-    // This CLI, invoked again with other arguments from its private copy in the store (SupervisorCopy), under the dotnet
-    // host that runs this process or the one on PATH.
-    private (string Executable, string[] Arguments) Self(string[] arguments) {
-        var host = Environment.ProcessPath;
-        var dotnet = ((host is not null) && Path.GetFileNameWithoutExtension(path: host).Equals(value: "dotnet", comparisonType: StringComparison.OrdinalIgnoreCase)) ? host : ChildProcess.FindExecutable(name: "dotnet");
-
-        return (dotnet, [Path.Combine(path1: SupervisorCopy(), path2: CliPaths.ToolAssembly), .. arguments]);
-    }
-    // A supervisor lives as long as its turn, hours at times, and holds every assembly it runs from: run from a build
-    // output it would stop the next build replacing them, and run from the installed global tool it would stop the next
-    // reinstall. So it runs from a private copy of this CLI in the store, made once for each build of it (named by its
-    // entry assembly's size and time) and published whole by a rename, so a half copy is never run.
-    private string SupervisorCopy() {
-        var source = AppContext.BaseDirectory;
-        var entry = new FileInfo(fileName: Path.Combine(path1: source, path2: CliPaths.ToolAssembly));
-        var name = $"{entry.LastWriteTimeUtc.Ticks:x}-{entry.Length:x}";
-        var copies = Path.Combine(path1: store.Root, path2: ".cli");
-        var copy = Path.Combine(path1: copies, path2: name);
-
-        if (File.Exists(path: Path.Combine(path1: copy, path2: CliPaths.ToolAssembly))) { return copy; }
-        Prune(copies: copies, keep: copy);
-        // One adapter process can start several runs concurrently, including its first two on this build.
-        var staging = Path.Combine(path1: copies, path2: $".{name}.{Guid.NewGuid():N}");
-
-        CliFiles.CopyDirectory(destination: staging, intoEmpty: true, source: source);
-        try {
-            Directory.Move(destDirName: copy, sourceDirName: staging);
-        } catch (IOException) when (File.Exists(path: Path.Combine(path1: copy, path2: CliPaths.ToolAssembly))) {
-            // Another launch published the same build first.
-            Puck.Confinement.ConfinedDirectory.RemoveTree(path: staging);
-        }
-        return copy;
-    }
-    // Removes copies of older builds made more than CopyRetention ago: a supervisor still running from one may load an
-    // assembly from it at any time, so a copy is kept while any turn could still be running from it.
-    private static void Prune(string copies, string keep) {
-        if (!Directory.Exists(path: copies)) { return; }
-        foreach (var directory in new DirectoryInfo(path: copies).EnumerateDirectories()) {
-            if (string.Equals(a: directory.FullName, b: Path.GetFullPath(path: keep), comparisonType: StringComparison.OrdinalIgnoreCase) || ((DateTime.UtcNow - directory.CreationTimeUtc) < CopyRetention)) { continue; }
-            try { Puck.Confinement.ConfinedDirectory.RemoveTree(path: directory.FullName); } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) { }
-        }
-    }
-    private static readonly TimeSpan CopyRetention = TimeSpan.FromDays(days: 3);
     private static bool Alive(int processId, long startTicks) {
         try {
             using var process = Process.GetProcessById(processId: processId);

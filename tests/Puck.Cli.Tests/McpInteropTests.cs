@@ -26,7 +26,7 @@ public sealed class McpInteropTests {
     private static string Cli => CliPaths.Tool;
 
     // A forced front shutdown kills the worker's entire process tree. Hold a fixture CLI across that kill,
-    // then let a different adapter wait for its answer from the same checkout.
+    // then let a different adapter observe both supervisors finish a plan from the same checkout.
     [Fact]
     public async Task AnAgentTurnSurvivesForcedWorkerTreeShutdown() {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The fixture CLI uses the Windows desktop runtime."); return; }
@@ -36,7 +36,11 @@ public sealed class McpInteropTests {
         using var checkout = new GitScratchCheckout();
         using var directory = new TemporaryDirectory();
         var signal = $"puck-agent-{Guid.NewGuid():N}";
+        var successorSignal = $"{signal} next";
         using var release = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
+        using var releaseSuccessor = new EventWaitHandle(false, EventResetMode.ManualReset, successorSignal);
+        checkout.Write(name: "file", text: "base");
+        var baseline = checkout.Commit(message: "baseline");
         var compilation = CSharpCompilation.Create(
             assemblyName: "fixture-agent",
             options: new CSharpCompilationOptions(outputKind: OutputKind.ConsoleApplication),
@@ -45,8 +49,10 @@ public sealed class McpInteropTests {
                 using System;
                 using System.Threading;
                 class Program {
-                    static void Main() {
-                        using (var release = EventWaitHandle.OpenExisting(Console.In.ReadToEnd())) {
+                    static void Main(string[] args) {
+                        string prompt = Console.In.ReadToEnd();
+                        if (args.Length < 2 || args[args.Length - 2] != "--release" || prompt.Length == 0) return;
+                        using (var release = EventWaitHandle.OpenExisting(args[args.Length - 1])) {
                             if (release.WaitOne(30000)) {
                                 Console.WriteLine("{\"type\":\"result\",\"session_id\":\"fixture-session\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"finished\"}");
                             }
@@ -72,13 +78,22 @@ public sealed class McpInteropTests {
 
         try {
             var started = await client.CallToolAsync("puck_agent_start", new Dictionary<string, object?> {
-                ["cli"] = "claude", ["name"] = "fixture", ["prompt"] = signal, ["worktree"] = ".",
+                ["cli"] = "claude", ["name"] = "fixture", ["prompt"] = "Finish the work.", ["worktree"] = ".",
+                ["args"] = new[] { "--release", signal },
             }, cancellationToken: Token);
 
             Assert.NotEqual(true, started.IsError);
             Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
             using var supervisor = Process.GetProcessById(store.Turn(id: "fixture", turn: 1)!.SupervisorId);
+            var queued = await client.CallToolAsync("puck_agent_relay", new Dictionary<string, object?> {
+                ["id"] = "fixture", ["cli"] = "claude", ["name"] = "successor", ["then"] = new[] { "claude" },
+                ["args"] = new[] { "--release", successorSignal },
+            }, cancellationToken: Token);
 
+            Assert.NotEqual(true, queued.IsError);
+            Assert.Equal("fixture", queued.StructuredContent!.Value.GetProperty("id").GetString());
+            Assert.True(queued.StructuredContent.Value.GetProperty("relay").GetProperty("next").GetProperty("waiting").GetBoolean());
+            Assert.Null(store.Run(id: "successor"));
             process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             release.Set();
@@ -89,20 +104,35 @@ public sealed class McpInteropTests {
             Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
             Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
 
-            release.Reset();
+            using var successor = Process.GetProcessById(store.Turn(id: "successor", turn: 1)!.SupervisorId);
+
+            releaseSuccessor.Set();
+            await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
+            Assert.Equal(baseline, store.End(id: "successor", turn: 1)!.EndCommit);
+            var status = await next.Client.CallToolAsync("puck_agent_status", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
+            var relay = status.StructuredContent!.Value.GetProperty("relay");
+
+            Assert.Equal(2, relay.GetProperty("legs").GetArrayLength());
+            Assert.Equal("converged", relay.GetProperty("held").GetString());
+            Assert.True(relay.GetProperty("converged").GetBoolean());
+            var stats = await next.Client.CallToolAsync("puck_agent_stats", new Dictionary<string, object?>(), cancellationToken: Token);
+
+            Assert.Equal(1, stats.StructuredContent!.Value.GetProperty("groups")[0].GetProperty("convergedLegs").GetInt32());
+            releaseSuccessor.Reset();
             var sent = await next.Client.CallToolAsync("puck_agent_send", new Dictionary<string, object?> {
-                ["id"] = "fixture", ["prompt"] = signal, ["timeoutMinutes"] = 1,
+                ["id"] = "successor", ["prompt"] = "Continue.", ["timeoutMinutes"] = 1,
             }, cancellationToken: Token);
 
             Assert.Equal(2, sent.StructuredContent!.Value.GetProperty("turn").GetInt32());
             Assert.Equal("fixture-session", sent.StructuredContent.Value.GetProperty("session").GetString());
-            using var continuation = Process.GetProcessById(store.Turn(id: "fixture", turn: 2)!.SupervisorId);
-            var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
+            using var continuation = Process.GetProcessById(store.Turn(id: "successor", turn: 2)!.SupervisorId);
+            var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "successor" }, cancellationToken: Token);
 
             await continuation.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             Assert.Equal("stopped", stopped.StructuredContent!.Value.GetProperty("state").GetString());
         } finally {
             release.Set();
+            releaseSuccessor.Set();
             if (!process.HasExited) { process.Kill(entireProcessTree: true); }
         }
     }
@@ -177,7 +207,7 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_agent_send", "puck_agent_start", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
+            ["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_stats", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
              "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_world_start", "puck_world_start_wait", "puck_world_stop", "puck_worlds"],
             tools.Select(selector: tool => tool.Name).Order()
         );
@@ -189,15 +219,16 @@ public sealed class McpInteropTests {
             tools,
             tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
         );
-        var missing = await client.CallToolAsync(
-            "puck_agent_status",
-            new Dictionary<string, object?> { ["id"] = "invalid/id" },
-            cancellationToken: Token
-        );
+        foreach (var tool in new[] { "puck_agent_status", "puck_agent_relay" }) {
+            var arguments = new Dictionary<string, object?> { ["id"] = "invalid/id" };
 
-        Assert.True(condition: missing.IsError);
-        Assert.Null(missing.StructuredContent);
-        Assert.Contains("no run is named invalid/id", Assert.IsType<TextContentBlock>(Assert.Single(missing.Content)).Text);
+            if (tool == "puck_agent_relay") { arguments["cli"] = "codex"; }
+            var missing = await client.CallToolAsync(tool, arguments, cancellationToken: Token);
+
+            Assert.True(condition: missing.IsError);
+            Assert.Null(missing.StructuredContent);
+            Assert.Contains("no run is named invalid/id", Assert.IsType<TextContentBlock>(Assert.Single(missing.Content)).Text);
+        }
         // A source with a parse error answers located, structured findings and the warm session's held bytes; its open
         // output schema admits members a later build adds.
         var broken = Path.Combine(path1: directory.RootPath, path2: "broken.puck");

@@ -27,7 +27,7 @@ public static class AgentSupervisor {
     internal static string[] Arguments(AgentRunStore store, string id, int turn, string? session, int? timeoutMinutes) => [
         "agents", "supervise", id, "--turn", turn.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--store", store.Root,
         .. ((session is null) ? (string[])[] : ["--session", session]),
-        .. ((timeoutMinutes is { } minutes) ? (string[])["--timeout", minutes.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : []),
+        .. ((timeoutMinutes is { } minutes) ? (string[])["--timeout-minutes", minutes.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : []),
     ];
 
     // Runs in a short-lived dotnet process from the private CLI copy. Only the supervisor outlives this call.
@@ -75,16 +75,15 @@ public static class AgentSupervisor {
             await beating.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
             await heartbeat.ConfigureAwait(continueOnCapturedContext: false);
         }
-        // A turn that ran to its end, and whose job has ended what it left running, hands the worktree to the next leg of
-        // its relay, if one was asked. A stopped turn, or one that never started, hands nothing over.
-        if (store.End(id: id, turn: turn) is { Reason: "exited" or "timed-out" }) {
-            try {
-                if (await new AgentRuns(clock: clock, store: store).FireRelayAsync(id: id).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
-                    Note(text: ((relayed.Refusal is { } refusal) ? $"the relay could not start: {refusal}" : $"relayed to {relayed.Status?["id"]}."));
-                }
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) {
-                Note(text: $"the relay could not start: {exception.Message}");
+        // Once the turn's job has ended what it left running, the relay asked of the run, if any, is settled: the next
+        // leg takes the worktree over, or the request is held with why (a stopped turn, or one that never started,
+        // hands nothing over).
+        try {
+            if (await new AgentRuns(clock: clock, store: store).FireRelayAsync(id: id).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
+                Note(text: ((relayed.Refusal is { } refusal) ? $"the relay could not start: {refusal}" : $"relayed to {relayed.Status?["id"]}."));
             }
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or System.ComponentModel.Win32Exception) {
+            Note(text: $"the relay could not start: {exception.Message}");
         }
         return exitCode;
     }
@@ -125,6 +124,7 @@ public static class AgentSupervisor {
         } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException) {
             return Fail(detail: exception.Message, reason: "not-started");
         }
+        AgentEndRecord end;
         using (process) {
             // The turn's job holds every process the agent starts, a background task whose launcher has exited included,
             // and ends whatever is left when the turn ends or this supervisor is stopped; it also measures the turn's peak
@@ -176,11 +176,13 @@ public static class AgentSupervisor {
             Note(text: $"exited {exitCode}{(timedOut ? " (timed out)" : (lingered ? " (ended after its turn)" : string.Empty))}");
             var detail = (timedOut ? $"stopped after {timeoutMinutes} minutes" : (lingered ? $"{cli.Name} kept running {EndGrace.TotalSeconds:0} s after its end-of-turn event; it and what it left running were ended" : null));
 
-            var head = await CliGit.ReadOnlyAsync(arguments: ["rev-parse", "HEAD"], repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
-
-            store.TryWriteEnd(end: new AgentEndRecord(Detail: detail, EndCommit: ((head.ExitCode == 0) ? head.Stdout.Trim() : null), EndedUtc: clock.GetUtcNow(), ExitCode: exitCode, PeakCommitGb: job?.PeakCommitGb, Reason: (timedOut ? "timed-out" : "exited")), id: id, turn: turn);
-            return exitCode;
+            end = new AgentEndRecord(Detail: detail, EndedUtc: clock.GetUtcNow(), ExitCode: exitCode, PeakCommitGb: job?.PeakCommitGb, Reason: (timedOut ? "timed-out" : "exited"));
         }
+        // An outside relay request can fire as soon as the end record is visible. Close the job first.
+        var head = await CliGit.ReadOnlyAsync(arguments: ["rev-parse", "HEAD"], repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
+
+        store.TryWriteEnd(end: end with { EndCommit = ((head.ExitCode == 0) ? head.Stdout.Trim() : null) }, id: id, turn: turn);
+        return end.ExitCode!.Value;
     }
 
     // Copies a stream to a file a line at a time, flushing each, so a reader sees whole events as they arrive, and shows

@@ -1,79 +1,171 @@
 ---
 name: agents
 description: >-
-  Use when handing work to, continuing, or getting a review from another coding
-  agent (Claude Code, Codex, Antigravity) via puck agents or puck_agent_* tools.
-  Not for World agents (Puck.World.Agents, Puck.World.AgentBridge).
+  Use when handing coding work to another agent, taking over a relay, or
+  operating runs through puck agents or the Operator's puck_agent_* tools.
+  World agents belong to puck-world.
 ---
 
-# Driving peer coding agents
+# Passing coding work by relay
 
-## Peers and live probe
+A different model brings fresh judgment to the same goal. A relay puts that
+judgment and the means to act on it in the same hands. The next agent owns
+the worktree, fixes what it judges wrong, verifies the result and carries the
+work forward. Sending findings back for someone else to fix splits those
+decisions and can turn small differences of taste into repeated exchanges.
 
-Every coding agent on a machine — Claude Code (`claude`), Codex (`codex`), and Antigravity (`agy`) — can start, wait on, continue, and stop runs of its peers. All runs share one store under the main checkout's `.claude/agents/<id>/`, readable from every worktree and later session.
+## What reaches the next leg
 
-`puck agents probe` (or `--json`, and Operator MCP `puck_agents`) reports live what this machine currently offers:
+The baton is the next run's first prompt. It comes from the shared run store
+and Git. The next CLI starts a fresh session on the same branch, with the
+tree as the previous leg left it, including uncommitted edits. The baton
+opens with the leg's number and its own run id, so the leg can read its own
+status.
 
-- each CLI's install status, path, version, sign-in state, models where listed (`codex debug models` with efforts/default; `agy models` with slugs and names, no effort list; Claude Code lists no models and accepts aliases such as `opus` or `sonnet` or full names), and quota where reported (`agy usage --json`);
-- host readings: cores, available/free memory, free disk, CPU %, GPU memory and holder (populated when a GPU holder is detected), and live admitted GPU/heavy holds from `HostProbe`;
-- active runs whose latest turn is `running`.
-
-Neither `puck agents` nor the MCP tools choose a CLI, model, effort, permission mode, or concurrency; unset `--model` or `--effort` keeps each CLI's own configured default, and the caller decides from the probe and the work.
-
-## Two doors to the same runs
-
-The `puck agents` CLI and the Operator MCP `puck_agent_*` tools operate on the same `AgentRuns` store and can read or drive each other's runs interchangeably.
-
-| Operation | `puck agents` CLI | Operator MCP |
+| Part | What it carries | What makes it useful |
 |---|---|---|
-| Probe machine, CLIs, quota & running runs | `puck agents probe [--cli <name>]... [--json]` | `puck_agents` |
-| List runs (oldest first) | `puck agents list [--running] [--json]` | `puck_agents` |
-| Start a run (turn 1) | `puck agents start --cli <cli> (--brief <file> \| --prompt <text>) ...` | `puck_agent_start` |
-| Read status, activity, commits & logs | `puck agents status <id> [--json]` | `puck_agent_status` |
-| Wait for the latest turn to end | `puck agents wait <id> [--seconds <n>] [--json]` | `puck_agent_wait` |
-| Continue in the same CLI session | `puck agents send <id> (--brief <file> \| --prompt <text>) ...` | `puck_agent_send` |
-| Stop a running turn and process tree | `puck agents stop <id> [--json]` | `puck_agent_stop` |
+| Goal | The first leg's first prompt, unchanged across legs | The observable outcome, scope, constraints and checks that distinguish done from unfinished. A brief that names the failing case and the result expected gives every leg the same stopping point. |
+| Hand-off | The previous leg's latest message, run id, CLI and state | What changed and why, evidence for decisions, commands run and their results, what remains open or unverified, and any local edits the commits miss. This is where the reason for a surprising choice survives. |
+| Commits | Subjects and short hashes from the first leg's starting commit to `HEAD`, oldest first | A map into the actual changes. `git show <hash>` gives the detail behind a decision. The range spans the relay even when the hand-off covers only one leg. |
+| Environment | For Codex and Antigravity, what the CLI's sandbox needs to take work over | The commands that must run outside the sandbox or in the foreground, and the Operator tools that reach other runs. |
+| Note | Optional text given to `relay` | A new observation, a narrowed question or a constraint for the next leg and every leg of its plan. A later `send` leaves the goal unchanged. |
 
-See [`puck agents`](../../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs) and `puck agents <subcommand> --help` for full options (`--worktree`, `--new-worktree`, `--base`, `--model`, `--effort`, `--name`, `--timeout`, `--arg`, `--wait`). The supervisor always delivers the prompt to the peer CLI on standard input; passing `--brief <file>` or `--brief -` (stdin) avoids the caller's shell command-line limit as well, while `--prompt <text>` still travels on the launcher's command line.
+For example, a goal of “make waits scriptable” leaves room for conflicting
+interpretations. “A caller waiting with `--json` can parse stdout as one status
+object and sees progress on stderr during a long turn” gives a leg a concrete
+test. A useful hand-off could say “Moved progress to stderr because the JSON
+reader failed after 30 seconds. Verified `wait` with a 40-second fixture.
+`relay --wait` still needs the same check across the hand-off.”
 
-**When MCP tools are the only detached door:** Inside a sandbox that places every shell command in a job that terminates its processes when the command returns (such as Codex's Windows sandbox, or other non-breakaway job hosts), `DetachedProcess` cannot break away (`detached: false`) and a non-waiting `puck agents start` or `send` loses its supervisor when the command returns. In that environment, the Operator MCP `puck_agent_*` tools (whose server runs outside the command sandbox) are the door for detached runs; alternatively, `--wait` keeps the launcher command alive for the whole turn without changing `detached`.
+## Following a relay
 
-## Run states and judging completion
+The CLI and Operator share `.claude/agents/<id>/` under the main checkout
+across sessions and worktrees.
 
-| State | Meaning |
+| In `puck agents` | Operator | Effect |
+|---|---|---|
+| `probe --json` | `puck_agents` | Installed CLIs, resolved repository defaults, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
+| `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal. An existing directory works with `--worktree`. |
+| `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and returns the source status. `--brief` can supply the note. |
+| `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
+| `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
+| `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
+| `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session after its turn ends. Resuming an earlier leg can put two writers in the same tree. |
+| `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
+| `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
+
+Repository defaults live in `.agents/puck-agents.json` at each checkout's
+root, naming each CLI's model family and effort. Unset `--model` or `--effort`
+values resolve that file's entry at launch (each family resolved to the newest
+model of it the CLI lists), falling back to the CLI's own configured default
+when no entry applies; an explicit `--model` or `--effort` overrides. `probe`
+shows how each CLI's default resolves now, and nothing else picks. `stats`
+reports how runs here ended under each, their time and tokens, what they
+committed, what the run after them changed and how many relay legs converged.
+Runs that shared a worktree at once are left out of change totals. It recommends
+nothing.
+
+Turns have no time limit by default. A long quiet can mean a stuck agent or
+a slow build. `quietMinutes` in full and brief status measures the time since
+the running turn's last event. The heartbeat only says the supervisor lives.
+The caller can compare activity and logs with the work in progress before
+deciding whether to stop it. A bounded wait leaves the turn alone. Stopping
+a leg holds its queued relay as `stopped`, so a fresh `relay` can pass the
+work on.
+
+For large work, Codex's `gpt-6.3-astra` offers `--effort persistent` as an
+explicit choice. It costs more tokens and can spend up to 24 hours in one
+turn, improving and verifying the result and sleeping between checks. It can
+also take on follow-up work beyond the goal. A clear scope and stopping
+point in the goal matter here. Leave the turn unlimited or allow at least
+1,440 minutes with `--timeout-minutes`. A plan shares that limit across its
+legs, each with its own clock.
+
+Start and relay forward arguments after `--` verbatim on each turn of the new
+run. MCP takes the same strings in `args` without the separator. The supervisor
+delivers the prompt on stdin. `--brief -` reads stdin at the launcher too.
+
+A request during a turn appears as `relay.next` with `waiting: true`. The
+supervisor decides whether to start the successor after turn cleanup.
+Once the turn has ended, a request fires or holds with a reason. A stop
+holds it at once. A lost leg's request reads waiting until a fresh `relay`
+settles it and takes its place.
+A request made after the turn ends fires immediately regardless of outcome.
+Each source has at most one successor. If the result is uncertain, `status`
+shows what happened.
+`relayOf` points back one leg and `relay.legs` follows the chain forward.
+A caller outside the run can use `relay --wait` to wait through the next
+leg's first turn. A leg waiting for its own successor would block the hand-off.
+
+A successful turn passes the work to the requested successor. In a plan,
+advancing to a later leg also requires a commit. A failed, timed-out,
+stopped or lost turn holds a queued relay even if it committed. A provider refusal can
+leave a leg `exhausted`. Its unfinished work passes to the next CLI even
+without a commit if that CLI differs. The baton flags the interruption.
+The same CLI would use the same account, so the relay holds instead.
+
+`--cycle` repeats the plan until a hold and requires `--max-legs`,
+which counts the first leg. Every plan leg gets the note and timeout.
+Arguments after `--` reach only the next leg. `relay.next` shows the
+remaining plan and `onlyIfChanged`.
+
+## Reading the result
+
+A leg that finds the goal met, sees nothing worth changing and leaves the
+work untouched can say so in its hand-off. That is convergence. Full status
+reports `relay.converged` when multiple legs have started, no successor is
+pending, and the last leg succeeded with exactly zero commits of its own.
+Each count ends at the leg's recorded `endCommit`, falling back to the next
+leg's base or `HEAD` for the last leg. A missing count cannot establish
+convergence. The message, `uncommittedFiles` and
+verification results distinguish a genuine finish from a blocked or dirty
+turn that happened to report success.
+
+`relay.held` distinguishes `converged` from `failed`, `timed-out`,
+`exhausted`, `stopped` and `lost`. `unknown-commits` means Git could not
+establish whether the leg made a commit. `max-legs` means the bound was
+reached. `not-started` means the next leg was refused before it existed,
+for example because its worktree is gone. A fresh `relay`
+request can replace a held request, for example with a clarified note.
+The store keeps the previous request and reason in numbered files.
+A pending request or an existing successor rules out another relay.
+
+| Hazard | Evidence the relay gives the next owner |
 |---|---|
-| `running` | A launched turn (`turn >= 1`) has no end record yet and either its supervisor (PID + start ticks) is alive or its launch record is missing/unreadable. |
-| `succeeded` | The turn exited **and** the CLI's own end-of-turn event reported success (`result` with `is_error: false` and `subtype: "success"` for `claude`; `turn.completed` for `codex`; `result` with `status: "SUCCESS"` for `agy`). Exit code `0` alone is not success, and a succeeding end-of-turn event still yields `succeeded` even on a nonzero exit code. |
-| `failed` | The supervisor recorded `not-started` after `turn-<n>.json` existed, the CLI exited without a succeeding end-of-turn event, or it emitted a failure event. |
-| `stopped` | Ended via `puck agents stop` or `puck_agent_stop`; worktree, commits, and logs remain intact. |
-| `timed-out` | Stopped by the supervisor after `--timeout <minutes>`. |
-| `lost` | No launch record exists yet (`turn == 0`, including when `start` failed to spawn the supervisor), or no end record exists and the supervisor is gone (machine restart, external kill, or a non-detached launch ended by the caller's sandbox). |
+| Spending a leg on taste | The original acceptance checks and the diff show whether a change fixes an observable shortfall. An equivalent spelling needs no commit to justify a leg. Each such commit keeps a plan running. |
+| Undoing each other's work | The hand-off explains the decision. Earlier run ids lead to messages, event logs and the commits behind it. Reproducing the earlier failure before reversing a fix protects the case that motivated it. A plan whose legs keep reversing each other commits every leg until `max-legs`. Per-leg commit counts and the commit subjects show the churn. |
+| A goal too vague to converge | The first prompt exposes the missing criterion. A note can carry a clarified example, and the hand-off can preserve the agreed interpretation and any remaining uncertainty. Without a way to tell, a quiet turn alone proves little. |
+| Work left uncommitted | A plan reads only commits. A leg that edits without committing and succeeds ends the plan as `converged`. `uncommittedFiles` and the hand-off show the difference. |
 
-`state: "succeeded"` only proves the CLI emitted a succeeding end-of-turn event: a peer can report a clean turn while leaving uncommitted edits, declining a task, or ending early after backgrounding a command. `status` and `wait` surface `commits` (when the worktree had a `HEAD` baseline), `uncommittedFiles`, the full `message`, and paths to the turn's files (`prompt`, `events`, `stderr`, `supervisor`) so the caller can verify the actual outcome.
+## Turn and host hazards
 
-## Hazards from real runs
-
-- **Claude Code (`claude`) background tasks & non-interactive permissions:** Claude Code can push long shell commands into the background and emit an early `result` (`subtype: "success"`) while work is still running. On Windows, `AgentSupervisor` assigns the started CLI to a `ChildProcessJob` (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) when job assignment succeeds, so ending, timing out, or stopping the turn terminates descendants including orphaned background tasks whose launcher already exited; on platforms without jobs, ordinary exit performs no descendant kill and timeout/stop kills the process tree best-effort. Note in a brief if commands should stay in the foreground so the peer does not end its turn with work still in flight. `claude` also launches with `--permission-prompts none`, so any tool call requiring interactive approval is denied immediately rather than hanging.
-- **Codex (`codex`) sandbox & linked worktrees:** Under Codex's Windows sandbox, shell commands run in a non-breakaway job (`detached: false`), so detached runs need `puck_agent_*` MCP tools or `--wait`. In linked worktrees, git commits need write access to the main checkout's common `.git` directory, leases need `.claude/leases`, and creating/updating runs writes `.claude/agents` (reading `status`/`list`/`probe` does not); without those absolute paths under `[permissions.puck.filesystem]` (and top-level `default_permissions = ":workspace"`) in `~/.codex/config.toml`, `git` hits `index.lock: Permission denied` until auto-review escalates. Resumed turns (`codex exec resume`) keep turn 1's working directory and sandbox.
-- **Antigravity (`agy`) command sandbox:** In observed runs, Antigravity's default command sandbox blocks writes outside the worktree (including the main checkout's common `.git`, `.claude/leases`, and `.claude/agents`) and network access, so briefs expecting `git`, builds, or `puck` verbs often specify `BypassSandbox: true` for those commands.
-- **Supervisor binary locking:** A turn's supervisor can run for hours. `AgentRuns` copies the CLI once per build into `.claude/agents/.cli/` via atomic staging and rename and launches detached supervisors from that copy so they do not lock build outputs or global-tool reinstalls; a waiting launcher (`--wait` or `wait`) still holds its own binary open until it exits, and commands the peer runs can hold build outputs.
-- **Shared-machine resources:** `puck agents` acquires no lease on a peer's behalf; peer runs share CPU, disk, and GPU with the caller, and any heavy or GPU commands the peer invokes go through `puck lease` and host admission (which allow shared admission slots unless `--exclusive` or `quiet` is held).
-
-## Briefs and hand-backs
-
-Any readable file (`--brief <file>`), stdin (`--brief -`), or inline `--prompt <text>` works; placing long briefs in a scratch file avoids shell escaping and length limits. Context that lets a peer act without guessing includes:
-
-- the goal, exact scope (paths or diff range such as `git diff <base>..HEAD`), and whether the peer is read-only or expected to edit and commit;
-- verification commands or gates expected before finishing;
-- relevant CLI constraints (for example foreground execution, sandbox bypass for out-of-worktree git/build/puck commands, no pushing, or off-limits files);
-- what the caller wants in the hand-back (what changed or review findings, exact verification commands and outcomes, what was not verified, and blockers or surprises).
+- `running` can mean a launch in progress. A heartbeat every 30 seconds stays
+  fresh for 90 seconds even inside a sandbox that hides the PID. With no end
+  record and no live process, fresh heartbeat or launch grace, the turn is
+  `lost`. `files.supervisor` and `files.stderr` help explain a missing leg.
+- `succeeded` needs a successful CLI end event and an exit. A failed exit
+  with evidence of a provider refusal in failure events or stderr reads
+  `exhausted`. Other unsuccessful exits and failed launches read `failed`. Explicit
+  `stopped` and `timed-out` ends take precedence. A CLI still alive 60 seconds
+  after its end event is ended with its tree. Foreground verification keeps
+  background work from disappearing at turn cleanup.
+- Windows turn jobs allow explicit breakaway for nested supervisors. An outer
+  sandbox can still prevent detachment (`detached: false`). An Operator outside
+  that sandbox can launch runs, or `--wait` keeps the caller alive. CLI turn
+  waits print progress on stderr every 30 seconds.
+- Linked worktrees can need write access to the main checkout's common `.git`,
+  `.claude/agents` and `.claude/leases`. Runs acquire no build or GPU lease for
+  their work. A brief can capture the machine's permission and lease constraints.
 
 ## References and routing
 
-- Reference manuals: [`puck agents` CLI reference](../../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs), [`Puck.Cli.Agents`](../../../src/Puck.Cli.Agents/README.md), [Machine setup](../../../docs/contributing.md#coding-agent-clis).
+[CLI reference](../../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs) ·
+[Operator tools](../../../src/Puck.Mcp/README.md#coding-agents) ·
+[Run implementation](../../../src/Puck.Cli.Agents/README.md) ·
+[Machine setup](../../../docs/contributing.md#coding-agent-clis)
 
 | Skill | Use when the task involves |
 |---|---|
-| [tooling](../tooling/SKILL.md) | CLI wiring, `puck setup`, host admission, and `puck lease`. |
-| [world-operator](../world-operator/SKILL.md) | Booting, scripting, testing, or capturing live Worlds via MCP or CLI. |
-| [puck-world](../puck-world/SKILL.md) | World C# runtime, including World agents (`Puck.World.Agents`, `Puck.World.AgentBridge`). |
+| [tooling](../tooling/SKILL.md) | CLI wiring, checkout setup, host admission and leases. |
+| [world-operator](../world-operator/SKILL.md) | Running and inspecting Worlds via MCP or CLI. |
+| [puck-world](../puck-world/SKILL.md) | World runtime code, including World agents. |

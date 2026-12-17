@@ -50,6 +50,29 @@ public sealed class AgentRunStoreLawTests {
         Assert.False(condition: store.TryWriteEnd(end: new AgentEndRecord(Detail: null, EndedUtc: DateTimeOffset.UtcNow, ExitCode: -1, Reason: "exited"), id: "lane", turn: 1));
         Assert.Equal(expected: "stopped", actual: store.End(id: "lane", turn: 1)?.Reason);
     }
+    [Fact]
+    public async Task Only_one_request_can_replace_the_same_held_relay() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var request = new AgentRelayRecord(Next: "original", Cli: "claude", Model: null, Effort: null, Note: null, TimeoutMinutes: null, Extra: [], RequestedUtc: DateTimeOffset.UtcNow);
+        var hold = new AgentRelayHold(Reason: "failed", HeldUtc: DateTimeOffset.UtcNow);
+
+        Assert.True(store.TryCreate(run: scratch.Run(id: "lane")));
+        Assert.True(store.TryWriteRelay(id: "lane", relay: request));
+        Assert.True(store.TryWriteRelayHold(id: "lane", hold: hold));
+        var attempts = Enumerable.Range(start: 0, count: 8).Select(writer => Task.Run(
+            () => store.TryWriteRelay(id: "lane", relay: request with { Next = $"next-{writer}" }, replace: hold),
+            TestContext.Current.CancellationToken));
+        var won = await Task.WhenAll(attempts);
+
+        Assert.Single(won, static value => value);
+        Assert.Equal($"next-{Array.IndexOf(won, true)}", store.Relay(id: "lane")?.Next);
+        Assert.Null(store.RelayHold(id: "lane"));
+        Assert.False(store.TryWriteRelay(id: "lane", relay: request, replace: hold));
+        Assert.Contains("original", File.ReadAllText(path: store.FileOf(id: "lane", name: "relay.1.json")));
+        Assert.Contains("failed", File.ReadAllText(path: store.FileOf(id: "lane", name: "relay.1.held.json")));
+        Assert.False(File.Exists(path: store.FileOf(id: "lane", name: "relay.2.json")));
+    }
     // Writers racing for one end record: exactly one wins, and the record is the winner's.
     [Fact]
     public void Racing_end_writers_leave_exactly_one_winner() {

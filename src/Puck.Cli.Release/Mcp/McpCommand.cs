@@ -338,11 +338,30 @@ public static class McpCommand {
                     Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
                 )).ConfigureAwait(continueOnCapturedContext: false));
             },
+            Relay: async (id, request, token) => {
+                if (runs is null) { return unavailable; }
+                List<AgentLegSpec> then = [];
+
+                foreach (var leg in request.Then) {
+                    if (AgentLegSpec.Parse(text: leg) is not { } spec) { return new OperatorAgentAnswer(Data: null, Text: $"then {leg} names no CLI; one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static cli => cli.Name))}."); }
+                    then.Add(item: spec);
+                }
+                return Answer(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
+                    Cli: request.Cli, Cycle: request.Cycle, Effort: request.Effort, Extra: request.Args, Id: request.Name,
+                    MaxLegs: request.MaxLegs, Model: request.Model, Note: request.Note, Then: then, TimeoutMinutes: request.TimeoutMinutes
+                )).ConfigureAwait(continueOnCapturedContext: false));
+            },
             Status: async (id, token) => {
                 if (runs is null) { return unavailable; }
                 var status = await runs.StatusAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
                 return Answer(answer: new AgentAnswer(Status: status, Refusal: ((status is null) ? $"no run is named {id}." : null)));
+            },
+            Stats: async token => {
+                if (runs is null) { return unavailable; }
+                var report = await runs.StatsAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+
+                return new OperatorAgentAnswer(Data: report, Text: AgentRuns.DescribeStats(report: report, runs: false));
             },
             Wait: async (id, timeout, token) => ((runs is null) ? unavailable : Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false))),
             Send: async (id, prompt, minutes, token) => ((runs is null) ? unavailable : Answer(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),

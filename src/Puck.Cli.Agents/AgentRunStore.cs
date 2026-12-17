@@ -9,8 +9,8 @@ namespace Puck.Cli.Agents;
 /// <param name="Id">The run's name, unique in the store.</param>
 /// <param name="Cli">The CLI's <see cref="AgentCli.Name"/>.</param>
 /// <param name="Worktree">The directory the agent works in.</param>
-/// <param name="Model">The model asked for, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">The effort asked for, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">The model asked for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">The effort asked for, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Extra">The further CLI arguments every turn passes.</param>
 /// <param name="BaseCommit">The worktree's commit when the run started, which its commits are counted from, or
 /// <see langword="null"/> outside a git worktree.</param>
@@ -26,26 +26,26 @@ public sealed record AgentRunRecord(string Id, string Cli, string Worktree, stri
 /// fixed here, so a second firing finds it taken).</summary>
 /// <param name="Next">The next leg's run name.</param>
 /// <param name="Cli">The next leg's CLI.</param>
-/// <param name="Model">Its model, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">Its effort, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">Its model, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">Its effort, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 /// <param name="Note">What the asker adds to the baton, or <see langword="null"/>.</param>
 /// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments the next leg passes.</param>
 /// <param name="RequestedUtc">When the relay was asked.</param>
-/// <param name="Then">The legs to relay to after the next one, in order, each only while the leg before it changed
-/// something; <see langword="null"/> or empty for none.</param>
+/// <param name="Then">The legs after the next one, in order. A successful leg must commit to advance the plan.</param>
 /// <param name="Cycle">Whether the plan repeats: each leg fired goes back to the end of <paramref name="Then"/>, so the relay
 /// runs until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
 /// <param name="MaxLegs">The most legs the relay runs, the first included; <see langword="null"/> for no bound but
 /// convergence.</param>
-/// <param name="WhenChanged">Whether the relay fires only if the run's leg made a commit: true for the legs of a plan, false
-/// for a relay asked directly, which always fires.</param>
-public sealed record AgentRelayRecord(string Next, string Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false);
+/// <param name="WhenChanged">Whether a successful leg needs a commit to advance the plan.</param>
+/// <param name="AfterEnd">Whether the caller asked once the turn had ended and could see the outcome. Such a request
+/// fires regardless of that outcome.</param>
+public sealed record AgentRelayRecord(string Next, string Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc, IReadOnlyList<AgentLegSpec>? Then = null, bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false, bool AfterEnd = false);
 
 /// <summary>One leg of a relay plan: the CLI that takes the work over, and the model and effort it is asked for.</summary>
 /// <param name="Cli">The CLI's name.</param>
-/// <param name="Model">The model, or <see langword="null"/> for the CLI's default.</param>
-/// <param name="Effort">The effort, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Model">The model, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
+/// <param name="Effort">The effort, or <see langword="null"/> for the repository's default, else the CLI's default.</param>
 public sealed record AgentLegSpec(string Cli, string? Model = null, string? Effort = null) {
     /// <summary>Reads a leg written <c>cli[:model[:effort]]</c>.</summary>
     /// <param name="text">The leg.</param>
@@ -61,9 +61,10 @@ public sealed record AgentLegSpec(string Cli, string? Model = null, string? Effo
     public override string ToString() => ((Effort is not null) ? $"{Cli}:{Model}:{Effort}" : ((Model is not null) ? $"{Cli}:{Model}" : Cli));
 }
 
-/// <summary>Why a run's relay did not fire: the run's leg changed nothing (the relay converged) or the relay ran its most
-/// legs. Written once, by the supervisor that held it.</summary>
-/// <param name="Reason"><c>converged</c> or <c>max-legs</c>.</param>
+/// <summary>Why a run's relay did not fire. Written once, by whoever held it.</summary>
+/// <param name="Reason"><c>converged</c>; the leg's own end, <c>failed</c>, <c>timed-out</c>, <c>exhausted</c>,
+/// <c>stopped</c> or <c>lost</c>; <c>unknown-commits</c> when Git cannot establish the count; <c>max-legs</c>; or
+/// <c>not-started</c> when the next leg was refused before it was created.</param>
 /// <param name="HeldUtc">When it was held.</param>
 public sealed record AgentRelayHold(string Reason, DateTimeOffset HeldUtc);
 
@@ -98,9 +99,9 @@ public sealed record AgentEndRecord(DateTimeOffset EndedUtc, string Reason, int?
 /// <summary>
 /// The store of agent runs every worktree of a repository shares: one directory per run under the main checkout's
 /// <c>.claude/agents</c>, beside the shared leases, so any agent in any worktree, and any later session, finds a run by
-/// its id. Every file in it is written once, atomically, by one writer, so readers never see a torn record and two
-/// writers never race: the run and turn records by the launcher, the process record by the supervisor, and the end record
-/// by whichever of the supervisor and <c>stop</c> comes first.
+/// its id. Run and turn records are published atomically by the launcher, the process record by the supervisor, and
+/// the end record by whichever of the supervisor and <c>stop</c> comes first. A held relay can be replaced, keeping
+/// the previous request and hold under numbered names.
 /// </summary>
 public sealed class AgentRunStore {
     /// <summary>The store's directory under the main checkout.</summary>
@@ -180,20 +181,35 @@ public sealed class AgentRunStore {
     public AgentRelayRecord? Relay(string id) => Read<AgentRelayRecord>(path: FileOf(id: id, name: "relay.json"));
     /// <summary>Reads why a run's relay was held, or <see langword="null"/> when it was not.</summary>
     public AgentRelayHold? RelayHold(string id) => Read<AgentRelayHold>(path: FileOf(id: id, name: "relay.held.json"));
-    /// <summary>Moves a held relay's records aside (to <c>relay.&lt;n&gt;.json</c> and <c>relay.&lt;n&gt;.held.json</c>), so
-    /// the run can be relayed again; the earlier ones are kept for the record.</summary>
-    public void ArchiveRelay(string id) {
-        var index = 1;
-
-        while (File.Exists(path: FileOf(id: id, name: $"relay.{index}.json"))) { index++; }
-        File.Move(destFileName: FileOf(id: id, name: $"relay.{index}.json"), sourceFileName: FileOf(id: id, name: "relay.json"));
-        if (File.Exists(path: FileOf(id: id, name: "relay.held.json"))) { File.Move(destFileName: FileOf(id: id, name: $"relay.{index}.held.json"), sourceFileName: FileOf(id: id, name: "relay.held.json")); }
-    }
     /// <summary>Records once why a run's relay was held.</summary>
     public bool TryWriteRelayHold(string id, AgentRelayHold hold) => TryWriteOnce(path: FileOf(id: id, name: "relay.held.json"), value: hold);
-    /// <summary>Writes the relay asked of a run, once.</summary>
-    /// <returns>Whether this call wrote it; <see langword="false"/> when a relay was already asked.</returns>
-    public bool TryWriteRelay(string id, AgentRelayRecord relay) => TryWriteOnce(path: FileOf(id: id, name: "relay.json"), value: relay);
+    /// <summary>Writes the relay asked of a run, once. A retry may replace only the hold it observed.</summary>
+    /// <returns>Whether this call wrote it.</returns>
+    public bool TryWriteRelay(string id, AgentRelayRecord relay, AgentRelayHold? replace = null) {
+        var path = FileOf(id: id, name: "relay.json");
+
+        if (replace is null) { return TryWriteOnce(path: path, value: relay); }
+        // Serialize retries across processes. Keep relay.json present throughout so a fresh request cannot
+        // claim the run between archiving the old request and publishing its replacement.
+        FileStream gate;
+
+        try {
+            gate = new FileStream(path: FileOf(id: id, name: "relay.lock"), mode: FileMode.OpenOrCreate, access: FileAccess.ReadWrite, share: FileShare.None, bufferSize: 1, options: FileOptions.DeleteOnClose);
+        } catch (IOException) {
+            return false;
+        }
+        using (gate) {
+            if (RelayHold(id: id) != replace) { return false; }
+            using var pending = AtomicFile.StageAllText(contents: JsonSerializer.Serialize(options: Json, value: relay), path: path);
+            var index = 1;
+
+            while (File.Exists(path: FileOf(id: id, name: $"relay.{index}.json"))) { index++; }
+            File.Copy(sourceFileName: path, destFileName: FileOf(id: id, name: $"relay.{index}.json"));
+            pending.Commit();
+            File.Move(destFileName: FileOf(id: id, name: $"relay.{index}.held.json"), sourceFileName: FileOf(id: id, name: "relay.held.json"));
+            return true;
+        }
+    }
     /// <summary>Reads a turn's launch record.</summary>
     public AgentTurnRecord? Turn(string id, int turn) => Read<AgentTurnRecord>(path: FileOf(id: id, name: $"turn-{turn}.json"));
     /// <summary>Reads a turn's process record.</summary>
@@ -222,7 +238,11 @@ public sealed class AgentRunStore {
 
     private static T? Read<T>(string path) where T : class {
         try {
-            return (File.Exists(path: path) ? JsonSerializer.Deserialize<T>(json: File.ReadAllText(path: path), options: Json) : null);
+            if (!File.Exists(path: path)) { return null; }
+            // A reader may still hold the previous relay record when a retry archives it.
+            using var stream = new FileStream(path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete));
+
+            return JsonSerializer.Deserialize<T>(utf8Json: stream, options: Json);
         } catch (Exception exception) when (exception is JsonException or IOException) {
             return null;
         }

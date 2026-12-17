@@ -25,6 +25,17 @@ public sealed class AgentStreamReadingLawTests {
     private static (string? Session, bool Finished, bool Succeeded, string? Message, string? Error, string? Usage, int Events, string? Activity) Shape(AgentTurnReading reading) => (reading.Session, reading.Finished, reading.Succeeded, reading.Message, reading.Error, reading.Usage?.ToJsonString(), reading.Events, reading.Activity);
 
     [Theory]
+    [InlineData("claude", "first", "claude-haiku-5-5")]
+    [InlineData("codex", "first", null)]
+    [InlineData("agy", "first", null)]
+    public void A_turn_reads_the_model_its_start_event_names(string cli, string name, string? model) => Assert.Equal(expected: model, actual: AgentStreams.Cli(cli: cli).Read(lines: AgentStreams.Lines(cli: cli, name: name)).Model);
+    [Fact]
+    public void Antigravity_reads_the_session_and_model_its_nested_init_event_names() {
+        var reading = AgentCli.Antigravity.Read(lines: ["""{"event":"init","init":{"conversation_id":"c-1","model":"m-1"}}"""]);
+
+        Assert.Equal(expected: ("c-1", "m-1"), actual: (reading.Session, reading.Model));
+    }
+    [Theory]
     [MemberData(memberName: nameof(Succeeded))]
     public void A_finished_turn_reads_its_session_success_final_message_and_usage(string cli, string name, string session, string message, int outputTokens) {
         var lines = AgentStreams.Lines(cli: cli, name: name);

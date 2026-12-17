@@ -65,6 +65,31 @@ public sealed class AgentDefaultsLawTests {
         }
     }
 
+    [Fact]
+    public async Task Starting_and_relaying_resolve_the_checkouts_defaults_unless_explicitly_named() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: ".agents/puck-agents.json", text: """{ "defaults": { "claude": { "family": "opus", "effort": "xhigh" } } }""");
+        checkout.Commit(message: "configure defaults");
+        var defaulted = StandInLauncher.Status(await runs.StartAsync(cancellationToken: TestContext.Current.CancellationToken, request: new AgentStartRequest(Cli: "claude", Id: "one", Prompt: "Defaulted run.", Worktree: checkout.Root)));
+        var explicitRun = StandInLauncher.Status(await runs.StartAsync(cancellationToken: TestContext.Current.CancellationToken, request: new AgentStartRequest(Cli: "claude", Effort: "low", Id: "explicit", Model: "sonnet", Prompt: "Explicit run.", Worktree: checkout.Root)));
+        var one = store.Run(id: "one")!;
+        var named = store.Run(id: "explicit")!;
+
+        Assert.Equal(expected: ("opus", "xhigh", true), actual: (one.Model, one.Effort, one.Defaulted));
+        Assert.Equal(expected: ("opus", "xhigh"), actual: (defaulted["model"]!.GetValue<string>(), defaulted["effort"]!.GetValue<string>()));
+        Assert.Equal(expected: ("sonnet", "low", false), actual: (named.Model, named.Effort, named.Defaulted));
+        Assert.Equal(expected: ("sonnet", "low"), actual: (explicitRun["model"]!.GetValue<string>(), explicitRun["effort"]!.GetValue<string>()));
+        StandInLauncher.End(store: store, id: "one");
+        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: TestContext.Current.CancellationToken, id: "one", request: new AgentRelayRequest(Cli: "claude", Id: "two")));
+        var two = store.Run(id: "two")!;
+
+        Assert.Equal(expected: ("opus", "xhigh", true, "one"), actual: (two.Model, two.Effort, two.Defaulted, two.RelayOf));
+    }
+
     // A checkout (a directory holding .git) with the given .agents/puck-agents.json.
     private static string Checkout(string json) {
         var root = Path.Combine(path1: Path.GetTempPath(), path2: $"puck-agents-defaults-{Guid.NewGuid():N}");
