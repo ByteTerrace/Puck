@@ -5,7 +5,9 @@ namespace Puck.Input.Output;
 /// producer from growing memory without limit when a device stops reading; callers receive <see langword="false"/>
 /// once the queue is full and may retry or coalesce their next update.
 /// </summary>
-public sealed class GamepadOutputQueue {
+/// <param name="enqueued">Called after each accepted command, outside the queue's lock, so an I/O owner that sleeps until
+/// there is something to write can be woken; <see langword="null"/> for an owner that looks on its own schedule.</param>
+public sealed class GamepadOutputQueue(Action? enqueued = null) {
     private readonly Lock m_gate = new();
     private readonly Queue<GamepadOutputCommand> m_items = new(capacity: Capacity);
 
@@ -36,8 +38,10 @@ public sealed class GamepadOutputQueue {
             }
 
             m_items.Enqueue(item: command);
-
-            return true;
         }
+
+        enqueued?.Invoke();
+
+        return true;
     }
 }

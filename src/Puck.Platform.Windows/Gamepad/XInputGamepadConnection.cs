@@ -23,11 +23,6 @@ namespace Puck.Platform.Windows.Gamepad;
 public sealed class XInputGamepadConnection : IGamepadConnection {
     private const int CorrelationIntervalTicks = 12; // ~48 ms at 250 Hz between GameInput bind attempts
     private const byte TriggerThreshold = 30;       // XINPUT_GAMEPAD_TRIGGER_THRESHOLD
-    private const ushort VendorMicrosoft = 0x045E;
-
-    // The Xbox Series X|S controller's product ids (USB and Bluetooth LE); every other XInput pad reports as an
-    // Xbox One controller.
-    private static ReadOnlySpan<ushort> SeriesProductIds => [0x0B12, 0x0B13,];
 
     private readonly IInputClock m_clock;
     private readonly GamepadCoalescer m_coalescer = new();
@@ -118,6 +113,8 @@ public sealed class XInputGamepadConnection : IGamepadConnection {
     public uint Slot => m_slot;
     /// <inheritdoc />
     public GamepadType Type { get; }
+    /// <inheritdoc />
+    public string Name => Type.ToString();
 
     private void ApplyRumble(RumbleEffect effect) {
         if (effect.DurationMilliseconds == 0u) {
@@ -298,7 +295,10 @@ public sealed class XInputGamepadConnection : IGamepadConnection {
     /// <returns><see cref="GamepadType.XboxSeries"/> for an Xbox Series X|S controller; otherwise
     /// <see cref="GamepadType.XboxOne"/>.</returns>
     public static GamepadType ClassifyType(ushort vendorId, ushort productId) {
-        return (((VendorMicrosoft == vendorId) && SeriesProductIds.Contains(value: productId))
+        return ((GamepadFamilyCatalog.Classify(
+            productId: productId,
+            vendorId: vendorId
+        ) == GamepadType.XboxSeries)
             ? GamepadType.XboxSeries
             : GamepadType.XboxOne
         );

@@ -19,6 +19,10 @@ public interface IHidDevice : IDisposable {
     ushort Usage { get; }
     /// <summary>The transport (USB / Bluetooth) this device is connected over, inferred from its path.</summary>
     HidTransport Transport { get; }
+    /// <summary>What may be written to this device. A write outside it is not sent: <see cref="WriteAsync"/> completes
+    /// and <see cref="TrySetFeatureReport"/> returns <see langword="false"/>. It can narrow while the device is open, when
+    /// another program takes the controller over.</summary>
+    HidWriteScope WriteScope { get; }
     /// <summary>The declared input report length in bytes (zero if the device does not declare one).</summary>
     int InputReportByteLength { get; }
     /// <summary>The declared output report length in bytes (zero if the device does not declare one).</summary>

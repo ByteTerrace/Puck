@@ -416,6 +416,8 @@ internal sealed class Win32HumanInterfaceDevice : IHidDevice, IEquatable<Win32Hu
     /// <inheritdoc />
     public HidTransport Transport { get => m_transport; }
     /// <inheritdoc />
+    public HidWriteScope WriteScope => HidWriteScope.All;
+    /// <inheritdoc />
     public int InputReportByteLength { get => m_capabilities.InputReportByteLength; }
     /// <inheritdoc />
     public int OutputReportByteLength { get => m_capabilities.OutputReportByteLength; }
