@@ -650,6 +650,36 @@ internal sealed partial class PlayerCommandModule {
     // fire every deflected frame; the handler routes the dispatch (with its device id) into the roster and returns
     // None (no stdout spam per frame).
     private IEnumerable<CommandDefinition> StickVerbs() {
+        yield return CommandDefinition.Verb(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            bindingOnly: true,
+            name: "player.pointer.move",
+            description: "Moves the seat cursor from a held two-axis control. Positive Y moves up.",
+            valueKind: CommandValueKind.Axis2D,
+            handler: context => {
+                m_viewInput?.DrivePointer(device: context.DeviceId, slot: context.Slot, stick: context.Value.AsAxis2D);
+                return CommandResult.None;
+            }
+        );
+        yield return CommandDefinition.Verb(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Bindable,
+            bindingOnly: true,
+            name: "player.pointer.press",
+            description: "Holds the primary pointer button at the seat cursor for drag and surface capture.",
+            valueKind: CommandValueKind.Digital,
+            held: true,
+            handler: context => {
+                m_viewInput?.DrivePointer(
+                    device: context.DeviceId,
+                    button: context.Phase,
+                    slot: context.Slot,
+                    stick: default
+                );
+                return CommandResult.None;
+            }
+        );
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Bindable,

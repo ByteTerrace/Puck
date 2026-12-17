@@ -7,13 +7,12 @@ namespace Puck.World;
 
 /// <summary>
 /// Produces the pointer ray a <c>Simulation</c> screen and a board's rules read: once per host frame, before the frame's ticks are
-/// snapshotted, it casts the OS pointer through the camera of the seat whose mouse moved it
+/// snapshotted, it casts the pointer through the camera of the seat whose device moved it
 /// (<see cref="SourceRay.Through"/> over the view <see cref="WorldSeatViewports"/> published for the frame on screen)
 /// and sustains the ray on that seat's lane as the <see cref="SourcePointerCommands.Origin"/> and
 /// <see cref="SourcePointerCommands.Direction"/> commands (<see cref="InputRouter.Sustain"/>), so every tick the frame
-/// runs carries it, a catch-up burst included. Only a seat that still holds the mouse the position is attributed to
-/// points: the ray ends when that mouse leaves the seat or the position names no mouse (a platform that reports only
-/// the aggregate cursor, or a gamepad-only seat), when the pointer leaves the seat's view or the window
+/// runs carries it, a catch-up burst included. A physical device must still belong to the seat. An explicit seat binding can also
+/// point without a mouse. The ray ends when the pointer leaves the seat's view or the window
 /// (<see cref="WorldPointer.ForgetPosition"/>), or when the world declares no <c>Simulation</c> screen, no placement
 /// pointer surface and no board; the server then reads <c>on</c> 0 and no pointed cell. A seat whose view
 /// draws from its own first-person eye (<see cref="WorldSeatView.AimsByEye"/>) aims by it: its ray and its mouse's
@@ -260,15 +259,16 @@ public sealed class WorldPointerRayCapture : ISnapshotInputCapture {
         // The seat and its device in one read, so they always name the same report. A seat that aims by its view points
         // through its reticle whether or not the OS cursor reports a position, so with no positioned mouse the fallback
         // seat still points while its view is first person.
-        var slot = (m_pointer.Positioned?.Slot ?? WorldPointerSlot.Resolve(roster: m_roster));
-        var mouse = (
-            (m_pointer.Positioned is (var positionedSlot, var device)) &&
-            (m_roster.DeviceSlot(device: device) == positionedSlot) &&
-            (m_roster.KindOf(device: device) == InputDeviceKind.Mouse)
-        );
+        var positioned = m_pointer.Positioned;
+        var slot = (positioned?.Slot ?? WorldPointerSlot.Resolve(roster: m_roster));
+        // A binding can drive the same cursor from a stick. A physical device must still own this
+        // seat. A scripted binding (player.signal) already addressed its seat and has no device.
+        var points = positioned is { } point && (point.FromBinding
+            ? ((point.Device == default) || (m_roster.MappedSlot(device: point.Device) == slot))
+            : ((m_roster.DeviceSlot(device: point.Device) == slot) && (m_roster.KindOf(device: point.Device) == InputDeviceKind.Mouse)));
         var aimed = AimsByView(slot: slot);
 
-        if (!declares || (!mouse && !aimed) || !Casts(slot: slot)) {
+        if (!declares || (!points && !aimed) || !Casts(slot: slot)) {
             End();
             PublishPointer(lands: false, pointing: -1);
 

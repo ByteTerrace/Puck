@@ -1926,7 +1926,11 @@ validator refuses `Passthrough` by name, because only a source the local user
 opened may send input to a host window. `world.screens` echoes each screen's
 destination as `input:<destination>`. The mapping and its laws are described in
 [frame rendering](../../docs/rendering/sdf/frame-rendering.md#presentation-picking).
-On a windowed host, `WorldPointerRayCapture` casts the OS pointer through its
+The seat cursor accepts OS input and two binding destinations. A held
+`player.pointer.move` axis moves it within the seat viewport. A held
+`player.pointer.press` drives the same primary contact and drag capture as
+a mouse button. Pair it with the action a surface reads, such as `tap`.
+On a windowed host, `WorldPointerRayCapture` casts the seat cursor through its
 seat's camera each frame and holds the two commands on that seat's lane, the
 seat folds them into its intent's `SourceRay`, and a rule reads the mapped hit
 as `$pointer:<seat>:<screenIndex>:x|y|on`, a press on it as

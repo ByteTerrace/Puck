@@ -35,7 +35,7 @@ description: >-
 
 ## Verify
 
-Inspect live channels with `world.affordances` and active binding pages with `help bindings`. When modifying mode switches or gestures, script the same action across a mode boundary and test competing tap/hold patterns in one consumption group.
+Inspect live channels with `world.affordances` and active binding pages with `player.bindings`. A stick cursor binds `player.pointer.move`, with `player.pointer.press` for capture alongside the surface action. When modifying mode switches or gestures, script the same action across a mode boundary and test competing tap/hold patterns in one consumption group.
 
 ## Route adjacent work
 

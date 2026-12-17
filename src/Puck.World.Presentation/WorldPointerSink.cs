@@ -58,7 +58,7 @@ public sealed class WorldPointerSink : IWindowInputObserver {
     private readonly PlayerRoster m_roster;
 
     /// <summary>Initializes a new instance of the <see cref="WorldPointerSink"/> class.</summary>
-    /// <param name="pointer">The store this sink is the sole writer of.</param>
+    /// <param name="pointer">The seat pointer store.</param>
     /// <param name="roster">The roster this sink resolves the mouse's seat against.</param>
     /// <param name="consumers">The consumers to drive after each pointer event.</param>
     /// <param name="contacts">The contact store a finger, a pen tip and the mouse's primary button write.</param>
@@ -107,18 +107,6 @@ public sealed class WorldPointerSink : IWindowInputObserver {
         slot: ResolveSlot(device: inputEvent.DeviceId),
         timestamp: inputEvent.Timestamp
     );
-    // The mouse is contact 0 while its primary button is held: the same surface door a finger takes, so a screen's
-    // rules answer a click as they answer a tap.
-    private void ObserveMouseContact(int slot, ContactPhase phase) => _ = m_contacts.Record(
-        device: ContactDevice.Mouse,
-        deviceId: default,
-        id: 0,
-        phase: phase,
-        position: m_pointer.Position(slot: slot),
-        pressure: float.NaN,
-        slot: slot,
-        timestamp: System.Diagnostics.Stopwatch.GetTimestamp()
-    );
     // Each mouse resolves its OWN seat from its OWN device id (see the class remarks); a device the roster cannot
     // yet place falls back to WorldPointerSlot's fixed seat.
     private int ResolveSlot(InputDeviceId device) {
@@ -165,7 +153,7 @@ public sealed class WorldPointerSink : IWindowInputObserver {
                 );
 
                 if (m_pointer.IsButtonDown(button: 0, slot: slot)) {
-                    ObserveMouseContact(phase: ContactPhase.Move, slot: slot);
+                    m_contacts.RecordPointer(pointer: m_pointer, phase: ContactPhase.Move, slot: slot);
                 }
 
                 break;
@@ -179,7 +167,7 @@ public sealed class WorldPointerSink : IWindowInputObserver {
                 );
 
                 if ((inputEvent.ButtonIndex == 0) && (wasDown != m_pointer.IsButtonDown(button: 0, slot: slot))) {
-                    ObserveMouseContact(phase: (wasDown ? ContactPhase.Up : ContactPhase.Down), slot: slot);
+                    m_contacts.RecordPointer(pointer: m_pointer, phase: (wasDown ? ContactPhase.Up : ContactPhase.Down), slot: slot);
                 }
 
                 break;

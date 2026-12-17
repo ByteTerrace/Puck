@@ -177,6 +177,20 @@ public sealed class WorldPointerRayCaptureLawTests {
         }
     }
 
+    [Fact]
+    public void A_bound_stick_casts_only_for_the_seat_that_still_owns_it() {
+        using var rig = new Rig(withSink: false);
+
+        rig.Roster.ObserveDeviceKind(device: Gamepad, kind: InputDeviceKind.Gamepad);
+        _ = rig.Roster.AssignDevice(actingPrincipal: Principal.Console, device: Gamepad, targetSlot: Seat);
+        rig.Pointer.SetPosition(device: Gamepad, fromBinding: true, position: Centre, slot: Seat);
+        Assert.Equal(expected: [Seat], actual: rig.Frame());
+        _ = rig.Roster.AssignDevice(actingPrincipal: Principal.Console, device: Gamepad, targetSlot: 0);
+        Assert.Empty(collection: rig.Frame());
+        rig.Pointer.SetPosition(fromBinding: true, position: Centre, slot: Seat);
+        Assert.Equal(expected: [Seat], actual: rig.Frame());
+    }
+
     [InlineData(true)]
     [InlineData(false)]
     [Theory]
