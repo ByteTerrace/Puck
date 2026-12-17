@@ -26,6 +26,10 @@ public static class CliTestRun {
     /// <param name="name">The dotted name to match anywhere in <c>Namespace.Class.Method</c>.</param>
     /// <returns>The options.</returns>
     public static string[] Containing(string name) => ["--filter-method", $"*{name}*"];
+    /// <summary>Selects every case of one test method; repeat it to select several.</summary>
+    /// <param name="fullName">The method's fully qualified name, <c>Namespace.Class.Method</c>.</param>
+    /// <returns>The options.</returns>
+    public static string[] Method(string fullName) => ["--filter-method", fullName];
     /// <summary>Selects every test of one class.</summary>
     /// <param name="fullName">The class's fully qualified name.</param>
     /// <returns>The options.</returns>

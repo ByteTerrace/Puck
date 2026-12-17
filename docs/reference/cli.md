@@ -2402,27 +2402,42 @@ cost more than the ground, since each is a ground projection of its own; `--no-s
 
 ## `puck mutate`—sampled mutation testing
 
-Build the suite in Release first. Run from the checkout with the source project name.
+Build the suites in Release first. Run from the checkout with the source project name.
 
 ```text
-puck lease build --holder audit -- dotnet build tests/Puck.Cli.Source.Tests/Puck.Cli.Source.Tests.csproj -c Release
-puck lease heavy --holder audit -- puck mutate Puck.Cli.Source --file src/Puck.Cli.Source/Search/SearchCommand.cs --sample 12 --repeat 3 --json
+puck lease build --holder audit -- dotnet build tests/Puck.Cli.Agents.Tests/Puck.Cli.Agents.Tests.csproj -c Release
+puck lease heavy --holder audit -- puck mutate Puck.Cli.Agents --file src/Puck.Cli.Agents/AgentRunStore.cs --sample 60 --json
+puck lease heavy --holder audit -- puck mutate Puck.Cli.Core --suite Puck.Cli.Core.Tests --suite Puck.Cli.Tests --sample 100
 ```
 
-The default suite is `<project>.Tests`. Use `--suite` to name another test project carrying that assembly.
-The verb opens just the source project through Roslyn, emits an unmodified control into a private copy of the
-suite under `.claude/scratch`, then emits one change at a time from the original compilation. It never edits
-source or build outputs. Each run starts a fresh `dotnet exec` host with a separate TRX report.
+The verb lists every edit of the selected sources (negate an `if`, `while` or `?:` condition, swap a comparison,
+equality or short-circuit operator, change an `int` or `bool` constant, omit a call statement, return early from a
+method) and compiles them all into one assembly, a mutant schema, in which each edit stays inert until the
+`PUCK_MUTANT` environment variable names it. An edit the compiler rejects alone is not a mutant and is counted as
+invalid; an edit that compiles alone but not beside the others is counted as unrepresented, a real gap in the
+measurement. `MutationSchemaLawTests` holds the schema to the single edits it stands for.
 
-Use `--file` with `--line` to revisit a single source line. The default sample tries eight edits.
-Source coordinates, edit and `--seed` (default zero) determine their order.
-Keep those inputs fixed for comparisons. Each control must pass and each scored run must execute the same cases.
-Only the selected assembly is recompiled. A copied constant in another assembly or a command that starts
-a separate executable from its usual build location may never see the edit.
-The score counts edits that fail named tests among edits that compiled and ran. A surviving edit can be equivalent,
-outside the suite's reach or a gap. Inspect it before changing a law. Exit 0 reports a completed measurement even
-with survivors. A failed control, host error, timeout or no scorable edits exits 2. Use `--json` for one record per
-control, mutation and summary.
+The schema goes into a private copy of each suite under `.claude/scratch`. The first control run of each suite
+records which test method reaches which edit. An edit no test reaches is reported as unreached and never run. The
+sample (`--sample`, default 40) is drawn from the reached edits in an order fixed by `--seed` (default zero) and
+each edit's coordinates. Each sampled edit runs only the tests that reached it, or the whole suite when it was
+reached outside any test (a fixture or a child process) or during type initialization. `--all-tests` runs every
+test against every sampled edit, to check that selection loses nothing. `--jobs` runs several test hosts at once.
+
+Use `--suite` once per suite that carries the source assembly (default `<project>.Tests`), `--file` once per
+source file or directory, and `--line` with a single `--file` to revisit one line. Each control must pass and each
+scored run must execute the same cases as the control did for its tests. A run that exceeds its deadline (default
+four times the slowest control plus a minute, or `--timeout-seconds`) counts as detected: the change stopped the
+suite. Only the selected assembly is recompiled, so a constant copied into another assembly or a separate
+executable started from its usual build location never sees the edit.
+
+The summary reports how many edits a test reaches, and of the sample the share detected with its 95% Wilson
+interval, and the estimated score (reached share times detected share). `--json` writes one record per schema,
+control, edit (`killed`, `timeout`, `survived`, `error`, `unreached`, `invalid` or `unrepresented`, with the
+failing test methods), test method (edits it reaches, sampled edits it ran against, edits it failed on, and those
+it alone failed on) and summary. A surviving edit can be equivalent or a gap; inspect it before changing a law.
+Exit 0 reports a completed measurement even with survivors. A failed control, a host error or no scorable edit
+exits 2.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 
