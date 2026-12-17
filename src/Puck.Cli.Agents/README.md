@@ -42,7 +42,7 @@ The turn's claim (`turn-<n>.json`) is the first record its launcher writes, with
 the time on the launcher's clock, so a launch under way is judged from the
 claim and not from a file time. The supervisor folds each event line into the
 turn's summary (`AgentTurnSummary`) as it arrives and republishes it at most
-once a second while events arrive and every 30 seconds regardless; the summary
+every 5 seconds while events arrive and every 30 seconds regardless; the summary
 is the heartbeat, the reading so far, the byte offset it covers and when the
 latest line arrived. A reader folds only the lines after that offset, so a
 status, a list line or a wait's progress costs the same at a turn's twentieth

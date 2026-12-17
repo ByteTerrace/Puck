@@ -23,8 +23,10 @@ namespace Puck.Cli.Agents;
 public static class AgentSupervisor {
     /// <summary>How often a supervisor republishes its summary while nothing arrives, as its heartbeat.</summary>
     public static readonly TimeSpan Heartbeat = TimeSpan.FromSeconds(seconds: 30);
-    /// <summary>How often, at most, a supervisor republishes its summary while events arrive.</summary>
-    public static readonly TimeSpan Publish = TimeSpan.FromSeconds(seconds: 1);
+    /// <summary>How often, at most, a supervisor republishes its summary while events arrive: within the tenth of a minute
+    /// quiet time is reported in, and seldom enough that a day-long turn rewrites it thousands of times, not a hundred
+    /// thousand.</summary>
+    public static readonly TimeSpan Publish = TimeSpan.FromSeconds(seconds: 5);
     /// <summary>How long a CLI may keep running after its own end-of-turn event before the supervisor ends it and whatever
     /// it left running.</summary>
     public static readonly TimeSpan EndGrace = TimeSpan.FromSeconds(seconds: 60);
@@ -102,10 +104,8 @@ public static class AgentSupervisor {
             // The summary is whole before the end is recorded, so a reader that sees the end reads no stream; and the job is
             // closed first, since an outside relay request can fire as soon as the end is visible.
             PublishNow();
-            var head = ((store.Run(id: id) is { } run) ? await AgentGit.HeadAsync(
-                cancellationToken: CancellationToken.None,
-                worktree: run.Worktree
-            ).ConfigureAwait(continueOnCapturedContext: false) : null);
+            var worktree = store.Run(id: id)?.Worktree;
+            var head = ((worktree is null) ? null : await AgentGit.HeadAsync(cancellationToken: CancellationToken.None, worktree: worktree).ConfigureAwait(continueOnCapturedContext: false));
 
             store.TryWriteEnd(end: end with { EndCommit = head }, id: id, turn: turn);
             return (end.ExitCode ?? CliExit.Failed);
