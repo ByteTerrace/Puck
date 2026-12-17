@@ -289,8 +289,15 @@ window therefore holds a `PowerRequestDisplayRequired` power request while it
 is open, as a game's window does (pad input does not reset the display's idle
 timer).
 
-The rate follows the display. Automatic pacing (`host.targetHertz: 0`)
-presents on every refresh of the active signal. With unknown timing the
+The rate follows the display. The host reads the active signal from the window
+when it knows one (a Windows window reads its monitor's) and otherwise from the
+presenter (`DisplayTimingSources`): the Vulkan presenter reports the refresh
+cycle its presentation engine shows frames at, `vkGetRefreshCycleDurationGOOGLE`,
+which Gamescope's WSI layer offers on every surface it composes and answers with
+the panel's cycle, or with Steam's frame limit while one is set; a change to it
+re-resolves the pacing within about a second. Automatic pacing (`host.targetHertz: 0`)
+presents on every refresh of the active signal. An explicit target is capped at
+the signal, so a world authoring 60 Hz paces at 45 on a 45 Hz panel. With unknown timing the
 host asks the swap chain to wait one refresh and falls back to a 60 Hz
 timer if the swap chain cannot pace. An explicit target
 reaches it within one percent (30 Hz on a 60 Hz display presents every second
