@@ -21,6 +21,36 @@ public sealed partial class CliConventionLawTests {
     ];
 
     [Fact]
+    public void ToolsAndEngineExposeTheSameCommandTreeAndHelp() {
+        var clock = TimeProvider.System;
+        var tools = ToolsRoot.Create();
+        var engine = PuckRootCommand.Create(clock: clock);
+
+        Assert.Equal(PuckRootCommand.Contract(clock: clock).Render(), EngineCommands.Load().Render());
+        Compare(tools, engine, []);
+
+        void Compare(Command projected, Command actual, string[] path) {
+            Assert.Equal(actual.Subcommands.Select(command => command.Name), projected.Subcommands.Select(command => command.Name));
+            Assert.Equal(actual.Options.Select(option => option.Name), projected.Options.Select(option => option.Name));
+            Assert.Equal(actual.Arguments.Select(argument => argument.Name), projected.Arguments.Select(argument => argument.Name));
+            Assert.Equal(Help(engine, path), Help(tools, path));
+            foreach (var (child, original) in projected.Subcommands.Zip(actual.Subcommands)) {
+                Compare(child, original, [.. path, original.Name]);
+            }
+        }
+        static string Help(RootCommand root, string[] path) {
+            using var text = new StringWriter();
+            var configuration = CliRoot.Invocation();
+
+            configuration.Output = text;
+            var result = root.Parse(args: [.. path, "--help"]);
+
+            Assert.Equal(0, result.Invoke(configuration: configuration));
+            return text.ToString();
+        }
+    }
+
+    [Fact]
     public void EveryCommandKeepsEveryConvention() {
         var violations = CliConventions.Violations(root: PuckRootCommand.Create(clock: TimeProvider.System)).OrderBy(keySelector: static violation => violation.Key).Select(selector: static violation => $"{violation.Key}: {violation.Value}").ToList();
 

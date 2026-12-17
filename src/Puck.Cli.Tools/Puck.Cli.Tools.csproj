@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <AssemblyName>Puck.Cli.Tools</AssemblyName>
+        <OutputType>Exe</OutputType>
+        <IsAotCompatible>false</IsAotCompatible>
+        <NoWarn>$(NoWarn);CS1591</NoWarn>
+        <PuckKind>Tool</PuckKind>
+        <PuckWaitRule>tool</PuckWaitRule>
+        <RootNamespace>Puck.Cli</RootNamespace>
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    </PropertyGroup>
+    <ItemGroup>
+        <EmbeddedResource Include="EngineCommands.generated.json" LogicalName="EngineCommands" />
+        <ProjectReference Include="../Puck.Cli.Agents/Puck.Cli.Agents.csproj" />
+        <ProjectReference Include="../Puck.Cli.Core/Puck.Cli.Core.csproj" />
+        <ProjectReference Include="../Puck.Cli.Harness/Puck.Cli.Harness.csproj" />
+        <ProjectReference Include="../Puck.Cli.Shaders/Puck.Cli.Shaders.csproj" />
+        <ProjectReference Include="../Puck.Cli.Source/Puck.Cli.Source.csproj" />
+        <ProjectReference Include="../Puck.Cli.Worktrees/Puck.Cli.Worktrees.csproj" />
+        <ProjectReference Include="../Puck.Mcp/Puck.Mcp.csproj" />
+    </ItemGroup>
+</Project>

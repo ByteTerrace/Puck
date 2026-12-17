@@ -187,7 +187,7 @@ public sealed class CliLeaseTests : IDisposable {
         File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{gone}\n");
         using (var unpublishedOrHelper = await Take(holder: "unpublished")) { }
         Assert.Equal(gone, File.ReadAllLines(path: record)[3]);
-        CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 1);
+        CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 1, ResolverCapability: 0, Entry: "Puck.Cli.dll");
         try {
             // A gone directory is replaced.
             using (var published = await Take(holder: "published")) {
@@ -210,8 +210,14 @@ public sealed class CliLeaseTests : IDisposable {
                 Assert.Equal(live, File.ReadAllLines(path: record)[3]);
             }
             // A newer launcher must be able to bootstrap even when a live older reader speaks the same lease protocol.
-            CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 2);
+            CliRevision.LeaseSpeaker = new CliLeaseSpeaker(Directory: current, LauncherProtocol: 2, ResolverCapability: 0, Entry: "Puck.Cli.dll");
             using (var upgraded = await Take(holder: "upgraded")) {
+                Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(path: record)));
+            }
+            // Same lease and launcher protocols, surviving publication, but no broken-tree fallback.
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n2\n");
+            CliRevision.LeaseSpeaker = CliRevision.LeaseSpeaker with { ResolverCapability = 1 };
+            using (var repaired = await Take(holder: "fallback-capable")) {
                 Assert.Equal(CliRevision.LeaseSpeaker, CliLeaseSpeaker.Read(lines: File.ReadAllLines(path: record)));
             }
             File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n3\n");

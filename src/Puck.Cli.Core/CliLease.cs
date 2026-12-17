@@ -267,6 +267,7 @@ public sealed class CliLease : IDisposable {
         // Backfill a legacy record even if the protocol itself did not change.
         if ((recorded < Protocol) || (lines is not [_, _, _, ..]) ||
             ((build is not null) && (CliLeaseSpeaker.Read(lines: lines) is not { } named || named.LauncherProtocol < build.LauncherProtocol ||
+                ((named.LauncherProtocol == build.LauncherProtocol) && (named.ResolverCapability < build.ResolverCapability)) ||
                 named.PublishedKey(store: Path.GetDirectoryName(path: build.Directory)!) is null))) {
             var stamp = BuildStamp.Running;
 

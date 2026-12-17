@@ -237,20 +237,25 @@ public static class CliRoot {
         // accuses WorldPlacement of being an extra operand. Only the option is wrong.
         return ((tokenErrors.Count > 0) ? [.. tokenErrors] : [.. errors]);
     }
-    // A usage error exits 2, so verbs keep 1 for a failed check and 0 for success.
+    /// <summary>Rejects retired or unknown command paths before deciding which image can execute them.</summary>
+    public static bool AcceptsPath(RootCommand root, string[] args) {
+        if (!CliGuidance.TryMatchRetired(args: args, message: out var message, root: root) &&
+            !CliGuidance.TryUnknownCommand(args: args, message: out message, root: root)) { return true; }
+        Console.Error.WriteLine(value: message);
+        return false;
+    }
+
     /// <summary>Parses <paramref name="args"/>, printing every usage error and the help hint for the command it reached.</summary>
     /// <param name="args">The command-line arguments.</param>
     /// <param name="root">The root command.</param>
     /// <returns>The parse result, or <see langword="null"/> when the arguments are a usage error.</returns>
     public static ParseResult? Parse(string[] args, RootCommand root) {
-        if (CliGuidance.TryMatchRetired(args: args, message: out var message, root: root) ||
-            CliGuidance.TryUnknownCommand(args: args, message: out message, root: root)) {
-            Console.Error.WriteLine(value: message);
+        if (!AcceptsPath(root: root, args: args)) { return null; }
+        return Validate(result: root.Parse(args: args));
+    }
 
-            return null;
-        }
-
-        var result = root.Parse(args: args);
+    /// <summary>Reports usage errors after routing, once the command that owns validation is known.</summary>
+    public static ParseResult? Validate(ParseResult result) {
         var errors = UsageErrors(result: result);
 
         if (

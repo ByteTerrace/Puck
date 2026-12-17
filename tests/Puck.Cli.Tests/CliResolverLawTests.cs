@@ -109,15 +109,15 @@ public sealed class CliResolverLawTests {
         Assert.Contains($"launcher protocol {CliSources.Protocol + 1}", old.Message, StringComparison.Ordinal);
     }
 
-    private static string Publish(BuildArtifactStore store, string key) {
+    private static string Publish(BuildArtifactStore store, string key, string entry = CliSources.Entry) {
         var clock = Stopwatch.StartNew();
         var budget = TimeSpan.FromMinutes(minutes: 1);
 
         using var claim = store.AcquireBuild(key, clock, budget, out _, cancellationToken: Token)!;
         var staging = store.CreateStaging(claim: claim);
 
-        File.WriteAllText(path: Path.Combine(path1: staging, path2: CliSources.Entry), contents: key);
-        using var published = store.Publish(claim, staging, CliSources.Entry, clock, budget, cancellationToken: Token)!;
+        File.WriteAllText(path: Path.Combine(path1: staging, path2: entry), contents: key);
+        using var published = store.Publish(claim, staging, entry, clock, budget, cancellationToken: Token)!;
 
         return Path.GetDirectoryName(path: published.Path)!;
     }
@@ -138,10 +138,11 @@ public sealed class CliResolverLawTests {
         Assert.Null(sources.OpenLeaseSpeaker());
         File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n");
         Assert.Null((sources with { RequiredProtocol = 2 }).OpenLeaseSpeaker());
-        using (var legacy = (sources with { RequiredProtocol = 1 }).OpenLeaseSpeaker()) {
-            Assert.NotNull(legacy);
-        }
+        Assert.Null((sources with { RequiredProtocol = 1 }).OpenLeaseSpeaker());
         File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n{CliSources.Protocol}\n");
+        // The pre-fallback helper is live and speaks both protocols. It still cannot handle this miss.
+        Assert.Null(sources.OpenLeaseSpeaker());
+        File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n{CliSources.Protocol}\n{CliSources.ResolverCapability}\n{CliSources.Entry}\n");
         using (var held = sources.OpenLeaseSpeaker()) {
             Assert.Equal(new string(c: 'b', count: 32), File.ReadAllText(path: held!.Path));
         }
@@ -206,6 +207,38 @@ public sealed class CliResolverLawTests {
     }
 
     [Fact]
+    public async Task RendererEditsMoveOnlyTheEngineEvenBeforeTheWorktreeHasALastBuild() {
+        var root = RepositoryPaths.RequireRoot();
+        var tools = ProjectClosure.Walk(repositoryRoot: root, start: CliSources.Project);
+        var engine = ProjectClosure.Walk(repositoryRoot: root, start: CliSources.EngineProject);
+
+        Assert.Contains(CliSources.Project, tools.Projects);
+        Assert.Contains("src/Puck.SdfVm.Model/Puck.SdfVm.Model.csproj", tools.Projects);
+        foreach (var name in new[] { "Puck.SdfVm", "Puck.World.Server", "Puck.Cli.Runs", "Puck.Cli.Worlds" }) {
+            Assert.DoesNotContain($"src/{name}/{name}.csproj", tools.Projects);
+            Assert.Contains($"src/{name}/{name}.csproj", engine.Projects);
+        }
+
+        using var tree = new GitScratchCheckout();
+
+        tree.Write(CliSources.Inputs, $"{CliSources.Protocol}\nbuild\n");
+        tree.Write(CliSources.Project, "<Project />");
+        tree.Write(CliSources.EngineProject, """<Project><ItemGroup><ProjectReference Include="../Puck.SdfVm/Puck.SdfVm.csproj" /></ItemGroup></Project>""");
+        tree.Write("src/Puck.SdfVm/Puck.SdfVm.csproj", "<Project />");
+        _ = tree.Commit(message: "clean");
+        var before = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+        var full = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: true);
+
+        _ = Publish(store: before.Store, key: before.Key);
+        tree.Write("src/Puck.SdfVm/Broken.cs", "#error renderer broken");
+        Assert.NotEqual(full.Key, (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token, engine: true)).Key);
+        using var hit = await CliResolver.ResolveAsync(checkout: tree.Root, cancellationToken: Token);
+
+        Assert.Equal(before.Key, hit.Key);
+        Assert.False(Directory.Exists(path: before.LeaseRoot));
+    }
+
+    [Fact]
     public async Task ANewLauncherStillHitsThePublicationOfAnEarlierCheckout() {
         using var tree = Tree();
 
@@ -213,7 +246,7 @@ public sealed class CliResolverLawTests {
         var expected = ReferenceKey(checkout: tree.Root, roots: ["build", "src"], protocol: 1);
         var sources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
 
-        _ = Publish(store: sources.Store, key: expected);
+        _ = Publish(store: sources.Store, key: expected, entry: sources.Artifact);
         using var build = await CliResolver.ResolveAsync(sources: sources, cancellationToken: Token);
 
         Assert.Equal(expected, build.Key);

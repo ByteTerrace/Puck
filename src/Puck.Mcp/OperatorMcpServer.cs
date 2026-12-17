@@ -702,7 +702,7 @@ public static class OperatorMcpServer {
     }
 
     // The tools a local adapter offers, in the order a client lists them.
-    private static Tool[] Tools(OperatorLanguage? language, OperatorAgents? agents) => [WorldsTool(), StartTool(), WaitTool(relays: (agents is not null)), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((language is null) ? (Tool[])[] : [CompileTool(), LibraryTool(), TestTool()]), .. ((agents is null) ? [] : agents.Tools())];
+    private static Tool[] Tools(bool language, OperatorAgents? agents) => [WorldsTool(), StartTool(), WaitTool(relays: (agents is not null)), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. (!language ? (Tool[])[] : [CompileTool(), LibraryTool(), TestTool()]), .. ((agents is null) ? [] : agents.Tools())];
     /// <summary>Tools this adapter once offered under another name, and what answers in their place.</summary>
     internal static readonly (string Name, string Now)[] RetiredTools = [
         ("puck_world_start_wait", "puck_wait (a start's operationId names it)"),
@@ -847,13 +847,14 @@ public static class OperatorMcpServer {
     /// <param name="launch">The checkout and GPU lease <c>puck_world_start</c> boots Worlds with, or
     /// <see langword="null"/> for an adapter outside any checkout, whose start is refused. Every World the adapter
     /// started is stopped when it shuts down.</param>
+    /// <param name="advertiseLanguage">A front routes language requests to a separately activated engine worker.</param>
     /// <param name="language">The checkout's language services <c>puck_compile</c> and <c>puck_library</c> run, or
     /// <see langword="null"/> for an adapter that offers neither tool.</param>
     /// <param name="agents">Shared coding-agent operations, omitted outside a checkout.</param>
     /// <param name="toolTimeout">How long the client waits for one tool call, as its configuration names it, or
     /// <see langword="null"/> for the client's known default; a call that waits for an operation answers pending just
     /// before it.</param>
-    public static async Task RunAsync(string target, Stream input, Stream output, CancellationToken cancellationToken = default, TimeProvider? clock = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null, OperatorAgents? agents = null, TimeSpan? toolTimeout = null) {
+    public static async Task RunAsync(string target, Stream input, Stream output, CancellationToken cancellationToken = default, TimeProvider? clock = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null, OperatorAgents? agents = null, TimeSpan? toolTimeout = null, bool advertiseLanguage = false) {
         ArgumentException.ThrowIfNullOrEmpty(target);
         clock ??= TimeProvider.System;
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
@@ -898,7 +899,7 @@ public static class OperatorMcpServer {
                     },
                 },
                 Handlers = new() {
-                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = Tools(language: language, agents: agents) }),
+                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = Tools(language: advertiseLanguage || (language is not null), agents: agents) }),
                     CallToolHandler = async (context, token) => {
                         var name = context.Params?.Name;
                         // The window this call waits for its operation: its own waitMs, the one its front handed down, or
@@ -931,7 +932,7 @@ public static class OperatorMcpServer {
                             case "puck_exec" or "puck_capture_frame":
                                 return await DispatchAsync(attachment: attachment, cancellationToken: token, clock: clock, operations: operations, parameters: context.Params!, window: window).ConfigureAwait(continueOnCapturedContext: false);
                             default:
-                                throw new McpProtocolException(errorCode: McpErrorCode.InvalidParams, message: UnknownTool(name: name, tools: Tools(language: language, agents: agents)));
+                                throw new McpProtocolException(errorCode: McpErrorCode.InvalidParams, message: UnknownTool(name: name, tools: Tools(language: advertiseLanguage || (language is not null), agents: agents)));
                         }
                     },
                 },

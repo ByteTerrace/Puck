@@ -990,6 +990,7 @@
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Shaders": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",
+          "Puck.Cli.Tools": "[1.0.0, )",
           "Puck.Cli.Worktrees": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )"
         }
@@ -1349,6 +1350,19 @@
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
           "Puck.Cli.Harness": "[1.0.0, )"
+        }
+      },
+      "puck.cli.tools": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "Puck.Cli.Agents": "[1.0.0, )",
+          "Puck.Cli.Core": "[1.0.0, )",
+          "Puck.Cli.Harness": "[1.0.0, )",
+          "Puck.Cli.Shaders": "[1.0.0, )",
+          "Puck.Cli.Source": "[1.0.0, )",
+          "Puck.Cli.Worktrees": "[1.0.0, )",
+          "Puck.Mcp": "[1.0.0, )"
         }
       },
       "puck.cli.worktrees": {

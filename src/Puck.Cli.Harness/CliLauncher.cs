@@ -47,7 +47,7 @@ public static class CliLauncher {
 
         if (publish.ExitCode != 0) { return publish.ExitCode; }
         var store = new BuildArtifactStore(capacity: HelperCapacity, root: Path.Combine(path1: target, path2: CliSources.StoreName));
-        var key = Guid.NewGuid().ToString(format: "N");
+        var key = source.Key;
         var clock = Stopwatch.StartNew();
         var budget = TimeSpan.FromMinutes(minutes: 1);
 
