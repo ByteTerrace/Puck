@@ -117,7 +117,9 @@ public sealed class CodeServiceClient {
     // would find it in the place of a service they can trust.
     private bool TryStart(out string? trouble) {
         trouble = null;
-        if (PipeTrust.Confined || !File.Exists(path: CliPaths.Tool)) { return false; }
+        // Only the pinned tools publication can outlive its caller. A library host's adjacent
+        // CLI can be the engine image in a test output directory a build needs to replace.
+        if ((CliRevision.LeaseSpeaker is not { Entry: CliSources.Entry }) || PipeTrust.Confined || !File.Exists(path: CliPaths.Tool)) { return false; }
         try {
             _ = Directory.CreateDirectory(path: m_store);
             _ = DetachedProcess.Start(
