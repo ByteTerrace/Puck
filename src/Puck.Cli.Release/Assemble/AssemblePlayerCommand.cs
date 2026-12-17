@@ -102,7 +102,7 @@ public static class AssemblePlayerCommand {
         var worldsOnly = new Option<bool>(name: "--worlds-only") { Description = "Stop after worlds/: compose the entry, compile and copy the packages it reads, and build no engine, launcher, cache or boot. The folder stays marked incomplete. It shows what a build ships in seconds, with no GPU and no publish." };
         var noBake = new Option<bool>(name: "--no-bake") { Description = "Skip the baking boots, which need a GPU: one headless boot derives the device-free caches instead, and the mesh store stays empty until a cache set fills it (puck channel caches fetch)." };
         var bakeSeconds = CliOptions.Count(defaultValue: 600, description: "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.", maximum: 600, minimum: 1, name: "--bake-seconds");
-        var bakePlaces = BakePlacesOption();
+        var bakePlaces = PlayerAssembly.BakePlacesOption();
         var rid = new Option<string>(name: "--rid") { DefaultValueFactory = static _ => PlayerAssembly.HostRid, Description = $"The runtime the folder is for: {string.Join(separator: " or ", values: Puck.Launcher.Release.PlayerBuildLayout.Platforms)}. Another than this machine's needs --from." };
         var from = new Option<string?>(name: "--from") { Description = "With --rid for another runtime: the player folder assembled here for this machine's runtime from the same sources. Its worlds and caches, which no runtime changes, are taken from it, and its compiled assemblies are published again for --rid." };
         var agility = new Option<bool>(name: "--direct3d-agility") { Description = "Ship Microsoft's Direct3D 12 Agility SDK runtime in the engine's D3D12/ folder, so its Direct3D 12 devices come from that runtime rather than the operating system's. An opt-in vendor package: its licence asks the distributor to bind end users to terms protecting Microsoft and to indemnify it (docs/decisions/runtime-and-delivery.md, vendor binaries). Omitted, the build carries no Microsoft binary." };
@@ -364,7 +364,12 @@ public static class AssemblePlayerCommand {
                 incomplete.Add(item: "the checkout's sources changed while it was assembled, so what it was built from is unknown");
             }
             WriteReadme(commit: commit, extensions: installed, output: output, rid: rid, signIn: shipped, world: Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output));
+            var drawnWith = WorldBackendTokens.Token(backend: PlayerAssembly.BackendOf(rid: rid));
+            var spawnPoints = composed.Worlds[0].Definition.SpawnPoints.Count;
+
             CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: new JsonObject {
+                ["meshSet"] = MeshSet(backend: drawnWith, fill: verified[$"fill {drawnWith}"], of: spawnPoints),
+                ["meshPlaces"] = spawnPoints,
                 ["schema"] = "puck.player-build.v1",
                 ["complete"] = (incomplete.Count == 0),
                 ["incomplete"] = new JsonArray([.. incomplete.Select(selector: static reason => JsonValue.Create(value: reason))]),
@@ -451,7 +456,8 @@ public static class AssemblePlayerCommand {
 
                 own["runtime"] = rid;
                 own["backends"] = new JsonArray(JsonValue.Create(value: backend));
-                // The boots and their readings are the other build's.
+                // The boots and their readings are the other build's; what its set holds of this platform's backend stays.
+                own["meshSet"] = MeshSet(backend: backend, fill: record["checked"]?[$"fill {backend}"], of: ((int?)record["meshPlaces"] ?? 0));
                 own.Remove(propertyName: "checked");
                 own["assembledFrom"] = PlayerAssembly.HostRid;
                 CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: own);
@@ -463,6 +469,12 @@ public static class AssemblePlayerCommand {
             return CliExit.Failed;
         }
     }
+    // One line saying what the baked meshes a platform ships hold: where they were baked, of how many places, and how many groups
+    // the engine refused, so a player's log tells a whole set from a partial one.
+    internal static string MeshSet(string backend, JsonNode? fill, int of) => ((fill is null)
+        ? $"no {backend} meshes baked with this build"
+        : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{backend} meshes baked at {Math.Max(val1: 0, val2: (((int?)fill["places"] ?? 1) - 1))} of {of} places, {((int?)fill["refusedGroups"] ?? 0)} group(s) refused{((((bool?)fill["settled"]) ?? false) ? string.Empty : ", not settled")}"));
+
     // Removes from the folder's mesh store every set but this build's own, one a backend by its mesh bake identity, and
     // answers each backend's set directory. A rerun keeps cache/, and an earlier build's sets ship nothing but count
     // against the store's bound, which evicts whole sets other than the writer's own.
@@ -633,7 +645,8 @@ public static class AssemblePlayerCommand {
     /// <param name="RungsFilled">The tiers a ladder boot baked beyond its demand.</param>
     /// <param name="Loaded">The groups the boot's bakes loaded from the store, summed over every start it reported.</param>
     /// <param name="Missed">The tiers missed that a cache answers for, each with where the boot stood when it asked.</param>
-    public sealed record BootReading(int Places, IReadOnlyList<string> Unsettled, long Dispatches, long LiveDispatches, long GroupsBaked, long LiveBaked, long RungsMissed, long RungsMissedLive, long LoadsDeclined, long RungsFilled, int Loaded, IReadOnlyList<MissedTier> Missed) {
+    /// <param name="RefusedGroups">The groups whose last bake the engine refused, which the set lacks.</param>
+    public sealed record BootReading(int Places, IReadOnlyList<string> Unsettled, long Dispatches, long LiveDispatches, long GroupsBaked, long LiveBaked, long RungsMissed, long RungsMissedLive, long LoadsDeclined, long RungsFilled, int Loaded, IReadOnlyList<MissedTier> Missed, int RefusedGroups = 0) {
         /// <summary>Gets whether the boot took from the store everything a cache can hold: no lattice dispatched and
         /// no group baked but for geometry the world made as it ran, and no tier missed but live geometry's.</summary>
         public bool Hits => ((Dispatches == LiveDispatches) && (GroupsBaked == 0L) && (RungsMissed == RungsMissedLive));
@@ -658,6 +671,7 @@ public static class AssemblePlayerCommand {
         public JsonObject ToJson() => new() {
             ["places"] = Places,
             ["settled"] = (Unsettled.Count == 0),
+            ["refusedGroups"] = RefusedGroups,
             ["cacheWhole"] = Hits,
             ["unsettled"] = new JsonArray([.. Unsettled.Select(selector: static place => JsonValue.Create(value: place))]),
             ["dispatches"] = Dispatches,
@@ -783,6 +797,16 @@ public static class AssemblePlayerCommand {
                 }
             }
 
+            // The groups whose last bake the engine refused, so the set lacks them: a set baked with refusals is partial.
+            int Refused() {
+                var last = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+
+                foreach (var row in process.LinesFrom(from: 0)) {
+                    if (!row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf.mesh-bake] bake-ended ")) { continue; }
+                    last[$"{CliLineFields.Field(line: row.Text, name: "residency")}/{CliLineFields.Field(line: row.Text, name: "group")}"] = (CliLineFields.Field(line: row.Text, name: "outcome") ?? string.Empty);
+                }
+                return last.Values.Count(predicate: static outcome => outcome.EndsWith(comparisonType: StringComparison.Ordinal, value: "Refused"));
+            }
             // The engine's own counts of what the boot has asked of its mesh cache so far.
             BootReading Read() {
                 var counted = process.RunScript(lines: [$"world.counters {Puck.SdfVm.SdfMeshCache.SourceName}"], timeout: TimeSpan.FromSeconds(seconds: 60));
@@ -802,7 +826,8 @@ public static class AssemblePlayerCommand {
                     RungsFilled: Counted(kind: Puck.SdfVm.SdfMeshCache.RungsFilled),
                     RungsMissed: Counted(kind: Puck.SdfVm.SdfMeshCache.RungsMissed),
                     RungsMissedLive: Counted(kind: Puck.SdfVm.SdfMeshCache.RungsMissedLive),
-                    Unsettled: unsettled
+                    Unsettled: unsettled,
+                    RefusedGroups: Refused()
                 );
             }
 

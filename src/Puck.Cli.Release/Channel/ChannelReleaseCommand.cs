@@ -138,6 +138,7 @@ public static class ChannelReleaseCommand {
 
                 record["provenance"] = provenance.Line;
                 CliFiles.WriteJson(path: recordPath, value: record);
+                Console.Out.WriteLine(value: $"{Verb}: {build.Rid}: {((string?)record["meshSet"]) ?? "no record of its meshes"}.");
             }
 
             var tree = Path.Combine(path1: root, path2: "channel");
