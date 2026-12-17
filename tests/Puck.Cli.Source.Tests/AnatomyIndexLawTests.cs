@@ -106,4 +106,78 @@ public sealed class AnatomyIndexLawTests {
             Assert.Equal(actual: alone.Output, expected: among.Output);
         }
     }
+    [Fact]
+    public async Task SelectiveAnatomyFindsIndirectCarriersAliasesAndStaticUses() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+
+        scratch.Replace(from: "<ImplicitUsings>disable", name: "Directory.Build.props", to: "<LangVersion>latest</LangVersion><ImplicitUsings>disable");
+        scratch.Write(name: "src/Lib/Ledger.cs", text: """
+            using System;
+            using System.Collections.Generic;
+
+            namespace Lib;
+
+            public sealed class Ledger {
+                private int m_first;
+                public int Limit { get; set; }
+                public void Post(int amount) => m_first += amount;
+            }
+            public static class StaticHelper {
+                private static int s_count;
+                public static int Bump() => ++s_count;
+            }
+            public delegate void LedgerEvent(Ledger ledger);
+            public sealed class LedgerList : List<Ledger> { }
+            """);
+        scratch.Write(name: "src/Lib/Carriers.cs", text: """
+            using System;
+            using LocalAlias = Lib.Ledger;
+
+            namespace Lib;
+
+            public sealed partial class PartialCarrier {
+                private Ledger m_secret = new();
+                public event LedgerEvent? OnLedger;
+                public LedgerList Items { get; } = new();
+                public Ledger this[int index] => m_secret;
+                public LocalAlias Aliased => m_secret;
+                public void Fire() => OnLedger?.Invoke(m_secret);
+            }
+            """);
+        scratch.Write(name: "src/App/Globals.cs", text: """
+            global using GlobalLedger = Lib.Ledger;
+            global using static Lib.StaticHelper;
+            """);
+        scratch.Write(name: "src/Lib/PartialCarrier.Part2.cs", text: """
+            namespace Lib;
+
+            public sealed partial class PartialCarrier {
+                public int PeekSecret() => m_secret.Limit;
+            }
+            """);
+        scratch.Write(name: "src/App/IndirectConsumers.cs", text: """
+            namespace App;
+
+            public sealed class IndirectConsumers {
+                public void Run(Lib.PartialCarrier carrier, GlobalLedger direct) {
+                    carrier.OnLedger += item => item.Limit++;
+                    foreach (var item in carrier.Items) { item.Post(1); }
+                    _ = carrier[0].Limit;
+                    _ = carrier.Aliased.Limit;
+                    _ = direct.Limit;
+                    _ = Bump();
+                }
+            }
+            """);
+        using var analysis = new CodeAnalysis(target: scratch.Target);
+
+        foreach (var name in new[] { "Ledger", "StaticHelper" }) {
+            var alone = await analysis.AnswerAsync(cancellationToken: TestContext.Current.CancellationToken, mayBuild: true, query: scratch.Anatomy(every: false, name));
+            var among = await analysis.AnswerAsync(cancellationToken: TestContext.Current.CancellationToken, mayBuild: true, query: scratch.Anatomy(every: true, name));
+
+            Assert.Equal(actual: alone.ExitCode, expected: 0);
+            Assert.NotEmpty(collection: alone.Output);
+            Assert.Equal(actual: alone.Output, expected: among.Output);
+        }
+    }
 }

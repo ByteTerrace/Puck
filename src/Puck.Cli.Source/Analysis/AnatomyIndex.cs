@@ -434,10 +434,11 @@ internal sealed class AnatomyIndex {
     /// <param name="under">What a file's shown path starts with to be read.</param>
     /// <param name="names">The types asked about, whose entries alone are then whole; <see langword="null"/> for every type.</param>
     /// <param name="cancellationToken">Cancels the read.</param>
-    public static async Task<AnatomyIndex> ReadAsync(Solution solution, CodeTree tree, string root, string under, IReadOnlyCollection<string>? names, CancellationToken cancellationToken) {
+    /// <param name="cache">Optional per-snapshot cache of deduplicated file paths for <paramref name="root"/> and <paramref name="under"/>.</param>
+    public static async Task<AnatomyIndex> ReadAsync(Solution solution, CodeTree tree, string root, string under, IReadOnlyCollection<string>? names, CancellationToken cancellationToken, ConcurrentDictionary<(string Root, string Under), IReadOnlyList<(DocumentId DocumentId, string Path)>>? cache = null) {
         var index = new AnatomyIndex();
-        var files = FilesOf(root: root, solution: solution, under: under);
-        var scope = ((names is null) ? null : await AnatomyScope.OfAsync(cancellationToken: cancellationToken, files: files, names: names, tree: tree).ConfigureAwait(continueOnCapturedContext: false));
+        var files = FilesOf(cache: cache, root: root, solution: solution, under: under);
+        var scope = ((names is null) ? null : await AnatomyScope.OfAsync(cancellationToken: cancellationToken, files: files, names: names, solution: solution, tree: tree).ConfigureAwait(continueOnCapturedContext: false));
 
         await Parallel.ForEachAsync(
             body: async (file, token) => {
@@ -464,48 +465,30 @@ internal sealed class AnatomyIndex {
 
     // Each C# file once, by the path it really has, read in one project: the one whose directory holds it most closely,
     // then the first in path order.
-    private static IReadOnlyList<AnatomyFile> FilesOf(Solution solution, string root, string under) {
-        var real = new RealPaths();
+    private static IReadOnlyList<AnatomyFile> FilesOf(Solution solution, string root, string under, ConcurrentDictionary<(string Root, string Under), IReadOnlyList<(DocumentId DocumentId, string Path)>>? cache) {
+        var entries = ((cache is not null)
+            ? cache.GetOrAdd(key: (root, under), valueFactory: _ => ComputeFiles(root: root, solution: solution, under: under))
+            : ComputeFiles(root: root, solution: solution, under: under));
 
-        return [.. solution.Projects.Where(predicate: static project => (project.Language == LanguageNames.CSharp))
-            .SelectMany(selector: static project => project.Documents).Where(predicate: static document => (document.FilePath is not null))
-            .Select(selector: document => (Document: document, File: real.Of(path: document.FilePath!)))
-            .Select(selector: pair => (pair.Document, pair.File, Path: CliPaths.ToDisplay(fullPath: pair.File, relativeTo: root)))
-            .Where(predicate: pair => (pair.Path.StartsWith(comparisonType: StringComparison.Ordinal, value: under) && !$"/{pair.Path}".Contains(comparisonType: StringComparison.Ordinal, value: "/obj/")))
-            .GroupBy(comparer: PuckPaths.Comparer, keySelector: static pair => pair.File)
-            .Select(selector: static same => same
-                .OrderByDescending(keySelector: static pair => (((Path.GetDirectoryName(path: pair.Document.Project.FilePath) is { } directory) && PuckPaths.IsWithin(path: pair.File, root: directory)) ? directory.Length : 0))
-                .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.Project.FilePath)
-                .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.FilePath)
-                .First())
-            .OrderBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Path)
-            .Select(selector: static pair => new AnatomyFile(Document: pair.Document, Path: pair.Path))];
-    }
+        return [.. entries.Select(selector: entry => new AnatomyFile(Document: solution.GetDocument(documentId: entry.DocumentId)!, Path: entry.Path))];
 
-    // Resolves directory links on the way to a file, so a file reached through one is the file it stands for.
-    private sealed class RealPaths {
-        private readonly Dictionary<string, string> m_directories = new(comparer: PuckPaths.Comparer);
+        static IReadOnlyList<(DocumentId DocumentId, string Path)> ComputeFiles(Solution solution, string root, string under) {
+            var real = new CodeTree.RealPaths();
 
-        public string Of(string path) {
-            var place = Path.Combine(path1: Directory(path: Path.GetDirectoryName(path: path)!), path2: Path.GetFileName(path: path));
-
-            return Target(info: new FileInfo(fileName: place));
-        }
-
-        private string Directory(string path) {
-            if (m_directories.TryGetValue(key: path, value: out var known)) { return known; }
-            var real = ((Path.GetDirectoryName(path: path) is { } parent)
-                ? Target(info: new DirectoryInfo(path: Path.Combine(path1: Directory(path: parent), path2: Path.GetFileName(path: path))))
-                : path);
-
-            return m_directories[path] = real;
-        }
-        private static string Target(FileSystemInfo info) {
-            try {
-                return ((info.Exists && ((info.Attributes & FileAttributes.ReparsePoint) != 0)) ? (info.ResolveLinkTarget(returnFinalTarget: true)?.FullName ?? info.FullName) : info.FullName);
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
-                return info.FullName;
-            }
+            return [.. solution.Projects.Where(predicate: static project => (project.Language == LanguageNames.CSharp))
+                .SelectMany(selector: static project => project.Documents).Where(predicate: static document => (document.FilePath is not null))
+                .AsParallel()
+                .Select(selector: document => (Document: document, File: real.Of(path: document.FilePath!)))
+                .Select(selector: pair => (pair.Document, pair.File, Path: CliPaths.ToDisplay(fullPath: pair.File, relativeTo: root)))
+                .Where(predicate: pair => (pair.Path.StartsWith(comparisonType: StringComparison.Ordinal, value: under) && !$"/{pair.Path}".Contains(comparisonType: StringComparison.Ordinal, value: "/obj/")))
+                .GroupBy(comparer: PuckPaths.Comparer, keySelector: static pair => pair.File)
+                .Select(selector: static same => same
+                    .OrderByDescending(keySelector: static pair => (((Path.GetDirectoryName(path: pair.Document.Project.FilePath) is { } directory) && PuckPaths.IsWithin(path: pair.File, root: directory)) ? directory.Length : 0))
+                    .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.Project.FilePath)
+                    .ThenBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Document.FilePath)
+                    .First())
+                .OrderBy(comparer: StringComparer.Ordinal, keySelector: static pair => pair.Path)
+                .Select(selector: static pair => (pair.Document.Id, pair.Path))];
         }
     }
 }
@@ -520,6 +503,7 @@ internal sealed class AnatomyScope {
     private readonly HashSet<string> m_types = new(comparer: StringComparer.Ordinal);
 
     private int m_arguments;
+    private TypeReach? m_reach;
 
     private AnatomyScope() { }
 
@@ -529,7 +513,7 @@ internal sealed class AnatomyScope {
     public HashSet<string> Names { get; } = new(comparer: StringComparer.Ordinal);
 
     /// <summary>Finds the types names ask for, and what their uses spell.</summary>
-    public static async Task<AnatomyScope> OfAsync(IReadOnlyList<AnatomyFile> files, CodeTree tree, IReadOnlyCollection<string> names, CancellationToken cancellationToken) {
+    public static async Task<AnatomyScope> OfAsync(Solution solution, IReadOnlyList<AnatomyFile> files, CodeTree tree, IReadOnlyCollection<string> names, CancellationToken cancellationToken) {
         var scope = new AnatomyScope();
         var simple = names.Select(selector: static name => name.Split(separator: '<')[0].Split(separator: '.')[^1]).Where(predicate: static name => (name.Length > 0)).ToHashSet(comparer: StringComparer.Ordinal);
         var families = new HashSet<INamedTypeSymbol>(comparer: SymbolEqualityComparer.Default);
@@ -539,7 +523,6 @@ internal sealed class AnatomyScope {
                 .OfType<TypeDeclarationSyntax>().Where(predicate: node => simple.Contains(item: node.Identifier.ValueText)).ToList();
 
             if (declared.Count == 0) { continue; }
-            var solution = file.Document.Project.Solution;
             var graph = solution.GetProjectDependencyGraph();
 
             // The same file may be compiled into several assemblies. Each has its own callers.
@@ -558,12 +541,26 @@ internal sealed class AnatomyScope {
             _ = scope.Families.Add(item: AnatomyIndex.IdOf(symbol: family));
             scope.AddNames(type: family);
         }
+        var staticOnly = ((families.Count > 0) && families.All(predicate: IsAllStatic));
+
+        scope.m_reach = await TypeReach.ComputeAsync(
+            cancellationToken: cancellationToken,
+            projects: scope.m_projects,
+            seedTypeNames: scope.m_types,
+            solution: solution,
+            staticOnly: staticOnly,
+            texts: tree.Files
+        ).ConfigureAwait(continueOnCapturedContext: false);
         return scope;
     }
     /// <summary>Whether a file can use or declare one of the types.</summary>
     public bool MayConcern(Document document, CodeFile file) =>
-        (m_projects.Contains(item: document.Project.Id) && ((m_arguments > 0 && CodeText.Spells(file: file, text: "new")) ||
-            Names.Any(predicate: name => CodeText.Spells(file: file, text: name))));
+        (m_projects.Contains(item: document.Project.Id) &&
+         (m_reach?.MayReach(
+             file: file,
+             projectId: document.Project.Id,
+             usesCarrier: f => (((m_arguments > 0) && CodeText.Spells(file: f, text: "new")) || Names.Any(predicate: name => CodeText.Spells(file: f, text: name)))
+         ) is not false));
     public bool MayUse(SyntaxNode node) => node switch {
         SimpleNameSyntax name => Names.Contains(item: name.Identifier.ValueText),
         BaseObjectCreationExpressionSyntax creation => MayCreate(creation: creation),
@@ -576,12 +573,16 @@ internal sealed class AnatomyScope {
             _ => true,
         }));
 
+    private static bool IsAllStatic(INamedTypeSymbol type) =>
+        type.IsStatic && type.GetTypeMembers().Where(predicate: static nested => (nested.DeclaredAccessibility != Accessibility.Private)).All(predicate: IsAllStatic);
     private void AddNames(INamedTypeSymbol type) {
         _ = m_types.Add(item: type.Name);
         _ = Names.Add(item: type.Name);
         if (type.Name.EndsWith(comparisonType: StringComparison.Ordinal, value: "Attribute")) { _ = Names.Add(item: type.Name[..^"Attribute".Length]); }
         var held = type.GetMembers().Where(predicate: AnatomyIndex.IsState).Select(selector: static member => member.Name).ToHashSet(comparer: StringComparer.OrdinalIgnoreCase);
         foreach (var member in type.GetMembers()) {
+            // Callers outside the family cannot name private members or private nested types; the family itself reads whole.
+            if (member.DeclaredAccessibility == Accessibility.Private) { continue; }
             if (member is INamedTypeSymbol nested) { AddNames(type: nested); continue; }
             if (member is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor) {
                 // A construction contributes only the parameters matching state, never a call edge.

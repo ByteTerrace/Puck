@@ -52,7 +52,9 @@ internal static class ReferencesSearch {
             var groups = new List<(ISymbol Definition, IReadOnlyList<Location> Locations)>();
 
             await Parallel.ForEachAsync(body: async (symbol, token) => {
-                foreach (var group in await SymbolFinder.FindReferencesAsync(cancellationToken: token, documents: spelling.UsersOf(symbol: symbol), solution: solution, symbol: symbol).ConfigureAwait(continueOnCapturedContext: false)) {
+                var documents = await spelling.UsersOfAsync(cancellationToken: token, symbol: symbol).ConfigureAwait(continueOnCapturedContext: false);
+
+                foreach (var group in await SymbolFinder.FindReferencesAsync(cancellationToken: token, documents: documents, solution: solution, symbol: symbol).ConfigureAwait(continueOnCapturedContext: false)) {
                     // The search cascades: constructing a type reports under the constructor's group, and an interface-dispatched
                     // call reports under the interface's. --strict keeps only the queried symbol's own group and hides both.
                     if (query.Strict && !SymbolEqualityComparer.Default.Equals(x: group.Definition, y: symbol)) { continue; }

@@ -28,6 +28,8 @@ public sealed record CodeSnapshot(
     ILookup<string, string> Links,
     ILookup<string, string> MissingAnalyzers
 ) {
+    internal System.Collections.Concurrent.ConcurrentDictionary<(string Root, string Under), IReadOnlyList<(DocumentId DocumentId, string Path)>> AnatomyFiles { get; } = new();
+
     /// <summary>Confines the snapshot to one project and the projects it compiles against.</summary>
     /// <param name="project">The project file, or <see langword="null"/> for every project.</param>
     /// <returns>The solution holding them alone, with what it covers.</returns>

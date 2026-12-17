@@ -277,13 +277,14 @@ public sealed class CodeTree {
     // Resolves directory links and file links on the way to a path, so a path reached through one stands for its target.
     internal sealed class RealPaths {
         private readonly ConcurrentDictionary<string, string> m_directories = new(comparer: PuckPaths.Comparer);
+        private readonly ConcurrentDictionary<string, string> m_files = new(comparer: PuckPaths.Comparer);
 
-        public string Of(string path) {
-            var parent = Path.GetDirectoryName(path: path);
-            var place = ((parent is { Length: > 0 }) ? Path.Combine(path1: Directory(path: parent), path2: Path.GetFileName(path: path)) : path);
+        public string Of(string path) => m_files.GetOrAdd(key: path, valueFactory: candidate => {
+            var parent = Path.GetDirectoryName(path: candidate);
+            var place = ((parent is { Length: > 0 }) ? Path.Combine(path1: Directory(path: parent), path2: Path.GetFileName(path: candidate)) : candidate);
 
             return Target(info: new FileInfo(fileName: place));
-        }
+        });
         public string Directory(string path) {
             if (m_directories.TryGetValue(key: path, value: out var known)) { return known; }
             var real = ((Path.GetDirectoryName(path: path) is { } parent)

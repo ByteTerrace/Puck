@@ -117,6 +117,58 @@ public sealed class CodeAnalysisLawTests {
         Assert.Equal(actual: Spell(answer: refAfter), expected: Spell(answer: await AnswerAsync(query: scratch.References(name: "Uze"), scratch: scratch)));
     }
     [Fact]
+    public async Task TargetTypedConstructionsAndBaseCallsThroughCarriersMatchCold() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+
+        scratch.Replace(from: "<ImplicitUsings>disable", name: "Directory.Build.props", to: "<LangVersion>latest</LangVersion><ImplicitUsings>disable");
+        scratch.Write(name: "src/Lib/Payload.cs", text: """
+            using System.Collections.Generic;
+
+            namespace Lib;
+
+            public class Payload {
+                public int Value;
+                public Payload(int value) => Value = value;
+            }
+            public sealed class Carrier {
+                public Payload? Held;
+                public List<Payload> Items { get; } = new();
+                public void Take(Payload item) { }
+            }
+            """);
+        scratch.Write(name: "src/App/Derived.cs", text: """
+            namespace App;
+
+            public sealed partial class Derived : Lib.Payload { }
+            """);
+        scratch.Write(name: "src/App/Derived.Part2.cs", text: """
+            namespace App;
+
+            public sealed partial class Derived {
+                public Derived(int v) : base(v) { }
+            }
+            """);
+        scratch.Write(name: "src/App/TargetTypedUser.cs", text: """
+            namespace App;
+
+            public sealed class TargetTypedUser {
+                public void Run(Lib.Carrier carrier) {
+                    carrier.Held = new(1);
+                    carrier.Take(new(2));
+                    carrier.Items.Add(new(3));
+                }
+            }
+            """);
+        using var followed = new CodeAnalysis(target: scratch.Target);
+        var query = scratch.References(name: "Payload");
+        var warm = await followed.AnswerAsync(cancellationToken: TestContext.Current.CancellationToken, mayBuild: true, query: query);
+        var cold = await AnswerAsync(query: query, scratch: scratch);
+
+        Assert.Equal(actual: Spell(answer: warm), expected: Spell(answer: cold));
+        Assert.Contains(collection: warm.Output, filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "src/App/Derived.Part2.cs"));
+        Assert.Equal(actual: warm.Output.Count(predicate: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: "src/App/TargetTypedUser.cs")), expected: 3);
+    }
+    [Fact]
     public async Task CommittingTheSameBytesUpdatesEvenACachedAnswersCommit() {
         using var scratch = await CodeScratchSolution.CreateAsync();
         using var analysis = new CodeAnalysis(target: scratch.Target);

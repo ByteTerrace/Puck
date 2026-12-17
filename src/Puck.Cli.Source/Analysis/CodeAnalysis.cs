@@ -159,7 +159,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
         // Types are described with paths from the project's directory, or from the checkout's, whose src holds the engine.
         var root = (((query.Project ?? (snapshot.Facts.Target.IsProject ? query.Solution : null)) is { } project) ? Path.GetDirectoryName(path: project)! : snapshot.Tree.Root);
         var under = ((PuckPaths.Comparer.Equals(x: root, y: snapshot.Tree.Root) && !snapshot.Facts.Target.IsProject) ? "src/" : string.Empty);
-        var index = await AnatomyIndex.ReadAsync(cancellationToken: cancellationToken, names: (anatomy.Every ? null : anatomy.Names), root: root, solution: solution, tree: snapshot.Tree, under: under).ConfigureAwait(continueOnCapturedContext: false);
+        var index = await AnatomyIndex.ReadAsync(cache: snapshot.AnatomyFiles, cancellationToken: cancellationToken, names: (anatomy.Every ? null : anatomy.Names), root: root, solution: solution, tree: snapshot.Tree, under: under).ConfigureAwait(continueOnCapturedContext: false);
         var output = new StringWriter { NewLine = "\n" };
         var messages = new List<string>();
         var missing = 0;
