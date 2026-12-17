@@ -29,6 +29,12 @@ transpiler and Azure laws in their projects' suites. The fixtures every World
 suite shares, and how to write a fast law, are in
 [`tests/Shared/World`](../Shared/World/README.md).
 
+`BoundPointerLawTests` sends pad reports through a small world's bindings and
+tick snapshots. It checks cursor position, primary contact, camera drag and
+release, and verifies that the same reports do nothing without bindings.
+`WorldPointerRayCaptureLawTests` checks that a physical pointer loses its ray
+when the device leaves its seat.
+
 ## Device laws
 
 `GpuWorkDetailDeviceLawTests` runs the generated counting functions on Vulkan
