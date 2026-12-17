@@ -14,9 +14,10 @@ namespace Puck.Cli;
 /// </summary>
 public static partial class ChildProcessJob {
     private const int JobObjectExtendedLimitInformation = 9;
+    private const uint JobObjectLimitBreakawayOk = 0x0800;
     private const uint JobObjectLimitKillOnJobClose = 0x2000;
 
-    private static readonly Lazy<nint> Job = new(valueFactory: Create, mode: LazyThreadSafetyMode.ExecutionAndPublication);
+    private static readonly Lazy<nint> Job = new(valueFactory: static () => Create(), mode: LazyThreadSafetyMode.ExecutionAndPublication);
 
     [StructLayout(layoutKind: LayoutKind.Sequential)]
     private struct BasicLimitInformation {
@@ -68,9 +69,12 @@ public static partial class ChildProcessJob {
     /// commit the whole tree held at its peak, which no sampling of its processes can catch (a child that peaks between two
     /// readings, or exits before the next). Its processes end when it is disposed, or when this process ends. Elsewhere than
     /// Windows there is no such job, and this returns <see langword="null"/>.</summary>
+    /// <param name="allowBreakaway">Whether a process in the job may start one outside it by asking to
+    /// (<c>CREATE_BREAKAWAY_FROM_JOB</c>): a coding agent's own <c>puck agents start</c> does, so a run it starts outlives
+    /// the agent's turn. A process that does not ask stays in the job, and ends with it.</param>
     /// <returns>The job, or <see langword="null"/> where the platform offers none.</returns>
     /// <exception cref="InvalidOperationException">The job could not be created.</exception>
-    public static MeasuredJob? Measured() => (OperatingSystem.IsWindows() ? new MeasuredJob(job: Create()) : null);
+    public static MeasuredJob? Measured(bool allowBreakaway = false) => (OperatingSystem.IsWindows() ? new MeasuredJob(job: Create(flags: (allowBreakaway ? JobObjectLimitBreakawayOk : 0))) : null);
 
     /// <summary>A job of its own (<see cref="Measured"/>) that measures the commit its process tree reaches.</summary>
     public sealed class MeasuredJob : IDisposable {
@@ -126,14 +130,14 @@ public static partial class ChildProcessJob {
 
     // A job whose processes end when its handle closes: this process's exit closes it for the shared job, which is never
     // closed otherwise, and a measured job's disposal closes its own.
-    private static unsafe nint Create() {
+    private static unsafe nint Create(uint flags = 0) {
         var job = CreateJobObject(attributes: 0, name: 0);
 
         if (job == 0) {
             throw new InvalidOperationException(message: $"a job that ends its processes with this process could not be created: {new Win32Exception(error: Marshal.GetLastPInvokeError()).Message}");
         }
 
-        var information = new ExtendedLimitInformation { BasicLimitInformation = new BasicLimitInformation { LimitFlags = JobObjectLimitKillOnJobClose } };
+        var information = new ExtendedLimitInformation { BasicLimitInformation = new BasicLimitInformation { LimitFlags = (JobObjectLimitKillOnJobClose | flags) } };
 
         if (!SetInformationJobObject(information: &information, informationClass: JobObjectExtendedLimitInformation, job: job, length: (uint)sizeof(ExtendedLimitInformation))) {
             _ = CloseHandle(handle: job);

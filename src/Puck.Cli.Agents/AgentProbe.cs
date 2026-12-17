@@ -26,6 +26,8 @@ public static class AgentProbe {
         var reports = await Task.WhenAll(tasks: (clis ?? AgentCli.All).Select(selector: cli => ReadAsync(cancellationToken: cancellationToken, checkout: checkout, cli: cli))).ConfigureAwait(continueOnCapturedContext: false);
         var host = await Task.Run(cancellationToken: cancellationToken, function: () => new HostProbe(checkoutRoot: checkout).Sample(firstInterval: TimeSpan.FromMilliseconds(milliseconds: 250))).ConfigureAwait(continueOnCapturedContext: false);
         var memory = GC.GetGCMemoryInfo();
+        // The load sample reads device memory only while something holds the GPU; the meter reads it at any time.
+        var device = (double.IsFinite(d: host.DeviceTotalGb) ? new HostDeviceMemory(TotalGb: host.DeviceTotalGb, UsedGb: host.DeviceUsedGb) : new HostGpuMeter().Read());
         var machine = new JsonObject {
             ["name"] = Environment.MachineName,
             ["os"] = System.Runtime.InteropServices.RuntimeInformation.OSDescription,
@@ -34,8 +36,8 @@ public static class AgentProbe {
             ["freeMemoryGb"] = Round(value: host.FreeRamGb),
             ["freeDiskGb"] = Round(value: host.FreeDiskGb),
             ["cpuPercent"] = Round(value: host.CpuPercent),
-            ["gpuMemoryGb"] = (double.IsFinite(d: host.DeviceTotalGb) ? Round(value: host.DeviceTotalGb) : null),
-            ["gpuMemoryUsedGb"] = (double.IsFinite(d: host.DeviceUsedGb) ? Round(value: host.DeviceUsedGb) : null),
+            ["gpuMemoryGb"] = ((device is { TotalGb: var total } && double.IsFinite(d: total)) ? Round(value: total) : null),
+            ["gpuMemoryUsedGb"] = ((device is { UsedGb: var used } && double.IsFinite(d: used)) ? Round(value: used) : null),
             ["gpuHolder"] = host.GpuHolder,
             ["leases"] = new JsonArray([.. (host.Holds ?? []).Select(selector: static hold => (JsonNode)new JsonObject { ["lease"] = hold.Lease, ["holder"] = hold.Holder, ["processId"] = hold.Id })]),
         };

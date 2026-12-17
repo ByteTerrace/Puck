@@ -16,7 +16,22 @@ namespace Puck.Cli.Agents;
 /// <see langword="null"/> outside a git worktree.</param>
 /// <param name="CreatedUtc">When the run started.</param>
 /// <param name="Machine">The machine it runs on.</param>
-public sealed record AgentRunRecord(string Id, string Cli, string Worktree, string? Model, string? Effort, IReadOnlyList<string> Extra, string? BaseCommit, DateTimeOffset CreatedUtc, string Machine);
+/// <param name="RelayOf">The run this one took the work over from, as the next leg of a relay; <see langword="null"/> for a
+/// run that began its own work.</param>
+public sealed record AgentRunRecord(string Id, string Cli, string Worktree, string? Model, string? Effort, IReadOnlyList<string> Extra, string? BaseCommit, DateTimeOffset CreatedUtc, string Machine, string? RelayOf = null);
+
+/// <summary>A relay asked of a run: the CLI that takes its worktree over once its latest turn ends. Written once, by whoever
+/// asked; fired once, by whichever of the run's supervisor and the asker sees the turn ended first (the next leg's name is
+/// fixed here, so a second firing finds it taken).</summary>
+/// <param name="Next">The next leg's run name.</param>
+/// <param name="Cli">The next leg's CLI.</param>
+/// <param name="Model">Its model, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Effort">Its effort, or <see langword="null"/> for the CLI's default.</param>
+/// <param name="Note">What the asker adds to the baton, or <see langword="null"/>.</param>
+/// <param name="TimeoutMinutes">When the next leg's supervisor stops it, or <see langword="null"/> for never.</param>
+/// <param name="Extra">Further CLI arguments the next leg passes.</param>
+/// <param name="RequestedUtc">When the relay was asked.</param>
+public sealed record AgentRelayRecord(string Next, string Cli, string? Model, string? Effort, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc);
 
 /// <summary>One turn's launch, written once by whoever launched it.</summary>
 /// <param name="Turn">The one-based turn number.</param>
@@ -53,7 +68,7 @@ public sealed record AgentEndRecord(DateTimeOffset EndedUtc, string Reason, int?
 /// </summary>
 public sealed class AgentRunStore {
     /// <summary>The store's directory under the main checkout.</summary>
-    public const string DirectoryUnderCheckout = ".claude/agents";
+    public static readonly string DirectoryUnderCheckout = Path.Combine(path1: ".claude", path2: "agents");
 
     internal static readonly JsonSerializerOptions Json = new(defaults: JsonSerializerDefaults.Web) { WriteIndented = true, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull };
 
@@ -67,7 +82,7 @@ public sealed class AgentRunStore {
     /// <summary>Opens the store of the repository <paramref name="checkout"/> is a worktree of.</summary>
     /// <param name="checkout">Any directory in any worktree of the repository.</param>
     /// <returns>The store, or <see langword="null"/> when <paramref name="checkout"/> is in no git repository.</returns>
-    public static AgentRunStore? Of(string checkout) => (CliGit.TryResolveMainCheckout(mainCheckout: out var main, repository: checkout) ? new AgentRunStore(root: Path.Combine(path1: main, path2: DirectoryUnderCheckout)) : null);
+    public static AgentRunStore? Of(string checkout) => (CliGit.TryResolveMainCheckout(mainCheckout: out var main, repository: checkout) ? new AgentRunStore(root: Path.GetFullPath(path: Path.Combine(path1: main, path2: DirectoryUnderCheckout))) : null);
     /// <summary>The directory of the run <paramref name="id"/>.</summary>
     public string RunDirectory(string id) => Path.Combine(path1: Root, path2: id);
     /// <summary>The path of one of a run's files.</summary>
@@ -78,6 +93,22 @@ public sealed class AgentRunStore {
     public string EventsOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.events.jsonl");
     /// <summary>The CLI's standard error for a turn.</summary>
     public string ErrorsOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.stderr.log");
+    /// <summary>The file a turn's supervisor touches while it runs.</summary>
+    public string HeartbeatOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.heartbeat");
+    /// <summary>When a turn's supervisor last showed it was alive, or <see langword="null"/> when it never did.</summary>
+    public DateTimeOffset? Heartbeat(string id, int turn) {
+        var path = HeartbeatOf(id: id, turn: turn);
+
+        return (File.Exists(path: path) ? new DateTimeOffset(dateTime: File.GetLastWriteTimeUtc(path: path), offset: TimeSpan.Zero) : null);
+    }
+    /// <summary>Records that a turn's supervisor is alive at <paramref name="at"/>; only the supervisor writes it.</summary>
+    public void Beat(string id, int turn, DateTimeOffset at) {
+        try {
+            File.WriteAllText(contents: at.ToString(format: "O", formatProvider: System.Globalization.CultureInfo.InvariantCulture), path: HeartbeatOf(id: id, turn: turn));
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            // A missed beat only shortens how long a sandboxed reader trusts the turn; the next one restores it.
+        }
+    }
     /// <summary>The supervisor's own log for a turn.</summary>
     public string SupervisorLogOf(string id, int turn) => FileOf(id: id, name: $"turn-{turn}.supervisor.log");
 
@@ -109,6 +140,11 @@ public sealed class AgentRunStore {
         while (File.Exists(path: PromptOf(id: id, turn: (turn + 1)))) { turn++; }
         return turn;
     }
+    /// <summary>Reads the relay asked of a run, or <see langword="null"/> when none was.</summary>
+    public AgentRelayRecord? Relay(string id) => Read<AgentRelayRecord>(path: FileOf(id: id, name: "relay.json"));
+    /// <summary>Writes the relay asked of a run, once.</summary>
+    /// <returns>Whether this call wrote it; <see langword="false"/> when a relay was already asked.</returns>
+    public bool TryWriteRelay(string id, AgentRelayRecord relay) => TryWriteOnce(path: FileOf(id: id, name: "relay.json"), value: relay);
     /// <summary>Reads a turn's launch record.</summary>
     public AgentTurnRecord? Turn(string id, int turn) => Read<AgentTurnRecord>(path: FileOf(id: id, name: $"turn-{turn}.json"));
     /// <summary>Reads a turn's process record.</summary>
