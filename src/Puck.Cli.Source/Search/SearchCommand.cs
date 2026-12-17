@@ -231,7 +231,7 @@ public static class SearchCommand {
 
         CliOptions.Exclusive(command, filesOnlyOption, regexpOption);
         CliOptions.Exclusive(command, spanOption, onlyMatchingOption, invertMatchOption);
-        _ = command.HintOption(hint: "Pass paths positionally after the pattern: 'puck search <pattern> [path...]'.", foreignOptions: ["--path", "--paths", "--in", "--dir", "--root", "--under"]);
+        _ = command.HintOption(hint: "Pass paths positionally after the pattern, as in 'puck search WorldPlacement src tests'.", foreignOptions: ["--path", "--paths", "--in", "--dir", "--root", "--under"]);
         _ = command.HintOption(hint: "Pass the pattern positionally or with '-e' / '--regexp', as in 'puck search -e \"Foo|Bar\" src'.", foreignOptions: ["--regex", "--pattern", "--query", "--contains"]);
         _ = command.HintOption(hint: "Binary files are always skipped. To match literal text, use 'puck search -F <text> [path...]'.", foreignOptions: ["--text", "-a", "--binary"]);
         _ = command.HintOption(hint: "Output is plain path:line:text. Pass paths positionally after the pattern.", foreignOptions: ["--pretty", "-p", "--heading", "--color"]);
@@ -239,8 +239,8 @@ public static class SearchCommand {
         _ = command.HintOption(hint: "For whole-file matches with line ranges, use 'puck search --span <pattern> [path...]'.", foreignOptions: ["-U", "--multiline"]);
         _ = command.HintOption(hint: "Use 'puck search -e <pattern> [path...]' for content or 'puck search --files [path...]' for names.", foreignOptions: "--mode");
         _ = command.HintOption(hint: "Use '-l' / '--files-with-matches' for files matching a pattern, or '--files' to list searched files without a pattern.", foreignOptions: "--files-only");
-        _ = command.HintOption(hint: "Regex is already the default in puck search; drop '-E' (use '-F' for literal strings).", foreignOptions: ["-E", "--extended-regexp"]);
-        _ = command.HintOption(hint: "Directory search is already recursive in puck search; drop '-r'.", foreignOptions: ["-r", "-R", "--recursive"]);
+        _ = command.HintOption(hint: "Regex is the default. Puck reads UTF-8 and has no encoding selector. For literal strings use '-F'.", foreignOptions: ["-E", "--extended-regexp", "--encoding"]);
+        _ = command.HintOption(hint: "Directories are searched recursively by default. Search has no replacement mode.", foreignOptions: ["-r", "-R", "--recursive", "--replace"]);
         _ = command.HintOption(hint: "Matching lines with line numbers are the default output; drop '--lines'.", foreignOptions: "--lines");
         _ = command.HintOption(hint: "Use '-g' / '--glob' to include files by glob (e.g. '-g \"*.cs\"').", foreignOptions: "--include");
         _ = command.HintOption(hint: "Use '--not <glob>' to exclude files or directories.", foreignOptions: ["--exclude", "--exclude-dir"]);

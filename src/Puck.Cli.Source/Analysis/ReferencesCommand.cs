@@ -622,12 +622,12 @@ public static class ReferencesCommand {
         relationOption.AcceptOnlyFromAmong(values: [.. Relations.Keys.Order(comparer: StringComparer.Ordinal)]);
         CliOptions.Exclusive(command, projectOption, solutionOption);
         CliOptions.Exclusive(command, jsonOption, quietOption);
-        _ = command.HintOption(hint: "Pass the symbol name positionally: 'puck references <name>'.", foreignOptions: ["--symbol", "--name"]);
-        _ = command.HintOption(hint: "references has no result cap; drop this option.", foreignOptions: ["-M", "--limit"]);
+        _ = command.HintOption(hint: "Pass the symbol name positionally, as in 'puck references WorldPlacement'. To narrow the scope, add '--project <file.csproj>'.", foreignOptions: ["--symbol", "--name"]);
+        _ = command.HintOption(hint: "References has no result cap. Drop the option and its count.", foreignOptions: ["-M", "--limit"]);
         _ = command.HintOption(hint: "references has no count mode; pass '--json' to process records.", foreignOptions: "--count");
         _ = command.Examples(
-            "puck references WorldPlacement --kind type",
-            "puck references FileWalk --project src/Puck.Cli.Source/Puck.Cli.Source.csproj --no-doc"
+            "puck references FileWalk --project src/Puck.Cli.Source/Puck.Cli.Source.csproj --no-doc",
+            "puck references WorldPlacement --kind type"
         );
         command.Detail(detail: """
             Output is `path:line:col <relation> <kind> <resolved definition>`, grouped by

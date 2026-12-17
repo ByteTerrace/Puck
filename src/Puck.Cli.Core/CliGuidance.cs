@@ -157,6 +157,22 @@ public static class CliGuidance {
             var prefix = string.Join(separator: ' ', values: new[] { CliHelp.ToolName }.Concat(second: args.Take(count: i)));
             var hint = SubcommandHint(command: current, commandPrefix: prefix, token: token);
 
+            if ((i == 0) && (token == "help") && (args.Length > 1)) {
+                var path = args[1..];
+
+                if (TryMatchRetired(args: path, message: out message, root: root)) {
+                    return true;
+                }
+                Command? target = root;
+
+                foreach (var name in path) {
+                    target = target?.Subcommands.FirstOrDefault(predicate: sub => (!sub.Hidden && (sub.Name == name)));
+                }
+                if (target is not null) {
+                    message = $"Run '{prefix} {string.Join(separator: ' ', values: path)} --help' for usage.";
+                    return true;
+                }
+            }
             message = $"Unrecognized command '{token}'.";
             if (hint.Length > 0) {
                 message += $" {hint}";
@@ -167,8 +183,7 @@ public static class CliGuidance {
         return false;
     }
 
-    // Ensures a retired-verb entry only matches when it is genuinely absent from the active tree and cannot shadow a
-    // positional argument of an active leaf verb.
+    // An active leaf owns its operands except for a specifically reserved standalone invocation.
     private static bool IsRetiredPath(RootCommand root, CliRetiredVerb entry, string[] args) {
         Command current = root;
 

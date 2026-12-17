@@ -149,6 +149,13 @@ public static class CliRoot {
 
         return false;
     }
+    private static string UnknownOption(Command command, string token) {
+        var hint = CliGuidance.OptionHint(command: command, token: token);
+
+        return (string.IsNullOrEmpty(value: hint)
+            ? $"Unrecognized option '{token}'."
+            : $"Unrecognized option '{token}'. {hint}");
+    }
     // The parser hands a misspelled option to whichever value slot is still open, so a token that
     // looks like an option is refused unless it follows "--", is a number or a negative list of them, or reaches an
     // argument that forwards its tokens to another tool or an explicit verbatim value (search -e).
@@ -159,11 +166,7 @@ public static class CliRoot {
 
         foreach (var value in values) {
             if (!escaped.Remove(item: value)) {
-                var hint = CliGuidance.OptionHint(command: command, token: value);
-
-                yield return (string.IsNullOrEmpty(value: hint)
-                    ? $"Unrecognized option '{value}'."
-                    : $"Unrecognized option '{value}'. {hint}");
+                yield return UnknownOption(command: command, token: value);
             }
         }
 
@@ -176,11 +179,7 @@ public static class CliRoot {
                 var first = forwarded.Tokens[0].Value;
 
                 if (first.StartsWith(value: '-') && (first.Length > 1)) {
-                    var hint = CliGuidance.OptionHint(command: command, token: first);
-
-                    yield return (string.IsNullOrEmpty(value: hint)
-                        ? $"Unrecognized option '{first}'."
-                        : $"Unrecognized option '{first}'. {hint}");
+                    yield return UnknownOption(command: command, token: first);
                 } else {
                     yield return $"The command to run follows a literal '--', as in '-- {first}'.";
                 }
@@ -188,8 +187,8 @@ public static class CliRoot {
         }
     }
 
-    /// <summary>Gets every usage error of a parse: the parser's own and every token that looks like an option the verb
-    /// does not take, as <see cref="Parse"/> prints them.</summary>
+    /// <summary>Gets the usage errors as <see cref="Parse"/> prints them. A token in the wrong slot makes
+    /// the parser's subsequent arity and value diagnostics unreliable, so name those tokens first.</summary>
     /// <param name="result">The parse.</param>
     /// <returns>Each error's message; empty for a parse a verb can run.</returns>
     public static string[] UsageErrors(ParseResult result) {
@@ -199,6 +198,7 @@ public static class CliRoot {
             (TryExtractUnrecognized(message: error.Message, token: out var token) &&
             (!token.StartsWith(value: '-') || (token.Length <= 1) || LeadsWithNumber(value: token)))));
         var errors = new List<string>();
+        var tokenErrors = TokenErrors(command: cmd, result: result).ToList();
 
         foreach (var error in result.Errors) {
             if (string.Equals(a: error.Message, b: "Required command was not provided.", comparisonType: StringComparison.Ordinal)) {
@@ -216,11 +216,7 @@ public static class CliRoot {
 
             if (TryExtractUnrecognized(message: error.Message, token: out var token)) {
                 if (token.StartsWith(value: '-') && (token.Length > 1) && !LeadsWithNumber(value: token)) {
-                    var hint = CliGuidance.OptionHint(command: cmd, token: token);
-
-                    errors.Add(item: (string.IsNullOrEmpty(value: hint)
-                        ? $"Unrecognized option '{token}'."
-                        : $"Unrecognized option '{token}'. {hint}"));
+                    tokenErrors.Add(item: UnknownOption(command: cmd, token: token));
                     continue;
                 }
 
@@ -237,9 +233,9 @@ public static class CliRoot {
             errors.Add(item: error.Message);
         }
 
-        errors.AddRange(collection: TokenErrors(command: cmd, result: result));
-
-        return [.. errors];
+        // For "references --symbol WorldPlacement" the parser treats --symbol as the name and
+        // accuses WorldPlacement of being an extra operand. Only the option is wrong.
+        return ((tokenErrors.Count > 0) ? [.. tokenErrors] : [.. errors]);
     }
     // A usage error exits 2, so verbs keep 1 for a failed check and 0 for success.
     /// <summary>Parses <paramref name="args"/>, printing every usage error and the help hint for the command it reached.</summary>
@@ -262,15 +258,7 @@ public static class CliRoot {
             (errors.Length == 0)
         ) { return result; }
         foreach (var error in errors) { Console.Error.WriteLine(value: error); }
-        var path = new List<string>();
-
-        for (var command = result.CommandResult; (command.Parent is CommandResult parent); command = parent) {
-            path.Insert(
-                index: 0,
-                item: command.Command.Name
-            );
-        }
-        Console.Error.WriteLine(value: $"Run '{CliHelp.ToolName} {string.Concat(values: path.Select(selector: name => (name + " ")))}--help' for usage.");
+        Console.Error.WriteLine(value: $"Run '{CommandPrefix(commandResult: result.CommandResult)} --help' for usage.");
         return null;
     }
 }

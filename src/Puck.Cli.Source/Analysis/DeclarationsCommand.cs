@@ -140,7 +140,7 @@ public static partial class DeclarationsCommand {
         CliOptions.Exclusive(command, jsonOption, quietOption);
         _ = command.HintOption(hint: "Exact simple-name matching is the default for '--name'; drop '--exact' (pass '--contains' for substring match).", foreignOptions: "--exact");
         _ = command.HintOption(hint: "Use '--name <symbol>' (add '--contains' for substring match).", foreignOptions: ["--symbol", "--filter"]);
-        _ = command.HintOption(hint: "declarations has no result cap; drop this option.", foreignOptions: ["-M", "--limit"]);
+        _ = command.HintOption(hint: "Declarations has no result cap. Drop the option and its count.", foreignOptions: ["-M", "--limit"]);
         _ = command.HintOption(hint: "Pass paths positionally: 'puck declarations [path...] --name <symbol>'.", foreignOptions: ["-p", "--path", "--paths"]);
         _ = command.Examples(
             "puck declarations src/Puck.World.Schema --name WorldPlacement",

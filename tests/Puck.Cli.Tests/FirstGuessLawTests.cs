@@ -100,6 +100,8 @@ public sealed class FirstGuessLawTests {
     [InlineData(new[] { "compile", "a.puck", "--validate" }, "puck lint <path>...")]
     [InlineData(new[] { "compile", "--tree", "worlds" }, "puck assemble worlds --tree")]
     [InlineData(new[] { "help" }, "Use 'puck --help' or 'puck <verb> --help'.")]
+    [InlineData(new[] { "help", "mesh", "audit" }, "Run 'puck mesh audit --help' for usage.")]
+    [InlineData(new[] { "help", "docs", "links" }, "Run 'puck docs check --help' for usage.")]
     [InlineData(new[] { "formt" }, "Did you mean 'puck format'?")]
     [InlineData(new[] { "lease", "lst" }, "Did you mean 'puck lease list'?")]
     [Theory]

@@ -202,9 +202,11 @@ public sealed class SearchFirstGuessLawTests {
         Assert.Equal(actual: exactExit, expected: 2);
         Assert.Contains(actualString: exactErr, expectedSubstring: "drop '--exact'");
 
-        var (refExit, _, refErr) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["references", "--symbol", "WorldPlacement"]));
+        var (refExit, _, refErr) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["references", "--symbol", "WorldPlacement", "-M", "30"]));
 
         Assert.Equal(actual: refExit, expected: 2);
         Assert.Contains(actualString: refErr, expectedSubstring: "Pass the symbol name positionally");
+        Assert.Contains(actualString: refErr, expectedSubstring: "no result cap");
+        Assert.DoesNotContain(actualString: refErr, expectedSubstring: "Unrecognized command or argument");
     }
 }
