@@ -252,18 +252,24 @@ public sealed class CliLease : IDisposable {
         (((ReadLines(path: Path.Combine(path1: root, path2: ProtocolFile)) is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var recorded)) ? recorded : 0);
 
     /// <summary>Refuses a lease root a newer CLI has stamped, and raises an older stamp to this CLI's protocol. Called only under
-    /// <see cref="AdmissionGuard"/>, so a raise and every grant under the old protocol are ordered.</summary>
+    /// <see cref="AdmissionGuard"/>, so a raise and every grant under the old protocol are ordered.
+    /// <para>The record's lines are the protocol, the revision and checkout of a CLI speaking it, and, when that CLI runs
+    /// from a published build, the build's directory. Older readers consult only line one. A published CLI that takes a
+    /// lease names itself, so the record names the most recent published build speaking the recorded protocol: the PATH
+    /// launcher builds a cache miss with that build, never with a helper older than the root.</para></summary>
     private static void AgreeOnProtocol(string root, string checkout) {
         var path = Path.Combine(path1: root, path2: ProtocolFile);
         var lines = ReadLines(path: path);
         var recorded = ((lines is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var number)) ? number : 0;
 
         if (recorded > Protocol) { throw new LeaseProtocolException(recorded: recorded, root: root, spoken: Protocol); }
-        // Older readers consult only line one. Backfill a legacy record even if the protocol itself did not change.
-        if ((recorded < Protocol) || (lines is not [_, _, _, ..])) {
+        var build = (CliRevision.ResolvedKey is null) ? null : Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory);
+
+        // Backfill a legacy record even if the protocol itself did not change.
+        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) || ((build is not null) && (lines is not [_, _, _, var named, ..] || (named != build)))) {
             var stamp = BuildStamp.Running;
 
-            WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n", path: path);
+            WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n{((build is null) ? "" : (build + "\n"))}", path: path);
         }
     }
     /// <summary>Where a caller can run a CLI known to speak the newer lease protocol.</summary>

@@ -203,10 +203,12 @@ puck --version
 ```
 
 Persist that PATH order for editors and terminals. The installer leaves the
-machine's .NET tools alone. Repeat the installation command only when a
-checkout requires a newer launcher protocol. A running command can finish
-from its existing image while setup refreshes the launcher and selects a
-new build helper. Outside a checkout the launcher uses that helper's CLI.
+machine's .NET tools alone. It publishes the checkout's CLI and keeps a copy
+beside the launcher, in a `puck-cli` store that `puck-helper` names, as the
+build helper. Outside a checkout the launcher runs that helper. Repeat the
+installation command only when a checkout requires a newer launcher protocol.
+A running command can finish from its existing image and helper while setup
+refreshes them.
 
 The first line of `build/cli.inputs` names the minimum launcher protocol.
 The remaining lines cover the CLI's source and build inputs. The launcher
@@ -217,13 +219,18 @@ a Release build in `puck-cli` under the common Git directory, including
 across commits. `puck --version` reports the version and commit that produced
 the build. A change outside the inputs can leave that commit behind HEAD.
 
-On a miss, the installed helper takes the shared build lease, checks the
-inputs again, publishes into a fresh directory and checks the inputs before
-making the entry visible. It never runs from `bin`. The store retains the
-last sixteen publications and any older ones still held by running processes.
-A hit only reads files and holds a shared handle. If a read-only session
-reports a miss, run `puck --version` in that worktree from a writable session
-and retry. A verb that writes files still needs its own permissions.
+On a miss, a helper takes the shared build lease, checks the inputs again,
+publishes into a fresh directory and checks the inputs before making the
+entry visible. It never runs from `bin`. The helper is the published CLI that
+most recently took a lease, which `.claude/leases/protocol` names on its fourth
+line, so it speaks the lease protocol the directory records. The installed
+helper is used only when no build in this checkout's store is named there. If
+the installed helper is older than the lease directory, the refusal names the
+command that refreshes it. The store retains the last sixteen publications and
+any older ones still held by running processes. A hit only reads files and
+holds a shared handle. If a read-only session reports a miss, run
+`puck --version` in that worktree from a writable session and retry. A verb
+that writes files still needs its own permissions.
 
 Two explicit repairs can run before a full CLI builds. On a miss,
 `puck generate schema --bootstrap` builds the checkout's schema-only CLI
@@ -5851,9 +5858,12 @@ parent's lease and finds the parent gone queues for the lease itself.
 
 The first line of `.claude/leases/protocol` records the highest
 `CliLease.Protocol` any CLI that queued there speaks. Two further lines
-identify the build revision and checkout that recorded it. Every
-pass checks it under `admission.guard`. A CLI that speaks a higher protocol
-raises it and fills in missing provenance on old single-line records.
+identify the build revision and checkout that recorded it. A fourth names the
+published build of the last CLI that ran from one, which the PATH launcher
+uses to build a cache miss. Every pass checks the record under
+`admission.guard`. A CLI that speaks a higher protocol raises it and fills in
+missing provenance on old single-line records. A published CLI rewrites the
+record when it names another build.
 A CLI that speaks a lower protocol refuses (exit 2), naming both
 protocols and where to run `puck` when known, withdraws its ticket and grants nothing, instead of
 queuing beside CLIs that read the lease files differently, and `puck lease list`

@@ -13,6 +13,36 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
     public const int Protocol = 1;
     public const string Project = "src/Puck.Cli/Puck.Cli.csproj";
     public const string Inputs = "build/cli.inputs";
+    /// <summary>The machine's shared lease directory: <c>LeaseFiles.DirectoryUnderCheckout</c> in the main checkout.</summary>
+    public string LeaseRoot => Path.Combine(path1: Path.GetDirectoryName(path: CommonDirectory)!, path2: ".claude", path3: "leases");
+
+    /// <summary>Opens the build the lease root's protocol record names (<c>CliLease.AgreeOnProtocol</c>): the most recent
+    /// published CLI to take a lease, which speaks the recorded lease protocol and so can take the build lease a cache miss
+    /// needs when an installed helper is older. Only a build this checkout's store publishes is run. Null otherwise.</summary>
+    public BuildArtifact? OpenLeaseSpeaker() {
+        if (Puck.Hosting.LiveFiles.ReadLines(path: Path.Combine(path1: LeaseRoot, path2: "protocol")) is not [_, _, _, var build, ..] ||
+            !Path.IsPathFullyQualified(path: build) || !string.Equals(a: Path.GetDirectoryName(path: build), b: Store.Root, comparisonType: StringComparison.OrdinalIgnoreCase)) {
+            return null;
+        }
+        var name = Path.GetFileName(path: build);
+        var key = name[..Math.Max(0, name.IndexOf(value: '.'))];
+
+        return IsKey(text: key) ? Store.OpenPublished(artifactName: Entry, key: key) : null;
+    }
+
+    /// <summary>The file in the launcher's directory naming its installed helper's key (<c>CliLauncher</c>).</summary>
+    public const string HelperPointer = "puck-helper";
+
+    /// <summary>Opens the helper installed beside a launcher, in its own store under <see cref="StoreName"/>.</summary>
+    /// <param name="directory">The launcher's directory.</param>
+    /// <returns>The held helper build, or null when the pointer names no published helper.</returns>
+    public static BuildArtifact? OpenHelper(string directory) =>
+        ((Puck.Hosting.LiveFiles.ReadLines(path: Path.Combine(path1: directory, path2: HelperPointer)) is [var key]) && IsKey(text: key))
+            ? new BuildArtifactStore(root: Path.Combine(path1: directory, path2: StoreName)).OpenPublished(artifactName: Entry, key: key)
+            : null;
+
+    /// <summary>Whether text spells a key of a CLI store: 32 lowercase hexadecimal digits.</summary>
+    public static bool IsKey(string? text) => (text is { Length: 32 }) && text.All(predicate: char.IsAsciiHexDigitLower);
 
     // Query the index and the worktree concurrently. The index already names every unchanged file by content.
     // Overlay the changed files with the same on-disk blob ids the build stamp uses, irrespective of whether

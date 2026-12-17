@@ -24,6 +24,17 @@ public static class CliResolver {
         throw new IOException(message: $"The CLI build at {directory.FullName} is no longer published. Run puck again.");
     }
 
+    /// <summary>Says how to replace a build helper older than the lease root. The launcher prefers the published build the
+    /// root's record names, so this is reached only when no published build speaks the recorded protocol.</summary>
+    public static string HelperRefusal(LeaseProtocolException error) {
+        var directory = Path.GetDirectoryName(path: Path.GetDirectoryName(path: Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory)));
+        var launcher = ((directory is not null) && File.Exists(path: Path.Combine(path1: directory, path2: CliSources.HelperPointer))) ? $"\"{directory}\"" : "<the launcher's directory>";
+
+        return $"puck: this checkout's CLI must be built, but the build helper speaks lease protocol {error.Spoken} and the shared lease directory records {error.Recorded}, " +
+            $"and no published CLI speaking it remains. Refresh the helper from a checkout at that protocol or later: dotnet run --project src/Puck.Cli -c Release -- setup --launcher {launcher}. " +
+            "Checkouts whose CLI is already published keep running it.";
+    }
+
     public static async Task<BuildArtifact> ResolveAsync(string checkout, CancellationToken cancellationToken = default) {
         var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         var store = sources.Store;
@@ -48,7 +59,7 @@ public static class CliResolver {
         using var slot = await CliLease.AcquireAsync(
             ancestor: ProcessInspection.IsAncestor, cancellationToken: cancellationToken, checkout: checkout, clock: TimeProvider.System,
             holder: $"puck CLI {key}", lane: CliLease.LaneOf(checkout: checkout), name: "build",
-            root: Path.Combine(path1: Path.GetDirectoryName(path: sources.CommonDirectory)!, path2: LeaseFiles.DirectoryUnderCheckout), wait: wait
+            root: sources.LeaseRoot, wait: wait
         ).ConfigureAwait(continueOnCapturedContext: false);
         using var claim = store.AcquireBuild(key: key, clock: clock, budget: wait, waited: out _, cancellationToken: cancellationToken)
             ?? throw new TimeoutException(message: $"Timed out waiting for CLI build {key}.");

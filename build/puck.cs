@@ -5,23 +5,25 @@ using System.Diagnostics;
 using Puck;
 using Puck.Cli;
 
-// The installed PATH image. Only misses need the managed helper and its build lease. Keep the caller's
+// The installed PATH image. Only misses need a managed helper and its build lease. Keep the caller's
 // working directory, console and all three streams (including a long-lived MCP or LSP client's stdin).
+BuildArtifact? held = null;
+
 try {
     var checkout = SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory);
     var sources = ((checkout is null) ? null : await CliSources.ReadAsync(checkout: checkout));
-    using var hit = sources?.Store.OpenPublished(key: sources.Key, artifactName: CliSources.Entry);
     var start = new ProcessStartInfo(fileName: "dotnet") { UseShellExecute = false };
 
-    if (hit is null) {
-        var root = AppContext.BaseDirectory;
-        var helper = File.ReadAllText(path: Path.Combine(path1: root, path2: "puck-helper")).Trim();
-
-        if (!Guid.TryParseExact(input: helper, format: "N", result: out _)) { throw new IOException(message: "Invalid puck-helper installation."); }
-        start.ArgumentList.Add(item: Path.Combine(path1: root, path2: helper, path3: CliSources.Entry));
-        if (checkout is not null) { start.ArgumentList.Add(item: "--resolve-cli"); }
+    held = sources?.Store.OpenPublished(key: sources.Key, artifactName: CliSources.Entry);
+    if (held is not null) {
+        start.ArgumentList.Add(item: held.Path);
     } else {
-        start.ArgumentList.Add(item: hit.Path);
+        // A miss builds with the newest published CLI that took a lease, so a lease protocol raised since
+        // this launcher was installed never refuses it. Only a store with no such build needs the installed helper.
+        held = sources?.OpenLeaseSpeaker() ?? CliSources.OpenHelper(directory: AppContext.BaseDirectory)
+            ?? throw new IOException(message: $"The launcher in {AppContext.BaseDirectory} has no build helper. Install it again (docs/reference/cli.md#installing-the-checkouts-cli-on-path).");
+        start.ArgumentList.Add(item: held.Path);
+        if (checkout is not null) { start.ArgumentList.Add(item: "--resolve-cli"); }
     }
     foreach (var argument in args) { start.ArgumentList.Add(item: argument); }
     // The SDK's first telemetry probe needs registry access a sandbox may not grant.
@@ -34,4 +36,6 @@ try {
 } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidDataException or InvalidOperationException or System.ComponentModel.Win32Exception) {
     Console.Error.WriteLine(value: $"puck: {error.Message}");
     return 2;
+} finally {
+    held?.Dispose();
 }

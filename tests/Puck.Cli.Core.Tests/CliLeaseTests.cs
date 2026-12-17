@@ -162,6 +162,27 @@ public sealed class CliLeaseTests : IDisposable {
         Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.queue")));
         Assert.Equal((CliLease.Protocol + 1), CliLease.RecordedProtocol(root: m_root));
     }
+    // Law: a CLI running from a published build names that build in the protocol record, so the PATH launcher can build a
+    // cache miss with a CLI that speaks the root's protocol; a CLI run from anywhere else leaves the named build alone.
+    // ResolvedKey is process state, so this law lives with the other record laws, which run one at a time.
+    [Fact]
+    public async Task APublishedCliNamesItsBuildInTheProtocolRecord() {
+        var record = Path.Combine(path1: m_root, path2: "protocol");
+
+        Directory.CreateDirectory(path: m_root);
+        File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n/elsewhere/build\n");
+        using (var unpublished = await Take(holder: "unpublished")) { }
+        Assert.Equal("/elsewhere/build", File.ReadAllLines(path: record)[3]);
+        CliRevision.ResolvedKey = new string(c: 'a', count: 32);
+        try {
+            using var published = await Take(holder: "published");
+
+            Assert.Equal(Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory), File.ReadAllLines(path: record)[3]);
+            Assert.Equal(CliLease.Protocol, CliLease.RecordedProtocol(root: m_root));
+        } finally {
+            CliRevision.ResolvedKey = null;
+        }
+    }
     // Law: the newest CLI to queue raises the stamp under the admission lock, and a waiter already queued from an older CLI
     // leaves the queue by name on its next pass instead of waiting beside it.
     [Fact]

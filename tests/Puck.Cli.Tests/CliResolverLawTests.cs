@@ -104,4 +104,49 @@ public sealed class CliResolverLawTests {
 
         Assert.Contains($"launcher protocol {CliSources.Protocol + 1}", old.Message, StringComparison.Ordinal);
     }
+
+    private static string Publish(BuildArtifactStore store, string key) {
+        var clock = Stopwatch.StartNew();
+        var budget = TimeSpan.FromMinutes(minutes: 1);
+
+        using var claim = store.AcquireBuild(key, clock, budget, out _, cancellationToken: Token)!;
+        var staging = store.CreateStaging(claim: claim);
+
+        File.WriteAllText(path: Path.Combine(path1: staging, path2: CliSources.Entry), contents: key);
+        using var published = store.Publish(claim, staging, CliSources.Entry, clock, budget, cancellationToken: Token)!;
+
+        return Path.GetDirectoryName(path: published.Path)!;
+    }
+
+    // Law: a miss builds with the published build the lease root's protocol record names, only when this checkout's store
+    // publishes it; otherwise with the helper installed beside the launcher, which its pointer names.
+    [Fact]
+    public async Task AMissBuildsWithTheRecordedLeaseSpeakerFromThisStoreOrTheInstalledHelper() {
+        using var tree = Tree();
+        var sources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+        var speaker = Publish(store: sources.Store, key: new string(c: 'b', count: 32));
+        var record = Path.Combine(path1: sources.LeaseRoot, path2: "protocol");
+
+        Assert.Equal(Path.GetFullPath(path: Path.Combine(path1: tree.Root, path2: ".claude/leases")), Path.GetFullPath(path: sources.LeaseRoot));
+        Assert.Null(sources.OpenLeaseSpeaker());
+        Directory.CreateDirectory(path: sources.LeaseRoot);
+        File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n");
+        Assert.Null(sources.OpenLeaseSpeaker());
+        File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{speaker}\n");
+        using (var held = sources.OpenLeaseSpeaker()) {
+            Assert.Equal(new string(c: 'b', count: 32), File.ReadAllText(path: held!.Path));
+        }
+        var launcher = Path.Combine(path1: tree.Root, path2: "launcher");
+        var helper = Publish(store: new BuildArtifactStore(root: Path.Combine(path1: launcher, path2: CliSources.StoreName)), key: new string(c: 'c', count: 32));
+
+        File.WriteAllText(record, $"9\nabc123\n{tree.Root}\n{helper}\n");
+        Assert.Null(sources.OpenLeaseSpeaker());
+        Assert.Null(CliSources.OpenHelper(directory: launcher));
+        File.WriteAllText(Path.Combine(path1: launcher, path2: CliSources.HelperPointer), new string(c: 'c', count: 32));
+        using (var held = CliSources.OpenHelper(directory: launcher)) {
+            Assert.Equal(new string(c: 'c', count: 32), File.ReadAllText(path: held!.Path));
+        }
+        File.WriteAllText(Path.Combine(path1: launcher, path2: CliSources.HelperPointer), "../escape");
+        Assert.Null(CliSources.OpenHelper(directory: launcher));
+    }
 }

@@ -1,6 +1,9 @@
 using Puck.Cli;
 using Puck.Confinement;
 
+// A published build pins itself first, so a helper building a miss names itself in the lease root's protocol record.
+using var pin = CliResolver.PinRunningBuild();
+CliRevision.ResolvedKey = pin?.Key;
 // Only the native PATH launcher delegates misses here. A package verification must execute the
 // installed candidate, even when it runs inside a checkout containing different sources.
 if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start: Environment.CurrentDirectory) is { } checkout)) {
@@ -16,13 +19,14 @@ if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start
             Console.Error.WriteLine(value: "puck: NU1004 prevented a locked CLI build. Running the requested restore with the launcher's build helper.");
             return await CliBootstrap.RunAsync(args: args, checkout: checkout);
         }
+    } catch (LeaseProtocolException error) {
+        Console.Error.WriteLine(value: CliResolver.HelperRefusal(error: error));
+        return 2;
     } catch (Exception error) when (error is IOException or UnauthorizedAccessException or InvalidOperationException or TimeoutException or System.ComponentModel.Win32Exception or InvalidDataException) {
         Console.Error.WriteLine(value: $"puck: {error.Message}");
         return 2;
     }
 }
-using var pin = CliResolver.PinRunningBuild();
-CliRevision.ResolvedKey = pin?.Key;
 // An installed CLI registers as a holder of its version before it loads anything else, so pruning never removes it.
 if (!InstallRegistration.TryRegisterProcess(refusal: out var refusal)) {
     Console.Error.WriteLine(value: refusal);

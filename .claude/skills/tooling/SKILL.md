@@ -12,8 +12,10 @@ description: >-
 
 Run `puck` on PATH from the worktree. `build/puck.cs` and the MCP front
 share `CliSources` and `BuildArtifactStore`. `CliResolver` publishes a missing
-build under the build lease. On a read-only miss, `puck --version` in a
-writable session in that worktree populates the cache. See
+build under the build lease, run by the published CLI the lease record names
+(`CliSources.OpenLeaseSpeaker`), so the installed helper (`CliLauncher`) only
+bootstraps. On a read-only miss, `puck --version` in a writable session in that
+worktree populates the cache. See
 [launcher installation](../../../docs/reference/cli.md#installing-the-checkouts-cli-on-path)
 for machine setup and launcher protocol changes.
 
