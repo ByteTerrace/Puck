@@ -91,7 +91,7 @@ public sealed class WorldFolderTrustBootLawTests {
 
         Assert.False(condition: first.ReadOnly);
         Boot(definition: definition, files: files, inspect: static services => {
-            const string Statement = "this account is read-only here: another process holds it";
+            const string Statement = "your character is not being saved: another running Puck has this account open; close it and start this one again";
             var notices = services.GetRequiredService<WorldHostNotices>();
             var status = Answer(line: "world.status", services: services);
 
@@ -99,6 +99,8 @@ public sealed class WorldFolderTrustBootLawTests {
             Assert.Contains(actualString: status, expectedSubstring: Statement);
             Assert.True(condition: services.GetRequiredService<OverlayToastStore>().TrySnapshot(frame: out var toast));
             Assert.Contains(actualString: toast.Message, expectedSubstring: Statement);
+            // Whole on the toast, whose last line is the half that says what to do.
+            Assert.InRange(actual: notices.Account!.Length, high: ((ToastWriter.MaxMessageLines - 1) * ToastWriter.MaxMessageChars), low: 1);
             Assert.Equal(actual: notices.TitleOf(title: "Gallery"), expected: $"Gallery ({WorldHostNotices.ReadOnlyTitle})");
 
             // What an attached Operator reads before it runs a line.

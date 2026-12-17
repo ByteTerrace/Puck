@@ -4,7 +4,8 @@ namespace Puck.World;
 
 /// <summary>What this run withholds from the person or from the world, for as long as it runs: an account another engine
 /// holds, so nothing done to a character is kept, and a network listener the world asked for that no one allowed. Each is
-/// a sentence that says what to do about it. The one list is what standard error, the window, <c>world.status</c> and the
+/// a sentence that says what to do about it, short enough that a toast shows it whole
+/// (<see cref="Puck.Overlays.ToastWriter.MaxMessageLines"/> lines). The one list is what standard error, the window, <c>world.status</c> and the
 /// control attachment all state, so no surface knows something another leaves out.</summary>
 /// <param name="account">The account this run opened.</param>
 /// <param name="settings">The resolved host settings.</param>
@@ -14,7 +15,7 @@ public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings
 
     /// <summary>Gets the sentence about a read-only account, or <see langword="null"/> when this run saves characters.</summary>
     public string? Account { get; } = (account.ReadOnly
-        ? $"[identity: this account is read-only here: {account.ReadOnlyReason}, so nothing that happens to a character in this run is saved; close the other one and start this one again to keep what you do]"
+        ? $"[identity: your character is not being saved: {account.ReadOnlyReason}]"
         : null);
     /// <summary>Gets every notice, the one about the person's own progress last, where a surface showing one at a time
     /// leaves it standing.</summary>

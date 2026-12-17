@@ -255,10 +255,23 @@ public static class WorldPostBuildWiring {
         };
 
         // What this run withholds reaches the person where a late refusal does, the console row and the toast, and
-        // standard error, which is all a headless run has. The window's title carries the account's for the whole run.
-        foreach (var notice in services.GetRequiredService<WorldHostNotices>().Lines) {
-            report(arg1: notice, arg2: true);
+        // standard error, which is all a headless run has. The window's title carries the account's for the whole run. A
+        // toast is held for seconds of presented time, which a window's start can spend before it shows a frame, so a
+        // presenting run raises its toast behind the first one.
+        var notices = services.GetRequiredService<WorldHostNotices>().Lines;
+
+        foreach (var notice in notices) {
+            consoleSessions.RecordAdministrativeEcho(message: notice, refused: true);
             Console.Error.WriteLine(value: notice);
+        }
+        if (notices.Count != 0) {
+            void Raise() { foreach (var notice in notices) { toasts?.Publish(isError: true, message: notice); } }
+
+            if (services.GetRequiredService<WorldHostSettings>().Headless) {
+                Raise();
+            } else {
+                _ = services.GetRequiredService<WorldIterationClock>().FirstFrame.ContinueWith(continuationAction: _ => Raise(), scheduler: TaskScheduler.Default);
+            }
         }
 
         services.GetRequiredService<WorldSourceWatch>().Report = report;

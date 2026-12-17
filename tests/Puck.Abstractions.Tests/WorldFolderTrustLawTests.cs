@@ -106,7 +106,7 @@ public sealed class WorldFolderTrustLawTests {
         var asked = WorldFolderTrust.Listener(allowed: null, asked: "0.0.0.0:7777", howToAllow: "start it with --listen 0.0.0.0:7777");
 
         Assert.Null(@object: asked.Endpoint);
-        Assert.Contains(actualString: asked.Withheld, expectedSubstring: "0.0.0.0:7777, and no one here allowed it; to allow it, start it with --listen 0.0.0.0:7777");
+        Assert.Contains(actualString: asked.Withheld, expectedSubstring: "0.0.0.0:7777, which no one allowed; to allow them, start it with --listen 0.0.0.0:7777");
         Assert.Equal(actual: WorldFolderTrust.Listener(allowed: "127.0.0.1:5000", asked: "0.0.0.0:7777", howToAllow: string.Empty), expected: new WorldListener(Endpoint: "127.0.0.1:5000", Withheld: null));
         Assert.Equal(actual: WorldFolderTrust.Listener(allowed: null, asked: null, howToAllow: string.Empty), expected: default);
     }

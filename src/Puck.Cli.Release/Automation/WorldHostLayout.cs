@@ -18,7 +18,8 @@ public static class WorldHostLayout {
     /// resolve as they do in the repository.</summary>
     public const string WorldsDirectory = "worlds";
     /// <summary>The directory, relative to an installed version, holding its world extensions, one directory each. The
-    /// CLI and the silo discover it beside their own assemblies (<c>PuckExtensionDiscovery.DefaultDirectories</c>).</summary>
+    /// CLI and the silo discover it beside their own assemblies
+    /// (<see cref="Puck.Abstractions.WorldFolderTrust.ExtensionDirectories"/>).</summary>
     public const string ExtensionsDirectory = "extensions";
     /// <summary>The TLS front's executable, relative to an installed version, when the release carries one.</summary>
     public const string TlsFrontExecutable = "tls/caddy";

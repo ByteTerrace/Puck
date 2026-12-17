@@ -116,7 +116,7 @@ public sealed class WorldFolderTrust {
     public static WorldListener Listener(string? allowed, string? asked, string howToAllow) => new(
         Endpoint: ((allowed is { Length: > 0 }) ? allowed : null),
         Withheld: (((allowed is not { Length: > 0 }) && (asked is { Length: > 0 }))
-            ? $"[world.listen: not opened: this world asks to listen for network connections on {asked}, and no one here allowed it; to allow it, {howToAllow}]"
+            ? $"[world.listen: not opened: this world asks for network connections on {asked}, which no one allowed; to allow them, {howToAllow}]"
             : null)
     );
     /// <summary>Decides whether a save may write a file. A file inside an installed release may not be written: an update
