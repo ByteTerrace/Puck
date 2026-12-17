@@ -9,6 +9,9 @@ namespace Puck.Mcp;
 /// <summary>One coding-agent turn to start in an existing directory or a new worktree.</summary>
 public sealed record OperatorAgentStart(string Cli, string Prompt, string? Worktree, string? NewWorktree, string? Base, string? Model, string? Effort, string? Name, int? TimeoutMinutes, IReadOnlyList<string> Args);
 
+/// <summary>The next run to take over a worktree and its goal.</summary>
+public sealed record OperatorAgentRelay(string Cli, string? Model, string? Effort, string? Name, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Args);
+
 /// <summary>The shared service's JSON and description, or a refusal in Text when Data is null.</summary>
 public sealed record OperatorAgentAnswer(JsonObject? Data, string Text);
 
@@ -16,6 +19,7 @@ public sealed record OperatorAgentAnswer(JsonObject? Data, string Text);
 public sealed record OperatorAgents(
     Func<IReadOnlyList<string>, CancellationToken, Task<OperatorAgentAnswer>> Probe,
     Func<OperatorAgentStart, CancellationToken, Task<OperatorAgentAnswer>> Start,
+    Func<string, OperatorAgentRelay, CancellationToken, Task<OperatorAgentAnswer>> Relay,
     Func<string, CancellationToken, Task<OperatorAgentAnswer>> Status,
     Func<string, TimeSpan, CancellationToken, Task<OperatorAgentAnswer>> Wait,
     Func<string, string, int?, CancellationToken, Task<OperatorAgentAnswer>> Send,
@@ -23,6 +27,10 @@ public sealed record OperatorAgents(
 ) {
     internal const string Lifetime = "Agent runs outlive the client, adapter and updates. Any process in this repository can read or drive them by id across sessions and worktrees.";
     private const int DefaultWaitMilliseconds = 20_000;
+    private static readonly McpParameter Cli = McpParameter.Text(name: "cli", description: "Coding CLI (claude, codex or agy).", required: true);
+    private static readonly McpParameter Model = McpParameter.Text(name: "model", description: "Model name. Defaults to the CLI's configured model.");
+    private static readonly McpParameter Effort = McpParameter.Text(name: "effort", description: "Reasoning effort. Defaults to the CLI's configured effort.");
+    private static readonly McpParameter Args = Strings(name: "args", description: "Arguments after -- in puck agents, one string per argument. Passed verbatim on every turn of the new run, including options. Omit the separator.");
     private static readonly McpParameter Id = McpParameter.Text(name: "id", description: "Run id from puck_agents or puck_agent_start.", required: true);
     private static readonly McpParameter Prompt = McpParameter.Text(name: "prompt", description: "The turn's prompt, delivered on standard input.", required: true);
     private static readonly McpParameter TimeoutMinutes = McpParameter.Integer(name: "timeoutMinutes", description: "Stop this turn and its process tree after this many minutes. Omit for no limit.", minimum: 1, maximum: ((uint.MaxValue - 1L) / 60_000));
@@ -43,6 +51,7 @@ public sealed record OperatorAgents(
         "startedUtc":{"type":["string","null"]},"endedUtc":{"type":["string","null"]},"exitCode":{"type":["integer","null"]},
         "peakCommitGb":{"type":["number","null"]},"detached":{"type":["boolean","null"]},
         "activity":{"type":["string","null"]},"message":{"type":["string","null"]},"error":{"type":["string","null"]},"usage":{},
+        "relayOf":{"type":["string","null"]},
         "commits":{"type":"array","items":{"type":"object","properties":{"commit":{"type":"string"},"subject":{"type":"string"}},"required":["commit","subject"]}},
         "uncommittedFiles":{"type":"integer"}
         """;
@@ -51,6 +60,13 @@ public sealed record OperatorAgents(
         """;
     private static readonly JsonElement StatusOutput = McpOutput.Schema(schema: $$$"""
         {"type":"object","properties":{ {{{StatusProperties}}},
+          "relay":{"type":"object","properties":{
+            "legs":{"type":"array","items":{"type":"object","properties":{
+              "id":{"type":"string"},"cli":{"type":"string"},"state":{"type":"string"},"commits":{"type":["integer","null"]}
+            },"required":["id","cli","state","commits"]}},
+            "next":{"type":["object","null"],"properties":{"id":{"type":"string"},"cli":{"type":"string"},"waiting":{"type":"boolean"}},"required":["id","cli","waiting"]},
+            "converged":{"type":"boolean"}
+          },"required":["legs","next","converged"]},
           "files":{"type":"object","properties":{"prompt":{"type":"string"},"events":{"type":"string"},"stderr":{"type":"string"},"supervisor":{"type":"string"}},"required":["prompt","events","stderr","supervisor"]}
         },"required":[{{{RequiredStatus}}},"files","message"]}
         """);
@@ -82,23 +98,30 @@ public sealed record OperatorAgents(
             Strings(name: "clis", description: "Only probe these CLIs (claude, codex, agy). Omitted or empty probes all. Does not filter runs.")
         ), true, static (agents, read, token) => agents.Probe(Strings(read: read, name: "clis"), token)),
         new("puck_agent_start", "Start a coding agent", "Start a coding agent and return its id and status immediately. Use puck_agent_wait for progress. If the outcome is unknown, check puck_agents before retrying.", new(
-            McpParameter.Text(name: "cli", description: "Coding CLI (claude, codex or agy).", required: true),
-            Prompt,
+            Cli, Prompt,
             McpParameter.Text(name: "worktree", description: "Existing directory, absolute or relative to the adapter checkout (the default). Excludes newWorktree."),
             McpParameter.Text(name: "newWorktree", description: "Create and set up this branch and worktree under the main checkout's .claude/worktrees."),
             McpParameter.Text(name: "base", description: "Starting ref for newWorktree. Defaults to the adapter checkout's HEAD."),
-            McpParameter.Text(name: "model", description: "Model name. Defaults to the CLI's configured model."),
-            McpParameter.Text(name: "effort", description: "Reasoning effort. Defaults to the CLI's configured effort."),
+            Model, Effort,
             McpParameter.Text(name: "name", description: "Unique run id. Defaults to the CLI name and time."),
-            TimeoutMinutes,
-            Strings(name: "args", description: "Extra CLI arguments passed verbatim on every turn.")
+            TimeoutMinutes, Args
         ), false, static (agents, read, token) => agents.Start(new OperatorAgentStart(
             Cli: read.Text(name: "cli")!, Prompt: read.Text(name: "prompt")!, Worktree: read.Text(name: "worktree"),
             NewWorktree: read.Text(name: "newWorktree"), Base: read.Text(name: "base"), Model: read.Text(name: "model"),
             Effort: read.Text(name: "effort"), Name: read.Text(name: "name"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
             Args: Strings(read: read, name: "args")
         ), token)),
-        new("puck_agent_status", "Read agent status", "Read the latest turn's state, message, usage, commits and log paths.", new(Id), true,
+        new("puck_agent_relay", "Relay an agent run", "Hand the work to a new run in the same worktree when this turn ends, or immediately if it has ended. Returns the source run's status and relay chain. Each run accepts one relay. If the outcome is unknown, check puck_agent_status before retrying.", new(
+            Id, Cli, Model, Effort,
+            McpParameter.Text(name: "name", description: "Unique next run id. Defaults to a name derived from this run and the next CLI."),
+            McpParameter.Text(name: "note", description: "Add a note to the goal, previous hand-off and commits in the next leg's prompt."),
+            TimeoutMinutes, Args
+        ), false, static (agents, read, token) => agents.Relay(read.Text(name: "id")!, new OperatorAgentRelay(
+            Cli: read.Text(name: "cli")!, Model: read.Text(name: "model"), Effort: read.Text(name: "effort"),
+            Name: read.Text(name: "name"), Note: read.Text(name: "note"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
+            Args: Strings(read: read, name: "args")
+        ), token)),
+        new("puck_agent_status", "Read agent status", "Read the latest turn's state, message, usage, commits, relay chain and log paths.", new(Id), true,
             static (agents, read, token) => agents.Status(read.Text(name: "id")!, token)),
         new("puck_agent_wait", "Wait for an agent turn", "Wait for the latest turn to end. If state is running, call again with the same id.", new(
             Id, McpParameter.Integer(name: "timeoutMs", description: "How long this call waits in milliseconds. Expiry leaves the agent running.", minimum: 1, maximum: OperatorWorlds.MaxWaitMilliseconds, @default: DefaultWaitMilliseconds)
@@ -119,8 +142,8 @@ public sealed record OperatorAgents(
             ReadOnlyHint = operation.ReadOnly,
             IdempotentHint = operation.ReadOnly,
             DestructiveHint = !operation.ReadOnly,
-            // Probe can consult service quotas. Starting and continuing hand control to another CLI.
-            OpenWorldHint = (operation.Name is "puck_agents" or "puck_agent_start" or "puck_agent_send"),
+            // Probe can consult service quotas. Start, relay and send hand control to another CLI.
+            OpenWorldHint = (operation.Name is "puck_agents" or "puck_agent_start" or "puck_agent_relay" or "puck_agent_send"),
         },
     });
 

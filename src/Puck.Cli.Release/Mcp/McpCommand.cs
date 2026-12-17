@@ -338,6 +338,13 @@ public static class McpCommand {
                     Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
                 )).ConfigureAwait(continueOnCapturedContext: false));
             },
+            Relay: async (id, request, token) => {
+                if (runs is null) { return unavailable; }
+                return Answer(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
+                    Cli: request.Cli, Effort: request.Effort, Extra: request.Args, Id: request.Name, Model: request.Model,
+                    Note: request.Note, TimeoutMinutes: request.TimeoutMinutes
+                )).ConfigureAwait(continueOnCapturedContext: false));
+            },
             Status: async (id, token) => {
                 if (runs is null) { return unavailable; }
                 var status = await runs.StatusAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);

@@ -43,7 +43,7 @@ public sealed class OperatorStdioLawTests {
         try {
             var tools = await client.ListToolsAsync(cancellationToken: Token);
 
-            Assert.Equal(15, tools.Count);
+            Assert.Equal(16, tools.Count);
             foreach (var tool in tools.Select(item => item.ProtocolTool)) {
                 var hints = tool.Annotations!;
                 var readOnly = (tool.Name is "puck_worlds" or "puck_world_start_wait" or "puck_compile" or "puck_library" or "puck_agents" or "puck_agent_status" or "puck_agent_wait");
@@ -51,8 +51,8 @@ public sealed class OperatorStdioLawTests {
                 Assert.False(string.IsNullOrWhiteSpace(tool.Title), tool.Name);
                 Assert.Equal(readOnly, hints.ReadOnlyHint);
                 Assert.Equal(readOnly, hints.IdempotentHint);
-                Assert.Equal(tool.Name is "puck_world_stop" or "puck_exec" or "puck_agent_start" or "puck_agent_send" or "puck_agent_stop", hints.DestructiveHint);
-                Assert.Equal(tool.Name is "puck_world_start" or "puck_exec" or "puck_test" or "puck_agents" or "puck_agent_start" or "puck_agent_send", hints.OpenWorldHint);
+                Assert.Equal(tool.Name is "puck_world_stop" or "puck_exec" or "puck_agent_start" or "puck_agent_relay" or "puck_agent_send" or "puck_agent_stop", hints.DestructiveHint);
+                Assert.Equal(tool.Name is "puck_world_start" or "puck_exec" or "puck_test" or "puck_agents" or "puck_agent_start" or "puck_agent_relay" or "puck_agent_send", hints.OpenWorldHint);
             }
         } finally { await stop(); }
     }
@@ -81,6 +81,7 @@ public sealed class OperatorStdioLawTests {
             Assert.Contains("standard library", descriptions["puck_library"]);
             Assert.Contains("puck_agent_wait", descriptions["puck_agent_start"]);
             Assert.Contains("puck_agent_status", descriptions["puck_agent_send"]);
+            Assert.Contains("puck_agent_status", descriptions["puck_agent_relay"]);
         } finally { await stop(); }
     }
 
@@ -244,7 +245,7 @@ public sealed class OperatorStdioLawTests {
                 var tools = (await client.ListToolsAsync(cancellationToken: Token)).Where(predicate: tool => tool.Name.StartsWith(value: "puck_agent", comparisonType: StringComparison.Ordinal)).ToDictionary(keySelector: tool => tool.Name, elementSelector: tool => tool.ProtocolTool);
 
                 if (agents is null) { Assert.Empty(collection: tools); continue; }
-                Assert.Equal(["puck_agent_send", "puck_agent_start", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents"], tools.Keys.Order(comparer: StringComparer.Ordinal));
+                Assert.Equal(["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents"], tools.Keys.Order(comparer: StringComparer.Ordinal));
                 foreach (var tool in tools.Values) {
                     Assert.Contains("outlive", tool.Description);
                     Assert.False(tool.InputSchema.GetProperty("additionalProperties").GetBoolean());
@@ -259,7 +260,13 @@ public sealed class OperatorStdioLawTests {
                         properties = properties.GetProperty("runs").GetProperty("properties").GetProperty("all").GetProperty("items").GetProperty("properties");
                     } else {
                         Assert.True(properties.TryGetProperty("files", out _));
+                        var relay = properties.GetProperty("relay").GetProperty("properties");
+
+                        Assert.True(relay.TryGetProperty("legs", out _));
+                        Assert.True(relay.TryGetProperty("next", out _));
+                        Assert.True(relay.TryGetProperty("converged", out _));
                     }
+                    Assert.True(properties.TryGetProperty("relayOf", out _));
                     Assert.True(properties.TryGetProperty("id", out _));
                     Assert.True(properties.TryGetProperty("state", out _));
                 }
@@ -269,6 +276,10 @@ public sealed class OperatorStdioLawTests {
                 Assert.Equal(20_000, wait.GetProperty("default").GetInt32());
                 Assert.Equal(120_000, wait.GetProperty("maximum").GetInt32());
                 Assert.Equal(["cli", "prompt"], tools["puck_agent_start"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
+                Assert.Equal(["id", "cli"], tools["puck_agent_relay"].InputSchema.GetProperty("required").EnumerateArray().Select(item => item.GetString()));
+                foreach (var name in new[] { "puck_agent_start", "puck_agent_relay" }) {
+                    Assert.Contains("after --", tools[name].InputSchema.GetProperty("properties").GetProperty("args").GetProperty("description").GetString());
+                }
             } finally { await stop(); }
         }
     }
@@ -316,6 +327,14 @@ public sealed class OperatorStdioLawTests {
             Assert.NotEqual(true, status.IsError);
             Assert.Equal("failed", status.StructuredContent!.Value.GetProperty("state").GetString());
             Assert.Equal("two send r retry 3", Text(await Call("puck_agent_send", new() { ["id"] = "r", ["prompt"] = "retry", ["timeoutMinutes"] = 3 })));
+            var relay = await Call("puck_agent_relay", new() {
+                ["id"] = "r", ["cli"] = "claude", ["model"] = "m", ["effort"] = "high", ["name"] = "next",
+                ["note"] = "finish it", ["timeoutMinutes"] = 9, ["args"] = new[] { "--flag", "two words" },
+            });
+
+            Assert.Equal("two relay r claude m high next finish it 9 --flag,two words", Text(relay));
+            Assert.Equal("r", relay.StructuredContent!.Value.GetProperty("id").GetString());
+            Assert.Equal("next", relay.StructuredContent.Value.GetProperty("relay").GetProperty("next").GetProperty("id").GetString());
             Assert.Equal("two stop r", Text(await Call("puck_agent_stop", new() { ["id"] = "r" })));
             var refused = await Call("puck_agent_status", new() { ["id"] = "missing" });
 
@@ -328,6 +347,9 @@ public sealed class OperatorStdioLawTests {
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["worktree"] = ".", ["newWorktree"] = "x" }),
                 Call("puck_agent_start", new() { ["cli"] = "codex", ["prompt"] = "go", ["base"] = "HEAD" }),
                 Call("puck_agent_send", new() { ["id"] = "r" }),
+                Call("puck_agent_relay", new() { ["id"] = "r" }),
+                Call("puck_agent_relay", new() { ["id"] = "r", ["cli"] = "agy", ["args"] = new[] { 1 } }),
+                Call("puck_agent_relay", new() { ["id"] = "r", ["cli"] = "agy", ["timeoutMinutes"] = 0 }),
                 Call("puck_agents", new() { ["clis"] = new[] { 1 } }),
                 Call("puck_agent_stop", new() { ["id"] = "r", ["world"] = "1" }),
             }) {
@@ -351,6 +373,17 @@ public sealed class OperatorStdioLawTests {
         return new OperatorAgents(
             Probe: (clis, _) => Answer($"probe {string.Join(',', clis)}", new JsonObject { ["machine"] = new JsonObject(), ["clis"] = new JsonArray(), ["runs"] = new JsonObject { ["store"] = ".", ["all"] = new JsonArray(Status()), ["running"] = new JsonArray() } }),
             Start: (start, _) => Answer($"start {start.Cli} {start.Prompt} {start.NewWorktree ?? start.Worktree} {start.Base} {start.Model} {start.Effort} {start.Name} {start.TimeoutMinutes} {string.Join(',', start.Args)}"),
+            Relay: (id, relay, _) => {
+                var status = Status();
+
+                status["relay"] = new JsonObject {
+                    ["legs"] = new JsonArray(new JsonObject { ["id"] = id, ["cli"] = "codex", ["state"] = "running", ["commits"] = 1 }),
+                    ["next"] = new JsonObject { ["id"] = relay.Name, ["cli"] = relay.Cli, ["waiting"] = true },
+                    ["converged"] = false,
+                };
+                status["state"] = "running";
+                return Answer($"relay {id} {relay.Cli} {relay.Model} {relay.Effort} {relay.Name} {relay.Note} {relay.TimeoutMinutes} {string.Join(',', relay.Args)}", status);
+            },
             Status: (id, _) => ((id == "missing") ? Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "no run")) : Answer($"status {id}")),
             Wait: (id, timeout, _) => Answer($"wait {id} {timeout.TotalMilliseconds}"),
             Send: (id, prompt, minutes, _) => Answer($"send {id} {prompt} {minutes}"),
