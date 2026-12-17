@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json.Serialization.Metadata;
 using System.Diagnostics;
 using ModelContextProtocol;
 using ModelContextProtocol.Client;
@@ -12,6 +13,7 @@ namespace Puck.Mcp;
 /// <summary>A session's stable stdio endpoint. Activated releases serve new calls; superseded workers drain once
 /// their calls, Worlds and pending starts end. Every remaining worker drains when the client closes the session.</summary>
 public static class OperatorMcpFront {
+    private static readonly JsonTypeInfo<ListToolsResult> ToolListType = (JsonTypeInfo<ListToolsResult>)McpJsonUtilities.DefaultOptions.GetTypeInfo(type: typeof(ListToolsResult));
     private static readonly TimeSpan ExitGrace = TimeSpan.FromSeconds(seconds: 2);
 
     private sealed class Worker(McpClient client, Func<Task> stop, Task exited) {
@@ -21,6 +23,7 @@ public static class OperatorMcpFront {
         public readonly Task Exited = exited;
 
         public int Calls;
+        public ListToolsResult? Tools;
     }
 
     /// <summary>Serves an installed operator adapter through the existing application stub.</summary>
@@ -83,6 +86,16 @@ public static class OperatorMcpFront {
         using var interrupt = lifetime.Token.Register(callback: () => { bounded.Dispose(); output.Dispose(); });
         McpServer? endpoint = null;
         string? current = null;
+        JsonElement? lastListed = null;
+
+        // The checkout services and tool definitions are fixed for a worker's lifetime. Listing and
+        // activation both hold the gate, so a concurrent list cannot overwrite a newer baseline.
+        async Task<ListToolsResult> ToolsAsync(Worker worker, CancellationToken token) {
+            if (worker.Tools is not null) { return worker.Tools; }
+            var tools = await Forward(call: () => worker.Client.ListToolsAsync(cancellationToken: token).AsTask(), worker: worker).ConfigureAwait(continueOnCapturedContext: false);
+
+            return worker.Tools = new ListToolsResult { Tools = [.. tools.Select(selector: tool => tool.ProtocolTool)] };
+        }
 
         async Task<Worker> Active(CancellationToken token) {
             string version;
@@ -105,12 +118,14 @@ public static class OperatorMcpFront {
                 worker = new Worker(client: connection.Client, exited: connection.Exited, stop: connection.Stop);
                 workers.Add(key: version, value: worker);
             }
-            var changed = ((current is not null) && (current != version));
+            if ((current != version) && (lastListed is { } previous) && (endpoint is not null)) {
+                var tools = await ToolsAsync(worker: worker, token: token).ConfigureAwait(continueOnCapturedContext: false);
 
-            current = version;
-            if (changed && (endpoint is not null)) {
-                await endpoint.SendNotificationAsync(cancellationToken: token, method: NotificationMethods.ToolListChangedNotification).ConfigureAwait(continueOnCapturedContext: false);
+                if (!JsonElement.DeepEquals(previous, JsonSerializer.SerializeToElement(value: tools, jsonTypeInfo: ToolListType))) {
+                    await endpoint.SendNotificationAsync(cancellationToken: token, method: NotificationMethods.ToolListChangedNotification).ConfigureAwait(continueOnCapturedContext: false);
+                }
             }
+            current = version;
             return worker;
         }
         // A handler's fault is answered by name instead of escaping to the SDK's anonymous internal error. A worker's own
@@ -259,6 +274,7 @@ public static class OperatorMcpFront {
             Capabilities = new() { Tools = new() { ListChanged = true } },
             ServerInstructions = OperatorMcpServer.Instructions,
             Filters = new() {
+                Request = new() { CallToolFilters = [OperatorMcpServer.Progress(clock: clock)] },
                 Message = new() {
                     IncomingFilters = [next => (context, token) => {
                 bounded.MessageConsumed(); OperatorMcpJson.ValidateParameters(message: context.JsonRpcMessage); return next(context, token);
@@ -267,25 +283,16 @@ public static class OperatorMcpFront {
             },
             Handlers = new() {
                 ListToolsHandler = async (_, token) => {
-                    Worker worker;
-
                     await gate.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
                     try {
-                        try { worker = await Active(token: token).ConfigureAwait(continueOnCapturedContext: false); } catch (Exception error) when (Faulted(error: error, token: token)) {
-                            throw new McpProtocolException(errorCode: McpErrorCode.InternalError, message: $"puck-operator: {Activation(error: error, what: "tools/list")}");
-                        }
-                        worker.Calls++;
-                    } finally { gate.Release(); }
-                    try {
-                        var tools = await Forward(call: () => worker.Client.ListToolsAsync(cancellationToken: token).AsTask(), worker: worker).ConfigureAwait(continueOnCapturedContext: false);
+                        var worker = await Active(token: token).ConfigureAwait(continueOnCapturedContext: false);
+                        var tools = await ToolsAsync(worker: worker, token: token).ConfigureAwait(continueOnCapturedContext: false);
 
-                        return new ListToolsResult { Tools = [.. tools.Select(selector: tool => tool.ProtocolTool)] };
+                        lastListed = JsonSerializer.SerializeToElement(value: tools, jsonTypeInfo: ToolListType);
+                        return tools;
                     } catch (Exception error) when (Faulted(error: error, token: token)) {
-                        throw new McpProtocolException(errorCode: McpErrorCode.InternalError, message: $"puck-operator: {await Failure(what: "tools/list", why: error.Message, worker: worker).ConfigureAwait(continueOnCapturedContext: false)}");
-                    } finally {
-                        await gate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
-                        try { worker.Calls--; } finally { gate.Release(); }
-                    }
+                        throw new McpProtocolException(errorCode: McpErrorCode.InternalError, message: $"puck-operator: {Activation(error: error, what: "tools/list")}");
+                    } finally { gate.Release(); }
                 },
                 CallToolHandler = async (context, token) => {
                     var parameters = context.Params!;

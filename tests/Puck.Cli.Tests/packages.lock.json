@@ -979,6 +979,7 @@
         "type": "Project",
         "dependencies": {
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "Puck.Cli.Agents": "[1.0.0, )",
           "Puck.Cli.Bench": "[1.0.0, )",
           "Puck.Cli.Content": "[1.0.0, )",
           "Puck.Cli.Core": "[1.0.0, )",
@@ -1220,6 +1221,14 @@
           "ByteTerrace.Puck.Shaders": "[0.1.0-alpha, )"
         }
       },
+      "puck.cli.agents": {
+        "type": "Project",
+        "dependencies": {
+          "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "Puck.Cli.Core": "[1.0.0, )",
+          "Puck.Cli.Harness": "[1.0.0, )"
+        }
+      },
       "puck.cli.bench": {
         "type": "Project",
         "dependencies": {
@@ -1302,6 +1311,7 @@
         "type": "Project",
         "dependencies": {
           "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )",
+          "Puck.Cli.Agents": "[1.0.0, )",
           "Puck.Cli.Core": "[1.0.0, )",
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",

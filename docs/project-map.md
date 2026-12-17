@@ -92,14 +92,15 @@ Leaf contracts and data  Puck.Abstractions  Puck.Assets  Puck.Attestation
                          Puck.AdvancedGamingBrick.Tests  Puck.Analyzers.Tests
                          Puck.Assets.Tests  Puck.Attestation.Tests
                          Puck.Audio.Tests  Puck.Azure.Tests
-                         Puck.Cli.Bench.Tests  Puck.Cli.Content.Tests
-                         Puck.Cli.Core.Tests  Puck.Cli.Format.Tests
-                         Puck.Cli.Gate.Tests  Puck.Cli.Harness.Tests
-                         Puck.Cli.Release.Tests  Puck.Cli.Runs.Tests
-                         Puck.Cli.Shaders.Tests  Puck.Cli.Source.Tests
-                         Puck.Cli.Tests  Puck.Cli.Worktrees.Tests
-                         Puck.Cli.Worlds.Tests  Puck.Commands.Tests
-                         Puck.DirectX.Tests  Puck.Embeddings.Tests
+                         Puck.Cli.Agents.Tests  Puck.Cli.Bench.Tests
+                         Puck.Cli.Content.Tests  Puck.Cli.Core.Tests
+                         Puck.Cli.Format.Tests  Puck.Cli.Gate.Tests
+                         Puck.Cli.Harness.Tests  Puck.Cli.Release.Tests
+                         Puck.Cli.Runs.Tests  Puck.Cli.Shaders.Tests
+                         Puck.Cli.Source.Tests  Puck.Cli.Tests
+                         Puck.Cli.Worktrees.Tests  Puck.Cli.Worlds.Tests
+                         Puck.Commands.Tests  Puck.DirectX.Tests
+                         Puck.Embeddings.Tests
                          Puck.GamingBricks.Transpiler.Tests  Puck.Hosting.Tests
                          Puck.HumbleGamingBrick.Forge.Tests
                          Puck.HumbleGamingBrick.Tests
@@ -121,11 +122,11 @@ Leaf contracts and data  Puck.Abstractions  Puck.Assets  Puck.Attestation
                          Puck.World.Protocol.Tests  Puck.World.Schema.Tests
                          Puck.World.Server.Tests  Puck.World.Silo.Tests
                          Puck.World.Tests  Puck.World.Transpiler.Tests
-(Tool)                   Puck.Cli  Puck.Cli.Azure  Puck.Cli.Bench
-                         Puck.Cli.Content  Puck.Cli.Core  Puck.Cli.Format
-                         Puck.Cli.Gate  Puck.Cli.Harness  Puck.Cli.Release
-                         Puck.Cli.Runs  Puck.Cli.Shaders  Puck.Cli.Source
-                         Puck.Cli.Worktrees  Puck.Cli.Worlds
+(Tool)                   Puck.Cli  Puck.Cli.Agents  Puck.Cli.Azure
+                         Puck.Cli.Bench  Puck.Cli.Content  Puck.Cli.Core
+                         Puck.Cli.Format  Puck.Cli.Gate  Puck.Cli.Harness
+                         Puck.Cli.Release  Puck.Cli.Runs  Puck.Cli.Shaders
+                         Puck.Cli.Source  Puck.Cli.Worktrees  Puck.Cli.Worlds
                          Puck.Shaders.Generator
 (Analyzer)               Puck.Analyzers
 ```

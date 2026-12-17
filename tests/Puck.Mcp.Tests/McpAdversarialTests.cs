@@ -455,6 +455,22 @@ public sealed class McpAdversarialTests {
         var request = Assert.Single(collection: asked);
         Assert.Equal(expected: (Path.TrimEndingDirectorySeparator(path: scratch.RootPath), Puck.World.WorldBackendPreference.Vulkan, true, false), actual: (request.Checkout, request.Backend, request.Windowed, request.OwnerPlay));
     }
+    [Fact]
+    public async Task CompileTextCarriesEveryDiagnosticEvenWhenTheSourceHasManyErrors() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        await using var adapter = new InProcessAdapter(
+            createSession: () => new ScriptedSession(entered: null),
+            language: new OperatorLanguage(
+                Check: static (source, _) => new OperatorCompileAnswer(false, [.. Enumerable.Range(1, 30).Select(line => new OperatorDiagnostic("test", "error", "bad\nsyntax", source, line, 1))], [], 0, null),
+                Search: static (_, _) => throw new InvalidOperationException(),
+                Test: static _ => throw new InvalidOperationException()
+            )
+        );
+        using var answer = await adapter.RequestAsync(id: 1, parameters: """{"name":"puck_compile","arguments":{"source":"broken.puck"}}""");
+
+        Assert.Equal(30, answer.RootElement.GetProperty("result").GetProperty("structuredContent").GetProperty("diagnostics").GetArrayLength());
+    }
+
     // Law: a puck_library answer that missed a source which did not parse is an error naming the source, so a broken
     // library file never reads as no match.
     [Fact]
@@ -754,10 +770,18 @@ public sealed class McpAdversarialTests {
             ));
             return await ResultAsync(id: id);
         }
-        internal async Task<JsonDocument> ReplyAsync() => JsonDocument.Parse(json: await m_output.NextLineAsync(cancellationToken: Token).WaitAsync(
-            HangGuard,
-            Token
-        ));
+        // Every structured tool reply in these laws must also be readable by a text-only client.
+        internal async Task<JsonDocument> ReplyAsync() {
+            var reply = JsonDocument.Parse(json: await m_output.NextLineAsync(cancellationToken: Token).WaitAsync(HangGuard, Token));
+
+            if (reply.RootElement.TryGetProperty("result", out var result) && result.TryGetProperty("structuredContent", out var data)) {
+                var lines = result.GetProperty("content")[0].GetProperty("text").GetString()!.Split('\n');
+
+                Assert.InRange(lines.Length, 1, 2);
+                Assert.True(JsonElement.DeepEquals(data, JsonElement.Parse(lines[^1])));
+            }
+            return reply;
+        }
         internal async Task<JsonDocument> RequestAsync(int id, string parameters, string method = "tools/call") {
             Send(line: Request(
                 id: id,
