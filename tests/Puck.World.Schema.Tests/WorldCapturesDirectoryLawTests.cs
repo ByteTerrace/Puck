@@ -83,13 +83,12 @@ public sealed class WorldCapturesDirectoryLawTests {
     // these once wrote PNGs, and replaced a manifest.json, wherever it pointed.
     [Fact]
     public void ADirectoryOutsideTheDocumentsOwnIsRefused() {
-        var root = Path.GetFullPath(path: Path.Combine(path1: Path.GetTempPath(), path2: "puck-document"));
+        const string Refusal = "leaves the world's own folder";
 
-        foreach (var directory in new[] { "..", "../elsewhere", "captures/../../elsewhere", Path.Combine(path1: Path.GetTempPath(), path2: "elsewhere") }) {
-            var refused = Assert.Throws<InvalidOperationException>(testCode: () => Section(directory: directory).ResolveDirectory(documentDirectory: root, stateRoot: root));
-
-            Assert.Contains(actualString: refused.Message, expectedSubstring: "pass --capture-dir");
+        foreach (var directory in new[] { "..", "../elsewhere", "captures/../../elsewhere", "//example.invalid/share", Path.Combine(path1: Path.GetTempPath(), path2: "elsewhere") }) {
+            Assert.Contains(collection: Validate(captures: Section(directory: directory)), filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: Refusal));
         }
+        Assert.DoesNotContain(collection: Validate(captures: Section(directory: "captures/evening")), filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: Refusal));
     }
     [Fact]
     public void AnAbsentDirectoryValidatesAndABlankOneIsRefusedByName() {
