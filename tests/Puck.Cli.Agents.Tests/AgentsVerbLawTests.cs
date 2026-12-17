@@ -122,4 +122,14 @@ public sealed class AgentsVerbLawTests {
         Assert.Equal(expected: 2, actual: exitCode);
         Assert.Contains(expectedSubstring: "--cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
     }
+
+    [Fact]
+    public void Worktree_timeout_says_it_timed_out() {
+        var timeout = TimeSpan.FromMinutes(minutes: 5);
+
+        Assert.Equal(expected: "git worktree add timed out after 5 minutes.", actual: AgentWorktree.Failure(add: new Puck.Abstractions.ChildProcessResult(ExitCode: -1, Stderr: string.Empty, Stdout: string.Empty, TimedOut: true), timeout: timeout));
+        Assert.Equal(expected: "git worktree add timed out after 5 minutes: partial", actual: AgentWorktree.Failure(add: new Puck.Abstractions.ChildProcessResult(ExitCode: -1, Stderr: " partial \n", Stdout: string.Empty, TimedOut: true), timeout: timeout));
+        Assert.Equal(expected: "git worktree add exited 128: fatal: branch exists", actual: AgentWorktree.Failure(add: new Puck.Abstractions.ChildProcessResult(ExitCode: 128, Stderr: "fatal: branch exists", Stdout: string.Empty, TimedOut: false), timeout: timeout));
+        Assert.Equal(expected: "git worktree add exited 1.", actual: AgentWorktree.Failure(add: new Puck.Abstractions.ChildProcessResult(ExitCode: 1, Stderr: string.Empty, Stdout: string.Empty, TimedOut: false), timeout: timeout));
+    }
 }
