@@ -17,11 +17,13 @@ public sealed class AgentsVerbLawTests {
         string[] prefix = ["agents", verb, .. (verb == "start" ? new[] { "--prompt", "go" } : new[] { "run" }), "--cli", "codex"];
         string[] extra = ["--model", "two words", "--json", "-x", "--flag=value"];
         var root = SuiteRoot.Create();
-        var parsed = root.Parse(args: [.. prefix, "--", .. extra]);
+        var parsed = root.Parse(args: [.. prefix, "--timeout-minutes", "5", "--", .. extra]);
         var forwarded = Assert.Single(parsed.CommandResult.Command.Arguments.OfType<CliForwardedArgument>());
 
         Assert.Empty(CliRoot.UsageErrors(result: parsed));
         Assert.Equal(extra, parsed.GetValue(argument: forwarded));
+        Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: [.. prefix, "--timeout-minutes", "0"])));
+        Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: [.. prefix, "--timeout-minutes", "71583"])));
         Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: [.. prefix, "--arg", "value"])));
         Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: [.. prefix, "value"])));
     }

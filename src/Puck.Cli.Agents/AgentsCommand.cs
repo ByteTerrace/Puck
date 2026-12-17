@@ -91,7 +91,7 @@ public static class AgentsCommand {
         CliOptions.Exclusive(command, briefOption, promptOption);
         command.Detail(detail: """
             Use: puck agents start --cli <claude|codex|agy> [--worktree <dir> | --new-worktree <name> [--base <ref>]]
-                   (--brief <file> | --prompt <text>) [--model <m>] [--effort <e>] [--name <id>] [--timeout <minutes>]
+                   (--brief <file> | --prompt <text>) [--model <m>] [--effort <e>] [--name <id>] [--timeout-minutes <minutes>]
                    [--wait] [--json] [-- <cli arguments>...]
             Prints the run's id and status at once, or with --wait after its first turn ends (and, while it waits, a
             progress line on standard error every 30 seconds). Arguments after -- reach the CLI on every turn as
@@ -138,7 +138,7 @@ public static class AgentsCommand {
 
         CliOptions.Exclusive(command, briefOption, promptOption);
         command.Detail(detail: """
-            Use: puck agents send <id> (--brief <file> | --prompt <text>) [--timeout <minutes>] [--wait] [--json]
+            Use: puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>] [--wait] [--json]
             The CLI continues the session the run's turns have used (codex exec resume, agy --conversation,
             claude --resume), so the agent keeps what it already holds.
             Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
@@ -239,11 +239,13 @@ public static class AgentsCommand {
     // The detached process that runs one turn; puck agents starts it, nobody else.
     private static Command Supervise(TimeProvider clock) {
         var idArgument = RunArgument();
-        var turnOption = new Option<int>(name: "--turn") { Required = true };
-        var storeOption = new Option<string>(name: "--store") { Required = true };
-        var sessionOption = new Option<string?>(name: "--session");
-        var timeoutOption = new Option<int?>(name: "--timeout");
-        var launchOption = new Option<bool>(name: "--launch");
+        var turnOption = CliOptions.Count(name: "--turn", description: "The one-based turn number.", minimum: 1);
+        var storeOption = new Option<string>(name: "--store") { Description = "The run store's root directory.", Required = true };
+        var sessionOption = new Option<string?>(name: "--session") { Description = "The CLI session to continue, if any." };
+        var timeoutOption = TimeoutOption();
+        var launchOption = new Option<bool>(name: "--launch") { Description = "Start and record the supervisor for this turn." };
+
+        turnOption.Required = true;
         var command = new Command(description: "Run one turn of a run to its end (started by puck agents; not for direct use).", name: "supervise") { idArgument, turnOption, storeOption, sessionOption, timeoutOption, launchOption };
 
         command.Hidden = true;
@@ -277,7 +279,7 @@ public static class AgentsCommand {
         CliOptions.Exclusive(command, briefOption, promptOption);
         command.Detail(detail: """
             Use: puck agents relay <id> --cli <claude|codex|agy> [--model <m>] [--effort <e>] [--name <next>]
-                   [--brief <file> | --prompt <note>] [--timeout <minutes>] [--wait] [--json] [-- <cli arguments>...]
+                   [--brief <file> | --prompt <note>] [--timeout-minutes <minutes>] [--wait] [--json] [-- <cli arguments>...]
             A relay passes the work itself, not a review of it: the next leg starts in the same worktree, on the
             same branch, from a baton built from the run store (the relay's goal, which is its first leg's first
             prompt; the previous leg's hand-off; the commits so far; and the note given here). It fixes what it
@@ -338,7 +340,7 @@ public static class AgentsCommand {
         new Option<string?>(name: "--brief") { Description = $"A file holding {char.ToLowerInvariant(c: what[0])}{what[1..]}; - reads it from standard input." },
         new Option<string?>(name: "--prompt") { Description = $"{what} itself." }
     );
-    private static Option<int?> TimeoutOption() => CliOptions.OptionalCount<int>(description: "Stop the turn, with its whole process tree, after this many minutes; never when unset.", minimum: 1, name: "--timeout");
+    private static Option<int?> TimeoutOption() => CliOptions.OptionalCount<int>(description: "Stop the turn, with its whole process tree, after this many minutes; never when unset.", maximum: (int)((uint.MaxValue - 1L) / 60_000), minimum: 1, name: "--timeout-minutes");
     private static Option<bool> WaitOption() => new(name: "--wait") { Description = "Keep this command running until the turn ends, then print its status; for a caller whose sandbox ends what a command leaves running." };
     private static AgentRuns? Runs(string checkout, TimeProvider clock) => ((AgentRunStore.Of(checkout: checkout) is { } store) ? new AgentRuns(clock: clock, store: store) : null);
     private static string? ReadPrompt(string? brief, string? prompt, out string why) {

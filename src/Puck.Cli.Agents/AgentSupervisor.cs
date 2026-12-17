@@ -27,7 +27,7 @@ public static class AgentSupervisor {
     internal static string[] Arguments(AgentRunStore store, string id, int turn, string? session, int? timeoutMinutes) => [
         "agents", "supervise", id, "--turn", turn.ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--store", store.Root,
         .. ((session is null) ? (string[])[] : ["--session", session]),
-        .. ((timeoutMinutes is { } minutes) ? (string[])["--timeout", minutes.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : []),
+        .. ((timeoutMinutes is { } minutes) ? (string[])["--timeout-minutes", minutes.ToString(provider: System.Globalization.CultureInfo.InvariantCulture)] : []),
     ];
 
     // Runs in a short-lived dotnet process from the private CLI copy. Only the supervisor outlives this call.
