@@ -53,6 +53,9 @@ checkout, so the CLI records the checkout it came from, and names the checkout's
   from `derived/` beside the engine alone.
 - **Choose where captures go.** `captures.directory` stays inside the world's own
   folder. `--capture-dir` names any.
+- **Write outside staging.** Test and federation runs mirror the documents
+  they reach below their staging directory, even when a reference names a
+  sibling of the source directory.
 - **Reach another computer by a path.** On Windows a document, an import or a
   shader include that names a network path is refused, because opening one signs
   in there as the person. A world opened from a share may name files on that

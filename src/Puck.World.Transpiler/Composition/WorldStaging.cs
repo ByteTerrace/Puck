@@ -1,3 +1,4 @@
+using Puck.Abstractions;
 using Puck.Confinement;
 using System.Text.Json.Nodes;
 using Puck.Abstractions.Documents;
@@ -125,88 +126,72 @@ public static class WorldStaging {
     /// may change the tree; answers a refusal, or <see langword="null"/> to stage it as it stands.</param>
     /// <returns><see langword="true"/> when every document composed and was written.</returns>
     public static bool TryStageReaching(JsonObject world, string name, string sourceDirectory, string directory, IMachineValidationCatalog catalog, out string path, out string reason, IReadOnlyList<(string Name, byte[] Json)>? siblings = null, Func<string, string, JsonObject, string?>? reached = null) {
-        siblings ??= [];
+        ArgumentNullException.ThrowIfNull(argument: catalog);
         path = string.Empty;
 
-        if (!TryWrite(
-            catalog: catalog,
-            directory: directory,
-            name: name,
-            path: out var staged,
-            reason: out reason,
-            sourceDirectory: sourceDirectory,
-            world: world
-        )) {
-            return false;
-        }
+        // Compose the roots in memory. Until we know the common ancestor of the whole graph, we do not know
+        // where even the entry belongs. Writing it first would put a sibling reached via .. outside our staging.
+        var pending = new List<(Prepared World, string Carrier)>();
+        var common = Path.GetFullPath(path: sourceDirectory);
 
-        // A documentId that cannot name a file stays under the generated name, and the boot refuses it by name. One that
-        // leads out of the staging directory names a file of someone else's, which staging would replace.
-        var ownId = (((Read(file: staged)["documentId"]?.GetValue<string>() is { } documentId) && WorldDocumentName.TryValidate(name: documentId, reason: out _) &&
-            Puck.Confinement.PortablePath.IsRelative(allowParentSegments: false, path: documentId))
-            ? documentId
-            : name
-        );
-
-        path = Path.Combine(
-            path1: directory,
-            path2: WorldDocumentName.DocumentFile(name: ownId)
-        );
-        if (!Puck.Abstractions.PuckPaths.Comparer.Equals(x: path, y: staged)) {
-            File.Move(
-                destFileName: path,
-                overwrite: true,
-                sourceFileName: staged
-            );
-        }
-
-        // The staged worlds' references resolve beside the directory they were authored in.
-        string Beside(string document) => Path.Combine(path1: sourceDirectory, path2: WorldDocumentName.DocumentFile(name: document));
-        var roots = new List<(JsonObject World, string Path)> { (Read(file: path), Beside(document: ownId)) };
-
-        foreach (var (siblingName, siblingJson) in siblings) {
-            if (!Stage(document: siblingName, tree: ((JsonObject)JsonNode.Parse(utf8Json: siblingJson)!), from: sourceDirectory, staged: out var siblingPath, reason: out reason)) {
+        if (!Prepare(tree: world, document: name, from: sourceDirectory, entry: true, reason: out reason)) { return false; }
+        foreach (var (siblingName, siblingJson) in siblings ?? []) {
+            if (!Prepare(tree: JsonNode.Parse(utf8Json: siblingJson)!.AsObject(), document: siblingName, from: sourceDirectory, entry: false, reason: out reason)) {
                 return false;
             }
-            roots.Add(item: (Read(file: siblingPath), Beside(document: siblingName)));
         }
+
+        var roots = pending.Select(selector: static row => (row.World.Document, row.Carrier)).ToArray();
         foreach (var (document, resolved, namedFrom, found) in WorldCompileSession.Shared.ReachDocuments(roots: roots)) {
             if (reached?.Invoke(document, resolved, found) is { } refusal) {
                 reason = refusal;
 
                 return false;
             }
-            // A full path has no place in the staged tree: combined with one, it is that path still, so staging it would
-            // replace the very file it names.
+            if (!Prepare(tree: found, document: document, from: namedFrom, entry: false, reason: out reason)) { return false; }
+        }
+
+        foreach (var (prepared, carrier) in pending) {
+            var relative = WorldDocumentName.OfDocumentFile(path: PuckPaths.Relative(relativeTo: common, path: carrier));
+
+            if (!TryPublish(prepared: prepared, name: relative, directory: directory, catalog: catalog, path: out var staged, reason: out reason, portable: null)) {
+                return false;
+            }
+            if (path.Length == 0) { path = staged; }
+        }
+        return true;
+
+        bool Prepare(JsonObject tree, string document, string from, bool entry, out string reason) {
             if (Path.IsPathRooted(path: document)) {
                 reason = $"the document '{document}' is named by its full path, and a staged world reaches only documents named relative to it; name it relative to the world that references it";
 
                 return false;
             }
-            // The name leads from the referring document's directory, so the document is staged where that directory
-            // stands in the tree (the staged tree mirrors the authored one from the entry's directory), and a name that
-            // nests (`labs/climbing`) or climbs (`../debug/debug`) composes at its own path with its relative basis and
-            // imports as authored.
-            if (!Stage(document: document, tree: found, from: namedFrom, into: Path.GetFullPath(path: Path.Combine(path1: directory, path2: Path.GetRelativePath(relativeTo: sourceDirectory, path: namedFrom))), staged: out _, reason: out reason)) {
+            if (!TryPrepare(world: tree, name: document, sourceDirectory: from, catalog: catalog, prepared: out var prepared, reason: out var failure)) {
+                reason = $"the document '{document}' does not compose: {failure}";
+
                 return false;
             }
-        }
-
-        reason = string.Empty;
-
-        return true;
-
-        bool Stage(string document, JsonObject tree, string from, out string staged, out string reason, string? into = null) {
-            if (TryWrite(catalog: catalog, directory: (into ?? directory), name: document, path: out staged, reason: out var stageReason, sourceDirectory: from, world: tree)) {
-                reason = string.Empty;
-
-                return true;
+            // Use the entry id for return crossings only when it can name a file below the entry directory.
+            if (entry && (prepared.Document["documentId"]?.GetValue<string>() is { } id) &&
+                WorldDocumentName.TryValidate(name: id, reason: out _) && PortablePath.IsRelative(path: id)) {
+                document = id;
             }
-            reason = $"the document '{document}' beside it does not compose: {stageReason}";
+            var carrier = Path.GetFullPath(path: WorldDocumentName.DocumentFile(name: document), basePath: from);
 
-            return false;
+            while (!PuckPaths.IsWithin(root: common, path: carrier)) {
+                if (Path.GetDirectoryName(path: common) is not { } parent) {
+                    reason = $"the document '{document}' cannot be staged on the same volume as the entry";
+
+                    return false;
+                }
+                common = parent;
+            }
+            pending.Add(item: (prepared, carrier));
+            reason = string.Empty;
+
+            return true;
         }
-        static JsonObject Read(string file) => JsonNode.Parse(utf8Json: File.ReadAllBytes(path: file))!.AsObject();
     }
     /// <summary>Writes one compiled world into <paramref name="directory"/> as its document file, its basis and
     /// imports composed beside its source first. File references are relocated once, a machine configuration's content
@@ -227,13 +212,16 @@ public static class WorldStaging {
     public static bool TryWrite(JsonObject world, string name, string sourceDirectory, string directory, IMachineValidationCatalog catalog, out string path, out string reason, Action<string, byte[]>? portable = null) {
         ArgumentNullException.ThrowIfNull(argument: catalog);
 
-        path = Path.GetFullPath(path: Path.Combine(
-            path1: directory,
-            path2: WorldDocumentName.DocumentFile(name: name)
-        ));
-        // A nested name (`labs/climbing`) is staged in the subdirectory it names, as it stands beside its referrer, and
-        // what staging stores for the document (content folders, fonts) sits beside it there.
-        var home = Directory.CreateDirectory(path: Path.GetDirectoryName(path: path)!).FullName;
+        path = string.Empty;
+
+        return TryPrepare(world: world, name: name, sourceDirectory: sourceDirectory, catalog: catalog, prepared: out var prepared, reason: out reason) &&
+            TryPublish(prepared: prepared, name: name, directory: directory, catalog: catalog, path: out path, reason: out reason, portable: portable);
+    }
+
+    private readonly record struct Prepared(JsonObject Document, string Authored, WorldDocumentOrigins Origins);
+
+    private static bool TryPrepare(JsonObject world, string name, string sourceDirectory, IMachineValidationCatalog catalog, out Prepared prepared, out string reason) {
+        prepared = default;
         var authored = Path.Combine(
             path1: sourceDirectory,
             // This root is generated, not the source's same-named basis file. The resolver returns only .puck or
@@ -256,7 +244,23 @@ public static class WorldStaging {
             return false;
         }
 
-        var document = (composed ?? world);
+        prepared = new Prepared(Document: (composed ?? world), Authored: authored, Origins: origins);
+
+        return true;
+    }
+
+    private static bool TryPublish(Prepared prepared, string name, string directory, IMachineValidationCatalog catalog, out string path, out string reason, Action<string, byte[]>? portable) {
+        if (!PortablePath.IsRelative(path: name)) {
+            path = string.Empty;
+            reason = $"'{name}' is not a portable document name within the staging directory";
+
+            return false;
+        }
+        var (document, authored, origins) = prepared;
+
+        path = Path.GetFullPath(path: Path.Combine(path1: directory, path2: WorldDocumentName.DocumentFile(name: name)));
+        var home = Path.GetDirectoryName(path: path)!;
+        using var held = ConfinedDirectory.Open(path: home, create: true);
 
         if (portable is not null) {
             var local = (JsonObject)document.DeepClone();
@@ -312,7 +316,7 @@ public static class WorldStaging {
             }
         }
 
-        File.WriteAllBytes(
+        AtomicFile.WriteAllBytes(
             bytes: CanonicalJsonDocument.Serialize(node: document),
             path: path
         );
