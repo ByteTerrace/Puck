@@ -1,82 +1,106 @@
 # Puck.Cli.Agents
 
-`AgentsCommand` and the local Operator's `puck_agent_*` tools share `AgentRuns`.
-Every worktree reads the main checkout's `.claude/agents/<id>/` through
-`AgentRunStore`. `AgentProbe` reports installed CLIs, models, resolved
-repository defaults, sign-in, machine load and running turns. `AgentDefaults`
-reads `.agents/puck-agents.json` in the run's checkout (stopping at `.git`),
-resolves any unset model family to its newest listed model via
-`AgentCli.ResolveFamily` when the run starts, and marks `AgentRunRecord.Defaulted`
-when a default supplied either value. `AgentCli` builds each CLI's arguments
-and reads its event stream. The prompt travels on standard input. On `start`
-and `relay`, arguments after `--` reach the new run verbatim on every turn.
+`AgentsCommand` (`puck agents`) and the local Operator's `puck_agent_*` tools
+share `AgentRuns`. Every worktree reads the main checkout's
+`.claude/agents/<id>/` through `AgentRunStore`. A run's state is only what its
+records say and its processes show, so any process reads and drives any run.
+
+## Where each responsibility lives
+
+| Type | Responsibility |
+|---|---|
+| `AgentRuns` | The operations: start, send, stop, wait, status, list, relay, stats and prune. A facade over the parts below. |
+| `AgentRunStore` | The store's layout and its records (`AgentRecords.cs`), each with one writer and published whole. |
+| `AgentTurns` | A turn's state, error and reading from its records and processes, on the one injected `TimeProvider`. |
+| `AgentEventStream` | Folding a turn's event stream from a byte offset, complete lines only, and the tail of a log. |
+| `AgentStatuses` | A brief status from the store alone; a full one with Git, the relay and log paths. |
+| `AgentRelays` | Relay requests, firing and holding them, plan legs, the chain of legs and the baton. |
+| `AgentStatistics` | `stats`: each run's figures, and the same summed by CLI, model and effort. |
+| `AgentChanges`, `AgentGit` | What Git says of a worktree; a commit range's change is computed once and kept. |
+| `AgentLauncher`, `AgentSupervisor`, `DetachedProcess` | Starting a turn's detached supervisor, and running the turn to its end. |
+| `AgentCli` | Each CLI's arguments, prompt input, event fold, token count, sign-in and model listing. |
+| `AgentDefaults` | `.agents/puck-agents.json` and resolving a family to the newest listed model. |
+| `AgentProbe` | `probe`: the CLIs, the machine and the runs going. |
+| `AgentJson`, `AgentText` | The JSON contract and its schemas; the text a reader scans. |
+
+## The contract
+
+Run states (`AgentRunState`), end reasons (`AgentEndReason`) and hold reasons
+(`AgentHoldReason`) are strict enums that cross the wire by name. Statuses
+(`AgentStatus`), probe reports (`AgentProbeReport`), stats (`AgentStatsReport`)
+and prune reports are records written by source-generated JSON
+(`AgentContractContext`). The Operator's output schemas are exported from the
+same metadata (`AgentJson.StatusSchema`, `ProbeSchema`, `StatsSchema`) and
+handed to the adapter with its operations, so a tool's advertised schema and its
+answers come from one definition. `AgentContractLawTests` validates every kind
+of answer against its schema. The store's own records use a separate context
+(`AgentStoreContext`) that leaves nulls out.
+
+## Reading a turn
+
+The turn's claim (`turn-<n>.json`) is the first record its launcher writes, with
+the time on the launcher's clock, so a launch under way is judged from the
+claim and not from a file time. The supervisor folds each event line into the
+turn's summary (`AgentTurnSummary`) as it arrives and republishes it at most
+once a second while events arrive and every 30 seconds regardless; the summary
+is the heartbeat, the reading so far, the byte offset it covers and when the
+latest line arrived. A reader folds only the lines after that offset, so a
+status, a list line or a wait's progress costs the same at a turn's twentieth
+hour as at its first minute. The final summary is published before the end
+record. Quiet time and liveness are measured on the caller's `TimeProvider`.
+
+A turn with no end record is running while its summary is younger than
+`AgentRuns.HeartbeatFresh`, its supervisor or agent process lives, or its launch
+is within `AgentRuns.LaunchGrace`; otherwise it is lost. An ended turn is what
+its end record says; `exited` succeeds only on the CLI's own successful
+end-of-turn event, reads `exhausted` when a provider refusal appears in the
+CLI's failure events or its stderr tail, and `failed` otherwise.
 
 ## Passing the work
 
 `send` continues an ended session. `relay` gives a new session the same
-worktree and branch. `AgentRuns.RelayAsync` records one successor in
-`.claude/agents/<id>/relay.json` and returns the source run's status. It calls `FireRelayAsync`
-immediately if the turn has ended, regardless of outcome. Otherwise
-`AgentSupervisor` evaluates the request once the turn ends and its job is
-disposed; `stop` and a launch whose supervisor never starts evaluate it in
-the supervisor's place, and a fresh `RelayAsync` settles a request no
-supervisor reached. Every queued request ends fired or held. A failed,
-timed-out, stopped or lost turn holds it even after a commit. A provider
-refusal in the CLI's failure events or stderr on an
-unsuccessful exit reads `exhausted`. The baton flags the unfinished work
-and passes it to a different CLI even without a commit. A request for the
-same CLI holds. A next leg refused before it is created holds the request as
-`not-started`.
+worktree and branch. `AgentRelays` records one successor in `.claude/agents/<id>/relay.json` and
+fires it once the turn has ended, or holds it with an `AgentHoldReason` in
+`.claude/agents/<id>/relay.held.json`, so every queued request ends fired or held. A request made
+after the turn ended fires regardless of outcome. Otherwise `AgentSupervisor`
+settles it after the turn's job is disposed; `stop` and a launch whose
+supervisor never starts settle it in the supervisor's place, and a fresh request
+settles one no supervisor reached. A failed, timed-out, stopped or lost turn
+holds even after a commit. An exhausted turn passes unfinished work to a
+different CLI and holds for the same one. A next leg refused before it is created
+holds as `not-started`. A replacement for a held request archives the earlier
+pair as `relay.<n>.json` and `relay.<n>.held.json`.
 
-The next run's prompt is the baton. It names the leg's own run id and carries
-the original goal, the last leg's final message and state, commits since the
-first leg's base, an optional note, and what the next CLI's environment needs
-(`AgentCli.BatonHint`). `relayOf` links back one run. Full status shows the
-ordered `relay.legs`, per-leg commit counts and any pending `relay.next`.
-Each count ends at the leg's `endCommit` when recorded, falling back to the
-next leg's base or the current `HEAD` for the last leg.
-`relay.converged` requires multiple legs, no pending successor and a
-successful final leg with zero commits. The worktree can still be dirty.
+The baton is the next run's first prompt: the leg's number and run id, the
+relay's protocol, the first leg's prompt as the goal, the previous leg's message
+and state, the commits since the first leg's base, what the next CLI's
+environment needs (`AgentCli.BatonHint`) and an optional note. A plan
+(`AgentRelayRequest.Then`, `Cycle`, `MaxLegs`) writes each leg's own request
+for the following `AgentLegSpec` before the leg starts, marked `WhenChanged`,
+so a successful leg must commit to advance; zero commits hold as `converged`
+and an unknown count as `unknown-commits`. Full status shows the ordered
+`relay.legs` with per-leg commit counts, any pending `relay.next`, the hold and
+`relay.converged`.
 
-A plan (`AgentRelayRequest.Then`, `Cycle`, `MaxLegs`) continues without a
-caller. Before launching a leg's supervisor, `AgentRuns` writes that leg's own
-`.claude/agents/<id>/relay.json` for the plan's next `AgentLegSpec`, marked `WhenChanged`. That
-relay requires a successful leg to have made a commit. A cycling plan appends
-each fired leg to its end. A hold records `AgentRelayHold` in
-`.claude/agents/<id>/relay.held.json`. Reasons include `converged`, the leg's
-`failed`, `timed-out`, `exhausted`, `stopped` or `lost` state, `unknown-commits`
-when Git cannot establish the count, `max-legs`, and `not-started`. A new request can replace a held one.
-`AgentRunStore.TryWriteRelay` keeps the earlier pair as `relay.<n>.json` and
-`relay.<n>.held.json`. Plan legs carry the note and timeout. Only the next
-leg receives forwarded arguments.
+## Stats and pruning
 
-## Stats
-
-`AgentRuns.StatsAsync` reads every run for `puck agents stats` and
-`puck_agent_stats`. It groups runs by CLI, reported or asked model and effort,
-with states, time, each CLI's own token counts, commits and lines, the next
-run in the worktree and converged legs. Changes end at the supervisor's
-`AgentEndRecord.EndCommit`. Runs whose spans overlap in one worktree are flagged
-and left out of change totals. `linesChangedAfter` counts a successor's
-changes only when neither run shared its worktree.
+`AgentStatistics` reads every run once, judges each run's successor and whether
+it shared its worktree among the runs of that worktree alone, and asks
+`AgentChanges` for each run's commits and lines; a range between two commits is
+read from Git once and kept in `.claude/agents/<id>/change.json`. `AgentRuns.Prune`
+removes ended runs older than the caller's age, relay chains whole, never a
+running run.
 
 ## Turn lifetime
 
-`AgentLauncher` starts a supervisor from a private CLI copy under
-`.claude/agents/.cli/`. On Windows the turn job ends its remaining members
-when closed but allows explicit breakaway, so another supervisor can
-outlive the turn when enclosing jobs permit it. `DetachedProcess` reports
-`detached: false` if the launcher must stay in the caller's job.
-
-The supervisor beats every 30 seconds. A heartbeat younger than 90 seconds
-keeps a turn with no end record running even where its PID is invisible.
-A CLI still running 60 seconds after its end event is ended with its tree.
-The event determines success on exit. Turns have no time limit by default.
-An explicit `--timeout-minutes` records `timed-out` if it wins. Full and
-brief status report `quietMinutes` since the running turn's last event
-stream write, or since launch before the stream exists. The caller decides
-whether a long quiet warrants stopping the turn. During turn waits, `wait` and `--wait` print
-progress to standard error every 30 seconds, leaving stdout for the result.
+`AgentLauncher` starts the supervisor from a private copy of this CLI under
+`.claude/agents/.cli/`, one per build, and removes the copies no live turn runs
+from. On Windows the turn's job ends its remaining members when closed but
+allows explicit breakaway, so a nested supervisor can outlive the turn when
+enclosing jobs permit; `DetachedProcess` reports `detached: false` when it
+cannot break away. A CLI still running 60 seconds after its end-of-turn event is
+ended with its tree. Turns have no time limit by default; an explicit
+`--timeout-minutes` records `timed-out` if it wins.
 
 ## Documentation
 

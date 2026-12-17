@@ -483,9 +483,9 @@ Turns have no time limit by default. An explicit `timeoutMinutes` bounds
 the requested turn, or the first turn of each leg a plan launches. A later
 `puck_agent_send` has its own limit if supplied. The wait tool's `timeoutMs`
 only bounds the call. Full and brief status report `quietMinutes` since
-the running turn's last event stream write, counting from launch before
-the stream exists. The field is null when unavailable or ended. Only the
-caller judges whether a long quiet warrants stopping the turn.
+the latest event line the turn's supervisor saw arrive, counting from the
+turn's claim before the first. The field is null once the turn has ended.
+Only the caller judges whether a long quiet warrants stopping the turn.
 
 When `model` or `effort` is omitted on `puck_agent_start` or
 `puck_agent_relay`, the run resolves the repository's default in
@@ -493,9 +493,16 @@ When `model` or `effort` is omitted on `puck_agent_start` or
 CLI's configured default. Each status includes the CLI name, `id`, `worktree`, `turn` and `state`
 (`running`, `succeeded`, `failed`, `exhausted`, `stopped`, `timed-out` or `lost`), with activity,
 usage, errors and Git changes when available. Full status includes the latest
-`message` and log paths in `files`. A brief status skips Git and log paths, omits the message
-while running and clips it afterward. A failed turn is a valid status.
-A refused operation returns `isError` with the reason in text.
+`message`, the relay and log paths in `files`. A brief status skips Git, the
+relay and log paths and clips the message to 400 characters. A failed turn is a
+valid status. A refused operation returns `isError` with the reason in text.
+
+The tools' output schemas are the CLI's: `OperatorAgents.Schemas` carries the
+schemas `AgentJson` exports from the records the CLI answers with (a status, a
+probe report, a stats report), and each answer's structured content is that
+record serialized by the same metadata, so a tool's schema and its answers
+cannot drift apart. The adapter removes `additionalProperties: false` as it
+does for every output schema.
 
 For start and relay, `args` is the argument list after `--` in
 [`puck agents`](../../docs/reference/cli.md#puck-agentscoding-agent-clis-and-runs).

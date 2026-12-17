@@ -53,6 +53,7 @@ across sessions and worktrees.
 | `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session after its turn ends. Resuming an earlier leg can put two writers in the same tree. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
 | `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
+| `prune --days <n> [--dry-run]` | — | Removes ended runs older than `<n>` days, relays whole, never a running run. |
 
 Repository defaults live in `.agents/puck-agents.json` at each checkout's
 root, naming each CLI's model family and effort. Unset `--model` or `--effort`
@@ -67,7 +68,8 @@ nothing.
 
 Turns have no time limit by default. A long quiet can mean a stuck agent or
 a slow build. `quietMinutes` in full and brief status measures the time since
-the running turn's last event. The heartbeat only says the supervisor lives.
+the running turn's latest event, as its supervisor recorded it. The heartbeat
+only says the supervisor lives.
 The caller can compare activity and logs with the work in progress before
 deciding whether to stop it. A bounded wait leaves the turn alone. Stopping
 a leg holds its queued relay as `stopped`, so a fresh `relay` can pass the
@@ -139,10 +141,11 @@ A pending request or an existing successor rules out another relay.
 
 ## Turn and host hazards
 
-- `running` can mean a launch in progress. A heartbeat every 30 seconds stays
-  fresh for 90 seconds even inside a sandbox that hides the PID. With no end
-  record and no live process, fresh heartbeat or launch grace, the turn is
-  `lost`. `files.supervisor` and `files.stderr` help explain a missing leg.
+- `running` can mean a launch in progress. The supervisor's summary, rewritten
+  at least every 30 seconds, stays fresh for 90 seconds even inside a sandbox
+  that hides the PID. With no end record and no live process, fresh summary or
+  launch grace, the turn is `lost`. `files.supervisor` and `files.stderr` help
+  explain a missing leg.
 - `succeeded` needs a successful CLI end event and an exit. A failed exit
   with evidence of a provider refusal in failure events or stderr reads
   `exhausted`. Other unsuccessful exits and failed launches read `failed`. Explicit
