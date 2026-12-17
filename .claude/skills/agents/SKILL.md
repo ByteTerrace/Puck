@@ -18,14 +18,17 @@ decisions and can turn small differences of taste into repeated exchanges.
 
 The baton is the next run's first prompt. It comes from the shared run store
 and Git. The next CLI starts a fresh session on the same branch, with the
-tree as the previous leg left it, including uncommitted edits.
+tree as the previous leg left it, including uncommitted edits. The baton
+opens with the leg's number and its own run id, so the leg can read its own
+status.
 
 | Part | What it carries | What makes it useful |
 |---|---|---|
 | Goal | The first leg's first prompt, unchanged across legs | The observable outcome, scope, constraints and checks that distinguish done from unfinished. A brief that names the failing case and the result expected gives every leg the same stopping point. |
 | Hand-off | The previous leg's latest message, run id, CLI and state | What changed and why, evidence for decisions, commands run and their results, what remains open or unverified, and any local edits the commits miss. This is where the reason for a surprising choice survives. |
 | Commits | Subjects and short hashes from the first leg's starting commit to `HEAD`, oldest first | A map into the actual changes. `git show <hash>` gives the detail behind a decision. The range spans the relay even when the hand-off covers only one leg. |
-| Note | Optional text supplied with this hand-off | A new observation, a narrowed question or a constraint that matters on this leg. A note travels one hop. A later `send` also leaves the original goal unchanged. |
+| Environment | For Codex and Antigravity, what the CLI's sandbox needs to take work over | The commands that must run outside the sandbox or in the foreground, and the Operator tools that reach other runs. |
+| Note | Optional text given to `relay` | A new observation, a narrowed question or a constraint for the next leg and every leg of its plan. A later `send` leaves the goal unchanged. |
 
 For example, a goal of “make waits scriptable” leaves room for conflicting
 interpretations. “A caller waiting with `--json` can parse stdout as one status
@@ -36,20 +39,26 @@ reader failed after 30 seconds. Verified `wait` with a 40-second fixture.
 
 ## Following a relay
 
-`puck agents probe --json` reports installed CLIs, sign-in, models and quota
-where available, host load, leases and active runs. The local Operator's
-`puck_agents` also includes brief statuses in `runs.all`. Neither chooses a
-model or effort. The CLI and Operator share `.claude/agents/<id>/` under the
-main checkout across sessions and worktrees.
+The CLI and Operator share `.claude/agents/<id>/` under the main checkout
+across sessions and worktrees.
 
 | In `puck agents` | Operator | Effect |
 |---|---|---|
+| `probe --json` | `puck_agents` | Installed CLIs, sign-in, models, host load, leases and active runs. The Operator adds every run's brief status in `runs.all`. |
 | `start --cli <cli> --new-worktree <branch> --name <id> --brief <file>` | `puck_agent_start` | Opens the first session with the goal. An existing directory works with `--worktree`. |
 | `relay <id> --cli <cli> [--name <next>] [--prompt <note>]` | `puck_agent_relay` | Records one successor and returns the source status. `--brief` can supply the note. |
+| `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
 | `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session after its turn ends. Resuming an earlier leg can put two writers in the same tree. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
+| `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
+
+Nothing picks a model or effort. Unset, each CLI runs its machine's
+configured default. `stats` reports how runs here ended under each, their
+time and tokens, what they committed, what the run after them changed and
+how many relay legs converged. Runs that shared a worktree at once are left
+out of change totals. It recommends nothing.
 
 Start and relay forward arguments after `--` verbatim on each turn of the new
 run. MCP takes the same strings in `args` without the separator. The supervisor
@@ -64,6 +73,12 @@ one request. If the result is uncertain, `status` shows what happened.
 A caller outside the run can use `relay --wait` to wait through the next
 leg's first turn. A leg waiting for its own successor would block the hand-off.
 
+A plan's later legs fire only if the leg before them made a commit.
+`--cycle` repeats the plan until a leg makes none and requires `--max-legs`,
+which counts the first leg. Every plan leg gets the note and timeout.
+Arguments after `--` reach only the next leg. `relay.next` shows the
+remaining plan and `onlyIfChanged`.
+
 ## Reading the result
 
 A leg that finds the goal met, sees nothing worth changing and leaves the
@@ -75,11 +90,18 @@ count cannot establish convergence. The message, `uncommittedFiles` and
 verification results distinguish a genuine finish from a blocked or dirty
 turn that happened to report success.
 
+A plan that stops records why in `relay.held`. `converged` means a leg made
+no commit and succeeded. `failed` and `timed-out` mean a leg made no commit
+and ended that way. `max-legs` means the bound was reached. A held leg
+accepts no further relay. Work can go on in a new run, or the held leg can
+be continued with `send`.
+
 | Hazard | Evidence the relay gives the next owner |
 |---|---|
-| Spending a leg on taste | The original acceptance checks and the diff show whether a change fixes an observable shortfall. An equivalent spelling needs no commit to justify a leg. |
-| Undoing each other's work | The hand-off explains the decision. Earlier run ids lead to messages, event logs and the commits behind it. Reproducing the earlier failure before reversing a fix protects the case that motivated it. |
+| Spending a leg on taste | The original acceptance checks and the diff show whether a change fixes an observable shortfall. An equivalent spelling needs no commit to justify a leg. Each such commit keeps a plan running. |
+| Undoing each other's work | The hand-off explains the decision. Earlier run ids lead to messages, event logs and the commits behind it. Reproducing the earlier failure before reversing a fix protects the case that motivated it. A plan whose legs keep reversing each other commits every leg until `max-legs`. Per-leg commit counts and the commit subjects show the churn. |
 | A goal too vague to converge | The first prompt exposes the missing criterion. A note can carry a clarified example, and the hand-off can preserve the agreed interpretation and any remaining uncertainty. Without a way to tell, a quiet turn alone proves little. |
+| Work left uncommitted | A plan reads only commits. A leg that edits without committing and succeeds ends the plan as `converged`. `uncommittedFiles` and the hand-off show the difference. |
 
 ## Turn and host hazards
 
