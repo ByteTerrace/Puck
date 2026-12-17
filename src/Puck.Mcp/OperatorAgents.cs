@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
+using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace Puck.Mcp;
@@ -119,7 +120,7 @@ public sealed record OperatorAgents(
     internal async Task<CallToolResult> CallAsync(CallToolRequestParams parameters, CancellationToken token) {
         var operation = Array.Find(array: Operations, match: candidate => (candidate.Name == parameters.Name));
 
-        if (operation is null) { return OperatorMcpServer.Refused(message: $"Unknown tool: {parameters.Name}."); }
+        if (operation is null) { throw new McpProtocolException(errorCode: McpErrorCode.InvalidParams, message: "Unknown tool."); }
         if (!operation.Input.TryRead(arguments: parameters.Arguments, read: out var read, invalid: out var invalid)) {
             return OperatorMcpServer.Refused(message: $"Invalid argument: {invalid}.");
         }
