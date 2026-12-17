@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
 using Puck.Abstractions;
+using Puck.Confinement;
+using Puck.Hosting;
 
 namespace Puck.Cli;
 
@@ -20,10 +22,13 @@ public static partial class SetupCommand {
     /// <returns>The command.</returns>
     public static Command Create() {
         var check = CliOptions.Check(description: "Inspect the skills link and core.hooksPath without changing either; exit 1 when one is not set up.");
-        var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills and point core.hooksPath at .githooks.", name: Verb) { check };
+        var launcher = new Option<string?>("--launcher") { Description = "Install or refresh the native puck launcher in this PATH directory." };
+        var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills and point core.hooksPath at .githooks.", name: Verb) { check, launcher };
 
         command.Detail(detail: """
-            Use: puck setup [--check]
+            Use: puck setup [--check | --launcher <directory>]
+            --launcher installs the PATH command only. It publishes the native reader and keeps a build
+            helper beside it for cache misses. Repeat only when the launcher protocol changes.
             Run it once in each checkout or worktree. It creates .agents/skills pointing at the checkout's
             .claude/skills (a junction on Windows, made without a shell; a directory symbolic link elsewhere),
             so Codex discovers the skills Claude Code and Antigravity read, and sets the repository's local
@@ -37,9 +42,42 @@ public static partial class SetupCommand {
             Exit codes: 0 set up (with --check: already set up); 1 --check found the link or the setting
             missing or wrong; 2 refused (something was in the way, or git could not be asked).
             """);
-        command.SetAction(action: (parse, cancellationToken) => RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot()));
+        command.SetAction(action: (parse, cancellationToken) => (parse.GetValue(option: launcher) is { } directory)
+            ? InstallAsync(root: RepositoryPaths.RequireRoot(), directory: directory, check: parse.GetValue(option: check), cancellationToken: cancellationToken)
+            : RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot()));
 
         return command;
+    }
+    // The PATH image can be mapped for hours. AtomicFile moves a mapped image aside on Windows.
+    // Never overwrite an earlier helper: a concurrent cold launch can still be using it.
+    private static async Task<int> InstallAsync(string root, string directory, bool check, CancellationToken cancellationToken) {
+        if (check) { return CliExit.Refuse(verb: Verb, what: "--launcher", why: "cannot be combined with --check"); }
+        var target = Path.GetFullPath(path: directory);
+        var executable = InstallLayout.ExecutableFileName(name: "puck");
+        var destination = Path.Combine(path1: target, path2: executable);
+        var pointer = Path.Combine(path1: target, path2: "puck-helper");
+
+        if (PuckPaths.IsWithin(path: target, root: AppContext.BaseDirectory) ||
+            (File.Exists(path: pointer) ? !Guid.TryParseExact(input: File.ReadAllText(path: pointer).Trim(), format: "N", result: out _) : File.Exists(path: destination))) {
+            return CliExit.Refuse(verb: Verb, what: target, why: "choose a separate PATH directory without an existing command");
+        }
+        using var slot = await CliLease.AcquireAsync(name: "build", ancestor: ProcessInspection.IsAncestor, checkout: root, holder: "puck setup",
+            root: await CliLease.RootAsync(checkout: root, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false),
+            cancellationToken: cancellationToken, clock: TimeProvider.System, wait: CliLease.DefaultWait).ConfigureAwait(continueOnCapturedContext: false);
+        using var staging = RunDirectory.Create(prefix: "puck-launcher-", keepOnFailure: false);
+
+        // File-based apps accept SDK switches only. Directory.Build.rsp already disables node reuse.
+        var publish = await CliProcess.RunAsync(fileName: "dotnet", workingDirectory: root, capture: false, cancellationToken: cancellationToken,
+            arguments: ["publish", "build/puck.cs", "-c", "Release", "--output", staging.Path]).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (publish.ExitCode != 0) { return publish.ExitCode; }
+        var version = Guid.NewGuid().ToString(format: "N");
+
+        _ = CliFiles.CopyDirectory(source: AppContext.BaseDirectory, destination: Path.Combine(path1: target, path2: version), intoEmpty: true);
+        AtomicFile.WriteAllText(path: pointer, contents: version);
+        _ = AtomicFile.CopyIfChanged(source: Path.Combine(path1: staging.Path, path2: executable), destination: destination);
+        Console.Out.WriteLine(value: $"setup: installed {destination}. Put {target} first on PATH.");
+        return CliExit.Success;
     }
 
     /// <summary>Sets up, or with <paramref name="check"/> inspects, the skills link and the hooks path of one checkout.</summary>

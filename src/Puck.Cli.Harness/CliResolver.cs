@@ -1,0 +1,82 @@
+using System.Diagnostics;
+using Puck.Hosting;
+
+namespace Puck.Cli;
+
+/// <summary>The checkout build both the installed tool and a persistent Operator front follow.</summary>
+public static class CliResolver {
+    private const string StoreName = CliSources.StoreName;
+    private const string Entry = CliPaths.ToolAssembly;
+
+    // An agent supervisor or MCP worker can outlive its launcher. Keep this copy pinned independently
+    // for the process lifetime, including when the working directory belongs to a different worktree.
+    public static BuildArtifact? PinRunningBuild() {
+        var directory = new DirectoryInfo(path: AppContext.BaseDirectory);
+
+        if ((directory.Parent is not { Name: StoreName } root) || !directory.Name.Contains(value: ".build-", comparisonType: StringComparison.Ordinal)) { return null; }
+        var held = new BuildArtifactStore(root: root.FullName).OpenPublished(artifactName: Entry, key: BuildArtifactStore.KeyOf(name: directory.Name));
+
+        if ((held is not null) && CliPaths.Same(left: held.Path, right: CliPaths.Tool)) { return held; }
+        held?.Dispose();
+        throw new IOException(message: $"The CLI build at {directory.FullName} is no longer published. Run puck again.");
+    }
+
+    public static async Task<BuildArtifact> ResolveAsync(string checkout, CancellationToken cancellationToken = default) {
+        var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        var store = sources.Store;
+
+        if (store.OpenPublished(artifactName: Entry, key: sources.Key) is { } hit) { return hit; }
+
+        try {
+            return await PublishAsync(sources: sources, store: store, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Security.SecurityException) {
+            throw new IOException(message: $"No cached CLI for {sources.Key}. Run 'puck --version' in {checkout} from a writable session to populate it. {error.Message}", innerException: error);
+        }
+    }
+
+    private static async Task<BuildArtifact> PublishAsync(CliSources sources, BuildArtifactStore store, CancellationToken cancellationToken) {
+        var checkout = sources.Checkout;
+        var key = sources.Key;
+        var clock = Stopwatch.StartNew();
+        var wait = CliLease.DefaultWait;
+
+        // Acquire the machine build slot before the claim. A holder can itself invoke puck, so a queued
+        // invocation must never hold a lock that holder needs. Recheck after waiting, including the sources.
+        using var slot = await CliLease.AcquireAsync(
+            ancestor: ProcessInspection.IsAncestor, cancellationToken: cancellationToken, checkout: checkout, clock: TimeProvider.System,
+            holder: $"puck CLI {key}", lane: CliLease.LaneOf(checkout: checkout), name: "build",
+            root: Path.Combine(path1: Path.GetDirectoryName(path: sources.CommonDirectory)!, path2: LeaseFiles.DirectoryUnderCheckout), wait: wait
+        ).ConfigureAwait(continueOnCapturedContext: false);
+        using var claim = store.AcquireBuild(key: key, clock: clock, budget: wait, waited: out _, cancellationToken: cancellationToken)
+            ?? throw new TimeoutException(message: $"Timed out waiting for CLI build {key}.");
+
+        async Task CheckSourcesAsync() {
+            if ((await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)) != sources) {
+                throw new IOException(message: "CLI inputs changed while waiting or building. Run puck again.");
+            }
+        }
+        await CheckSourcesAsync().ConfigureAwait(continueOnCapturedContext: false);
+        if (store.OpenPublished(artifactName: Entry, key: key) is { } ready) { return ready; }
+
+        var staging = store.CreateStaging(claim: claim);
+
+        try {
+            Console.Error.WriteLine(value: $"puck: building {CliSources.Project} for {key}.");
+            if (!CliProjectBuild.TryBuild(
+                artifactName: Entry, build: out _, cancellationToken: cancellationToken, error: out var error,
+                logDirectory: Path.Combine(path1: checkout, path2: "obj"), nodes: Math.Clamp(value: Environment.ProcessorCount / 2, min: 2, max: 8),
+                outputDirectory: staging, project: CliSources.Project, publish: true, repositoryRoot: checkout,
+                properties: ["-p:CreateHardLinksForPublishFilesIfPossible=false"], timeout: TimeSpan.FromMinutes(minutes: 30))) {
+                throw new IOException(message: error);
+            }
+            if (!BuildStamp.OfExecutable(entryAssembly: Path.Combine(path1: staging, path2: Entry)).Known) {
+                throw new IOException(message: "The CLI publish has no source revision stamp.");
+            }
+            await CheckSourcesAsync().ConfigureAwait(continueOnCapturedContext: false);
+            return store.Publish(claim: claim, staging: staging, artifactName: Entry, clock: Stopwatch.StartNew(), budget: wait, cancellationToken: cancellationToken)
+                ?? throw new TimeoutException(message: $"Timed out publishing CLI build {key}.");
+        } finally {
+            store.Discard(claim: claim, staging: staging);
+        }
+    }
+}

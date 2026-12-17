@@ -20,7 +20,7 @@ public sealed class CliRevisionLawTests {
         );
     }
     [Fact]
-    public async Task ACliBuiltAtAnotherCommitNamesBothAndTheReinstall() {
+    public async Task ACliBuiltAtAnotherCommitNamesBothAndTheLauncher() {
         const string Elsewhere = "0123456789abcdef0123456789abcdef01234567";
 
         using var checkout = new GitScratchCheckout();
@@ -39,7 +39,7 @@ public sealed class CliRevisionLawTests {
         Assert.NotNull(@object: stale);
         Assert.Contains(actualString: stale, expectedSubstring: Elsewhere);
         Assert.Contains(actualString: stale, expectedSubstring: head);
-        Assert.Contains(actualString: stale, expectedSubstring: CliRevision.ReinstallReference);
+        Assert.Contains(actualString: stale, expectedSubstring: CliRevision.InstallReference);
         Assert.Null(@object: await CliRevision.StaleWarningAsync(
             built: head,
             cancellationToken: Token,

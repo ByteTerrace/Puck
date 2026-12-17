@@ -149,6 +149,14 @@
         <Compile Include="$(MSBuildThisFileDirectory)build/HeldAcrossWaitsAttribute.cs" Link="Properties/HeldAcrossWaitsAttribute.cs" />
     </ItemGroup>
 
+    <!-- The PATH executable shares the reader with the MCP front. Only the installed build helper
+         needs the engine, MSBuild and the write side of the store. -->
+    <ItemGroup Condition="'$(IsFileBasedProgram)' == 'true' AND '$(MSBuildProjectName)' == 'puck.cs'">
+        <Compile Include="$(MSBuildThisFileDirectory)build/SourceTreeStamp.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Abstractions/FileLock.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Harness/CliSources.cs" />
+        <Compile Include="$(MSBuildThisFileDirectory)src/Puck.Cli.Harness/PublishedBuild.cs" />
+    </ItemGroup>
     <ItemGroup Condition="'$(IsFileBasedProgram)' != 'true' AND ('@(Compile)' == '' OR !$([System.String]::Copy('@(Compile)').Contains('OpensGpuDeviceAttribute.cs')))">
         <!-- Puck.Maths carries zero ProjectReferences by design (see Puck.Maths.csproj), so the marker attributes
              are linked into every project as source rather than shared via a project reference.

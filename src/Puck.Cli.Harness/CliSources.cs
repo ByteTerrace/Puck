@@ -1,0 +1,64 @@
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+
+namespace Puck.Cli;
+
+/// <summary>One worktree's CLI inputs. Line one of build/cli.inputs is the minimum resolver protocol.
+/// The remaining lines name the roots this checkout builds from, including shared build machinery.</summary>
+public sealed record CliSources(string Checkout, string CommonDirectory, string Key) {
+    public const string StoreName = "puck-cli";
+    public const string Entry = "Puck.Cli.dll";
+    public BuildArtifactStore Store => new(root: Path.Combine(path1: CommonDirectory, path2: StoreName), capacity: 16);
+    public const int Protocol = 1;
+    public const string Project = "src/Puck.Cli/Puck.Cli.csproj";
+    public const string Inputs = "build/cli.inputs";
+
+    // Query the index and the worktree concurrently. The index already names every unchanged file by content.
+    // Overlay the changed files with the same on-disk blob ids the build stamp uses, irrespective of whether
+    // they are staged. A commit, a branch change and a different worktree can all leave these inputs identical.
+    public static async Task<CliSources> ReadAsync(string checkout, CancellationToken cancellationToken = default) {
+        var inputs = File.ReadAllLines(path: Path.Combine(path1: checkout, path2: Inputs));
+
+        if ((inputs.Length < 2) || !int.TryParse(s: inputs[0], out var required) || (required < 1)) {
+            throw new InvalidDataException(message: $"{checkout}/{Inputs} must name a launcher protocol and its build inputs.");
+        }
+        if (required > Protocol) {
+            throw new InvalidOperationException(message: $"This checkout needs puck launcher protocol {required}, this launcher supports {Protocol}. Update the launcher from this checkout (docs/reference/cli.md#installing-the-checkouts-cli-on-path).");
+        }
+        var roots = inputs[1..];
+        Task<string> Query(params string[] args) => Task.Run(function: () =>
+            SourceTreeStamp.TryGit(checkout: checkout, arguments: ["--literal-pathspecs", .. args], stdout: out var text, reason: out var reason)
+                ? text : throw new IOException(message: reason), cancellationToken: cancellationToken);
+
+        var changes = Query(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", .. roots]);
+        var index = Query(["ls-files", "--stage", "-z", "--", .. roots]);
+        var directory = Query("rev-parse", "--path-format=absolute", "--git-common-dir");
+        var answers = await Task.WhenAll(changes, index, directory).ConfigureAwait(continueOnCapturedContext: false);
+
+        var files = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+
+        foreach (var entry in answers[1].Split(separator: '\0', options: StringSplitOptions.RemoveEmptyEntries)) {
+            var tab = entry.IndexOf(value: '\t');
+
+            if ((tab < 10) || (entry[tab - 1] != '0')) { throw new IOException(message: $"Unmerged CLI input in {checkout}: {entry}"); }
+            files.Add(key: entry[(tab + 1)..], value: entry[7..(tab - 2)]);
+        }
+        // The index covers staged-only changes. Only the second status column can override it.
+        var unstaged = string.Join(separator: '\0', values: answers[0].Split(separator: '\0').Where(predicate: static line => (line.Length > 3) && (line[1] != ' ')));
+        foreach (var change in SourceTreeStamp.ReadChanges(checkout: checkout, status: unstaged)) {
+            if (change.Content == "absent") { files.Remove(key: change.Path); }
+            else { files[change.Path] = change.Content; }
+        }
+        var listing = new StringBuilder(capacity: answers[1].Length);
+
+        listing.Append(value: $"puck.cli.{Protocol} {RuntimeInformation.RuntimeIdentifier} CI={Environment.GetEnvironmentVariable(variable: "CI")}").Append(value: '\0');
+        foreach (var path in files.Keys.Order(comparer: StringComparer.Ordinal)) {
+            if (!SourceTreeStamp.IsBuildInput(path: path)) { continue; }
+            listing.Append(value: path).Append(value: '\0').Append(value: files[path]).Append(value: '\0');
+        }
+        var digest = SHA256.HashData(source: Encoding.UTF8.GetBytes(s: listing.ToString()));
+
+        return new CliSources(Checkout: checkout, CommonDirectory: answers[2].TrimEnd(), Key: Convert.ToHexStringLower(bytes: digest.AsSpan(start: 0, length: 16)));
+    }
+}
