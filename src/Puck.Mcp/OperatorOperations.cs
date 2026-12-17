@@ -61,6 +61,10 @@ internal sealed class OperatorOperation {
 /// on every later wait until it can tell.
 /// </summary>
 internal sealed class OperatorOperations : IDisposable {
+    /// <summary>The format of the records this build writes. It is raised when a build of the format before would misread a
+    /// record, never for a member it can ignore; this build reads every format up to it, a record that names none being
+    /// format 1, and refuses a later one by naming the build that wrote it.</summary>
+    internal const int Format = 1;
     // Completed operations kept in memory for their answers, images included.
     private const int RetainedOperations = 256;
     // Records kept on disk across every session of the user, oldest pruned first.
@@ -79,6 +83,8 @@ internal sealed class OperatorOperations : IDisposable {
     private readonly Lock m_admission = new();
     private int m_disposed;
     private readonly Func<string, string, TimeSpan, CancellationToken, Task<ControlResponse?>>? m_outcome;
+    // The revision this build was made from, which a record names its writer by.
+    private static readonly string Revision = (BuildStamp.Running is { Known: true } stamp) ? $"{stamp.Revision}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : string.Empty)}" : string.Empty;
     private readonly DateTimeOffset m_sessionStarted = new(dateTime: System.Diagnostics.Process.GetCurrentProcess().StartTime.ToUniversalTime());
 
     /// <summary>Initializes a new instance of the <see cref="OperatorOperations"/> class.</summary>
@@ -216,6 +222,7 @@ internal sealed class OperatorOperations : IDisposable {
             var state = RecallState(id: id);
 
             if ((state.Kind == RecallKind.Missing) && !seen) { return null; }
+            if (state.Kind == RecallKind.LaterFormat) { return state.Recalled!.Value.Answer; }
             if (state.Kind != RecallKind.Found) {
                 if (++transientErrors > 3) { return null; }
                 var retryLeft = (window - m_clock.GetElapsedTime(startingTimestamp: begun));
@@ -262,7 +269,7 @@ internal sealed class OperatorOperations : IDisposable {
     private static bool Unknown(CallToolResult answer) => ((answer.StructuredContent is { } data) &&
         data.TryGetProperty(propertyName: "status", value: out var status) && status.ValueEquals(text: "unknown"));
     private CallToolResult? FinalRecord(string id) =>
-        (((RecallState(id: id).Recalled is { Pending: false, Answer: var answer }) && !Unknown(answer: answer)) ? answer : null);
+        ((RecallState(id: id) is { Kind: RecallKind.Found, Recalled: { Pending: false, Answer: var answer } }) && !Unknown(answer: answer)) ? answer : null;
     /// <summary>Gets an operation this session holds.</summary>
     /// <param name="id">The operation's id.</param>
     /// <param name="operation">The operation, when this method returns <see langword="true"/>.</param>
@@ -398,7 +405,7 @@ internal sealed class OperatorOperations : IDisposable {
             ? new OperatorMcpWorldRef(AttachmentId: attachment, ProcessId: (world["processId"]?.GetValue<int>() ?? 0))
             : null);
     }
-    private enum RecallKind { Found, Missing, TransientFailure }
+    private enum RecallKind { Found, Missing, TransientFailure, LaterFormat }
     private readonly record struct RecallResult(RecallKind Kind, Recalled? Recalled = null);
 
     private string RecordPath(string id) => Path.Combine(path1: m_directory, path2: $"{id}.json");
@@ -446,9 +453,11 @@ internal sealed class OperatorOperations : IDisposable {
             AdapterLog.Write(line: $"[mcp.operations] could not record {operation.Id}: {error.Message}");
         }
     }
-    // Writes a record with the answer it holds, if any, and a capture's image beside it.
+    // Writes a record with the answer it holds, if any, and a capture's image beside it, in this build's format.
     private void Record(string id, JsonObject record, CallToolResult? answer) {
         try {
+            record["format"] = Format;
+            record["writer"] = new JsonObject { ["build"] = Abstractions.PuckPaths.Slashed(path: AppContext.BaseDirectory), ["revision"] = Revision };
             if (answer is not null) {
                 var image = answer.Content.OfType<ImageContentBlock>().FirstOrDefault();
 
@@ -488,6 +497,10 @@ internal sealed class OperatorOperations : IDisposable {
             return new(Kind: RecallKind.TransientFailure);
         }
         if (record is null) { return new(Kind: RecallKind.TransientFailure); }
+        // Nothing else a later format holds can be trusted to mean what this one's names say.
+        if ((record["format"] is { } format) && !((format is JsonValue stated) && stated.TryGetValue<int>(value: out var written) && (written <= Format))) {
+            return new(Kind: RecallKind.LaterFormat, Recalled: new Recalled(Answer: LaterFormat(format: format, id: id, record: record), Pending: false, Record: record));
+        }
         var kind = (record["kind"]?.GetValue<string>() ?? "exec");
         var adapter = record["adapter"]?["processId"]?.GetValue<int>() ?? 0;
         var worldProcess = record["world"]?["processId"]?.GetValue<int>();
@@ -525,6 +538,16 @@ internal sealed class OperatorOperations : IDisposable {
         if (kind is not ("start" or "test" or "relay")) { unknown["closed"] = "the session that ran it ended"; }
 
         return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = lost }], IsError = true, StructuredContent = JsonElement.Parse(json: unknown.ToJsonString()) }, Pending: false, Record: record));
+    }
+    // The refusal of a record a later build wrote: what it is, and the build that reads it. The operation is untouched.
+    private CallToolResult LaterFormat(string id, JsonNode format, JsonObject record) {
+        var writer = (record["writer"] as JsonObject);
+        string Named(string member) => (((writer?[member] is JsonValue value) && value.TryGetValue<string>(value: out var text) && (text.Length > 0)) ? text : "(not named)");
+        var output = $"Operation {id} is untouched, but this build cannot read its record: the record is format {format.ToJsonString()} and this build reads formats 1 through {Format}. " +
+            $"The build that wrote it, {Named(member: "build")} at revision {Named(member: "revision")}, reads it: ask with puck_wait in the session that runs it, or run puck mcp wait \"{RecordPath(id: id)}\" in a checkout at that revision or later.";
+        var data = new JsonObject { ["status"] = "refused", ["operationId"] = id, ["output"] = output, ["isError"] = true, ["recalled"] = $"Written by a later build, in format {format.ToJsonString()}." };
+
+        return new CallToolResult { Content = [new TextContentBlock { Text = output }], IsError = true, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) };
     }
     private static bool IsVisible(int processId) {
         if (processId <= 0) { return false; }

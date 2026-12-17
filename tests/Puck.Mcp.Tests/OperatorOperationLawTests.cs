@@ -128,6 +128,93 @@ public sealed class OperatorOperationLawTests {
         Assert.Equal("refused", Text(missing, "status"));
         Assert.Contains("no operation has id", Text(missing, "output"));
     }
+    // Law: a record names its format and the build that wrote it, a record with no format is format 1 (the lost record
+    // above), and a later format is refused by naming its writer, never read as a missing, pending or unknown operation.
+    [Fact]
+    public async Task ARecordALaterBuildWroteIsRefusedByNamingThatBuild() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        const int Format = 1;
+        using var directory = new TemporaryDirectory(prefix: "puck-record-format-");
+        var world = new World();
+        using var host = world.Serve(directory: directory.RootPath);
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath);
+        var ran = await adapter.CallAsync("puck_exec", new() { ["command"] = "read", ["world"] = host.Info.Id });
+        string PathOf(string id) => Path.Combine(directory.RootPath, "puck-mcp-operations", $"{id}.json");
+        var written = JsonNode.Parse(File.ReadAllText(PathOf(Text(ran, "operationId")!)))!.AsObject();
+
+        Assert.Equal(Format, written["format"]!.GetValue<int>());
+        Assert.Equal(AppContext.BaseDirectory.Replace('\\', '/'), written["writer"]!["build"]!.GetValue<string>());
+        foreach (var format in (JsonNode[])[Format + 1, "two"]) {
+            var later = Guid.NewGuid().ToString(format: "N");
+
+            // Every name this build reads means something else there.
+            File.WriteAllText(PathOf(later), new JsonObject {
+                ["format"] = format, ["kind"] = new JsonArray(1), ["adapter"] = 7, ["answer"] = "packed",
+                ["writer"] = new JsonObject { ["build"] = "D:/store/later", ["revision"] = "feedface" },
+            }.ToJsonString());
+            var refused = await adapter.CallAsync("puck_wait", new() { ["operationId"] = later });
+
+            Assert.Equal(("refused", later), (Text(refused, "status"), Text(refused, "operationId")));
+            Assert.Contains("is untouched", Text(refused, "output"));
+            Assert.Contains("D:/store/later at revision feedface", Text(refused, "output"));
+            Assert.Equal(Text(refused, "output"), Text((await OperatorMcpServer.WaitForRecordAsync(record: PathOf(later), cancellationToken: Token))!.Value, "output"));
+        }
+    }
+    // Law: a World whose attachment speaks another control revision was built from other sources. It is listed with why
+    // no call reaches it, a call naming it is refused with nothing dispatched, and its start ends refused instead of
+    // waiting for an attachment that can never come.
+    [Fact]
+    public async Task AWorldOfAnotherControlRevisionIsNamedNeverReachedOrWaitedFor() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-control-revision-");
+        Directory.CreateDirectory(Path.Combine(directory.RootPath, "worlds", "fixture"));
+        var world = new World();
+        using var host = world.Serve(directory: directory.RootPath);
+        var launch = new OperatorWorldLaunch(Checkout: directory.RootPath, Start: (_, _, _) => {
+            var process = Puck.Abstractions.ChildProcess.StartRedirected(arguments: ["/q", "/k"], fileName: "cmd.exe");
+
+            Publish(process: process);
+            return Task.FromResult(new OperatorWorldStart(Build: "D:/store/older", Lease: null, Process: process, Refusal: null));
+        });
+        var both = $"speaks control revision {Puck.Networking.LocalEndpointCapability.Revision - 1} and this adapter speaks {Puck.Networking.LocalEndpointCapability.Revision}";
+        await using var adapter = await Adapter.StartAsync(directory: directory.RootPath, launch: launch);
+        using var older = Puck.Abstractions.ChildProcess.StartRedirected(arguments: ["/q", "/k"], fileName: "cmd.exe");
+
+        try {
+            Publish(process: older);
+            var listed = (await adapter.CallAsync("puck_worlds", [])).GetProperty("worlds").EnumerateArray().Single(entry => (entry.GetProperty("processId").GetInt32() == older.Id));
+
+            Assert.True(listed.GetProperty("unreachable").GetBoolean());
+            Assert.Contains(both, Text(listed, "reason"));
+            var named = await adapter.CallAsync("puck_exec", new() { ["command"] = "read", ["world"] = older.Id.ToString() });
+
+            Assert.Equal("refused", Text(named, "status"));
+            Assert.Contains(both, Text(named, "output"));
+            Assert.Contains("Nothing was dispatched", Text(named, "output"));
+            // A call that names no World still reaches the newest one it can.
+            Assert.Equal("completed", Text(await adapter.CallAsync("puck_exec", new() { ["command"] = "read" }), "status"));
+            host.Dispose();
+            Assert.Contains(both, Text(await adapter.CallAsync("puck_exec", new() { ["command"] = "read" }), "output"));
+            var start = await adapter.CallAsync("puck_world_start", new() { ["document"] = "worlds/fixture" });
+
+            Assert.Equal("refused", Text(start, "status"));
+            Assert.Contains(both, Text(start, "output"));
+            Assert.Contains("was stopped", Text(start, "output"));
+        } finally { older.Kill(entireProcessTree: true); }
+
+        // The file an older build's World publishes: this build's, one revision back.
+        void Publish(Process process) {
+            var path = Path.Combine(directory.RootPath, $"puck-control-{process.Id}.json");
+
+            using (new Puck.Networking.LocalEndpointCapability(port: 1, world: "older.puck").WriteDescriptor(path: path)) { }
+            var descriptor = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+
+            descriptor["revision"] = (Puck.Networking.LocalEndpointCapability.Revision - 1);
+            descriptor["processId"] = process.Id;
+            descriptor["startedUtc"] = new DateTimeOffset(process.StartTime.ToUniversalTime());
+            File.WriteAllText(path, descriptor.ToJsonString());
+        }
+    }
     [Theory]
     [InlineData(false)]
     [InlineData(true)]

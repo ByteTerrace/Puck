@@ -13,7 +13,10 @@ namespace Puck.Networking;
 /// <remarks>The secret stays private to the descriptor and proof computation. This establishes the OS user,
 /// including that user's other processes and elevation levels; callers must bind and connect only to loopback.</remarks>
 public sealed class LocalEndpointCapability {
-    private const int Revision = 2;
+    /// <summary>The revision of the descriptor and of the request contract behind it. It changes whenever the descriptor's
+    /// members do, or a request gains a member or a value a host of the revision before would refuse; a reader refuses
+    /// every other revision by name (<see cref="LocalEndpointRevisionException"/>) before anything is sent.</summary>
+    public const int Revision = 3;
     private const int MaxWorldCharacters = 512;
 
     private readonly LocalEndpointDescriptor m_descriptor;
@@ -217,7 +220,8 @@ public sealed class LocalEndpointCapability {
     /// <returns>The capability used to connect to and authenticate the advertised local endpoint.</returns>
     /// <exception cref="PlatformNotSupportedException">The platform is neither Windows nor Linux x64.</exception>
     /// <exception cref="UnauthorizedAccessException">The descriptor belongs to or grants access to another identity.</exception>
-    /// <exception cref="InvalidDataException">The descriptor is malformed or its revision is unsupported.</exception>
+    /// <exception cref="LocalEndpointRevisionException">The descriptor was published at another revision.</exception>
+    /// <exception cref="InvalidDataException">The descriptor is malformed.</exception>
     public static LocalEndpointCapability ReadDescriptor(string path) {
         using var file = (OperatingSystem.IsWindows()
             ? new FileStream(
@@ -259,13 +263,13 @@ public sealed class LocalEndpointCapability {
             }
         }
         if (Puck.Confinement.FileContent.ReadAtMost(maximumBytes: 4096, stream: file) is not { Length: > 0 } data) { throw new InvalidDataException(message: "Invalid attachment file size."); }
+        EnsureRevision(data: data);
         var descriptor = (JsonSerializer.Deserialize(
             data,
             LocalEndpointJson.Default.LocalEndpointDescriptor
         ) ?? throw new InvalidDataException(message: "Missing attachment descriptor."));
 
         if (
-            (descriptor.Revision != Revision) ||
             (descriptor.Port is <= 0 or > 65535) ||
             (descriptor.ProcessId <= 0) ||
             ((descriptor.World?.Length ?? 0) > MaxWorldCharacters) ||
@@ -276,9 +280,38 @@ public sealed class LocalEndpointCapability {
         ) ||
             !Puck.Abstractions.ContentDigest.IsHex(text: descriptor.Secret)
         ) {
-            throw new InvalidDataException(message: "Invalid attachment descriptor or unsupported revision.");
+            throw new InvalidDataException(message: "Invalid attachment descriptor.");
         }
         return new(descriptor);
+    }
+    // Reads the revision before anything else: another revision's members are its own, so the strict reader would call a
+    // sound descriptor malformed. What it says about its host is read where this revision's names still find it.
+    private static void EnsureRevision(ReadOnlyMemory<byte> data) {
+        using var document = JsonDocument.Parse(utf8Json: data);
+        var root = document.RootElement;
+
+        if (
+            (root.ValueKind != JsonValueKind.Object) ||
+            !root.TryGetProperty(propertyName: "revision", value: out var member) ||
+            (member.ValueKind != JsonValueKind.Number) ||
+            !member.TryGetInt32(value: out var revision) ||
+            (revision == Revision)
+        ) { return; }
+        throw new LocalEndpointRevisionException(
+            info: ((
+                root.TryGetProperty(propertyName: "host", value: out var host) && (host.ValueKind == JsonValueKind.String) &&
+                root.TryGetProperty(propertyName: "processId", value: out var process) && (process.ValueKind == JsonValueKind.Number) && process.TryGetInt32(value: out var processId) &&
+                root.TryGetProperty(propertyName: "startedUtc", value: out var started) && (started.ValueKind == JsonValueKind.String) && started.TryGetDateTimeOffset(value: out var startedUtc)
+            )
+                ? new LocalEndpointInfo(
+                    Id: host.GetString()!,
+                    ProcessId: processId,
+                    StartedUtc: startedUtc,
+                    World: ((root.TryGetProperty(propertyName: "world", value: out var world) && (world.ValueKind == JsonValueKind.String)) ? world.GetString() : null)
+                )
+                : null),
+            recorded: revision
+        );
     }
     /// <summary>Creates a user-private descriptor; Windows additionally holds it open against modification or replacement.</summary>
     /// <param name="path">A new file path. Only this path, never the file contents, may be logged or passed in arguments.</param>
@@ -314,6 +347,24 @@ public sealed class LocalEndpointCapability {
     }
 }
 
+/// <summary>A descriptor was published at another revision (<see cref="LocalEndpointCapability.Revision"/>): its host was
+/// built from other sources, and neither side would understand the other's requests.</summary>
+public sealed class LocalEndpointRevisionException : IOException {
+    /// <summary>Initializes a new instance of the <see cref="LocalEndpointRevisionException"/> class.</summary>
+    /// <param name="recorded">The revision the descriptor names.</param>
+    /// <param name="info">What the descriptor says about its host, or <see langword="null"/> when its members no longer
+    /// say it under the names this revision reads.</param>
+    public LocalEndpointRevisionException(int recorded, LocalEndpointInfo? info)
+        : base(message: $"The attachment speaks revision {recorded}, and this build speaks revision {LocalEndpointCapability.Revision}: they were built from different sources. Attach with a build from the sources its host was built from.") {
+        Info = info;
+        Recorded = recorded;
+    }
+
+    /// <summary>Gets what the descriptor says about its host, or <see langword="null"/> when it cannot be read.</summary>
+    public LocalEndpointInfo? Info { get; }
+    /// <summary>Gets the revision the descriptor names.</summary>
+    public int Recorded { get; }
+}
 /// <summary>What an endpoint's descriptor says about the host that published it, without its secret.</summary>
 /// <param name="Id">The incarnation's attachment id: 32 hexadecimal digits, new for every endpoint start.</param>
 /// <param name="ProcessId">The host process.</param>

@@ -33,8 +33,9 @@ internal readonly record struct OperatorMcpWorld(string AttachmentId, int Proces
 // later call can name. The document and start time are puck_worlds' and puck_world_start's to report.
 // A booting World has a process before it has an attachment, so an operation's World may name the process alone.
 internal readonly record struct OperatorMcpWorldRef(string? AttachmentId, int ProcessId);
-// One World puck_worlds lists: a running World that publishes an attachment, or one this adapter started that runs but
-// answers on none (unreachable), which has no attachment file to read its start time from.
+// One World puck_worlds lists: a running World that publishes an attachment, or one no call can reach (unreachable):
+// this adapter started it but it answers on none, so it has no file to read its start time from, or it was built from
+// other sources and speaks another control revision (reason).
 internal readonly record struct OperatorMcpListedWorld(
     string? AttachmentId,
     int ProcessId,
@@ -42,7 +43,8 @@ internal readonly record struct OperatorMcpListedWorld(
     DateTimeOffset? StartedUtc,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Current,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Started,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unreachable
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unreachable,
+    string? Reason = null
 );
 // An operation puck_worlds lists: every pending one, then the few most recently ended, each with what it is, what it does,
 // where it is (pending) or how it ended, how long since it was admitted, and the World it reached when known.

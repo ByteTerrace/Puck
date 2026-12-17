@@ -916,8 +916,11 @@ name), its process id and start time, and what it runs (`LocalEndpointInfo`,
 read through `LocalControlClient.Endpoint` and `LocalControlServer.Info`). A
 reader can tell that the host is gone from its process id and start time
 (`LocalEndpointInfo.IsHostRunning`) without connecting, so a file a killed host
-left behind is recognizable; the descriptor revision changes whenever its members
-do, and a reader refuses another revision.
+left behind is recognizable. The descriptor revision changes whenever its members
+do, or a request gains a member or value the revision before would refuse. A
+reader refuses another revision before it connects
+(`LocalEndpointRevisionException`), naming both revisions and the host, since
+the two were built from different sources.
 Creating an instance starts the listener; the host owns its disposal.
 An in-process extension can use `IControlSessionHost` instead. `DescribeAsync`
 returns the identity's admitted command help and renderer availability without

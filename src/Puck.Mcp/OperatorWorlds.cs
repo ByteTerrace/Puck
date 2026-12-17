@@ -390,6 +390,12 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
 
                     return Result(metadata: Metadata(output: restored, started: started, status: "started", world: reached));
                 }
+                // A World whose attachment speaks another control revision never attaches, however long the start waits.
+                if (attachment.Foreign().FirstOrDefault(predicate: entry => (entry.Info.ProcessId == started.Process.Id)).Why is { } why) {
+                    var stopped = Stop(grace: TimeSpan.Zero, started: started);
+
+                    return Result(metadata: Metadata(output: $"Refused: {why} Process {started.Process.Id}, built from {checkout}, was stopped.", started: started, status: "refused", stop: stopped));
+                }
 
                 await Task.Delay(cancellationToken: cancellationToken, delay: AttachPoll, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
             }

@@ -25,7 +25,7 @@ description: >-
 
 ## Live World discipline and rules that bite
 
-- **Inspect shared Worlds before acting (`puck_worlds`):** Always pass the target `world` (`attachmentId` or `processId`), stop only Worlds you started, read back original values before any authorized temporary edit and restore them afterward, and pass `checkout: "<abs path>"` when proving edits in an isolated worktree.
+- **Inspect shared Worlds before acting (`puck_worlds`):** Always pass the target `world` (`attachmentId` or `processId`), stop only Worlds you started, read back original values before any authorized temporary edit and restore them afterward, and pass `checkout: "<abs path>"` when proving edits in an isolated worktree. A World whose sources speak another control revision than this adapter is listed `unreachable` with a `reason`, and its start is refused: operate it with `puck mcp operator` from its own checkout.
 - **Finish source changes before starting (`WorldArtifactKey`):** Complete file edits/staging before `puck_world_start` so build hashing does not race the build lease. The start answers `started`, or `pending` with an `operationId` when the call's wait ends first; then `puck_wait` it, never repeat the start.
 - **Physical input stays off (`--devices none`):** `puck_world_start` automatically disables physical OS devices so desktop focus/mouse never steers agent Worlds (`ownerPlay` is strictly for owner-requested manual play). Direct CLI launches must pass `--devices none` and an isolated `--state-dir`.
 - **Quiet reservation hygiene (`measure: true`):** Starting a World with `measure: true` holds the machine quiet reservation (`quiet` provenance) and blocks other heavy/build/GPU lanes until stopped—stop measurement Worlds as soon as readings finish.

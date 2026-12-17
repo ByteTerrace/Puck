@@ -58,6 +58,12 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
 
         return [.. Discover().Select(selector: entry => (entry.Info, (string.Equals(a: entry.Info.Id, b: current, comparisonType: StringComparison.Ordinal) && m_clients.TryGetValue(key: entry.Info.Id, value: out var client) && !client.IsClosed)))];
     }
+    /// <summary>Lists the running Worlds no call from this adapter can reach, because they speak another control revision
+    /// (<see cref="LocalEndpointCapability.Revision"/>): each was built from other sources than this adapter.</summary>
+    /// <returns>Each World with why it cannot be reached, newest first.</returns>
+    public IReadOnlyList<(LocalEndpointInfo Info, string Why)> Foreign() => [.. Published()
+        .Where(predicate: static entry => (entry.Revision != LocalEndpointCapability.Revision))
+        .Select(selector: static entry => (entry.Info, $"World {entry.Info.Id} (process {entry.Info.ProcessId}) speaks control revision {entry.Revision} and this adapter speaks {LocalEndpointCapability.Revision}: it was built from other sources. Operate it with puck mcp operator in the checkout it was built from, or bring that checkout to this adapter's sources and start it again."))];
     /// <summary>Runs one call on a live attachment, opening one when there is none or the host has hung up, in that
     /// World's lane.</summary>
     /// <param name="world">The World the call names, by attachment id or process id; <see langword="null"/> runs it on
@@ -145,37 +151,35 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
         (string.Equals(a: info.Id, b: world, comparisonType: StringComparison.OrdinalIgnoreCase) ||
         (int.TryParse(s: world, style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var processId) && (processId == info.ProcessId)));
 
-    private IEnumerable<(string Path, LocalEndpointInfo Info)> Discover() {
-        if (!Directory.Exists(path: target)) {
-            LocalEndpointInfo? pinned = null;
+    // The running Worlds an attachment can be opened to.
+    private IEnumerable<(string Path, LocalEndpointInfo Info)> Discover() => Published()
+        .Where(predicate: static entry => (entry.Revision == LocalEndpointCapability.Revision))
+        .Select(selector: static entry => (entry.Path, entry.Info));
+    // Every running World that publishes an attachment file, with the control revision it speaks, newest first. A
+    // descriptor whose host process is gone, or that cannot be read, is never offered; a World that exited without
+    // removing its file would otherwise be tried on every call.
+    private IEnumerable<(string Path, LocalEndpointInfo Info, int Revision)> Published() {
+        var files = (Directory.Exists(path: target)
+            ? Directory.GetFiles(path: target, searchPattern: CapabilityPattern)
+                .Select(selector: static path => new FileInfo(fileName: path))
+                .OrderByDescending(keySelector: static file => file.LastWriteTimeUtc)
+                .ThenBy(keySelector: static file => file.FullName, comparer: StringComparer.Ordinal)
+                .Select(selector: static file => file.FullName)
+            : new[] { target });
 
-            try {
-                pinned = LocalEndpointCapability.ReadDescriptor(path: target).Info;
-            } catch (Exception error) when ((error is UnauthorizedAccessException or IOException or InvalidDataException or System.Text.Json.JsonException)) { }
-
-            if (pinned?.IsHostRunning() == true) {
-                yield return (target, pinned);
-            }
-
-            yield break;
-        }
-
-        var files = Directory.GetFiles(
-            path: target,
-            searchPattern: CapabilityPattern
-        );
-
-        // Newest first. A descriptor whose host process is gone, or that cannot be read, is never offered; a World
-        // that exited without removing its file would otherwise be tried on every call.
-        foreach (var file in files.Select(selector: path => new FileInfo(fileName: path)).OrderByDescending(keySelector: file => file.LastWriteTimeUtc).ThenBy(keySelector: file => file.FullName, comparer: StringComparer.Ordinal)) {
+        foreach (var file in files) {
             LocalEndpointInfo? info = null;
+            var revision = LocalEndpointCapability.Revision;
 
             try {
-                info = LocalEndpointCapability.ReadDescriptor(path: file.FullName).Info;
+                info = LocalEndpointCapability.ReadDescriptor(path: file).Info;
+            } catch (LocalEndpointRevisionException other) {
+                info = other.Info;
+                revision = other.Recorded;
             } catch (Exception error) when ((error is UnauthorizedAccessException or IOException or InvalidDataException or System.Text.Json.JsonException)) { }
 
             if (info?.IsHostRunning() == true) {
-                yield return (file.FullName, info);
+                yield return (file, info, revision);
             }
         }
     }
@@ -220,7 +224,7 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
 
                 return (client, null);
             } catch (Exception error) when (IsAttachFailure(cancellationToken: cancellationToken, error: error)) {
-                return (null, $"No World is attached at {target} ({error.Message}). Run `world.control start` in that World, or run the adapter without --attach to follow the newest World.");
+                return (null, $"No World is attached at {target} ({error.Message.TrimEnd('.')}). Run `world.control start` in that World, or run the adapter without --attach to follow the newest World.");
             }
         }
 
@@ -234,12 +238,15 @@ internal sealed class OperatorAttachment(string target, TimeProvider clock) : ID
             } catch (Exception error) when (IsAttachFailure(cancellationToken: cancellationToken, error: error)) { }
         }
 
-        return (null, $"No running World accepts an Operator attachment (searched {Path.Combine(path1: target, path2: CapabilityPattern)}). Start World and run `world.control start`; the next call attaches.");
+        return (null, $"No running World accepts an Operator attachment (searched {Path.Combine(path1: target, path2: CapabilityPattern)}). Start World and run `world.control start`; the next call attaches.{((Foreign() is { Count: > 0 } foreign) ? $" Not offered: {string.Join(separator: ' ', values: foreign.Select(selector: static entry => entry.Why))}" : "")}");
     }
     private async Task<(LocalControlClient? Client, string? Refusal)> AttachNamedAsync(string world, bool pinned, CancellationToken cancellationToken) {
         var running = Discover().Where(predicate: entry => Names(info: entry.Info, world: world)).ToArray();
 
         if (running.Length == 0) {
+            if (Foreign().FirstOrDefault(predicate: entry => Names(info: entry.Info, world: world)).Why is { } why) {
+                return (null, $"{why} Nothing was dispatched and no other World was tried.");
+            }
             var scope = (pinned
                 ? $" This adapter is pinned to {target} by --attach and serves no other World."
                 : "");
