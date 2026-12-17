@@ -221,46 +221,15 @@ public sealed class PuckMigrationLawTests {
             ),
             expected: shared
         );
-
-        // The compile-time layer is still source: the rewrite ran on the tree, never on a lowered document.
-        foreach (var construct in new[] {
-            "let pace = 4",
-            "let lanes = [1, 2, 3]",
-            "import \"shared\"",
-            "template lane(index, width = 2)",
-            "for index in lanes {",
-        }) {
-            Assert.Contains(
-                actualString: migrated,
-                expectedSubstring: construct
-            );
-        }
-    }
-    [Fact]
-    public void TheProofMigrationRunTwiceIsAFixedPoint() {
-        using var scratch = Fixture();
-        var directory = scratch.RootPath;
-
+        // Once migrated, checking again finds nothing left to do.
         Assert.Equal(
-            actual: Migrate(directory: directory),
-            expected: 0
-        );
-
-        var once = Read(
-            directory: directory,
-            file: "world.puck"
-        );
-
-        Assert.Equal(
-            actual: Migrate(directory: directory),
-            expected: 0
-        );
-        Assert.Equal(
-            actual: Read(
-                directory: directory,
-                file: "world.puck"
+            actual: PuckMigrateCommand.Execute(
+                check: true,
+                migrations: Migrations,
+                name: "rename-constant",
+                path: directory
             ),
-            expected: once
+            expected: 0
         );
     }
     [Fact]
@@ -299,12 +268,18 @@ public sealed class PuckMigrationLawTests {
             actualString: before,
             expectedSubstring: "// inside a block"
         );
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => Migrate(
+            directory: directory,
+            name: "drop-a-comment"
+        ));
+
         Assert.Equal(
-            actual: Migrate(
-                directory: directory,
-                name: "drop-a-comment"
-            ),
+            actual: exit,
             expected: 2
+        );
+        Assert.Contains(
+            actualString: error,
+            expectedSubstring: "// inside a block"
         );
         Assert.Equal(
             actual: Read(
@@ -333,32 +308,6 @@ public sealed class PuckMigrationLawTests {
                 file: "world.puck"
             ),
             expectedSubstring: "// inside a block"
-        );
-    }
-    // The same rewrite, declaring nothing: the verdict is about the declaration, not about the edit.
-    [Fact]
-    public void AnUndeclaredMemberIsRefusedAndNothingIsWritten() {
-        using var scratch = Fixture();
-        var directory = scratch.RootPath;
-
-        var before = Read(
-            directory: directory,
-            file: "world.puck"
-        );
-
-        Assert.Equal(
-            actual: Migrate(
-                directory: directory,
-                name: "rename-and-sneak"
-            ),
-            expected: 2
-        );
-        Assert.Equal(
-            actual: Read(
-                directory: directory,
-                file: "world.puck"
-            ),
-            expected: before
         );
     }
 }

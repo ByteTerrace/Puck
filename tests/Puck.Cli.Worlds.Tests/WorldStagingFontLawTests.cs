@@ -217,6 +217,7 @@ public sealed class WorldStagingFontLawTests {
             var written = JsonNode.Parse(utf8Json: File.ReadAllBytes(path: staged))!["text"]!["fonts"]!.AsArray();
             var paths = new List<string>();
 
+            Assert.Equal(expected: 7, actual: written.Count);
             foreach (var row in written) {
                 var path = row!["source"]!.GetValue<string>();
                 var name = row["name"]!.GetValue<string>();
@@ -226,7 +227,9 @@ public sealed class WorldStagingFontLawTests {
                     continue;
                 }
                 if (name.StartsWith(comparisonType: StringComparison.Ordinal, value: "invalid-")) {
-                    Assert.Contains(collection: invalidPaths, expected: path);
+                    var invalidIndex = int.Parse(s: name["invalid-".Length..], provider: System.Globalization.CultureInfo.InvariantCulture);
+
+                    Assert.Equal(expected: invalidPaths[invalidIndex], actual: path);
                     Assert.False(condition: Puck.Confinement.PortablePath.IsRelative(allowParentSegments: true, path: path));
                     continue;
                 }

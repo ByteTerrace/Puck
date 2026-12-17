@@ -80,15 +80,25 @@ public sealed class PuckMigrateAtomicityLawTests {
 
         return scratch;
     }
-    private static void AssertRefusedAndUntouched(string directory, string third) {
+    private static void AssertRefusedAndUntouched(string directory, string third, string expectedReason) {
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () => PuckMigrateCommand.Execute(
+            check: false,
+            migrations: Migrations,
+            name: "retitle",
+            path: directory
+        ));
+
         Assert.Equal(
-            actual: PuckMigrateCommand.Execute(
-                check: false,
-                migrations: Migrations,
-                name: "retitle",
-                path: directory
-            ),
+            actual: exit,
             expected: 2
+        );
+        Assert.True(
+            condition: error.Contains(value: "f3.puck", comparisonType: StringComparison.Ordinal),
+            userMessage: error
+        );
+        Assert.True(
+            condition: error.Contains(value: expectedReason, comparisonType: StringComparison.Ordinal),
+            userMessage: error
         );
 
         for (var index = 1; (index <= 5); ++index) {
@@ -117,6 +127,7 @@ public sealed class PuckMigrateAtomicityLawTests {
 
         AssertRefusedAndUntouched(
             directory: directory,
+            expectedReason: "the printer cannot write back",
             third: Broken
         );
     }
@@ -127,6 +138,7 @@ public sealed class PuckMigrateAtomicityLawTests {
 
         AssertRefusedAndUntouched(
             directory: directory,
+            expectedReason: "host/height",
             third: Undeclared
         );
     }
@@ -151,6 +163,7 @@ public sealed class PuckMigrateAtomicityLawTests {
 
             AssertRefusedAndUntouched(
                 directory: directory,
+                expectedReason: "cannot be replaced",
                 third: World
             );
         } finally {

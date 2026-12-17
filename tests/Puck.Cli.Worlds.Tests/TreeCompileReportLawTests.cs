@@ -78,21 +78,31 @@ public sealed class TreeCompileReportLawTests {
         }
     }
     [Fact]
-    public void ADocumentWithNoCompiledWorldIsReportedWithForwardSlashedPaths() {
+    public void ADocumentWithNoCompiledWorldIsReportedWithForwardSlashedPathsOneLineAndBoundedLength() {
         // Paths beneath the working directory display relative, so the line stays short wherever the law runs and the
         // refusal's head is never clipped; the refusal still names the source by its full, platform-spelled path.
         var composed = Path.GetFullPath(path: Path.Combine(path1: Environment.CurrentDirectory, path2: "worlds", path3: "rooms", path4: "fragment.world.json"));
+        var beside = Path.Combine(path1: Environment.CurrentDirectory, path2: "output", path3: "rooms", path4: "fragment.world.json");
         var line = Transpiler.CompileCommand.NoCompiledWorld(
-            besidePath: Path.Combine(path1: Environment.CurrentDirectory, path2: "output", path3: "rooms", path4: "fragment.world.json"),
+            besidePath: beside,
             composeAt: composed,
             reason: $"{composed} is not a valid puck.world.definition.v1 document: definition.creationsRaw[0] names no state.\n\"payload\\n quoted\""
         );
 
         // The loader's refusal names the source it composed; that path crosses the output boundary with forward slashes,
-        // and the quoted payload's own escapes are left as they are.
+        // line endings collapse to spaces, and the quoted payload's own escapes are left as they are.
         Assert.Contains(actualString: line, expectedSubstring: "worlds/rooms/fragment.world.json is not a valid");
         Assert.DoesNotContain(actualString: line, expectedSubstring: "\\worlds");
+        Assert.DoesNotContain(actualString: line, expectedSubstring: "\n");
         Assert.Contains(actualString: line, expectedSubstring: "\"payload\\n quoted\"");
+
+        // A multi-line refusal longer than 240 characters collapses onto one line and clips at 240 with "...".
+        var longReason = $"line one\nline two {new string(c: 'x', count: 260)}";
+        var clipped = Transpiler.CompileCommand.NoCompiledWorld(besidePath: beside, composeAt: composed, reason: longReason);
+
+        Assert.DoesNotContain(actualString: clipped, expectedSubstring: "\n");
+        Assert.EndsWith("...", clipped);
+        Assert.Contains(actualString: clipped, expectedSubstring: "line one line two ");
     }
     [Fact]
     public void ARefusalPreservesASchemaValueThatMatchesTheComposedPath() {

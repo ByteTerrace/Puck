@@ -62,8 +62,17 @@ public sealed class CompileBatchTests {
         Assert.False(condition: File.Exists(path: Path.ChangeExtension(extension: ".world.json", path: last)));
     }
     [Fact]
-    public void BatchRefusesAmbiguousOutputBeforeExecution() {
-        Assert.NotEmpty(collection: CompileCommand.Create().Parse(["a.puck", "b.puck", "--output", "shared.json"]).Errors);
-        Assert.NotEmpty(collection: CompileCommand.Create().Parse(["a.puck", "-o", "a.json", "--out", "b.json"]).Errors);
+    public async Task BatchRefusesAmbiguousOutputBeforeExecution() {
+        // Synthetic fixture: two minimal sources verify the --output refusal on the live CLI command.
+        using var directory = new TemporaryDirectory(prefix: "puck-compile-ambiguous-");
+        var first = directory.WriteText(name: "a.puck", text: "host { height: 720 }\n");
+        var second = directory.WriteText(name: "b.puck", text: "host { height: 720 }\n");
+        var shared = directory.PathOf(name: "shared.json");
+
+        var (exit, _, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["compile", first, second, "--output", shared]));
+
+        Assert.Equal(expected: 2, actual: exit);
+        Assert.Contains(expectedSubstring: "--output requires exactly one source file", actualString: error);
+        Assert.False(condition: File.Exists(path: shared));
     }
 }
