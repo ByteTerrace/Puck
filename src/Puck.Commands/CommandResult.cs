@@ -94,7 +94,9 @@ public readonly record struct CommandResult(string Output, bool ClearTranscript 
     );
     /// <summary>Creates the one grammar refusal: <c>[verb: expected form]</c>, or <c>[verb: expected no
     /// arguments]</c> when <paramref name="form"/> is empty. A handler that knows which word it could not read passes
-    /// it as <paramref name="got"/>, and the refusal echoes it: <c>[verb: unrecognized 'got' — expected form]</c>.</summary>
+    /// it as <paramref name="got"/>, and the refusal echoes it: <c>[verb: unrecognized 'got' — expected form]</c>. A
+    /// word spelled <c>key=value</c> whose key is a literal word of the form is a clause written as one word, and the
+    /// refusal says how the form spells it: <c>[host.log: unrecognized 'match=wall' — write 'match wall'; expected …]</c>.</summary>
     /// <param name="verb">The verb name.</param>
     /// <param name="form">The verb's declared argument form, the spelling its description shows after the verb, or
     /// empty for a no-argument verb.</param>
@@ -108,10 +110,46 @@ public readonly record struct CommandResult(string Output, bool ClearTranscript 
 
         return new(Output: ((got is null)
             ? $"[{verb}: {expected}]"
-            : $"[{verb}: unrecognized '{got}' — {expected}]"
+            : ((Separated(form: form, got: got) is { } spelled)
+                ? $"[{verb}: unrecognized '{got}' — write '{spelled}'; {expected}]"
+                : $"[{verb}: unrecognized '{got}' — {expected}]")
         )) {
             IsError = true,
             IsGrammar = true,
         };
+    }
+    // The clause a word spelled key=value means when its key is a literal word of the form (match=wall is match wall),
+    // or null for any other word. Placeholders are no literal: only the words the form spells outside angle brackets.
+    private static string? Separated(string form, string got) {
+        var equals = got.IndexOf(value: '=');
+
+        if ((equals <= 0) || (equals == (got.Length - 1))) {
+            return null;
+        }
+
+        var key = got[..equals];
+
+        return (LiteralWords(form: form).Contains(value: key, comparer: StringComparer.OrdinalIgnoreCase) ? $"{key} {got[(equals + 1)..]}" : null);
+    }
+    // The words a form spells outside its placeholders: [last <n>] [stream out|err] spells last, stream, out and err.
+    private static IEnumerable<string> LiteralWords(string form) {
+        var word = new System.Text.StringBuilder();
+        var depth = 0;
+
+        foreach (var character in (form + " ")) {
+            if (character == '<') {
+                depth++;
+            } else if ((character == '>') && (depth > 0)) {
+                depth--;
+            } else if ((depth == 0) && (char.IsAsciiLetterOrDigit(c: character) || (character is '-' or '_' or '.'))) {
+                word.Append(value: character);
+
+                continue;
+            }
+            if ((word.Length > 0) && char.IsAsciiLetter(c: word[0])) {
+                yield return word.ToString();
+            }
+            word.Clear();
+        }
     }
 }
