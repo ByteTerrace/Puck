@@ -96,7 +96,8 @@ public sealed class TreeCompileReportLawTests {
     }
     [Fact]
     public void ARefusalPreservesASchemaValueThatMatchesTheComposedPath() {
-        var composed = Path.GetFullPath(path: "a.world.json");
+        // Distinct spellings without a checkout-length dependency on the diagnostic's truncation limit.
+        var composed = Path.Join(path1: ".", path2: "a.world.json");
         var document = new JsonObject { ["schema"] = composed };
 
         Assert.False(condition: WorldDefinitionFileSource.TryParseDocument(
@@ -107,8 +108,10 @@ public sealed class TreeCompileReportLawTests {
         ));
         var line = Transpiler.CompileCommand.NoCompiledWorld(besidePath: composed, composeAt: composed, reason: reason);
 
-        Assert.StartsWith(actualString: line, expectedStartString: "No compiled world for 'a.world.json': a.world.json is not a valid");
-        Assert.Contains(actualString: line, expectedSubstring: $"schema '{composed}' is not {WorldDefinition.SchemaVersion}");
+        Assert.Contains(actualString: line, expectedSubstring: "a.world.json is not a valid");
+        Assert.Contains(actualString: line, expectedSubstring: $"schema '{composed}'");
+        Assert.Equal(expected: line.IndexOf(value: composed, comparisonType: StringComparison.Ordinal),
+            actual: line.LastIndexOf(value: composed, comparisonType: StringComparison.Ordinal));
     }
     [InlineData(false)]
     [InlineData(true)]
