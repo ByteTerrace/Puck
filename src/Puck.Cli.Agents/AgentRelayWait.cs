@@ -86,7 +86,7 @@ internal sealed class AgentRelayWait(AgentRunStore store, TimeProvider clock) {
         if (state == AgentRunState.Running) {
             var number = store.LastTurn(id: tail.Id);
             var until = (number == 0) ? (tail.CreatedUtc + AgentRuns.LaunchGrace) :
-                (store.Summary(id: tail.Id, turn: number)?.BeatUtc + AgentRuns.HeartbeatFresh);
+                (store.BeatUtc(id: tail.Id, launch: store.Turn(id: tail.Id, turn: number), turn: number, summary: store.Summary(id: tail.Id, turn: number)) + AgentRuns.HeartbeatFresh);
             var remaining = (until - clock.GetUtcNow());
             return (status, ((remaining is { } live) && (live > TimeSpan.Zero) && (live <= AgentRuns.HeartbeatFresh)) ? live : AgentSupervisor.Heartbeat);
         }

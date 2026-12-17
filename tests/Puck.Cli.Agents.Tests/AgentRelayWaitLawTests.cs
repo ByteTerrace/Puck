@@ -185,4 +185,18 @@ public sealed class AgentRelayWaitLawTests {
         plan.End("two");
         Assert.Equal("ended", (await wait).Reason);
     }
+
+    [Fact]
+    public async Task A_newer_store_format_refuses_immediately_rather_than_retrying_or_reading_unreadable() {
+        using var plan = new Plan();
+        Directory.CreateDirectory(plan.Store.RunDirectory(id: "future"));
+        File.WriteAllText(
+            path: plan.Store.FileOf(id: "future", name: "run.json"),
+            contents: """{"id":"future","format":99,"writer":{"checkout":"D:/worktrees/future"}}"""
+        );
+        var error = await Assert.ThrowsAsync<AgentStoreFormatException>(() => plan.Follow(id: "future"));
+
+        Assert.Equal(99, error.Recorded);
+        Assert.Contains("D:/worktrees/future", error.Message);
+    }
 }
