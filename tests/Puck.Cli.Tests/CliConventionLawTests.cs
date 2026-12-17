@@ -50,6 +50,38 @@ public sealed partial class CliConventionLawTests {
         }
     }
 
+    // Help and names never read a value, so a projected slot can look right and still refuse or throw on the first
+    // command line that fills it.
+    [Fact]
+    public void TheToolsImageReadsEveryValueAnEngineCommandTakes() {
+        var tools = ToolsRoot.Create();
+        var unread = new List<string>();
+
+        foreach (var verb in EngineCommands.Load().Verbs) { Walk(command: tools.Subcommands.Single(predicate: command => (command.Name == verb.Name)), path: [verb.Name], verb: verb); }
+        Assert.True(condition: (unread.Count == 0), userMessage: string.Join(separator: Environment.NewLine, values: unread));
+
+        static int Count(ArgumentArity arity) => Math.Max(val1: arity.MinimumNumberOfValues, val2: Math.Min(val1: arity.MaximumNumberOfValues, val2: 2));
+
+        void Walk(Command command, EngineCommands.Verb verb, string[] path) {
+            foreach (var (child, contract) in command.Subcommands.Zip(second: verb.Children)) { Walk(command: child, path: [.. path, child.Name], verb: contract); }
+            if (!verb.Runs) { return; }
+            string[] line = [
+                .. path,
+                .. command.Arguments.SelectMany(selector: static argument => Enumerable.Range(count: Count(arity: argument.Arity), start: 1).Select(selector: static number => $"value{number}")),
+                .. command.Options.Where(predicate: static option => (option.Action is null)).SelectMany(selector: static option => (option.ValueType == typeof(bool))
+                    ? [option.Name]
+                    : Enumerable.Range(count: Count(arity: option.Arity), start: 1).SelectMany(selector: number => (string[])[option.Name, $"value{number}"])),
+            ];
+
+            try {
+                // What the values may be is the engine's to say; the tools image has only to reach the command.
+                if (tools.Parse(args: line).CommandResult.Command != command) { unread.Add(item: $"puck {string.Join(separator: ' ', value: line)}: read as another command"); }
+            } catch (Exception exception) when (exception is ArgumentException or InvalidOperationException) {
+                unread.Add(item: $"puck {string.Join(separator: ' ', value: line)}: {exception.Message}");
+            }
+        }
+    }
+
     [Fact]
     public void EveryCommandKeepsEveryConvention() {
         var violations = CliConventions.Violations(root: PuckRootCommand.Create(clock: TimeProvider.System)).OrderBy(keySelector: static violation => violation.Key).Select(selector: static violation => $"{violation.Key}: {violation.Value}").ToList();

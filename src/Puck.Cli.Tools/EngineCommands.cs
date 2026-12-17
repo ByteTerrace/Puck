@@ -41,6 +41,8 @@ public sealed record EngineCommands(EngineCommands.Verb[] Verbs) {
         internal Option CreateOption() {
             Option option = Flag ? new Option<bool>(name: Name, aliases: Aliases!) {
                 DefaultValueFactory = (Default is null) ? null : _ => bool.Parse(value: Default)
+            } : (Max > 1) ? new Option<string[]>(name: Name, aliases: Aliases!) {
+                DefaultValueFactory = (Default is null) ? null : _ => [Default]
             } : new Option<string>(name: Name, aliases: Aliases!) {
                 DefaultValueFactory = (Default is null) ? null : _ => Default
             };
@@ -55,11 +57,20 @@ public sealed record EngineCommands(EngineCommands.Verb[] Verbs) {
             return option;
         }
 
-        internal Argument CreateArgument() => new Argument<string>(name: Name) {
-            Arity = new ArgumentArity(minimumNumberOfValues: Min, maximumNumberOfValues: Max),
-            Description = Description, HelpName = HelpName, Hidden = Hidden,
-            DefaultValueFactory = (Default is null) ? null : _ => Default
-        };
+        // System.CommandLine converts a slot's values while it parses, and several values convert only to an array.
+        internal Argument CreateArgument() {
+            Argument argument = (Max > 1) ? new Argument<string[]>(name: Name) {
+                DefaultValueFactory = (Default is null) ? null : _ => [Default]
+            } : new Argument<string>(name: Name) {
+                DefaultValueFactory = (Default is null) ? null : _ => Default
+            };
+
+            argument.Arity = new ArgumentArity(minimumNumberOfValues: Min, maximumNumberOfValues: Max);
+            argument.Description = Description;
+            argument.HelpName = HelpName;
+            argument.Hidden = Hidden;
+            return argument;
+        }
     }
 
     public sealed record Verb(string Name, string? Description, string? Detail, string[]? Examples, bool Hidden, bool Runs,
