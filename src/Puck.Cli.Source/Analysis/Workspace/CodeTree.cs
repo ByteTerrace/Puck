@@ -165,16 +165,21 @@ public sealed class CodeTree {
     private static bool TryRead(Dictionary<string, (long Written, long Length)> listing, Func<string, CodeFile?> previous, out Dictionary<string, CodeFile> files, out string? blocked) {
         var read = new ConcurrentDictionary<string, CodeFile>(comparer: PuckPaths.Comparer);
         string? failure = null;
+        UnauthorizedAccessException? denied = null;
 
         _ = Parallel.ForEach(body: (path, state) => {
             try {
                 read[path] = Read(path: path, previous: previous(arg: path));
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+            } catch (UnauthorizedAccessException exception) {
+                denied = new UnauthorizedAccessException(message: $"cannot read {path}: {exception.Message}", inner: exception);
+                state.Stop();
+            } catch (IOException exception) {
                 // Deleted or held since it was listed: the caller reads the tree again.
                 failure = exception.Message;
                 state.Stop();
             }
         }, source: listing.Keys);
+        if (denied is not null) { throw denied; }
         blocked = failure;
         files = ((failure is null) ? new Dictionary<string, CodeFile>(collection: read, comparer: PuckPaths.Comparer) : []);
         return (failure is null);

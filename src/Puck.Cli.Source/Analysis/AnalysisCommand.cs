@@ -11,7 +11,12 @@ public static class AnalysisCommand {
         if (CodeQueries.SolutionAbove(start: Directory.GetCurrentDirectory()) is not { } solution) {
             return CliExit.Refuse(verb: "analysis", what: PuckPaths.Slashed(path: Directory.GetCurrentDirectory()), why: "no solution at or above it.");
         }
-        var status = await new CodeServiceClient(target: new CodeTarget(Configuration: "Release", Path: solution)).StatusAsync(cancellationToken: cancellationToken, stop: stop);
+        CodeServiceStatus? status;
+        try {
+            status = await new CodeServiceClient(target: new CodeTarget(Configuration: "Release", Path: solution)).StatusAsync(cancellationToken: cancellationToken, stop: stop);
+        } catch (UnauthorizedAccessException) {
+            return CliExit.Refuse(verb: "analysis", what: CliPaths.ToDisplay(fullPath: solution), why: "access to the analysis pipe was denied. Run this command outside the sandbox.");
+        }
 
         if (status is null) {
             Console.Out.WriteLine(value: $"no analysis service runs for {CliPaths.ToDisplay(fullPath: solution)}");

@@ -48,7 +48,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
         NamedPipeServerStream next;
 
         try {
-            next = PipeTrust.Listen(first: true, name: pipe, root: target.Root);
+            next = PipeTrust.Listen(first: true, name: pipe);
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return CliExit.Success;
         }
@@ -64,8 +64,8 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                 await next.WaitForConnectionAsync(cancellationToken: stopping.Token).ConfigureAwait(continueOnCapturedContext: false);
                 var connected = next;
 
-                next = PipeTrust.Listen(first: false, name: pipe, root: target.Root);
-                _ = Task.Run(cancellationToken: CancellationToken.None, function: () => ServeAsync(pipe: connected));
+                next = PipeTrust.Listen(first: false, name: pipe);
+                _ = Task.Run(cancellationToken: CancellationToken.None, function: () => ServeAsync(pipe: connected, record: record));
             }
         } catch (OperationCanceledException) {
             return CliExit.Success;
@@ -79,7 +79,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
         }
     }
 
-    private async Task ServeAsync(NamedPipeServerStream pipe) {
+    private async Task ServeAsync(NamedPipeServerStream pipe, CodeServiceRecord record) {
         await using (pipe.ConfigureAwait(continueOnCapturedContext: false)) {
             try {
                 var request = await CodeServiceWire.ReceiveAsync<CodeServiceRequest>(
@@ -87,11 +87,18 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                     stream: pipe
                 ).ConfigureAwait(continueOnCapturedContext: false);
 
+                if (!PipeTrust.Admits(mayBuild: out var mayBuild, pipe: pipe) || (!mayBuild && (request.Reader != record.Reader))) { return; }
                 if (request.Ask is { } query) {
+                    // A less trusted client cannot supply a list of files for this process to open.
+                    if (!mayBuild && (query.Declarations is not null)) {
+                        await CodeServiceWire.SendAsync(cancellationToken: m_stop.Token, message: new CodeServiceReply(), stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
+                        return;
+                    }
                     // Only a question is something to stay for: looking at the service does not keep it.
                     lock (m_lock) { m_busy++; }
                     try {
                         await AnswerAsync(
+                            mayBuild: mayBuild,
                             pipe: pipe,
                             query: query
                         ).ConfigureAwait(continueOnCapturedContext: false);
@@ -102,7 +109,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                             m_settled = false;
                         }
                     }
-                } else if (request.Status || (request.Stop && PipeTrust.MayBuild(pipe: pipe))) {
+                } else if (request.Status || (request.Stop && mayBuild)) {
                     await CodeServiceWire.SendAsync(
                         cancellationToken: m_stop.Token,
                         message: new CodeServiceReply { Status = Describe() },
@@ -115,9 +122,8 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
             }
         }
     }
-    private async Task AnswerAsync(NamedPipeServerStream pipe, CodeQuery query) {
+    private async Task AnswerAsync(NamedPipeServerStream pipe, CodeQuery query, bool mayBuild) {
         using var left = CancellationTokenSource.CreateLinkedTokenSource(token: m_stop.Token);
-        var mayBuild = PipeTrust.MayBuild(pipe: pipe);
         var answering = Task.Run(cancellationToken: CancellationToken.None, function: async () => {
             try {
                 return new CodeServiceReply { Answer = await m_analysis.AnswerAsync(cancellationToken: left.Token, mayBuild: mayBuild, query: query).ConfigureAwait(continueOnCapturedContext: false) };

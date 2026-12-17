@@ -105,7 +105,7 @@ public sealed partial class CodeServiceLawTests {
         using var scratch = await CodeScratchSolution.CreateAsync();
         var target = scratch.Target;
         // Something holds the service's pipe, takes the question, and then ends or says nothing.
-        await using var pipe = PipeTrust.Listen(first: true, name: CodeServiceWire.PipeOf(build: CodeServiceWire.Build, target: target), root: scratch.Root);
+        await using var pipe = PipeTrust.Listen(first: true, name: CodeServiceWire.PipeOf(build: CodeServiceWire.Build, target: target));
         var taking = Task.Run(cancellationToken: Token, function: async () => {
             await pipe.WaitForConnectionAsync(cancellationToken: Token);
             _ = await CodeServiceWire.ReceiveAsync<CodeServiceRequest>(cancellationToken: Token, stream: pipe);
@@ -126,6 +126,11 @@ public sealed partial class CodeServiceLawTests {
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
         var running = await StartAsync(scratch: scratch, stop: stop.Token);
 
+        // Being able to list pipe names does not prove access to a checkout's service record.
+        await using (var unknown = OperatingSystem.IsWindows() ? ConnectConfined(name: CodeServiceWire.PipeOf(build: CodeServiceWire.Build, target: scratch.Target)) : throw new PlatformNotSupportedException()) {
+            await CodeServiceWire.SendAsync(cancellationToken: Token, message: new CodeServiceRequest { Reader = "wrong", Status = true }, stream: unknown);
+            _ = await Assert.ThrowsAnyAsync<IOException>(testCode: () => CodeServiceWire.ReceiveAsync<CodeServiceReply>(cancellationToken: Token, stream: unknown));
+        }
         // Nothing was read yet, and reading runs what the project files say: not on behalf of the confined client.
         var early = await AskConfinedAsync(scratch: scratch, query: scratch.References(name: "Counter"));
 
@@ -244,7 +249,8 @@ public sealed partial class CodeServiceLawTests {
         Assert.True(condition: OperatingSystem.IsWindows());
         await using var pipe = (OperatingSystem.IsWindows() ? ConnectConfined(name: CodeServiceWire.PipeOf(build: CodeServiceWire.Build, target: scratch.Target)) : throw new PlatformNotSupportedException());
 
-        await CodeServiceWire.SendAsync(cancellationToken: Token, message: request, stream: pipe);
+        var record = CodeServiceRecord.Read(store: CodeWorkspace.StoreOf(root: scratch.Root))!;
+        await CodeServiceWire.SendAsync(cancellationToken: Token, message: request with { Reader = record.Reader }, stream: pipe);
         while (true) {
             var reply = await CodeServiceWire.ReceiveAsync<CodeServiceReply>(cancellationToken: Token, stream: pipe);
 

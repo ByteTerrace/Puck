@@ -18,7 +18,11 @@ public static class CodeQueries {
         var outcome = default(CodeServiceOutcome);
 
         if (!inProcess && CodeServiceClient.Serves(target: target)) {
-            outcome = await new CodeServiceClient(target: target).AskAsync(cancellationToken: cancellationToken, query: query).ConfigureAwait(continueOnCapturedContext: false);
+            try {
+                outcome = await new CodeServiceClient(target: target).AskAsync(cancellationToken: cancellationToken, query: query).ConfigureAwait(continueOnCapturedContext: false);
+            } catch (UnauthorizedAccessException) {
+                outcome = new CodeServiceOutcome(Answer: null, Trouble: "access to the analysis pipe was denied. Answering in this process");
+            }
             if (outcome.Answer is { } served) { return served; }
         }
         using var analysis = new CodeAnalysis(target: target);
@@ -28,8 +32,8 @@ public static class CodeQueries {
         analysis.Settle();
         if (outcome.Trouble is { } trouble) { messages.Add(item: $"{trouble}."); }
         messages.AddRange(collection: answer.Messages);
-        if ((answer.ExitCode == CliExit.Refused) && (query.Declarations is null) && (PipeTrust.Confined || (outcome.NeedsBuild is not null))) {
-            messages.Add(item: $"this session is confined{((outcome.NeedsBuild is { } needed) ? $", and {needed}" : "")}. Run `puck references {(query.References?.Name ?? (query.Anatomy?.Names.FirstOrDefault() ?? "<name>"))}` once in {PuckPaths.Slashed(path: target.Root)} from a session outside the sandbox: it reads the projects and leaves a service running that answers here too.");
+        if ((answer.ExitCode == CliExit.Refused) && (PipeTrust.Confined || (outcome.NeedsBuild is not null))) {
+            messages.Add(item: $"This session is confined{((outcome.NeedsBuild is { } needed) ? $", and {needed}" : "")}. Run the same `puck {query.Verb}` command with the same arguments in {PuckPaths.Slashed(path: query.Base)} outside the sandbox.");
         }
         return answer with { Messages = messages };
     }

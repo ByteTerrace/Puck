@@ -15,7 +15,7 @@ Puck.Cli.Source holds the source and repository verbs: `search`, `scan`, `refere
 | `ProjectFactsLoader`, `ProjectFactsSet` | Each project's compiler command line, what it was read from, which projects a change makes stale, and the kept file. |
 | `CodeWorkspace`, `SourceGenerators` | The projects compiled from a state, moved to the next state by what changed, with generators compiled from the state's own sources. |
 | `CodeService`, `CodeServiceClient`, `CodeServiceLifetime` | The process that keeps a workspace between questions, how it is found and started, and when it lets go and ends. |
-| `PipeTrust` | Who may ask the service, and how far the service and its clients trust each other. |
+| `PipeTrust` | Who may ask the service and who can build. On Windows a confined client must share its user and prove read access to the checkout's service record. |
 
 ## Documentation
 

@@ -10,6 +10,7 @@ namespace Puck.Cli.Analysis;
 
 /// <summary>What a client asks of the service: one answer, its status, or that it stop.</summary>
 public sealed record CodeServiceRequest {
+    public string? Reader { get; init; }
     public CodeQuery? Ask { get; init; }
     public bool Status { get; init; }
     public bool Stop { get; init; }
@@ -39,6 +40,10 @@ public sealed record CodeServiceStatus(int ProcessId, string Build, string Targe
 /// start one, the later is the checkout's and the earlier ends.</summary>
 public sealed record CodeServiceRecord(int ProcessId, long StartTicks, string Pipe) {
     private const string Name = "service.json";
+
+    /// <summary>A fresh value for each start. A confined session must be able to read this checkout's
+    /// record, even when the machine lets it enumerate pipe names.</summary>
+    public string Reader { get; init; } = Convert.ToHexStringLower(inArray: RandomNumberGenerator.GetBytes(count: 32));
 
     /// <summary>Reads the record, or <see langword="null"/> when there is none.</summary>
     public static CodeServiceRecord? Read(string store) {

@@ -5519,12 +5519,19 @@ fifteen minutes without a question, after one on a machine short of memory, when
 the checkout is gone, and when a service of another build takes its place.
 `puck analysis status` says what it holds.
 
-**A sandboxed session** is answered by the running process: whoever may read the
-checkout may ask it. Reading projects runs what their files say, so it never does
+**A sandboxed session** asks the running process when it can reach the pipe.
+On Windows the pipe admits app containers to connect. Before answering, the
+process checks that the session has the same Windows user and, for a confined
+session, can read the fresh value in this worktree's Git service record.
+Confined clients read declaration paths themselves.
+Reading projects runs what their files say, so the service never does
 that for a session with fewer rights than its own. Such a session then reads them
 itself if its sandbox allows, and otherwise says which command to run outside the
 sandbox. A sandboxed session starts no process, and no session believes one that
-has fewer rights than itself.
+has fewer rights than itself. A denied pipe and a missing process are reported
+separately by `puck analysis status`. A denied file names the path immediately.
+If the fallback cannot read it, repeat the original command from the same
+directory outside the sandbox.
 
 ## `puck anatomy`—type anatomy
 

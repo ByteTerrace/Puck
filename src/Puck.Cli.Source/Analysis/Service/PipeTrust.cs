@@ -9,8 +9,8 @@ using Microsoft.Win32.SafeHandles;
 namespace Puck.Cli.Analysis;
 
 /// <summary>
-/// Who may speak to a checkout's service, and how far each end trusts the other. Whoever may read the checkout may ask
-/// about it, so a sandboxed agent that can open the sources can reach the service. But reading a checkout's projects runs
+/// Who may speak to a checkout's service, and how far each end trusts the other. Only the service user's sessions
+/// that can read the checkout's service record may ask about it. Reading a checkout's projects runs
 /// what its project files say, so a client with fewer rights than the service never makes it do that; and a client never
 /// takes an answer from a process with fewer rights than its own.
 /// </summary>
@@ -20,6 +20,7 @@ public static partial class PipeTrust {
     private const int TokenIntegrityLevel = 25;
     private const uint ProcessQueryLimitedInformation = 0x1000;
     private const uint TokenQuery = 0x0008;
+
 
     [LibraryImport(libraryName: "advapi32.dll", SetLastError = true)]
     [return: MarshalAs(unmanagedType: UnmanagedType.Bool)]
@@ -64,17 +65,16 @@ public static partial class PipeTrust {
 
     /// <summary>Opens one end for the next client.</summary>
     /// <param name="name">The pipe's name.</param>
-    /// <param name="root">The checkout, whose readers are admitted.</param>
     /// <param name="first">Whether this must be the pipe's first end: a service finds out so that another runs.</param>
     /// <exception cref="IOException">The pipe exists and <paramref name="first"/> is on.</exception>
     /// <exception cref="UnauthorizedAccessException">As for <see cref="IOException"/>, or another user owns the name.</exception>
-    public static NamedPipeServerStream Listen(string name, string root, bool first) {
+    public static NamedPipeServerStream Listen(string name, bool first) {
         var options = PipeOptions.Asynchronous | (first ? PipeOptions.FirstPipeInstance : PipeOptions.None);
 
         if (!OperatingSystem.IsWindows()) {
             return new NamedPipeServerStream(direction: PipeDirection.InOut, maxNumberOfServerInstances: NamedPipeServerStream.MaxAllowedServerInstances, options: options | PipeOptions.CurrentUserOnly, pipeName: name, transmissionMode: PipeTransmissionMode.Byte);
         }
-        var pipe = NamedPipeServerStreamAcl.Create(additionalAccessRights: (first ? PipeAccessRights.TakeOwnership : default), direction: PipeDirection.InOut, inBufferSize: 0, maxNumberOfServerInstances: NamedPipeServerStream.MaxAllowedServerInstances, options: options, outBufferSize: 0, pipeName: name, pipeSecurity: ReadersOf(root: root), transmissionMode: PipeTransmissionMode.Byte);
+        var pipe = NamedPipeServerStreamAcl.Create(additionalAccessRights: (first ? PipeAccessRights.TakeOwnership : default), direction: PipeDirection.InOut, inBufferSize: 0, maxNumberOfServerInstances: NamedPipeServerStream.MaxAllowedServerInstances, options: options, outBufferSize: 0, pipeName: name, pipeSecurity: Clients(), transmissionMode: PipeTransmissionMode.Byte);
 
         try {
             // Every end is of the one pipe the first made, and shares its label.
@@ -91,10 +91,14 @@ public static partial class PipeTrust {
         // service may look at who asks, never act as them.
         ? new NamedPipeClientStream(desiredAccessRights: PipeAccessRights.ReadWrite, impersonationLevel: TokenImpersonationLevel.Identification, inheritability: HandleInheritability.None, options: PipeOptions.Asynchronous, pipeName: name, serverName: ".")
         : new NamedPipeClientStream(direction: PipeDirection.InOut, options: PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly, pipeName: name, serverName: "."));
-    /// <summary>Whether a connected client has the service's own rights, so that the service may build for it.</summary>
-    public static bool MayBuild(NamedPipeServerStream pipe) {
+    /// <summary>Authorize a request after reading it, when Windows knows the writer. A reader with fewer
+    /// rights than the service can ask about the solution but cannot build it or end the service.</summary>
+    public static bool Admits(NamedPipeServerStream pipe, out bool mayBuild) {
+        mayBuild = !OperatingSystem.IsWindows();
         if (!OperatingSystem.IsWindows()) { return true; }
-        return ((ClientOf(pipe: pipe) is { } rights) && (Own() is { } own) && rights.AtLeast(other: own));
+        if ((ClientOf(pipe: pipe) is not { } rights) || (Own() is not { } own) || (rights.User != own.User)) { return false; }
+        mayBuild = rights.AtLeast(other: own);
+        return true;
     }
     /// <summary>Whether the process serving a connected pipe has at least this one's rights.</summary>
     public static bool IsTrusted(NamedPipeClientStream pipe) {
@@ -123,17 +127,16 @@ public static partial class PipeTrust {
             _ = LocalFree(memory: descriptor);
         }
     }
-    // Whoever may read the checkout's directory may ask; only its service's user may serve.
+    // AppContainer tokens also need a package grant to open a pipe. Connection alone grants no answers:
+    // Admits checks the writer's user and the server checks access to the checkout's record.
     [SupportedOSPlatform("windows")]
-    private static PipeSecurity ReadersOf(string root) {
+    private static PipeSecurity Clients() {
         var security = new PipeSecurity();
 
-        foreach (FileSystemAccessRule rule in new DirectoryInfo(path: root).GetAccessControl(includeSections: AccessControlSections.Access).GetAccessRules(includeExplicit: true, includeInherited: true, targetType: typeof(SecurityIdentifier))) {
-            if (((rule.PropagationFlags & PropagationFlags.InheritOnly) == 0) && ((rule.FileSystemRights & FileSystemRights.ReadData) != 0)) {
-                security.AddAccessRule(rule: new PipeAccessRule(identity: rule.IdentityReference, rights: PipeAccessRights.ReadWrite, type: rule.AccessControlType));
-            }
-        }
         security.AddAccessRule(rule: new PipeAccessRule(identity: WindowsIdentity.GetCurrent().User!, rights: PipeAccessRights.FullControl, type: AccessControlType.Allow));
+        foreach (var package in new[] { "S-1-15-2-1", "S-1-15-2-2" }) {
+            security.AddAccessRule(rule: new PipeAccessRule(identity: new SecurityIdentifier(sddlForm: package), rights: PipeAccessRights.ReadWrite, type: AccessControlType.Allow));
+        }
         return security;
     }
     [SupportedOSPlatform("windows")]

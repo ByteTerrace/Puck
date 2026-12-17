@@ -36,6 +36,7 @@ public sealed class LauncherAccessLawTests {
         bin.SetAccessControl(directorySecurity: security);
         Assert.Empty(collection: UsersRights(path: launcher));
         CliLauncher.AdmitReaders(directory: bin.FullName);
+        CliLauncher.AdmitReaders(directory: bin.FullName);
         // What is there already, and what a refresh puts there later.
         var later = directory.WriteText(name: "bin/puck-cli/helper.dll", text: "helper");
 

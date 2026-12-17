@@ -80,10 +80,25 @@ public static class CliLauncher {
         if (!OperatingSystem.IsWindows()) { return; }
         var info = new DirectoryInfo(path: directory);
         var security = info.GetAccessControl(includeSections: AccessControlSections.Access);
+        var users = new SecurityIdentifier(domainSid: null, sidType: WellKnownSidType.BuiltinUsersSid);
+        // Shares can inherit separate effective and inherit-only rules in an order .NET refuses to edit.
+        // Leave a directory that already admits readers (including on newly installed files) alone.
+        const FileSystemRights GenericReadExecute = unchecked((FileSystemRights)0xA0000000);
+        var here = false;
+        var below = false;
+
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: true, targetType: typeof(SecurityIdentifier))) {
+            if ((rule.IdentityReference != users) || (rule.AccessControlType != AccessControlType.Allow)) { continue; }
+            var readable = (rule.FileSystemRights.HasFlag(flag: FileSystemRights.ReadAndExecute) || rule.FileSystemRights.HasFlag(flag: GenericReadExecute));
+
+            here |= (readable && !rule.PropagationFlags.HasFlag(flag: PropagationFlags.InheritOnly));
+            below |= (readable && rule.InheritanceFlags.HasFlag(flag: InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit) && !rule.PropagationFlags.HasFlag(flag: PropagationFlags.NoPropagateInherit));
+        }
+        if (here && below) { return; }
 
         security.AddAccessRule(rule: new FileSystemAccessRule(
             fileSystemRights: FileSystemRights.ReadAndExecute,
-            identity: new SecurityIdentifier(domainSid: null, sidType: WellKnownSidType.BuiltinUsersSid),
+            identity: users,
             inheritanceFlags: InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
             propagationFlags: PropagationFlags.None,
             type: AccessControlType.Allow

@@ -77,6 +77,9 @@ public sealed class CodeServiceClient {
         using var heard = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
 
         try {
+            if (PipeTrust.Confined && (CodeServiceRecord.Read(store: m_store) is { } record) && (record.Pipe == m_pipe)) {
+                request = request with { Reader = record.Reader };
+            }
             heard.CancelAfter(delay: m_silence);
             await CodeServiceWire.SendAsync(cancellationToken: heard.Token, message: request, stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
             while (true) {
@@ -101,9 +104,9 @@ public sealed class CodeServiceClient {
                 // No pipe answers at once; a busy one opens its next end within a moment.
                 await pipe.ConnectAsync(cancellationToken: cancellationToken, timeout: 100).ConfigureAwait(continueOnCapturedContext: false);
                 return pipe;
-            } catch (Exception exception) when ((exception is TimeoutException or IOException or UnauthorizedAccessException)) {
+            } catch (Exception exception) when ((exception is TimeoutException or IOException)) {
                 await pipe.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
-                if ((exception is UnauthorizedAccessException) || (TimeProvider.System.GetElapsedTime(startingTimestamp: started) >= patience)) { return null; }
+                if (TimeProvider.System.GetElapsedTime(startingTimestamp: started) >= patience) { return null; }
             } catch {
                 await pipe.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
                 throw;

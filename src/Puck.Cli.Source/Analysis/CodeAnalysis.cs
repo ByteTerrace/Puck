@@ -48,7 +48,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
                 : await AnatomyAsync(anatomy: query.Anatomy!, cancellationToken: cancellationToken, coverage: coverage, query: query, snapshot: snapshot, solution: solution).ConfigureAwait(continueOnCapturedContext: false));
 
             return Keep(answer: answer, query: query, state: snapshot.Tree.State);
-        } catch (Exception exception) when ((exception is CodeTreeChangingException or ProjectLoadException)) {
+        } catch (Exception exception) when ((exception is CodeTreeChangingException or ProjectLoadException or UnauthorizedAccessException)) {
             return CodeAnswer.Refuse(message: exception.Message);
         }
     }
