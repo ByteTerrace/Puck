@@ -11,7 +11,12 @@ public static class AgentWorktree {
         var path = Path.Combine(path1: main, path2: ".claude", path3: "worktrees", path4: name);
 
         if (Directory.Exists(path: path)) { return (null, $"{path} already exists. Select it as the existing worktree to work there."); }
-        var add = await ChildProcess.RunAsync(arguments: ["-C", checkout, "worktree", "add", "-b", name, "--", path, (baseRef ?? "HEAD")], cancellationToken: cancellationToken, fileName: "git", timeout: TimeSpan.FromMinutes(minutes: 5)).ConfigureAwait(continueOnCapturedContext: false);
+        var add = await ChildProcess.RunAsync(
+            arguments: ["-C", checkout, "worktree", "add", "-b", name, "--", path, (baseRef ?? "HEAD")],
+            cancellationToken: cancellationToken,
+            fileName: "git",
+            timeout: TimeSpan.FromMinutes(minutes: 5)
+        ).ConfigureAwait(continueOnCapturedContext: false);
 
         if (add.ExitCode != 0) { return (null, $"git worktree add exited {add.ExitCode}: {add.Stderr.Trim()}"); }
         // Keep setup's progress off the caller's JSON or MCP stream.

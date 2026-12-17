@@ -89,8 +89,8 @@ public static class FormatSources {
 
         return selected;
     }
-    // Every formattable file under `root` outside opted-out subtrees, or null when `root` does not exist (already reported).
-    public static List<string>? Enumerate(string root) {
+    // Every formattable file under `roots` outside opted-out subtrees, or null when a root does not exist (already reported).
+    public static List<string>? Enumerate(IReadOnlyList<string> roots) {
         var optOutCache = new Dictionary<string, bool>(comparer: StringComparer.OrdinalIgnoreCase);
 
         return FileWalk.Enumerate(
@@ -100,10 +100,12 @@ public static class FormatSources {
             ) && !IsGenerated(fullPath: path)),
             exclude: [.. FormatOnlyPruned.Select(selector: static name => new CliGlob(glob: name))],
             include: [],
-            roots: [root],
+            roots: roots,
             verb: "format"
         );
     }
+    // Every formattable file under `root` outside opted-out subtrees, or null when `root` does not exist (already reported).
+    public static List<string>? Enumerate(string root) => Enumerate(roots: [root]);
 
     internal static bool IsOptedOut(string path, Dictionary<string, bool>? cache) {
         var directory = Path.GetDirectoryName(path: Path.GetFullPath(path: path));

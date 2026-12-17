@@ -111,6 +111,10 @@ public static partial class TestCommand {
             jsonOption,
         };
 
+        _ = command.Examples(
+            "puck test worlds/debug/auction-tests.puck --plan",
+            "puck test worlds/debug/auction-tests.puck --filter \"*highest*\""
+        );
         command.Detail(detail: """
             A path names proofs of three kinds, and every path's proofs run as one set, under one build of Puck.World (or
             --world-artifact) and one scheduler that starts at most --jobs World processes at once, at most --gpu-jobs

@@ -24,8 +24,9 @@ half of these rules on every command, with no exemptions.
    abbreviation, and one job has one verb. Related operations form one verb with
    subcommands, such as `pull-request format` and `pull-request submit-format`.
    A command with subcommands takes no positional argument of its own.
-3. **Options use the GNU long form.** Every option is `--kebab-case`, and the only
-   short alias is help's `-h`/`-?`. One spelling means one thing on every verb
+3. **Options use the GNU long form.** Every option has a `--kebab-case` spelling.
+   Help accepts `-h` and `-?`. The compiler accepts `-o` and `--out` for `--output`.
+   One spelling means one thing on every verb
    that has it: `--check` is the only dry mode (write nothing, exit 1 on drift),
    `--json` switches results to one JSON object per line, `--output` names the one
    path a verb writes (never a positional argument), and `--configuration`, `--jobs`, `--timeout-seconds`
@@ -34,8 +35,8 @@ half of these rules on every command, with no exemptions.
    outside its bounds is a usage error naming the option. A name a verb records (a holder, a lane, a
    symbol) refuses a blank value, contradictory options refuse each other (`CliOptions.Exclusive`), and a
    program a verb runs (`puck lease`) follows a literal `--`. A verb that mirrors a named external tool keeps
-   that tool's short flags and mode names: `search` is ripgrep-shaped, so it keeps
-   ripgrep's short flags and its `--files` list mode.
+   selected short flags and mode names. For example, `search` keeps ripgrep's
+   `--files` list mode. Its own `-s` and `-M` are described under search.
 4. **Canonical output has no style options.** A formatter or generator writes one
    output. `puck format` and the language server print `.puck` source in the same
    single layout.
@@ -49,8 +50,9 @@ half of these rules on every command, with no exemptions.
    `CliExit.Empty`: a refusal when the caller named it, a notice on standard error
    when it is the verb's own default, never a silent pass.
 6. **Help is layered.** The root listing is alphabetical and gives each verb one
-   imperative sentence. A verb's own `--help` carries its detail: modes, exit
-   codes, and examples.
+   imperative sentence. A verb's own `--help` carries its leading working
+   examples (`CliHelp.Examples`, printed before `Usage:`) and its detail: modes,
+   exit codes, and examples.
 7. **Paths resolve against the working directory.** A relative argument resolves
    against the working directory, printed paths use forward slashes, and a verb
    writes into the working directory only when told to. The repository a verb acts
@@ -157,12 +159,20 @@ This project is a **first-class member of `Puck.slnx`** and joins the full root 
 analyzers, code-metric ceilings, doc generation, committed `packages.lock.json`).
 
 **One parser, one grammar.** `-h`/`--help` answers on the root and on every verb
-and sub-verb; option spellings are exact. A usage error—no verb, an unknown
-verb or option, a missing required option, an option-looking token where a value
-belongs—prints the parse errors and `Run 'puck <verb> --help' for usage.` on
-stderr and exits 2. Output is UTF-8 on both streams regardless of the host
-console's code page, so a non-ASCII source line survives being captured to a
-file.
+and sub-verb; option spellings are exact. A retired verb or sub-verb
+(`PuckRetiredVerbs`) is refused with its current command, or a removal notice
+when there is no replacement. For example, `puck docs links` points to
+`puck docs check`. A renamed group keeps a subcommand that still exists, so
+`puck world release status` points to `puck deployment status`. An unknown
+command gets one diagnosis at the first bad name, before parsing its operands.
+A usage error—no verb, an unknown verb or option, a missing required option, an
+option-looking token where a value belongs—prints the parse errors (including
+nearest-match or foreign-option guidance from `CliGuidance` when applicable; a
+near match is within one edit per three typed letters, and a short option's other
+case is never offered, because `-S` and `-s` are different options) and
+`Run 'puck <verb> --help' for usage.` on stderr and exits 2. Output is UTF-8 on
+both streams regardless of the host console's code page, so a non-ASCII source
+line survives being captured to a file.
 
 **Path resolution is uniform.** Every verb resolves a relative path against the
 **working directory**; an absolute path is used as given. (`scan` anchors its
@@ -3028,6 +3038,16 @@ package's type, a permission scope) is noted, not failed. Lowercase heads
 last segment (`Matches(...).Count`), a one-letter head and an all-capital
 segment longer than three characters are not read as names.
 
+Every `puck …` code span outside a fence, and every fenced line that runs
+`puck` (after an optional `$`, `>` or `PS>` prompt), must name a live command,
+so a renamed verb cannot linger in the text agents learn commands from. The
+verb path up to the first operand, option or placeholder must resolve in the
+command tree (`puck test <path>` judges only `test`). A retired command
+(`PuckRetiredVerbs`) fails with its replacement, except in a paragraph that also
+spans the replacement, where the page explains the rename; a fenced example
+never keeps one. Only the complete `puck` tree judges commands; `puck azure`
+runs this check in a root of its own, which skips it.
+
 Rot markers fail the run, each read from current state with nothing recorded:
 
 - a date, ISO or a month and a day, unless the code spells it in a string
@@ -3117,36 +3137,57 @@ reported against it.
 
 ## `puck search`—content search
 
-A ripgrep-shaped CLI over a non-backtracking symbolic-derivatives regex engine:
-linear-time, leftmost-longest, with intersection (`&`), complement (`~(...)`),
-and lookaround; no backreferences. `_` is any character including newline.
+A ripgrep-shaped CLI over a non-backtracking symbolic-derivatives regex engine
+(Resharp): linear-time, leftmost-longest, with intersection (`&`), complement
+(`~(...)`), and lookaround; no backreferences. `_` is any character including
+newline. Patterns Resharp rejects (such as lookarounds inside unions,
+unconstrained `\b`, or backreferences) switch the whole query to .NET regex.
+The notice on standard error names the engine and the reason. In .NET mode
+`_`, `&` and `~` are literal, each `-e` has its own capture numbers, and each
+match has a five-second timeout. Invalid syntax exits 2 and suggests
+`-F` / `--fixed-strings`. As in rg, alternation is `A|B` and `\|` is a literal
+bar. A search that finds nothing for a pattern written with grep's `\|` names
+the alternation on standard error and still exits 1.
 
 ```text
 puck search <pattern> [path ...]        content search (default path: cwd)
+puck search -e <pattern> [-e <pattern> ...] [path ...]
+puck search -F -e --output -g "*.cs" src/Puck.Cli.Worlds
+puck search --files [path ...]          list searched files without a pattern
 ```
 
-`puck search --help` prints every flag. The ones that change what a result means are
-`-F` (a literal pattern), `-s` (span mode: whole-file text, line ranges printed),
-`-M` (the result cap; 250 by default and silent when reached, 0 for unlimited),
-`--files` (the files the walk would read) and a literal `--` before a pattern that
-starts with `-`.
+`puck search --help` prints every flag and leading examples. Supported
+ripgrep/grep flags include `-e`/`--regexp` (repeatable), `-m`/`--max-count`,
+`-w`/`--word-regexp`, `-o`/`--only-matching`, `-v`/`--invert-match`,
+`-F`/`--fixed-strings`, `-i`/`--ignore-case`, `-c`/`--count`,
+`-l`/`--files-with-matches`, `-A`/`-B`/`-C` context, `-q`/`--quiet`,
+`--files`, and `-g`/`--glob`. Each `-e` consumes one pattern, even if it
+starts with a dash. All positional arguments then name paths. A literal
+`--` ends option parsing. `-m` limits matching lines per file (zero selects
+nothing). `-o` prints each nonempty match on the selected lines.
 
-Exit codes: **0** matched, **1** no match, **2** usage/pattern error (the
-engine's own parse message is printed verbatim). A path argument that names
-nothing on disk is one of those usage errors—every bad path is reported before
-the run gives up, so a typo cannot pass for "no match". The walk is `FileWalk`,
-the one walk every tree-walking verb shares: inside a git work tree it reads
-git's view of the tree (`git ls-files --cached --others --exclude-standard`),
-so ignored scratch snapshots, build output and the duplicate checkouts under
-`.claude/worktrees` never answer as live code. Outside a work tree, or under a
-root git ignores, it walks the disk and skips `FileWalk.SkipDirectories`, agent
-worktrees and directory links; the help prints that list. Binary files are
-skipped too, and naming an ignored directory or a file searches it anyway.
-`format` alone also skips the quarantined `experimental/` trees, which every
-reading verb still searches. The full flag, glob, and engine-semantics
-reference—including the leftmost-longest and complement gotchas—lives in the
-`content-search` skill (`puck search --help`), which drives
-every content search in this repo through the checkout's own `puck search` build.
+Puck's `-s`/`--span` prints line ranges over whole-file text, and `-m` then
+counts spans. `-M`/`--max-results` limits the total matching lines, spans,
+`-o` matches or `-l` files to 250 by default. Truncation is reported on
+standard error. Use `-M 0` for unlimited output. Counts and `--files` listings
+are uncapped. `--not` excludes files or directories by glob.
+
+Exit codes: **0** matched, **1** no match, **2** usage/pattern error (or a
+file/directory that could not be read or searched). Path arguments expand
+wildcard globs (`*`, `?`, `**`) in-process. Quote globs so Puck expands them
+on every shell. A path or glob that names or matches nothing exits 2
+before searching so a typo cannot pass for "no match". Globs (`-g`, `--not`, and
+path globs) support `*`, `?`, and `**/` (matching zero or more directories). The
+walk is `FileWalk`, the one walk every tree-walking verb shares: inside a git
+work tree it reads git's view of the tree (`git ls-files --cached --others
+--exclude-standard`), so ignored scratch snapshots, build output and the
+duplicate checkouts under `.claude/worktrees` never answer as live code. Outside
+a work tree, or under a root git ignores, it walks the disk and skips
+`FileWalk.SkipDirectories`, agent worktrees and directory links; the help prints
+that list. Globs select files and directories within that walk. Name an ignored
+file or directory explicitly to include it. Search skips files with a NUL in the
+first 4 KiB even when named. The `format`, `lint` and `migrate` walks also skip
+quarantined `experimental/` trees.
 
 ---
 
@@ -4240,6 +4281,7 @@ puck library <terms…>                   the declarations every term finds in a
 puck library <terms…> --in <dir>        search another package's sources (walked as `puck search` walks)
 puck library <terms…> --limit 50        print more than the default 20
 puck library <terms…> --json            one object per match: kind, name, signature, path, line, summary
+puck library -- reference               query the word "reference" (library reference was the generator)
 puck generate library                   write docs/reference/standard-library.md
 puck generate library --check           regenerate in memory and compare; exit 1 naming the first differing line
 ```
@@ -4364,8 +4406,8 @@ The offline reads of a creation: `stats`, `shape` and `preview`. The sculpting l
 `Puck.World.Authoring`'s README: `CreationBuilder`/`StateHoisting`/`SculptPatch`/`ICreationSculpt`)
 is reached through the in-engine `creation.sculpt(s)` console verbs.
 
-- `puck creation stats --world <path> [--prototype <id> [--choose <register>=<value>...]]`—with `--choose`, reads the prototype composed with the attachments its look's attachment choices pick when each named `state.body` register holds that whole value (an unnamed one its initial value), printing the composition's identity and the rows it was composed from first; a register no choice reads, or a prototype no look with choices wears, exits 2. Without it, reports a creation's expanded field work, bake groups and encoded program/pose bytes, counts by primitive and blend op, and which shapes use domain ops, onion, twist, bend, rounding, dilate, lift, chamfer, or a panel, plus palette slot usage, named flare/shear/bumps/erode/cells shapes, each part's shapes, and for an animated creation a rig line (drivers, clips, effectors, terms, moving slots, reach and reads) with each moving slot's writers. It builds unit-scale static and pooled rest geometry through the live stampers and lists the global step scale plus every non-unit field-scope clamp, its instance/instruction range, and how many shapes share it, then each program's segments (rigid ones counted). Animated prototypes use the pooled path. Text-bearing prototypes report clamp inspection unavailable because the offline command has no resolved font atlas; inspect `world.budget` in the render host. Field bounds are not measured GPU-time or march-count multipliers. Defaults to every prototype carrying a creation document; a geometry inspection failure exits 1, and a file that does not load exits 2.
-- `puck creation shape --world <path> --prototype <id> [--shape <name>...]`—the offline twin of the in-engine `creation.shape`: one line per shape (every shape, or the named ones in the order named) with its authored type, profile, lift, scale and facets, `lowered=` the instructions the renderer emits for the shape alone, `distance=exact`, `bound gain=<g>` (the field is at least `g` times the distance: a non-uniform `Scale` or the superellipsoid gauge) or `uncertified` (a warp, field op, path or sweep), `step=` the march clamp a warp or blend bakes, `cpu=` whether the fixed-point evaluator interprets it as the renderer draws it (the render reading the mesh audit measures a bake against; a regular polygon is the one lowering it refuses), `contact=` what deterministic contact makes of it on a solid placement, and `contact-omits=` the instructions contact drops, under a summary line counting each verdict. It reads the creation canonical and in the engine frame, as a boot composes it. Exit codes: 0 read, 2 a file that did not load or an unknown prototype or shape name.
+- `puck creation stats [<world> | --world <path>] [--prototype <id> [--choose <register>=<value>...]]`—with `--choose`, reads the prototype composed with the attachments its look's attachment choices pick when each named `state.body` register holds that whole value (an unnamed one its initial value), printing the composition's identity and the rows it was composed from first; a register no choice reads, or a prototype no look with choices wears, exits 2. Without it, reports a creation's expanded field work, bake groups and encoded program/pose bytes, counts by primitive and blend op, and which shapes use domain ops, onion, twist, bend, rounding, dilate, lift, chamfer, or a panel, plus palette slot usage, named flare/shear/bumps/erode/cells shapes, each part's shapes, and for an animated creation a rig line (drivers, clips, effectors, terms, moving slots, reach and reads) with each moving slot's writers. It builds unit-scale static and pooled rest geometry through the live stampers and lists the global step scale plus every non-unit field-scope clamp, its instance/instruction range, and how many shapes share it, then each program's segments (rigid ones counted). Animated prototypes use the pooled path. Text-bearing prototypes report clamp inspection unavailable because the offline command has no resolved font atlas; inspect `world.budget` in the render host. Field bounds are not measured GPU-time or march-count multipliers. Defaults to every prototype carrying a creation document; a geometry inspection failure exits 1, and a file that does not load exits 2.
+- `puck creation shape [<world> | --world <path>] --prototype <id> [--shape <name>...]`—the offline twin of the in-engine `creation.shape`: one line per shape (every shape, or the named ones in the order named) with its authored type, profile, lift, scale and facets, `lowered=` the instructions the renderer emits for the shape alone, `distance=exact`, `bound gain=<g>` (the field is at least `g` times the distance: a non-uniform `Scale` or the superellipsoid gauge) or `uncertified` (a warp, field op, path or sweep), `step=` the march clamp a warp or blend bakes, `cpu=` whether the fixed-point evaluator interprets it as the renderer draws it (the render reading the mesh audit measures a bake against; a regular polygon is the one lowering it refuses), `contact=` what deterministic contact makes of it on a solid placement, and `contact-omits=` the instructions contact drops, under a summary line counting each verdict. It reads the creation canonical and in the engine frame, as a boot composes it. Exit codes: 0 read, 2 a file that did not load or an unknown prototype or shape name.
 
 `creation stats` also constructs the whole world's deterministic contact field
 through the runtime builder, including solid placements and screens. This runs
@@ -4375,7 +4417,7 @@ the unsupported operation, including residual nonuniform `Scale`. Non-solid
 placements and unplaced prototypes need no contact representation. Acceptance
 does not imply render/contact parity: presentation-only facets remain omitted.
 
-`puck creation preview --world <path> --prototype <id> --output <dir> [--views
+`puck creation preview [<world> | --world <path>] --prototype <id> --output <dir> [--views
 <list>] [--size WxH] [--shading smooth|flat] [--open-edges false] [--level
 <n>] [--wait <seconds>]` draws a creation from many sides with no device, so a
 sculpting lane sees a change before a windowed batch. Its bake takes the heavy
@@ -4466,7 +4508,7 @@ not load, 2 a usage error.
 
 ## `puck mesh audit`—baked-mesh audit
 
-`puck mesh audit --world <path>` measures every mesh the baked-mesh path stored
+`puck mesh audit [<world> | --world <path>]` measures every mesh the baked-mesh path stored
 for a world against the field each was baked from (`SdfMeshAudit`), and reports
 the defects a bake leaves by group, worst first. The coverage table separates
 ordinary geometry, glyphs, sampled regions and groups containing both. Each
@@ -4547,7 +4589,7 @@ these lines alone, with no bake.
   are printed. Use either stored meshes or `--cpu`, without `--history` or
   `--field-levels`. This is a presentation audit, with the Maths rigid carrier
   as the CPU counterpart of the float shader blend.
-- `--top <n>` clusters a group reports, `--worst <n>` clusters the closing list
+- `--top <n>` clusters a group reports (0 omits per-group clusters), `--worst <n>` clusters the closing list
   reports across every group, and `--images <dir>` writes a PNG of each of
   those: the mesh around the cluster's worst sample from three sides, shading
   normals beside face normals, drawn on the CPU.
@@ -4830,10 +4872,14 @@ puck embed probe <path> <text> [--space <name>] [--top <n>] [--provider <install
 puck embed cluster <input> --clusters <n> [--space <name>] [--epochs <n>] [--seed <n>] [--fork] [--batch-size <n>] [--peak-step <x>] [--finalization <mode>] [--slow-half-life <epochs>] [--puck-table <name>]
 puck eval <source.puck> <expression>
 puck symbol <source.puck> <name> [--uses] [--root <directory>] [--not <glob>...] [--json] [--quiet]
-puck lint <path> [--strict] [--json]
+puck lint <path>... [--strict] [--json]
 puck lsp
 puck migrate <name> <path> [--check] [--keep]
 ```
+
+`puck compile` accepts `-o` and `--out` as aliases for `--output`. With several
+sources, omit the output option to write each document beside its source.
+Every compile validates. Use `puck lint` to check without writing.
 
 `eval` reads the source's top-level `let`s, functions and library imports.
 It prints a standalone Puck value, including records and lists.
@@ -4924,7 +4970,7 @@ rules' budget (`WorldRuleTimePricing`), each module instance's summed lines, and
 the costliest `<lines>` lines, ordered by their time on the device admission
 holds to the budget, with that time, their check and firing units and how each is
 priced. With `--rule-calibration <file>` the sheet is priced as though every
-device carried that calibration (the JSON `puck bench rules --output` writes),
+device carried that calibration (the JSON `puck bench calibrate rules --output` writes),
 which reads what admission would say before the figures are authored. A world its
 work alone refuses is priced too.
 
@@ -5103,15 +5149,15 @@ the conventions `.editorconfig` cannot express, each file parsed and written
 once.
 
 ```text
-puck format [<root=.>] [--check] [--allow-unchecked] [--configuration <name=Release>]
+puck format [<paths=.>...] [--check] [--allow-unchecked] [--configuration <name=Release>]
             [--only attr-order,member-spacing,member-order,null-pattern,string-merge,
                     paren-clarity,init-order,trailing-comma,decl-spacing,literal-var,
                     named-args,puck]
 puck format --file-list <json-array-of-paths> [--check] [--allow-unchecked] [--configuration <name>] [--only <passes>]
 ```
 
-`<root>` is a directory or a single source, resolved against the working
-directory. The walk takes every `.cs` and `.puck` file under it that the shared
+`<paths>` are one or more directories, files, or wildcard globs, resolved against the working
+directory. The walk takes every `.cs` and `.puck` file under them that the shared
 `FileWalk` admits (git's view of the tree, so nothing ignored), skips the
 quarantined `experimental` trees, and skips any subtree carrying a `.noformat`
 marker file (such as spelling-equivalence fixtures that must keep alternate
@@ -5121,7 +5167,7 @@ whether the walk, a `--file-list` or `puck pull-request format` names it.
 
 `--file-list` takes the path of a JSON file holding an array of paths, and both
 the file and its entries resolve against the working directory. It replaces
-`<root>`: naming both is a usage error. Every phase, SDK whitespace formatting
+`<paths>`: naming both is a usage error. Every phase, SDK whitespace formatting
 included, is limited to the listed paths, and an empty array selects nothing.
 A missing path, a path that is neither `.cs` nor `.puck`, parent traversal, and
 a symbolic link are errors. The full owning project still supplies semantic
@@ -5815,7 +5861,7 @@ can be found. The authoritative asset map and variant rationale live in
 
 ## puck lease—shared machine work
 
-Run `puck lease gpu --holder <lane> [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable receives the remaining argument vector without shell expansion. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
+Run `puck lease gpu [--holder <lane>] [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). `--holder` defaults to `--lane` or the checkout directory name (`CliLease.LaneOf`). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable receives the remaining argument vector without shell expansion. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
 
 The GPU lease is shared with other admitted device holders unless `--exclusive` (a timing leg) keeps it to itself; the same disk, CPU and device admission applies to every holder. Full CPU-heavy suites still take the heavy lease too. A verb that starts a device World takes this same lease through its World launch, nesting under a `puck lease gpu` it runs beneath.
 
@@ -5934,9 +5980,9 @@ never stops or times out the process; its owner decides that. `puck lease list` 
 (`idle since`).
 A start inside a process that already stands (a World booted by `WorldAdmission.WaitInProcess`, which `bench` and `determinism` use, or a serving test worker's next batch) passes the same admission before it boots. The wait is the same bounded, heartbeat-printing one, and a start the bound refuses fails with `HostAdmissionRefusedException`, which a verb reports as it reports any process that would not start. Every World joins a job the operating system ends with the CLI on Windows, so a killed verb leaves no World running.
 
-### `puck lease list`—who holds what and who waits
+### `puck lease list` / `puck lease status`—who holds what and who waits
 
-Run `puck lease list` to inspect the shared lease directory. It prunes unlocked
+Run `puck lease list` or `puck lease status` to inspect the shared lease directory. It prunes unlocked
 holder metadata for every resource under that resource's exclusive guard; a live
 guard is never removed, and the persistent guard file stays in place. The OS
 releases a dead process's lock, so the next waiter acquires it without waiting
@@ -6048,7 +6094,7 @@ Exit codes: 0 done, 2 refused (an interval or window below 1), 130 cancelled.
 
 ### `puck lease quiet`—a settle window
 
-Run `puck lease quiet --holder <lane> [--lane <lane>] [--wait <seconds>] [--settle <seconds>] -- <executable> <arguments...>` to reserve a priority measurement window. Once a quiet ticket is queued, **no root grant is issued**: only the reservation's own drains and acquisitions nested under a live holder (any holder, the quiet owner included) are granted, so a holder's own descendants still finish. `CliLease.TryAcquire` is the single grant door; its short `admission.guard` lock also serializes ticket registration, closing the check/grant race. Current holders finish without being stopped; later root grants wait and say they are waiting for the measurement window. Ordinary work keeps its lane rotation.
+Run `puck lease quiet [--holder <lane>] [--lane <lane>] [--wait <seconds>] [--settle <seconds>] -- <executable> <arguments...>` to reserve a priority measurement window. Once a quiet ticket is queued, **no root grant is issued**: only the reservation's own drains and acquisitions nested under a live holder (any holder, the quiet owner included) are granted, so a holder's own descendants still finish. `CliLease.TryAcquire` is the single grant door; its short `admission.guard` lock also serializes ticket registration, closing the check/grant race. Current holders finish without being stopped; later root grants wait and say they are waiting for the measurement window. Ordinary work keeps its lane rotation.
 
 The reservation drains and holds `heavy`, `build` and `gpu`, then samples the same readings [`puck lease load`](#puck-lease-loadthe-load-admission-judges) prints until the machine stays idle for `--settle` seconds (default 30; zero explicitly skips settling). Idle means no GPU work, no other heavy test run and host capacity. `--wait` bounds acquisition in total, including a current holder that does not finish, by default `CliLease.QuietWait` (ten minutes, short because a queued reservation holds every other lane's new grants back); the settling bound is `--wait` plus `--settle`, starting after the sampler
 collects its initial CPU window. Thus `--wait` bounds only the extra wait for
@@ -6108,24 +6154,34 @@ through the Operator MCP tools (`puck_agents`, `puck_agent_start`, `puck_agent_r
 
 Every run name must be 1–80 ASCII letters, digits, `-`, `_`, or `.`, starting
 with an ASCII letter or digit (`AgentRunStore.IsValidId`). A run directory holds
-`run.json`; on request, `relay.json` naming the successor; and, when a relay
-is held there, `relay.held.json` saying why. A replacement request archives
-the pair as `relay.<n>.json` and `relay.<n>.held.json`, numbered from 1.
-Each 1-based turn `<n>` has
-`turn-<n>.prompt.md`, `turn-<n>.json` (launch record), `turn-<n>.process.json`,
-`turn-<n>.heartbeat` (updated in place), `turn-<n>.end.json`, `turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and
-`turn-<n>.supervisor.log`. The JSON records omit null members. The run and
-turn records use staged atomic publication (`AtomicFile`, no overwrite). The launcher
-writes `run.json`, `turn-<n>.json`, and (if spawning the supervisor throws)
-`turn-<n>.end.json` (`not-started`); the supervisor writes
-`turn-<n>.process.json` and `turn-<n>.end.json` (`exited`, `timed-out`, or
-`not-started`; an ended turn also records `endCommit`, the worktree's `HEAD`
-when it ended); `stop` writes `turn-<n>.end.json` (`stopped`) if none exists
-yet. Prompts are created directly with `FileMode.CreateNew` (preventing
-concurrent double-launch of the same turn), and event, stderr, and supervisor
-logs are appended streams (each stdout line flushed as it arrives; readers parse
-only complete newline-terminated lines). Prompts, extra arguments, and full
-supervisor command lines are retained in the shared store.
+`run.json`; on request, `relay.json` naming the successor; when a relay is
+held there, `relay.held.json` saying why; and, once a turn has ended on a
+recorded commit, `change.json` (`AgentChangeRecord`: the commits and changed
+lines from the run's base to that commit, kept because such a range never
+changes). A replacement request archives the pair as
+`relay.<n>.json` and `relay.<n>.held.json`, numbered from 1.
+
+Each 1-based turn `<n>` has `turn-<n>.json` (the claim: launch time, session
+continued and time limit), `turn-<n>.prompt.md`, `turn-<n>.supervisor.json`,
+`turn-<n>.process.json`, `turn-<n>.summary.json`, `turn-<n>.end.json`,
+`turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and `turn-<n>.supervisor.log`.
+The JSON records omit null members and name states and reasons by their wire
+names (`AgentEndReason`, `AgentHoldReason`). A torn record, a missing required
+field or an unknown enum value makes the record read as absent. A run's id
+must match its directory name. Each record has one writer and is published
+whole with `AtomicFile`. The launcher writes `run.json`, claims the turn by
+writing `turn-<n>.json` exclusively (so two launchers of one turn cannot both
+proceed), then the prompt; the short-lived launch process writes
+`turn-<n>.supervisor.json` (the supervisor's PID, UTC start ticks, whether it
+detached, and the pinned CLI source key or direct build revision). The supervisor writes
+`turn-<n>.process.json`, republishes `turn-<n>.summary.json`
+(`AgentTurnSummary`) and writes `turn-<n>.end.json` (`exited`, `timed-out` or
+`not-started`). `stop` writes `turn-<n>.end.json` (`stopped`), and a launch
+whose supervisor never started writes `not-started`, each if none exists yet.
+Every end records `endCommit`, the worktree's `HEAD` when it ended. Event,
+stderr and supervisor logs are appended streams (each stdout line flushed as it
+arrives; readers parse only complete newline-terminated lines). Prompts, extra
+arguments and full supervisor command lines are retained in the shared store.
 
 The supervisor always delivers the prompt to the peer CLI on standard input
 (using `--brief <file>` or `--brief -` avoids the caller's shell command-line
@@ -6155,10 +6211,11 @@ each CLI's event stream:
   `status: "SUCCESS"`.
 
 Each turn runs inside a supervisor process (`AgentSupervisor`), launched via the
-hidden internal command `puck agents supervise <id> --turn <n> --store <root>
-[--session <id>] [--timeout-minutes <minutes>]` (internal use only). A short-lived launcher
-starts the supervisor and records its PID and start time. The supervisor pins
-the same immutable CLI build independently for the lifetime of the turn.
+hidden internal command `puck agents supervise <id> --turn <n> --store <root>`.
+The turn's claim holds its session and time limit. A short-lived launcher
+starts the supervisor and records its PID and start time. The caller holds
+its immutable build until the supervisor has pinned that build and opened
+its own log. The supervisor keeps its pin for the lifetime of the turn.
 
 On Windows, `DetachedProcess` asks to break away from the caller's job. On
 access denial it retries inside the job and records `detached: false`.
@@ -6172,20 +6229,35 @@ command returns, the Operator running outside it can launch detached runs.
 `--wait` keeps a shell command alive for its wait.
 
 Turns run without a time limit unless the caller supplies `--timeout-minutes`.
-The supervisor writes a heartbeat every 30 seconds. After the CLI emits its
+The limit includes prompt delivery, even when the CLI stalls before reading stdin.
+The supervisor folds each event into the turn's summary as it arrives and
+republishes it at most every 5 seconds while events arrive and every 30 seconds
+regardless (`AgentSupervisor.Publish`, `AgentSupervisor.Heartbeat`): the
+summary holds the reading so far, the byte offset it covers, when the latest
+line arrived and when it was written (the heartbeat). A reader resumes from the
+summary and folds only the complete lines after its offset
+(`AgentEventStream.Fold`), so reading a turn costs the same at its twentieth
+hour as at its first minute; without a summary it folds the whole stream. The
+final summary is published before the end record. After the CLI emits its
 end-of-turn event it has 60 seconds to exit. If still alive, the supervisor
 ends its process tree and records `exited`, so the event still decides
 success. The separate turn timeout can expire first.
 
-`AgentRunStore.LastTurn` counts consecutive prompts starting at turn 1.
-The latest turn has one of seven states (`AgentRuns.States`).
+Every time the state derivation compares comes from the records, measured on
+the caller's injected clock (`TimeProvider`); no file time is read.
+`AgentRunStore.LastTurn` counts consecutive turn claims starting at turn 1.
+The latest turn has one of seven states (`AgentRunState`).
 
-- **`running`** requires no end record. A heartbeat less than 90 seconds old
-  suffices even inside a sandbox that hides the process. Otherwise the reader
-  checks the recorded supervisor PID and UTC start ticks. Without a launch
-  record it checks the recorded agent process instead. With neither record
-  the launch has two minutes from the prompt's write time, or from run
-  creation while no prompt exists (`turn: 0`).
+- **`running`** requires no end record. A summary written less than 90 seconds
+  ago (`AgentRuns.HeartbeatFresh`) suffices even inside a sandbox that hides
+  the process. Otherwise the reader checks the recorded supervisor PID and UTC
+  start ticks and then the recorded agent process. Either live process suffices.
+  On Windows the supervisor also holds its log open for writing. This keeps
+  the turn visible if the sandbox hides both processes and the supervisor
+  cannot publish its summary.
+  With neither record the launch has two minutes from the turn's
+  claim (`AgentRuns.LaunchGrace`), or from run creation while no turn is
+  claimed (`turn: 0`).
 - **`succeeded`** requires `exited` and a successful CLI end event, regardless
   of the numeric exit code.
 - **`exhausted`** means an unsuccessful exit with evidence that the provider
@@ -6219,11 +6291,15 @@ holder—`gpuMemoryUsedGb` is null and omitted from text if the meter exceeds
 inside a git repository, `runs` reports `store` and `running` summaries (`id`,
 `"cli"`, `worktree`, `machine`); outside a repository `runs` is omitted.
 
-In `--json` output, an absent CLI has `{name, product, installed: false}`; an
-installed CLI adds `path`, optional `version`, nullable `signedIn`, optional
-`models` (`slug`, `name`, `efforts`, `defaultEffort`), and optional `default`
-(`family`, `model`, `effort` resolved from `.agents/puck-agents.json` for the
-current checkout, also shown in text as `; repository default ...`).
+In `--json` output (`AgentProbeReport`), each CLI has `name`, `product`,
+`installed`, `path`, `version`, `signedIn`, `models` (`slug`, `name`,
+`efforts`, `defaultEffort`) and `default`, each null where it does not apply
+(an absent CLI has only its name, product and `installed: false`). `default`
+gives `family`, `model` and `effort` resolved from `.agents/puck-agents.json`
+for the current checkout, shown in text as `; repository default ...`; a
+defaults file that cannot be read gives `error` instead, shown as
+`; repository default unreadable: ...`, and refuses any run that would take a
+default from it.
 Exit codes: **0** printed; **2** refused (an unknown `--cli`).
 
 ### `puck agents start`—start a run
@@ -6239,20 +6315,22 @@ with `--wait`.
   there, it becomes `baseCommit`; otherwise `baseCommit` is null.
 - `--new-worktree <name>` (valid `AgentRunStore.IsValidId`) creates a worktree
   under the main checkout's `.claude/worktrees/<name>` on a new branch `<name>`
-  from `--base` (default `HEAD`; `--base` is ignored without `--new-worktree`),
-  refuses an existing directory, gives `git worktree add` 5 minutes, and runs
-  `puck setup` before `StartAsync` validates `--cli`, executable presence, blank
-  prompt, or `--name`; failures after `git worktree add` do not roll back the
-  created worktree or branch. Setup diagnostics go to standard error.
+  from `--base` (default `HEAD`; `--base` requires `--new-worktree`),
+  refuses an existing directory, validates `--cli`, executable presence, blank
+  prompt and `--name` before `git worktree add` runs, gives `git worktree add`
+  5 minutes, and runs `puck setup`; failures after `git worktree add` (such as
+  `puck setup` or default resolution) do not roll back the created worktree or
+  branch. Setup diagnostics go to standard error.
 - `--brief` (`-` for stdin) and `--prompt` are mutually exclusive (one required;
   whitespace-only prompts are refused). `--name` defaults to
   `<canonical-cli>-yyyyMMdd-HHmmss` in UTC (suffixed `-2`, `-3`, … on collision;
   an explicit duplicate is refused). `StartAsync` checks executable presence on
   `PATH` (not sign-in) and resolves any unset `--model` or `--effort` from
-  `.agents/puck-agents.json` (refusing if a configured family matches no listed
-  model).
-- `--timeout-minutes` (1–71582 minutes, unlimited when unset) starts after the
-  supervisor writes and closes the CLI's stdin.
+  `.agents/puck-agents.json` (refusing if the file cannot be read, if a
+  configured family matches no listed model, or if the CLI could not list its
+  models, naming which).
+- `--timeout-minutes` (1–71582 minutes, unlimited when unset) includes prompt
+  delivery, even if the CLI stalls before reading stdin.
 - Every argument after the literal `--` goes to the CLI verbatim on every turn,
   including options such as `--add-dir "two words"`. Codex receives them before
   its trailing `-`. Put Puck options before the separator.
@@ -6286,7 +6364,7 @@ the baton.
 
 `AgentRuns.RelayAsync` accepts a single successor. A new request for an
 already ended turn fires immediately regardless of the outcome. During a
-turn the supervisor evaluates the queued request through `FireRelayAsync`
+turn the supervisor evaluates the queued request through `AgentRuns.SettleAsync`
 after the turn ends and the turn job closes. `stop`, and a launch whose
 supervisor never starts, evaluate it in the supervisor's place. A queued
 request no supervisor reached (its leg `lost`) still shows as waiting until
@@ -6301,7 +6379,9 @@ a new request settles it first.
   The baton flags the interruption.
 - A next leg refused before it is created (its worktree gone, its default
   unresolvable) holds the request as `not-started`. A next leg whose
-  supervisor never starts reads `failed` and holds its own plan leg.
+  supervisor never starts reads `failed` and holds its own plan leg. If
+  another run took the queued name, the request holds as `not-started`.
+  Only a run that points back to the source counts as its successor.
 
 The next leg starts a fresh session. Its first prompt (the baton) names the
 leg's number and its own run id and gives it ownership of the work. It holds
@@ -6326,8 +6406,9 @@ The reasons are `converged` (the leg made no commit and succeeded),
 request or an existing successor rules out a second request.
 
 The command prints the source status and exits **0** on acceptance. With
-`--wait` it waits for the source turn, allows up to two minutes for the next
-run to launch, then waits for that run's first turn and prints its status.
+`--wait` it waits for the source turn, allows up to two minutes
+(`AgentRuns.NextLegLaunch`) for the next run to launch (`AgentRuns.NextLegAsync`),
+then waits for that run's first turn and prints its status.
 If the relay is held it prints the source status and stops waiting.
 Exit **0** means that turn succeeded, **1** means it did not succeed or the
 next run did not launch, and **2** means refusal, including a duplicate
@@ -6337,14 +6418,19 @@ request, an unavailable CLI or a taken name.
 
 `puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>]
 [--wait] [--json]` launches the next turn in the first session id recorded
-across prior turns once the latest turn is no longer `running`. It inherits
+across prior turns once the latest turn ends and its relay is idle. If the
+turn has ended with a queued request, `send` settles it first, including
+starting the successor when due. A running leg or another leg's pending
+hand-off prevents continuation. An earlier session can resume once the
+chain finishes. While it runs, a new hand-off from another leg is refused.
+Independent runs started in the same directory can still overlap. A new turn inherits
 `model`, `effort`, and `extra` from `run.json`, while `--timeout-minutes` (minimum `1`
 minute) is per-turn and defaults to unlimited when omitted.
 
 Exit codes: **0** sent (with `--wait`: turn `succeeded`); **1** with `--wait`,
 turn ended without succeeding; **3** if `--wait` is cancelled while still
 running; **2** refused (outside a git repository, unknown `<id>`, empty or
-unreadable prompt, latest turn still `running`, no recorded session, concurrent
+unreadable prompt, missing worktree, busy relay, latest turn still `running`, no recorded session, concurrent
 launch on the same turn, or supervisor failed to start).
 
 ### `puck agents status`—inspect a run
@@ -6354,9 +6440,10 @@ parsed event stream, git changes when `baseCommit` is set and the worktree
 directory still exists (`git log --reverse --format=%h%x09%s <baseCommit>..HEAD`
 and `git status --porcelain --untracked-files=normal`), and turn file paths.
 
-- For a running turn, `quietMinutes` measures minutes since the event stream's
-  last write, rounded to tenths. Before the stream exists it counts from
-  launch. It is null when neither time is available or the turn has ended.
+- For a running turn, `quietMinutes` measures minutes since the latest event
+  line the supervisor saw arrive (its summary's `lastEventUtc`), rounded to
+  tenths. Before the first line it counts from the turn's claim. It is null
+  once the turn has ended.
   Text status and list lines show `quiet <n> min` from one minute onward.
   A fresh heartbeat can coexist with a long quiet. The caller judges from
   activity and logs whether to stop a turn. Quiet time never stops it.
@@ -6366,22 +6453,27 @@ and `git status --porcelain --untracked-files=normal`), and turn file paths.
   untracked directory counts as one) and `commits` / `uncommittedFiles` are each
   omitted when absent or when their git call fails.
 - When a turn exits without a terminal event and no error was parsed, `error`
-  includes up to the last three nonempty stderr lines clipped to 400 characters.
+  includes up to the last three nonempty stderr lines clipped to 400 characters,
+  read from the log's last 64 KiB.
 - Text output prints a compact summary (`id`, CLI, `state`, `turn`, `events`,
   optional `session`, commit/uncommitted counts, `worktree`, `last step`,
   `error`, relay chain, commits, and full `message`) and omits `files`, `usage`, `detached`,
   `exitCode`, and timestamps.
-- `--json` writes one JSON object holding `id`, the CLI name (`"cli"`), `state`,
-  `worktree`, `model`, `effort`, `session`, `turn`, `createdUtc`, `machine`,
-  `startedUtc`, `endedUtc`, `exitCode`, `peakCommitGb`, `detached`, `events`,
-  `quietMinutes`, `activity`, `error`, `usage`, `message`, `relayOf` (predecessor id or null),
-  optional `relay`, `commits` (`commit`,
-  `subject`) and `uncommittedFiles`, and `files` (`prompt`, `events`, `stderr`,
-  `supervisor`).
+- `--json` writes one `AgentStatus` object holding `id`, the CLI name
+  (`"cli"`), `state`, `worktree`, `model`, `effort`, `session`, `turn`,
+  `createdUtc`, `machine`, `startedUtc` (the turn's claim), `endedUtc`,
+  `exitCode`, `peakCommitGb`, `detached`, `events`, `quietMinutes`, `activity`,
+  `error`, `usage`, `message` and `relayOf` (predecessor id or null), each
+  written even when null; optional `relay`, `commits` (`commit`, `subject`) and
+  `uncommittedFiles`; and `files` (`prompt`, `events`, `stderr`,
+  `supervisor`). The Operator's output schema for it is exported from the same
+  record (`AgentJson.StatusSchema`).
 - A relay's full status shows `relay.legs` in order from any leg. Each entry
   gives `id`, `"cli"`, `state` and a commit count from its base to its last
   turn's `endCommit`. Without that record the count ends at the next leg's
-  base or `HEAD` for the last leg. An unknown count is null. `relay.next` is null or
+  base or `HEAD` for the last leg. An unknown count is null. A count between
+  two recorded commits is read from Git once and kept in the leg's
+  `change.json`. `relay.next` is null or
   the pending `id` and `"cli"` with `waiting: true`, `onlyIfChanged` (a plan
   leg), the plan's remaining `then` legs, `cycle` and `maxLegs`. `relay.held`
   is the last leg's hold reason or null. `relay.converged` requires multiple
@@ -6394,10 +6486,10 @@ Exit codes: **0** printed; **2** refused (outside a git repository or unknown
 ### `puck agents list`—list every run
 
 `puck agents list [--running] [--json]` lists runs across every worktree of the
-repository, oldest first (by run directory `CreationTimeUtc`). `--running`
+repository, oldest first (by each run record's `createdUtc`). `--running`
 filters to runs whose latest turn is `running`. `--json` writes one JSON object
 per line using brief status. It retains `relayOf`, skips Git, `relay` and
-`files`, omits `message` while running and clips it to 400 characters otherwise.
+`files`, and clips `message` to 400 characters.
 
 Exit codes: **0** printed (an empty store prints nothing); **2** refused
 (outside a git repository).
@@ -6406,8 +6498,8 @@ Exit codes: **0** printed (an empty store prints nothing); **2** refused
 
 `puck agents wait <id> [--seconds <n>] [--json]` polls every 2 seconds,
 following `LastTurn` on each poll, until the latest turn leaves `running`,
-`--seconds` (minimum `1`; unbounded when unset) elapses, or cancellation fires,
-then prints full status. During turn waits, `wait` and `--wait` on `start`,
+`--seconds` (`1` through `4294967`, unbounded when unset, measured on the CLI's clock)
+elapses, or cancellation fires, then prints full status. During turn waits, `wait` and `--wait` on `start`,
 `send` and `relay` print progress to standard error every 30 seconds with
 the run id, turn, event count and latest activity when available. Standard
 output stays available for the result, including with `--json`.
@@ -6429,14 +6521,23 @@ asked for, else `default`, and under its asked effort or `default`. Each
 running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
 `converged`, `sharedWorktree`, `createdUtc` and optional `followedBy`.
 
-- Tokens are each CLI's own counts: Claude Code's per turn, summed, with cache
-  creation and reads as input; Codex's and Antigravity's latest session totals,
-  with reasoning or thinking tokens as output and Antigravity's cache reads as
-  input.
+- A lost turn has no recorded end. Stats use its last heartbeat, or its
+  launch if it never sent one, to estimate duration, overlap and succession.
+- Stats sum Claude Code's per-turn reports and use the latest session report
+  for Codex and Antigravity. Input includes cache reads and Claude Code's
+  cache creation. Each CLI's `output_tokens` already includes reasoning or
+  thinking tokens. A turn without usage leaves the previous counts intact.
 - A run's changes run from its `baseCommit` to its last turn's `endCommit`,
   else to the start of the next run created in its worktree after it ended,
-  else `HEAD` (null when either end is unknown). `followedBy` names that next
-  run and reports that run's own commits and lines changed.
+  else `HEAD` (null when either end is unknown). Whoever records a turn's end
+  (its supervisor, `stop`, a failed launch) keeps the range to its `endCommit`
+  in the run's `change.json` while the worktree and branch still answer, so
+  removing the worktree, deleting the branch or collecting its commits loses
+  nothing, and an ended run's figures cost no Git call on later reports. A
+  range not yet kept is counted once and kept, from the shared repository if
+  its worktree is gone. A missing worktree's `HEAD` stays unknown. Line counts sum additions and deletions
+  from Git's `--numstat`, excluding binary files. `followedBy` names that next run
+  and reports that run's own commits and lines changed.
 - `converged` marks a relay leg that succeeded with zero commits.
   `sharedWorktree` marks a run whose span overlapped another run's in the same
   worktree; Git cannot separate their changes.
@@ -6453,13 +6554,40 @@ Exit codes: **0** printed; **2** refused (outside a git repository).
 
 ### `puck agents stop`—stop a running turn
 
-`puck agents stop <id> [--json]` writes the `stopped` end record (without
-`peakCommitGb`) if the latest turn is `running`, then attempts best-effort
+`puck agents stop <id> [--json]` writes the `stopped` end record (with
+`endCommit`, without `peakCommitGb`) if the latest turn is `running`, then attempts best-effort
 process-tree kills of the supervisor (closing its Windows job object when
 assigned so remaining job members terminate) and the
 recorded agent process (matched by PID and start ticks), and holds a relay
 queued on the turn as `stopped`, so a new `relay` request can replace it. A
 run whose latest turn has already ended is left untouched. Worktree, commits, and logs are kept.
 
+If a sandbox allows the write but hides the processes, the supervisor also
+checks for the stop every five seconds and ends the CLI itself. Status shows
+`stopped` as soon as the record exists. While the processes are still visible
+or the supervisor still writes its log on Windows, `send` and `relay` refuse
+another writer and `prune` keeps the chain. Retry after cleanup.
+
 Exit codes: **0** stopped (or already ended); **2** refused (outside a git
 repository, unknown `<id>` or no turn launched).
+
+### `puck agents prune`—remove ended runs
+
+`puck agents prune --days <n> [--dry-run] [--json]` removes from the run store
+every record and log of the runs whose latest turn ended at least `<n>` days
+ago (`0` through `10675199` days, measured on the CLI's clock). A lost run's age counts
+from its last heartbeat or, without one, its latest turn's claim. A run whose latest turn is `running` is never
+removed. A relay's legs (runs linked by `relayOf`) qualify together. A chain
+with a leg still running or one that ended more recently is kept whole.
+Deletion needs exclusive access to `.prune.lock` while selecting and removing
+runs. On Windows, a supervisor still writing its log keeps the whole chain
+even if a stop has already recorded the end. If a launch, relay, stop or
+another prune holds the store, prune reports
+it busy and removes nothing. A file removal error stops that chain and is
+reported in `failed`. Files already deleted stay deleted.
+`--dry-run` names what would be removed and removes nothing. Worktrees,
+branches and commits are left alone. `--json` writes `AgentPruneReport`
+(`store`, `dryRun`, `removed`, `running`, `failed`).
+
+Exit codes: **0** pruned (or nothing to prune); **1** busy or a run could not be
+removed (named with why); **2** refused (outside a git repository).

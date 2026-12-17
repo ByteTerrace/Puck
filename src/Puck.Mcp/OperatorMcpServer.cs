@@ -701,7 +701,7 @@ public static class OperatorMcpServer {
                     },
                 },
                 Handlers = new() {
-                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [WorldsTool(), StartTool(), StartWaitTool(), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((language is null) ? (Tool[])[] : [CompileTool(), LibraryTool(), TestTool()]), .. ((agents is null) ? [] : OperatorAgents.Tools())] }),
+                    ListToolsHandler = (_, _) => ValueTask.FromResult(result: new ListToolsResult { Tools = [WorldsTool(), StartTool(), StartWaitTool(), StopTool(), ExecTool(input: ExecSelectingWorld), CaptureTool(input: CaptureSelectingWorld), .. ((language is null) ? (Tool[])[] : [CompileTool(), LibraryTool(), TestTool()]), .. ((agents is null) ? [] : agents.Tools())] }),
                     CallToolHandler = async (context, token) => {
                         if ((agents is not null) && (context.Params?.Name.StartsWith(value: "puck_agent", comparisonType: StringComparison.Ordinal) == true)) {
                             return await agents.CallAsync(parameters: context.Params, token: token).ConfigureAwait(continueOnCapturedContext: false);

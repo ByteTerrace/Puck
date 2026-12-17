@@ -8,6 +8,19 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentsVerbLawTests {
     private const string Missing = "agents-tests-no-such-run";
 
+    [Theory]
+    [InlineData("wait", "--seconds", "4294967", true)]
+    [InlineData("wait", "--seconds", "4294968", false)]
+    [InlineData("prune", "--days", "0", true)]
+    [InlineData("prune", "--days", "-1", false)]
+    [InlineData("prune", "--days", "2147483647", false)]
+    public void Age_and_wait_arguments_must_fit_their_clocks(string verb, string option, string count, bool valid) {
+        string[] arguments = ["agents", verb, .. (verb == "wait" ? new[] { Missing } : Array.Empty<string>()), option, count];
+        var result = SuiteRoot.Create().Parse(arguments);
+
+        Assert.Equal(valid, (CliRoot.UsageErrors(result: result).Length == 0));
+    }
+
     private static string StoreRoot() => (AgentRunStore.Of(checkout: Environment.CurrentDirectory)?.Root ?? throw new InvalidOperationException(message: $"{Environment.CurrentDirectory} is in no git repository."));
 
     [Theory]
@@ -39,8 +52,24 @@ public sealed class AgentsVerbLawTests {
         Assert.Contains(expectedSubstring: "names no CLI: no-such-cli (one of agy, claude, codex)", actualString: (output + error), comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: run));
     }
+    [Fact]
+    public async Task Start_refuses_before_creating_a_new_worktree_and_requires_new_worktree_for_base() {
+        const string Branch = "agents-tests-never-created";
+        var root = SuiteRoot.Create();
+
+        Assert.NotEmpty(CliRoot.UsageErrors(result: root.Parse(args: ["agents", "start", "--cli", "codex", "--base", "HEAD", "--prompt", "go"])));
+        Assert.Empty(CliRoot.UsageErrors(result: root.Parse(args: ["agents", "start", "--cli", "codex", "--new-worktree", Branch, "--base", "HEAD", "--prompt", "go"])));
+        var worktree = Path.GetFullPath(path: Path.Combine(path1: StoreRoot(), path2: "..", path3: "worktrees", path4: Branch));
+
+        Assert.False(condition: Directory.Exists(path: worktree));
+        var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "start", "--cli", "no-such-cli", "--new-worktree", Branch, "--prompt", "Reply OK."]));
+
+        Assert.Equal(expected: 2, actual: exitCode);
+        Assert.Contains(expectedSubstring: "names no CLI: no-such-cli", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.False(condition: Directory.Exists(path: worktree));
+    }
     [Theory]
-    [InlineData("status", "names no run.")]
+    [InlineData("status", "no run is named agents-tests-no-such-run.")]
     [InlineData("wait", "no run is named agents-tests-no-such-run.")]
     [InlineData("stop", "no run is named agents-tests-no-such-run.")]
     [InlineData("send", "no run is named agents-tests-no-such-run.")]
@@ -62,7 +91,7 @@ public sealed class AgentsVerbLawTests {
         var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: [.. relay, "--then", "no-such-cli"]));
 
         Assert.Equal(expected: 2, actual: exitCode);
-        Assert.Contains(expectedSubstring: "--then no-such-cli: names no CLI; one of agy, claude, codex.", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "--then no-such-cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: StoreRoot(), path2: Missing)));
     }
     [Fact]
@@ -70,6 +99,6 @@ public sealed class AgentsVerbLawTests {
         var (exitCode, output, error) = await ConsoleCapture.RunSplitAsync(run: () => SuiteRoot.InvokeAsync(args: ["agents", "probe", "--cli", "no-such-cli"]));
 
         Assert.Equal(expected: 2, actual: exitCode);
-        Assert.Contains(expectedSubstring: "names no CLI; one of agy, claude, codex.", actualString: (output + error), comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "--cli: names no CLI: no-such-cli (one of agy, claude, codex).", actualString: (output + error), comparisonType: StringComparison.Ordinal);
     }
 }

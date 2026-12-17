@@ -236,8 +236,10 @@ public sealed class OperatorStdioLawTests {
         }
     }
 
+    // The agent tools answer with the CLI's records, so their output schemas are the CLI's too: the adapter advertises the
+    // schema it was given for each answer, opened to members a later build adds.
     [Fact]
-    public async Task OnlyACheckoutListsTheAgentToolsAndTheirSchemas() {
+    public async Task OnlyACheckoutListsTheAgentToolsAndTheSchemasItsCliExports() {
         foreach (var agents in new OperatorAgents?[] { null, Operations(worker: "one") }) {
             var (client, stop, _) = await WorkerAsync(agents: agents, token: Token);
 
@@ -250,48 +252,13 @@ public sealed class OperatorStdioLawTests {
                     Assert.Contains("outlive", tool.Description);
                     Assert.False(tool.InputSchema.GetProperty("additionalProperties").GetBoolean());
                     var output = tool.OutputSchema!.Value;
+                    var supplied = tool.Name switch { "puck_agents" => "probe", "puck_agent_stats" => "stats", _ => "status" };
 
+                    Assert.Equal(supplied, output.GetProperty("title").GetString());
                     Assert.False(output.TryGetProperty("additionalProperties", out _));
-                    var properties = output.GetProperty("properties");
-
-                    if (tool.Name == "puck_agent_stats") {
-                        Assert.True(properties.TryGetProperty("groups", out _));
-                        Assert.Empty(tool.InputSchema.GetProperty("properties").EnumerateObject());
-                        properties = properties.GetProperty("runs").GetProperty("items").GetProperty("properties");
-                        Assert.True(properties.TryGetProperty("converged", out _));
-                        Assert.True(properties.TryGetProperty("sharedWorktree", out _));
-                    } else if (tool.Name == "puck_agents") {
-                        Assert.True(properties.TryGetProperty("machine", out _));
-                        Assert.True(properties.TryGetProperty("clis", out _));
-                        var cliProperties = properties.GetProperty("clis").GetProperty("items").GetProperty("properties");
-
-                        Assert.False(cliProperties.TryGetProperty("quota", out _));
-                        var defaultProperties = cliProperties.GetProperty("default").GetProperty("properties");
-
-                        Assert.True(defaultProperties.TryGetProperty("family", out _));
-                        Assert.True(defaultProperties.TryGetProperty("model", out _));
-                        Assert.True(defaultProperties.TryGetProperty("effort", out _));
-                        properties = properties.GetProperty("runs").GetProperty("properties").GetProperty("all").GetProperty("items").GetProperty("properties");
-                    } else {
-                        Assert.True(properties.TryGetProperty("files", out _));
-                        var relay = properties.GetProperty("relay").GetProperty("properties");
-
-                        Assert.True(relay.TryGetProperty("legs", out _));
-                        var held = relay.GetProperty("held").GetProperty("enum").EnumerateArray().Select(item => item.GetString());
-
-                        Assert.Contains("unknown-commits", held);
-                        Assert.Contains("exhausted", held);
-                        Assert.True(relay.TryGetProperty("converged", out _));
-                        Assert.True(relay.GetProperty("next").GetProperty("properties").TryGetProperty("then", out _));
-                    }
-                    if (tool.Name != "puck_agent_stats") {
-                        Assert.Equal(["number", "null"], properties.GetProperty("quietMinutes").GetProperty("type").EnumerateArray().Select(item => item.GetString()));
-                        Assert.Contains("exhausted", properties.GetProperty("state").GetProperty("enum").EnumerateArray().Select(item => item.GetString()));
-                    }
-                    Assert.True(properties.TryGetProperty("relayOf", out _));
-                    Assert.True(properties.TryGetProperty("id", out _));
-                    Assert.True(properties.TryGetProperty("state", out _));
+                    Assert.False(output.GetProperty("properties").GetProperty("inner").TryGetProperty("additionalProperties", out _));
                 }
+                if (tools["puck_agent_stats"].InputSchema.GetProperty("properties").EnumerateObject().Any()) { Assert.Fail("stats takes no arguments."); }
                 var wait = tools["puck_agent_wait"].InputSchema.GetProperty("properties").GetProperty("timeoutMs");
 
                 Assert.Equal(1, wait.GetProperty("minimum").GetInt32());
@@ -409,14 +376,16 @@ public sealed class OperatorStdioLawTests {
     }
 
     private static OperatorAgents Operations(string worker) {
-        static JsonObject Status() => JsonNode.Parse("""{"id":"r","cli":"codex","worktree":".","machine":"host","state":"failed","turn":1,"events":2,"createdUtc":"now","message":null,"files":{"prompt":"p","events":"e","stderr":"s","supervisor":"l"}}""")!.AsObject();
-        Task<OperatorAgentAnswer> Answer(string text, JsonObject? data = null) => Task.FromResult(new OperatorAgentAnswer(Data: (data ?? Status()), Text: $"{worker} {text}"));
+        static JsonElement Status() => JsonElement.Parse("""{"id":"r","cli":"codex","worktree":".","machine":"host","state":"failed","turn":1,"events":2,"createdUtc":"now","message":null,"files":{"prompt":"p","events":"e","stderr":"s","supervisor":"l"}}""");
+        static JsonElement Schema(string title) => JsonElement.Parse("""{"title":"TITLE","type":"object","additionalProperties":false,"properties":{"inner":{"type":"object","additionalProperties":false}}}""".Replace("TITLE", title, StringComparison.Ordinal));
+        Task<OperatorAgentAnswer> Answer(string text, JsonElement? data = null) => Task.FromResult(new OperatorAgentAnswer(Data: (data ?? Status()), Text: $"{worker} {text}"));
 
         return new OperatorAgents(
-            Probe: (clis, _) => Answer($"probe {string.Join(',', clis)}", new JsonObject { ["machine"] = new JsonObject(), ["clis"] = new JsonArray(), ["runs"] = new JsonObject { ["store"] = ".", ["all"] = new JsonArray(Status()), ["running"] = new JsonArray() } }),
+            Schemas: new OperatorAgentSchemas(Probe: Schema("probe"), Stats: Schema("stats"), Status: Schema("status")),
+            Probe: (clis, _) => Answer($"probe {string.Join(',', clis)}", JsonElement.Parse("""{"machine":{},"clis":[],"runs":{"store":".","all":[{"id":"r"}],"running":[]}}""")),
             Start: (start, _) => Answer($"start {start.Cli} {start.Prompt} {start.NewWorktree ?? start.Worktree} {start.Base} {start.Model} {start.Effort} {start.Name} {start.TimeoutMinutes} {string.Join(',', start.Args)}"),
             Relay: (id, relay, _) => {
-                var status = Status();
+                var status = JsonNode.Parse(Status().GetRawText())!.AsObject();
 
                 status["relay"] = new JsonObject {
                     ["legs"] = new JsonArray(new JsonObject { ["id"] = id, ["cli"] = "codex", ["state"] = "running", ["commits"] = 1 }),
@@ -426,13 +395,13 @@ public sealed class OperatorStdioLawTests {
                 };
                 status["state"] = "running";
                 status["quietMinutes"] = 3.5;
-                return Answer($"relay {id} {relay.Cli} {relay.Model} {relay.Effort} {relay.Name} {relay.Note} {relay.TimeoutMinutes} {string.Join(',', relay.Args)} {string.Join(',', relay.Then)} {relay.Cycle} {relay.MaxLegs}", status);
+                return Answer($"relay {id} {relay.Cli} {relay.Model} {relay.Effort} {relay.Name} {relay.Note} {relay.TimeoutMinutes} {string.Join(',', relay.Args)} {string.Join(',', relay.Then)} {relay.Cycle} {relay.MaxLegs}", JsonElement.Parse(status.ToJsonString()));
             },
-            Stats: _ => Answer("stats", new JsonObject { ["store"] = ".", ["runs"] = new JsonArray(), ["groups"] = new JsonArray(new JsonObject { ["cli"] = "codex", ["model"] = "default", ["effort"] = "default", ["runs"] = 1, ["states"] = new JsonObject() }) }),
+            Stats: _ => Answer("stats", JsonElement.Parse("""{"store":".","runs":[],"groups":[{"cli":"codex","model":"default","effort":"default","runs":1,"states":{}}]}""")),
             Status: (id, _) => ((id == "missing") ? Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "no run")) : Answer($"status {id}")),
             Wait: (id, timeout, _) => Answer($"wait {id} {timeout.TotalMilliseconds}"),
             Send: (id, prompt, minutes, _) => Answer($"send {id} {prompt} {minutes}"),
-            Stop: id => Answer($"stop {id}")
+            Stop: (id, _) => Answer($"stop {id}")
         );
     }
 }

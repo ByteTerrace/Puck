@@ -44,14 +44,15 @@ public static class MeshCommand {
     };
 
     private static Command AuditCommand() {
-        var worldOption = new Option<string>(name: "--world") { Description = "The world document whose meshes to audit.", Required = true };
+        var worldArgument = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = "The world document whose meshes to audit (or pass --world)." };
+        var worldOption = new Option<string?>(name: "--world") { Description = "The world document whose meshes to audit." };
         var prototypeOption = new Option<string[]>(name: "--prototype") { AllowMultipleArgumentsPerToken = true, Description = "Audit these prototypes' groups, from bodies and static or animated placements; repeat it, or name several, to audit several in one run." };
         var groupOption = new Option<string?>(name: "--group") { Description = "Audit only the groups whose label holds this text, as a group's heading prints it: a shape's name (podBand1-left), a slot (slot 6745), a shape key (shape=3c0a91e2), which every tier of a group shares, or a geometry key (geometry=78f7d9d8), the stored mesh's, which the World's bake-begun line and world.residency groups print alike for the same group at the same tier." };
         var cacheOption = new Option<string?>(name: "--cache-dir") { Description = "The device-cache root the World booted with (its --cache-dir); the meshes are its meshes subdirectory. Absent reads the per-user store (%LOCALAPPDATA%/Puck/meshes on Windows)." };
         var buildOption = new Option<string?>(name: "--build") { Description = "The directory of the World build whose bake stored the meshes (its Puck.World.dll's directory); the store keys each mesh by that build's bake identity. Absent uses this tool's own build." };
         var identityOption = new Option<string?>(name: "--identity") { Description = "The bake identity the meshes are stored under, as a report prints it (32 hex digits), in place of --build: a build since rebuilt keeps its stored meshes under the identity it had." };
         var backendOption = new Option<string>(name: "--backend") { DefaultValueFactory = static _ => "directx", Description = "The backend the World baked on, whose bake kernels key the meshes: directx or vulkan." };
-        var topOption = CliOptions.Count(defaultValue: 3, description: "The clusters each group reports, worst first.", minimum: 1, name: "--top");
+        var topOption = CliOptions.Count(defaultValue: 3, description: "The clusters each group reports, worst first; 0 omits per-group clusters.", minimum: 0, name: "--top");
         var worstOption = CliOptions.Count(defaultValue: 10, description: "The clusters the closing list reports across every group, worst first.", minimum: 0, name: "--worst");
         var imagesOption = new Option<string?>(name: "--images") { Description = "A directory to write a PNG of each cluster of the closing list into: the mesh around its worst sample from three sides, shading normals beside face normals." };
         var historyOption = new Option<bool>(name: "--history") { Description = "Also audit, for each selected group, every mesh the store holds under any bake identity whose vertices lie on the group's field, oldest first: how earlier builds' bakes of the same geometry compare. Needs --group." };
@@ -70,8 +71,22 @@ public static class MeshCommand {
         var command = new Command(
             description: "Measures each baked mesh a World stored for a world against the field it was baked from: off-surface error at vertices, centroids and edge midpoints, face and shading normal error against the field gradient, smooth vertices' shading normals against the gradient at the vertex (rough), folds, flips, slivers, open edges and uncovered surface, then each group's worst defect clusters with their rest-pose positions and the shapes nearest them. Reads the store, or with --cpu bakes offline; never writes the store.",
             name: "audit"
-        ) { worldOption, prototypeOption, groupOption, cacheOption, buildOption, identityOption, backendOption, topOption, worstOption, imagesOption, historyOption, cpuOption, poseOption, levelOption, fieldLevelsOption, aimOption, tierOption, eyeOption, viewHeightOption, waitOption, chooseOption };
+        ) { worldArgument, worldOption, prototypeOption, groupOption, cacheOption, buildOption, identityOption, backendOption, topOption, worstOption, imagesOption, historyOption, cpuOption, poseOption, levelOption, fieldLevelsOption, aimOption, tierOption, eyeOption, viewHeightOption, waitOption, chooseOption };
 
+        _ = command.Examples(
+            "puck mesh audit worlds/debug/labs/attachments.puck --cpu --prototype attach-figure --tier 4",
+            "puck mesh audit --world worlds/debug/labs/attachments.puck --cpu --tier 4 --top 0"
+        );
+        command.Validators.Add(item: result => {
+            var hasArg = !string.IsNullOrWhiteSpace(value: result.GetValue(argument: worldArgument));
+            var hasOpt = !string.IsNullOrWhiteSpace(value: result.GetValue(option: worldOption));
+
+            if (!hasArg && !hasOpt) {
+                result.AddError(errorMessage: "A world document is required: pass it positionally or with '--world <path>'.");
+            } else if (hasArg && hasOpt) {
+                result.AddError(errorMessage: "Pass the world document either positionally or with '--world', not both.");
+            }
+        });
         command.SetAction(action: parseResult => Run(request: new AuditRequest(
             Backend: parseResult.GetValue(option: backendOption)!,
             Build: parseResult.GetValue(option: buildOption),
@@ -92,7 +107,7 @@ public static class MeshCommand {
             Top: parseResult.GetValue(option: topOption),
             ViewHeight: parseResult.GetValue(option: viewHeightOption),
             Wait: parseResult.GetValue(option: waitOption),
-            World: parseResult.GetValue(option: worldOption)!,
+            World: (parseResult.GetValue(option: worldOption) ?? parseResult.GetValue(argument: worldArgument)!),
             Worst: parseResult.GetValue(option: worstOption)
         )));
 
@@ -181,7 +196,7 @@ public static class MeshCommand {
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var tier = TierPlan(eye, scene.Transforms, request.Tier, request.ViewHeight);
         var groups = scene.Plan(farDistance: farDistance, tier: tier);
-        var unstored = ResolveStored(groups, scene, farDistance, store, identity, request, eye);
+        var unstored = ResolveStored(eye: eye, farDistance: farDistance, groups: groups, identity: identity, request: request, scene: scene, store: store);
         var selected = groups.Where(predicate: group => Selected(group: group, request: request, scene: scene)).ToArray();
 
         // A pose of an operand's slot moves the cutter in the group's geometry: the group is planned again, keyed and baked
@@ -193,7 +208,7 @@ public static class MeshCommand {
                 scene = posed;
                 tier = TierPlan(eye, scene.Transforms, request.Tier, request.ViewHeight);
                 groups = scene.Plan(farDistance: farDistance, tier: tier);
-                unstored = ResolveStored(groups, scene, farDistance, store, identity, request, eye);
+                unstored = ResolveStored(eye: eye, farDistance: farDistance, groups: groups, identity: identity, request: request, scene: scene, store: store);
                 selected = [.. groups.Where(predicate: group => Selected(group: group, request: request, scene: scene))];
             }
         }
@@ -257,7 +272,7 @@ public static class MeshCommand {
             }
             try {
                 foreach (var (selector, mesh) in MeshCpuBake.Bake(evaluations: evaluations, farDistance: farDistance, groups: selected, landed: Land, refinements: refinements, scene: scene, taps: taps, tier: tier)) {
-                    Land(selector: selector, mesh: mesh);
+                    Land(mesh: mesh, selector: selector);
                 }
             } finally {
                 Task.WaitAll(tasks: auditing);
@@ -287,7 +302,7 @@ public static class MeshCommand {
             ? "  baked offline on the CPU through the field evaluator\n"
             : string.Create(provider: CultureInfo.InvariantCulture, handler: $"  store {meshes}, bake identity {identity:x32} ({((request.Identity is null) ? $"{request.Backend}, build {buildDirectory}" : "named")})\n")));
         output.Append(value: work);
-        if (!request.Cpu && store.PackageDirectory is { } package) { output.AppendLine($"  read-only package {package}"); }
+        if (!request.Cpu && (store.PackageDirectory is { } package)) { output.AppendLine(handler: $"  read-only package {package}"); }
         WriteProgramCoverage(output: output, scene: scene);
 
         var ordered = Enumerable.Range(start: 0, count: groups.Count)
@@ -319,7 +334,6 @@ public static class MeshCommand {
 
         return 0;
     }
-
     // Field kind and audit status are independent. Text can be audited with an atlas, and an
     // absent entry can belong to a sampled region. Each group contributes to exactly one row.
     private static void WriteCoverage(StringBuilder output, List<SdfMeshBakeGroup> groups, Outcome?[] results, bool cpu) {
@@ -330,26 +344,27 @@ public static class MeshCommand {
         var flipped = 0L;
         var missing = 0L;
         var deviation = 0f;
-        for (var i = 0; i < results.Length; i++) {
+
+        for (var i = 0; (i < results.Length); i++) {
             if (results[i] is not { } result) { continue; }
             var geometry = groups[i].Geometry;
             var kind = (geometry.ContainsGlyph ? 1 : 0) | (geometry.ReadsSampled ? 2 : 0);
-            var status = result.Report is not null ? 0 : !cpu && !result.Stored ? 1 : result.Empty ? 2 : 3;
+            var status = ((result.Report is not null) ? 0 : ((!cpu && !result.Stored) ? 1 : (result.Empty ? 2 : 3)));
+
             counts[kind, status]++;
-            counts[kinds.Length - 1, status]++;
+            counts[(kinds.Length - 1), status]++;
             if (result.Report is not { } report) { continue; }
             open += report.OpenEdges;
             nonManifold += report.NonManifoldEdges;
             flipped += report.Flipped;
             missing += report.MissingCrossings;
-            deviation = Math.Max(deviation, report.MissingExtent);
+            deviation = Math.Max(val1: deviation, val2: report.MissingExtent);
         }
-        for (var row = 0; row < kinds.Length; row++) {
+        for (var row = 0; (row < kinds.Length); row++) {
             output.Append(CultureInfo.InvariantCulture, $"  coverage {kinds[row]}: {counts[row, 0]} audited, {counts[row, 1]} unstored, {counts[row, 2]} empty, {counts[row, 3]} refused\n");
         }
         output.Append(CultureInfo.InvariantCulture, $"  audited totals: {open} open edges, {nonManifold} non-manifold edges, {flipped} flipped, {missing} uncovered, missing extent {Millimetres(deviation)} mm\n");
     }
-
     // The rest program's segment directory as mapCore walks it: how many entries, how many a skip sphere bounds, and how
     // many the rigid plan carries; then the generic entries grouped by their instruction pattern, most common first, which
     // names the shapes of chain the plan leaves to the generic interpreter, each with the owner of its first entry.
@@ -367,12 +382,13 @@ public static class MeshCommand {
 
         for (var segment = 0; (segment < entries); segment++) {
             var (first, end) = program.SegmentInstructions(segment: segment);
-            var ops = Enumerable.Range(start: first, count: (end - first)).Select(selector: index => program.Instructions[index].Op);
+            var ops = Enumerable.Range(count: (end - first), start: first).Select(selector: index => program.Instructions[index].Op);
 
             if (ops.All(predicate: static op => (op == Puck.SignedDistance.SdfOp.PushField))) {
                 pushes = ((pushes.Count + 1), ((pushes.First < 0) ? first : pushes.First));
             } else if (ops.All(predicate: static op => ((op == Puck.SignedDistance.SdfOp.ResetPoint) || (Puck.SignedDistance.SdfOpRoles.Of(op: op) is Puck.SignedDistance.SdfOpRole.Point or Puck.SignedDistance.SdfOpRole.Lattice)))) {
-                empty = ((empty.Count + 1), ((empty.First < 0) ? first : empty.First));            }
+                empty = ((empty.Count + 1), ((empty.First < 0) ? first : empty.First));
+            }
             if (program.SegmentSkipSphere(segment: segment).Mode != Puck.SignedDistance.SdfProgram.BoundModeNone) { bounded++; }
             if (program.SegmentIsRigid(segment: segment)) { continue; }
 
@@ -397,7 +413,7 @@ public static class MeshCommand {
             }
             var key = pattern.Append(value: ']').ToString();
 
-            generic[key] = (generic.TryGetValue(key: key, value: out var seen) ? (seen.Count + 1, seen.First) : (1, first));
+            generic[key] = (generic.TryGetValue(key: key, value: out var seen) ? ((seen.Count + 1), seen.First) : (1, first));
         }
 
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"  program: {program.InstructionCount} instructions, {program.Instances.Count} instances, {entries} directory entries ({bounded} bounded, {program.RigidSegmentCount} rigid, {(entries - program.RigidSegmentCount)} generic)\n");
@@ -451,10 +467,10 @@ public static class MeshCommand {
         var label = MeshAuditLines.Label(group: group, posed: (poses.Count > 0), prototype: scene.Prototype(group: group), scene: scene.Label(group: group, owner: owner));
         var toWorld = scene.ToWorld(group: group);
 
-        if (baked is null && !store.Holds(identity, group.Sealed)) {
+        if ((baked is null) && !store.Holds(identity, group.Sealed)) {
             return new Outcome(Field: null, Label: label, Mesh: null, Owner: owner, Refusal: "no stored mesh", Report: null, Stored: false, ToWorld: toWorld);
         }
-        if (poses.Count == 0 && !group.Clamped) {
+        if ((poses.Count == 0) && !group.Clamped) {
             options = options with { AuthoredBounds = (group.PlannedLow, group.PlannedHigh) };
         }
 
@@ -462,9 +478,9 @@ public static class MeshCommand {
             SdfMesh? stored = null;
             var held = ((baked is null) && store.TryPeek(geometry: group.Sealed, identity: identity, materials: out _, mesh: out stored, refusal: out _));
             // A group no evaluator reads (text) is still described by its stored mesh's size and cell.
-            var size = (stored is { } peeked)
+            var size = ((stored is { } peeked)
                 ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"; stored mesh {peeked.TriangleCount} triangles, {peeked.VertexCount} vertices, cell {(1000f * VectorFunctions.MaxComponent(value: peeked.BakeCell)):0.0} mm")
-                : string.Empty;
+                : string.Empty);
 
             return new Outcome(Field: null, Label: label, Mesh: null, Owner: owner, Refusal: ((held || (baked is not null)) ? $"field {why}{size}" : "no stored mesh"), Report: null, Stored: held, ToWorld: toWorld);
         }
@@ -689,7 +705,7 @@ public static class MeshCommand {
     // each failing shape, which defect it shows and whether its cells were ever flagged for finer samples.
     private static void WriteDefects(int[] ordered, Outcome?[] results, StringBuilder output) {
         var failing = ordered
-            .Where(predicate: ordinal => (results[ordinal]!.Report is { } report) && report.Defects.Any(predicate: static tally => (tally.Count > 0)))
+            .Where(predicate: ordinal => ((results[ordinal]!.Report is { } report) && report.Defects.Any(predicate: static tally => (tally.Count > 0))))
             .ToArray();
 
         output.Append(provider: CultureInfo.InvariantCulture, handler: $"defects by group: {failing.Length} group(s) with a defect (cells: not-scanned, scanned-nothing-flagged, unflagged, ring, measured; no-map when the mesh was stored; thin cells beside):\n");
@@ -737,55 +753,59 @@ public static class MeshCommand {
     // A length in metres as millimetres, to a tenth by default.
     internal static string Millimetres(float metres, string format = "0.0") => (metres * 1000f).ToString(format: format, provider: CultureInfo.InvariantCulture);
 
-
     // The rest scene stands every look. A World may have baked a rigid template before any copy of it
     // stood, at the unit scale WorldRigidAssets.PackTemplates uses for that case. Search the active
     // scale's ladder first. A key in --group can also select the other scale explicitly.
     private static int ResolveStored(List<SdfMeshBakeGroup> groups, RestScene scene, float farDistance,
         SdfMeshStore store, UInt128 identity, AuditRequest request, Vector3? eye) {
         if (request.Cpu) { return -1; }
-        var automatic = request.Tier == 0 && eye is null;
-        var missing = automatic ? StoredTiers(groups, scene, scene.Transforms, farDistance, store, identity) : -1;
-        if (missing == 0 && request.Group is null) { return 0; }
+        var automatic = ((request.Tier == 0) && (eye is null));
+        var missing = (automatic ? StoredTiers(groups, scene, scene.Transforms, farDistance, store, identity) : -1);
+
+        if ((missing == 0) && (request.Group is null)) { return 0; }
 
         List<int> ordinals = [];
         List<SdfMeshBakeGroup> candidates = [];
         Puck.SignedDistance.DynamicTransform[]? dormant = null;
-        for (var i = 0; i < groups.Count; i++) {
+
+        for (var i = 0; (i < groups.Count); i++) {
             var group = groups[i];
-            if (group.ScaleSteps == 0 || !scene.IsRigidTemplate(group)) { continue; }
-            if (store.Holds(identity, group.Sealed) && (request.Group is null || Selected(group, scene, request))) { continue; }
+
+            if ((group.ScaleSteps == 0) || !scene.IsRigidTemplate(group: group)) { continue; }
+            if (store.Holds(identity, group.Sealed) && ((request.Group is null) || Selected(group: group, request: request, scene: scene))) { continue; }
             dormant ??= [.. scene.Transforms];
             dormant[group.Slot] = dormant[group.Slot] with { Scale = 1f };
-            ordinals.Add(i);
-            candidates.Add(group);
+            ordinals.Add(item: i);
+            candidates.Add(item: group);
         }
         if (dormant is null) { return missing; }
 
         // Refresh changes only the candidate groups. Keep the original body and copy transforms for
         // labels and world positions, and the selected group's own field, material numbering and bounds.
         _ = SdfMeshBakeGroup.Refresh(candidates, scene.Program, dormant, farDistance,
-            static _ => true, static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic),
+            static _ => true, static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector),
             scene.Program.Sampled, TierPlan(eye, dormant, request.Tier, request.ViewHeight));
-        if (automatic) { _ = StoredTiers(candidates, scene, dormant, farDistance, store, identity); }
-        for (var i = 0; i < candidates.Count; i++) {
+        if (automatic) { _ = StoredTiers(farDistance: farDistance, groups: candidates, identity: identity, scene: scene, store: store, transforms: dormant); }
+        for (var i = 0; (i < candidates.Count); i++) {
             var candidate = candidates[i];
+
             if (!store.Holds(identity, candidate.Sealed)) { continue; }
             var at = ordinals[i];
+
             if (store.Holds(identity, groups[at].Sealed)) {
-                if (!Selected(candidate, scene, request)) { continue; }
+                if (!Selected(group: candidate, request: request, scene: scene)) { continue; }
             } else if (automatic) { missing--; }
             groups[at] = candidate;
         }
         return missing;
     }
-
     // Plans each group of a finest-tier plan again, in place, at the finest tier the store holds a mesh of it at under the
     // identity, rung by rung from the finest, and returns how many it holds at none; those are planned at their finest
     // again. Only the tier moves, so each group keeps its place in the plan.
     private static int StoredTiers(List<SdfMeshBakeGroup> groups, RestScene scene,
         IReadOnlyList<Puck.SignedDistance.DynamicTransform> transforms, float farDistance, SdfMeshStore store, UInt128 identity) {
         var held = new HashSet<SdfMeshBakeGroup>(comparer: ReferenceEqualityComparer.Instance);
+
         static SdfMeshBakeGroup Create(int selector, bool dynamic) => new(dynamic: dynamic, selector: selector);
 
         for (var rung = 0; (rung <= SdfMeshTier.Last); rung++) {
@@ -798,16 +818,17 @@ public static class MeshCommand {
 
             // Every remaining group may start above the next rung. Skip ahead to the first rung one
             // can actually take, without treating an empty step as the end of every ladder.
-            var nextTier = SdfMeshTier.Last + 1;
+            var nextTier = (SdfMeshTier.Last + 1);
+
             foreach (var group in groups) {
-                if (!held.Contains(group) && group.Tier < group.CoarsestTier) {
-                    nextTier = Math.Min(nextTier, Math.Max(next, group.Tier + 1));
+                if (!held.Contains(item: group) && (group.Tier < group.CoarsestTier)) {
+                    nextTier = Math.Min(val1: nextTier, val2: Math.Max(val1: next, val2: (group.Tier + 1)));
                 }
             }
             if (nextTier > SdfMeshTier.Last) { break; }
-            rung = nextTier - 1;
+            rung = (nextTier - 1);
             _ = SdfMeshBakeGroup.Refresh(create: Create, farDistance: farDistance, groups: groups, program: scene.Program,
-                sampled: scene.Program.Sampled, stale: group => !held.Contains(group) && nextTier > group.Tier && nextTier <= group.CoarsestTier,
+                sampled: scene.Program.Sampled, stale: group => (!held.Contains(item: group) && (nextTier > group.Tier) && (nextTier <= group.CoarsestTier)),
                 tier: _ => nextTier, transforms: transforms);
         }
 
@@ -822,12 +843,12 @@ public static class MeshCommand {
 
         var demand = new SdfMeshDemand();
 
-        demand.Place(eye: at, height: (uint)viewHeight, tanHalfFieldOfView: MathF.Tan(x: (MathF.PI / 6f)));
+        demand.Place(eye: at, height: ((uint)viewHeight), tanHalfFieldOfView: MathF.Tan(x: (MathF.PI / 6f)));
         return group => SdfMeshTier.Of(pixel: demand.PixelAt(group: group, transforms: transforms));
     }
+
     // What the verb was asked: the world, which groups, which store and identity, which tier, and what to report.
     private sealed record AuditRequest(string World, IReadOnlyList<string> Prototypes, IReadOnlyList<string> Choose, string? Group, string? CacheRoot, string? Build, string? Identity, string Backend, int Top, int Worst, string? Images, bool History, bool Cpu, int Level, bool FieldLevels, bool LocalAim, string? Pose, int Tier, string? Eye, int ViewHeight, int Wait);
-
     // A group's audit: its report, or why there is none, with its label, the map from its frame to world space, and the
     // mesh and fields it was measured with.
     private sealed record Outcome(string Label, string? Refusal, SdfMeshAuditReport? Report, bool Stored, Func<Vector3, Vector3> ToWorld, RestBody? Owner, SdfMesh? Mesh, SdfFieldEvaluator? Field) {
@@ -835,6 +856,7 @@ public static class MeshCommand {
         // its field can be released after the audit when no later report reads them (Sealed).
         public string? BoxCentre { get; init; }
         public bool Empty { get; init; }
+
         public string MeshLines { get; init; } = string.Empty;
 
         // The outcome with its mesh's text taken, and its mesh and field dropped unless keep says a later report reads them.
@@ -852,12 +874,13 @@ public static class MeshCommand {
 
             return this with {
                 BoxCentre = ((Mesh is { } box) ? new VectorText(decimals: 3, padded: true, value: ToWorld(arg: ((box.PositionLow + box.PositionHigh) * 0.5f))).ToString() : null),
-                Empty = Field is not null && Mesh is null && (!Stored || Refusal is null),
+                Empty = ((Field is not null) && (Mesh is null) && (!Stored || (Refusal is null))),
                 Field = (keep ? Field : null),
                 Mesh = (keep ? Mesh : null),
                 MeshLines = lines.ToString(),
             };
         }
+
         // The operands the group reads, each slot offset and its snapped pose in the group's frame; empty for none.
         public string Operands { get; init; } = string.Empty;
     }

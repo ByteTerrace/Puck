@@ -66,7 +66,12 @@ public sealed class McpInteropTests {
 
             Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
         }
+        using var build = await CliResolver.ResolveAsync(checkout: RepositoryPaths.RequireRoot(), cancellationToken: Token);
+
         void Configure(ProcessStartInfo start) {
+            // The fixture's scratch checkout has no Puck project. Run the real resolved adapter there, as a worker
+            // starting an agent in a different worktree would.
+            start.ArgumentList[0] = build.Path;
             start.ArgumentList.Add("--checkout");
             start.ArgumentList.Add(checkout.Root);
             start.Environment["PATH"] = directory.RootPath + Path.PathSeparator + start.Environment["PATH"];
@@ -83,8 +88,11 @@ public sealed class McpInteropTests {
             }, cancellationToken: Token);
 
             Assert.NotEqual(true, started.IsError);
+            Assert.False(Directory.Exists(Path.Combine(store.Root, ".cli")));
+            Assert.Equal(build.Key, store.Supervisor(id: "fixture", turn: 1)?.Build);
+            Assert.True(File.Exists(store.SupervisorLogOf(id: "fixture", turn: 1)));
             Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
-            using var supervisor = Process.GetProcessById(store.Turn(id: "fixture", turn: 1)!.SupervisorId);
+            using var supervisor = Process.GetProcessById(store.Supervisor(id: "fixture", turn: 1)!.ProcessId);
             var queued = await client.CallToolAsync("puck_agent_relay", new Dictionary<string, object?> {
                 ["id"] = "fixture", ["cli"] = "claude", ["name"] = "successor", ["then"] = new[] { "claude" },
                 ["args"] = new[] { "--release", successorSignal },
@@ -100,11 +108,19 @@ public sealed class McpInteropTests {
             await using var next = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: Configure);
             var waited = await next.Client.CallToolAsync("puck_agent_wait", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
 
+            // A complete reading must already be published when wait sees the end, even for a turn much shorter
+            // than the periodic publication interval. Wait can otherwise mask a missing summary by folding the log.
+            var summary = Assert.IsType<AgentTurnSummary>(store.Summary(id: "fixture", turn: 1));
+            Assert.NotNull(summary.LastEventUtc);
+            Assert.Equal(new FileInfo(store.EventsOf(id: "fixture", turn: 1)).Length, summary.Through);
+            Assert.True(summary.Reading.Succeeded);
+            Assert.Equal("finished", summary.Reading.Message);
             await supervisor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
             Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
             Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
 
-            using var successor = Process.GetProcessById(store.Turn(id: "successor", turn: 1)!.SupervisorId);
+            Assert.Equal(build.Key, store.Supervisor(id: "successor", turn: 1)?.Build);
+            using var successor = Process.GetProcessById(store.Supervisor(id: "successor", turn: 1)!.ProcessId);
 
             releaseSuccessor.Set();
             await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
@@ -125,7 +141,7 @@ public sealed class McpInteropTests {
 
             Assert.Equal(2, sent.StructuredContent!.Value.GetProperty("turn").GetInt32());
             Assert.Equal("fixture-session", sent.StructuredContent.Value.GetProperty("session").GetString());
-            using var continuation = Process.GetProcessById(store.Turn(id: "successor", turn: 2)!.SupervisorId);
+            using var continuation = Process.GetProcessById(store.Supervisor(id: "successor", turn: 2)!.ProcessId);
             var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "successor" }, cancellationToken: Token);
 
             await continuation.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
@@ -214,6 +230,13 @@ public sealed class McpInteropTests {
             tools,
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
+        // The agent tools advertise the schemas exported from the records they answer with.
+        foreach (var (tool, schema) in new[] { ("puck_agent_status", AgentJson.StatusSchema), ("puck_agent_wait", AgentJson.StatusSchema), ("puck_agents", AgentJson.ProbeSchema), ("puck_agent_stats", AgentJson.StatsSchema) }) {
+            Assert.True(
+                condition: System.Text.Json.JsonElement.DeepEquals(element1: schema, element2: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value),
+                userMessage: tool
+            );
+        }
         Assert.All(
             tools,
             tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))

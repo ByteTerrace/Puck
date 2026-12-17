@@ -11,10 +11,12 @@ public static class FileWalk {
     // that is outside a git work tree or that git ignores. A root inside a work tree uses git's ignore rules
     // instead. Naming one as a root still walks it, and so does naming a file inside it.
     public static IReadOnlySet<string> SkipDirectories => CliTreeFiles.SkippedDirectories;
+
     // The quarantined prior-art tree, read-only by AGENTS.md. The verbs that rewrite or judge live sources (format,
     // migrate, lint) exclude it by name below a root (Quarantine); search and declarations read it as prior art. A root
     // named inside it still walks it.
     public const string QuarantineDirectory = "experimental";
+
     public static IReadOnlyList<CliGlob> Quarantine { get; } = [new CliGlob(glob: QuarantineDirectory)];
 
     // The walk as a verb's help describes it, so no help text keeps a copy of the rules or the prune list.
@@ -82,6 +84,7 @@ public static class FileWalk {
         string verb,
         FileFaults? faults,
         string dir,
+        RootGlob? glob,
         IReadOnlyList<CliGlob> include,
         IReadOnlyList<CliGlob> exclude,
         string? extension,
@@ -131,11 +134,15 @@ public static class FileWalk {
                         !IsAgentWorktreeRoot(
                         name: name,
                         parent: current
-                    )
+                    ) && ((glob is null) || glob.Descend(relative: Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: dir)))
                     ) {
                         stack.Push(item: entry);
                     }
 
+                    continue;
+                }
+
+                if ((glob is not null) && !glob.Includes(relative: Puck.Abstractions.PuckPaths.Relative(path: entry, relativeTo: dir))) {
                     continue;
                 }
 
@@ -212,6 +219,7 @@ public static class FileWalk {
     }
     private static void WalkGitView(
         string dir,
+        RootGlob? glob,
         string[] relative,
         IReadOnlyList<CliGlob> include,
         IReadOnlyList<CliGlob> exclude,
@@ -247,7 +255,7 @@ public static class FileWalk {
             ));
 
             // A tracked file deleted from the working tree, a submodule's gitlink and a directory link are not files.
-            if (!File.Exists(path: entry)) {
+            if (!File.Exists(path: entry) || ((glob is not null) && !glob.Includes(relative: path))) {
                 continue;
             }
 
@@ -273,15 +281,79 @@ public static class FileWalk {
         IReadOnlyList<CliGlob> exclude,
         string? extension = null,
         Func<string, bool>? admit = null,
-        FileFaults? faults = null
+        FileFaults? faults = null,
+        Action<string>? onMissing = null
     ) {
         var acc = new List<string>();
 
         // Overlapping roots (`search X src src/Puck.Maths`) reach the same file from more than one of them;
         // admitting each full path once keeps counts, listings and result budgets at one entry per file.
         // Windows paths compare case-insensitively.
-        var seen = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
+        var seen = new HashSet<string>(comparer: (OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal));
         var missing = false;
+
+        void ProcessPath(string full, RootGlob? glob = null) {
+            if (File.Exists(path: full)) {
+                // An explicitly named file bypasses include-globs (the caller was explicit) but still
+                // honors the extension filter, --not, and the per-file gate. A named file of the wrong
+                // extension is called out rather than dropped, but does not fail the run: a caller may
+                // legitimately hand a mixed list over.
+                if (!HasExtension(
+                    extension: extension,
+                    path: full
+                )) {
+                    Console.Error.WriteLine(value: $"{verb}: skipping {CliPaths.ToDisplay(fullPath: full)}: not a {extension} file.");
+
+                    return;
+                }
+
+                if (
+                    !MatchesAny(
+                    fullPath: full,
+                    globs: exclude
+                ) &&
+                    seen.Add(item: full) &&
+                    (admit?.Invoke(arg: full) ?? true)
+                ) {
+                    acc.Add(item: full);
+                }
+
+                return;
+            }
+
+            if (TryListGitView(
+                dir: full,
+                relative: out var relative,
+                verb: verb
+            )) {
+                WalkGitView(
+                    acc: acc,
+                    admit: admit,
+                    dir: full,
+                    exclude: exclude,
+                    extension: extension,
+                    glob: glob,
+                    include: include,
+                    relative: relative,
+                    seen: seen
+                );
+
+                return;
+            }
+
+            WalkDirectory(
+                acc: acc,
+                admit: admit,
+                dir: full,
+                exclude: exclude,
+                extension: extension,
+                faults: faults,
+                glob: glob,
+                include: include,
+                seen: seen,
+                verb: verb
+            );
+        }
 
         foreach (var root in roots) {
             // Path.GetFullPath throws on an empty argument; a scripted call with an unset variable gets
@@ -296,72 +368,49 @@ public static class FileWalk {
 
             var full = Path.GetFullPath(path: root);
 
-            if (File.Exists(path: full)) {
-                // An explicitly named file bypasses include-globs (the caller was explicit) but still
-                // honors the extension filter, --not, and the per-file gate. A named file of the wrong
-                // extension is called out rather than dropped, but does not fail the run: a caller may
-                // legitimately hand a mixed list over.
-                if (!HasExtension(
-                    extension: extension,
-                    path: full
-                )) {
-                    Console.Error.WriteLine(value: $"{verb}: skipping {CliPaths.ToDisplay(fullPath: full)}: not a {extension} file.");
+            if (File.Exists(path: full) || Directory.Exists(path: full)) {
+                ProcessPath(full: full);
+
+                continue;
+            }
+
+            if (ContainsWildcard(value: root)) {
+                var (baseDir, pattern) = SplitGlobRoot(normalized: Puck.Abstractions.PuckPaths.Slashed(path: root));
+                var baseFull = Path.GetFullPath(path: baseDir);
+
+                if (!Directory.Exists(path: baseFull)) {
+                    if (onMissing is not null) {
+                        onMissing(obj: root);
+                    } else {
+                        Console.Error.WriteLine(value: $"{verb}: no such file or directory: {CliPaths.ToDisplay(fullPath: baseFull)}");
+                    }
+
+                    missing = true;
 
                     continue;
                 }
 
-                if (
-                    !MatchesAny(
-                    fullPath: full,
-                    globs: exclude
-                ) &&
-                    seen.Add(item: full) &&
-                    (admit?.Invoke(arg: full) ?? true)
-                ) {
-                    acc.Add(item: full);
+                var glob = new RootGlob(pattern: pattern);
+
+                ProcessPath(full: baseFull, glob: glob);
+                if (!glob.Matched) {
+                    if (onMissing is not null) {
+                        onMissing(obj: root);
+                    } else {
+                        Console.Error.WriteLine(value: $"{verb}: no files or directories match glob: {root}");
+                    }
+                    missing = true;
                 }
-
                 continue;
             }
 
-            if (!Directory.Exists(path: full)) {
+            if (onMissing is not null) {
+                onMissing(obj: root);
+            } else {
                 Console.Error.WriteLine(value: $"{verb}: no such file or directory: {CliPaths.ToDisplay(fullPath: full)}");
-
-                missing = true;
-
-                continue;
             }
 
-            if (TryListGitView(
-                dir: full,
-                relative: out var relative,
-                verb: verb
-            )) {
-                WalkGitView(
-                    acc: acc,
-                    admit: admit,
-                    dir: full,
-                    exclude: exclude,
-                    extension: extension,
-                    include: include,
-                    relative: relative,
-                    seen: seen
-                );
-
-                continue;
-            }
-
-            WalkDirectory(
-                acc: acc,
-                admit: admit,
-                dir: full,
-                exclude: exclude,
-                extension: extension,
-                faults: faults,
-                include: include,
-                seen: seen,
-                verb: verb
-            );
+            missing = true;
         }
 
         if (missing) {
@@ -372,6 +421,55 @@ public static class FileWalk {
 
         return acc;
     }
+
+    private static bool ContainsWildcard(string value) => (value.Contains(value: '*') || value.Contains(value: '?'));
+    private static (string BaseDir, string Pattern) SplitGlobRoot(string normalized) {
+        var firstWild = normalized.IndexOfAny(anyOf: ['*', '?']);
+        var slash = normalized.LastIndexOf(startIndex: firstWild, value: '/');
+
+        if (slash < 0) {
+            return (".", normalized);
+        }
+        if (slash == 0) {
+            return ("/", normalized[1..]);
+        }
+        if ((slash == 2) && (normalized[1] == ':')) {
+            return (normalized[..3], normalized[3..]);
+        }
+
+        return (normalized[..slash], normalized[(slash + 1)..]);
+    }
+
+    // A glob selects files and whole directories within an ordinary walk. Never re-enter matched directories
+    // as explicit roots: that would bypass git ignores, --not and quarantine, and run git per match.
+    private sealed class RootGlob(string pattern) {
+        private readonly CliGlob m_glob = new(glob: pattern.TrimEnd(trimChar: '/'), ignoreCase: OperatingSystem.IsWindows());
+        private readonly bool m_directoriesOnly = pattern.EndsWith(value: '/');
+        private readonly int m_depth = (pattern.Contains(comparisonType: StringComparison.Ordinal, value: "**")
+            ? int.MaxValue
+            : pattern.TrimEnd(trimChar: '/').Count(predicate: static c => (c == '/')));
+
+        public bool Matched { get; private set; }
+
+        // A Git listing has no directory entries. Try each parent as well as the file itself.
+        public bool Includes(string relative, bool directory = false) {
+            if ((directory || !m_directoriesOnly) && m_glob.IsMatch(value: relative)) {
+                Matched = true;
+                return true;
+            }
+            for (var slash = relative.LastIndexOf(value: '/'); (slash > 0); slash = relative.LastIndexOf(startIndex: (slash - 1), value: '/')) {
+                if (m_glob.IsMatch(value: relative[..slash])) {
+                    Matched = true;
+                    return true;
+                }
+            }
+            return false;
+        }
+        // A simple '*.cs' outside git must not descend through every unrelated directory.
+        public bool Descend(string relative) => (Includes(directory: true, relative: relative) ||
+            (relative.Count(predicate: static c => (c == '/')) < m_depth));
+    }
+
     // The per-path failure channel shared by enumeration and by the callers' own file reads: one stderr line, the walk
     // continues, and a caller that passes its faults learns the path went unread, so its exit code can say the answer
     // is incomplete.
@@ -380,7 +478,6 @@ public static class FileWalk {
         Console.Error.WriteLine(value: $"{verb}: cannot read {CliPaths.ToDisplay(fullPath: path)}: {exception.Message}");
     }
 }
-
 /// <summary>The paths one run could not read or search, counted across threads, so a verb whose answer missed some of
 /// its input can exit <see cref="CliExit.Refused"/> rather than report a partial answer as whole.</summary>
 public sealed class FileFaults {

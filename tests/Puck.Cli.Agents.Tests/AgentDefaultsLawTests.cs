@@ -40,11 +40,33 @@ public sealed class AgentDefaultsLawTests {
         var checkout = Checkout(json: """{ "defaults": { "claude": { "family": "opus", "effort": "xhigh" } } }""");
 
         try {
-            Assert.Equal(expected: ("opus", "xhigh", true, null), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: null, model: null, worktree: checkout));
-            Assert.Equal(expected: ("sonnet", "xhigh", true, null), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: null, model: "sonnet", worktree: checkout));
-            Assert.Equal(expected: ("sonnet", "low", false, null), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: "low", model: "sonnet", worktree: checkout));
+            Assert.Equal(expected: new AgentAsk(Defaulted: true, Effort: "xhigh", Model: "opus"), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: null, model: null, worktree: checkout));
+            Assert.Equal(expected: new AgentAsk(Defaulted: true, Effort: "xhigh", Model: "sonnet"), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: null, model: "sonnet", worktree: checkout));
+            Assert.Equal(expected: new AgentAsk(Defaulted: false, Effort: "low", Model: "sonnet"), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: "low", model: "sonnet", worktree: checkout));
             // No entry for the CLI leaves its own default.
-            Assert.Equal(expected: (null, null, false, null), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Codex, effort: null, model: null, worktree: checkout));
+            Assert.Equal(expected: new AgentAsk(Defaulted: false, Effort: null, Model: null), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Codex, effort: null, model: null, worktree: checkout));
+        } finally {
+            Directory.Delete(path: checkout, recursive: true);
+        }
+    }
+    // A defaults file that cannot be read is no file: a run that would take its defaults is refused with why, rather than
+    // run on the CLI's own; a run that names both takes nothing from it.
+    [Theory]
+    [InlineData("{ \"defaults\": ")]
+    [InlineData("{ \"defaults\": { \"claude\": { \"family\": 4 } } }")]
+    [InlineData("[]")]
+    [InlineData("{ \"defaults\": \"bad\" }")]
+    [InlineData("{ \"defaults\": { \"claude\": \"opus\" } }")]
+    public async Task An_unreadable_defaults_file_refuses_a_run_that_would_use_it(string json) {
+        var checkout = Checkout(json: json);
+
+        try {
+            var refused = await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: null, model: null, worktree: checkout);
+
+            Assert.Null(refused.Model);
+            Assert.StartsWith(expectedStartString: "the repository's defaults (", actualString: refused.Refusal, comparisonType: StringComparison.Ordinal);
+            Assert.Equal(expected: new AgentAsk(Defaulted: false, Effort: "low", Model: "sonnet"), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: "low", model: "sonnet", worktree: checkout));
+            Assert.Throws<InvalidDataException>(testCode: () => AgentDefaults.Read(cli: AgentCli.Claude, worktree: checkout));
         } finally {
             Directory.Delete(path: checkout, recursive: true);
         }
@@ -80,9 +102,9 @@ public sealed class AgentDefaultsLawTests {
         var named = store.Run(id: "explicit")!;
 
         Assert.Equal(expected: ("opus", "xhigh", true), actual: (one.Model, one.Effort, one.Defaulted));
-        Assert.Equal(expected: ("opus", "xhigh"), actual: (defaulted["model"]!.GetValue<string>(), defaulted["effort"]!.GetValue<string>()));
+        Assert.Equal(expected: ("opus", "xhigh"), actual: (defaulted.Model, defaulted.Effort));
         Assert.Equal(expected: ("sonnet", "low", false), actual: (named.Model, named.Effort, named.Defaulted));
-        Assert.Equal(expected: ("sonnet", "low"), actual: (explicitRun["model"]!.GetValue<string>(), explicitRun["effort"]!.GetValue<string>()));
+        Assert.Equal(expected: ("sonnet", "low"), actual: (explicitRun.Model, explicitRun.Effort));
         StandInLauncher.End(store: store, id: "one");
         StandInLauncher.Status(await runs.RelayAsync(cancellationToken: TestContext.Current.CancellationToken, id: "one", request: new AgentRelayRequest(Cli: "claude", Id: "two")));
         var two = store.Run(id: "two")!;

@@ -55,9 +55,10 @@ across sessions and worktrees.
 | `relay <id> ... --then <cli[:model[:effort]]>... [--cycle --max-legs <n>]` | `then`, `cycle`, `maxLegs` | Records a plan whose later legs fire without a caller. |
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
-| `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session after its turn ends. Resuming an earlier leg can put two writers in the same tree. |
+| `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session once the turn ends and its relay is idle. |
 | `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
 | `stats [--runs] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort. |
+| `prune --days <n> [--dry-run]` | — | Removes ended runs older than `<n>` days, relays whole, never a running run. |
 
 Repository defaults live in `.agents/puck-agents.json` at each checkout's
 root, naming each CLI's model family and effort. Unset `--model` or `--effort`
@@ -67,16 +68,28 @@ when no entry applies; an explicit `--model` or `--effort` overrides. `probe`
 shows how each CLI's default resolves now, and nothing else picks. `stats`
 reports how runs here ended under each, their time and tokens, what they
 committed, what the run after them changed and how many relay legs converged.
-Runs that shared a worktree at once are left out of change totals. It recommends
-nothing.
+Output tokens already include reasoning. Runs that shared a worktree at
+once are left out of change totals. A turn's
+end keeps what the run committed through it, so removing the worktree or
+deleting its branch erases nothing. A missing worktree cannot supply `HEAD`
+or accept another turn.
+Stats estimate a lost turn's end from its last heartbeat or its launch.
 
-Turns have no time limit by default. A long quiet can mean a stuck agent or
+Pruning selects a relay only if every leg qualifies. If a launch, stop,
+hand-off or another prune is in progress, deletion can report the store busy.
+Retry after the operation finishes. A dry run reads a snapshot without locking.
+
+Turns have no time limit by default. An explicit limit covers prompt delivery
+even if the CLI never reads stdin. A long quiet can mean a stuck agent or
 a slow build. `quietMinutes` in full and brief status measures the time since
-the running turn's last event. The heartbeat only says the supervisor lives.
+the running turn's latest event, as its supervisor recorded it. The heartbeat
+only says the supervisor lives.
 The caller can compare activity and logs with the work in progress before
 deciding whether to stop it. A bounded wait leaves the turn alone. Stopping
 a leg holds its queued relay as `stopped`, so a fresh `relay` can pass the
-work on.
+work on. If the caller cannot reach the processes, the supervisor checks
+for the stop every five seconds. A refusal saying the leg is still stopping
+means cleanup is in progress. Retry after the processes exit.
 
 For large work, Codex's `gpt-6.3-astra` offers `--effort persistent` as an
 explicit choice. It costs more tokens and can spend up to 24 hours in one
@@ -96,7 +109,11 @@ Once the turn has ended, a request fires or holds with a reason. A stop
 holds it at once. A lost leg's request reads waiting until a fresh `relay`
 settles it and takes its place.
 A request made after the turn ends fires immediately regardless of outcome.
-Each source has at most one successor. If the result is uncertain, `status`
+Each source has at most one successor. A `send` that reaches the end before
+the supervisor settles the queued request does so itself. If the hand-off
+starts a new leg, wait for the relay to finish before resuming an earlier
+session. Separate runs started in the same directory can still overlap.
+If the result is uncertain, `status`
 shows what happened.
 `relayOf` points back one leg and `relay.legs` follows the chain forward.
 A caller outside the run can use `relay --wait` to wait through the next
@@ -130,7 +147,8 @@ turn that happened to report success.
 `exhausted`, `stopped` and `lost`. `unknown-commits` means Git could not
 establish whether the leg made a commit. `max-legs` means the bound was
 reached. `not-started` means the next leg was refused before it existed,
-for example because its worktree is gone. A fresh `relay`
+for example because its worktree is gone or an unrelated run took its name
+while it waited. A fresh `relay`
 request can replace a held request, for example with a clarified note.
 The store keeps the previous request and reason in numbered files.
 A pending request or an existing successor rules out another relay.
@@ -144,10 +162,12 @@ A pending request or an existing successor rules out another relay.
 
 ## Turn and host hazards
 
-- `running` can mean a launch in progress. A heartbeat every 30 seconds stays
-  fresh for 90 seconds even inside a sandbox that hides the PID. With no end
-  record and no live process, fresh heartbeat or launch grace, the turn is
-  `lost`. `files.supervisor` and `files.stderr` help explain a missing leg.
+- `running` can mean a launch in progress. The supervisor's summary, rewritten
+  at least every 30 seconds, stays fresh for 90 seconds even inside a sandbox
+  that hides the PID. On Windows a supervisor that still holds its log open
+  for writing also shows the turn is live. With no end record and no sign of
+  life or launch in progress, the turn is `lost`. `files.supervisor` and `files.stderr` help
+  explain a missing leg.
 - `succeeded` needs a successful CLI end event and an exit. A failed exit
   with evidence of a provider refusal in failure events or stderr reads
   `exhausted`. Other unsuccessful exits and failed launches read `failed`. Explicit

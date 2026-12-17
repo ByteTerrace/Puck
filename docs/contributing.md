@@ -53,7 +53,7 @@ Machines that run peer coding agents through [`puck agents`](reference/cli.md#pu
 | Changed area | Commands |
 |---|---|
 | Core C# library or CLI | `dotnet test --project tests/<Suite>/<Suite>.csproj -c Release` |
-| Documentation, links, or skills | `puck docs check` (verifies links, anchors, C# symbols, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
+| Documentation, links, or skills | `puck docs check` (verifies links, anchors, C# symbols, named `puck` commands, rot, skill frontmatter/budgets, and `AGENTS.md` size) |
 | Project layering or references | `dotnet build` (its `PuckArchitectureGate` enforces the resolved graph), `puck architecture --check` |
 | World schema or document model | `puck generate schema --bootstrap`, then `puck generate --check` |
 | HLSL shaders or SDF ISA | `puck generate shaders --check`, `dotnet build src/Puck.SdfVm -c Release -p:PuckShaderSpirvEnabled=true` |

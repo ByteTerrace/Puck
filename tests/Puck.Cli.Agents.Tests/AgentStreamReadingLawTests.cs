@@ -22,7 +22,7 @@ public sealed class AgentStreamReadingLawTests {
     };
 
     // A reading with its usage as text, so two readings compare by value.
-    private static (string? Session, bool Finished, bool Succeeded, string? Message, string? Error, string? Usage, int Events, string? Activity) Shape(AgentTurnReading reading) => (reading.Session, reading.Finished, reading.Succeeded, reading.Message, reading.Error, reading.Usage?.ToJsonString(), reading.Events, reading.Activity);
+    private static (string? Session, bool Finished, bool Succeeded, string? Message, string? Error, string? Usage, int Events, string? Activity) Shape(AgentTurnReading reading) => (reading.Session, reading.Finished, reading.Succeeded, reading.Message, reading.Error, reading.Usage?.GetRawText(), reading.Events, reading.Activity);
 
     [Theory]
     [InlineData("claude", "first", "claude-haiku-5-5")]
@@ -46,7 +46,7 @@ public sealed class AgentStreamReadingLawTests {
         Assert.True(condition: reading.Succeeded);
         Assert.Null(@object: reading.Error);
         Assert.Equal(expected: message, actual: reading.Message);
-        Assert.Equal(expected: outputTokens, actual: reading.Usage?["output_tokens"]?.GetValue<int>());
+        Assert.Equal(expected: outputTokens, actual: reading.Usage?.GetProperty(propertyName: "output_tokens").GetInt32());
         Assert.Equal(expected: lines.Length, actual: reading.Events);
     }
     // Every prefix that stops short of the end-of-turn event is unfinished: nothing before that event, not an agent's
