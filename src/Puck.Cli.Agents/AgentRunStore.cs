@@ -104,7 +104,8 @@ public sealed class AgentRunStore {
     public int LastTurn(string id) {
         var turn = 0;
 
-        while (File.Exists(path: FileOf(id: id, name: $"turn-{turn + 1}.json"))) { turn++; }
+        // A supervisor that could not start leaves only an end record.
+        while (File.Exists(path: FileOf(id: id, name: $"turn-{turn + 1}.json")) || File.Exists(path: FileOf(id: id, name: $"turn-{turn + 1}.end.json"))) { turn++; }
         return turn;
     }
     /// <summary>Reads a turn's launch record.</summary>

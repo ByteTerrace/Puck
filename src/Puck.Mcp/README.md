@@ -473,7 +473,7 @@ The supervisor applies `timeoutMinutes` to the requested turn only. Omit it
 for no limit. Each status includes the CLI name, `id`, `worktree`, `turn` and `state`
 (`running`, `succeeded`, `failed`, `stopped`, `timed-out` or `lost`), with activity,
 usage, errors and Git changes when available. Full status includes the latest
-`message` and log paths in `files`. A brief status omits paths, skips the message
+`message` and log paths in `files`. A brief status skips Git and log paths, omits the message
 while running and clips it afterward. A failed turn is a valid status.
 A refused operation returns `isError` with the reason in text.
 

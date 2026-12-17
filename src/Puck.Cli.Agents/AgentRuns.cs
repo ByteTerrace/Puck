@@ -71,7 +71,8 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         if (string.IsNullOrWhiteSpace(value: prompt)) { return Refused(why: "the prompt is empty."); }
         var last = store.LastTurn(id: id);
 
-        if (State(id: id, turn: last).State == "running") { return Refused(why: $"turn {last} of {id} is still running; wait for it or stop it first."); }
+        if (last == 0) { return Refused(why: $"No turn of {id} has launched yet."); }
+        if (Running(id: id, turn: last)) { return Refused(why: $"turn {last} of {id} is still running; wait for it or stop it first."); }
         var session = Enumerable.Range(start: 1, count: last).Select(selector: turn => Reading(cli: cli, id: id, turn: turn).Session).FirstOrDefault(predicate: static found => (found is not null));
 
         if (session is null) { return Refused(why: $"{id} never reported a session to continue; start a new run instead."); }
@@ -81,16 +82,17 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// <param name="id">The run.</param>
     /// <returns>The run's status, or the refusal.</returns>
     public async Task<AgentAnswer> StopAsync(string id) {
-        if (store.Run(id: id) is null) { return Refused(why: $"no run is named {id}."); }
+        if ((store.Run(id: id) is not { } run) || (AgentCli.Named(name: run.Cli) is null)) { return Refused(why: $"no run is named {id}."); }
         var turn = store.LastTurn(id: id);
 
-        if (State(id: id, turn: turn).State != "running") { return new AgentAnswer(Refusal: null, Status: await StatusAsync(id: id).ConfigureAwait(continueOnCapturedContext: false)); }
+        if (turn == 0) { return Refused(why: $"No turn of {id} has launched yet."); }
+        if (!Running(id: id, turn: turn)) { return await AnswerAsync(id: id).ConfigureAwait(continueOnCapturedContext: false); }
         store.TryWriteEnd(end: new AgentEndRecord(Detail: "stopped by puck agents stop", EndedUtc: clock.GetUtcNow(), ExitCode: null, Reason: "stopped"), id: id, turn: turn);
         // Ending the supervisor closes the turn's job, which ends every process the agent started, an orphaned background
         // task included; the agent's own tree is ended too where there is no job.
         if (store.Turn(id: id, turn: turn) is { } launch) { Kill(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks); }
         if (store.Process(id: id, turn: turn) is { } agent) { Kill(processId: agent.ProcessId, startTicks: agent.StartTicks); }
-        return new AgentAnswer(Refusal: null, Status: await StatusAsync(id: id).ConfigureAwait(continueOnCapturedContext: false));
+        return await AnswerAsync(id: id).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Waits for a run's latest turn to end, or for <paramref name="timeout"/>.</summary>
     /// <param name="id">The run.</param>
@@ -98,14 +100,15 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// <param name="cancellationToken">Ends the wait early.</param>
     /// <returns>The run's status when the wait ended, or the refusal.</returns>
     public async Task<AgentAnswer> WaitAsync(string id, TimeSpan? timeout, CancellationToken cancellationToken = default) {
-        if (store.Run(id: id) is null) { return Refused(why: $"no run is named {id}."); }
+        if ((store.Run(id: id) is not { } run) || (AgentCli.Named(name: run.Cli) is null)) { return Refused(why: $"no run is named {id}."); }
+        if (store.LastTurn(id: id) == 0) { return Refused(why: $"No turn of {id} has launched yet."); }
         using var limit = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
 
         if (timeout is { } bound) { limit.CancelAfter(delay: bound); }
-        while ((State(id: id, turn: store.LastTurn(id: id)).State == "running") && !limit.IsCancellationRequested) {
+        while (Running(id: id, turn: store.LastTurn(id: id)) && !limit.IsCancellationRequested) {
             try { await Task.Delay(cancellationToken: limit.Token, delay: PollInterval, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false); } catch (OperationCanceledException) { }
         }
-        return new AgentAnswer(Refusal: null, Status: await StatusAsync(id: id, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false));
+        return await AnswerAsync(id: id).ConfigureAwait(continueOnCapturedContext: false);
     }
     /// <summary>Reads every run's status, newest last.</summary>
     /// <param name="running">Whether to list only runs whose latest turn is running.</param>
@@ -115,7 +118,8 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         List<JsonObject> statuses = [];
 
         foreach (var id in store.Ids()) {
-            if (running && (State(id: id, turn: store.LastTurn(id: id)).State != "running")) { continue; }
+            cancellationToken.ThrowIfCancellationRequested();
+            if (running && !Running(id: id, turn: store.LastTurn(id: id))) { continue; }
             if (await StatusAsync(cancellationToken: cancellationToken, id: id, brief: true).ConfigureAwait(continueOnCapturedContext: false) is { } status) { statuses.Add(item: status); }
         }
         return statuses;
@@ -124,14 +128,27 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// commits its worktree gained since it started, and where its logs are.</summary>
     /// <param name="id">The run.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
-    /// <param name="brief">Whether to leave out the logs and the agent's whole last message.</param>
+    /// <param name="brief">Whether to skip Git and log paths and clip the last message.</param>
     /// <returns>The status, or <see langword="null"/> when no run is named <paramref name="id"/>.</returns>
     public async Task<JsonObject?> StatusAsync(string id, CancellationToken cancellationToken = default, bool brief = false) {
         if ((store.Run(id: id) is not { } run) || (AgentCli.Named(name: run.Cli) is not { } cli)) { return null; }
         var turn = store.LastTurn(id: id);
-        var (state, end) = State(id: id, turn: turn);
-        var reading = Reading(cli: cli, id: id, turn: turn);
+        // run.json reserves the name. Publish the first turn only once a caller can address its supervisor.
+        if (turn == 0) { return null; }
         var launch = store.Turn(id: id, turn: turn);
+        var end = store.End(id: id, turn: turn);
+        var alive = ((end is null) && (launch is not null) && Alive(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks));
+
+        // The supervisor can finish between the end-record read and the process check.
+        if (!alive) { end ??= store.End(id: id, turn: turn); }
+        var reading = Reading(cli: cli, id: id, turn: turn);
+        var state = end?.Reason switch {
+            null => (alive ? "running" : "lost"),
+            "stopped" => "stopped",
+            "timed-out" => "timed-out",
+            "exited" when reading.Succeeded => "succeeded",
+            _ => "failed",
+        };
         var session = (reading.Session ?? launch?.Session);
         var error = reading.Error;
 
@@ -165,7 +182,7 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
         };
 
         if (!brief || (state != "running")) { status["message"] = (brief ? Clip(text: reading.Message, length: 400) : reading.Message); }
-        if (run.BaseCommit is { } baseCommit && Directory.Exists(path: run.Worktree)) {
+        if (!brief && run.BaseCommit is { } baseCommit && Directory.Exists(path: run.Worktree)) {
             var log = await CliGit.ReadOnlyAsync(arguments: ["log", "--reverse", "--format=%h%x09%s", $"{baseCommit}..HEAD"], cancellationToken: cancellationToken, repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
             var changes = await CliGit.ReadOnlyAsync(arguments: ["status", "--porcelain", "--untracked-files=normal"], cancellationToken: cancellationToken, repository: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -211,27 +228,16 @@ public sealed class AgentRuns(AgentRunStore store, TimeProvider clock) {
             return Refused(why: $"the supervisor did not start: {exception.Message}");
         }
         store.TryWriteTurn(id: run.Id, turn: new AgentTurnRecord(CreatedUtc: clock.GetUtcNow(), Detached: started.Detached, Session: session, SupervisorId: started.ProcessId, SupervisorStartTicks: started.StartTicks, TimeoutMinutes: timeoutMinutes, Turn: turn));
-        return new AgentAnswer(Refusal: null, Status: await StatusAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false));
+        return await AnswerAsync(cancellationToken: cancellationToken, id: run.Id).ConfigureAwait(continueOnCapturedContext: false);
     }
-    // The state of one turn: running while its supervisor lives and no end is recorded; otherwise what the end record and
-    // the CLI's own end-of-turn event say.
-    private (string State, AgentEndRecord? End) State(string id, int turn) {
-        if (turn == 0) { return ("lost", null); }
-        var end = store.End(id: id, turn: turn);
+    private async Task<AgentAnswer> AnswerAsync(string id, CancellationToken cancellationToken = default) {
+        var status = await StatusAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
-        if (end is null) {
-            var launch = store.Turn(id: id, turn: turn);
-
-            // A turn whose launch record is not written yet is being launched now.
-            return (((launch is null) || Alive(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks)) ? "running" : "lost", null);
-        }
-        return (end.Reason switch {
-            "stopped" => "stopped",
-            "timed-out" => "timed-out",
-            "exited" when (store.Run(id: id) is { } run) && (AgentCli.Named(name: run.Cli) is { } cli) && Reading(cli: cli, id: id, turn: turn).Succeeded => "succeeded",
-            _ => "failed",
-        }, end);
+        return ((status is null) ? Refused(why: $"No status is available for {id}.") : new AgentAnswer(Refusal: null, Status: status));
     }
+    // Waiting and filtering need no event stream. Read it once, only when composing the actual answer.
+    private bool Running(string id, int turn) => ((turn > 0) && (store.End(id: id, turn: turn) is null) &&
+        (store.Turn(id: id, turn: turn) is { } launch) && Alive(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks));
     private AgentTurnReading Reading(AgentCli cli, string id, int turn) => cli.Read(lines: store.Events(id: id, turn: turn));
     private string? Tail(string path) {
         try {
