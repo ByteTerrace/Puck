@@ -55,7 +55,7 @@ public static partial class NuGetDependencies {
         var latest = await context.Feed.LatestStableAsync(admits: null, cancellationToken: context.CancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
         if ((latest is not null) && (latest.CompareTo(other: current) > 0)) {
-            context.Report.Add(hold: new DependencyHold(Available: latest.OriginalVersion, Current: current.OriginalVersion, Ecosystem: ecosystem, Name: id, Reason: reason));
+            context.Report.Add(hold: new DependencyHold(Available: latest.ToString(), Current: current.ToString(), Ecosystem: ecosystem, Name: id, Reason: reason));
         }
     }
     private static async Task UpdateProjectDeclarationsAsync(DependencyContext context, IReadOnlyList<string> projects) {
@@ -96,7 +96,7 @@ public static partial class NuGetDependencies {
 
             if ((latest is null) || (latest.CompareTo(other: upper) < 0)) { return null; }
             if (context.Major && !floating.Groups["prefix"].Value.Contains(value: '.')) { return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[{latest.Major}.*,{latest.Major + 1}.0)"); }
-            context.Report.Add(hold: new DependencyHold(Available: latest.OriginalVersion, Current: spec, Ecosystem: Ecosystem, Name: id, Reason: $"the range excludes {upper.OriginalVersion} and above"));
+            context.Report.Add(hold: new DependencyHold(Available: latest.ToString(), Current: spec, Ecosystem: Ecosystem, Name: id, Reason: $"the range excludes {upper.ToString()} and above"));
             return null;
         }
         if (ExactPin().Match(input: spec) is { Success: true } pin) {
@@ -107,7 +107,7 @@ public static partial class NuGetDependencies {
         }
         if (!DependencyVersions.TryParse(text: spec, version: out var floor) || spec.Contains(value: '*')) { return null; }
 
-        return (await FloorTargetAsync(context: context, current: floor, ecosystem: Ecosystem, holdReason: "a plain version stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false))?.OriginalVersion;
+        return (await FloorTargetAsync(context: context, current: floor, ecosystem: Ecosystem, holdReason: "a plain version stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false))?.ToString();
     }
     private static async Task UpdateFileAppDirectivesAsync(DependencyContext context) {
         if (!CliGit.TryListFiles(paths: out var paths, reason: out var reason, repository: context.RepositoryRoot)) { throw new InvalidOperationException(message: $"git could not list the repository's files: {reason}"); }
@@ -129,7 +129,7 @@ public static partial class NuGetDependencies {
                 var id = match.Groups["id"].Value;
 
                 if (await FloorTargetAsync(context: context, current: current, ecosystem: Ecosystem, holdReason: "a file-based app's pin stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } target) { continue; }
-                moves.Add(item: (version, new DependencyMove(Ecosystem: Ecosystem, From: current.OriginalVersion, Name: $"{id} ({relative})", To: target.OriginalVersion)));
+                moves.Add(item: (version, new DependencyMove(Ecosystem: Ecosystem, From: current.ToString(), Name: $"{id} ({relative})", To: target.ToString())));
             }
             if (moves.Count == 0) { continue; }
 

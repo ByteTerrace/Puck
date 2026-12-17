@@ -9,10 +9,39 @@ namespace Puck.Launcher.Release;
 /// <param name="source">The transport to fetch missing files through.</param>
 /// <param name="cache">The content-addressed object cache.</param>
 /// <param name="cacheRoot">The root directory staged versions live under.</param>
-public sealed class ContentAddressedUpdateStager(IReleaseSource source, ContentAddressedStore cache, string cacheRoot) : IUpdateStager {
+/// <param name="progress">Told how far the download and the install have come.</param>
+public sealed class ContentAddressedUpdateStager(IReleaseSource source, ContentAddressedStore cache, string cacheRoot, IProgress<UpdateProgress>? progress = null) : IUpdateStager {
+    // What an install leaves free beyond its own files, so the game it installs can still write.
+    private const long Reserve = (256L * 1024L * 1024L);
+
     private readonly ContentAddressedStore m_cache = cache;
     private readonly string m_cacheRoot = Path.GetFullPath(path: cacheRoot);
+    private readonly IProgress<UpdateProgress>? m_progress = progress;
     private readonly IReleaseSource m_source = source;
+
+    // A file is downloaded as its packed object when the manifest names one.
+    private static long DownloadSize(ReleasePayloadFile file) => (file.Packed?.Size ?? file.Size);
+    // Why the install root's volume cannot hold what is about to be written, or null when it can or nobody can say.
+    private string? LacksRoom(long needed) {
+        try {
+            var free = new DriveInfo(driveName: Directory.CreateDirectory(path: m_cacheRoot).FullName).AvailableFreeSpace;
+
+            return ((free < (needed + Reserve)) ? $"{m_cacheRoot} has {(free / 1e9):F1} GB free and this release needs {((needed + Reserve) / 1e9):F1} GB there; nothing was downloaded" : null);
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException) {
+            return null;
+        }
+    }
+    private async Task<(byte[]? Content, string? Refusal)> FetchAsync(ReleasePayloadFile file, ContentPin pin, Action<long> received, CancellationToken cancellationToken) {
+        if (file.Packed is not { } packed) {
+            return await ReleaseObjectFetch.TryFetchAsync(cancellationToken: cancellationToken, length: file.Size, pin: pin, received: received, source: m_source).ConfigureAwait(continueOnCapturedContext: false);
+        }
+        var (content, why) = await ReleaseObjectFetch.TryFetchAsync(cancellationToken: cancellationToken, length: packed.Size, pin: ContentPin.Parse(text: packed.Hash), received: received, source: m_source).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (content is null) { return (null, why); }
+        return (((ReleasePacking.Unpack(packed: content, size: file.Size) is { } unpacked) && (ContentPin.Compute(content: unpacked) == pin))
+            ? (unpacked, null)
+            : (null, "was packed from other bytes than the manifest names"));
+    }
 
     /// <inheritdoc/>
     [OffPool(reason: OffPoolReason.Io)]
@@ -53,13 +82,22 @@ public sealed class ContentAddressedUpdateStager(IReleaseSource source, ContentA
             }
         }
 
+        var total = missing.Values.Sum(selector: DownloadSize);
+
+        // Every file stands twice: in the object cache the next update reuses, and in the version.
+        if (LacksRoom(needed: (missing.Values.Sum(selector: static file => file.Size) + payload.Files.Sum(selector: static file => file.Size))) is { } full) {
+            return UpdateStageResult.Refuse(reason: full);
+        }
+
+        var done = 0L;
         string? refusal = null;
+        void Received(long bytes) => m_progress?.Report(value: new UpdateProgress(Done: Interlocked.Add(location1: ref done, value: bytes), Stage: "downloading", Total: total));
         using var stop = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
 
         try {
             await Parallel.ForEachAsync(
                 body: async (entry, token) => {
-                    var (content, why) = await ReleaseObjectFetch.TryFetchAsync(cancellationToken: token, length: entry.Value.Size, pin: entry.Key, source: m_source).ConfigureAwait(continueOnCapturedContext: false);
+                    var (content, why) = await FetchAsync(cancellationToken: token, file: entry.Value, pin: entry.Key, received: Received).ConfigureAwait(continueOnCapturedContext: false);
 
                     if (content is null) {
                         _ = Interlocked.CompareExchange(comparand: null, location1: ref refusal, value: $"file '{entry.Value.Path}' (hash {entry.Value.Hash}) {why} — refused rather than staged");
@@ -95,6 +133,9 @@ public sealed class ContentAddressedUpdateStager(IReleaseSource source, ContentA
         } catch (IOException error) {
             return UpdateStageResult.Refuse(reason: $"the earlier staging of '{manifest.Version}' cannot be replaced: {error.Message}");
         }
+
+        var written = 0L;
+        var size = payload.Files.Sum(selector: static file => file.Size);
 
         foreach (var file in payload.Files) {
             if (!ContentPin.TryParse(
@@ -139,6 +180,8 @@ public sealed class ContentAddressedUpdateStager(IReleaseSource source, ContentA
                 await stream.WriteAsync(buffer: bytes, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 stream.Flush(flushToDisk: true);
             }
+            written += file.Size;
+            m_progress?.Report(value: new UpdateProgress(Done: written, Stage: "installing", Total: size));
         }
 
         return new UpdateStageResult(

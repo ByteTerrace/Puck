@@ -9,7 +9,7 @@ public static class DependencyVersions {
     /// <summary>Creates an empty set of version spellings, ordered by version, for the versions of one package.</summary>
     /// <returns>The set; it must only hold spellings <see cref="Parse"/> reads.</returns>
     public static SortedSet<string> NewSet() => new(comparer: Comparer<string>.Create(comparison: static (left, right) => Parse(text: left).CompareTo(other: Parse(text: right))));
-    /// <summary>Reads a version. Its <see cref="NuGetVersion.OriginalVersion"/> is the spelling without the <c>v</c> and the
+    /// <summary>Reads a version. Its text is the spelling without the <c>v</c> and the
     /// build metadata.</summary>
     /// <param name="text">The spelling.</param>
     /// <param name="version">The version when <paramref name="text"/> is one.</param>

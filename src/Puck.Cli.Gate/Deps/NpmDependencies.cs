@@ -133,9 +133,9 @@ public static partial class NpmDependencies {
                     : DependencyVersions.HighestStable(admits: candidate => Admits(@operator: @operator, candidate: candidate, current: current), spellings: versions));
 
             if ((target is not null) && (target.CompareTo(other: current) > 0)) {
-                replacements.Add(item: (name, spec, (@operator + target.OriginalVersion)));
+                replacements.Add(item: (name, spec, (@operator + target.ToString())));
             } else if ((latest is not null) && (latest.CompareTo(other: current) > 0)) {
-                context.Report.Add(hold: new DependencyHold(Available: latest.OriginalVersion, Current: spec, Ecosystem: Ecosystem, Name: name, Reason: $"{spec} admits no newer version"));
+                context.Report.Add(hold: new DependencyHold(Available: latest.ToString(), Current: spec, Ecosystem: Ecosystem, Name: name, Reason: $"{spec} admits no newer version"));
             }
         }
         context.Files.Track(path: lockPath);

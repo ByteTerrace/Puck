@@ -21,6 +21,8 @@ namespace Puck.Launcher.Release;
 /// <param name="ReplayAcceptanceHorizon">The verifier-wide finite replay horizon <c>H</c> — bounds how stale a
 /// manifest the verifier considers signature-valid, and defines the sequence-mark epoch length. <see langword="null"/>
 /// selects <see cref="AddSelfUpdateDefaults.ReplayAcceptanceHorizon"/>.</param>
+/// <param name="Progress">Told how far a download and an install have come, or <see langword="null"/> when nobody
+/// watches.</param>
 public sealed record UpdateOptions(
     string App,
     string Channel,
@@ -30,7 +32,8 @@ public sealed record UpdateOptions(
     TimeSpan? CheckInterval = null,
     int KeepVersions = AddSelfUpdateDefaults.KeepVersions,
     string? InstallId = null,
-    TimeSpan? ReplayAcceptanceHorizon = null
+    TimeSpan? ReplayAcceptanceHorizon = null,
+    IProgress<UpdateProgress>? Progress = null
 );
 /// <summary>Default values <c>AddSelfUpdate</c> falls back to when <see cref="UpdateOptions"/> leaves a field unauthored.</summary>
 public static class AddSelfUpdateDefaults {

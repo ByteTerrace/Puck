@@ -7,11 +7,11 @@
          hand-copies the import; the ItemGroup self-selects to any project that ProjectReferences Puck.Platform.Windows
          on Windows. The $(OS) half of the guard matters even though Puck.World references Puck.Platform.Windows
          unconditionally on every host OS: it keeps a Linux-host build of Puck.World from acquiring a hard reference to
-         the Windows SDK ref pack it will never load. The import lands after each project's body, so
+         the Windows SDK ref pack it will never load, as the $(PuckNativeOs) half keeps a Linux player published here. The import lands after each project's body, so
          @(ProjectReference) is populated when the condition is evaluated. Version and pack path come from
          $(WindowsSdkNetRefVersion)/$(WindowsSdkNetRefRoot) in Directory.Build.props (PackageDownload requires an exact
          pin, so that single property is the whole guard). -->
-    <ItemGroup Condition="'$(OS)' == 'Windows_NT' AND '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Puck.Platform.Windows'))' == 'true'">
+    <ItemGroup Condition="'$(OS)' == 'Windows_NT' AND '$(PuckNativeOs)' != 'linux' AND '@(ProjectReference->AnyHaveMetadataValue('Filename', 'Puck.Platform.Windows'))' == 'true'">
         <Reference Include="Microsoft.Windows.SDK.NET">
             <HintPath>$(WindowsSdkNetRefRoot)/Microsoft.Windows.SDK.NET.dll</HintPath>
             <Private>true</Private>

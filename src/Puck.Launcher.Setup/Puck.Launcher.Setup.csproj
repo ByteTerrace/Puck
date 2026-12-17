@@ -1,5 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
+        <ApplicationIcon>../Puck.World/puck.ico</ApplicationIcon>
         <AssemblyName>Puck.Launcher.Setup</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
         <OutputType>Exe</OutputType>
@@ -12,6 +13,7 @@
              portable locked restores. -->
         <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
         <SelfContained Condition="'$(PuckSelfContained)' == 'true'">true</SelfContained>
+        <RuntimeIdentifier Condition="'$(PuckRuntimeIdentifier)' != ''">$(PuckRuntimeIdentifier)</RuntimeIdentifier>
         <PublishSingleFile Condition="'$(PuckSelfContained)' == 'true'">true</PublishSingleFile>
         <!-- The single-file analyzer would add the ILLink package only to a self-contained restore, which the portable
              locked restore does not record. -->
@@ -19,6 +21,10 @@
         <EnableCompressionInSingleFile Condition="'$(PuckSelfContained)' == 'true'">true</EnableCompressionInSingleFile>
         <IncludeNativeLibrariesForSelfExtract Condition="'$(PuckSelfContained)' == 'true'">true</IncludeNativeLibrariesForSelfExtract>
     </PropertyGroup>
+    <ItemGroup>
+        <!-- The icon a Linux desktop entry names. It lies beside the launcher, outside the single file. -->
+        <Content Include="../../branding/assets/puck-app-icon-192.png" Link="puck.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+    </ItemGroup>
     <ItemGroup>
         <!-- The installer is the ordinary update chain (verifier, stager, applier, release record) run against a fresh
              install root; it carries no installation logic of its own. -->

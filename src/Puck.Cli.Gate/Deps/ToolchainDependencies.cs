@@ -29,11 +29,11 @@ public static partial class ToolchainDependencies {
         if ((latestOfMajor is not null) && (latestOfMajor.CompareTo(other: current) > 0)) {
             var text = File.ReadAllText(path: globalJson);
 
-            context.Files.Write(path: globalJson, text: Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{latestOfMajor.OriginalVersion}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"sdk\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.OriginalVersion)}(?<tail>\")"));
-            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.OriginalVersion, Name: ".NET SDK (global.json)", To: latestOfMajor.OriginalVersion));
+            context.Files.Write(path: globalJson, text: Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{latestOfMajor.ToString()}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"sdk\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.ToString())}(?<tail>\")"));
+            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.ToString(), Name: ".NET SDK (global.json)", To: latestOfMajor.ToString()));
         }
         foreach (var channel in channels.Where(predicate: channel => ((channel.Channel.Major > current.Major) && (channel.Phase is "active" or "maintenance")) && DependencyVersions.TryParse(text: channel.Sdk, version: out var sdk) && !sdk.IsPrerelease)) {
-            context.Report.Add(hold: new DependencyHold(Available: channel.Sdk, Current: current.OriginalVersion, Ecosystem: Ecosystem, Name: ".NET SDK (global.json)", Reason: $"the .NET {channel.Channel.OriginalVersion} SDK is a new major; the target framework moves by hand"));
+            context.Report.Add(hold: new DependencyHold(Available: channel.Sdk, Current: current.ToString(), Ecosystem: Ecosystem, Name: ".NET SDK (global.json)", Reason: $"the .NET {channel.Channel.ToString()} SDK is a new major; the target framework moves by hand"));
         }
     }
     private static async Task MoveMsBuildSdksAsync(DependencyContext context, string globalJson, JsonObject root) {
@@ -41,8 +41,8 @@ public static partial class ToolchainDependencies {
         foreach (var (id, node) in sdks.ToArray()) {
             if (!DependencyVersions.TryParse(text: (string?)node, version: out var current)) { continue; }
             if (await NuGetDependencies.FloorTargetAsync(context: context, current: current, ecosystem: Ecosystem, holdReason: "an MSBuild SDK stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } target) { continue; }
-            context.Files.Write(path: globalJson, text: DependencyFiles.ReplaceJsonPair(name: id, newSpec: target.OriginalVersion, oldSpec: current.OriginalVersion, text: File.ReadAllText(path: globalJson)));
-            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.OriginalVersion, Name: $"{id} (global.json)", To: target.OriginalVersion));
+            context.Files.Write(path: globalJson, text: DependencyFiles.ReplaceJsonPair(name: id, newSpec: target.ToString(), oldSpec: current.ToString(), text: File.ReadAllText(path: globalJson)));
+            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.ToString(), Name: $"{id} (global.json)", To: target.ToString()));
         }
     }
     // Every SDK image tag follows global.json's pin.
@@ -68,10 +68,10 @@ public static partial class ToolchainDependencies {
             if (!DependencyVersions.TryParse(text: (string?)node?["version"], version: out var current)) { continue; }
             if (await NuGetDependencies.FloorTargetAsync(context: context, current: current, ecosystem: DependencyEcosystems.Tools, holdReason: "a tool stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } target) { continue; }
             var text = File.ReadAllText(path: manifest);
-            var edited = Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{target.OriginalVersion}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"{Regex.Escape(str: id)}\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.OriginalVersion)}(?<tail>\")");
+            var edited = Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{target.ToString()}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"{Regex.Escape(str: id)}\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.ToString())}(?<tail>\")");
 
             context.Files.Write(path: manifest, text: edited);
-            context.Report.Add(move: new DependencyMove(Ecosystem: DependencyEcosystems.Tools, From: current.OriginalVersion, Name: id, To: target.OriginalVersion));
+            context.Report.Add(move: new DependencyMove(Ecosystem: DependencyEcosystems.Tools, From: current.ToString(), Name: id, To: target.ToString()));
         }
     }
 

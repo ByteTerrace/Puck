@@ -14,12 +14,12 @@ public sealed class DependencyVersionsLawTests {
     public void TheLaterVersionIsHigher(string earlier, string later) => Assert.True(condition: (DependencyVersions.Parse(text: earlier).CompareTo(other: DependencyVersions.Parse(text: later)) < 0));
     [Fact]
     public void AVersionKeepsItsSpellingWithoutTheTagPrefixAndBuildMetadata() {
-        Assert.Equal(actual: DependencyVersions.Parse(text: "v7.0").OriginalVersion, expected: "7.0");
-        Assert.Equal(actual: DependencyVersions.Parse(text: "1.2.3+sha").OriginalVersion, expected: "1.2.3");
+        Assert.Equal(actual: DependencyVersions.Parse(text: "v7.0").ToString(), expected: "7.0");
+        Assert.Equal(actual: DependencyVersions.Parse(text: "1.2.3+sha").ToString(), expected: "1.2.3");
     }
     [Fact]
     public void TheHighestStableVersionSkipsPrereleasesAndNames() =>
-        Assert.Equal(actual: DependencyVersions.HighestStable(spellings: ["1.9.0", "latest", "2.0.0-preview.1", "1.10.0"])?.OriginalVersion, expected: "1.10.0");
+        Assert.Equal(actual: DependencyVersions.HighestStable(spellings: ["1.9.0", "latest", "2.0.0-preview.1", "1.10.0"])?.ToString(), expected: "1.10.0");
     [InlineData("https://example.invalid/a.tgz")]
     [InlineData("[11.*, )")]
     [InlineData("")]

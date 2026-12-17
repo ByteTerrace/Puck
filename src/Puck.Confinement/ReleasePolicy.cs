@@ -28,6 +28,8 @@ public sealed record LaunchCount(string PayloadPin, int Attempts);
 /// <param name="RejectedPayloads">The payload identities that exhausted their startup attempts.</param>
 /// <param name="ProvenInstalls">The installs that reached startup health.</param>
 /// <param name="LaunchAttempts">The stub launches counted per payload identity since it last proved healthy.</param>
+/// <param name="KeptSaves">The person's saves as they were before the current, unproven version of a later state generation
+/// first started, or <see langword="null"/> when no such start is undecided.</param>
 public sealed record ReleasePolicy(
     string? Current,
     long LastSequence,
@@ -35,7 +37,8 @@ public sealed record ReleasePolicy(
     IReadOnlyList<string> RevokedVersions,
     IReadOnlyList<RejectedPayload> RejectedPayloads,
     IReadOnlyList<ProvenInstall> ProvenInstalls,
-    IReadOnlyList<LaunchCount> LaunchAttempts
+    IReadOnlyList<LaunchCount> LaunchAttempts,
+    KeptSaves? KeptSaves = null
 ) {
     private const int MaximumBytes = (4 * 1024 * 1024);
 
@@ -49,6 +52,10 @@ public sealed record ReleasePolicy(
     /// <summary>The most proven installs the record holds.</summary>
     public const int MaximumProvenInstalls = 4096;
 
+    /// <summary>Gets the members of the record this build does not know, carried through every rewrite. The stub is laid once and
+    /// the versions it starts are replaced under it, so each can meet a record a later build wrote: a fact it cannot read
+    /// must neither stop a launch nor be lost.</summary>
+    internal IDictionary<string, JsonElement>? Unknown { get; init; }
     /// <summary>Gets the record of an install root that has none yet.</summary>
     public static ReleasePolicy Empty { get; } = new(Current: null, LastSequence: 0, StateGenerationFloor: 0, RevokedVersions: [], RejectedPayloads: [],
         ProvenInstalls: [], LaunchAttempts: []);
@@ -142,7 +149,7 @@ public sealed record ReleasePolicy(
         }
         var policy = new ReleasePolicy(Current: document.Current, LastSequence: document.LastSequence, StateGenerationFloor: document.StateGenerationFloor,
             RevokedVersions: (document.RevokedVersions ?? []), RejectedPayloads: (document.RejectedPayloads ?? []), ProvenInstalls: (document.ProvenInstalls ?? []),
-            LaunchAttempts: (document.LaunchAttempts ?? []));
+            LaunchAttempts: (document.LaunchAttempts ?? []), KeptSaves: document.KeptSaves) { Unknown = document.Unknown };
 
         policy.Validate();
         return policy;
@@ -151,7 +158,7 @@ public sealed record ReleasePolicy(
         Validate();
         return JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: InstallJsonContext.Default.Document, value: new Document(Schema: Schema, Current: Current,
             LastSequence: LastSequence, StateGenerationFloor: StateGenerationFloor, RevokedVersions: [.. RevokedVersions], RejectedPayloads: [.. RejectedPayloads],
-            ProvenInstalls: [.. ProvenInstalls], LaunchAttempts: [.. LaunchAttempts]));
+            ProvenInstalls: [.. ProvenInstalls], LaunchAttempts: [.. LaunchAttempts], KeptSaves: KeptSaves) { Unknown = Unknown });
     }
     // Every write validates its whole new state before anything is staged, so a record that would not read back is never
     // published, and every read validates the same rules.
@@ -164,6 +171,7 @@ public sealed record ReleasePolicy(
         Require(condition: ((Current is null) || InstallLayout.IsPlainName(name: Current)), message: "names a current version that is not a plain directory name");
         Require(condition: (LastSequence >= 0), message: "holds a negative install sequence");
         Require(condition: (StateGenerationFloor >= 0), message: "holds a negative state generation floor");
+        Require(condition: ((KeptSaves is null) || ((KeptSaves.StateGeneration >= 0) && (KeptSaves.StateGeneration <= StateGenerationFloor))), message: "keeps saves of a state generation above its floor");
         Require(condition: (RevokedVersions.Count <= MaximumRevokedVersions), message: "holds more revocations than it may");
         Require(condition: ((RejectedPayloads.Count + LaunchAttempts.Count) <= MaximumPayloadHistory), message: "holds more payload history than it may");
         Require(condition: (ProvenInstalls.Count <= MaximumProvenInstalls), message: "holds more proven installs than it may");
@@ -183,7 +191,11 @@ public sealed record ReleasePolicy(
     }
 
     internal sealed record Document(string? Schema, string? Current, long LastSequence, int StateGenerationFloor, string[]? RevokedVersions,
-        RejectedPayload[]? RejectedPayloads, ProvenInstall[]? ProvenInstalls, LaunchCount[]? LaunchAttempts);
+        RejectedPayload[]? RejectedPayloads, ProvenInstall[]? ProvenInstalls, LaunchCount[]? LaunchAttempts,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] KeptSaves? KeptSaves = null) {
+        [JsonExtensionData]
+        public IDictionary<string, JsonElement>? Unknown { get; set; }
+    }
 }
 /// <summary>
 /// What the applier records about a version when it installs it, in <c>versions/&lt;version&gt;/install-record.json</c>:

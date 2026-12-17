@@ -13,7 +13,9 @@ namespace Puck.Launcher.Release;
 /// a directory (<see cref="DirectoryReleaseSource"/>).</param>
 /// <param name="Channel">The release channel's name.</param>
 /// <param name="TrustAnchor">The pinned root key.</param>
-public sealed record ChannelSubscription(string Source, string Channel, ReleaseTrustAnchor TrustAnchor) {
+/// <param name="Test">Whether this is a test channel: one a person runs for their own machines, which may be served over
+/// plain <c>http</c> and is named as a test wherever the install names itself.</param>
+public sealed record ChannelSubscription(string Source, string Channel, ReleaseTrustAnchor TrustAnchor, bool Test = false) {
     /// <summary>The subscription's file name in an install root.</summary>
     public const string FileName = "channel.json";
     /// <summary>The name, inside a channel's directory, of the trust anchor a publisher writes beside its manifest
@@ -28,6 +30,11 @@ public sealed record ChannelSubscription(string Source, string Channel, ReleaseT
     /// <summary>Gets whether <see cref="Source"/> is an HTTP URL rather than a directory.</summary>
     public bool IsHttp => IsHttpSource(source: Source);
 
+    /// <summary>Returns whether a channel source is read over a connection anyone on the way can change: plain
+    /// <c>http</c>, which only a test channel may use.</summary>
+    /// <param name="source">The source.</param>
+    /// <returns><see langword="true"/> for an <c>http</c> URL.</returns>
+    public static bool IsPlainHttp(string source) => (IsHttpSource(source: source) && (new Uri(uriString: source).Scheme == Uri.UriSchemeHttp));
     /// <summary>Returns whether a channel source names an HTTP URL rather than a directory.</summary>
     /// <param name="source">The source.</param>
     /// <returns><see langword="true"/> for an absolute <c>http</c> or <c>https</c> URL.</returns>
@@ -67,6 +74,11 @@ public sealed record ChannelSubscription(string Source, string Channel, ReleaseT
             if ((subscription is null) || string.IsNullOrWhiteSpace(value: subscription.Source) || string.IsNullOrWhiteSpace(value: subscription.Channel) || (subscription.TrustAnchor is null)) {
                 subscription = null;
                 error = $"'{path}' does not name a source, a channel and a trust anchor";
+                return false;
+            }
+            if (!subscription.Test && IsPlainHttp(source: subscription.Source)) {
+                error = $"'{path}' follows {subscription.Source} without https, which only a test channel may";
+                subscription = null;
                 return false;
             }
             return true;

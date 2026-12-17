@@ -1,5 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
+        <!-- What a shortcut, a Steam entry and the task bar show. -->
+        <ApplicationIcon>../Puck.World/puck.ico</ApplicationIcon>
         <AssemblyName>Puck.Launcher.Stub</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
         <OutputType>Exe</OutputType>
@@ -11,6 +13,7 @@
              as one self-contained file. The switch is this project's alone, as Puck.World's is. -->
         <RuntimeIdentifiers>win-x64;linux-x64</RuntimeIdentifiers>
         <SelfContained Condition="'$(PuckSelfContained)' == 'true'">true</SelfContained>
+        <RuntimeIdentifier Condition="'$(PuckRuntimeIdentifier)' != ''">$(PuckRuntimeIdentifier)</RuntimeIdentifier>
         <PublishSingleFile Condition="'$(PuckSelfContained)' == 'true'">true</PublishSingleFile>
         <!-- The single-file analyzer would add the ILLink package only to a self-contained restore, which the portable
              locked restore does not record. -->

@@ -1,0 +1,136 @@
+using System.ComponentModel;
+using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Text;
+using Puck.Confinement;
+
+namespace Puck.Launcher.Stub;
+
+/// <summary>The application the stub runs, one process at a time: its streams reach the stub's own, its standard error also
+/// reaches the run's log (a runtime's last words before a crash are written nowhere else), and a request to end the stub is
+/// passed on, so the application closes as it would on its own.</summary>
+/// <param name="log">The run's log.</param>
+internal sealed partial class StubChild(RunLog log) : IDisposable {
+    private const int Terminate = 15;
+
+    private readonly CancellationTokenSource m_input = new();
+    private readonly Lock m_gate = new();
+    private Process? m_process;
+    private bool m_inputEnded;
+    private bool m_inputRunning;
+    private PosixSignalRegistration? m_terminate;
+
+    [LibraryImport(libraryName: "libc", EntryPoint = "kill")]
+    private static partial int Kill(int process, int signal);
+
+    /// <summary>Runs the application to its end.</summary>
+    /// <param name="executablePath">The executable.</param>
+    /// <param name="arguments">The stub's own arguments, passed on.</param>
+    /// <param name="say">Reports a line on the stub's standard error and in the log.</param>
+    /// <returns>The application's exit code, or 2 when it could not be started.</returns>
+    public async Task<int> RunAsync(string executablePath, string[] arguments, Action<string> say) {
+        var startInfo = new ProcessStartInfo(fileName: executablePath, arguments: arguments) {
+            RedirectStandardError = true,
+            // Redirected handles are not reliably inherited through Process.Start on Windows. Forward bytes explicitly so
+            // piped consoles and stdio protocols reach the selected application just as an interactive terminal does.
+            RedirectStandardInput = Console.IsInputRedirected,
+            RedirectStandardOutput = Console.IsOutputRedirected,
+            UseShellExecute = false,
+            WorkingDirectory = Path.GetDirectoryName(path: executablePath),
+        };
+        var started = Stopwatch.GetTimestamp();
+        Process process;
+
+        // An interrupt reaches every process of the terminal; the stub waits for the application's own answer to it.
+        Console.CancelKeyPress += Wait;
+        try {
+            process = (Process.Start(startInfo: startInfo) ?? throw new InvalidOperationException(message: "no process was started"));
+        } catch (Exception exception) when ((exception is Win32Exception or IOException or InvalidOperationException)) {
+            Console.CancelKeyPress -= Wait;
+            say(obj: $"[stub: could not start '{executablePath}' — {exception.Message}]");
+            return 2;
+        }
+        using (process) {
+            if (OperatingSystem.IsLinux()) {
+                m_terminate ??= PosixSignalRegistration.Create(signal: PosixSignal.SIGTERM, handler: context => {
+                    context.Cancel = true;
+                    lock (m_gate) {
+                        if (m_process is { HasExited: false } running) { _ = Kill(process: running.Id, signal: Terminate); }
+                    }
+                });
+            }
+            lock (m_gate) {
+                m_process = process;
+                if (m_inputEnded && startInfo.RedirectStandardInput) { process.StandardInput.Close(); }
+            }
+            // One reader for the stub's whole life: a second beside it would take input meant for the application running now.
+            if (startInfo.RedirectStandardInput && !m_inputRunning) {
+                m_inputRunning = true;
+                _ = ForwardInputAsync();
+            }
+            say(obj: $"[stub: started pid={process.Id}]");
+            var output = (startInfo.RedirectStandardOutput ? process.StandardOutput.BaseStream.CopyToAsync(destination: Console.OpenStandardOutput()) : Task.CompletedTask);
+            var errors = ForwardErrorsAsync(source: process.StandardError.BaseStream);
+
+            await process.WaitForExitAsync().ConfigureAwait(continueOnCapturedContext: false);
+            await Task.WhenAll(output, errors).ConfigureAwait(continueOnCapturedContext: false);
+            lock (m_gate) { m_process = null; }
+            Console.CancelKeyPress -= Wait;
+            say(obj: $"[stub: ended with exit code {process.ExitCode}{((!OperatingSystem.IsWindows() && (process.ExitCode > 128)) ? $" (signal {(process.ExitCode - 128)})" : string.Empty)} after {Stopwatch.GetElapsedTime(startingTimestamp: started).TotalSeconds:F1} s]");
+            return process.ExitCode;
+        }
+    }
+    /// <inheritdoc/>
+    public void Dispose() {
+        // Parent stdin may stay open for the life of an MCP client. It must not hold a finished child open.
+        m_input.Cancel();
+        m_terminate?.Dispose();
+    }
+
+    private static void Wait(object? sender, ConsoleCancelEventArgs arguments) => arguments.Cancel = true;
+    private async Task ForwardInputAsync() {
+        var buffer = new byte[8192];
+        using var source = Console.OpenStandardInput();
+
+        try {
+            while (true) {
+                var count = await source.ReadAsync(buffer: buffer, cancellationToken: m_input.Token).ConfigureAwait(continueOnCapturedContext: false);
+                Process? target;
+
+                lock (m_gate) {
+                    target = m_process;
+                    m_inputEnded = (count == 0);
+                    if (m_inputEnded) { target?.StandardInput.Close(); return; }
+                }
+                if (target is null) { continue; }
+                try {
+                    await target.StandardInput.BaseStream.WriteAsync(buffer: buffer.AsMemory(length: count, start: 0), cancellationToken: m_input.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    await target.StandardInput.BaseStream.FlushAsync(cancellationToken: m_input.Token).ConfigureAwait(continueOnCapturedContext: false);
+                } catch (Exception exception) when ((exception is IOException or InvalidOperationException)) { }
+            }
+        } catch (Exception exception) when ((exception is IOException or OperationCanceledException or InvalidOperationException)) { }
+    }
+    // The bytes go on at once; whole lines go to the log.
+    private async Task ForwardErrorsAsync(Stream source) {
+        var bytes = new byte[8192];
+        var characters = new char[Encoding.UTF8.GetMaxCharCount(byteCount: bytes.Length)];
+        var decoder = Encoding.UTF8.GetDecoder();
+        var line = new StringBuilder();
+        using var target = Console.OpenStandardError();
+
+        try {
+            while (await source.ReadAsync(buffer: bytes).ConfigureAwait(continueOnCapturedContext: false) is (> 0) and var count) {
+                try {
+                    await target.WriteAsync(buffer: bytes.AsMemory(length: count, start: 0)).ConfigureAwait(continueOnCapturedContext: false);
+                } catch (IOException) {
+                    // Nobody reads the stub's standard error any more; the application still must not block on it.
+                }
+                foreach (var character in characters.AsSpan(length: decoder.GetChars(bytes: bytes.AsSpan(length: count, start: 0), chars: characters, flush: false), start: 0)) {
+                    if (character is not ('\n' or '\r')) { _ = line.Append(value: character); }
+                    if ((character == '\n') || (line.Length >= characters.Length)) { log.Write(line: line.ToString()); _ = line.Clear(); }
+                }
+            }
+        } catch (IOException) { }
+        if (line.Length > 0) { log.Write(line: line.ToString()); }
+    }
+}

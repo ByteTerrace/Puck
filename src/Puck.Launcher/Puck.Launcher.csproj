@@ -16,6 +16,10 @@
         <PackageReference Include="NuGet.Versioning" Version="[8.*, )" />
     </ItemGroup>
     <ItemGroup>
+        <!-- The official channel's address and root key, built into every installer (Release/OfficialRelease.cs). -->
+        <EmbeddedResource Include="Release/official-release.json" LogicalName="Puck.Launcher.Release.official-release.json" />
+    </ItemGroup>
+    <ItemGroup>
         <ProjectReference Include="../Puck.Abstractions/Puck.Abstractions.csproj" />
         <!-- The release manifest's canonical bytes/hash (Release/ReleaseManifest.cs) and content-addressed
              delta staging (Release/ContentAddressedUpdateStager.cs). -->

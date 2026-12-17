@@ -1,7 +1,6 @@
 using System.Text.Encodings.Web;
 using System.Text.Json.Nodes;
 using System.Text.Json;
-using NuGet.Versioning;
 
 namespace Puck.Cli.Locks;
 
