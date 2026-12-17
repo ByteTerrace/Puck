@@ -23,7 +23,14 @@ public static class CodeText {
             : SourceText.From(buffer: file.Content, checksumAlgorithm: SourceHashAlgorithm.Sha256, encoding: Encoding.UTF8, length: file.Content.Length));
     }, key: file);
     /// <summary>Whether a file's bytes hold a text, wherever it stands: in code, a comment or a string.</summary>
-    public static bool Spells(CodeFile file, string text) => (file.Content.AsSpan().IndexOf(value: Encoding.UTF8.GetBytes(s: text)) >= 0);
+    public static bool Spells(CodeFile file, string text) {
+        Span<byte> buffer = stackalloc byte[256];
+
+        if (!Encoding.UTF8.TryGetBytes(chars: text, bytes: buffer, bytesWritten: out var length)) { return file.Content.AsSpan().IndexOf(value: Encoding.UTF8.GetBytes(s: text)) >= 0; }
+        return (file.Content.AsSpan().IndexOf(value: buffer[..length]) >= 0);
+    }
+    /// <summary>Whether an identifier could be written with a Unicode escape.</summary>
+    public static bool HasEscapes(CodeFile file) => ((file.Content.AsSpan().IndexOf(value: "\\u"u8) >= 0) || (file.Content.AsSpan().IndexOf(value: "\\U"u8) >= 0));
 
     private sealed class AsciiText(byte[] content, int start) : SourceText(checksumAlgorithm: SourceHashAlgorithm.Sha256) {
         public override Encoding Encoding => Encoding.UTF8;

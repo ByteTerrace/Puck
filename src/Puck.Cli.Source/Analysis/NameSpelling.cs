@@ -51,7 +51,7 @@ internal sealed class NameSpelling(Solution solution, IReadOnlyDictionary<string
     private bool IsAliasedGlobally(Document document) =>
         ((texts.TryGetValue(key: document.FilePath!, value: out var file)) && CodeText.Spells(file: file, text: "global using") && CodeText.Spells(file: file, text: "="));
     private static ImmutableHashSet<Document> Holding(Solution solution, IReadOnlyDictionary<string, CodeFile> texts, string[] words) {
-        var holding = texts.Values.AsParallel().Where(predicate: file => (words.Any(predicate: word => CodeText.Spells(file: file, text: word)) || (CodeText.Spells(file: file, text: "\\u00") && words.Any(predicate: static word => SyntaxFacts.IsValidIdentifier(name: word)))))
+        var holding = texts.Values.AsParallel().Where(predicate: file => (words.Any(predicate: word => CodeText.Spells(file: file, text: word)) || CodeText.HasEscapes(file: file)))
             .Select(selector: static file => file.Path).ToList();
 
         return [.. holding.SelectMany(selector: path => solution.GetDocumentIdsWithFilePath(filePath: path)).Select(selector: id => solution.GetDocument(documentId: id)).OfType<Document>()];

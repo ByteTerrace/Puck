@@ -17,6 +17,11 @@ Puck.Cli.Source holds the source and repository verbs: `search`, `scan`, `refere
 | `CodeService`, `CodeServiceClient`, `CodeServiceLifetime` | The process that keeps a workspace between questions, how it is found and started, and when it lets go and ends. |
 | `PipeTrust` | Who may ask the service and who can build. On Windows a confined client must share its user and prove read access to the checkout's service record. |
 
+Named anatomy follows the compiler's project graph from each declaring assembly
+to its consumers. It measures the entire requested type family. For other types
+it reads only possible callers, including target-typed constructions whose
+parameters can supply state. The full report reads all types.
+
 ## Documentation
 
 - [`puck analysis`](../../docs/reference/cli.md#puck-analysiswhat-keeps-code-questions-quick) says what an answer covers and how the process behaves.

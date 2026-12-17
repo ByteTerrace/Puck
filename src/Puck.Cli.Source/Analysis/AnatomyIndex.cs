@@ -118,7 +118,7 @@ internal sealed class AnatomyIndex {
 
         return lines.Count;
     }
-    private static bool IsState(ISymbol symbol) => symbol switch {
+    internal static bool IsState(ISymbol symbol) => symbol switch {
         IFieldSymbol field => (!field.IsConst && !(field.IsStatic && field.IsReadOnly) && !field.IsImplicitlyDeclared && (field.ContainingType?.TypeKind != TypeKind.Enum)),
         IPropertySymbol property => (!(property.IsStatic && (property.SetMethod is null)) && (property.ContainingType is { } type) && type.GetMembers().OfType<IFieldSymbol>().Any(predicate: field => SymbolEqualityComparer.Default.Equals(x: field.AssociatedSymbol, y: property))),
         _ => false,
@@ -179,6 +179,27 @@ internal sealed class AnatomyIndex {
 
         // A type of a family asked about is read whole; any other only where it spells a name of that family.
         if (scope?.Families.Contains(item: IdOf(symbol: Outermost(type: symbol))) is true) { scope = null; }
+        if (scope is not null) {
+            // A caller contributes only inbound edges. Avoid constructing its state, formatting its
+            // member types, or asking the compiler for declarations with no possible use.
+            foreach (var member in node.Members) {
+                if (member is BaseTypeDeclarationSyntax or DelegateDeclarationSyntax) { continue; }
+                if (member is BaseFieldDeclarationSyntax field) {
+                    foreach (var variable in field.Declaration.Variables) {
+                        if (variable.Initializer is { } initializer) { ReadCaller(body: initializer, declaration: variable); }
+                    }
+                } else {
+                    ReadCaller(body: member, declaration: member);
+                }
+            }
+            return;
+
+            void ReadCaller(SyntaxNode body, SyntaxNode declaration) {
+                if (body.DescendantNodes().Any(predicate: scope.MayUse) && (model.GetDeclaredSymbol(declaration: declaration) is { } caller)) {
+                    _ = ReadMember(body: body, construction: false, model: model, path: path, scope: scope, symbol: caller, type: symbol);
+                }
+            }
+        }
 
         var type = TypeOf(type: symbol);
         var state = new List<AnatomyState>();
@@ -252,7 +273,7 @@ internal sealed class AnatomyIndex {
             // Two projects can each declare a type by one name; the one whose file sorts first names it.
             if ((type.Files.Count == 0) || (string.CompareOrdinal(strA: path, strB: type.Files.Min) < 0)) { type.Project = project; }
             _ = type.Files.Add(item: path);
-            type.Lines += ((scope is null) ? CodeLines(node: node) : 0);
+            type.Lines += CodeLines(node: node);
             type.State.AddRange(collection: state);
             type.Members.AddRange(collection: members);
         }
@@ -420,7 +441,7 @@ internal sealed class AnatomyIndex {
 
         await Parallel.ForEachAsync(
             body: async (file, token) => {
-                if (scope?.MayConcern(file: tree.Files[file.Document.FilePath!]) is false) { return; }
+                if (scope?.MayConcern(document: file.Document, file: tree.Files[file.Document.FilePath!]) is false) { return; }
                 if ((await file.Document.GetSyntaxRootAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false) is not { } syntax) ||
                     (await file.Document.GetSemanticModelAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false) is not { } model)) { return; }
 
@@ -495,8 +516,7 @@ internal sealed record AnatomyFile(Document Document, string Path);
 /// with a bare <c>new(…)</c>, so a file that does none of these says nothing about it.
 /// </summary>
 internal sealed class AnatomyScope {
-    private static readonly CodeDerivedTable<CodeFile, HashSet<string>> Words = new();
-
+    private readonly HashSet<ProjectId> m_projects = [];
     private readonly HashSet<string> m_types = new(comparer: StringComparer.Ordinal);
 
     private int m_arguments;
@@ -514,11 +534,20 @@ internal sealed class AnatomyScope {
         var simple = names.Select(selector: static name => name.Split(separator: '<')[0].Split(separator: '.')[^1]).Where(predicate: static name => (name.Length > 0)).ToHashSet(comparer: StringComparer.Ordinal);
         var families = new HashSet<INamedTypeSymbol>(comparer: SymbolEqualityComparer.Default);
 
-        foreach (var file in files.Where(predicate: file => simple.Any(predicate: name => CodeText.Spells(file: tree.Files[file.Document.FilePath!], text: name)))) {
+        foreach (var file in files.Where(predicate: file => (simple.Any(predicate: name => CodeText.Spells(file: tree.Files[file.Document.FilePath!], text: name)) || CodeText.HasEscapes(file: tree.Files[file.Document.FilePath!])))) {
             var declared = (await file.Document.GetSyntaxRootAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false))!.DescendantNodes(descendIntoChildren: static node => (node is CompilationUnitSyntax or BaseNamespaceDeclarationSyntax or TypeDeclarationSyntax))
                 .OfType<TypeDeclarationSyntax>().Where(predicate: node => simple.Contains(item: node.Identifier.ValueText)).ToList();
 
             if (declared.Count == 0) { continue; }
+            var solution = file.Document.Project.Solution;
+            var graph = solution.GetProjectDependencyGraph();
+
+            // The same file may be compiled into several assemblies. Each has its own callers.
+            foreach (var document in solution.GetDocumentIdsWithFilePath(filePath: file.Document.FilePath!)) {
+                if (scope.m_projects.Add(item: document.ProjectId)) {
+                    scope.m_projects.UnionWith(other: graph.GetProjectsThatTransitivelyDependOnThisProject(projectId: document.ProjectId));
+                }
+            }
             var model = await file.Document.GetSemanticModelAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
             foreach (var node in declared) {
@@ -532,9 +561,14 @@ internal sealed class AnatomyScope {
         return scope;
     }
     /// <summary>Whether a file can use or declare one of the types.</summary>
-    public bool MayConcern(CodeFile file) =>
-        (Words.GetValue(derive: static file => NearbyNames.WordsOf(content: file.Content), key: file).Overlaps(other: Names) ||
-        ((m_arguments > 0) && (CodeText.Spells(file: file, text: "new(") || CodeText.Spells(file: file, text: "new ("))));
+    public bool MayConcern(Document document, CodeFile file) =>
+        (m_projects.Contains(item: document.Project.Id) && ((m_arguments > 0 && CodeText.Spells(file: file, text: "new")) ||
+            Names.Any(predicate: name => CodeText.Spells(file: file, text: name)) || CodeText.HasEscapes(file: file)));
+    public bool MayUse(SyntaxNode node) => node switch {
+        SimpleNameSyntax name => Names.Contains(item: name.Identifier.ValueText),
+        BaseObjectCreationExpressionSyntax creation => MayCreate(creation: creation),
+        _ => false,
+    };
     /// <summary>Whether a construction can make one of the types and pass its state.</summary>
     public bool MayCreate(BaseObjectCreationExpressionSyntax creation) =>
         (((creation.ArgumentList?.Arguments.Count ?? 0) is var count and > 0) && (count <= m_arguments) && (creation switch {
@@ -546,9 +580,16 @@ internal sealed class AnatomyScope {
         _ = m_types.Add(item: type.Name);
         _ = Names.Add(item: type.Name);
         if (type.Name.EndsWith(comparisonType: StringComparison.Ordinal, value: "Attribute")) { _ = Names.Add(item: type.Name[..^"Attribute".Length]); }
+        var held = type.GetMembers().Where(predicate: AnatomyIndex.IsState).Select(selector: static member => member.Name).ToHashSet(comparer: StringComparer.OrdinalIgnoreCase);
         foreach (var member in type.GetMembers()) {
             if (member is INamedTypeSymbol nested) { AddNames(type: nested); continue; }
-            if (member is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor) { m_arguments = Math.Max(val1: m_arguments, val2: constructor.Parameters.Length); continue; }
+            if (member is IMethodSymbol { MethodKind: MethodKind.Constructor } constructor) {
+                // A construction contributes only the parameters matching state, never a call edge.
+                if (constructor.Parameters.Any(predicate: parameter => held.Contains(item: parameter.Name))) {
+                    m_arguments = Math.Max(val1: m_arguments, val2: constructor.Parameters.Length);
+                }
+                continue;
+            }
             // An explicit implementation is named through its interface's member.
             if (!member.IsImplicitlyDeclared || (member is IPropertySymbol)) { _ = Names.Add(item: member.Name[(member.Name.LastIndexOf(value: '.') + 1)..]); }
         }
