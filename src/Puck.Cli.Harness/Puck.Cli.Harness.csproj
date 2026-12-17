@@ -10,6 +10,8 @@
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     </PropertyGroup>
     <ItemGroup>
+        <!-- Keep this project's lock at 5.12.0 while Puck.Cli.Source uses it. A 5.13 Harness build causes
+             MSB3277 in Source. Advance the two locks together. -->
         <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.*, )" />
     </ItemGroup>
     <ItemGroup>
