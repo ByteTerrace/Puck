@@ -340,7 +340,7 @@ public static class MeasureCommand {
         if (commit is not null) {
             if (!CliGit.TryResolveCommit(repository: checkout, resolved: out var revision, revision: commit)) { throw new ArgumentException(message: $"No commit {commit}."); }
             var storePath = (buildStoreRoot ?? Path.Combine(path1: Path.GetDirectoryName(path: directory)!, path2: "build-store"));
-            if (!WorldArtifactBuild.TryResolve("measure request", tree, new WorldArtifactStore(root: storePath), null,
+            if (!WorldArtifactBuild.TryResolve("measure request", tree, new BuildArtifactStore(root: storePath), null,
                 directory, TimeSpan.FromMinutes(minutes: 30), out var built, out var error,
                 leaseRoot: () => CliLease.RootAsync(checkout).GetAwaiter().GetResult(), spirv: true)) { throw new InvalidOperationException(message: error); }
             using (built) { return new(CopyBuild(built.Path, directory, side), tree, revision); }

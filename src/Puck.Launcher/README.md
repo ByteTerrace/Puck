@@ -122,10 +122,8 @@ through `HttpReleaseSource` (or `DirectoryReleaseSource` for a directory
 address). `PlayerBuildLayout` names the parts of a player build its producer,
 publisher and installer share. `SelfUpdateConfigFile.Channel` can select a local development
 channel alongside its explicit source, trust anchor and install root.
-`LocalBuildReleaseSource` publishes completed local application builds through
-`DirectoryReleaseSource`'s content-addressed layout, signed by a development
-key outside the payload. The operator MCP launcher uses this source and the
-ordinary update chain; it has no separate application-copy staging path.
+The [local Operator](../Puck.Mcp/README.md) uses the checkout's CLI
+build store. It requires no signed release or update transaction.
 
 The `self-update` canary installs the complete prepared debug application,
 including the hosted documents `puck assemble worlds --hosted` writes and their

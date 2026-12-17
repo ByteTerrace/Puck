@@ -1,22 +1,27 @@
 namespace Puck.Cli;
 
 /// <summary>
-/// The revision a <c>puck</c> build was made at, and whether the checkout it runs in has moved past it. A CLI installed
-/// as a global tool runs whatever revision it was packed from, so a checkout whose code has moved on can be driven by
-/// an older adapter or verb without any sign of it; <c>puck --version</c> and <c>puck mcp operator</c> say so on
-/// standard error. The check reads only the working directory's checkout and never requires one: outside a checkout,
-/// with no git, or with no recorded revision, it says nothing.
+/// The revision a <c>puck</c> build was made at, and whether the checkout it runs in has moved past it. A direct build
+/// can outlive its checkout. A source-resolved build can have identical inputs across several revisions,
+/// so the HEAD warning applies only to direct launches.
 /// </summary>
 public static class CliRevision {
     // The longest the HEAD lookup may hold a verb's start.
     private static readonly TimeSpan HeadDeadline = TimeSpan.FromSeconds(seconds: 5);
 
-    /// <summary>The section of the CLI reference that says how to reinstall the checkout's CLI.</summary>
-    public const string ReinstallReference = "docs/reference/cli.md#installing-the-checkouts-cli-on-path";
+    /// <summary>The section of the CLI reference that says how to install the checkout's CLI.</summary>
+    public const string InstallReference = "docs/reference/cli.md#installing-the-checkouts-cli-on-path";
 
     /// <summary>Gets the commit this CLI was built at (<see cref="Puck.Hosting.BuildStamp.Running"/>), or
     /// <see langword="null"/> when the build recorded none.</summary>
     public static string? Built => Puck.Hosting.BuildStamp.Running.Revision;
+
+    /// <summary>The running executable's pinned source key, when launched from the build store.</summary>
+    public static string? ResolvedKey { get; set; }
+
+    /// <summary>The running executable's published checkout-store directory, when launched from a repository's
+    /// <c>puck-cli</c> store (never a launcher's installed helper store).</summary>
+    public static CliLeaseSpeaker? LeaseSpeaker { get; set; }
 
     /// <summary>Indicates whether a refusal's reason is a strict reader refusing a member it does not know: System.Text.Json's
     /// unmapped member, or a strict CLI reader's unknown member. A CLI built before the document's schema gained that member
@@ -55,7 +60,7 @@ public static class CliRevision {
             comparisonType: StringComparison.OrdinalIgnoreCase
         ))
             ? null
-            : $"puck: this CLI was built at {built}, but the checkout at {checkout} is at {head}. A CLI from another revision can behave differently from the checkout's code; reinstall it from the checkout ({ReinstallReference}).");
+            : $"puck: this CLI was built at {built}, but the checkout at {checkout} is at {head}. Run puck on PATH from the checkout for its current CLI ({InstallReference}).");
     /// <summary>Reads the checkout holding the working directory and returns the warning <see cref="Compare"/> gives for
     /// it, unless the commits between the build's and HEAD change no build input (only Markdown, <c>docs/</c>,
     /// <c>worlds/</c> or <c>.claude/</c>), which leaves the CLI the checkout would build unchanged.</summary>
@@ -65,7 +70,7 @@ public static class CliRevision {
     /// <param name="cancellationToken">Cancels the HEAD lookup.</param>
     /// <returns>The warning, or <see langword="null"/>.</returns>
     public static async Task<string?> StaleWarningAsync(string? built, string? workingDirectory = null, CancellationToken cancellationToken = default) {
-        if (string.IsNullOrEmpty(value: built)) {
+        if ((ResolvedKey is not null) || string.IsNullOrEmpty(value: built)) {
             return null;
         }
 
@@ -95,7 +100,7 @@ public static class CliRevision {
                 return null;
             }
             // Commits that changed nothing a project compiles (Markdown, docs/, worlds/, .claude/: the build-input rule
-            // SourceTreeStamp.IsBuildInput states) build the same CLI, so they are no reason to reinstall. A built commit
+            // SourceTreeStamp.IsBuildInput states) build the same CLI, so they are no reason to warn. A built commit
             // this checkout cannot diff against keeps the warning.
             var changed = await CliGit.RunAsync(
                 arguments: ["diff", "--name-only", built, run.Stdout.Trim()],

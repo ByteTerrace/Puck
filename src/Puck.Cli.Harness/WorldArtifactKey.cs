@@ -7,7 +7,7 @@ namespace Puck.Cli;
 /// Names the source state a World build is made from, so an unchanged checkout is built once and every later run
 /// reuses that build.
 /// <para>
-/// The key hashes what <see cref="CheckoutContent"/> reads over the <see cref="WorldArtifactClosure"/> roots only:
+/// The key hashes what <see cref="CheckoutContent"/> reads over the <see cref="ProjectClosure"/> roots only:
 /// git's object id for each root in <c>HEAD</c>, and the path, status and on-disk identity key of every changed or untracked
 /// path under a root, excluding changed outputs owned by <c>ShaderDeclarations</c>: the build regenerates those
 /// from model inputs already in the closure. Files git ignores are not inputs; every item the World's build names outside <c>bin</c> and
@@ -27,7 +27,7 @@ public static class WorldArtifactKey {
 
     /// <summary>Computes the key of the checkout's current World sources.</summary>
     /// <param name="repositoryRoot">The checkout, which must be a git working tree with a <c>HEAD</c> commit.</param>
-    /// <param name="roots">The closure roots, from <see cref="WorldArtifactClosure.Walk"/>.</param>
+    /// <param name="roots">The closure roots, from <see cref="ProjectClosure.Walk"/>.</param>
     /// <param name="buildArguments">The build's command line, without its output directory.</param>
     /// <param name="key">The key: 32 lowercase hexadecimal digits, or empty on failure.</param>
     /// <param name="reason">Why no key could be computed, or empty on success.</param>

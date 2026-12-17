@@ -141,7 +141,7 @@ public static class PuckRootCommand {
             ReferencesCommand.Create(),
             ScanCommand.Create(),
             SearchCommand.Create(),
-            SetupCommand.Create(),
+            SetupCommand.Create(installLauncher: CliLauncher.InstallAsync),
             ShadersCommand.Create(composed: WorldsRoot.ShaderVerbs()),
             SiloCommand.Create(clock: clock),
             SoakCommand.Create(),

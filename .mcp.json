@@ -1,16 +1,8 @@
 {
     "mcpServers": {
         "puck": {
-            "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "build/mcp/puck-mcp.ps1",
-                "--tool-timeout",
-                "3600"
-            ],
-            "command": "pwsh"
+            "args": ["mcp", "operator", "--tool-timeout", "3600"],
+            "command": "puck"
         }
     }
 }

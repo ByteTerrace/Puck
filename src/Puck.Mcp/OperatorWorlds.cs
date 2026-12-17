@@ -276,7 +276,7 @@ internal sealed class OperatorWorlds(OperatorWorldLaunch? launch, TimeProvider c
         }
 
         if (launch is null) {
-            return Refuse(output: "This adapter serves no Puck checkout, so it starts no World; run it from a checkout's build (build/mcp/puck-mcp.ps1).");
+            return Refuse(output: "This adapter serves no Puck checkout, so it starts no World. Run puck mcp operator inside a checkout.");
         }
         if (!attachment.Follows) {
             return Refuse(output: "This adapter is pinned to one World by --attach, so a World it started could not be reached; run it without --attach to start Worlds.");

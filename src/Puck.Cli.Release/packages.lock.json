@@ -1083,12 +1083,6 @@
           "Microsoft.Extensions.Hosting": "[11.*, )"
         }
       },
-      "puck.launcher.stub": {
-        "type": "Project",
-        "dependencies": {
-          "ByteTerrace.Puck.Confinement": "[0.1.0-alpha, )"
-        }
-      },
       "puck.mcp": {
         "type": "Project",
         "dependencies": {

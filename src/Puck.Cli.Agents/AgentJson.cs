@@ -81,6 +81,8 @@ public static class AgentJson {
 }
 
 // What the store keeps: each record on its own, nulls left out (and so read back as null).
+[JsonSerializable(typeof(AgentStoreWriter))]
+[JsonSerializable(typeof(AgentStoreFormatRecord))]
 [JsonSerializable(typeof(AgentRunRecord))]
 [JsonSerializable(typeof(AgentTurnRecord))]
 [JsonSerializable(typeof(AgentSupervisorRecord))]

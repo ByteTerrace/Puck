@@ -14,21 +14,27 @@ public static class AgentsCommand {
     /// <summary>Creates <c>puck agents</c>.</summary>
     /// <param name="clock">The CLI host's clock, which every run, wait and age runs on.</param>
     /// <returns>The command.</returns>
-    public static Command Create(TimeProvider clock) {
+    public static Command Create(TimeProvider clock) => Create(clock: clock, checkout: null);
+    /// <summary>Creates <c>puck agents</c> bound to <paramref name="checkout"/>, or the working directory when
+    /// <see langword="null"/>.</summary>
+    /// <param name="clock">The CLI host's clock, which every run, wait and age runs on.</param>
+    /// <param name="checkout">The checkout directory, or <see langword="null"/> for <see cref="Environment.CurrentDirectory"/>.</param>
+    /// <returns>The command.</returns>
+    public static Command Create(TimeProvider clock, string? checkout) {
         var command = new Command(
             description: "Find the coding-agent CLIs this machine has (Claude Code, Codex, Antigravity) and run them: start, wait on, continue, relay and stop runs any agent can read.",
             name: Verb
         ) {
-            Probe(clock: clock),
-            Start(clock: clock),
-            Send(clock: clock),
-            Status(clock: clock),
-            List(clock: clock),
-            Wait(clock: clock),
-            Stop(clock: clock),
-            Relay(clock: clock),
-            Stats(clock: clock),
-            Prune(clock: clock),
+            Probe(checkout: checkout, clock: clock),
+            Start(checkout: checkout, clock: clock),
+            Send(checkout: checkout, clock: clock),
+            Status(checkout: checkout, clock: clock),
+            List(checkout: checkout, clock: clock),
+            Wait(checkout: checkout, clock: clock),
+            Stop(checkout: checkout, clock: clock),
+            Relay(checkout: checkout, clock: clock),
+            Stats(checkout: checkout, clock: clock),
+            Prune(checkout: checkout, clock: clock),
             Supervise(clock: clock),
         };
 
@@ -51,7 +57,7 @@ public static class AgentsCommand {
         return command;
     }
 
-    private static Command Probe(TimeProvider clock) {
+    private static Command Probe(TimeProvider clock, string? checkout) {
         var cliOption = new Option<string[]>(name: "--cli") {
             AllowMultipleArgumentsPerToken = true,
             Description = "Read only these CLIs (claude, codex, agy); repeatable. Every CLI by default.",
@@ -78,20 +84,24 @@ public static class AgentsCommand {
                 if (AgentCli.Named(name: name) is not { } cli) { return CliExit.Refuse(verb: $"{Verb} probe", what: "--cli", why: AgentRefusals.UnknownCli(name: name)); }
                 if (!clis.Contains(item: cli)) { clis.Add(item: cli); }
             }
-            var checkout = Environment.CurrentDirectory;
-            var report = await AgentProbe.ReadAsync(
-                cancellationToken: cancellationToken,
-                checkout: checkout,
-                clis: ((clis.Count == 0) ? null : clis),
-                runs: Runs(checkout: checkout, clock: clock)
-            ).ConfigureAwait(continueOnCapturedContext: false);
+            var workingDirectory = (checkout ?? Environment.CurrentDirectory);
+            try {
+                var report = await AgentProbe.ReadAsync(
+                    cancellationToken: cancellationToken,
+                    checkout: workingDirectory,
+                    clis: ((clis.Count == 0) ? null : clis),
+                    runs: Runs(checkout: workingDirectory, clock: clock)
+                ).ConfigureAwait(continueOnCapturedContext: false);
 
-            Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(report: report) : AgentText.Describe(report: report)));
-            return CliExit.Success;
+                Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(report: report) : AgentText.Describe(report: report)));
+                return CliExit.Success;
+            } catch (AgentStoreFormatException error) {
+                return CliExit.Refuse(verb: $"{Verb} probe", what: CliPaths.ToDisplay(fullPath: error.Store), why: error.Message);
+            }
         });
         return command;
     }
-    private static Command Start(TimeProvider clock) {
+    private static Command Start(TimeProvider clock, string? checkout) {
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI: claude, codex or agy.", Required = true };
         var worktreeOption = new Option<string?>(name: "--worktree") { Description = "The directory the agent works in; the current directory by default." };
         var newWorktreeOption = new Option<string?>(name: "--new-worktree") {
@@ -128,13 +138,13 @@ public static class AgentsCommand {
             succeeding; 2 refused (an unknown CLI, a CLI not installed, a missing worktree or prompt, a run
             name already taken).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "start", act: async (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "start", act: async (result, runs, cancellationToken) => {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {
                 return CliExit.Refuse(verb: $"{Verb} start", what: "the prompt", why: why);
             }
             var cli = result.GetRequiredValue(option: cliOption);
             var name = result.GetValue(option: nameOption);
-            var worktree = (result.GetValue(option: worktreeOption) ?? Environment.CurrentDirectory);
+            var worktree = (result.GetValue(option: worktreeOption) ?? checkout ?? Environment.CurrentDirectory);
 
             if (result.GetValue(option: newWorktreeOption) is { } newWorktree) {
                 if (runs.ValidateStart(cli: cli, id: name, prompt: prompt) is { } refused) {
@@ -143,7 +153,7 @@ public static class AgentsCommand {
                 var (created, refusal) = await AgentWorktree.CreateAsync(
                     baseRef: result.GetValue(option: baseOption),
                     cancellationToken: cancellationToken,
-                    checkout: Environment.CurrentDirectory,
+                    checkout: (checkout ?? Environment.CurrentDirectory),
                     name: newWorktree
                 ).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -172,7 +182,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command Send(TimeProvider clock) {
+    private static Command Send(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
         var (briefOption, promptOption) = PromptOptions();
         var timeoutOption = TimeoutOption();
@@ -192,7 +202,7 @@ public static class AgentsCommand {
             Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
             succeeding; 2 refused (no such run, missing worktree, busy relay, running turn, or no session to continue).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "send", act: async (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "send", act: async (result, runs, cancellationToken) => {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {
                 return CliExit.Refuse(verb: $"{Verb} send", what: "the prompt", why: why);
             }
@@ -214,7 +224,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command Status(TimeProvider clock) {
+    private static Command Status(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
         var jsonOption = CliOptions.Json(description: StatusJson);
         var command = new Command(
@@ -226,7 +236,7 @@ public static class AgentsCommand {
             Use: puck agents status <id> [--json]
             Exit codes: 0 printed; 2 refused (no such run).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "status", act: async (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "status", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
 
             if (await runs.StatusAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } status) {
@@ -237,7 +247,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command List(TimeProvider clock) {
+    private static Command List(TimeProvider clock, string? checkout) {
         var runningOption = new Option<bool>(name: "--running") { Description = "List only runs whose latest turn is running." };
         var jsonOption = CliOptions.Json(description: "Write one JSON object per run.");
         var command = new Command(
@@ -250,7 +260,7 @@ public static class AgentsCommand {
             Each run is listed by its brief status: no Git, relay or log paths, and its message clipped.
             Exit codes: 0 printed (an empty store prints nothing); 2 refused (not in a git repository).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "list", act: (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "list", act: (result, runs, cancellationToken) => {
             var json = result.GetValue(option: jsonOption);
 
             foreach (var status in runs.List(cancellationToken: cancellationToken, running: result.GetValue(option: runningOption))) {
@@ -260,7 +270,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command Wait(TimeProvider clock) {
+    private static Command Wait(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
         var relayOption = new Option<bool>(name: "--relay") { Description = "Follow the entire relay from any leg until a hold, final turn, lost leg or missing successor." };
         var secondsOption = CliOptions.OptionalCount<int>(
@@ -283,7 +293,7 @@ public static class AgentsCommand {
             Exit codes: 0 the turn succeeded; 1 it ended without succeeding (failed, exhausted, stopped, timed-out or
             lost); {StillRunning} it still runs when --seconds ran out; 2 refused (no such run).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "wait", act: async (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "wait", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
             TimeSpan? timeout = ((result.GetValue(option: secondsOption) is { } seconds) ? TimeSpan.FromSeconds(seconds: seconds) : null);
             if (result.GetValue(option: relayOption)) {
@@ -304,7 +314,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command Stop(TimeProvider clock) {
+    private static Command Stop(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
         var jsonOption = CliOptions.Json(description: StatusJson);
         var command = new Command(
@@ -320,7 +330,7 @@ public static class AgentsCommand {
             Send and relay can refuse until cleanup finishes.
             Exit codes: 0 stopped (or already ended); 2 refused (no such run).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "stop", act: async (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "stop", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
             var answer = await runs.StopAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -330,7 +340,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command Relay(TimeProvider clock) {
+    private static Command Relay(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI that takes the work over: claude, codex or agy.", Required = true };
         var (modelOption, effortOption) = ModelOptions(whose: "the next leg's CLI");
@@ -376,7 +386,7 @@ public static class AgentsCommand {
             without succeeding or never started; 2 refused (no such run, an unknown or missing CLI, a relay
             already asked, or a run already named --name).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "relay", act: async (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "relay", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
             string? note = null;
 
@@ -426,7 +436,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command Stats(TimeProvider clock) {
+    private static Command Stats(TimeProvider clock, string? checkout) {
         var runsOption = new Option<bool>(name: "--runs") { Description = "List each run after the totals." };
         var jsonOption = CliOptions.Json(description: "Write the report as one JSON object.");
         var command = new Command(
@@ -451,7 +461,7 @@ public static class AgentsCommand {
             either run shared its worktree. A converged leg is a relay leg that succeeded without a commit.
             Exit codes: 0 printed; 2 refused (not in a git repository).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "stats", act: async (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "stats", act: async (result, runs, cancellationToken) => {
             var report = await runs.StatsAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
             Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(report: report) : AgentText.Describe(report: report, runs: result.GetValue(option: runsOption))));
@@ -459,7 +469,7 @@ public static class AgentsCommand {
         }));
         return command;
     }
-    private static Command Prune(TimeProvider clock) {
+    private static Command Prune(TimeProvider clock, string? checkout) {
         var daysOption = CliOptions.Count<int>(
             description: "Remove the runs whose latest turn ended at least this many days ago.",
             maximum: TimeSpan.MaxValue.Days,
@@ -482,7 +492,7 @@ public static class AgentsCommand {
             Exit codes: 0 pruned (or nothing to prune); 1 busy or a run could not be removed; 2 refused (not in a git
             repository).
             """);
-        command.SetAction(action: WithRuns(clock: clock, verb: "prune", act: (result, runs, cancellationToken) => {
+        command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "prune", act: (result, runs, cancellationToken) => {
             var report = runs.Prune(age: TimeSpan.FromDays(days: result.GetValue(option: daysOption)), cancellationToken: cancellationToken, dryRun: result.GetValue(option: dryRunOption));
 
             Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(report: report) : AgentText.Describe(report: report)));
@@ -516,11 +526,19 @@ public static class AgentsCommand {
     }
 
     // A verb's action on the checkout's runs; outside a repository there is no run store, and the verb refuses.
-    private static Func<ParseResult, CancellationToken, Task<int>> WithRuns(string verb, TimeProvider clock, Func<ParseResult, AgentRuns, CancellationToken, Task<int>> act) =>
-        (result, cancellationToken) =>
-        ((Runs(checkout: Environment.CurrentDirectory, clock: clock) is { } runs)
-            ? act(arg1: result, arg2: runs, arg3: cancellationToken)
-            : Task.FromResult(result: CliExit.Refuse(verb: $"{Verb} {verb}", what: Environment.CurrentDirectory, why: AgentRefusals.NoStore)));
+    private static Func<ParseResult, CancellationToken, Task<int>> WithRuns(string verb, TimeProvider clock, string? checkout, Func<ParseResult, AgentRuns, CancellationToken, Task<int>> act) =>
+        async (result, cancellationToken) => {
+            var workingDirectory = (checkout ?? Environment.CurrentDirectory);
+
+            if (Runs(checkout: workingDirectory, clock: clock) is not { } runs) {
+                return CliExit.Refuse(verb: $"{Verb} {verb}", what: workingDirectory, why: AgentRefusals.NoStore);
+            }
+            try {
+                return await act(arg1: result, arg2: runs, arg3: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            } catch (AgentStoreFormatException error) {
+                return CliExit.Refuse(verb: $"{Verb} {verb}", what: CliPaths.ToDisplay(fullPath: error.Store), why: error.Message);
+            }
+        };
     private static AgentRuns? Runs(string checkout, TimeProvider clock) => ((AgentRunStore.Of(checkout: checkout) is { } store) ? new AgentRuns(clock: clock, store: store) : null);
     // A waiting command's progress, on standard error so a JSON reader of standard output never sees it.
     private static void Progress(string line) => Console.Error.WriteLine(value: line);

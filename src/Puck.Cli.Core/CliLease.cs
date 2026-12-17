@@ -252,13 +252,32 @@ public sealed class CliLease : IDisposable {
         (((ReadLines(path: Path.Combine(path1: root, path2: ProtocolFile)) is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var recorded)) ? recorded : 0);
 
     /// <summary>Refuses a lease root a newer CLI has stamped, and raises an older stamp to this CLI's protocol. Called only under
-    /// <see cref="AdmissionGuard"/>, so a raise and every grant under the old protocol are ordered.</summary>
-    private static void AgreeOnProtocol(string root) {
-        var recorded = RecordedProtocol(root: root);
+    /// <see cref="AdmissionGuard"/>, so a raise and every grant under the old protocol are ordered.
+    /// <para>The record's lines are the protocol, the revision and checkout of a CLI speaking it, and, when that CLI runs
+    /// from a published build, its directory and launcher protocol. For the same lease protocol keep the live build
+    /// with the newest resolver. An old resolver cannot build a checkout requiring a newer launcher.</para></summary>
+    private static void AgreeOnProtocol(string root, string checkout) {
+        var path = Path.Combine(path1: root, path2: ProtocolFile);
+        var lines = ReadLines(path: path);
+        var recorded = ((lines is [var line, ..]) && int.TryParse(s: line, provider: CultureInfo.InvariantCulture, result: out var number)) ? number : 0;
 
         if (recorded > Protocol) { throw new LeaseProtocolException(recorded: recorded, root: root, spoken: Protocol); }
-        if (recorded < Protocol) { WriteMetadata(contents: (Protocol.ToString(provider: CultureInfo.InvariantCulture) + "\n"), path: Path.Combine(path1: root, path2: ProtocolFile)); }
+        var build = CliRevision.LeaseSpeaker;
+
+        // Backfill a legacy record even if the protocol itself did not change.
+        if ((recorded < Protocol) || (lines is not [_, _, _, ..]) ||
+            ((build is not null) && (CliLeaseSpeaker.Read(lines: lines) is not { } named || named.LauncherProtocol < build.LauncherProtocol ||
+                named.PublishedKey(store: Path.GetDirectoryName(path: build.Directory)!) is null))) {
+            var stamp = BuildStamp.Running;
+
+            WriteMetadata(contents: $"{Protocol.ToString(provider: CultureInfo.InvariantCulture)}\n{stamp.Revision ?? "unknown"}{(stamp.Dirty ? $" dirty:{stamp.Tree}" : "")}\n{checkout}\n{build?.Lines}", path: path);
+        }
     }
+    /// <summary>Where a caller can run a CLI known to speak the newer lease protocol.</summary>
+    public static string ProtocolAdvice(string root, int recorded) =>
+        (ReadLines(path: Path.Combine(path1: root, path2: ProtocolFile)) is [var line, var revision, var checkout, ..]) && (line == recorded.ToString(provider: CultureInfo.InvariantCulture))
+            ? $"Run 'puck lease list' in {checkout} (recorded by {revision}), or merge that revision and rerun puck here."
+            : $"The older record names no revision. Run 'puck lease list' from the integration tip and merge a revision speaking protocol {recorded} or later.";
     /// <summary>Whether a quiet reservation is queued or held: a live quiet ticket, or the quiet guard taken.</summary>
     private static bool QuietPending(string root, DateTimeOffset now) {
         var directory = Path.Combine(path1: root, path2: "quiet");
@@ -615,7 +634,7 @@ public sealed class CliLease : IDisposable {
     /// is made again on every pass, under the same lock as the grant it decides.
     /// </summary>
     private static Pass TryAcquire(Request request, Ticket? ticket, bool ready) {
-        AgreeOnProtocol(root: request.Root);
+        AgreeOnProtocol(checkout: request.Checkout, root: request.Root);
         var now = request.Clock.GetUtcNow();
 
         var (route, directory) = Decide(now: now, request: request);

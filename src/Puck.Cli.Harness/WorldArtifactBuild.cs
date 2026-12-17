@@ -9,7 +9,7 @@ namespace Puck.Cli;
 /// Resolves the real <c>Puck.World</c> executable for a verb that boots it, building it in Release only when
 /// the store lacks a complete build of the checkout's current sources.
 /// <para>
-/// Each build is keyed by <see cref="WorldArtifactKey"/> and kept in a <see cref="WorldArtifactStore"/> under the
+/// Each build is keyed by <see cref="WorldArtifactKey"/> and kept in a <see cref="BuildArtifactStore"/> under the
 /// user's local application data. A run whose key has a complete entry builds nothing. A run that finds another
 /// run building the same key waits for it and takes its build. A build publishes the World into the store
 /// (<see cref="Command"/>): the closure builds into the checkout's own outputs, exactly as an ordinary
@@ -30,6 +30,11 @@ namespace Puck.Cli;
 /// </para>
 /// </summary>
 public static class WorldArtifactBuild {
+    private static string DefaultRoot => Puck.Abstractions.PuckUserDirectory.Resolve(name: "world-builds");
+
+    private static string? MissingVulkanStage(string directory) =>
+        Puck.SdfVm.SdfKernelInterfaces.HasVulkanShaders(directory) ? null : "sdf-mesh.frag.spv";
+
     /// <summary>The artifact a leg launches, inside every build.</summary>
     public const string ArtifactName = "Puck.World.dll";
 
@@ -54,7 +59,7 @@ public static class WorldArtifactBuild {
     /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK.</param>
     /// <returns>The arguments.</returns>
     public static string[] Command(bool spirv, bool agility = false) =>
-        [.. CliProjectBuild.Arguments(nodes: Nodes, project: WorldArtifactClosure.WorldProject, publish: true), .. BuildProperties(agility: agility, spirv: spirv)];
+        [.. CliProjectBuild.Arguments(nodes: Nodes, project: ProjectClosure.WorldProject, publish: true), .. BuildProperties(agility: agility, spirv: spirv)];
 
     // The nodes a World build runs projects on. The machine-wide build lease runs one World build at a time, and an edit
     // to a project low in the graph recompiles every project above it, so the build takes half the machine's
@@ -85,7 +90,7 @@ public static class WorldArtifactBuild {
     /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK (<see cref="BuildProperties"/>); a
     /// different source state, so the store keeps it apart from a build without.</param>
     /// <returns><see langword="true"/> when an artifact is available.</returns>
-    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) =>
+    public static bool TryResolve(string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out BuildArtifact? artifact, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) =>
         // The build's identity is its closure's content (WorldArtifactKey), so a commit or an edit outside the closure
         // reuses it; the binary keeps the stamp of the tree it was built from, which provenance reports beside the
         // checkout's own position (ReadingProvenance.Checkout).
@@ -99,7 +104,7 @@ public static class WorldArtifactBuild {
             logDirectory: logDirectory,
             repositoryRoot: repositoryRoot,
             spirv: spirv,
-            store: new WorldArtifactStore(root: WorldArtifactStore.DefaultRoot),
+            store: new BuildArtifactStore(root: DefaultRoot),
             timeout: timeout,
             verb: verb,
             wait: wait
@@ -124,7 +129,7 @@ public static class WorldArtifactBuild {
     /// <param name="agility">Whether the checkout's build carries the Direct3D 12 Agility SDK; a named build is used as
     /// given.</param>
     /// <returns><see langword="true"/> when an artifact is available.</returns>
-    public static bool TryResolveNamed(string? named, string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out string? path, out WorldArtifact? lease, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) {
+    public static bool TryResolveNamed(string? named, string verb, string repositoryRoot, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out string? path, out BuildArtifact? lease, out string error, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) {
         cancellationToken.ThrowIfCancellationRequested();
         lease = null;
 
@@ -145,7 +150,7 @@ public static class WorldArtifactBuild {
 
             static string ResolvedDirectory(DirectoryInfo directory) => Path.TrimEndingDirectorySeparator(
                 path: (directory.ResolveLinkTarget(returnFinalTarget: true) ?? directory).FullName);
-            var managedRoot = new DirectoryInfo(path: WorldArtifactStore.DefaultRoot);
+            var managedRoot = new DirectoryInfo(path: DefaultRoot);
 
             if (managedRoot.Exists && (parent is not null) && Puck.Abstractions.PuckPaths.Comparer.Equals(x: ResolvedDirectory(directory: parent), y: ResolvedDirectory(directory: managedRoot))) {
                 if (((entry.Attributes & FileAttributes.ReparsePoint) != 0) || ((File.GetAttributes(path: path) & FileAttributes.ReparsePoint) != 0)) {
@@ -153,7 +158,7 @@ public static class WorldArtifactBuild {
                     path = null;
                     return false;
                 }
-                lease = new WorldArtifactStore(root: parent.FullName).TryTake(key: WorldArtifactStore.KeyOf(name: entry.Name), artifactName: Path.GetFileName(path: path),
+                lease = new BuildArtifactStore(root: parent.FullName).TryTake(key: BuildArtifactStore.KeyOf(name: entry.Name), artifactName: Path.GetFileName(path: path),
                     reused: true, clock: Stopwatch.StartNew(), budget: timeout, cancellationToken: cancellationToken);
                 if ((lease is null) || !Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetDirectoryName(path: lease.Path), y: entry.FullName)) {
                     lease?.Dispose();
@@ -225,7 +230,7 @@ public static class WorldArtifactBuild {
     /// keys it apart from a Direct3D 12 build of the same sources.</param>
     /// <param name="agility">Whether the build carries the Direct3D 12 Agility SDK (<see cref="BuildProperties"/>), which
     /// keys it apart from a build without.</param>
-    public static bool TryResolve(string verb, string repositoryRoot, WorldArtifactStore store, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? builder, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out WorldArtifact? artifact, out string error, Action? waiting = null, Func<string>? leaseRoot = null, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) {
+    public static bool TryResolve(string verb, string repositoryRoot, BuildArtifactStore store, Func<IReadOnlyList<string>, TimeSpan, CliProcessResult>? builder, string logDirectory, TimeSpan timeout, [NotNullWhen(returnValue: true)] out BuildArtifact? artifact, out string error, Action? waiting = null, Func<string>? leaseRoot = null, bool spirv = false, TimeSpan? wait = null, CancellationToken cancellationToken = default, bool agility = false) {
         cancellationToken.ThrowIfCancellationRequested();
         var queue = Stopwatch.StartNew();
         var limit = (wait ?? CliLease.DefaultWait);
@@ -233,7 +238,7 @@ public static class WorldArtifactBuild {
 
         artifact = null;
 
-        var (roots, _) = WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot);
+        var (roots, _) = ProjectClosure.Walk(repositoryRoot: repositoryRoot);
 
         var keyed = WorldArtifactKey.TryCompute(
             buildArguments: Command(agility: agility, spirv: spirv),
@@ -257,7 +262,7 @@ public static class WorldArtifactBuild {
                 clock: queue,
                 key: key,
                 reused: true,
-                spirv: spirv
+                missing: (spirv ? MissingVulkanStage : null)
             ) is { } stored) {
                 Console.Error.WriteLine(value: $"{verb}: reusing the Puck.World build of source state {key}.");
                 artifact = stored;
@@ -292,7 +297,7 @@ public static class WorldArtifactBuild {
                 clock: queue,
                 key: key,
                 reused: true,
-                spirv: spirv
+                missing: (spirv ? MissingVulkanStage : null)
             ) is { } awaited) {
                 Console.Error.WriteLine(value: $"{verb}: reusing the Puck.World build of source state {key}.");
                 artifact = awaited;
@@ -333,7 +338,7 @@ public static class WorldArtifactBuild {
                     logDirectory: logDirectory,
                     nodes: Nodes,
                     outputDirectory: staging,
-                    project: WorldArtifactClosure.WorldProject,
+                    project: ProjectClosure.WorldProject,
                     properties: properties,
                     publish: true,
                     repositoryRoot: repositoryRoot,
@@ -357,7 +362,7 @@ public static class WorldArtifactBuild {
                     budget: limit,
                     claim: claim,
                     clock: Stopwatch.StartNew(),
-                    spirv: spirv,
+                    missing: (spirv ? MissingVulkanStage : null),
                     staging: staging
                 );
 
@@ -395,7 +400,7 @@ public static class WorldArtifactBuild {
 
         bool SourcesChanged() {
             if (!keyed) { return false; }
-            var (currentRoots, _) = WorldArtifactClosure.Walk(repositoryRoot: repositoryRoot);
+            var (currentRoots, _) = ProjectClosure.Walk(repositoryRoot: repositoryRoot);
             return (!WorldArtifactKey.TryCompute(
                 buildArguments: Command(agility: agility, spirv: spirv),
                 key: out var currentKey, reason: out _, repositoryRoot: repositoryRoot, roots: currentRoots

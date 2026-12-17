@@ -24,7 +24,7 @@ public sealed class OperatorMcpFrontLawTests {
         var activation = 0;
         var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
             _ => ((Interlocked.Increment(location: ref activation) == 1) ? Task.FromException<string>(exception: new IOException(message: "release pointer unreadable")) : Task.FromResult(result: "1")),
-            async token => {
+            async (_, token) => {
                 var backend = new Backend();
 
                 backends.Add(item: backend);
@@ -83,7 +83,7 @@ public sealed class OperatorMcpFrontLawTests {
         var broken = 0;
         var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
             _ => ((Volatile.Read(location: ref broken) == 0) ? Task.FromResult(result: "1") : Task.FromException<string>(exception: new IOException(message: "build 2 could not activate itself"))),
-            async token => {
+            async (_, token) => {
                 var backend = new Backend();
 
                 backends.Add(item: backend);
@@ -123,7 +123,7 @@ public sealed class OperatorMcpFrontLawTests {
         var version = 1;
         var run = OperatorMcpFront.RunAsync(input.Reader.AsStream(), output.Writer.AsStream(),
             _ => Task.FromResult(result: Volatile.Read(location: ref version).ToString(provider: System.Globalization.CultureInfo.InvariantCulture)),
-            async token => {
+            async (_, token) => {
                 var backend = new Backend();
 
                 backends.Add(item: backend);

@@ -10,6 +10,19 @@ description: >-
 
 ## Current terrain
 
+Run `puck` on PATH from the worktree. `build/puck.cs` and the MCP front
+share `CliSources` and `BuildArtifactStore`. `ProjectClosure` follows the live
+project graph. `build/cli.inputs` names the minimum launcher protocol and
+additional input roots. `CliResolver` publishes a missing build under the
+build lease. The launcher uses the published CLI the lease record names
+when it understands the checkout's protocol, otherwise its installed helper.
+On a read-only miss, `puck --version` in a writable session in that
+worktree populates the cache. While the sources do not build, the helper
+runs the worktree's last build (`CliSources.OpenLastBuild`). The store's
+`<key>.failed` record keeps it from rebuilding the same broken sources. See
+[launcher installation](../../../docs/reference/cli.md#installing-the-checkouts-cli-on-path)
+for machine setup and launcher protocol changes.
+
 | Area | Primary owners |
 |---|---|
 | Architecture gate & closure | `ArchitectureModel`, `ArchitectureGraph`, `PuckArchitectureGate` (`build/Puck.Architecture.targets`, `build/Architecture.props`). Enforce policy over resolved transitive references; report declared edges separately. |
@@ -25,6 +38,7 @@ description: >-
 - **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline; admission judges disk, CPU, and GPU room (never memory), and `HostIdleness` is the single idle observer.
 - **Junction-safe traversal:** `Directory.EnumerateFiles(..., AllDirectories)` follows junctions and symlinks—never feed its output into deletion (`ConfinedDirectory.RemoveTree` is link-refusing).
 - **Hard-linked build outputs:** Root `Directory.Build.props` enables hard links on copy; never mutate copied build/output files in place—stage and replace atomically (`AtomicFile`).
+- **Launcher keys are frozen per protocol:** Installed launchers compile `CliSources`, `ProjectClosure` and `SourceTreeStamp.IsBuildInput`. A change to the key they compute for an existing protocol makes those launchers miss on every call. Keep that computation and raise the protocol in `build/cli.inputs` and `CliSources.Protocol`.
 - **Locked NuGet restores:** `RestoreLockedMode=true` fails with `NU1004` on graph drift; refresh lockfiles via `puck locks`.
 
 ## Key verification verbs

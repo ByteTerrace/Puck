@@ -1,14 +1,8 @@
 {
     "servers": {
         "puck": {
-            "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "${workspaceFolder}/build/mcp/puck-mcp.ps1"
-            ],
-            "command": "pwsh",
+            "args": ["mcp", "operator", "--checkout", "${workspaceFolder}"],
+            "command": "puck",
             "type": "stdio"
         }
     }

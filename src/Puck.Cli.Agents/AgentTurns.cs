@@ -32,27 +32,35 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
     public bool IsRunning(AgentRunRecord run) {
         var number = store.LastTurn(id: run.Id);
 
-        // Read end before summary so a final summary published just before end is never missed, and an ended turn needs no summary read.
-        return ((number == 0) || (store.End(id: run.Id, turn: number) is null)) && IsLive(run: run, number: number);
+        if (number == 0) { return IsLive(launch: null, number: 0, run: run); }
+        // Read the turn claim first so an unsupported turn format always refuses before any liveness check.
+        var launch = store.Turn(id: run.Id, turn: number);
+
+        return (store.End(id: run.Id, turn: number) is null) && IsLive(launch: launch, number: number, run: run);
     }
 
     // Stop publishes the end first. Until cleanup finishes, a new writer or a prune could race the old
     // agent. A beat can outlive the process by 90 seconds, so only direct evidence of life counts here.
-    public bool HasWriter(string id, int number) =>
-        store.HasSupervisorWriter(id: id, turn: number) ||
-        ((store.Process(id: id, turn: number) is { } agent) && AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) ||
-        ((store.Supervisor(id: id, turn: number) is { } supervisor) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks));
+    public bool HasWriter(string id, int number) {
+        if (number > 0) { _ = store.Turn(id: id, turn: number); }
+        return store.HasSupervisorWriter(id: id, turn: number) ||
+            ((store.Process(id: id, turn: number) is { } agent) && AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) ||
+            ((store.Supervisor(id: id, turn: number) is { } supervisor) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks));
+    }
 
     // The caller has already checked for an end.
-    public bool IsLive(AgentRunRecord run, int number) {
+    public bool IsLive(AgentRunRecord run, int number) =>
+        IsLive(launch: ((number > 0) ? store.Turn(id: run.Id, turn: number) : null), number: number, run: run);
+
+    private bool IsLive(AgentRunRecord run, int number, AgentTurnRecord? launch) {
         if (number == 0) { return ((clock.GetUtcNow() - run.CreatedUtc) < AgentRuns.LaunchGrace); }
         return IsLive(
+            getProcess: () => store.Process(id: run.Id, turn: number),
+            getSupervisor: () => store.Supervisor(id: run.Id, turn: number),
+            launch: launch,
             number: number,
             run: run,
-            summary: store.Summary(id: run.Id, turn: number),
-            getSupervisor: () => store.Supervisor(id: run.Id, turn: number),
-            getProcess: () => store.Process(id: run.Id, turn: number),
-            getTurn: () => store.Turn(id: run.Id, turn: number)
+            summary: store.Summary(id: run.Id, turn: number)
         );
     }
     /// <summary>The run's latest turn as it is now.</summary>
@@ -98,26 +106,18 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
             return process;
         }
 
-        var turnLoaded = false;
-        AgentTurnRecord? launch = null;
-        AgentTurnRecord? GetTurn() {
-            if (!turnLoaded) {
-                launch = store.Turn(id: id, turn: number);
-                turnLoaded = true;
-            }
-            return launch;
-        }
-
+        // Read the turn claim first so an unsupported turn format always refuses before judging liveness or quiet time.
+        var launch = store.Turn(id: id, turn: number);
         // Read end before summary to pair with the supervisor publishing the final summary before writing end.
         var end = store.End(id: id, turn: number);
         var summary = store.Summary(id: id, turn: number);
         var running = ((end is null) && IsLive(
+            getProcess: GetProcess,
+            getSupervisor: GetSupervisor,
+            launch: launch,
             number: number,
             run: run,
-            summary: summary,
-            getSupervisor: GetSupervisor,
-            getProcess: GetProcess,
-            getTurn: GetTurn
+            summary: summary
         ));
 
         // A supervisor can finish between the end record's read and the liveness check.
@@ -127,6 +127,8 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         }
         var reading = Reading(number: number, run: run, summary: summary);
         var recordedSupervisor = GetSupervisor();
+        var beat = store.BeatUtc(id: id, launch: launch, summary: summary, turn: number);
+        var lastEvent = (summary?.LastEventUtc ?? (store.IsLegacyTurn(id: id, launch: launch, turn: number) ? store.LegacyLastEventUtc(id: id, turn: number) : null));
         string? tail = null;
         string? Tail() => (tail ??= (AgentEventStream.Tail(path: store.ErrorsOf(id: id, turn: number)) ?? string.Empty));
         var refusal = ((end is { Reason: AgentEndReason.Exited } && !reading.Succeeded) ? (reading.Refusal ?? AgentCli.ExhaustionIn(text: Tail())) : null);
@@ -153,11 +155,11 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         };
 
         return new AgentTurnView(
-            BeatUtc: summary?.BeatUtc,
+            BeatUtc: beat,
             End: end,
             Error: error,
-            LastEventUtc: summary?.LastEventUtc,
-            Launch: GetTurn(),
+            LastEventUtc: lastEvent,
+            Launch: launch,
             Number: number,
             Reading: reading,
             Refusal: ((state == AgentRunState.Exhausted) ? refusal : null),
@@ -193,20 +195,20 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         AgentRunRecord run,
         int number,
         AgentTurnSummary? summary,
+        AgentTurnRecord? launch,
         Func<AgentSupervisorRecord?> getSupervisor,
-        Func<AgentProcessRecord?> getProcess,
-        Func<AgentTurnRecord?> getTurn
+        Func<AgentProcessRecord?> getProcess
     ) {
         var now = clock.GetUtcNow();
 
-        if ((summary is not null) && ((now - summary.BeatUtc) < AgentRuns.HeartbeatFresh)) { return true; }
+        if ((store.BeatUtc(id: run.Id, launch: launch, summary: summary, turn: number) is { } beat) && ((now - beat) < AgentRuns.HeartbeatFresh)) { return true; }
         var supervisor = getSupervisor();
 
         if ((supervisor is not null) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks)) { return true; }
         var agent = getProcess();
 
         if ((agent is not null) && AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) { return true; }
-        if ((supervisor is null) && (agent is null) && (getTurn() is { } launch) && ((now - launch.CreatedUtc) < AgentRuns.LaunchGrace)) { return true; }
+        if ((supervisor is null) && (agent is null) && (launch is not null) && ((now - launch.CreatedUtc) < AgentRuns.LaunchGrace)) { return true; }
         return store.HasSupervisorWriter(id: run.Id, turn: number);
     }
 }
