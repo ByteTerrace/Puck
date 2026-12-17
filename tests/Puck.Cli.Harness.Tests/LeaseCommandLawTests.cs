@@ -62,7 +62,7 @@ public sealed class LeaseCommandLawTests : IDisposable {
         Assert.InRange(actual: asked[2].Bound!.Value, low: (CliLease.DefaultWait - TimeSpan.FromMinutes(minutes: 1)), high: CliLease.DefaultWait);
         Assert.Equal(expected: (true, false, true), actual: (asked[3].Device, asked[3].Heavy, asked[3].Held));
         Assert.Equal(expected: [false, true, false, true], actual: asked.Select(selector: item => item.Grant).ToArray());
-        Assert.All(asked.Where(predicate: item => item.Grant), item => Assert.Equal(TimeSpan.Zero, item.Bound));
+        Assert.All(asked.Where(predicate: item => item.Grant), item => Assert.Equal(actual: item.Bound, expected: TimeSpan.Zero));
 
         refuse = true;
         var marker = Path.Combine(path1: Root, path2: "ran");
@@ -78,6 +78,7 @@ public sealed class LeaseCommandLawTests : IDisposable {
     [Fact]
     public void EachWaitHasOneDefault() {
         var lease = LeaseCommand.Create(admit: AdmitAtOnce, clock: TimeProvider.System, leaseRoot: Root, settle: NeverSettles);
+
         int Default(string subcommand) {
             var command = lease.Subcommands.Single(predicate: command => (command.Name == subcommand));
             var wait = ((Option<int>)command.Options.Single(predicate: option => (option.Name == "--wait")));
@@ -85,11 +86,11 @@ public sealed class LeaseCommandLawTests : IDisposable {
             return command.Parse(args: ["--holder", "law", "--", "x"]).GetValue(option: wait);
         }
 
-        Assert.All(collection: (string[])["build", "gpu", "heavy"], action: name => Assert.Equal(expected: (int)CliLease.DefaultWait.TotalSeconds, actual: Default(subcommand: name)));
+        Assert.All(collection: ((string[])["build", "gpu", "heavy"]), action: name => Assert.Equal(expected: ((int)CliLease.DefaultWait.TotalSeconds), actual: Default(subcommand: name)));
         var heavyWait = HeavyLease.WaitOption();
 
-        Assert.Equal(expected: (int)CliLease.DefaultWait.TotalSeconds, actual: new Command(description: "A heavy verb.", name: "verb") { heavyWait }.Parse(args: []).GetValue(option: heavyWait));
-        Assert.Equal(expected: (int)CliLease.QuietWait.TotalSeconds, actual: Default(subcommand: "quiet"));
+        Assert.Equal(expected: ((int)CliLease.DefaultWait.TotalSeconds), actual: new Command(description: "A heavy verb.", name: "verb") { heavyWait }.Parse(args: []).GetValue(option: heavyWait));
+        Assert.Equal(expected: ((int)CliLease.QuietWait.TotalSeconds), actual: Default(subcommand: "quiet"));
     }
     [Fact]
     public async Task CancellingTheCommandKillsItsChildBeforeReleasingTheLease() {
@@ -135,16 +136,17 @@ public sealed class LeaseCommandLawTests : IDisposable {
 
         Assert.Equal(expected: ["--interval", "--json", "--watch", "--window"], actual: load.Options.Select(selector: static option => option.Name).Where(predicate: static name => name.StartsWith(comparisonType: StringComparison.Ordinal, value: "--")).Order(comparer: StringComparer.Ordinal));
         Assert.NotEmpty(collection: load.Parse(args: ["--capacity-cpu", "1"]).Errors);
-        Assert.Contains(expectedSubstring: FormattableString.Invariant($"under {thresholds.CapacityCpuPercent:0.#}%"), actualString: CliHelp.DetailOf(command: load));
+        Assert.Contains(expectedSubstring: FormattableString.Invariant(formattable: $"under {thresholds.CapacityCpuPercent:0.#}%"), actualString: CliHelp.DetailOf(command: load));
     }
     [Fact]
     public async Task LoadJudgesEachReadingByTheThresholdsAdmissionUses() {
         var thresholds = HostLoadThresholds.ThisMachine;
         var capacity = thresholds.CapacityCpuPercent!.Value;
+
         async Task<JsonElement> Judge(HostSample sample) {
             var result = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "load", "--json"], root: Lease(read: () => sample)));
 
-            Assert.Equal(expected: CliExit.Success, actual: result.ExitCode);
+            Assert.Equal(actual: result.ExitCode, expected: CliExit.Success);
             using var record = JsonDocument.Parse(json: result.Output);
 
             return record.RootElement.Clone();
@@ -158,6 +160,41 @@ public sealed class LeaseCommandLawTests : IDisposable {
         Assert.Equal(expected: "LOADED", actual: (await Judge(sample: Reading(cpu: capacity))).GetProperty(propertyName: "admission").GetString());
         Assert.StartsWith(expectedStartString: "PRESSURE", actualString: (await Judge(sample: Reading(cpu: 0, disk: (thresholds.PressureDiskGb!.Value - 1)))).GetProperty(propertyName: "admission").GetString(), comparisonType: StringComparison.Ordinal);
     }
+    [Fact]
+    public async Task StatusMatchesListInTextAndJson() {
+        var command = Lease();
 
+        var (listExit, listOut, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "list"], root: command));
+        var (statusExit, statusOut, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "status"], root: command));
+
+        Assert.Equal(actual: listExit, expected: CliExit.Success);
+        Assert.Equal(actual: statusExit, expected: CliExit.Success);
+        Assert.Equal(actual: statusOut, expected: listOut);
+
+        var (listJsonExit, listJson, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "list", "--json"], root: command));
+        var (statusJsonExit, statusJson, _) = await ConsoleCapture.RunSplitAsync(run: () => CliRoot.InvokeAsync(args: ["lease", "status", "--json"], root: command));
+
+        Assert.Equal(actual: listJsonExit, expected: CliExit.Success);
+        Assert.Equal(actual: statusJsonExit, expected: CliExit.Success);
+        Assert.Equal(actual: statusJson, expected: listJson);
+    }
+    [Fact]
+    public async Task HolderDefaultsToLaneOrCheckoutName() {
+        var steps = new List<string>();
+        HostAdmit admit = (_, step, _, _, _, _, _, _, _) => {
+            steps.Add(item: step);
+
+            return Task.FromResult(result: true);
+        };
+        var command = Lease(admit: admit);
+        var args = (OperatingSystem.IsWindows() ? new[] { "cmd.exe", "/c", "exit 0" } : new[] { "/bin/sh", "-c", "exit 0" });
+        var expectedCheckoutLane = CliLease.LaneOf(checkout: (RepositoryPaths.FindRoot() ?? Environment.CurrentDirectory));
+
+        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "build", "--", .. args], root: command));
+        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "heavy", "--", .. args], root: command));
+        Assert.Equal(expected: 0, actual: await CliRoot.InvokeAsync(args: ["lease", "heavy", "--lane", "custom-lane", "--", .. args], root: command));
+        Assert.Contains(expectedSubstring: $"lease heavy {expectedCheckoutLane}", actualString: steps[0]);
+        Assert.Contains(expectedSubstring: "lease heavy custom-lane", actualString: steps[^1]);
+    }
     public void Dispose() => m_directory.Dispose();
 }

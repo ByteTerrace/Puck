@@ -58,12 +58,44 @@ public static class FormatCommand {
         );
     }
 
-    private static int Run(string configuration, string? fileList, string? only, string root, bool check, bool allowUnchecked) {
+    private static string CommonDirectory(IReadOnlyList<string> targets) {
+        if (targets.Count == 0) {
+            return Directory.GetCurrentDirectory();
+        }
+
+        var common = (Path.GetDirectoryName(path: Path.GetFullPath(path: targets[0])) ?? Directory.GetCurrentDirectory());
+        var comparison = (OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+
+        for (var i = 1; (i < targets.Count); i++) {
+            var dir = (Path.GetDirectoryName(path: Path.GetFullPath(path: targets[i])) ?? string.Empty);
+
+            while (!string.IsNullOrEmpty(value: common)) {
+                var trimmed = common.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                var withSep = (trimmed + Path.DirectorySeparatorChar);
+
+                if (
+                    string.Equals(a: dir, b: trimmed, comparisonType: comparison) ||
+                    dir.StartsWith(comparisonType: comparison, value: withSep)
+                ) {
+                    break;
+                }
+
+                common = (Path.GetDirectoryName(path: trimmed) ?? string.Empty);
+            }
+
+            if (string.IsNullOrEmpty(value: common)) {
+                return Directory.GetCurrentDirectory();
+            }
+        }
+
+        return common;
+    }
+    private static int Run(string configuration, string? fileList, string? only, string[] paths, bool check, bool allowUnchecked) {
         var selected = Selection(only: only);
 
         try {
-            // A --file-list and its entries resolve against the working directory; a root is formatted as the
-            // selection of every source under it, so file-based apps and linked sources are routed exactly as an
+            // A --file-list and its entries resolve against the working directory; paths are formatted as the
+            // selection of every source under them, so file-based apps and linked sources are routed exactly as an
             // explicit selection routes them.
             if (fileList is not null) {
                 var listed = FormatSelection.Read(manifest: fileList, root: Directory.GetCurrentDirectory());
@@ -80,33 +112,45 @@ public static class FormatCommand {
                     ));
             }
 
-            // The walk reports a root that names nothing on disk.
-            if (FormatSources.Enumerate(root: root) is not { } targets) {
+            // The walk reports any path that names nothing on disk.
+            if (FormatSources.Enumerate(roots: paths) is not { } targets) {
                 return CliExit.Refused;
             }
 
             if (targets.Count == 0) {
-                return CliExit.Empty(named: (root != "."), selection: CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: root)), verb: "format", why: "holds no C# or .puck source");
+                var isDefault = ((paths.Length == 1) && (paths[0] == "."));
+                var selection = (isDefault
+                    ? CliPaths.ToDisplay(fullPath: Path.GetFullPath(path: "."))
+                    : string.Join(separator: ", ", values: paths));
+
+                return CliExit.Empty(named: !isDefault, selection: selection, verb: "format", why: "holds no C# or .puck source");
             }
 
-            // A root naming one file formats that file, with its directory as the whitespace formatter's workspace.
-            var full = Path.GetFullPath(path: root);
+            string workspaceRoot;
+
+            if ((paths.Length == 1) && !paths[0].Contains(value: '*') && !paths[0].Contains(value: '?')) {
+                var full = Path.GetFullPath(path: paths[0]);
+
+                workspaceRoot = (Directory.Exists(path: full)
+                    ? full
+                    : Path.GetDirectoryName(path: full)!
+                );
+            } else {
+                workspaceRoot = CommonDirectory(targets: targets);
+            }
 
             return FormatSelection.Run(
                 allowUnchecked: allowUnchecked,
                 check: check,
                 configuration: configuration,
-                root: (Directory.Exists(path: full)
-                    ? full
-                    : Path.GetDirectoryName(path: full)!
-                ),
+                root: workspaceRoot,
                 selected: selected,
                 targets: [.. targets]
             );
         } catch (Exception error) when ((error is IOException or ArgumentException or InvalidOperationException or TimeoutException or System.Text.Json.JsonException)) {
             return CliExit.Refuse(
                 verb: "format",
-                what: (fileList ?? root),
+                what: (fileList ?? string.Join(separator: ", ", values: paths)),
                 why: error.Message
             );
         }
@@ -129,12 +173,17 @@ public static class FormatCommand {
         var configuration = CliOptions.Configuration(description: "The build configuration the semantic passes resolve symbols against; its build must already exist.");
         var fileList = CliOptions.FileList(description: "Format only the sources listed in this JSON array of paths; the file and its entries resolve against the working directory.");
         var onlyOption = new Option<string>(name: "--only") { Description = "Run only these comma-separated passes instead of every one." };
-        var rootArgument = new Argument<string>(name: "root") { Arity = ArgumentArity.ZeroOrOne, DefaultValueFactory = static _ => ".", Description = "The tree, or the one source, to format, resolved against the working directory." };
+        var pathsArgument = new Argument<string[]>(name: "paths") { Arity = ArgumentArity.ZeroOrMore, DefaultValueFactory = static _ => ["."], Description = "Files or directories to format, resolved against the working directory (default '.')." };
         var command = new Command(
-            description: "Format the C# and .puck sources under a tree to Puck's conventions.",
+            description: "Format the C# and .puck sources under one or more paths to Puck's conventions.",
             name: "format"
-        ) { rootArgument, allowUnchecked, check, configuration, fileList, onlyOption };
+        ) { pathsArgument, allowUnchecked, check, configuration, fileList, onlyOption };
 
+        _ = command.HintOption(hint: "Pass paths positionally: 'puck format [path...]' (or '--file-list <json>').", foreignOptions: "--include");
+        _ = command.Examples(
+            "puck format --check src/Puck.Cli worlds/debug/debug.puck",
+            "puck format src/Puck.Cli"
+        );
         command.Detail(detail: $"""
             A .puck source is parsed and printed back in the one layout the language server's
             formatting request also produces; one that does not parse is refused by name and
@@ -154,7 +203,7 @@ public static class FormatCommand {
             the quarantined experimental trees, and any subtree carrying a {FormatSources.NoFormatMarker} marker file.
             A generated C# source (*.g.cs, *.generated.cs, or an <auto-generated> header in its
             first lines) is never formatted, whether a walk or a --file-list names it.
-            --file-list replaces <root>; the two do not combine.
+            --file-list replaces <paths>; the two do not combine.
 
             Passes, in the order they run; a bare format runs every one, and --only narrows it:
               {FormatPasses.Names}
@@ -166,9 +215,9 @@ public static class FormatCommand {
         command.Validators.Add(item: result => {
             if (
                 (result.GetValue(option: fileList) is not null) &&
-                (result.GetResult(argument: rootArgument) is { Tokens.Count: > 0 })
+                (result.GetResult(argument: pathsArgument) is { Tokens.Count: > 0 })
             ) {
-                result.AddError(errorMessage: "--file-list replaces <root>: its entries resolve against the working directory, so name no root with it.");
+                result.AddError(errorMessage: "--file-list replaces <paths>: its entries resolve against the working directory, so name no path with it.");
 
                 return;
             }
@@ -201,7 +250,7 @@ public static class FormatCommand {
             configuration: parseResult.GetRequiredValue(option: configuration),
             fileList: parseResult.GetValue(option: fileList),
             only: parseResult.GetValue(option: onlyOption),
-            root: parseResult.GetRequiredValue(argument: rootArgument)
+            paths: parseResult.GetRequiredValue(argument: pathsArgument)
         ));
         return command;
     }

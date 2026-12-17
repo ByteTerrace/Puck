@@ -128,4 +128,34 @@ public sealed class FirstGuessLawTests {
 
         Walk(command: root);
     }
+    [Fact]
+    public void TheTopHelpVerbsLeadWithExamples() {
+        var root = PuckRootCommand.Create(clock: TimeProvider.System);
+        string[][] targets = [
+            ["compile"],
+            ["lease"],
+            ["test"],
+            ["format"],
+            ["search"],
+            ["mesh", "audit"],
+            ["references"],
+        ];
+
+        foreach (var path in targets) {
+            var command = Resolve(path: path, root: root);
+
+            Assert.NotNull(@object: command);
+            Assert.NotEmpty(collection: (CliHelp.ExamplesOf(command: command) ?? []));
+
+            var (exit, output, _) = ConsoleCapture.RunSplit(run: () => CliRoot.Invoke(args: [.. path, "--help"], root: root));
+
+            Assert.Equal(actual: exit, expected: CliExit.Success);
+
+            var examplesIndex = output.IndexOf(comparisonType: StringComparison.Ordinal, value: "Examples:");
+            var usageIndex = output.IndexOf(comparisonType: StringComparison.Ordinal, value: "Usage:");
+
+            Assert.True(condition: (examplesIndex >= 0), userMessage: $"'puck {string.Join(separator: ' ', values: path)} --help' lacks Examples:");
+            Assert.True(condition: (usageIndex > examplesIndex), userMessage: $"'puck {string.Join(separator: ' ', values: path)} --help' does not lead with Examples: before Usage:");
+        }
+    }
 }

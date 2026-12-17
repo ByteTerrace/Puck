@@ -29,35 +29,61 @@ public static partial class CreationCommand {
     };
 
     private static Command StatsCommand() {
-        var worldOption = new Option<string>(name: "--world") { Description = "The world document to inspect.", Required = true };
+        var worldArgument = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = "The world document to inspect (or pass --world)." };
+        var worldOption = new Option<string?>(name: "--world") { Description = "The world document to inspect." };
         var prototypeOption = new Option<string?>(name: "--prototype") { Description = "Limit to one prototype id (default: every prototype carrying a creation document)." };
         var chooseOption = CliAttachmentChoices.Option();
         var command = new Command(
             description: "Reports a creation's expanded field work and encoded bytes, counts by primitive/blend, which shapes use domain/onion/twist/bend/rounding, palette slot usage, and global/shared field clamps and segments for static and pooled rest geometry. Constructs the whole world's deterministic contact field, including solid placements, even when a prototype filter is supplied. With --choose and --prototype, reports the creation composed with the attachments its look's choices pick.",
             name: "stats"
-        ) { worldOption, prototypeOption, chooseOption };
+        ) { worldArgument, worldOption, prototypeOption, chooseOption };
 
+        _ = command.Examples(
+            "puck creation stats worlds/debug/debug.puck",
+            "puck creation stats worlds/debug/debug.puck --prototype pod"
+        );
+        command.Validators.Add(item: result => {
+            var hasArg = !string.IsNullOrWhiteSpace(value: result.GetValue(argument: worldArgument));
+            var hasOpt = !string.IsNullOrWhiteSpace(value: result.GetValue(option: worldOption));
+
+            if (!hasArg && !hasOpt) {
+                result.AddError(errorMessage: "A world document is required: pass it positionally or with '--world <path>'.");
+            } else if (hasArg && hasOpt) {
+                result.AddError(errorMessage: "Pass the world document either positionally or with '--world', not both.");
+            }
+        });
         command.SetAction(action: parseResult => RunStats(
             choose: (parseResult.GetValue(option: chooseOption) ?? []),
             prototypeId: parseResult.GetValue(option: prototypeOption),
-            worldPath: parseResult.GetValue(option: worldOption)!
+            worldPath: (parseResult.GetValue(option: worldOption) ?? parseResult.GetValue(argument: worldArgument)!)
         ));
 
         return command;
     }
     private static Command ShapeCommand() {
-        var worldOption = new Option<string>(name: "--world") { Description = "The world document to inspect.", Required = true };
+        var worldArgument = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = "The world document to inspect (or pass --world)." };
+        var worldOption = new Option<string?>(name: "--world") { Description = "The world document to inspect." };
         var prototypeOption = new Option<string>(name: "--prototype") { Description = "The prototype id whose creation to read.", Required = true };
         var shapeOption = new Option<string[]>(name: "--shape") { AllowMultipleArgumentsPerToken = true, Description = "Limit to the named shapes (default: every shape)." };
         var command = new Command(
             description: "Reads back each shape's law, as the in-engine creation.shape does: what the renderer lowers it to, whether that field is exact, a bound (its gain and step scale) or uncertified, whether the fixed-point evaluator interprets it, and what deterministic contact makes of it on a solid placement.",
             name: "shape"
-        ) { worldOption, prototypeOption, shapeOption };
+        ) { worldArgument, worldOption, prototypeOption, shapeOption };
 
+        command.Validators.Add(item: result => {
+            var hasArg = !string.IsNullOrWhiteSpace(value: result.GetValue(argument: worldArgument));
+            var hasOpt = !string.IsNullOrWhiteSpace(value: result.GetValue(option: worldOption));
+
+            if (!hasArg && !hasOpt) {
+                result.AddError(errorMessage: "A world document is required: pass it positionally or with '--world <path>'.");
+            } else if (hasArg && hasOpt) {
+                result.AddError(errorMessage: "Pass the world document either positionally or with '--world', not both.");
+            }
+        });
         command.SetAction(action: parseResult => RunShape(
             prototypeId: parseResult.GetValue(option: prototypeOption)!,
             shapeNames: (parseResult.GetValue(option: shapeOption) ?? []),
-            worldPath: parseResult.GetValue(option: worldOption)!
+            worldPath: (parseResult.GetValue(option: worldOption) ?? parseResult.GetValue(argument: worldArgument)!)
         ));
 
         return command;

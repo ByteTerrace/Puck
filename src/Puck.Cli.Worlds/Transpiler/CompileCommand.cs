@@ -56,13 +56,13 @@ public static partial class CompileCommand {
         }
 
         return ExecuteCompilation(
+            budgetLines: budgetLines,
             outputPath: outputPath,
+            ruleCalibration: ruleCalibration,
             sourcePath: fullPath,
             strict: strict,
             updateAssets: updateAssets,
-            written: written,
-            budgetLines: budgetLines,
-            ruleCalibration: ruleCalibration
+            written: written
         );
     }
 
@@ -96,7 +96,7 @@ public static partial class CompileCommand {
         var imports = ImportHandling.Validate;
 
         if (!isCartridge) {
-            return ExecuteWorldCompilation(imports: imports, outputPath: outputPath, source: sourceText, sourcePath: sourcePath, strict: strict, updateAssets: updateAssets, written: written, budgetLines: budgetLines, ruleCalibration: ruleCalibration);
+            return ExecuteWorldCompilation(budgetLines: budgetLines, imports: imports, outputPath: outputPath, ruleCalibration: ruleCalibration, source: sourceText, sourcePath: sourcePath, strict: strict, updateAssets: updateAssets, written: written);
         }
         if (updateAssets) {
             return CliExit.Refuse(verb: "compile", what: "--update-assets", why: "applies to world asset references; cartridge sources do not use a world asset lock.");
@@ -283,6 +283,7 @@ public static partial class CompileCommand {
 
         Console.Error.Write(value: report);
     }
+
     public static Command Create() {
         var pathArgument = new Argument<string[]>(name: "paths") { Arity = ArgumentArity.OneOrMore, Description = "Paths to .puck sources, or .world.json documents to write only the compiled world of, compiled in input order in one process. Stops on the first failure." };
         var outputOption = new Option<string?>(name: "--output") { Description = "Destination JSON path, or destination directory for a source with world declarations; for a .world.json document, the path its compiled world sits beside (or the .puckb file itself). Absent, each document is written beside its source." };
@@ -306,6 +307,10 @@ public static partial class CompileCommand {
             assetsOption,
         };
 
+        _ = command.Examples(
+            "puck compile worlds/debug/debug.puck",
+            "puck compile worlds/debug/debug.puck --output artifacts/debug.world.json"
+        );
         command.Detail(detail: """
             Every compile validates what it writes: a world source's every root is composed and validated (its test blocks'
             expectations compiled, every destination its portals, screens, sky layers and adjacencies reach validated too,
@@ -327,17 +332,17 @@ public static partial class CompileCommand {
         });
         command.SetAction(action: parseResult => {
             using var publication = WorldCompileSession.PublishKeptAtCommandEnd();
-            using var measurement = parseResult.GetValue(measureOption) ? new CompilationMeasurement() : null;
-            using var profiling = CompilationProfiling.Start(count: parseResult.GetValue(profileOption));
+            using var measurement = (parseResult.GetValue(option: measureOption) ? new CompilationMeasurement() : null);
+            using var profiling = CompilationProfiling.Start(count: parseResult.GetValue(option: profileOption));
             Puck.State.Rules.RuleCostCalibration? ruleCalibration = null;
 
             if (parseResult.GetValue(option: ruleCalibrationOption) is { } calibrationPath) {
                 try {
                     ruleCalibration = System.Text.Json.JsonSerializer.Deserialize(json: File.ReadAllText(path: calibrationPath), jsonTypeInfo: Puck.World.WorldJsonContext.Default.For<Puck.State.Rules.RuleCostCalibration>());
-                } catch (Exception error) when (error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) {
+                } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)) {
                     return CliExit.Refuse(verb: "compile", what: calibrationPath, why: $"is not a rule cost calibration: {error.Message}");
                 }
-                if ((ruleCalibration?.Refusal() ?? (ruleCalibration is null ? "holds no calibration" : null)) is { } refusal) {
+                if ((ruleCalibration?.Refusal() ?? ((ruleCalibration is null) ? "holds no calibration" : null)) is { } refusal) {
                     return CliExit.Refuse(verb: "compile", what: calibrationPath, why: refusal);
                 }
             }

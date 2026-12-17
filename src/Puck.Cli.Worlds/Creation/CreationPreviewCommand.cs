@@ -30,7 +30,8 @@ public static class CreationPreviewCommand {
     /// <summary>Creates the <c>preview</c> subverb.</summary>
     /// <returns>The subverb.</returns>
     public static Command Create() {
-        var worldOption = new Option<string>(name: "--world") { Description = "The world document whose prototype to preview.", Required = true };
+        var worldArgument = new Argument<string?>(name: "world") { Arity = ArgumentArity.ZeroOrOne, Description = "The world document whose prototype to preview (or pass --world)." };
+        var worldOption = new Option<string?>(name: "--world") { Description = "The world document whose prototype to preview." };
         var prototypeOption = new Option<string>(name: "--prototype") { Description = "The prototype whose creation to bake and draw; a look, body or placement of the world must stand it.", Required = true };
         var outputOption = new Option<string>(name: "--output") { Description = "The directory to write the PNGs into: one per view, named <prototype>-<view>.png, and <prototype>-sheet.png holding them all.", Required = true };
         var viewsOption = new Option<string[]>(name: "--views") { AllowMultipleArgumentsPerToken = true, Description = "The views to draw: standard names (front, back, left, right, front-left, front-right, back-left, back-right, top, below; 'all', the default, is every one), or name=azimuth,elevation[,x,y,z,halfWidth] in degrees about the creation's frame (azimuth 0 stands before the front, its −Z side; +90 on the subject's own left, its −X side; elevation 90 from above), and with x,y,z,halfWidth a close window of that half width in metres about a point in the creation's frame." };
@@ -42,8 +43,18 @@ public static class CreationPreviewCommand {
         var command = new Command(
             description: "Bakes a prototype's rest mesh on the CPU (the bake mesh audit --cpu measures), joins its groups in the creation's frame and draws it from standard views (front, back, both sides, four three-quarter views, top, below) and any named view as lit, palette-coloured PNGs and one contact sheet, with no device. Paints, insets and wear are omitted and each image says so; an animated creation is drawn at its pooled rest pose. Reports triangles, groups and open edges.",
             name: "preview"
-        ) { worldOption, prototypeOption, outputOption, viewsOption, sizeOption, shadingOption, openOption, levelOption, waitOption };
+        ) { worldArgument, worldOption, prototypeOption, outputOption, viewsOption, sizeOption, shadingOption, openOption, levelOption, waitOption };
 
+        command.Validators.Add(item: result => {
+            var hasArg = !string.IsNullOrWhiteSpace(value: result.GetValue(argument: worldArgument));
+            var hasOpt = !string.IsNullOrWhiteSpace(value: result.GetValue(option: worldOption));
+
+            if (!hasArg && !hasOpt) {
+                result.AddError(errorMessage: "A world document is required: pass it positionally or with '--world <path>'.");
+            } else if (hasArg && hasOpt) {
+                result.AddError(errorMessage: "Pass the world document either positionally or with '--world', not both.");
+            }
+        });
         command.SetAction(action: parseResult => Run(
             level: parseResult.GetValue(option: levelOption),
             wait: parseResult.GetValue(option: waitOption),
@@ -53,7 +64,7 @@ public static class CreationPreviewCommand {
             shading: parseResult.GetValue(option: shadingOption)!,
             size: parseResult.GetValue(option: sizeOption)!,
             views: (parseResult.GetValue(option: viewsOption) ?? []),
-            world: parseResult.GetValue(option: worldOption)!
+            world: (parseResult.GetValue(option: worldOption) ?? parseResult.GetValue(argument: worldArgument)!)
         ));
 
         return command;
@@ -68,7 +79,7 @@ public static class CreationPreviewCommand {
         if (!string.Equals(a: shading, b: "smooth", comparisonType: StringComparison.Ordinal) && !string.Equals(a: shading, b: "flat", comparisonType: StringComparison.Ordinal)) {
             return CliExit.Refuse(verb: Verb, what: $"--shading {shading}", why: "shading is smooth or flat");
         }
-        if (!MeshPreviewView.TryParse(tokens: views, views: out var chosen, error: out var error)) {
+        if (!MeshPreviewView.TryParse(error: out var error, tokens: views, views: out var chosen)) {
             return CliExit.Refuse(verb: Verb, what: "--views", why: error);
         }
         if (!CliWorldDocuments.TryLoad(definition: out var definition, fullPath: out var fullPath, path: world, verb: Verb)) {
@@ -82,7 +93,7 @@ public static class CreationPreviewCommand {
         var scene = RestScene.Compose(definition: definition, prototypes: [prototype], sourcePath: fullPath);
         var farDistance = WorldRenderFarDistance.Resolve(defaults: definition.Render);
         var groups = scene.Plan(farDistance: farDistance);
-        var named = groups.Where(predicate: group => string.Equals(a: scene.Prototype(group), b: prototype, comparisonType: StringComparison.Ordinal)).ToArray();
+        var named = groups.Where(predicate: group => string.Equals(a: scene.Prototype(group: group), b: prototype, comparisonType: StringComparison.Ordinal)).ToArray();
 
         if (named.Length == 0) {
             return CliExit.Empty(verb: Verb, selection: $"prototype '{prototype}'", why: "has no bake group in the world's rest scene: no look, body or placement stands it");
@@ -95,13 +106,14 @@ public static class CreationPreviewCommand {
         // The bake time it reports leaves out the wait for admission.
         clock.Stop();
         using var heavy = WorldAdmission.HoldHeavy(verb: Verb, waitSeconds: wait);
+
         clock.Start();
         var work = new WorkCounterWindow();
 
         work.Open(sources: MeshCpuBake.WorkSources);
-        var baked = MeshCpuBake.Bake(farDistance: farDistance, groups: selected, scene: scene, surfaceOnly: level == 0);
+        var baked = MeshCpuBake.Bake(farDistance: farDistance, groups: selected, scene: scene, surfaceOnly: (level == 0));
         var bakeSeconds = clock.Elapsed.TotalSeconds;
-        var subject = Join(anchor: anchor, baked: baked, level: level, scene: scene, selected: selected, openEdges: openEdges, report: out var report);
+        var subject = Join(anchor: anchor, baked: baked, level: level, openEdges: openEdges, report: out var report, scene: scene, selected: selected);
 
         if (subject is null) {
             return CliExit.Empty(verb: Verb, selection: $"prototype '{prototype}'", why: $"baked no surface in {selected.Length} group(s) on the CPU ({report.Trim()})");
@@ -120,7 +132,7 @@ public static class CreationPreviewCommand {
         var drawn = Stopwatch.StartNew();
 
         foreach (var view in chosen) {
-            var window = MeshPreviewImage.Frame(aspect: (width / (float)height), mesh: subject.Mesh, view: view);
+            var window = MeshPreviewImage.Frame(aspect: (width / ((float)height)), mesh: subject.Mesh, view: view);
             var caption = new[] {
                 string.Create(provider: CultureInfo.InvariantCulture, handler: $"{prototype} {view.Name} az {view.Azimuth:0} el {view.Elevation:0} span {(2f * window.HalfWidth):0.00} m"),
                 string.Create(provider: CultureInfo.InvariantCulture, handler: $"cpu bake{((level > 0) ? $" level {level}" : string.Empty)}, {shading} lambert, palette albedo only"),
@@ -184,7 +196,7 @@ public static class CreationPreviewCommand {
             var map = ToCreation(anchor: anchor, group: group, scene: scene);
             var origin = map(Vector3.Zero);
             var edges = SdfMeshAudit.EdgeCounts(mesh: mesh);
-            var offset = (uint)positions.Count;
+            var offset = ((uint)positions.Count);
             using var held = mesh.Hold();
 
             foreach (var position in held.Positions.Span) { positions.Add(item: map(position)); }
@@ -201,7 +213,7 @@ public static class CreationPreviewCommand {
                 use[id] = (use.GetValueOrDefault(key: id) + 1);
                 open.Add(item: (openEdges && edges.OpenTriangles[triangle]));
                 // The render path writes albedo to a UNORM surface unconverted (HexColor), so it is the display colour.
-                albedo.Add(item: Vector3.Clamp(value1: (((int)id < palette.Count) ? palette[(int)id].Albedo : new Vector3(value: 0.5f)), min: Vector3.Zero, max: Vector3.One));
+                albedo.Add(item: Vector3.Clamp(value1: ((((int)id) < palette.Count) ? palette[((int)id)].Albedo : new Vector3(value: 0.5f)), min: Vector3.Zero, max: Vector3.One));
             }
 
             measured.Add(item: (label, mesh.TriangleCount, edges.Open, edges.NonManifold));

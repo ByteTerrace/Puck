@@ -55,7 +55,7 @@ public static class LintCommand {
 
         try {
             sourceText = File.ReadAllText(path: filePath);
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+        } catch (Exception ex) when ((ex is IOException or UnauthorizedAccessException)) {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: filePath), why: ex.Message);
         }
 
@@ -79,8 +79,9 @@ public static class LintCommand {
     }
 
     public static Command Create() {
-        var pathArgument = new Argument<string>(name: "path") {
-            Description = "The .puck file or directory to lint.",
+        var pathsArgument = new Argument<string[]>(name: "paths") {
+            Arity = ArgumentArity.OneOrMore,
+            Description = "One or more .puck files or directories to lint.",
         };
         var strictOption = new Option<bool>(name: "--strict") {
             Description = "Treat warnings as errors (exit code 1).",
@@ -90,11 +91,15 @@ public static class LintCommand {
             description: "Report everything the editor and compile flag in .puck sources, writing nothing.",
             name: Verb
         ) {
-            pathArgument,
+            pathsArgument,
             strictOption,
             jsonOption,
         };
 
+        _ = command.Examples(
+            "puck lint worlds/debug/debug.puck worlds/standard/water.puck",
+            "puck lint worlds/debug --strict"
+        );
         command.Detail(detail: """
             Each source is diagnosed as the language server diagnoses it (the compile, the linter's rules, the composed
             world's validation and the reference lint) and, for a root a World starts, as compile validates
@@ -109,7 +114,7 @@ public static class LintCommand {
             """);
         command.SetAction(action: parseResult => Execute(
             json: parseResult.GetValue(option: jsonOption),
-            path: parseResult.GetValue(argument: pathArgument)!,
+            paths: (parseResult.GetValue(argument: pathsArgument) ?? []),
             strict: parseResult.GetValue(option: strictOption)
         ));
 
@@ -121,14 +126,43 @@ public static class LintCommand {
     /// <param name="json">Whether to write one JSON object per finding (<see cref="CliJsonLines"/>).</param>
     /// <returns>0 no finding fails; 1 an error, or a warning under <paramref name="strict"/>; 2 a refusal, which no
     /// finding elsewhere in the run hides.</returns>
-    public static int Execute(string path, bool strict, bool json = false) {
-        var fullPath = Path.GetFullPath(path: path);
+    public static int Execute(string path, bool strict, bool json = false) => Execute(json: json, paths: [path], strict: strict);
+    /// <summary>Lints one or more <c>.puck</c> files or directories.</summary>
+    /// <param name="paths">The files or directories.</param>
+    /// <param name="strict">Whether a warning fails the run.</param>
+    /// <param name="json">Whether to write one JSON object per finding (<see cref="CliJsonLines"/>).</param>
+    /// <returns>0 no finding fails; 1 an error, or a warning under <paramref name="strict"/>; 2 a refusal, which no
+    /// finding elsewhere in the run hides.</returns>
+    public static int Execute(IReadOnlyList<string> paths, bool strict, bool json = false) {
+        var hasDirectory = false;
 
-        if (File.Exists(path: fullPath) && !string.Equals(a: Path.GetExtension(path: fullPath), b: ".puck", comparisonType: StringComparison.OrdinalIgnoreCase)) {
-            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: fullPath), why: "is not a .puck source.");
+        foreach (var path in paths) {
+            if (string.IsNullOrWhiteSpace(value: path)) {
+                return CliExit.Refuse(verb: Verb, what: "(empty)", why: "does not exist.");
+            }
+
+            if (path.Contains(value: '*') || path.Contains(value: '?')) {
+                continue;
+            }
+
+            var fullPath = Path.GetFullPath(path: path);
+
+            if (File.Exists(path: fullPath)) {
+                if (!string.Equals(a: Path.GetExtension(path: fullPath), b: ".puck", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                    return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: fullPath), why: "is not a .puck source.");
+                }
+            } else if (Directory.Exists(path: fullPath)) {
+                hasDirectory = true;
+            } else {
+                return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: fullPath), why: "does not exist.");
+            }
         }
-        if (!File.Exists(path: fullPath) && !Directory.Exists(path: fullPath)) {
-            return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: fullPath), why: "does not exist.");
+
+        if (FileWalk.Enumerate(exclude: FileWalk.Quarantine, extension: ".puck", include: [], roots: paths, verb: Verb) is not { } files) {
+            return CliExit.Refused;
+        }
+        if (files.Count == 0) {
+            return CliExit.Empty(verb: Verb, selection: string.Join(separator: ", ", values: paths), why: "holds no .puck source");
         }
 
         var machines = CliWorldVocabulary.EnsureInstalled();
@@ -136,20 +170,14 @@ public static class LintCommand {
 
         using var records = CliJsonLines.Open(json: json);
 
-        if (File.Exists(path: fullPath)) {
-            return LintFile(catalogFingerprint: catalogFingerprint, filePath: fullPath, machines: machines, records: records, strict: strict);
-        }
-        if (FileWalk.Enumerate(exclude: FileWalk.Quarantine, extension: ".puck", include: [], roots: [fullPath], verb: Verb) is not { } files) {
-            return CliExit.Refused;
-        }
-        if (files.Count == 0) {
-            return CliExit.Empty(verb: Verb, selection: CliPaths.ToDisplay(fullPath: fullPath), why: "holds no .puck source");
+        if ((paths.Count == 1) && !hasDirectory && (files.Count == 1)) {
+            return LintFile(catalogFingerprint: catalogFingerprint, filePath: files[0], machines: machines, records: records, strict: strict);
         }
 
         var failed = false;
         var refused = false;
         var reported = new HashSet<string>(comparer: StringComparer.Ordinal);
-        var libraries = new PuckLibraryUse();
+        var libraries = (hasDirectory ? new PuckLibraryUse() : null);
 
         foreach (var file in files) {
             switch (LintFile(catalogFingerprint: catalogFingerprint, filePath: file, libraries: libraries, machines: machines, records: records, reported: reported, strict: strict)) {
@@ -161,16 +189,19 @@ public static class LintCommand {
                     break;
             }
         }
+
         // A library declaration is for its importers, so whether one is read is known only once every source of the
         // directory has been read; its findings are judged as every other finding is.
-        foreach (var library in libraries.Unused().GroupBy(keySelector: static finding => finding.SourcePath!, comparer: StringComparer.Ordinal)) {
-            var unused = new DiagnosticBag();
+        if (libraries is not null) {
+            foreach (var library in libraries.Unused().GroupBy(keySelector: static finding => finding.SourcePath!, comparer: StringComparer.Ordinal)) {
+                var unused = new DiagnosticBag();
 
-            foreach (var finding in library) {
-                unused.Report(diagnostic: finding);
+                foreach (var finding in library) {
+                    unused.Report(diagnostic: finding);
+                }
+                Report(diagnostics: unused, filePath: library.Key, records: records, sourceText: File.ReadAllText(path: library.Key));
+                failed |= Fails(diagnostics: unused, strict: strict);
             }
-            Report(diagnostics: unused, filePath: library.Key, records: records, sourceText: File.ReadAllText(path: library.Key));
-            failed |= Fails(diagnostics: unused, strict: strict);
         }
 
         return (refused ? CliExit.Refused : (failed ? CliExit.Failed : CliExit.Success));
