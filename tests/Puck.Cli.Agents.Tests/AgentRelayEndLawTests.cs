@@ -205,7 +205,9 @@ public sealed class AgentRelayEndLawTests {
         Assert.Null(@object: scratch.Store.RelayHold(id: "leg"));
         Assert.Equal("leg-claude", next.Id);
         Assert.Equal("leg", next.RelayOf);
-        Assert.Contains("The previous leg did not finish", File.ReadAllText(path: scratch.Store.PromptOf(id: "leg-claude", turn: 1)));
+        // The next agent reads why its predecessor stopped, and the relay is whole seen from its last leg too.
+        Assert.Contains("The previous leg did not finish: its provider refused it for its account (Rate limit reached for gpt-6.3-astra.).", File.ReadAllText(path: scratch.Store.PromptOf(id: "leg-claude", turn: 1)));
+        Assert.Equal(["leg", "leg-claude"], (await runs.StatusAsync(cancellationToken: Token, id: "leg-claude"))?.Relay?.Legs.Select(selector: static leg => leg.Id));
     }
     [Fact]
     public async Task A_held_relay_can_be_asked_again_and_then_fires_whatever_the_leg_ended() {

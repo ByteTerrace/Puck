@@ -196,6 +196,31 @@ public sealed class AgentRelayLawTests {
         Assert.Null(await runs.SettleAsync(id: "two-agy", cancellationToken: Token));
     }
 
+    // What an agent reads of a run before it takes over: every commit the run made, its subject whole, and how many files
+    // it left uncommitted, untracked ones included.
+    [Fact]
+    public async Task A_full_status_names_the_runs_commits_and_counts_the_files_it_left_uncommitted() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Count."), cancellationToken: Token));
+        checkout.Write(name: "file", text: "changed");
+        checkout.Commit(message: "first\twith a tab");
+        checkout.Write(name: "other", text: "x");
+        checkout.Commit(message: "second");
+        checkout.Write(name: "file", text: "left modified");
+        checkout.Write(name: "untracked", text: "y");
+        End(store: store, id: "one");
+        var status = (await runs.StatusAsync(id: "one", cancellationToken: Token))!;
+
+        Assert.Equal(["first\twith a tab", "second"], status.Commits?.Select(selector: static commit => commit.Subject));
+        Assert.Equal(2, status.UncommittedFiles);
+    }
+
     [Fact]
     public async Task A_queued_relay_holds_a_failed_leg_even_after_it_committed() {
         using var checkout = new GitScratchCheckout();
