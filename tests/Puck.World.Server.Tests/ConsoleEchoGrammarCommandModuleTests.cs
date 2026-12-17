@@ -318,10 +318,10 @@ public sealed class ConsoleEchoGrammarCommandModuleTests {
         Assert.True(condition: registry.Submit(line: "world.wait 1").IsError);
     }
     [Theory]
-    [InlineData("ready", "[world.wait: expected ready <seconds>]")]
-    [InlineData("READY", "[world.wait: expected ready <seconds>]")]
+    [InlineData("ready 1 2", "[world.wait: expected ready [<seconds>]]")]
+    [InlineData("READY 1 2", "[world.wait: expected ready [<seconds>]]")]
     [InlineData("until", "[world.wait: expected until <tick>]")]
-    [InlineData("captures 1 2", "[world.wait: expected captures <seconds>]")]
+    [InlineData("captures 1 2", "[world.wait: expected captures [<seconds>]]")]
     public void WorldWait_KeywordWithoutItsArgument_IsRefusedNamingItsForm(string line, string expected) {
         using var row = HostRow.Build(
             name: "boot",

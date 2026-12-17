@@ -19,8 +19,10 @@ public static class ControlLimits {
     public const int RequestBytes = (16 * 1024);
     /// <summary>Maximum UTF-8 response JSON payload, including base64 image data but excluding the shared frame prefix.</summary>
     public const int ResponseBytes = ((24 * 1024) * 1024);
-    /// <summary>Maximum request deadline in wall-clock milliseconds.</summary>
-    public const int TimeoutMilliseconds = 120_000;
+    /// <summary>Maximum request deadline in wall-clock milliseconds: one hour. A request is one operation, and its
+    /// deadline is the operation's own, never a caller's patience: a caller that stops waiting sooner keeps the
+    /// operation and its connection, so a long hold (a bake, a far tick) answers when it ends.</summary>
+    public const int TimeoutMilliseconds = 3_600_000;
 }
 /// <summary>A single request. IDs increase strictly within one connection; operations are exec or capture.</summary>
 /// <param name="Id">Positive decimal sequence, starting at one.</param>

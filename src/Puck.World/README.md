@@ -1079,7 +1079,11 @@ Facts a script needs:
   pending simulation traffic applies, so a scripted write-then-read pair
   (`world.row.set` then `world.status`, `player.bind` then
   `player.bindings`) needs no polling. `WorldConsoleWaitGate.cs` and
-  `world.wait` are the explicit waits. `world.wait ready <seconds>` waits for
+  `world.wait` are the explicit waits. Each keyword form (`ready`, `bakes`,
+  `residency`, `captures`, `iteration`) takes optional seconds (1–3600): named,
+  they bound the hold; omitted, the hold lasts until its condition holds, bounded
+  by the session's answer deadline (an operator call's operation deadline) or an
+  hour. `world.wait ready` waits for
   the rendering engine instead of a tick count: it holds the session until
   the world's SDF residency has built its tables (its pipeline set installed
   and its first frame captured), the render graph's root has rendered over
@@ -1089,8 +1093,8 @@ Facts a script needs:
   frames (offscreen, every tick is a frame of its own), or
   the deadline passes, and reports which on standard error. A script that
   reads rendered work (`world.counters gpu`) waits on it, since a cold driver
-  cache can hold the first frame back for many ticks. `world.wait bakes
-  <seconds>` holds until every residency the presentation renders (the world's
+  cache can hold the first frame back for many ticks. `world.wait bakes`
+  holds until every residency the presentation renders (the world's
   own, each session view's, routed scene's and infinity layer's) has baked every
   group of the program it last drew, and reports
   `[bakes: settled at tick T, world.wait released]`, or on the deadline the
@@ -1101,15 +1105,15 @@ Facts a script needs:
   to bake or load, a tier's replacement included), by the predicate `world.wait bakes` waits on. Detail moving
   between tiers the library already holds can flip that predicate without
   baking anything, and prints no line. Only a wait's answer carries
-  `world.wait released`. `world.wait captures
-  <seconds>` holds until every capture `world.screenshot` armed on the render
+  `world.wait released`. `world.wait captures` holds until every capture `world.screenshot` armed on the render
   graph's root has written its file or been refused, and reports
   `[captures: settled at tick T]` on standard error. A script that takes one
   capture after another waits on it between them, since `world.screenshot`
   refuses while a capture is still pending and frames can trail ticks on a busy
   machine. Over an operator attachment every form answers when its hold ends,
-  not as it arms, and a wait the call's deadline cannot cover is refused
-  ([`Puck.Mcp`](../Puck.Mcp/README.md#tools-and-results)).
+  not as it arms, and a wait the operation's deadline cannot cover is refused;
+  a call that stops waiting sooner answers pending and the hold keeps its place
+  ([`Puck.Mcp`](../Puck.Mcp/README.md#waiting-for-an-operation)).
 - **Timing.** The console drains before every fixed step. A piped script's
   lines up to its first `world.wait` run before the first tick, and the line
   after a `world.wait` that releases at tick R runs before tick R+1;

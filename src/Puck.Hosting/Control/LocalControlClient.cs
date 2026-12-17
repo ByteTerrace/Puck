@@ -107,7 +107,7 @@ public sealed class LocalControlClient : IControlSession {
     /// <summary>Runs one operation. Concurrent calls refuse immediately; cancellation closes the entire ordered session.</summary>
     /// <param name="operation">exec or capture.</param>
     /// <param name="command">One console line, or null for capture.</param>
-    /// <param name="timeoutMilliseconds">Deadline from 1..120000 milliseconds, on the attachment's clock.</param>
+    /// <param name="timeoutMilliseconds">Deadline from 1 through <see cref="ControlLimits.TimeoutMilliseconds"/>, on the attachment's clock.</param>
     /// <param name="cancellationToken">Cancels queued work; dispatched effects cannot be undone.</param>
     /// <param name="capture">How a capture reads the frame, or <see langword="null"/> for one settled frame and for
     /// exec.</param>

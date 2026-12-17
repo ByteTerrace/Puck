@@ -947,7 +947,7 @@ Client-side admission refusals carry ID zero and do not advance that sequence.
 | Console output | 1048576 UTF-16 code units, delivered whole; longer output is cut with a marker |
 | Completed PNG | 16 MiB |
 | Response JSON payload | 24 MiB |
-| Request deadline | 1–120000 milliseconds; client default 30000 |
+| Request deadline | 1–3600000 milliseconds (one hour); client default 30000 |
 
 Every deadline runs on a `TimeProvider`, the system clock unless one is passed.
 The clock given to `LocalControlClient.ConnectAsync` bounds connecting and
@@ -991,6 +991,10 @@ still standing when it passes ends with a refusal that names it. Either way
 the answer arrives inside the request deadline and the attachment stays open.
 The margin cannot cover a pump stalled for longer than it, such as a frame that
 takes seconds; that call still ends at its deadline with an unknown outcome.
+A request is one operation, so its deadline is the operation's own, up to an
+hour: a caller that stops waiting sooner (the Operator adapter's call window,
+[waiting for an operation](../../src/Puck.Mcp/README.md#waiting-for-an-operation))
+keeps the connection and the operation, and the answer arrives when the hold ends.
 
 Captures arm through `TextCommandSession.InvokeAsync`, then await the exact
 `FrameCaptureRequest.Completion` off the pump. A settled capture whose

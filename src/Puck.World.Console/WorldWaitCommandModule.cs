@@ -33,9 +33,10 @@ namespace Puck.World;
 /// <param name="iterations">The edit loops' readiness the <c>iteration</c> form waits on, or <see langword="null"/> on a
 /// host that composes no renderer, where that form refuses.</param>
 public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWorldWaitGateResolver gates, IWorldEngineReadiness? readiness = null, IWorldBakeReadiness? bakes = null, IWorldIterationReadiness? iterations = null) : ICommandModule {
-    /// <summary>The longest deadline, in seconds, a readiness, bake or capture wait may hold a
-    /// session for.</summary>
-    public const int MaxReadySeconds = 600;
+    /// <summary>The longest deadline, in seconds, a readiness, bake or capture wait may hold a session for: an hour, the
+    /// control transport's operation ceiling. A keyword wait that names no seconds holds until its condition comes true,
+    /// bounded by the session's answer deadline when it has one and by this otherwise.</summary>
+    public const int MaxReadySeconds = 3_600;
 
     // Ten minutes at the addressed row's fixed step at its FASTEST authorable rate (50400 ticks/second) — far past
     // any scripted segment, and a loud ceiling on a fat-fingered wait that would otherwise wedge the pipe for hours.
@@ -43,18 +44,18 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
 
     // One keyword form: its keyword, its argument's spelling for the refusals, and the handler that arms it.
     private delegate CommandResult KeywordArm(WorldWaitCommandModule module, CommandContext context, WireArgs args);
-    private readonly record struct KeywordForm(string Keyword, string Argument, KeywordArm Arm);
+    private readonly record struct KeywordForm(string Keyword, string Argument, KeywordArm Arm, bool Optional);
 
     // The keyword forms, once, handler included: the dispatch walks this table, a keyword missing its argument is refused
     // naming its own form, and the arity refusal lists them, so a keyword cannot be listed without a handler or handled
     // without being listed (a new one never falls through to arming an until-tick).
     private static readonly KeywordForm[] KeywordForms = [
-        new(Keyword: "until", Argument: "<tick>", Arm: static (module, context, args) => module.ArmUntilTick(args: args, context: context)),
-        new(Keyword: "ready", Argument: "<seconds>", Arm: static (module, context, args) => module.ArmReady(args: args, context: context)),
-        new(Keyword: "bakes", Argument: "<seconds>", Arm: static (module, context, args) => module.ArmBakes(args: args, context: context)),
-        new(Keyword: "residency", Argument: "<seconds>", Arm: static (module, context, args) => module.ArmBakes(args: args, context: context, resident: true)),
-        new(Keyword: "captures", Argument: "<seconds>", Arm: static (module, context, args) => module.ArmCaptures(args: args, context: context)),
-        new(Keyword: "iteration", Argument: "<seconds>", Arm: static (module, context, args) => module.ArmIteration(args: args, context: context)),
+        new(Keyword: "until", Argument: "<tick>", Arm: static (module, context, args) => module.ArmUntilTick(args: args, context: context), Optional: false),
+        new(Keyword: "ready", Argument: "[<seconds>]", Arm: static (module, context, args) => module.ArmReady(args: args, context: context), Optional: true),
+        new(Keyword: "bakes", Argument: "[<seconds>]", Arm: static (module, context, args) => module.ArmBakes(args: args, context: context), Optional: true),
+        new(Keyword: "residency", Argument: "[<seconds>]", Arm: static (module, context, args) => module.ArmBakes(args: args, context: context, resident: true), Optional: true),
+        new(Keyword: "captures", Argument: "[<seconds>]", Arm: static (module, context, args) => module.ArmCaptures(args: args, context: context), Optional: true),
+        new(Keyword: "iteration", Argument: "[<seconds>]", Arm: static (module, context, args) => module.ArmIteration(args: args, context: context), Optional: true),
     ];
     private static readonly CommandForms WorldWaitForms = CommandForms.Of("world.wait", ["<ticks>", .. KeywordForms.Select(static form => $"{form.Keyword} {form.Argument}")]);
 
@@ -64,7 +65,7 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.wait",
-            description: $"Suspends only the issuing text session until the addressed world's simulation has advanced a number of fixed ticks, or until its rendering engine is ready, or until its mesh-path bakes are settled: {WorldWaitForms.Spelling}. world.wait ready <seconds> holds the session until the engine has installed its pipeline set, produced its first frame, seen the GPU complete a frame of every instance that has rendered and produced one frame more, so a windowed host has caught up the ticks its slowest frame cost before the next line runs, or the deadline (1..600 seconds) passes, whichever comes first, and reports which on stderr as a line of its own, not a second world.wait answer: '[engine: ready at tick T, world.wait released]' (a World that renders also prints '[engine: ready at tick T]' on its own, once, when the engine first reads ready), or '[engine: not ready after N seconds, so world.wait released: <what stands: the renderer's reason, such as the pipeline build and its progress or a frame withheld while its program builds, then the waits standing in the host's wait door>]'. The command's one answer is its arming line on stdout, as world.wait <ticks> answers with its release tick. It refuses on a host that composes no renderer. world.wait bakes <seconds> holds the same way until every residency the presentation renders (the world's own, each session view's, each routed scene's and each infinity layer's) has baked every group of the program it last drew, no lattice owed and no contour running, and the world's own meshes stand at the detail its demand points ask and its mesh region's budget allows, after the world's presentation has captured the frames its bake measures every group's demand over since the wait armed and built the program they called for, so a change that landed before it (a world.reload, a row edit, a camera moved to a stop) is baked at its detail rather than still queued, and reports '[bakes: settled at tick T, world.wait released]' (the World also prints '[bakes: settled at tick T]' on its own at every settle, by the same predicate) or '[bakes: not settled after N seconds, so world.wait released: <the residencies still baking>]'; it refuses on a host that composes no renderer. world.wait residency <seconds> additionally waits until every held residency has landed its admitted geometry and the GPU has completed the required uploads. It lists unloaded worlds separately. It keeps ordinary lighting budgets and does not wait for changing pose or lighting uploads to become idle. world.wait captures <seconds> holds the same way until every capture world.screenshot armed on the render graph's root has written its file or been refused, and reports '[captures: settled at tick T]' or '[captures: not settled after N seconds, so world.wait released: <what stands>]'; a script that arms one capture after another waits on it between them, since a still-pending capture refuses the next; it refuses on a host that composes no renderer. world.wait iteration <seconds> holds the same way until the latest edit loop world.iteration times (the one the edit before the wait began) has settled: its edit reached a presented frame, every mesh it touched draws its own geometry at its demanded detail and stands in the mesh region, and the lighting converged; it reports '[iteration: settled <the loop's line>]' or '[iteration: not settled after N seconds, so world.wait released: <the loop's line>]', and refuses on a host that composes no renderer. A script that reads rendered work (world.counters gpu) waits on it rather than on a tick count, since a cold driver cache can hold the first frame back for many ticks. world.wait until <tick> holds the session until the addressed world has completed that absolute tick (the coordinate world.state.hash, world.at and capture stills report), answering at once when it already has, and releases with a refusal if the world pauses first; the line after it runs right after that tick completes and before the next steps, so it is how a caller waits for a world.at script to finish. world.wait <ticks> — exactly one whole number, 1..144000 (see world.rate for the world's own current step width and completed-tick count). Later work in that session resumes in order right after the release tick completes and before the next tick steps, since the console drains before every step. On the offscreen host every one of those ticks composed and rendered its own frame, so a wait of N ticks has N frames behind it; a windowed host may compose one frame for several ticks it catches up. It waits for TIME only — a preceding mutation is already serialized by the wire's own deferred-mutation barrier. Refuses outright (naming which) while the world is paused or authors rateHz 0 — neither ever produces another completed tick to release on, so world.rate resume would be the very command trapped behind the wait it could never satisfy; arm it only once the world is actually running. A wait already armed when a pause LANDS mid-hold is force-released with a named note on stderr rather than left hanging. Echoes the release tick on success. In a session that settles its results, such as an operator attachment's call, the line answers when the hold ends rather than as it arms: world.wait <ticks> with '[world.wait: N ticks from T — released at tick R]', and the ready, bakes and captures forms with their release report, a refusal unless the condition came true. Such a call refuses a tick wait the world's rate cannot complete before the call's answer is due, and a hold still standing when it is due ends with a refusal naming that and what stands, so the attachment survives and its next call runs at once.",
+            description: $"Suspends only the issuing text session until the addressed world's simulation has advanced a number of fixed ticks, or until its rendering engine is ready, or until its mesh-path bakes are settled: {WorldWaitForms.Spelling}. world.wait ready [<seconds>] holds the session until the engine has installed its pipeline set, produced its first frame, seen the GPU complete a frame of every instance that has rendered and produced one frame more, so a windowed host has caught up the ticks its slowest frame cost before the next line runs, or the deadline passes, whichever comes first (1..3600 seconds when named; omitted, the wait holds until the condition holds, bounded by the operation's deadline in a session that has one, such as an operator attachment's call, and by an hour otherwise), and reports which on stderr as a line of its own, not a second world.wait answer: '[engine: ready at tick T, world.wait released]' (a World that renders also prints '[engine: ready at tick T]' on its own, once, when the engine first reads ready), or '[engine: not ready after N seconds, so world.wait released: <what stands: the renderer's reason, such as the pipeline build and its progress or a frame withheld while its program builds, then the waits standing in the host's wait door>]'. The command's one answer is its arming line on stdout, as world.wait <ticks> answers with its release tick. It refuses on a host that composes no renderer. world.wait bakes [<seconds>] holds the same way until every residency the presentation renders (the world's own, each session view's, each routed scene's and each infinity layer's) has baked every group of the program it last drew, no lattice owed and no contour running, and the world's own meshes stand at the detail its demand points ask and its mesh region's budget allows, after the world's presentation has captured the frames its bake measures every group's demand over since the wait armed and built the program they called for, so a change that landed before it (a world.reload, a row edit, a camera moved to a stop) is baked at its detail rather than still queued, and reports '[bakes: settled at tick T, world.wait released]' (the World also prints '[bakes: settled at tick T]' on its own at every settle, by the same predicate) or '[bakes: not settled after N seconds, so world.wait released: <the residencies still baking>]'; it refuses on a host that composes no renderer. world.wait residency [<seconds>] additionally waits until every held residency has landed its admitted geometry and the GPU has completed the required uploads. It lists unloaded worlds separately. It keeps ordinary lighting budgets and does not wait for changing pose or lighting uploads to become idle. world.wait captures [<seconds>] holds the same way until every capture world.screenshot armed on the render graph's root has written its file or been refused, and reports '[captures: settled at tick T]' or '[captures: not settled after N seconds, so world.wait released: <what stands>]'; a script that arms one capture after another waits on it between them, since a still-pending capture refuses the next; it refuses on a host that composes no renderer. world.wait iteration [<seconds>] holds the same way until the latest edit loop world.iteration times (the one the edit before the wait began) has settled: its edit reached a presented frame, every mesh it touched draws its own geometry at its demanded detail and stands in the mesh region, and the lighting converged; it reports '[iteration: settled <the loop's line>]' or '[iteration: not settled after N seconds, so world.wait released: <the loop's line>]', and refuses on a host that composes no renderer. A script that reads rendered work (world.counters gpu) waits on it rather than on a tick count, since a cold driver cache can hold the first frame back for many ticks. world.wait until <tick> holds the session until the addressed world has completed that absolute tick (the coordinate world.state.hash, world.at and capture stills report), answering at once when it already has, and releases with a refusal if the world pauses first; the line after it runs right after that tick completes and before the next steps, so it is how a caller waits for a world.at script to finish. world.wait <ticks> — exactly one whole number, 1..144000 (see world.rate for the world's own current step width and completed-tick count). Later work in that session resumes in order right after the release tick completes and before the next tick steps, since the console drains before every step. On the offscreen host every one of those ticks composed and rendered its own frame, so a wait of N ticks has N frames behind it; a windowed host may compose one frame for several ticks it catches up. It waits for TIME only — a preceding mutation is already serialized by the wire's own deferred-mutation barrier. Refuses outright (naming which) while the world is paused or authors rateHz 0 — neither ever produces another completed tick to release on, so world.rate resume would be the very command trapped behind the wait it could never satisfy; arm it only once the world is actually running. A wait already armed when a pause LANDS mid-hold is force-released with a named note on stderr rather than left hanging. Echoes the release tick on success. In a session that settles its results, such as an operator attachment's call, the line answers when the hold ends rather than as it arms: world.wait <ticks> with '[world.wait: N ticks from T — released at tick R]', and the ready, bakes and captures forms with their release report, a refusal unless the condition came true. Such a call refuses a tick wait the world's rate cannot complete before the call's answer is due, and a hold still standing when it is due ends with a refusal naming that and what stands, so the attachment survives and its next call runs at once.",
             forms: WorldWaitForms,
             handler: (context, args) => {
                 // A keyword form takes exactly one argument; a keyword with any other count is refused naming that
@@ -74,7 +75,7 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
                         continue;
                     }
 
-                    if (args.Count != 2) {
+                    if ((args.Count != 2) && !(form.Optional && (args.Count == 1))) {
                         return WorldWaitForms.Refuse(args: in args);
                     }
 
@@ -337,13 +338,18 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
     // stands (Standing). Success prints on stderr here; a refusal is left to the session, which answers the arming line
     // with it (a session that settles results) or publishes it through its result callback, so it never prints twice.
     private CommandResult ArmUntil(CommandContext context, WireArgs args, Func<bool> done, string what, Func<ulong, string> readyLine, Func<string, string> releasedLine, Func<string?>? reason = null) {
+        // No seconds named waits for the condition itself: as long as the session's answer may take, or the ceiling.
+        var named = (args.Count == 2);
+        var seconds = (ulong)MaxReadySeconds;
+
         if (
+            named && (
             !args.TryUnsignedDigits(
                 index: 1,
-                value: out var seconds
+                value: out seconds
             ) ||
             (seconds < 1UL) ||
-            (seconds > MaxReadySeconds)
+            (seconds > MaxReadySeconds))
         ) {
             return CommandResult.Error(output: $"[world.wait: '{args[1]}' is not a whole number of seconds in 1..{MaxReadySeconds}]");
         }
@@ -361,6 +367,11 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
         }
 
         var gate = gates.GateFor(instance: instance);
+
+        if (!named && (session.AnswerDeadline is { } due)) {
+            seconds = (ulong)Math.Clamp(value: Math.Ceiling(a: due.Remaining.TotalSeconds), min: 1d, max: MaxReadySeconds);
+        }
+
         var deadline = checked((Stopwatch.GetTimestamp() + (Stopwatch.Frequency * ((long)seconds))));
 
         session.HoldWhile(
@@ -386,10 +397,9 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
             }
         );
 
-        return new CommandResult(Output: string.Create(
-            provider: CultureInfo.InvariantCulture,
-            handler: $"[world.wait: holding until {what}, at most {seconds} seconds, from tick {gate.Tick}]"
-        ));
+        return new CommandResult(Output: (named
+            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.wait: holding until {what}, at most {seconds} seconds, from tick {gate.Tick}]")
+            : string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.wait: holding until {what}, from tick {gate.Tick}]")));
     }
 
 }
