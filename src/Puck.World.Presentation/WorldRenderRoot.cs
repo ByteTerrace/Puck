@@ -407,7 +407,10 @@ public static class WorldRenderRoot {
         );
 
         ProcessClock.Mark(name: "root");
-        return new WorldPresentationRoot(root, client, frameSource, iterations, device, pipelines.RetiredBuilds, allowance, waitingOn: () => (WorldSeatResidency(probe: probe, viewports: viewports) ?? residency));
+        Func<SdfWorldResidency> waitingOn = () => (WorldSeatResidency(probe: probe, viewports: viewports) ?? residency);
+
+        return new WorldPresentationRoot(root, client, frameSource, iterations, device, pipelines.RetiredBuilds, allowance, waitingOn: waitingOn,
+            notice: new WorldBootNotice(iterations: iterations, toasts: sp.GetService<OverlayToastStore>(), waitingOn: waitingOn));
     }
 
     // The residency the first seat's view renders through now, the world's own or a routed scene's, or null where no seat
@@ -422,33 +425,12 @@ public static class WorldRenderRoot {
     // world's. Each produced frame advances the edit loops the World times, just before the host presents it.
     // The wait the root describes to the host's wait screen while nothing current shows reads the residency the first
     // seat's view renders through (waitingOn), in a player's words.
-    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance, Func<SdfWorldResidency> waitingOn) : IRenderRoot, ICaptureRequestTarget {
-        // The most mesh groups seen owing the frame since the shapes wait began, which the groups still owing are counted
-        // down from; zero outside a shapes wait.
-        private int m_shapesOwedPeak;
+    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance, Func<SdfWorldResidency> waitingOn, WorldBootNotice notice) : IRenderRoot, ICaptureRequestTarget {
+        private readonly WorldWaitWords m_words = new();
 
         public string? PendingCapturePath => root.PendingCapturePath;
 
-        public HostWait DescribeWait() {
-            var wait = waitingOn().Wait;
-
-            if (wait.Kind != SdfResidencyWaitKind.Shapes) { m_shapesOwedPeak = 0; }
-
-            switch (wait.Kind) {
-                case SdfResidencyWaitKind.Shaders:
-                    return new HostWait(Activity: "Preparing shaders for this device", Done: wait.Built, Total: wait.Total, FirstStartWork: true);
-                case SdfResidencyWaitKind.Shapes:
-                    m_shapesOwedPeak = Math.Max(val1: m_shapesOwedPeak, val2: wait.Owed);
-
-                    return new HostWait(Activity: "Building the world's shapes", Done: (m_shapesOwedPeak - wait.Owed), Total: m_shapesOwedPeak, FirstStartWork: true);
-                case SdfResidencyWaitKind.Waking:
-                    return new HostWait(Activity: "Waking the world");
-                case SdfResidencyWaitKind.Lighting:
-                    return new HostWait(Activity: "Lighting the world");
-                default:
-                    return new HostWait(Activity: "Building the world");
-            }
-        }
+        public HostWait DescribeWait() => m_words.Of(wait: waitingOn().Wait);
 
         public void RequestCapture(FrameCaptureRequest request) => root.RequestCapture(request: request);
         public void Dispose() => root.Dispose();
@@ -483,6 +465,7 @@ public static class WorldRenderRoot {
 
             allowance.Passed();
             iterations.ObserveFrame();
+            notice.Observe();
             return produced;
         }
     }
