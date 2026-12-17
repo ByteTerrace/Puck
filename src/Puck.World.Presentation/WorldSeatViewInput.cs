@@ -113,7 +113,7 @@ public sealed class WorldSeatViewInput : IWorldPointerConsumer {
         var point = (m_pointer.HasPosition(slot: slot) ? m_pointer.Position(slot: slot) : (origin + extent * 0.5f));
         // Quadratic response for fine placement. At full deflection traverse one viewport height per second.
         var travel = extent.Y * (float)FixedTickConversion.ToSeconds(ticks: m_client.StepTicks);
-        var delta = new Vector2(x: stick.X, y: -stick.Y) * (MathF.Min(val1: stick.Length(), val2: 1f) * travel);
+        var delta = new Vector2(x: stick.X, y: -stick.Y) * (MathF.Min(x: stick.Length(), y: 1f) * travel);
         var position = Vector2.Clamp(max: end, min: origin, value1: (point + delta));
 
         m_pointer.SetPosition(device: device, fromBinding: true, position: position, slot: slot);
