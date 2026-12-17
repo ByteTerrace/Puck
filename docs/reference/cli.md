@@ -2423,7 +2423,9 @@ records which test method reaches which edit. An edit no test reaches is reporte
 sample (`--sample`, default 40) is drawn from the reached edits in an order fixed by `--seed` (default zero) and
 each edit's coordinates. Each sampled edit runs only the tests that reached it, or the whole suite when it was
 reached outside any test (a fixture or a child process) or during type initialization. `--all-tests` runs every
-test against every sampled edit, to check that selection loses nothing. `--jobs` runs several test hosts at once.
+test against every sampled edit, to check that selection loses nothing. `--jobs` runs several test hosts at once,
+which can fail a test that shares a machine-wide resource and credit the failure to the edit, so confirm a verdict you
+act on with `--jobs 1`.
 
 Use `--suite` once per suite that carries the source assembly (default `<project>.Tests`), `--file` once per
 source file or directory, and `--line` with a single `--file` to revisit one line. Each control must pass and each
