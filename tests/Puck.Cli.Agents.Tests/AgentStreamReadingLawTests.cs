@@ -73,7 +73,8 @@ public sealed class AgentStreamReadingLawTests {
         Assert.False(condition: reading.Finished);
         Assert.Equal(expected: activity, actual: reading.Activity);
     }
-    // An agent's message is the activity clipped to one line of 160 characters, and the message whole.
+    // SYNTHETIC (one Codex event): an agent's message is the activity clipped to one line of 160 characters, and the
+    // message whole.
     [Fact]
     public void A_long_message_is_clipped_in_the_activity_and_whole_in_the_message() {
         var said = string.Join(separator: "\n", values: Enumerable.Range(start: 0, count: 40).Select(selector: static line => $"line {line} of the answer"));
