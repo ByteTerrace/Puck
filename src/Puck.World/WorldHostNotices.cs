@@ -1,3 +1,4 @@
+using Puck.Overlays;
 using Puck.World.Server;
 
 namespace Puck.World;
@@ -5,11 +6,13 @@ namespace Puck.World;
 /// <summary>What this run withholds from the person or from the world, for as long as it runs: an account another engine
 /// holds, so nothing done to a character is kept, and a network listener the world asked for that no one allowed. Each is
 /// a sentence that says what to do about it, short enough that a toast shows it whole
-/// (<see cref="Puck.Overlays.ToastWriter.MaxMessageLines"/> lines). The one list is what standard error, the window, <c>world.status</c> and the
+/// (<see cref="ToastWriter.MaxMessageLines"/> lines). The one list is what standard error, the window, <c>world.status</c> and the
 /// control attachment all state, so no surface knows something another leaves out.</summary>
 /// <param name="account">The account this run opened.</param>
 /// <param name="settings">The resolved host settings.</param>
 public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings settings) {
+    private bool m_raised;
+
     /// <summary>What a window's title carries while the account is read-only, beside the world's own title.</summary>
     public const string ReadOnlyTitle = "read-only account: characters are not saved";
 
@@ -21,6 +24,19 @@ public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings
     /// leaves it standing.</summary>
     public IReadOnlyList<string> Lines => [.. new[] { settings.ListenWithheld, Account }.OfType<string>()];
 
+    /// <summary>Raises each notice as a toast, once, on the first call that finds the world on screen. A toast is held for
+    /// seconds of presented time, which a starting window spends on frames that show nothing yet. Call it on the host pump
+    /// each frame.</summary>
+    /// <param name="toasts">The toast store.</param>
+    /// <param name="readiness">The engine's readiness, or <see langword="null"/> for a run that draws nothing, whose toast
+    /// is only ever read back.</param>
+    public void Raise(OverlayToastStore toasts, IWorldEngineReadiness? readiness) {
+        ArgumentNullException.ThrowIfNull(argument: toasts);
+
+        if (m_raised || (readiness is { IsReady: false })) { return; }
+        m_raised = true;
+        foreach (var notice in Lines) { toasts.Publish(isError: true, message: notice); }
+    }
     /// <summary>Returns a window's title, carrying <see cref="ReadOnlyTitle"/> while the account is read-only: a toast
     /// passes, and the title is there for as long as the window is.</summary>
     /// <param name="title">The world's own title.</param>

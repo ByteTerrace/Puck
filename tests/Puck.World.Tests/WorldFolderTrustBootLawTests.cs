@@ -113,6 +113,29 @@ public sealed class WorldFolderTrustBootLawTests {
             _ = Answer(line: "world.control stop", services: services);
         }, path: files.PathOf(name: "world.json"));
     }
+    // Before: the toast's few seconds ran out over the black frames a window shows while it starts.
+    [Fact]
+    public void ANoticesToastWaitsUntilTheWorldIsOnScreenAndIsRaisedOnce() {
+        using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-toast-");
+        var definition = Document(listen: Asked);
+        using var account = new WorldOwnedWorlds(directory: files.PathOf(name: "owned-worlds"), machineId: Guid.NewGuid(), template: definition);
+        var notices = new WorldHostNotices(account: account, settings: Settings(allowedListen: null, host: definition.Host));
+        var readiness = new Readiness();
+        var toasts = new OverlayToastStore();
+
+        notices.Raise(readiness: readiness, toasts: toasts);
+        Assert.False(condition: toasts.TrySnapshot(frame: out _));
+        readiness.IsReady = true;
+        notices.Raise(readiness: readiness, toasts: toasts);
+        notices.Raise(readiness: readiness, toasts: toasts);
+        Assert.True(condition: toasts.TrySnapshot(frame: out var toast));
+        Assert.Equal(actual: (toast.Sequence, toast.Message), expected: (1, notices.Lines[0]));
+    }
+    private sealed class Readiness : IWorldEngineReadiness {
+        public bool CapturesSettled => true;
+        public bool IsReady { get; set; }
+        public string? NotReadyReason => null;
+    }
     [Fact]
     public void NeitherSaveWritesIntoAnInstalledRelease() {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-boot-");

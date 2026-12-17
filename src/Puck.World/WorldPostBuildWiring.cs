@@ -255,24 +255,15 @@ public static class WorldPostBuildWiring {
         };
 
         // What this run withholds reaches the person where a late refusal does, the console row and the toast, and
-        // standard error, which is all a headless run has. The window's title carries the account's for the whole run. A
-        // toast is held for seconds of presented time, which a window's start can spend before it shows a frame, so a
-        // presenting run raises its toast behind the first one.
-        var notices = services.GetRequiredService<WorldHostNotices>().Lines;
+        // standard error, which is all a headless run has. The window's title carries the account's for the whole run. The
+        // overlay of a run that draws raises the toast once the world is on screen (WorldHostNotices.Raise).
+        var notices = services.GetRequiredService<WorldHostNotices>();
 
-        foreach (var notice in notices) {
+        foreach (var notice in notices.Lines) {
             consoleSessions.RecordAdministrativeEcho(message: notice, refused: true);
             Console.Error.WriteLine(value: notice);
         }
-        if (notices.Count != 0) {
-            void Raise() { foreach (var notice in notices) { toasts?.Publish(isError: true, message: notice); } }
-
-            if (services.GetRequiredService<WorldHostSettings>().Headless) {
-                Raise();
-            } else {
-                _ = services.GetRequiredService<WorldIterationClock>().FirstFrame.ContinueWith(continuationAction: _ => Raise(), scheduler: TaskScheduler.Default);
-            }
-        }
+        if ((toasts is not null) && services.GetRequiredService<WorldHostSettings>().Headless) { notices.Raise(readiness: null, toasts: toasts); }
 
         services.GetRequiredService<WorldSourceWatch>().Report = report;
         // A session screen its authority refused tells the author why, once, in the same place a reload's refusal does.

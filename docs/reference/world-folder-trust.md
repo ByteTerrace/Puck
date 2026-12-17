@@ -70,5 +70,5 @@ checkout, so the CLI records the checkout it came from, and names the checkout's
 One engine at a time writes an account. A second opens it read-only and keeps
 none of what happens to its characters. `WorldHostNotices` holds that statement,
 and it is in the window's title for as long as the window is open, in a toast
-and the console as the World starts, in `world.status`, and in the Operator's
+once the world is on screen, in the console, in `world.status`, and in the Operator's
 `puck_worlds` and `puck_world_start` answers as `notice`.

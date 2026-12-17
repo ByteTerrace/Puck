@@ -2158,6 +2158,9 @@ public static class WorldBootComposition {
                 var cursorFeed = sp.GetRequiredService<WorldCursorFeed>();
                 var inspector = sp.GetRequiredService<WorldInspector>();
                 var wheelFeed = sp.GetRequiredService<WorldWheelFeed>();
+                var hostNotices = sp.GetRequiredService<WorldHostNotices>();
+                var engineReadiness = sp.GetRequiredService<IWorldEngineReadiness>();
+                var toastStore = sp.GetRequiredService<OverlayToastStore>();
 
                 overlay = new OverlayPackage(
                     // The seat count and HUD/marker ceilings cross from Schema to Overlays here, as data.
@@ -2178,6 +2181,7 @@ public static class WorldBootComposition {
                             // The radial menu orders against the cursor feed the same way: its hub anchor and hover
                             // derive from the status the feed just published.
                             wheelFeed.Tick();
+                            hostNotices.Raise(readiness: engineReadiness, toasts: toastStore);
                             // Live retheme: the theme resolve is revision-gated (a no-op most frames), and a fresh value
                             // is republished to every recorder, which refills its token slab on its next frame — the only
                             // way a state.<row> bind reaches pixels the next produced frame after the write lands.
@@ -2188,7 +2192,7 @@ public static class WorldBootComposition {
                             ));
                         },
                         Markers: sp.GetRequiredService<MarkerStore>(),
-                        Toast: sp.GetRequiredService<OverlayToastStore>(),
+                        Toast: toastStore,
                         Hud: sp.GetRequiredService<HudStore>(),
                         HudBindings: sp.GetRequiredService<IHudBindingResolver>(),
                         Cursor: sp.GetRequiredService<CursorStore>(),
