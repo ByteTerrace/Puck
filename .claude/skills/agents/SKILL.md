@@ -63,8 +63,9 @@ when no entry applies; an explicit `--model` or `--effort` overrides. `probe`
 shows how each CLI's default resolves now, and nothing else picks. `stats`
 reports how runs here ended under each, their time and tokens, what they
 committed, what the run after them changed and how many relay legs converged.
-Runs that shared a worktree at once are left out of change totals. It recommends
-nothing.
+Runs that shared a worktree at once are left out of change totals. Stats and
+relay status can count a recorded commit range in the shared repository even
+after its worktree is removed. A missing worktree cannot supply `HEAD`.
 
 Turns have no time limit by default. A long quiet can mean a stuck agent or
 a slow build. `quietMinutes` in full and brief status measures the time since

@@ -15,6 +15,36 @@ public sealed class AgentRunStatsLawTests {
     private static AgentStatsGroup Group(AgentStatsReport report, string cli) => report.Groups.Single(group => (group.Cli.Name == cli));
 
     [Fact]
+    public async Task The_first_report_after_worktree_removal_counts_the_recorded_range_in_the_shared_repository() {
+        using var checkout = new GitScratchCheckout();
+        checkout.Write(name: "file", text: "base");
+        var baseline = checkout.Commit(message: "baseline");
+        var worktree = checkout.AddWorktree(detached: true, name: "leg", revision: baseline);
+        var store = Assert.IsType<AgentRunStore>(AgentRunStore.Of(checkout: worktree));
+        var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
+        StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(
+            Cli: "codex", Id: "leg", Prompt: "Fix it.", Worktree: worktree
+        )));
+        File.WriteAllText(path: Path.Combine(path1: worktree, path2: "file"), contents: "fixed\ncovered\n");
+        checkout.Git("-C", worktree, "-c", "user.name=law", "-c", "user.email=law@example.invalid", "-c", "commit.gpgsign=false", "commit", "-am", "fix it");
+        var end = checkout.Git("-C", worktree, "rev-parse", "HEAD").Trim();
+
+        StandInLauncher.End(endCommit: end, id: "leg", store: store);
+        checkout.Git("worktree", "remove", worktree);
+        Assert.Null(store.Change(id: "leg"));
+        Assert.Equal(baseline, checkout.Git("rev-parse", "HEAD").Trim());
+
+        var report = await runs.StatsAsync(cancellationToken: Token);
+        var row = Assert.Single(report.Runs);
+        var group = Assert.Single(report.Groups);
+
+        Assert.Equal((1, 3), (row.Commits, row.LinesChanged));
+        Assert.Equal((1, 3), (group.Commits, group.LinesChanged));
+        Assert.Equal(new AgentChangeRecord(Commits: 1, From: baseline, Lines: 3, To: end), store.Change(id: "leg"));
+    }
+
+    [Fact]
     public async Task Stats_count_each_run_under_its_model_and_effort_with_what_it_and_its_successor_changed() {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();

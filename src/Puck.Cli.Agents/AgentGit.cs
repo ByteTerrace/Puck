@@ -45,19 +45,22 @@ internal static class AgentGit {
     /// say.</summary>
     public static async Task<(int Commits, int Lines)?> ChangeAsync(string worktree, string from, string to, CancellationToken cancellationToken) {
         if (!Directory.Exists(path: worktree)) { return null; }
-        var count = CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..{to}"], cancellationToken: cancellationToken, repository: worktree);
-        var stat = CliGit.ReadOnlyAsync(arguments: ["diff", "--shortstat", from, to], cancellationToken: cancellationToken, repository: worktree);
-        var (counted, stated) = (await count.ConfigureAwait(continueOnCapturedContext: false), await stat.ConfigureAwait(continueOnCapturedContext: false));
+        var count = CliGit.ReadOnlyAsync(arguments: ["rev-list", "--count", $"{from}..{to}", "--"], cancellationToken: cancellationToken, repository: worktree);
+        var stat = CliGit.ReadOnlyAsync(arguments: ["diff", "--numstat", "--no-relative", from, to, "--"], cancellationToken: cancellationToken, repository: worktree);
+        var results = await Task.WhenAll(tasks: new[] { count, stat }).ConfigureAwait(continueOnCapturedContext: false);
 
-        if ((counted.ExitCode != 0) || (stated.ExitCode != 0) || !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var commits, s: counted.Stdout.Trim())) { return null; }
-        // " 3 files changed, 10 insertions(+), 2 deletions(-)"
+        if ((results[0].ExitCode != 0) || (results[1].ExitCode != 0) ||
+            !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var commits, s: results[0].Stdout.Trim())) { return null; }
+        // --numstat gives two tab-separated counts in every locale. A binary file has two dashes.
         var lines = 0;
+        Span<Range> fields = stackalloc Range[3];
 
-        foreach (var part in stated.Stdout.Split(options: StringSplitOptions.TrimEntries, separator: ',')) {
-            if ((part.Contains(comparisonType: StringComparison.Ordinal, value: "insertion") || part.Contains(comparisonType: StringComparison.Ordinal, value: "deletion")) &&
-                int.TryParse(provider: CultureInfo.InvariantCulture, result: out var changed, s: part.Split(separator: ' ')[0])) {
-                lines += changed;
-            }
+        foreach (var line in results[1].Stdout.AsSpan().EnumerateLines()) {
+            if (line.IsEmpty || line.StartsWith(value: "-\t-\t", comparisonType: StringComparison.Ordinal)) { continue; }
+            if ((line.Split(destination: fields, separator: '\t') != 3) ||
+                !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var added, s: line[fields[0]]) ||
+                !int.TryParse(provider: CultureInfo.InvariantCulture, result: out var removed, s: line[fields[1]])) { return null; }
+            lines += (added + removed);
         }
         return (commits, lines);
     }
@@ -72,12 +75,19 @@ internal sealed class AgentChanges(AgentRunStore store) {
     public async Task<AgentChangeRecord?> OfAsync(AgentRunRecord run, string? until, CancellationToken cancellationToken) {
         if ((run.BaseCommit is not { } from) || (until is null)) { return null; }
         if ((store.Change(id: run.Id) is { } kept) && (kept.From == from) && (kept.To == until)) { return kept; }
+        var fixedRange = (AgentGit.IsCommit(revision: from) && AgentGit.IsCommit(revision: until));
         var counted = await AgentGit.ChangeAsync(cancellationToken: cancellationToken, from: from, to: until, worktree: run.Worktree).ConfigureAwait(continueOnCapturedContext: false);
+
+        // The store lives in the main checkout, which shares the linked worktree's objects even after its removal.
+        // Only two recorded hashes have the same meaning there. Its HEAD belongs to a different branch.
+        if ((counted is null) && fixedRange) {
+            counted = await AgentGit.ChangeAsync(cancellationToken: cancellationToken, from: from, to: until, worktree: store.Root).ConfigureAwait(continueOnCapturedContext: false);
+        }
 
         if (counted is not var (commits, lines)) { return null; }
         var change = new AgentChangeRecord(Commits: commits, From: from, Lines: lines, To: until);
 
-        if (AgentGit.IsCommit(revision: from) && AgentGit.IsCommit(revision: until)) {
+        if (fixedRange) {
             try {
                 store.WriteChange(change: change, id: run.Id);
             } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {

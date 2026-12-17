@@ -23,7 +23,8 @@ against the schema the Operator advertises for it, and check that states and rea
 The relay laws use a scratch Git checkout and substitute a launcher that records a supervisor and a beat. They exercise
 immediate and deferred hand-offs, the baton, per-leg commit counts, held requests and convergence without starting a
 coding CLI. Synthetic provider failures in `AgentRelayEndLawTests` exercise cross-CLI handoff and same-CLI holds. The
-stats laws include a range counted once and kept after Git can no longer answer. The prune laws remove ended runs by
+stats laws include a first count after linked worktree removal and a cached range kept after Git can no longer answer.
+The prune laws remove ended runs by
 age on a virtual clock, never a running one, and relays whole. The verb laws check argument forwarding after `--` and
 leave the shared run store untouched.
 

@@ -6462,7 +6462,10 @@ running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
   else to the start of the next run created in its worktree after it ended,
   else `HEAD` (null when either end is unknown). A range between two commits
   is read from Git once and kept in the run's `change.json`, so an ended run's
-  figures cost no Git call on later reports. `followedBy` names that next run
+  figures cost no Git call on later reports. Even a first report after worktree
+  removal can count two recorded commits in the shared repository. A missing
+  worktree's `HEAD` stays unknown. Line counts sum additions and deletions
+  from Git's `--numstat`, excluding binary files. `followedBy` names that next run
   and reports that run's own commits and lines changed.
 - `converged` marks a relay leg that succeeded with zero commits.
   `sharedWorktree` marks a run whose span overlapped another run's in the same

@@ -87,7 +87,9 @@ and an unknown count as `unknown-commits`. Full status shows the ordered
 `AgentStatistics` reads every run once, judges each run's successor and whether
 it shared its worktree among the runs of that worktree alone, and asks
 `AgentChanges` for each run's commits and lines; a range between two commits is
-read from Git once and kept in `.claude/agents/<id>/change.json`. `AgentRuns.Prune`
+read from Git once and kept in `.claude/agents/<id>/change.json`. If the worktree
+is gone, Git can still count both recorded commits in the shared repository.
+Only the original worktree can supply a moving `HEAD`. `AgentRuns.Prune`
 removes ended runs older than the caller's age, relay chains whole, never a
 running run.
 
