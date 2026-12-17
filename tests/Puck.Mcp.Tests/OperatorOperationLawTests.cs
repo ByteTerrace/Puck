@@ -346,6 +346,7 @@ public sealed class OperatorOperationLawTests {
 
         Assert.Equal(("pending", "test", "running"), (Text(first, "status"), Text(first, "kind"), Text(first, "stage")));
         Assert.Equal(("pending", "queued behind another test run"), (Text(second, "status"), Text(second, "stage")));
+        Assert.Equal(["test", "test", "test"], (await adapter.CallAsync("puck_worlds", [])).GetProperty("operations").EnumerateArray().Select(static operation => Text(operation, "kind")));
         Assert.Contains("nothing ran", Text(await Wait(third, cancel: true), "output"));
         Assert.Contains("verdict is dropped", Text(await Wait(first, cancel: true), "output"));
         Assert.Equal("queued behind another test run", Text(await adapter.CallAsync("puck_wait", new() { ["operationId"] = Text(second, "operationId"), ["waitMs"] = 0 }), "stage"));

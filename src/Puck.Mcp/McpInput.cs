@@ -249,16 +249,19 @@ internal sealed class McpInput {
     }
 }
 
-/// <summary>Builds a tool's output schema. Every object in it stays open to members it does not name: a client keeps the
-/// tool list it read when it connected while the local adapter activates newer builds under it, and a closed schema
-/// would make that client refuse every answer of a build that adds a member. Inputs stay closed (<see cref="McpInput"/>),
-/// since the server reads them.</summary>
+/// <summary>Builds a tool's output schema. Every object in it stays open to members it does not name, and every value to
+/// ones it does not list: a client keeps the tool list it read when it connected while the local adapter activates newer
+/// builds under it, and a closed schema would make that client refuse every answer of a build that adds a member or a
+/// value. The listed values stay readable in the description. Inputs stay closed (<see cref="McpInput"/>), since the
+/// server reads them.</summary>
 internal static class McpOutput {
-    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed.</summary>
+    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed and every
+    /// <c>enum</c> turned into the end of its description.</summary>
     /// <param name="schema">The output schema as written, naming every member a build answers with.</param>
     /// <returns>The schema clients are shown.</returns>
     public static JsonElement Schema(string schema) => Schema(root: JsonNode.Parse(json: schema)!);
-    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed.</summary>
+    /// <summary>Returns <paramref name="schema"/> with every <c>additionalProperties: false</c> removed and every
+    /// <c>enum</c> turned into the end of its description.</summary>
     /// <param name="schema">The output schema as exported, naming every member a build answers with.</param>
     /// <returns>The schema clients are shown.</returns>
     public static JsonElement Schema(JsonElement schema) => Schema(root: JsonNode.Parse(json: schema.GetRawText())!);
@@ -271,6 +274,13 @@ internal static class McpOutput {
             switch (node) {
                 case JsonObject value:
                     if (value["additionalProperties"] is JsonValue closed && closed.TryGetValue<bool>(value: out var allowed) && !allowed) { _ = value.Remove(propertyName: "additionalProperties"); }
+                    // A property that is itself named enum holds a schema, never an array.
+                    if (value["enum"] is JsonArray listed) {
+                        var known = $"One of: {string.Join(separator: ", ", values: listed.Select(selector: static entry => (entry?.ToString() ?? "null")))}.";
+
+                        _ = value.Remove(propertyName: "enum");
+                        value["description"] = ((value["description"] is JsonValue said) ? $"{said.GetValue<string>()} {known}" : known);
+                    }
                     foreach (var (_, child) in value) { Open(node: child); }
                     break;
                 case JsonArray items:

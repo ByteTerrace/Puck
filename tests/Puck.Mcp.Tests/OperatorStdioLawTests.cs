@@ -58,6 +58,32 @@ public sealed class OperatorStdioLawTests {
         } finally { await stop(); }
     }
 
+    // Law: a client validates answers against the schemas it read at connect while newer builds answer it, so no output
+    // schema closes an object or a set of values; the values it knows stay listed for a reader.
+    [Fact]
+    public async Task NoOutputSchemaRefusesWhatALaterBuildAdds() {
+        var language = new OperatorLanguage(Check: (_, _) => throw new InvalidOperationException(),
+            Search: (_, _) => throw new InvalidOperationException(), Test: _ => throw new InvalidOperationException());
+        var (client, stop, _) = await WorkerAsync(agents: Operations(worker: "one"), token: Token, language: language);
+
+        static void AssertOpen(JsonElement node, string path) {
+            if (node.ValueKind == JsonValueKind.Array) {
+                foreach (var item in node.EnumerateArray()) { AssertOpen(item, $"{path}[]"); }
+            } else if (node.ValueKind == JsonValueKind.Object) {
+                foreach (var member in node.EnumerateObject()) {
+                    Assert.False((member.Name == "additionalProperties") && (member.Value.ValueKind == JsonValueKind.False), $"{path} is a closed object");
+                    Assert.False((member.Name == "enum") && (member.Value.ValueKind == JsonValueKind.Array), $"{path} is a closed set of values");
+                    AssertOpen(member.Value, $"{path}.{member.Name}");
+                }
+            }
+        }
+        try {
+            var schemas = (await client.ListToolsAsync(cancellationToken: Token)).Select(tool => tool.ProtocolTool).Where(tool => tool.OutputSchema is not null).ToDictionary(tool => tool.Name, tool => tool.OutputSchema!.Value);
+
+            foreach (var (name, schema) in schemas) { AssertOpen(schema, name); }
+            Assert.EndsWith("One of: start, exec, capture, test, relay.", schemas["puck_worlds"].GetProperty("properties").GetProperty("operations").GetProperty("items").GetProperty("properties").GetProperty("kind").GetProperty("description").GetString());
+        } finally { await stop(); }
+    }
     [Fact]
     public async Task ToolDescriptionsGuideAClientThatDoesNotShowServerInstructions() {
         var language = new OperatorLanguage(Check: (_, _) => throw new InvalidOperationException(),

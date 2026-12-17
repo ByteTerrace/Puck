@@ -740,9 +740,9 @@ the `world-operator` skill's
 
 Each tool's arguments are declared once (`McpInput`, a list of `McpParameter`s): the declaration is both the input
 schema a client is shown and the parser that reads a call, so an argument the tool does not declare, a value its
-rule refuses and a missing required one are each refused by name, the same way for every tool. Every output schema leaves its objects open to members it does not name (`McpOutput`): a client keeps the tool list
+rule refuses and a missing required one are each refused by name, the same way for every tool. Every output schema leaves its objects open to members it does not name, and its values to ones its description does not list (`McpOutput`): a client keeps the tool list
 it read at connect while the adapter activates newer builds under it, and a closed schema would make it refuse every
-answer from a build that added a member. `world.reload` answers with its cost beside its verdict: one line per row
+answer from a build that added a member or a value. `world.reload` answers with its cost beside its verdict: one line per row
 that reached its authority with the reading's compile, load, text and delta times and the line's total, and one with
 the process's compiles, compositions, validations and rule compilations since the line began. Console-backed tools advertise an output schema. The local Operator returns the complete JSON object both in
 `structuredContent` and in `content[0].text`, optionally preceded by a single
