@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Puck.Cli.Release.Tests.Automation;
 
+// Synthetic manifests enumerate shard boundaries including duplicates and more shards than entries.
 /// <summary>
 /// <c>puck artifacts test --shard i --shards n</c> runs one of n shards of the archived manifest on each CI runner.
 /// The shards together must run every assembly exactly once, whatever the manifest or the shard count: an assembly no

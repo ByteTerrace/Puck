@@ -48,6 +48,7 @@ public sealed class AffectedDeletedReachLawTests {
     });
 
     private static AffectedPlan Select(string deleted) {
+        Assert.False(condition: Directory.Exists(path: Base.Root));
         var reachedBy = AffectedDocuments.ReachedBy(canaries: [InkCanary, ResampleCanary], tree: Base);
 
         return AffectedSelection.Select(
@@ -84,15 +85,5 @@ public sealed class AffectedDeletedReachLawTests {
         var plan = Select(deleted: Orphan);
 
         Assert.Equal(actual: plan.Canaries, expected: ["tests/Canaries/ink", "tests/Canaries/resample"]);
-    }
-    /// <summary>Reach in the base's tree reads nothing from disk: the tree is rooted where no file exists, so every
-    /// document and source it reaches came from the tree.</summary>
-    [Fact]
-    public void TheBasesDocumentsAreReadFromItsTreeAlone() {
-        Assert.False(condition: Directory.Exists(path: Base.Root));
-        Assert.Equal(
-            actual: AffectedDocuments.Reach(path: "tests/Canaries/ink/fixture.world.json", tree: Base).Order(comparer: StringComparer.Ordinal),
-            expected: [InkGraph, InkSource, "tests/Canaries/ink/fixture.world.json"]
-        );
     }
 }

@@ -229,6 +229,7 @@ public sealed class FormatNamedArgsClosureTests(BuiltSampleProject sample) : ICl
             root: sample.Root
         );
 
+// Synthetic project trees give the test independent SDK boundaries under one temporary root.
         Assert.Equal(
             actual: code,
             expected: 0

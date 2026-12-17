@@ -45,13 +45,18 @@ public sealed class LintLawTests {
     }
     [Fact]
     public void AnUnreadableSourceIsARefusalThatFindingsDoNotHide() {
+        // Synthetic fixture: broken sources before and after locked.puck prove ordinal order cannot hide the read failure.
         using var scratch = new TemporaryDirectory(prefix: "puck-lint-refuse-");
 
         scratch.WriteText(name: "broken.puck", text: Broken);
         var locked = scratch.WriteText(name: "locked.puck", text: Refused);
+        scratch.WriteText(name: "z-broken.puck", text: Broken);
 
         using (new FileStream(path: locked, mode: FileMode.Open, access: FileAccess.Read, share: FileShare.None)) {
-            Assert.Equal(expected: 2, actual: ConsoleCapture.Run(run: () => LintCommand.Execute(path: scratch.RootPath, strict: false)).ExitCode);
+            var (exit, _, error) = ConsoleCapture.RunSplit(run: () => LintCommand.Execute(path: scratch.RootPath, strict: false));
+
+            Assert.Equal(expected: 2, actual: exit);
+            Assert.Contains(expectedSubstring: "locked.puck", actualString: error);
         }
         Assert.Equal(expected: 1, actual: ConsoleCapture.Run(run: () => LintCommand.Execute(path: scratch.RootPath, strict: false)).ExitCode);
     }

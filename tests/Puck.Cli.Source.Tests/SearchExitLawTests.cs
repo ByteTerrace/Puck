@@ -26,6 +26,22 @@ public sealed class SearchExitLawTests {
     }
 
     [Fact]
+    public void OnlyFileListingCanOmitThePattern() {
+        var (exit, output, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search"]));
+
+        Assert.Equal(expected: CliExit.Refused, actual: exit);
+        Assert.Empty(collection: output);
+        Assert.Contains(expectedSubstring: "pattern", actualString: error, comparisonType: StringComparison.OrdinalIgnoreCase);
+        Assert.Contains(expectedSubstring: "--files", actualString: error);
+
+        using var scratch = Tree();
+        var (listed, paths, _) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["search", "--files", scratch.RootPath]));
+
+        Assert.Equal(expected: CliExit.Success, actual: listed);
+        Assert.Contains(expectedSubstring: "found.txt", actualString: paths);
+        Assert.Contains(expectedSubstring: "held.txt", actualString: paths);
+    }
+    [Fact]
     public void NoMatchIsExitOneOnlyWhenEveryFileWasRead() {
         using var scratch = Tree();
 

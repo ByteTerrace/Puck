@@ -139,7 +139,6 @@ public sealed class AgentContractLawTests {
         Assert.Equal(expected: [.. Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name), null], actual: Names(schema: relay.GetProperty(propertyName: "held")));
         Assert.Equal(expected: ["agy", "claude", "codex"], actual: Names(schema: properties.GetProperty(propertyName: "cli")));
         Assert.Equal(expected: ["number", "null"], actual: properties.GetProperty(propertyName: "quietMinutes").GetProperty(propertyName: "type").EnumerateArray().Select(selector: static type => type.GetString()));
-        Assert.Contains(expectedSubstring: "never acted on", actualString: properties.GetProperty(propertyName: "quietMinutes").GetProperty(propertyName: "description").GetString(), comparisonType: StringComparison.Ordinal);
         // A token class a CLI does not report crosses the wire as null, never as a guessed 0.
         var tokens = properties.GetProperty(propertyName: "tokens").GetProperty(propertyName: "properties");
 

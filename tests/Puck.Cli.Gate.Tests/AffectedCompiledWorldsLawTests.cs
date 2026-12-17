@@ -4,6 +4,7 @@ using Xunit;
 
 namespace Puck.Cli.Gate.Tests;
 
+// Synthetic before and after documents isolate semantic edits from spelling and invalid input.
 public sealed class AffectedCompiledWorldsLawTests {
     private const string After = """
         schema: "puck.world.definition.v1"

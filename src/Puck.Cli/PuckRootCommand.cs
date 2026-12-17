@@ -134,6 +134,7 @@ public static class PuckRootCommand {
             McpCommand.Create(),
             MapCommand.Create(),
             MotionCommand.Create(),
+            MutateCommand.Create(),
             NuGetCommand.Create(),
             OfficialCommand.Create(),
             ProfileCommand.Create(),

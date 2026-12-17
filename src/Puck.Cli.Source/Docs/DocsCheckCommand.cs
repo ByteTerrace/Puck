@@ -357,7 +357,7 @@ public static class DocsCheckCommand {
         var advisories = new List<string>();
         var checkedCount = 0;
         var codeCitations = new DocsCodeCitations(repositoryRoot: repositoryRoot);
-        var liveCommands = ((commands is null) ? null : new DocsCommands(root: commands));
+        var liveCommands = (((commands is not null) && CliGuidance.IsCompleteTree(root: commands)) ? new DocsCommands(root: commands) : null);
         var duplicates = new DocsRot.DuplicateSentences();
         var indexedForDuplicates = new HashSet<string>(comparer: StringComparer.Ordinal);
         var requestedDocuments = (namedSubset ? new HashSet<string>(comparer: StringComparer.Ordinal) : null);
@@ -734,7 +734,7 @@ public static class DocsCheckCommand {
             }
 
             // Commands are judged against the complete tree only: puck azure composes this verb into a root of its own.
-            var commands = (((parseResult.RootCommandResult.Command is RootCommand root) && CliGuidance.IsCompleteTree(root: root)) ? root : null);
+            var commands = (parseResult.RootCommandResult.Command as RootCommand);
 
             if (parseResult.GetValue(argument: documentsArgument) is { Length: > 0 } documents) {
                 // A named file that is not markdown holds no link this verb reads, so checking it would pass on nothing.

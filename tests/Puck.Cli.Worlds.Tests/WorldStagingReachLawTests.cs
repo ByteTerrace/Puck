@@ -16,9 +16,10 @@ public sealed class WorldStagingReachLawTests {
     public void Reached_documents_are_staged_beside_their_referrer_and_told_apart_by_directory() {
         using var files = new TemporaryDirectory(prefix: "puck-staging-reach-");
 
-        files.WriteText(name: "source/a/leaf.world.json", text: Document(reference: null));
-        files.WriteText(name: "source/b/leaf.world.json", text: Document(reference: null));
-        files.WriteText(name: "source/b/mid.world.json", text: Document(reference: "leaf"));
+        // Synthetic fixture: distinct documentIds verify each staged leaf came from its own source directory.
+        files.WriteText(name: "source/a/leaf.world.json", text: Document(id: "leaf-a", reference: null));
+        files.WriteText(name: "source/b/leaf.world.json", text: Document(id: "leaf-b", reference: null));
+        files.WriteText(name: "source/b/mid.world.json", text: Document(id: "mid-b", reference: "leaf"));
 
         var entry = new JsonObject {
             ["schema"] = WorldDefinition.SchemaVersion,
@@ -38,14 +39,14 @@ public sealed class WorldStagingReachLawTests {
             world: entry
         ), userMessage: reason);
 
-        Assert.True(condition: File.Exists(path: files.PathOf(name: "staged/a/leaf.world.json")));
-        Assert.True(condition: File.Exists(path: files.PathOf(name: "staged/b/mid.world.json")));
-        Assert.True(condition: File.Exists(path: files.PathOf(name: "staged/b/leaf.world.json")));
+        Assert.Contains(expectedSubstring: "\"leaf-a\"", actualString: File.ReadAllText(path: files.PathOf(name: "staged/a/leaf.world.json")));
+        Assert.Contains(expectedSubstring: "\"mid-b\"", actualString: File.ReadAllText(path: files.PathOf(name: "staged/b/mid.world.json")));
+        Assert.Contains(expectedSubstring: "\"leaf-b\"", actualString: File.ReadAllText(path: files.PathOf(name: "staged/b/leaf.world.json")));
         Assert.False(condition: Directory.Exists(path: files.PathOf(name: "staged/a/b")));
     }
 
-    private static string Document(string? reference) {
-        var document = new JsonObject { ["schema"] = WorldDefinition.SchemaVersion };
+    private static string Document(string id, string? reference) {
+        var document = new JsonObject { ["schema"] = WorldDefinition.SchemaVersion, ["documentId"] = id };
 
         if (reference is not null) {
             document["references"] = new JsonArray { new JsonObject { ["document"] = reference } };

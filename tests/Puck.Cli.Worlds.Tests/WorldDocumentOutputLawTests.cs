@@ -330,6 +330,15 @@ public sealed class WorldDocumentOutputLawTests {
             condition: (untracked.Count == 0),
             userMessage: $"a world document under src/ that git does not track is build output written into a source tree, or an orphan a rename left behind: {string.Join(separator: ", ", values: untracked)}"
         );
+
+        // Red leg: a synthetic repository holding one tracked and one untracked document under src/ reports only the untracked one.
+        using var scratch = new TemporaryDirectory(prefix: "puck-untracked-docs-");
+
+        Assert.Equal(expected: 0, actual: CliGit.Run(arguments: ["init", "-q"], repository: scratch.RootPath).ExitCode);
+        scratch.WriteText(name: "src/Tracked/a.world.json", text: "{}");
+        scratch.WriteText(name: "src/Untracked/b.world.json", text: "{}");
+        Assert.Equal(expected: 0, actual: CliGit.Run(arguments: ["add", "src/Tracked/a.world.json"], repository: scratch.RootPath).ExitCode);
+        Assert.Equal(expected: ["src/Untracked/b.world.json"], actual: UntrackedDocuments(root: scratch.RootPath));
     }
     /// <summary>The tree check passes over the output its own run wrote, and names a file whose bytes differ, one the
     /// output lacks, and one a run of the tree does not write, writing nothing under the output.</summary>

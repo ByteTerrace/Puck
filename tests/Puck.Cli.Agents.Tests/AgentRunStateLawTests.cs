@@ -156,6 +156,8 @@ public sealed class AgentRunStateLawTests {
         Assert.Equal(expected: reading.Message, actual: status.Message);
         Assert.Null(@object: status.Error);
         Assert.Equal(expected: 0, actual: status.ExitCode);
+        // A run that is no leg of a relay answers without one.
+        Assert.Null(@object: status.Relay);
     }
     // Exiting 0 is not success: a CLI that ends without its end-of-turn event failed, and its standard error's tail says
     // what it last complained of.
@@ -467,15 +469,16 @@ public sealed class AgentRunStateLawTests {
     [Fact]
     public async Task A_wait_returns_when_the_turn_ends() {
         using var scratch = new ScratchStore();
-        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+        var clock = new VirtualClock(start: DateTimeOffset.UtcNow);
+        var runs = new AgentRuns(clock: clock, store: scratch.Store);
 
-        scratch.Claim(id: "lane", supervisor: Self(), turn: 1);
+        scratch.Claim(at: clock.GetUtcNow(), id: "lane", supervisor: Self(), turn: 1);
         var waiting = runs.WaitAsync(cancellationToken: Token, id: "lane", timeout: null);
 
-        await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 300), cancellationToken: Token);
         Assert.False(condition: waiting.IsCompleted);
         scratch.Events(cli: "claude", id: "lane", stream: "first", turn: 1);
         scratch.End(exitCode: 0, id: "lane", reason: AgentEndReason.Exited, turn: 1);
+        clock.Advance(by: TimeSpan.FromSeconds(seconds: 30));
         var answer = await waiting.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
 
         Assert.Equal(expected: AgentRunState.Succeeded, actual: StandInLauncher.Status(answer: answer).State);
@@ -487,21 +490,28 @@ public sealed class AgentRunStateLawTests {
         using var scratch = new ScratchStore();
         var clock = new VirtualClock(start: DateTimeOffset.UtcNow);
         var runs = new AgentRuns(clock: clock, store: scratch.Store);
-        List<string> told = [];
+        var bound = TimeSpan.FromSeconds(seconds: 20);
+        var interval = TimeSpan.FromSeconds(seconds: 7);
+        List<(TimeSpan At, string Text)> told = [];
 
         scratch.Claim(at: clock.GetUtcNow(), id: "lane", supervisor: Self(), turn: 1);
         scratch.Events(id: "lane", lines: AgentStreams.Lines(cli: "claude", name: "first")[..5], turn: 1);
-        var waiting = runs.WaitAsync(cancellationToken: Token, every: TimeSpan.FromMinutes(minutes: 1), id: "lane", progress: told.Add, timeout: TimeSpan.FromHours(hours: 1));
+        var waiting = runs.WaitAsync(cancellationToken: Token, every: interval, id: "lane", progress: line => told.Add(item: (clock.Elapsed, line)), timeout: bound);
 
-        // Each poll arms a two-second delay; the law moves the clock one poll at a time until the hour's bound ends the wait.
-        while (await Task.WhenAny(task1: clock.WhenArmedAsync(count: 1, ct: Token, dueTime: TimeSpan.FromSeconds(seconds: 2)), task2: waiting) != waiting) {
-            clock.Advance(by: TimeSpan.FromSeconds(seconds: 2));
-        }
+        // The deadline belongs to the caller. A change to the internal polling cadence need not change this law.
+        await clock.ExpireAsync(ct: Token, dueTime: bound, pending: waiting).WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
         var answer = await waiting.WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 30), cancellationToken: Token);
 
         Assert.Equal(expected: AgentRunState.Running, actual: StandInLauncher.Status(answer: answer).State);
-        Assert.InRange(actual: told.Count, high: 60, low: 55);
-        Assert.All(collection: told, action: static line => Assert.StartsWith(expectedStartString: "lane: running turn 1, 5 events", actualString: line, comparisonType: StringComparison.Ordinal));
+        Assert.NotEmpty(collection: told);
+        var previous = TimeSpan.Zero;
+        foreach (var (at, text) in told) {
+            Assert.True(condition: ((at - previous) >= interval));
+            Assert.Contains(expectedSubstring: "lane", actualString: text);
+            Assert.Contains(expectedSubstring: "turn 1", actualString: text);
+            Assert.Contains(expectedSubstring: "5 events", actualString: text);
+            previous = at;
+        }
     }
     // Stopping a run whose turn has ended changes nothing.
     [Fact]

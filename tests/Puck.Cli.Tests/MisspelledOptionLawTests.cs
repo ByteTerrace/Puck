@@ -8,17 +8,13 @@ namespace Puck.Cli.Tests;
 public sealed class MisspelledOptionLawTests {
     // An open value slot on an ordinary verb still refuses the option-shaped token the parser would hand it.
     [Fact]
-    public void AMisspelledOptionElsewhereIsStillRefused() {
-        var (_, _, error) = ConsoleCapture.RunSplit(run: static () => ((CliRoot.Parse(
-            args: ["format", "--chek"],
-            root: PuckRootCommand.Create(clock: TimeProvider.System)
-        ) is null)
-            ? CliExit.Refused
-            : CliExit.Success));
+    public void AnOptionShapedPathRequiresTheSeparator() {
+        var root = PuckRootCommand.Create(clock: TimeProvider.System);
+        var (exit, _, error) = ConsoleCapture.RunSplit(run: () =>
+            ((CliRoot.Parse(args: ["format", "--chek"], root: root) is null) ? CliExit.Refused : CliExit.Success));
 
-        Assert.Contains(
-            actualString: error,
-            expectedSubstring: "Unrecognized option '--chek'."
-        );
+        Assert.Equal(expected: CliExit.Refused, actual: exit);
+        Assert.Contains(actualString: error, expectedSubstring: "--chek");
+        Assert.NotNull(@object: CliRoot.Parse(args: ["format", "--", "--chek"], root: root));
     }
 }

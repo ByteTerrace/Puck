@@ -7,20 +7,9 @@
   "enabledMcpjsonServers": [
     "puck"
   ],
-  "enabledPlugins": {
-    "codex@openai-codex": true
-  },
   "env": {
     "MCP_TIMEOUT": "600000",
     "MSBUILDDISABLENODEREUSE": "1"
-  },
-  "extraKnownMarketplaces": {
-    "openai-codex": {
-      "source": {
-        "repo": "openai/codex-plugin-cc",
-        "source": "github"
-      }
-    }
   },
   "outputStyle": "Concise",
   "permissions": {

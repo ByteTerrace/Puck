@@ -15,14 +15,22 @@ public sealed class CreationPreviewLawTests {
         var output = scratch.PathOf(name: "out");
         string[] Preview(string world, params string[] options) => ["creation", "preview", "--world", world, "--prototype", "absent", "--output", output, .. options];
 
-        var (sizeExit, _, sizeError) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: Preview(world: scratch.PathOf(name: "absent.puck"), "--size", "10x10")));
+        var missing = scratch.PathOf(name: "absent.puck");
+        foreach (var (option, value) in new[] { ("--size", "10x10"), ("--shading", "gloss"), ("--views", "unknown") }) {
+            var (exit, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: Preview(missing, option, value)));
 
-        Assert.Equal(expected: 2, actual: sizeExit);
-        Assert.StartsWith(expectedStartString: "puck creation preview: --size 10x10", actualString: sizeError);
-        Assert.Equal(expected: 2, actual: ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: Preview(world: scratch.PathOf(name: "absent.puck"), "--shading", "gloss"))).ExitCode);
-        Assert.Equal(expected: 2, actual: ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: Preview(world: scratch.PathOf(name: "absent.puck")))).ExitCode);
+            Assert.Equal(expected: CliExit.Refused, actual: exit);
+            Assert.Contains(expectedSubstring: option, actualString: error);
+            Assert.DoesNotContain(expectedSubstring: "absent.puck", actualString: error);
+        }
+        var (load, _, reason) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: Preview(missing)));
+
+        Assert.Equal(expected: CliExit.Refused, actual: load);
+        Assert.Contains(expectedSubstring: "absent.puck", actualString: reason);
         Assert.False(condition: Directory.Exists(path: output));
-        Assert.DoesNotContain(collection: SuiteRoot.Create().Subcommands.Single(predicate: static verb => (verb.Name == "mesh")).Subcommands, filter: static subverb => (subverb.Name == "preview"));
-        Assert.Equal(expected: 2, actual: ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["mesh", "preview"])).ExitCode);
+        var (retired, _, errorText) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["mesh", "preview"]));
+
+        Assert.Equal(expected: CliExit.Refused, actual: retired);
+        Assert.Contains(expectedSubstring: "preview", actualString: errorText);
     }
 }

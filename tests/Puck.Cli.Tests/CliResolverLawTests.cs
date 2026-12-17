@@ -249,11 +249,13 @@ public sealed class CliResolverLawTests {
         return Convert.ToHexStringLower(bytes: SHA256.HashData(source: Encoding.UTF8.GetBytes(s: listing.ToString())).AsSpan(start: 0, length: 16));
     }
 
-    [InlineData(2)]
-    [InlineData(3)]
-    [InlineData(4)]
+    // A split index is one the direct reader leaves to git, so it proves the fallback computes the same key.
+    [InlineData(2, false)]
+    [InlineData(3, false)]
+    [InlineData(4, false)]
+    [InlineData(2, true)]
     [Theory]
-    public async Task DirectIndexReaderAndInProcessHasherMatchGitAcrossIndexVersions(int indexVersion) {
+    public async Task DirectIndexReaderAndInProcessHasherMatchGitAcrossIndexVersions(int indexVersion, bool split) {
         using var tree = new GitScratchCheckout();
         string[] roots = ["Puck.slnx", "build", "src/Puck.Cli", "src/Puck.Platform.Windows/WindowsCaptureProjection.targets"];
 
@@ -261,6 +263,8 @@ public sealed class CliResolverLawTests {
         tree.Write(CliSources.Inputs, $"{CliSources.Protocol}\n{string.Join(separator: '\n', value: roots)}\n");
         tree.Write("build/props.cs", "props\n");
         tree.Write("src/Puck.Cli/Program.cs", "main\n");
+        // Version 4 spells the next path by how much of this one it drops, more than one byte of length can say.
+        tree.Write($"src/Puck.Cli/{new string(c: 'L', count: 130)}.cs", "long\n");
         tree.Write("src/Puck.Cli/Deleted.cs", "gone\n");
         tree.Write("src/Puck.Cli/StagedModified.cs", "base\n");
         tree.Write("src/Puck.Platform.Windows/WindowsCaptureProjection.targets", "<Project />\n");
@@ -272,6 +276,7 @@ public sealed class CliResolverLawTests {
             tree.Write("src/Puck.Cli/Intent.cs", "intent\n");
             _ = tree.Git("add", "--intent-to-add", "src/Puck.Cli/Intent.cs");
         }
+        if (split) { _ = tree.Git("update-index", "--split-index"); }
         Assert.Equal(ReferenceKey(checkout: tree.Root, roots: roots), (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
 
         // Staged add + staged/unstaged modify + unstaged delete + nested untracked dir with .gitignore + edits outside roots.
@@ -290,8 +295,10 @@ public sealed class CliResolverLawTests {
         Assert.Equal(ReferenceKey(checkout: tree.Root, roots: roots), (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
     }
 
-    [Fact]
-    public async Task DirectIndexReaderThrowsOnUnmergedInputInsideRoots() {
+    [InlineData(false)]
+    [InlineData(true)]
+    [Theory]
+    public async Task AnUnmergedInputInsideRootsIsRefusedHoweverTheIndexIsRead(bool split) {
         using var tree = Tree();
         var branch = tree.Git("rev-parse", "--abbrev-ref", "HEAD").Trim();
 
@@ -302,6 +309,7 @@ public sealed class CliResolverLawTests {
         _ = tree.Commit(message: "right");
         _ = tree.Git("checkout", branch);
         Assert.NotEqual(0, CliGit.Run(repository: tree.Root, "-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", "other").ExitCode);
+        if (split) { _ = tree.Git("update-index", "--split-index"); }
         var error = await Assert.ThrowsAsync<IOException>(() => CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token));
 
         Assert.Contains("Unmerged CLI input", error.Message, StringComparison.Ordinal);

@@ -1,0 +1,1 @@
+{"event":"result","result":{"conversation_id":"197f47be-a6ec-483b-8854-0b6768fb4701","status":"ERROR","error":"agent executor error: generating and executing: A response attempt was discarded due to a generation error\nOutput retries exhausted after 4 attempts"}}

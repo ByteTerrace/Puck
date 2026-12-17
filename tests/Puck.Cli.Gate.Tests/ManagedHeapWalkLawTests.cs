@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Puck.Cli.Gate.Tests;
 
+// Synthetic type maps simulate missing names and process ID reuse between heap walks.
 public sealed class ManagedHeapWalkLawTests {
     private sealed class CacheKey;
     private sealed class Owner {

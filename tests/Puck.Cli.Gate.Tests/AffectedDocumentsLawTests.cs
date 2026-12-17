@@ -49,8 +49,12 @@ public sealed class AffectedDocumentsLawTests {
     }
     [Fact]
     public void AFileACanarysDocumentsReachChoosesItAndIsMapped() {
+        // Synthetic fixture: two canaries under worldClosure prove canariesReaching narrows selection to ink alone.
         var plan = AffectedSelection.Select(
-            canaries: [new AffectedCanary(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json"], Id: "ink")],
+            canaries: [
+                new AffectedCanary(Directory: "tests/Canaries/ink", Files: ["tests/Canaries/ink/fixture.world.json"], Id: "ink"),
+                new AffectedCanary(Directory: "tests/Canaries/other", Files: ["tests/Canaries/other/fixture.world.json"], Id: "other"),
+            ],
             canariesReaching: static path => ((path == "src/World/Assets/ink.hlsl") ? new HashSet<string>(collection: ["ink"]) : new HashSet<string>()),
             changed: ["src/World/Assets/ink.hlsl"],
             consumersOf: static _ => [],
