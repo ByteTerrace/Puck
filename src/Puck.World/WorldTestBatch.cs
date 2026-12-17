@@ -384,32 +384,7 @@ internal sealed class WorldTestBatch {
         }
         public void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
             if (!m_recording) { return; }
-            var hash = Puck.Maths.ProbeHash.Create();
-
-            hash.Add(value: snapshot.Tick);
-            hash.Add(value: (uint)snapshot.Entries.Length);
-            foreach (ref readonly var entry in snapshot.Entries.Span) {
-                hash.Add(value: (uint)entry.Index);
-                hash.AddBits(value: entry.Position);
-                hash.AddBits(value: entry.Orientation);
-                hash.AddBits(value: entry.BodyColor);
-                hash.Add(value: (byte)(entry.Active ? 1 : 0));
-                hash.Add(value: entry.Kit);
-                hash.Add(value: entry.Look);
-                hash.Add(value: (uint)entry.Continuity.Kind);
-                hash.AddBits(value: entry.Continuity.Seconds);
-                if (entry.Continuity.Carried is { } carried) {
-                    hash.AddBits(value: carried.Rotation);
-                    hash.AddBits(value: carried.Translation);
-                    hash.AddBits(value: carried.Scale);
-                }
-                hash.Add(value: (uint)entry.Generation);
-                hash.Add(value: entry.PlacementId);
-                hash.AddBits(value: entry.Heading);
-                hash.Add(value: (ulong)entry.Facts);
-                foreach (var cell in entry.State.Span) { hash.Add(value: cell); }
-            }
-            m_hashes.Add(item: hash.Value);
+            m_hashes.Add(WorldFederationCodec.SnapshotEntriesDigest(in snapshot));
         }
         public void DeliverAnswer(in QueryAnswer answer) { }
         public void DeliverComposition(WorldComposition composition) { }
