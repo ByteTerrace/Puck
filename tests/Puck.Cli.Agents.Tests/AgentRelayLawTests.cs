@@ -171,6 +171,25 @@ public sealed class AgentRelayLawTests {
     }
 
     [Fact]
+    public async Task A_queued_relay_holds_a_failed_leg_even_after_it_committed() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
+
+        checkout.Write(name: "file", text: "base");
+        checkout.Commit(message: "baseline");
+        Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Cover status."), cancellationToken: Token));
+        Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        checkout.Write(name: "file", text: "partial");
+        checkout.Commit(message: "partial change");
+        End(store: store, id: "one", stream: "failed");
+        Assert.Null(await runs.FireRelayAsync(id: "one", cancellationToken: Token));
+        Assert.Null(store.Run(id: "two"));
+        Assert.Equal("failed", store.RelayHold(id: "one")?.Reason);
+    }
+
+    [Fact]
     public async Task A_later_commit_in_the_worktree_cannot_restart_a_plan_or_undo_convergence() {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();

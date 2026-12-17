@@ -5,16 +5,17 @@ real turns into one reading: the session (never an empty one), success only from
 final message, the usage, an unfinished stream, a failed turn, and a line that is not JSON or is cut short. The run store
 writes each record once, accepts only safe run ids, reads complete event lines only, and counts turns by their prompts.
 A run's state comes from synthetic records in a temporary store. A fresh heartbeat keeps a turn visible even when
-the reader cannot see the supervisor process. The state laws cover
-running, lost, succeeded, failed, stopped, timed-out, a launch under way, a launch whose launcher ended after starting
+the reader cannot see the supervisor process. A virtual clock measures quiet time separately from liveness.
+The state laws cover running, lost, succeeded, failed, exhausted, stopped, timed-out, a launch under way, a launch whose launcher ended after starting
 it, and a supervisor that never started. A turn stopped while still being launched is never started. `send` is
 refused while a turn runs and when no session was reported. `DetachedProcess.Quote` reads back through
 `CommandLineToArgvW` on Windows. Each CLI gets its own argument vector for a first and a resumed turn, and the prompt
 always goes on standard input. Codex and Antigravity model listings parse, and so does each CLI's sign-in report.
 
 The relay laws use a scratch Git checkout and substitute a launcher that records a turn and a heartbeat.
-They exercise immediate and deferred hand-offs, the baton, per-leg commit counts and convergence without
-starting a coding CLI. The verb laws check argument forwarding after `--` and leave the shared run store untouched.
+They exercise immediate and deferred hand-offs, the baton, per-leg commit counts, held requests and convergence
+without starting a coding CLI. Synthetic provider failures in `AgentRelayEndLawTests` exercise cross-CLI
+handoff and same-CLI holds. The verb laws check argument forwarding after `--` and leave the shared run store untouched.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 

@@ -35,7 +35,8 @@ public static class AgentsCommand {
             CLI session. puck agents starts each turn in a supervisor process of its own that outlives whoever
             started it, records the run under the main checkout's .claude/agents/<id>/ (shared by every
             worktree), and reads the CLI's own event stream back into one status: running, succeeded, failed,
-            stopped, timed-out or lost (its supervisor gone with no end recorded). Succeeded means the CLI's own
+            exhausted (provider refusal), stopped, timed-out or lost (supervisor gone with no end recorded).
+            Succeeded means the CLI's own
             end-of-turn event reported success, not merely that it exited 0.
             An unset model or effort takes the repository's default (.agents/puck-agents.json, its family
             resolved to the newest listed model), else the CLI's configured default; nothing else picks a CLI,
@@ -204,7 +205,7 @@ public static class AgentsCommand {
 
         command.Detail(detail: $"""
             Use: puck agents wait <id> [--seconds <n>] [--json]
-            Exit codes: 0 the turn succeeded; 1 it ended without succeeding (failed, stopped, timed-out or
+            Exit codes: 0 the turn succeeded; 1 it ended without succeeding (failed, exhausted, stopped, timed-out or
             lost); {StillRunning} it still runs when --seconds ran out; 2 refused (no such run).
             """);
         command.SetAction(action: async (result, cancellationToken) => {
@@ -299,8 +300,8 @@ public static class AgentsCommand {
         var nameOption = new Option<string?>(name: "--name") { Description = "The next leg's run name; this run's name and the CLI's when unset." };
         var (briefOption, promptOption) = PromptOptions(what: "A note added to the baton");
         var timeoutOption = TimeoutOption();
-        var thenOption = new Option<string[]>(name: "--then") { Description = "A further leg, cli[:model[:effort]], relayed to after the next one only while the leg before it changed something; repeatable, in order.", AllowMultipleArgumentsPerToken = false };
-        var cycleOption = new Option<bool>(name: "--cycle") { Description = "Repeat the legs (the next one and every --then) until a leg changes nothing; needs --max-legs." };
+        var thenOption = new Option<string[]>(name: "--then") { Description = "A further leg, cli[:model[:effort]], after the next one. Repeat in order. A successful leg needs a commit to advance the plan.", AllowMultipleArgumentsPerToken = false };
+        var cycleOption = new Option<bool>(name: "--cycle") { Description = "Repeat the next leg and every --then until the plan is held. Requires --max-legs." };
         var maxLegsOption = CliOptions.OptionalCount<int>(description: "The most legs the relay runs, its first included.", minimum: 2, name: "--max-legs");
         var cliArguments = CliArguments();
         var waitOption = new Option<bool>(name: "--wait") { Description = "Keep this command running until the next leg has started and its first turn ended, then print its status." };
@@ -318,16 +319,14 @@ public static class AgentsCommand {
             judges wrong and carries the work on. A leg that changes nothing ends the relay: its status reports
             relay.converged. Asked while the run's turn is running, the relay waits for that turn to end (its
             supervisor starts the next leg), so two agents never work in the worktree at once; asked after,
-            the next leg starts at once. A stopped turn hands nothing over. A run takes one relay; the next leg
-            can be relayed in turn.
-            A plan relays on by itself: each --then leg follows the one before it, and fires only if that leg
-            changed something (made a commit); --cycle repeats the legs until one changes nothing, bounded by
-            --max-legs. Every plan leg gets the note and the timeout; arguments after -- reach the next leg
-            only. The relay's status says why it stopped: held converged (a leg succeeded without a commit),
-            failed or timed-out (a leg ended so without a commit), unknown-commits (Git cannot tell), or
-            max-legs. The baton tells each leg its
-            run's name and what its CLI's environment needs (Antigravity's sandbox bypass, Codex's sandbox and
-            its puck_agent_* tools).
+            the next leg starts at once regardless of the outcome. A run takes one successor. A held request
+            can be replaced. A stopped turn leaves a queued request unfired.
+            A failed or timed-out turn holds a queued relay even if it committed. An exhausted turn (the
+            provider refused the account) passes unfinished work to a different CLI and holds for the same CLI.
+            Each --then follows a successful leg only if it committed. A zero count holds the plan as converged,
+            an unavailable count as unknown-commits. --cycle repeats the legs up to --max-legs. Every plan leg
+            gets the note and timeout. Arguments after -- reach the next leg only. The baton tells each leg
+            its run's name and what its CLI's environment needs.
             Exit codes: 0 relayed (with --wait: the next leg's first turn succeeded); 1 with --wait, it ended
             without succeeding; 2 refused (no such run, an unknown or missing CLI, a relay already asked, or a
             run already named --name).
@@ -369,10 +368,11 @@ public static class AgentsCommand {
             await runs.WaitAsync(cancellationToken: cancellationToken, id: id, progress: Progress, timeout: null).ConfigureAwait(continueOnCapturedContext: false);
             var next = runs.Store.Relay(id: id)?.Next;
 
-            for (var tries = 0; (next is not null) && (runs.Store.Run(id: next) is null) && (tries < 60) && !cancellationToken.IsCancellationRequested; tries++) {
+            for (var tries = 0; (next is not null) && (runs.Store.LastTurn(id: next) == 0) && (tries < 60) && !cancellationToken.IsCancellationRequested; tries++) {
+                if (runs.Store.RelayHold(id: id) is not null) { break; }
                 await Task.Delay(cancellationToken: cancellationToken, delay: TimeSpan.FromSeconds(seconds: 2), timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
             }
-            if ((next is null) || (runs.Store.Run(id: next) is null)) {
+            if ((next is null) || (runs.Store.LastTurn(id: next) == 0) || (runs.Store.Run(id: next)?.RelayOf != status["id"]!.GetValue<string>())) {
                 Print(json: result.GetValue(option: jsonOption), status: (await runs.StatusAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) ?? status));
                 return CliExit.Failed;
             }

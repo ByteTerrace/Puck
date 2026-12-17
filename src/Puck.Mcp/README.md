@@ -491,7 +491,7 @@ When `model` or `effort` is omitted on `puck_agent_start` or
 `puck_agent_relay`, the run resolves the repository's default in
 `.agents/puck-agents.json` (its family's newest listed model at launch), else the
 CLI's configured default. Each status includes the CLI name, `id`, `worktree`, `turn` and `state`
-(`running`, `succeeded`, `failed`, `stopped`, `timed-out` or `lost`), with activity,
+(`running`, `succeeded`, `failed`, `exhausted`, `stopped`, `timed-out` or `lost`), with activity,
 usage, errors and Git changes when available. Full status includes the latest
 `message` and log paths in `files`. A brief status skips Git and log paths, omits the message
 while running and clips it afterward. A failed turn is a valid status.
@@ -502,17 +502,21 @@ For start and relay, `args` is the argument list after `--` in
 Omit the separator and supply one string per argument, for example
 `["--add-dir", "two words"]`. The new run passes them verbatim on every turn.
 
-Each run accepts one relay. A request on an ended turn fires immediately.
-During a running turn the request stays in the store until the supervisor
-fires it after exit or timeout and cleanup of the turn job. A stopped turn or one that never starts leaves
+Each run accepts one successor. A new request on an ended turn fires
+immediately regardless of outcome. It can replace a held request, whose
+records are archived. A queued request is evaluated after turn cleanup.
+A failed exit or timeout holds it even if the turn committed. A provider
+refusal in failure events or stderr on an unsuccessful exit reads `exhausted`.
+That turn passes unfinished work to a different CLI even without a commit,
+and holds for the same CLI. A stopped turn or one that never starts leaves
 a queued request unfired. The next session gets the first prompt of the first
 leg, the previous leg's message and state, commits so far and the optional note,
 with its own run id and what its CLI's environment needs.
 After an uncertain outcome, check `puck_agent_status` on the source id.
 
-A plan's legs relay on without a caller, each only if the leg before it made a
-commit, as [`puck agents relay`](../../docs/reference/cli.md#puck-agents-relayhand-the-work-to-a-new-run)
-describes. Every plan leg gets the note and `timeoutMinutes`; `args` reach only
+A plan advances automatically after each successful leg that made a commit,
+as [`puck agents relay`](../../docs/reference/cli.md#puck-agents-relayhand-the-work-to-a-new-run)
+describes. Every plan leg gets the note and `timeoutMinutes`. `args` reach only
 the next leg. An unknown CLI in `then` is refused.
 
 `relayOf` names the predecessor or is null. Full status for a relay includes
@@ -520,7 +524,7 @@ the next leg. An unknown CLI in `then` is refused.
 with the pending id, CLI, `waiting: true`, `onlyIfChanged` and the plan's
 remaining `then`, `cycle` and `maxLegs`, or null. Use the next id to wait for
 that leg once it starts. `relay.held` says why a relay stopped: `converged`,
-`failed` or `timed-out` for a leg that made no commit, `unknown-commits`
+`failed`, `timed-out`, `exhausted`, `unknown-commits`
 when Git cannot establish the count, or `max-legs`. The count ends at the
 leg's recorded `endCommit` when available.
 `relay.converged` requires multiple legs, no pending successor and a final leg

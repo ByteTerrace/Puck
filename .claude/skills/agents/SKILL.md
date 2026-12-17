@@ -84,16 +84,23 @@ run. MCP takes the same strings in `args` without the separator. The supervisor
 delivers the prompt on stdin. `--brief -` reads stdin at the launcher too.
 
 A request during a turn appears as `relay.next` with `waiting: true`. The
-supervisor starts the successor after exit or timeout and turn cleanup.
+supervisor decides whether to start the successor after turn cleanup.
 A stopped turn or a launch that never starts leaves the request unfired.
-A request made after the turn ends fires immediately. Each source accepts
-one request. If the result is uncertain, `status` shows what happened.
+A request made after the turn ends fires immediately regardless of outcome.
+Each source has at most one successor. If the result is uncertain, `status`
+shows what happened.
 `relayOf` points back one leg and `relay.legs` follows the chain forward.
 A caller outside the run can use `relay --wait` to wait through the next
 leg's first turn. A leg waiting for its own successor would block the hand-off.
 
-A plan's later legs fire only if the leg before them made a commit.
-`--cycle` repeats the plan until a leg makes none and requires `--max-legs`,
+A successful turn passes the work to the requested successor. In a plan,
+advancing to a later leg also requires a commit. A failed or timed-out
+turn holds a queued relay even if it committed. A provider refusal can
+leave a leg `exhausted`. Its unfinished work passes to the next CLI even
+without a commit if that CLI differs. The baton flags the interruption.
+The same CLI would use the same account, so the relay holds instead.
+
+`--cycle` repeats the plan until a hold and requires `--max-legs`,
 which counts the first leg. Every plan leg gets the note and timeout.
 Arguments after `--` reach only the next leg. `relay.next` shows the
 remaining plan and `onlyIfChanged`.
@@ -110,12 +117,12 @@ convergence. The message, `uncommittedFiles` and
 verification results distinguish a genuine finish from a blocked or dirty
 turn that happened to report success.
 
-A plan that stops records why in `relay.held`. `converged` means a leg made
-no commit and succeeded. `failed` and `timed-out` mean a leg made no commit
-and ended that way. `unknown-commits` means Git could not establish whether
-the leg made a commit. `max-legs` means the bound was reached. A held leg
-accepts no further relay. Work can go on in a new run, or the held leg can
-be continued with `send`.
+`relay.held` distinguishes `converged` from `failed`, `timed-out` and
+`exhausted`. `unknown-commits` means Git could not establish whether the leg
+made a commit. `max-legs` means the bound was reached. A fresh `relay`
+request can replace a held request, for example with a clarified note.
+The store keeps the previous request and reason in numbered files.
+A pending request or an existing successor rules out another relay.
 
 | Hazard | Evidence the relay gives the next owner |
 |---|---|
@@ -130,8 +137,9 @@ be continued with `send`.
   fresh for 90 seconds even inside a sandbox that hides the PID. With no end
   record and no live process, fresh heartbeat or launch grace, the turn is
   `lost`. `files.supervisor` and `files.stderr` help explain a missing leg.
-- `succeeded` needs a successful CLI end event and an exit. A missing or
-  unsuccessful event on exit, or a failed launch, reads `failed`. Explicit
+- `succeeded` needs a successful CLI end event and an exit. A failed exit
+  with evidence of a provider refusal in failure events or stderr reads
+  `exhausted`. Other unsuccessful exits and failed launches read `failed`. Explicit
   `stopped` and `timed-out` ends take precedence. A CLI still alive 60 seconds
   after its end event is ended with its tree. Foreground verification keeps
   background work from disappearing at turn cleanup.

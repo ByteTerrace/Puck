@@ -277,12 +277,16 @@ public sealed class OperatorStdioLawTests {
                         var relay = properties.GetProperty("relay").GetProperty("properties");
 
                         Assert.True(relay.TryGetProperty("legs", out _));
-                        Assert.Contains("unknown-commits", relay.GetProperty("held").GetProperty("enum").EnumerateArray().Select(item => item.GetString()));
+                        var held = relay.GetProperty("held").GetProperty("enum").EnumerateArray().Select(item => item.GetString());
+
+                        Assert.Contains("unknown-commits", held);
+                        Assert.Contains("exhausted", held);
                         Assert.True(relay.TryGetProperty("converged", out _));
                         Assert.True(relay.GetProperty("next").GetProperty("properties").TryGetProperty("then", out _));
                     }
                     if (tool.Name != "puck_agent_stats") {
                         Assert.Equal(["number", "null"], properties.GetProperty("quietMinutes").GetProperty("type").EnumerateArray().Select(item => item.GetString()));
+                        Assert.Contains("exhausted", properties.GetProperty("state").GetProperty("enum").EnumerateArray().Select(item => item.GetString()));
                     }
                     Assert.True(properties.TryGetProperty("relayOf", out _));
                     Assert.True(properties.TryGetProperty("id", out _));

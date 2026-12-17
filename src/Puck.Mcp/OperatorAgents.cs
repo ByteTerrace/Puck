@@ -10,7 +10,7 @@ namespace Puck.Mcp;
 public sealed record OperatorAgentStart(string Cli, string Prompt, string? Worktree, string? NewWorktree, string? Base, string? Model, string? Effort, string? Name, int? TimeoutMinutes, IReadOnlyList<string> Args);
 
 /// <summary>The next run to take over a worktree and its goal, and the plan of legs after it: <c>Then</c> holds
-/// <c>cli[:model[:effort]]</c> legs, each fired only if the leg before it made a commit; <c>Cycle</c> repeats them, bounded
+/// <c>cli[:model[:effort]]</c> legs. A successful leg must commit to advance. <c>Cycle</c> repeats them, bounded
 /// by <c>MaxLegs</c>.</summary>
 public sealed record OperatorAgentRelay(string Cli, string? Model, string? Effort, string? Name, string? Note, int? TimeoutMinutes, IReadOnlyList<string> Args, IReadOnlyList<string> Then, bool Cycle, int? MaxLegs);
 
@@ -144,13 +144,13 @@ public sealed record OperatorAgents(
             Effort: read.Text(name: "effort"), Name: read.Text(name: "name"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
             Args: Strings(read: read, name: "args")
         ), token)),
-        new("puck_agent_relay", "Relay an agent run", "Hand the work to a new run in the same worktree when this turn ends, or immediately if it has ended. A plan (then, cycle, maxLegs) relays on by itself while each leg makes a commit. Returns the source run's status and relay chain. Each run accepts one relay. If the outcome is unknown, check puck_agent_status before retrying.", new(
+        new("puck_agent_relay", "Relay an agent run", "Hand the work to one successor in the same worktree. A queued relay holds on failure or timeout. An exhausted turn hands off only to a different CLI. A new request after the turn ends fires immediately regardless of outcome and can replace a held request. Returns the source run's status and relay chain. If the outcome is unknown, check puck_agent_status before retrying.", new(
             Id, Cli, Model, Effort,
             McpParameter.Text(name: "name", description: "Unique next run id. Defaults to a name derived from this run and the next CLI."),
-            McpParameter.Text(name: "note", description: "Add a note to the goal, previous hand-off and commits in the next leg's prompt."),
+            McpParameter.Text(name: "note", description: "Add a note to the goal, previous hand-off and commits in each plan leg's prompt."),
             TimeoutMinutes, Args,
-            Strings(name: "then", description: "Further legs after the next one, in order, each cli[:model[:effort]]. Each fires only if the leg before it made a commit."),
-            McpParameter.Flag(name: "cycle", description: "Repeat the next leg and every then leg until a leg makes no commit. Requires maxLegs."),
+            Strings(name: "then", description: "Further legs after the next one, in order, each cli[:model[:effort]]. A successful leg needs a commit to advance the plan."),
+            McpParameter.Flag(name: "cycle", description: "Repeat the next leg and every then leg until the plan is held. Requires maxLegs."),
             McpParameter.Integer(name: "maxLegs", description: "The most legs the relay runs, its first included.", minimum: 2, maximum: int.MaxValue)
         ), false, static (agents, read, token) => agents.Relay(read.Text(name: "id")!, new OperatorAgentRelay(
             Cli: read.Text(name: "cli")!, Model: read.Text(name: "model"), Effort: read.Text(name: "effort"),

@@ -16,9 +16,13 @@ and `relay`, arguments after `--` reach the new run verbatim on every turn.
 `send` continues an ended session. `relay` gives a new session the same
 worktree and branch. `AgentRuns.RelayAsync` records one successor in
 `.claude/agents/<id>/relay.json` and returns the source run's status. It calls `FireRelayAsync`
-immediately if the turn has ended. Otherwise `AgentSupervisor` fires the
-request after an exit or timeout and disposal of the turn job. A stop or
-failure to start leaves a queued request unfired.
+immediately if the turn has ended, regardless of outcome. Otherwise
+`AgentSupervisor` evaluates the request after an exit or timeout and disposal
+of the turn job. A failed exit or timeout holds a queued relay even after a
+commit. A provider refusal in the CLI's failure events or stderr on an
+unsuccessful exit reads `exhausted`. The baton flags the unfinished work
+and passes it to a different CLI even without a commit. A request for the
+same CLI holds. A stop or failure to start leaves a queued request unfired.
 
 The next run's prompt is the baton. It names the leg's own run id and carries
 the original goal, the last leg's final message and state, commits since the
@@ -33,12 +37,14 @@ successful final leg with zero commits. The worktree can still be dirty.
 A plan (`AgentRelayRequest.Then`, `Cycle`, `MaxLegs`) continues without a
 caller. Before launching a leg's supervisor, `AgentRuns` writes that leg's own
 `.claude/agents/<id>/relay.json` for the plan's next `AgentLegSpec`, marked `WhenChanged`. That
-relay fires only if its leg made a commit. A cycling plan appends each fired
-leg to its end. A relay that does not fire records `AgentRelayHold` in
+relay requires a successful leg to have made a commit. A cycling plan appends
+each fired leg to its end. A hold records `AgentRelayHold` in
 `.claude/agents/<id>/relay.held.json`. Reasons include `converged`, the leg's
-`failed` or `timed-out` state, `unknown-commits` when Git cannot establish
-the count, and `max-legs`. Plan legs carry the note and timeout but no
-forwarded arguments.
+`failed`, `timed-out` or `exhausted` state, `unknown-commits` when Git cannot
+establish the count, and `max-legs`. A new request can replace a held one.
+`AgentRunStore.ArchiveRelay` keeps the earlier pair as `relay.<n>.json` and
+`relay.<n>.held.json`. Plan legs carry the note and timeout. Only the next
+leg receives forwarded arguments.
 
 ## Stats
 

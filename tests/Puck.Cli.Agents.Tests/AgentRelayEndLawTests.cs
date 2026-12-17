@@ -14,10 +14,10 @@ public sealed class AgentRelayEndLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     // A run of one turn that ended (exited) with the given event lines and standard error.
-    private static void Ended(ScratchStore scratch, string id, string cli, string[] events, string stderr = "", int exitCode = 1, string reason = "exited", string? worktree = null) {
+    private static void Ended(ScratchStore scratch, string id, string cli, string[] events, string stderr = "", int exitCode = 1, string reason = "exited") {
         var store = scratch.Store;
 
-        Assert.True(condition: store.TryCreate(run: (scratch.Run(cli: cli, id: id) with { Worktree = (worktree ?? scratch.Worktree) })));
+        Assert.True(condition: store.TryCreate(run: scratch.Run(cli: cli, id: id)));
         File.WriteAllText(path: store.PromptOf(id: id, turn: 1), contents: "the goal");
         Assert.True(condition: store.TryWriteTurn(id: id, turn: new AgentTurnRecord(CreatedUtc: DateTimeOffset.UtcNow, Detached: true, Session: null, SupervisorId: 1, SupervisorStartTicks: 1, TimeoutMinutes: null, Turn: 1)));
         File.WriteAllText(path: store.EventsOf(id: id, turn: 1), contents: (string.Join(separator: '\n', values: events) + "\n"));
@@ -89,34 +89,40 @@ public sealed class AgentRelayEndLawTests {
     [Fact]
     public async Task An_exhausted_leg_hands_its_work_to_another_CLI() {
         using var scratch = new ScratchStore();
-        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
-        var gone = Path.Combine(path1: scratch.Worktree, path2: "removed");
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store, launcher: new StandInLauncher(store: scratch.Store));
 
-        // The next leg's start is refused here only because its worktree is gone: that it was tried is the failover.
-        Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"Rate limit reached for gpt-6.3-astra.\"}}"], id: "leg", scratch: scratch, worktree: gone);
+        Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"Rate limit reached for gpt-6.3-astra.\"}}"], id: "leg", scratch: scratch);
         Relay(cli: "claude", id: "leg", store: scratch.Store);
-        var answer = await runs.FireRelayAsync(cancellationToken: Token, id: "leg");
+        var next = StandInLauncher.Status((await runs.FireRelayAsync(cancellationToken: Token, id: "leg"))!);
 
         Assert.Null(@object: scratch.Store.RelayHold(id: "leg"));
-        Assert.Contains(expectedSubstring: "does not exist", actualString: answer?.Refusal);
+        Assert.Equal("leg-claude", next["id"]!.GetValue<string>());
+        Assert.Equal("leg", next["relayOf"]!.GetValue<string>());
+        Assert.Contains("The previous leg did not finish", File.ReadAllText(path: scratch.Store.PromptOf(id: "leg-claude", turn: 1)));
     }
     [Fact]
     public async Task A_held_relay_can_be_asked_again_and_then_fires_whatever_the_leg_ended() {
         using var scratch = new ScratchStore();
-        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
-        var gone = Path.Combine(path1: scratch.Worktree, path2: "removed");
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store, launcher: new StandInLauncher(store: scratch.Store));
 
-        Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"You've hit your usage limit.\"}}"], id: "leg", scratch: scratch, worktree: gone);
+        Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"You've hit your usage limit.\"}}"], id: "leg", scratch: scratch);
         Relay(cli: "codex", id: "leg", store: scratch.Store);
         Assert.Null(@object: await runs.FireRelayAsync(cancellationToken: Token, id: "leg"));
         Assert.Equal(expected: "exhausted", actual: scratch.Store.RelayHold(id: "leg")?.Reason);
+        var invalid = await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Cycle: true));
+
+        Assert.Contains("--max-legs", invalid.Refusal);
+        Assert.Equal("exhausted", scratch.Store.RelayHold(id: "leg")?.Reason);
+        Assert.Equal("leg-codex", scratch.Store.Relay(id: "leg")?.Next);
         // The owner switched accounts and asks again: the old relay is kept aside, the new one is tried at once.
-        var answer = await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex"));
+        var status = StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Note: "Continue.")));
 
         Assert.True(condition: File.Exists(path: scratch.Store.FileOf(id: "leg", name: "relay.1.json")));
         Assert.True(condition: File.Exists(path: scratch.Store.FileOf(id: "leg", name: "relay.1.held.json")));
         Assert.Null(@object: scratch.Store.RelayHold(id: "leg"));
-        Assert.Contains(expectedSubstring: "does not exist", actualString: answer.Refusal);
+        Assert.Equal("exhausted", status["state"]!.GetValue<string>());
+        Assert.Equal("leg-codex", status["relay"]!["legs"]![1]!["id"]!.GetValue<string>());
+        Assert.NotNull(scratch.Store.Turn(id: "leg-codex", turn: 1));
         // A relay not held is still asked only once.
         var again = await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy"));
 

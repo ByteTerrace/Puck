@@ -6097,7 +6097,9 @@ through the Operator MCP tools (`puck_agents`, `puck_agent_start`, `puck_agent_r
 Every run name must be 1–80 ASCII letters, digits, `-`, `_`, or `.`, starting
 with an ASCII letter or digit (`AgentRunStore.IsValidId`). A run directory holds
 `run.json`; on request, `relay.json` naming the successor; and, when a relay
-plan stops there, `relay.held.json` saying why. Each 1-based turn `<n>` has
+is held there, `relay.held.json` saying why. A replacement request archives
+the pair as `relay.<n>.json` and `relay.<n>.held.json`, numbered from 1.
+Each 1-based turn `<n>` has
 `turn-<n>.prompt.md`, `turn-<n>.json` (launch record), `turn-<n>.process.json`,
 `turn-<n>.heartbeat` (updated in place), `turn-<n>.end.json`, `turn-<n>.events.jsonl`, `turn-<n>.stderr.log`, and
 `turn-<n>.supervisor.log`. The JSON records omit null members and are written
@@ -6168,7 +6170,7 @@ ends its process tree and records `exited`, so the event still decides
 success. The separate turn timeout can expire first.
 
 `AgentRunStore.LastTurn` counts consecutive prompts starting at turn 1.
-The latest turn has one of six states (`AgentRuns.States`).
+The latest turn has one of seven states (`AgentRuns.States`).
 
 - **`running`** requires no end record. A heartbeat less than 90 seconds old
   suffices even inside a sandbox that hides the process. Otherwise the reader
@@ -6178,8 +6180,12 @@ The latest turn has one of six states (`AgentRuns.States`).
   creation while no prompt exists (`turn: 0`).
 - **`succeeded`** requires `exited` and a successful CLI end event, regardless
   of the numeric exit code.
+- **`exhausted`** means an unsuccessful exit with evidence that the provider
+  refused the account, such as HTTP 429 or a capacity error. The evidence
+  comes from CLI failure events or the stderr tail. A successful end event
+  takes precedence.
 - **`failed`** covers `not-started` (including failure to launch the supervisor)
-  and `exited` without a successful end event.
+  and other exits without a successful end event.
 - **`stopped`** means `stop` or `puck_agent_stop` recorded the end.
 - **`timed-out`** means the supervisor enforced `--timeout-minutes <minutes>`.
 - **`lost`** means there is no end record and no remaining evidence of a
@@ -6252,7 +6258,7 @@ in the goal. Leave the turn unlimited or set `--timeout-minutes` to at least
 1440, including when the turn belongs to a relay plan.
 
 Exit codes: **0** started (with `--wait`: turn `succeeded`); **1** with
-`--wait`, turn ended without succeeding (`failed`, `stopped`, `timed-out`, or
+`--wait`, turn ended without succeeding (`failed`, `exhausted`, `stopped`, `timed-out`, or
 `lost`); **3** (`AgentsCommand.StillRunning`) if `--wait` is cancelled while the
 turn still runs (uncaught cancellation elsewhere exits **130**); **2** refused
 (outside a git repository, unknown or uninstalled CLI, missing worktree, empty
@@ -6270,40 +6276,48 @@ needed. Model, effort, timeout and forwarded arguments apply to the new run as
 on `start`. The optional brief (`-` for stdin) or inline prompt adds a note to
 the baton.
 
-`AgentRuns.RelayAsync` writes the request once. If the turn is running, its
-supervisor calls `FireRelayAsync` after the turn exits or times out and the
-turn job closes. That includes an exit with a failure event. A stopped turn
-or one that never starts does not fire a queued relay. If the source is
-already no longer running when asked, the request fires immediately.
+`AgentRuns.RelayAsync` accepts a single successor. A new request for an
+already ended turn fires immediately regardless of the outcome. During a
+turn the supervisor evaluates the queued request through `FireRelayAsync`
+after the turn exits or times out and the turn job closes.
+
+- A successful turn starts the requested successor. Further plan legs
+  also require a commit from the successful turn.
+- A failed exit or timeout holds the request even if the turn committed.
+- An `exhausted` turn holds for the same CLI. If the next CLI differs,
+  the supervisor hands it the unfinished work even without a commit.
+  The baton flags the interruption.
+- A stopped turn or one that never starts leaves a queued relay unfired.
 
 The next leg starts a fresh session. Its first prompt (the baton) names the
 leg's number and its own run id and gives it ownership of the work. It holds
 the first leg's first prompt as the goal, the preceding leg's latest message
 and state, the commit log since the first leg's base, and the note. For Codex
 and Antigravity it adds what that CLI's environment needs to take the work
-over (`AgentCli.BatonHint`). Each leg can itself hand off once.
+over (`AgentCli.BatonHint`).
 
 A plan relays on without a caller. Each `--then` leg (repeatable, in order;
 an unknown CLI is refused) is recorded on the leg before it when that leg
-starts, as a relay that fires only if Git confirms that leg made a commit
-from its base to its recorded `endCommit` (or `HEAD` if absent).
+starts. For a successful leg Git counts commits from its base to its
+recorded `endCommit` (or `HEAD` if absent).
 `--cycle` appends each fired leg back to the plan's end, so
-the plan repeats until a leg makes no commit; it requires `--max-legs`
+the plan repeats until a hold. It requires `--max-legs`
 (2 or more), the most legs the relay runs, its first leg included. Every
 plan leg receives the note and timeout and resolves its model and effort
 (defaulting from `.agents/puck-agents.json` when unset); arguments after `--`
-reach only the next leg. A relay that does not
-fire writes `relay.held.json` with its reason: `converged` (the leg made no
-commit and succeeded), `failed` or `timed-out` (the leg made no commit and
-ended so), `unknown-commits` (Git cannot establish the count), or `max-legs`.
-A held run accepts no further relay.
+reach only the next leg. A hold records its reason in `relay.held.json`.
+The reasons are `converged` (the leg made no commit and succeeded),
+`failed`, `timed-out`, `exhausted`, `unknown-commits` (Git cannot establish
+the count), or `max-legs`. A new relay can replace a held request. A pending
+request or an existing successor rules out a second request.
 
 The command prints the source status and exits **0** on acceptance. With
 `--wait` it waits for the source turn, allows up to two minutes for the next
-run to appear, then waits for that run's first turn and prints its status.
+run to launch, then waits for that run's first turn and prints its status.
+If the relay is held it prints the source status and stops waiting.
 Exit **0** means that turn succeeded, **1** means it did not succeed or the
-next run did not appear, and **2** means refusal, including a second request
-on the same source, an unavailable CLI or a taken name.
+next run did not launch, and **2** means refusal, including a duplicate
+request, an unavailable CLI or a taken name.
 
 ### `puck agents send`—continue a run
 
@@ -6385,7 +6399,7 @@ the run id, turn, event count and latest activity when available. Standard
 output stays available for the result, including with `--json`.
 
 Exit codes: **0** the turn `succeeded`; **1** the turn ended without succeeding
-(`failed`, `stopped`, `timed-out`, or `lost`); **3**
+(`failed`, `exhausted`, `stopped`, `timed-out`, or `lost`); **3**
 (`AgentsCommand.StillRunning`) the turn still runs when `--seconds` elapsed or
 waiting was cancelled; **2** refused (outside a git repository, unknown
 `<id>` or no turn launched).
