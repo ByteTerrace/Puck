@@ -26,11 +26,11 @@ public static class OperatorMcpFront {
         public ListToolsResult? Tools;
     }
 
-    /// <summary>Serves an installed operator adapter through the existing application stub.</summary>
-    public static Task RunAsync(Stream input, Stream output, string stub, string[] arguments,
+    /// <summary>Starts each worker from the exact entry assembly selected for its version.</summary>
+    public static Task RunAsync(Stream input, Stream output, string[] arguments,
         Func<CancellationToken, Task<string>> activate, CancellationToken cancellationToken) =>
-        RunAsync(input, output, activate, async token => {
-            var process = ChildProcess.StartRedirected(arguments: arguments, fileName: stub);
+        RunAsync(input, output, activate, async (assembly, token) => {
+            var process = ChildProcess.StartRedirected(arguments: [assembly, .. arguments], fileName: "dotnet");
             var recent = new Queue<string>();
             var release = new CancellationTokenSource();
             var errors = ForwardErrors(reader: ChildProcess.OpenOutputReader(reader: process.StandardError, release: release.Token), recent: recent);
@@ -50,7 +50,7 @@ public static class OperatorMcpFront {
 
                 await StopWorker(client: null, errors: errors, process: process, release: release).ConfigureAwait(continueOnCapturedContext: false);
                 if ((error is OperationCanceledException) && token.IsCancellationRequested) { throw; }
-                // The transport only knows the stream ended or the handshake timed out; the stub and the worker say why on
+                // The transport only knows the stream ended or the handshake timed out; the worker says why on
                 // standard error (a launch refusal, a registration refusal, a crash), which the client never sees otherwise.
                 string said;
 
@@ -72,7 +72,7 @@ public static class OperatorMcpFront {
     /// <param name="cancellationToken">Ends the session and drains its workers.</param>
     /// <param name="clock">Drives idle-worker inspection and a failed call's wait for its worker's exit; null uses system time.</param>
     public static async Task RunAsync(Stream input, Stream output, Func<CancellationToken, Task<string>> activate,
-        Func<CancellationToken, Task<(McpClient Client, Func<Task> Stop, Task Exited)>> connect, CancellationToken cancellationToken,
+        Func<string, CancellationToken, Task<(McpClient Client, Func<Task> Stop, Task Exited)>> connect, CancellationToken cancellationToken,
         TimeProvider? clock = null) {
         clock ??= TimeProvider.System;
         var workers = new Dictionary<string, Worker>();
@@ -113,7 +113,7 @@ public static class OperatorMcpFront {
                 await StopQuietly(version: version, worker: ended).ConfigureAwait(continueOnCapturedContext: false);
             }
             if (!workers.TryGetValue(key: version, value: out var worker)) {
-                var connection = await connect(token).ConfigureAwait(continueOnCapturedContext: false);
+                var connection = await connect(version, token).ConfigureAwait(continueOnCapturedContext: false);
 
                 worker = new Worker(client: connection.Client, exited: connection.Exited, stop: connection.Stop);
                 workers.Add(key: version, value: worker);

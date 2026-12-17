@@ -37,8 +37,8 @@ extends = ":workspace"
 enabled = true
 
 [mcp_servers.puck]
-command = "pwsh"
-args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", "build/mcp/puck-mcp.ps1"]
+command = "puck"
+args = ["mcp", "operator"]
 startup_timeout_sec = 600
 # A world.reload or a capture can outlast two minutes; the same operation budget as Antigravity's.
 tool_timeout_sec = 600

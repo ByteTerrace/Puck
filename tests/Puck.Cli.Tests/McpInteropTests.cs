@@ -140,10 +140,9 @@ public sealed class McpInteropTests {
     // The harness launcher leaves the adapter reading a real, open MCP stdin pipe. A different checkout forces the
     // Git query even on CI with no linked worktrees; a foreign-checkout refusal proves Git finished without booting.
     [Fact]
-    public async Task HookLaunchListsWorktreesWhileMcpInputRemainsOpen() {
-        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The session launcher uses PowerShell on Windows."); return; }
+    public async Task FrontListsWorktreesWhileMcpInputRemainsOpen() {
         using var directory = new TemporaryDirectory();
-        await using var adapter = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", hook: true);
+        await using var adapter = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", front: true);
         var result = await adapter.Client.CallToolAsync(
             "puck_world_start",
             new Dictionary<string, object?> { ["checkout"] = directory.RootPath, ["windowed"] = false },
@@ -423,29 +422,26 @@ public sealed class McpInteropTests {
             )).Output
         );
     }
-    private static Process Start(string attach, TemporaryDirectory directory, bool hook = false, Action<ProcessStartInfo>? configure = null) {
-        // Direct launches run outside any checkout so their revision check reads nothing. The hook uses the session's
-        // checkout and launch path, including its copied CLI and inherited MCP streams.
+    private static Process Start(string attach, TemporaryDirectory directory, bool front = false, Action<ProcessStartInfo>? configure = null) {
+        // A direct launch outside a checkout serves a single backend. Inside the checkout, exercise
+        // the actual front, its resolver and the worker's inherited MCP streams.
         var start = new ProcessStartInfo(fileName: "dotnet") { CreateNoWindow = true, RedirectStandardError = true, RedirectStandardInput = true, RedirectStandardOutput = true, StandardInputEncoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false), UseShellExecute = false, WorkingDirectory = directory.RootPath };
 
-        if (hook) {
-            start.FileName = "pwsh";
+        if (front) {
             start.WorkingDirectory = RepositoryPaths.RequireRoot();
-            foreach (var argument in new[] { "-NoLogo", "-NoProfile", "-File", Path.Combine(path1: start.WorkingDirectory, path2: "build/mcp/puck-mcp.ps1") }) { start.ArgumentList.Add(item: argument); }
-        } else {
-            foreach (var argument in new[] { Cli, "mcp", "operator", "--attach", attach }) { start.ArgumentList.Add(item: argument); }
         }
+        foreach (var argument in new[] { Cli, "mcp", "operator", "--attach", attach }) { start.ArgumentList.Add(item: argument); }
         start.Environment["TEMP"] = directory.RootPath;
         start.Environment["TMP"] = directory.RootPath;
         configure?.Invoke(obj: start);
         return Process.Start(startInfo: start)!;
     }
-    private static async Task<OperatorAdapter> ConnectAsync(string attach, TemporaryDirectory directory, string revision, bool hook = false, Action<ProcessStartInfo>? configure = null) {
+    private static async Task<OperatorAdapter> ConnectAsync(string attach, TemporaryDirectory directory, string revision, bool front = false, Action<ProcessStartInfo>? configure = null) {
         var process = Start(
             attach: attach,
             configure: configure,
             directory: directory,
-            hook: hook
+            front: front
         );
         var errors = process.StandardError.ReadToEndAsync(cancellationToken: Token);
 
@@ -461,7 +457,7 @@ public sealed class McpInteropTests {
                 new() {
                     DiscoverProbeTimeout = Timeout.InfiniteTimeSpan,
                     ProtocolVersion = revision,
-                    InitializationTimeout = (hook ? TimeSpan.FromMinutes(minutes: 10) : TimeSpan.FromSeconds(seconds: 60)),
+                    InitializationTimeout = (front ? TimeSpan.FromMinutes(minutes: 10) : TimeSpan.FromSeconds(seconds: 60)),
                 },
                 cancellationToken: Token
             );

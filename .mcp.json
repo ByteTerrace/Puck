@@ -1,14 +1,8 @@
 {
     "mcpServers": {
         "puck": {
-            "args": [
-                "-NoProfile",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-File",
-                "build/mcp/puck-mcp.ps1"
-            ],
-            "command": "pwsh"
+            "args": ["mcp", "operator"],
+            "command": "puck"
         }
     }
 }
