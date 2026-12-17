@@ -36,9 +36,10 @@ one source's results. Use `puck lint <paths>...` for validation without writes.
 
 Record renamed and removed commands in `PuckRetiredVerbs.All`.
 `FirstGuessLawTests` checks that the old command reaches its refusal and
-that the replacement resolves in the live command tree. "Did you mean" answers
-only typos (one edit per three letters); a short option's other case is never
-suggested.
+that the replacement resolves in the live command tree. `puck docs check`
+then fails any page or skill that still shows the old command, so a rename
+updates its text in the same change. "Did you mean" answers only typos (one
+edit per three letters); a short option's other case is never suggested.
 
 Use `puck search -M 0 -F -e --output "src/Puck.Cli*/**/*.cs"` for a literal
 option spelling across the CLI projects. Quote path globs to keep the walk

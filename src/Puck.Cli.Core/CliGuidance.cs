@@ -14,6 +14,12 @@ namespace Puck.Cli;
 /// <param name="StandaloneFlags">For an old subcommand which is now a valid query term, reserve only the
 /// standalone invocation and its listed flags. Separate a literal term with <c>--</c>.</param>
 public sealed record CliRetiredVerb(string[] Retired, string[]? Replacement, string? Note = null, string[]? StandaloneFlags = null);
+/// <summary>A command line that reached a retired verb: what it typed and what replaced it.</summary>
+/// <param name="Command">The retired command, such as <c>puck docs links</c>.</param>
+/// <param name="Replacement">The live command that replaced it, extended along any subcommands the caller typed that
+/// the replacement still holds, or <see langword="null"/> when the verb was removed.</param>
+/// <param name="Note">The retirement's guidance, if any.</param>
+public readonly record struct CliRetiredMatch(string Command, string? Replacement, string? Note);
 /// <summary>
 /// First-guess guidance for <c>puck</c> invocations: retired-verb refusals pointing to their replacements, and hints
 /// for misspelled or foreign options and subcommands.
@@ -75,6 +81,12 @@ public static class CliGuidance {
     internal static void RegisterRetired(RootCommand root, IReadOnlyList<CliRetiredVerb> retired) =>
         RetiredTables.AddOrUpdate(key: root, value: retired);
 
+    /// <summary>Whether <paramref name="root"/> carries a retired-verb registry. Only the complete <c>puck</c> tree does,
+    /// since every replacement it names must resolve there; a partial composition (one extension's own verbs) does
+    /// not, so it cannot judge which commands exist.</summary>
+    /// <param name="root">The composed root command.</param>
+    /// <returns><see langword="true"/> when <paramref name="root"/> was composed with retired verbs.</returns>
+    public static bool IsCompleteTree(RootCommand root) => RetiredTables.TryGetValue(key: root, value: out _);
     /// <summary>Checks whether <paramref name="args"/> invokes a retired verb registered on <paramref name="root"/>, and
     /// formats the refusal naming its replacement.</summary>
     /// <param name="args">The raw command-line arguments.</param>
@@ -83,7 +95,27 @@ public static class CliGuidance {
     /// <returns><see langword="true"/> when <paramref name="args"/> targets a retired verb; otherwise
     /// <see langword="false"/>.</returns>
     public static bool TryMatchRetired(string[] args, RootCommand root, out string message) {
-        message = string.Empty;
+        if (!TryRetired(args: args, match: out var match, root: root)) {
+            message = string.Empty;
+            return false;
+        }
+
+        var note = (string.IsNullOrWhiteSpace(value: match.Note) ? string.Empty : $" {match.Note}");
+
+        message = ((match.Replacement is { } replacement)
+            ? $"{match.Command} was replaced by '{replacement}'.{note}\nRun '{replacement} --help' for usage."
+            : $"{match.Command} was removed.{note}");
+        return true;
+    }
+    /// <summary>Resolves the retired verb <paramref name="args"/> invokes on <paramref name="root"/>, if any: the longest
+    /// registered retired path it starts with, and the live command that replaced it.</summary>
+    /// <param name="args">The command-line arguments after the tool name.</param>
+    /// <param name="root">The composed root command.</param>
+    /// <param name="match">The retired command and its replacement when one matched.</param>
+    /// <returns><see langword="true"/> when <paramref name="args"/> targets a retired verb; otherwise
+    /// <see langword="false"/>.</returns>
+    public static bool TryRetired(string[] args, RootCommand root, out CliRetiredMatch match) {
+        match = default;
 
         if (!RetiredTables.TryGetValue(key: root, value: out var retired) || (retired.Count == 0)) {
             return false;
@@ -104,6 +136,7 @@ public static class CliGuidance {
         }
 
         var oldCommand = $"{CliHelp.ToolName} {string.Join(separator: ' ', values: best.Retired)}";
+        string? newCommand = null;
 
         if (best.Replacement is { } replacement) {
             // A renamed group can keep its children (world release status -> deployment status).
@@ -114,7 +147,7 @@ public static class CliGuidance {
                 target = target?.Subcommands.FirstOrDefault(predicate: sub => (sub.Name == name));
             }
 
-            var newCommand = $"{CliHelp.ToolName} {string.Join(separator: ' ', values: replacement)}";
+            newCommand = $"{CliHelp.ToolName} {string.Join(separator: ' ', values: replacement)}";
 
             for (var i = best.Retired.Length; ((i < args.Length) && (target is not null)); i++) {
                 var token = args[i];
@@ -124,15 +157,9 @@ public static class CliGuidance {
                     newCommand += $" {target.Name}";
                 }
             }
-            var note = (string.IsNullOrWhiteSpace(value: best.Note) ? string.Empty : $" {best.Note}");
-
-            message = $"{oldCommand} was replaced by '{newCommand}'.{note}\nRun '{newCommand} --help' for usage.";
-        } else {
-            var note = (string.IsNullOrWhiteSpace(value: best.Note) ? string.Empty : $" {best.Note}");
-
-            message = $"{oldCommand} was removed.{note}";
         }
 
+        match = new CliRetiredMatch(Command: oldCommand, Note: best.Note, Replacement: newCommand);
         return true;
     }
 

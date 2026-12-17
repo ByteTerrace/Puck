@@ -3029,6 +3029,16 @@ package's type, a permission scope) is noted, not failed. Lowercase heads
 last segment (`Matches(...).Count`), a one-letter head and an all-capital
 segment longer than three characters are not read as names.
 
+Every `puck …` code span outside a fence, and every fenced line that runs
+`puck` (after an optional `$`, `>` or `PS>` prompt), must name a live command,
+so a renamed verb cannot linger in the text agents learn commands from. The
+verb path up to the first operand, option or placeholder must resolve in the
+command tree (`puck test <path>` judges only `test`). A retired command
+(`PuckRetiredVerbs`) fails with its replacement, except in a paragraph that also
+spans the replacement, where the page explains the rename; a fenced example
+never keeps one. Only the complete `puck` tree judges commands; `puck azure`
+runs this check in a root of its own, which skips it.
+
 Rot markers fail the run, each read from current state with nothing recorded:
 
 - a date, ISO or a month and a day, unless the code spells it in a string
@@ -4953,7 +4963,7 @@ rules' budget (`WorldRuleTimePricing`), each module instance's summed lines, and
 the costliest `<lines>` lines, ordered by their time on the device admission
 holds to the budget, with that time, their check and firing units and how each is
 priced. With `--rule-calibration <file>` the sheet is priced as though every
-device carried that calibration (the JSON `puck bench rules --output` writes),
+device carried that calibration (the JSON `puck bench calibrate rules --output` writes),
 which reads what admission would say before the figures are authored. A world its
 work alone refuses is priced too.
 
