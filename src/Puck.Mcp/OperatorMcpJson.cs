@@ -27,8 +27,9 @@ internal readonly record struct OperatorMcpCommandResult(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Truncated,
     JsonElement? Data
 );
-// The World a result came from: the attachment id and process id a call can name, what it runs, and when it started.
-internal readonly record struct OperatorMcpWorld(string AttachmentId, int ProcessId, string? Document, DateTimeOffset StartedUtc);
+// The World a result came from: the attachment id and process id a call can name, what it runs, when it started, and what
+// it withholds that the caller should know (an account it could only open read-only, a listener no one allowed).
+internal readonly record struct OperatorMcpWorld(string AttachmentId, int ProcessId, string? Document, DateTimeOffset StartedUtc, string? Notice);
 // What a console-backed result names of the World it reached, only when the call did not name one itself: the two ids a
 // later call can name. The document and start time are puck_worlds' and puck_world_start's to report.
 // A booting World has a process before it has an attachment, so an operation's World may name the process alone.
@@ -44,7 +45,8 @@ internal readonly record struct OperatorMcpListedWorld(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Current,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Started,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Unreachable,
-    string? Reason = null
+    string? Reason = null,
+    string? Notice = null
 );
 // An operation puck_worlds lists: every pending one, then the few most recently ended, each with what it is, what it does,
 // where it is (pending) or how it ended, how long since it was admitted, and the World it reached when known.

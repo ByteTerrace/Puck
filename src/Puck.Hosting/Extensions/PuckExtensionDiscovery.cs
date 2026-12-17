@@ -9,26 +9,13 @@ namespace Puck.Hosting;
 /// subdirectory per installed extension, <c>&lt;name&gt;/&lt;name&gt;.dll</c> beside that assembly's dependency manifest;
 /// the assembly names its entry types with <see cref="PuckExtensionAttribute"/>, and each loads into its own
 /// <see cref="PuckExtensionLoadContext"/>. Every host — the World, the silo, and the silo a CLI runs — discovers through
-/// this type, so the same installation composes the same set everywhere.
+/// this type, so the same installation composes the same set everywhere. An extension runs with the process's full rights,
+/// so which directories are searched is <see cref="WorldFolderTrust.ExtensionDirectories"/>'s decision alone.
 /// </summary>
 /// <remarks>Discovery runs once, while a host composes, and never on a simulation or frame path. Anything it cannot
 /// install is refused by path rather than skipped, so a host never runs with a different capability set than its
 /// installation names.</remarks>
 public static class PuckExtensionDiscovery {
-    /// <summary>Gets the directories every host searches when no directory is named: <c>extensions</c> under the working
-    /// directory, then <c>extensions</c> beside the host's own assemblies, each once.</summary>
-    /// <returns>The distinct full paths, whether or not they exist.</returns>
-    public static IReadOnlyList<string> DefaultDirectories() => Distinct(directories: [
-        Path.Combine(
-            path1: Directory.GetCurrentDirectory(),
-            path2: "extensions"
-        ),
-        Path.Combine(
-            path1: AppContext.BaseDirectory,
-            path2: "extensions"
-        ),
-    ]);
-
     private static string[] Distinct(IEnumerable<string> directories) => [.. directories
         .Select(selector: static directory => Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: directory)))
         .Distinct(comparer: PuckPaths.Comparer)];

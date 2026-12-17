@@ -91,7 +91,7 @@ public sealed partial class WorldReleaseCutoverLawTests {
         Required(outcome: await groups.CreateAsync("primary", release.Identity, Token));
         WorldSiloHost Host() => new(
             new WorldSiloDefinition(
-                identities.Select(selector: row => new WorldSiloWorldRow(owner, row.World, new(KeyFile: keyFile), true)).ToArray(),
+                identities.Select(selector: row => new WorldSiloWorldRow(owner, row.World, new(KeyFile: keyFile), true, Listen: ((row.World.Value == "alpha") ? endpoint : null))).ToArray(),
                 new(Budget: 2),
                 new("directory", JsonElement.Parse("{}")),
                 directory.RootPath,

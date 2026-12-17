@@ -10,11 +10,11 @@ namespace Puck.World;
 /// traveller an authenticated federation authority handed over. <c>world.admission</c> echoes the document half.
 /// </summary>
 public sealed class WorldNetworkCommandModule(IWorldConsoleAuthority authority, WorldInstanceHost? instances = null) : ICommandModule {
-    private static string Describe(WorldServer server, WorldPeerHost? peerHost, bool host) {
+    private static string Describe(WorldServer server, WorldPeerHost? peerHost, bool host, string? withheld) {
         var arrivals = DescribeArrivals(server: server, host: host);
 
         if (peerHost is not { IsListening: true }) {
-            return $"[world.peers: not listening — no host.listen/--listen endpoint{arrivals}]";
+            return $"[world.peers: not listening — no one allowed an endpoint{arrivals}]{((host && (withheld is not null)) ? (Environment.NewLine + withheld) : string.Empty)}";
         }
 
         var connections = peerHost.Connections;
@@ -284,7 +284,8 @@ public sealed class WorldNetworkCommandModule(IWorldConsoleAuthority authority, 
                 return new CommandResult(Output: Describe(
                     server: instance.Server,
                     peerHost: instance.Door,
-                    host: context.Principal.Kind == PrincipalKind.Console
+                    host: context.Principal.Kind == PrincipalKind.Console,
+                    withheld: instance.ListenWithheld
                 ));
             }
         );

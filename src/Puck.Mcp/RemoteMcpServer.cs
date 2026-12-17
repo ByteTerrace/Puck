@@ -29,7 +29,9 @@ public static partial class RemoteMcpServer {
         ArgumentNullException.ThrowIfNull(options);
         options = options.Validate();
         var listen = new Uri(uriString: options.ListenUrl!);
-        var builder = WebApplication.CreateSlimBuilder(options: new WebApplicationOptions { Args = [] });
+        var builder = WebApplication.CreateSlimBuilder(options: new WebApplicationOptions {
+            ContentRootPath = WorldFolderTrust.Process.HostContentRoot,
+        });
 
         builder.WebHost.ConfigureKestrel(options: server => {
             server.Limits.MaxRequestBodySize = (64 * 1024);

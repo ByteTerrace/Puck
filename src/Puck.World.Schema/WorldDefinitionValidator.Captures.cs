@@ -11,11 +11,14 @@ public static partial class WorldDefinitionValidator {
             return;
         }
 
-        if (
-            (captures.Directory is not null) &&
-            string.IsNullOrWhiteSpace(value: captures.Directory)
-        ) {
-            errors.Add(item: "captures.directory is blank; omit it to write captures under the run's state directory.");
+        if (captures.Directory is { } directory) {
+            if (string.IsNullOrWhiteSpace(value: directory)) {
+                errors.Add(item: "captures.directory is blank; omit it to write captures under the run's state directory.");
+            } else if (!Puck.Confinement.PortablePath.IsRelative(allowParentSegments: false, path: directory)) {
+                // A running world writes its captures without anyone asking for one, so it never chooses a folder outside
+                // its own.
+                errors.Add(item: $"captures.directory '{directory}' leaves the world's own folder; name a folder inside it, or omit it and pass --capture-dir for any other.");
+            }
         }
 
         var rows = (captures.Rows ?? []);

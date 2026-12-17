@@ -1,5 +1,5 @@
 using System.Text.Json;
-
+using Puck.Abstractions;
 
 namespace Puck.Assets;
 
@@ -34,18 +34,41 @@ public sealed record WasmGuestBuild(string Crate, IReadOnlyList<string>? Feature
     private static SortedDictionary<string, byte[]> ReadSources(string? workspace) =>
         ToolchainBuild.Sources(typeof(WasmGuestBuild).Assembly, "Puck.WasmSources/", workspace);
 
-    /// <summary>Derives this variant through the shared counted cache.</summary>
+    /// <summary>Derives this variant through the shared counted cache. Sources the engine may not build
+    /// (<see cref="WorldFolderTrust.MayBuild"/>) still answer from a cache that holds their product, or when they are the
+    /// engine's own sources unchanged; nothing of theirs is run.</summary>
     /// <param name="workspace">Live sources, or null for built-in sources.</param>
     /// <param name="cacheDirectory">Explicit local cache, or the per-user cache.</param>
     /// <param name="packageDirectory">Shipping cache to read or prewarm.</param>
     /// <param name="prewarm">Whether to populate the shipping cache.</param>
     /// <returns>The compiled guest bytes.</returns>
+    /// <exception cref="InvalidOperationException">The compiler is missing or failed, or no cache holds the product of
+    /// sources the engine may not build.</exception>
     public byte[] GetImage(string? workspace = null, string? cacheDirectory = null, string? packageDirectory = null, bool prewarm = false) {
-        var files = ReadSources(workspace);
-        var inputs = $"{Crate} {string.Join(' ', CargoArguments)} {ToolchainBuild.Identity(files)}";
-        return Cache.Value.GetToolchain(inputs,
-            () => ToolchainBuild.Identify("cargo", new Version(1, 96, 0)) + "\n" + ToolchainBuild.Identify("rustc", new Version(1, 96, 0), "-vV"),
-            () => ToolchainBuild.Derive(files, Build), cacheDirectory, packageDirectory, prewarm);
+        var refusal = string.Empty;
+        var buildable = ((workspace is null) || WorldFolderTrust.Process.MayBuild(sources: workspace, refusal: out refusal));
+        SortedDictionary<string, byte[]> files;
+
+        try {
+            files = ReadSources(workspace);
+        } catch (Exception error) when (!buildable && (error is IOException or UnauthorizedAccessException)) {
+            throw Refused(inner: error);
+        }
+        var identity = ToolchainBuild.Identity(files);
+
+        buildable |= (identity == ToolchainBuild.Identity(ReadSources(workspace: null)));
+        return Cache.Value.GetToolchain($"{Crate} {string.Join(' ', CargoArguments)} {identity}",
+            () => {
+                try {
+                    return ToolchainBuild.Identify("cargo", new Version(1, 96, 0)) + "\n" + ToolchainBuild.Identify("rustc", new Version(1, 96, 0), "-vV");
+                } catch (InvalidOperationException error) when (!buildable) {
+                    // Without the compiler no cache entry can be named, and these sources would not be built with it.
+                    throw Refused(inner: error);
+                }
+            },
+            () => (buildable ? ToolchainBuild.Derive(files, Build) : throw Refused(inner: null)), cacheDirectory, packageDirectory, prewarm);
+
+        InvalidOperationException Refused(Exception? inner) => new(innerException: inner, message: $"'{Outputs[0]}' is built from source here, and {refusal}; or put the built module at that path");
     }
 
     private byte[] Build(string directory) {
@@ -57,7 +80,7 @@ public sealed record WasmGuestBuild(string Crate, IReadOnlyList<string>? Feature
         return File.ReadAllBytes(Path.Combine(directory, Module));
     }
 
-    /// <summary>Resolves a declared logical module through its sources even if an old dist file exists.</summary>
+    /// <summary>Resolves a declared logical module through its sources, as <see cref="TryFind"/> recognizes it.</summary>
     /// <param name="path">Absolute requested module path.</param>
     /// <param name="bytes">Derived bytes when the module is declared.</param>
     /// <returns>Whether this is a source-backed module.</returns>
@@ -81,7 +104,10 @@ public sealed record WasmGuestBuild(string Crate, IReadOnlyList<string>? Feature
 
         return Puck.Abstractions.PuckPaths.Slashed(path: path).Contains("/wasm/", StringComparison.Ordinal);
     }
-    /// <summary>Recognizes a declared source-backed module without compiling it.</summary>
+    /// <summary>Recognizes a declared source-backed module without compiling it. In a checkout the engine may build, the
+    /// checkout's own inventory answers, and its sources stand for the module even if an old dist file exists. Anywhere
+    /// else a module file that is there is itself the module, and the inventory is the engine's own: a folder's
+    /// <c>wasm/builds.json</c> is never read before the folder is trusted.</summary>
     /// <param name="path">Requested absolute module path.</param>
     /// <param name="build">The declared variant.</param>
     /// <param name="workspace">Live source workspace, or null for packaged sources.</param>
@@ -95,7 +121,10 @@ public sealed record WasmGuestBuild(string Crate, IReadOnlyList<string>? Feature
         var normalized = Puck.Abstractions.PuckPaths.Slashed(path: path);
         var liveWorkspace = normalized[..normalized.LastIndexOf("/wasm/", StringComparison.Ordinal)] + "/wasm";
         workspace = Directory.Exists(liveWorkspace) ? liveWorkspace : null;
-        foreach (var candidate in ReadBuilds(workspace)) {
+        var trusted = ((workspace is not null) && WorldFolderTrust.Process.MayBuild(sources: workspace, refusal: out _));
+
+        if (!trusted && File.Exists(path: path)) { return false; }
+        foreach (var candidate in ReadBuilds(trusted ? workspace : null)) {
             var output = candidate.Outputs.FirstOrDefault(output => normalized.EndsWith("/" + output, StringComparison.Ordinal));
             if (output is null) { continue; }
             var root = normalized[..^output.Length];

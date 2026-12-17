@@ -33,7 +33,8 @@ for machine setup and launcher protocol changes.
 | Build identity & stamps | `AssemblyReach`, `SourceTreeStamp`, `BuildStamp`, `MeshBuildIdentity` (include shared `build/` task sources in compile/cache inputs). |
 | CLI verbs & generated artifacts | `PuckRootCommand`, `CliGuidance`, `PuckRetiredVerbs`, `SchemaCommand`, `DepsCommand`, `LockFiles`, `CliGeneratedSection`, `CliGeneratedFile`, `CandidateCliInstall`, `AssemblePlayerCommand`, `ReleaseChannelHost`. |
 | Host admission & leases | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission`, `HostAdmission`, `HostIdleness`, and `LeaseCommand` (`puck lease`; `lease list`/`lease status` inspect holders and queues, `lease load` reads what admission judges, and `--holder` defaults to the checkout name). |
-| Checkout setup | `SetupCommand` (`puck setup`: the `.agents/skills` link and `core.hooksPath`). |
+| Checkout setup | `SetupCommand` (`puck setup`: the `.agents/skills` link, `core.hooksPath` and the repository's enrolment). |
+| What a folder may run, build or write | `WorldFolderTrust` ([reference](../../../docs/reference/world-folder-trust.md)). Ask it before loading native code, building a folder's sources or saving; start a child by name only through `ChildProcess`. |
 | Confined I/O, atomic writes, Git/Markdown | `ConfinedDirectory`, `AtomicFile`, `PuckPaths`, `CliGit`, `MarkdownFence`; see [file and process helpers](references/file-helpers.md). |
 
 ## Hazards that bite

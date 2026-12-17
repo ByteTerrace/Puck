@@ -42,6 +42,8 @@ public sealed class McpInteropTests {
 
         using var directory = new TemporaryDirectory();
         using var tree = new GitScratchCheckout();
+        // Its worker runs from the scratch repository and resolves a World build there, which records that repository.
+        using var enrolment = new EnrolmentScope(checkout: tree.Root);
         var root = RepositoryPaths.RequireRoot();
         var checkout = await CliSources.ReadAsync(checkout: root, cancellationToken: Token);
         var head = CliGit.Run(root, "rev-parse", "HEAD").Stdout.Trim();

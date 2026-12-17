@@ -1944,11 +1944,12 @@ its runtime revocations, through the ordinary `PeerAdmitted` event.
 
 ## Network transport (`WorldPeerHost.cs`)
 
-`WorldPeerHost` binds the networking library's QUIC peer listener from `host.listen`
-(a document field the composition root also lets `--listen` reflect for one
-run). Each `WorldInstance.ListenEndpoint` captures its activation's binding;
-the silo supplies the published endpoint when a recovered checkpoint still
-contains an old address. `WorldPeerNetwork` owns a shared, lazily created `Puck.Networking.Peers.Peer`.
+`WorldPeerHost` binds the networking library's QUIC peer listener where the host
+allows it: `--listen` on a World, a row's `listen` in a silo document. A
+document's `host.listen` is a request
+([what a world folder may do](../../docs/reference/world-folder-trust.md)). Each
+`WorldInstance.ListenEndpoint` is its activation's allowed endpoint, and
+`ListenWithheld` says what was asked and not allowed. `WorldPeerNetwork` owns a shared, lazily created `Puck.Networking.Peers.Peer`.
 The desktop persists its key under the state directory's `Network/peer.pk8`, or
 uses the explicitly supplied federation key; a silo activation uses its configured
 key. Local-only worlds initialize neither QUIC nor a certificate. There is no TCP

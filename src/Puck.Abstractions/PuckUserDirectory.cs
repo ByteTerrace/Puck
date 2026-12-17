@@ -11,6 +11,13 @@ public static class PuckUserDirectory {
     /// <summary>Gets the per-user Puck directory. It is not created here; each owner creates what it writes.</summary>
     public static string Root => ResolveRoot(requireUserProfile: false);
 
+    /// <summary>Gets the folder a person's own copies of worlds go in: <c>Puck</c> in the user's documents folder, where
+    /// they can find, edit and back them up and no update touches them, or <c>own</c> under <see cref="Root"/> when the
+    /// platform names no documents folder. It is not created here.</summary>
+    public static string OwnWorlds => ((Environment.GetFolderPath(folder: Environment.SpecialFolder.MyDocuments, option: Environment.SpecialFolderOption.DoNotVerify) is { Length: > 0 } documents)
+        ? Path.Join(path1: documents, path2: "Puck")
+        : Path.Join(path1: Root, path2: "own"));
+
     private static string ResolveRoot(bool requireUserProfile) => RootOf(local: Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), requireUserProfile: requireUserProfile);
     // The folder is named whether or not it exists yet: verified, a fresh Linux account's ~/.local/share is no folder, and
     // everything a person keeps would land in a directory emptied at the next start.

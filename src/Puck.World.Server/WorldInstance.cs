@@ -51,7 +51,6 @@ public sealed class WorldInstance : IDisposable {
         Server = server;
         OwnedMachines = ownedMachines;
         Link = link;
-        ListenEndpoint = server.Definition.Host.Listen;
         AdvertisedEndpoint = server.Definition.Host.Authority;
         Federation = federation;
         Origin = documentOrigin;
@@ -145,9 +144,13 @@ public sealed class WorldInstance : IDisposable {
     /// embeddings, and participants — or <see langword="null"/> when the host configured none. Set by
     /// <see cref="WorldConfiguredExtensions.Attach"/>; the host that attached it stops and disposes it.</summary>
     public WorldConfiguredExtensions? Extensions { get; set; }
-    /// <summary>The listener configuration for this activation; defaults to the server document. A hosting
-    /// composition may supply its current endpoint independently of an older recovered checkpoint.</summary>
+    /// <summary>The endpoint this row's door opens, which only the host that activates the row allows, or
+    /// <see langword="null"/> for a row that listens nowhere. The world document's own <c>host.listen</c> is a request
+    /// (<see cref="Puck.Abstractions.WorldFolderTrust.Listener"/>).</summary>
     public string? ListenEndpoint { get; init; }
+    /// <summary>The line saying what listener the world document asked for that the host did not allow, and how to allow
+    /// it, or <see langword="null"/>.</summary>
+    public string? ListenWithheld { get; init; }
     /// <summary>The endpoint published for this activation, independent of a recovered checkpoint's host fields.</summary>
     public string? AdvertisedEndpoint { get; init; }
     /// <summary>The console-facing instance name.</summary>

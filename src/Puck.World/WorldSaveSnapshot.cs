@@ -13,9 +13,11 @@ namespace Puck.World;
 /// as its author wrote it, so the snapshot of an untouched world is its authored document.</summary>
 internal static class WorldSaveSnapshot {
     /// <summary>Writes a save snapshot, then compacts the journal through <paramref name="compact"/> once the write
-    /// succeeded.</summary>
+    /// succeeded. A target no save may write (<see cref="Puck.Abstractions.WorldFolderTrust.MayWrite"/>) is refused before
+    /// anything is written; a source save judges each import it would rewrite the same way.</summary>
     internal static bool TryWrite(WorldDefinition snapshot, string target, WorldDefinitionSource source, Action compact,
         WorldMachineCatalog catalog, string catalogFingerprint, out string result) {
+        if (!MayWrite(target: target, source: source, refusal: out result)) { return false; }
         if (target.EndsWith(".puck", StringComparison.OrdinalIgnoreCase)) {
             if (!WorldSourceSave.TrySave(definition: snapshot, path: target, catalog: catalog, catalogFingerprint: catalogFingerprint,
                 bytesWritten: out var bytes, written: out var sources, reason: out result)) {
@@ -39,6 +41,7 @@ internal static class WorldSaveSnapshot {
     /// (<see cref="WorldSourceSave.TrySaveStateRows"/>), compacting nothing.</summary>
     internal static bool TryWriteStateRows(WorldDefinition snapshot, string target, IReadOnlySet<string> tables, WorldDefinitionSource source,
         WorldMachineCatalog catalog, string catalogFingerprint, out string result) {
+        if (!MayWrite(target: target, source: source, refusal: out result)) { return false; }
         if (!WorldSourceSave.TrySaveStateRows(definition: snapshot, path: target, rows: tables, catalog: catalog, catalogFingerprint: catalogFingerprint,
             bytesWritten: out var bytes, written: out var sources, reason: out result)) {
             return false;
@@ -48,11 +51,17 @@ internal static class WorldSaveSnapshot {
         return true;
     }
 
+    private static bool MayWrite(string target, WorldDefinitionSource source, out string refusal) =>
+        (Puck.Abstractions.WorldFolderTrust.Process.MayWrite(path: target, refusal: out refusal) &&
+        ((SavedDocumentOf(source: source, target: target) is not { } saved) || Puck.Abstractions.WorldFolderTrust.Process.MayWrite(path: saved, refusal: out refusal)));
+    // The saved document of the composition a target is the staged copy of, where a save of that target lands.
+    private static string? SavedDocumentOf(WorldDefinitionSource source, string target) =>
+        ((source.CompositionOrigin is { } composition && Puck.Abstractions.PuckPaths.Comparer.Equals(Path.GetFullPath(target), composition.StagedPath)) ? composition.SavedDocument : null);
     // A composition staged for the session saves through its staged copy: the saved document takes what was written.
     private static void Publish(WorldDefinitionSource source, string target, ref string result) {
-        if (source.CompositionOrigin is { } composition && Puck.Abstractions.PuckPaths.Comparer.Equals(Path.GetFullPath(target), composition.StagedPath)) {
-            Puck.Confinement.AtomicFile.WriteAllBytesDurably(composition.SavedDocument, File.ReadAllBytes(target));
-            result = Puck.Abstractions.PuckPaths.Normalize(composition.SavedDocument);
+        if (SavedDocumentOf(source: source, target: target) is { } saved) {
+            Puck.Confinement.AtomicFile.WriteAllBytesDurably(saved, File.ReadAllBytes(target));
+            result = Puck.Abstractions.PuckPaths.Normalize(saved);
         }
     }
 
