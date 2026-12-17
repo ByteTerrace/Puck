@@ -127,6 +127,7 @@ The index below links each verb to the section that explains what help cannot
 | [`puck mesh`](#puck-mesh-auditbaked-mesh-audit) |
 | [`puck migrate`](#the-puck-dsl-verbs) |
 | [`puck motion`](#puck-motiontick-pinned-motion-stills-and-contact-sheets) |
+| [`puck mutate`](#puck-mutatesampled-mutation-testing) |
 | [`puck nuget`](../contributing.md) |
 | [`puck official`](#puck-officialthe-local-official-tree-producer) |
 | [`puck profile`](#puck-profile-heapthe-large-object-heap-of-another-process) |
@@ -2388,6 +2389,30 @@ The output's second line says how many tiles were read back and how many derived
 probes and field samples the derived tiles took, and how many regions the field's index recorded. The highland
 basin's 386-by-372 map derives from nothing in about six seconds on the Steam Machine's twelve threads. Scatter copies
 cost more than the ground, since each is a ground projection of its own; `--no-scatter` leaves them out.
+
+## `puck mutate`—sampled mutation testing
+
+Build the suite in Release first. Run from the checkout with the source project name.
+
+```text
+puck lease build --holder audit -- dotnet build tests/Puck.Cli.Source.Tests/Puck.Cli.Source.Tests.csproj -c Release
+puck lease heavy --holder audit -- puck mutate Puck.Cli.Source --file src/Puck.Cli.Source/Search/SearchCommand.cs --sample 12 --repeat 3 --json
+```
+
+The default suite is `<project>.Tests`. Use `--suite` to name another test project carrying that assembly.
+The verb opens just the source project through Roslyn, emits an unmodified control into a private copy of the
+suite under `.claude/scratch`, then emits one change at a time from the original compilation. It never edits
+source or build outputs. Each run starts a fresh `dotnet exec` host with a separate TRX report.
+
+Use `--file` with `--line` to revisit a single source line. The default sample tries eight edits.
+Source coordinates, edit and `--seed` (default zero) determine their order.
+Keep those inputs fixed for comparisons. Each control must pass and each scored run must execute the same cases.
+Only the selected assembly is recompiled. A copied constant in another assembly or a command that starts
+a separate executable from its usual build location may never see the edit.
+The score counts edits that fail named tests among edits that compiled and ran. A surviving edit can be equivalent,
+outside the suite's reach or a gap. Inspect it before changing a law. Exit 0 reports a completed measurement even
+with survivors. A failed control, host error, timeout or no scorable edits exits 2. Use `--json` for one record per
+control, mutation and summary.
 
 ## `puck motion`—tick-pinned motion stills and contact sheets
 

@@ -1,10 +1,11 @@
 # Puck.Cli.Source
 
-Puck.Cli.Source holds the source and repository verbs: `search`, `scan`, `references`, `declarations`, `anatomy`, `architecture` and the `docs` family. They read the tree through Roslyn and the analyzers, never through the engine; `references` and `declarations` share one kind vocabulary (`AnalysisKinds`).
+Puck.Cli.Source holds the source and repository verbs: `search`, `scan`, `references`, `declarations`, `anatomy`, `architecture`, `mutate` and the `docs` family. They read the tree through Roslyn and the analyzers, never through the engine; `references` and `declarations` share one kind vocabulary (`AnalysisKinds`).
 
 ## Documentation
 
 - [`puck search`](../../docs/reference/cli.md#puck-searchcontent-search)
+- [`puck mutate`](../../docs/reference/cli.md#puck-mutatesampled-mutation-testing) runs a built suite against a repeatable sample of source edits.
 - [`puck references`](../../docs/reference/cli.md#puck-referencessemantic-symbol-queries) and [`puck declarations`](../../docs/reference/cli.md#puck-declarationsdeclaration-inventory)
 - [`puck docs`](../../docs/reference/cli.md#puck-docsthe-documentation-family)
 - [Puck.Cli.Source.Tests](../../tests/Puck.Cli.Source.Tests/README.md) — the laws that hold this assembly's verbs.
