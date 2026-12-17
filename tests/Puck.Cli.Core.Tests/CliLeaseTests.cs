@@ -162,31 +162,55 @@ public sealed class CliLeaseTests : IDisposable {
         Assert.False(Directory.Exists(path: Path.Combine(path1: m_root, path2: "gpu.queue")));
         Assert.Equal((CliLease.Protocol + 1), CliLease.RecordedProtocol(root: m_root));
     }
-    // Law: a CLI running from a published build names that build in the protocol record when the record names none that
-    // still exists, so the PATH launcher can build a cache miss with a CLI that speaks the root's protocol; a live name
-    // stays, and a CLI run from anywhere else never names itself. ResolvedKey is process state, so this law lives with the
-    // other record laws, which run one at a time.
+    // Law: a CLI running from a checkout's published store names that build in the protocol record when the record names
+    // no live, non-evicted build in that same store, so the PATH launcher can build a cache miss with a CLI that speaks
+    // the root's protocol; a live build in the same store stays, and a launcher helper or unpublished CLI never names
+    // itself. LeaseSpeaker is process state, so this law lives with the other record laws, which run one at a time.
     [Fact]
     public async Task APublishedCliNamesItsBuildInTheProtocolRecord() {
         var record = Path.Combine(path1: m_root, path2: "protocol");
-        var gone = Path.Combine(path1: m_root, path2: "gone.build-1");
-        var live = Directory.CreateDirectory(path: Path.Combine(path1: m_root, path2: "live.build-1")).FullName;
+        var store = Directory.CreateDirectory(path: Path.Combine(path1: m_root, path2: "store")).FullName;
+        var currentKey = new string(c: 'a', count: 32);
+        var current = Directory.CreateDirectory(path: Path.Combine(path1: store, path2: $"{currentKey}.build-1")).FullName;
+        var liveKey = new string(c: 'b', count: 32);
+        var liveName = $"{liveKey}.build-1";
+        var live = Directory.CreateDirectory(path: Path.Combine(path1: store, path2: liveName)).FullName;
+        var evictedKey = new string(c: 'c', count: 32);
+        var evicted = Directory.CreateDirectory(path: Path.Combine(path1: store, path2: $"{evictedKey}.build-1")).FullName;
+        var helper = Directory.CreateDirectory(path: Path.Combine(path1: m_root, path2: "helper-store", path3: $"{currentKey}.build-1")).FullName;
+        var gone = Path.Combine(path1: store, path2: "gone.build-1");
+
+        File.WriteAllText(path: Path.Combine(path1: store, path2: $"{liveKey}.lease"), contents: string.Empty);
+        File.WriteAllText(path: Path.Combine(path1: store, path2: $"{liveKey}.entry"), contents: $"{liveName}\n");
+        File.WriteAllText(path: Path.Combine(path1: store, path2: $"{evictedKey}.lease"), contents: string.Empty);
 
         File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{gone}\n");
-        using (var unpublished = await Take(holder: "unpublished")) { }
+        using (var unpublishedOrHelper = await Take(holder: "unpublished")) { }
         Assert.Equal(gone, File.ReadAllLines(path: record)[3]);
-        CliRevision.ResolvedKey = new string(c: 'a', count: 32);
+        CliRevision.LeaseSpeaker = current;
         try {
+            // A gone directory is replaced.
             using (var published = await Take(holder: "published")) {
-                Assert.Equal(Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory), File.ReadAllLines(path: record)[3]);
+                Assert.Equal(current, File.ReadAllLines(path: record)[3]);
                 Assert.Equal(CliLease.Protocol, CliLease.RecordedProtocol(root: m_root));
             }
+            // A foreign store (such as a launcher's installed helper store) is replaced.
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{helper}\n");
+            using (var replacedHelper = await Take(holder: "replaced-helper")) {
+                Assert.Equal(current, File.ReadAllLines(path: record)[3]);
+            }
+            // An evicted directory (whose .entry is gone even while its directory remains) is replaced.
+            File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{evicted}\n");
+            using (var replacedEvicted = await Take(holder: "replaced-evicted")) {
+                Assert.Equal(current, File.ReadAllLines(path: record)[3]);
+            }
+            // A live, non-evicted build in the same checkout store is left untouched.
             File.WriteAllText(record, $"{CliLease.Protocol.ToString(provider: CultureInfo.InvariantCulture)}\nabc123\n/lane\n{live}\n");
             using (var again = await Take(holder: "again")) {
                 Assert.Equal(live, File.ReadAllLines(path: record)[3]);
             }
         } finally {
-            CliRevision.ResolvedKey = null;
+            CliRevision.LeaseSpeaker = null;
         }
     }
     // Law: the newest CLI to queue raises the stamp under the admission lock, and a waiter already queued from an older CLI

@@ -1,4 +1,8 @@
 using System.Diagnostics;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
+using System.Text;
+using Puck.Abstractions;
 using Xunit;
 
 namespace Puck.Cli.Tests;
@@ -180,5 +184,167 @@ public sealed class CliResolverLawTests {
         Assert.NotEqual(before.Key, (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
         tree.Write("src/Puck.Cli/Puck.Cli.csproj", "<Project><ItemGroup><ProjectReference Include=\"../Puck.World/Puck.World.csproj\" /></ItemGroup></Project>\n");
         Assert.Contains("puck generate cli-inputs", CliInputs.Drift(repositoryRoot: tree.Root), StringComparison.Ordinal);
+    }
+
+    // Reference implementation matching the original two-git-query key computation so the direct index reader,
+    // pathspec-less status partition, and in-process blob hasher are proved bit-for-bit identical across index versions.
+    private static string ReferenceKey(string checkout, string[] roots) {
+        Assert.True(SourceTreeStamp.TryGit(checkout: checkout, arguments: ["--literal-pathspecs", "ls-files", "--stage", "-z", "--", .. roots], stdout: out var stage, reason: out var stageReason), stageReason);
+        Assert.True(SourceTreeStamp.TryGit(checkout: checkout, arguments: ["--literal-pathspecs", "status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", .. roots], stdout: out var status, reason: out var statusReason), statusReason);
+        var files = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+
+        foreach (var entry in stage.Split(separator: '\0', options: StringSplitOptions.RemoveEmptyEntries)) {
+            var tab = entry.IndexOf(value: '\t');
+
+            files.Add(key: entry[(tab + 1)..], value: entry[7..(tab - 2)]);
+        }
+        var unstaged = string.Join(separator: '\0', values: status.Split(separator: '\0').Where(predicate: static line =>
+            (line.Length > 3) && (line[1] != ' ') && SourceTreeStamp.IsBuildInput(path: line[3..])));
+
+        foreach (var change in SourceTreeStamp.ReadChanges(checkout: checkout, status: unstaged)) {
+            if (change.Content == "absent") { files.Remove(key: change.Path); }
+            else { files[change.Path] = change.Content; }
+        }
+        var listing = new StringBuilder();
+
+        _ = listing.Append(value: $"puck.cli.{CliSources.Protocol} {RuntimeInformation.RuntimeIdentifier} CI={Environment.GetEnvironmentVariable(variable: "CI")}").Append(value: '\0');
+        foreach (var path in files.Keys.Order(comparer: StringComparer.Ordinal)) {
+            if (!SourceTreeStamp.IsBuildInput(path: path)) { continue; }
+            _ = listing.Append(value: path).Append(value: '\0').Append(value: files[path]).Append(value: '\0');
+        }
+        return Convert.ToHexStringLower(bytes: SHA256.HashData(source: Encoding.UTF8.GetBytes(s: listing.ToString())).AsSpan(start: 0, length: 16));
+    }
+
+    [InlineData(2)]
+    [InlineData(3)]
+    [InlineData(4)]
+    [Theory]
+    public async Task DirectIndexReaderAndInProcessHasherMatchGitAcrossIndexVersions(int indexVersion) {
+        using var tree = new GitScratchCheckout();
+        string[] roots = ["build", "src/Puck.Cli", "src/Puck.Platform.Windows/WindowsCaptureProjection.targets"];
+
+        tree.Write("Puck.slnx", "<Solution />\n");
+        tree.Write(CliSources.Inputs, $"{CliSources.Protocol}\n{string.Join(separator: '\n', value: roots)}\n");
+        tree.Write("build/props.cs", "props\n");
+        tree.Write("src/Puck.Cli/Program.cs", "main\n");
+        tree.Write("src/Puck.Cli/Deleted.cs", "gone\n");
+        tree.Write("src/Puck.Cli/StagedModified.cs", "base\n");
+        tree.Write("src/Puck.Platform.Windows/WindowsCaptureProjection.targets", "<Project />\n");
+        tree.Write("src/Puck.Platform.Windows/Ignored.cs", "outside\n");
+        tree.Write("src/Puck.World/World.cs", "world\n");
+        _ = tree.Commit(message: "base");
+        _ = tree.Git("update-index", "--index-version", indexVersion.ToString(provider: System.Globalization.CultureInfo.InvariantCulture));
+        if (indexVersion == 3) {
+            tree.Write("src/Puck.Cli/Intent.cs", "intent\n");
+            _ = tree.Git("add", "--intent-to-add", "src/Puck.Cli/Intent.cs");
+        }
+        Assert.Equal(ReferenceKey(checkout: tree.Root, roots: roots), (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
+
+        // Staged add + staged/unstaged modify + unstaged delete + nested untracked dir with .gitignore + edits outside roots.
+        tree.Write("src/Puck.Cli/StagedOnly.cs", "staged\n");
+        tree.Write("src/Puck.Cli/StagedModified.cs", "staged-v1\n");
+        _ = tree.Git("add", "src/Puck.Cli/StagedOnly.cs", "src/Puck.Cli/StagedModified.cs");
+        tree.Write("src/Puck.Cli/StagedModified.cs", "worktree-v2\n");
+        tree.Write("src/Puck.Cli/Program.cs", "edited\n");
+        File.Delete(path: Path.Combine(path1: tree.Root, path2: "src/Puck.Cli/Deleted.cs"));
+        tree.Write("src/Puck.Cli/nested/.gitignore", "*.tmp\n");
+        tree.Write("src/Puck.Cli/nested/Keep.cs", "keep\n");
+        tree.Write("src/Puck.Cli/nested/skip.tmp", "ignored\n");
+        tree.Write("src/Puck.Cli/nested/Notes.md", "markdown\n");
+        tree.Write("src/Puck.Platform.Windows/UntrackedSibling.cs", "sibling\n");
+        tree.Write("src/Puck.World/newdir/IgnoredWorld.cs", "world-edit\n");
+        Assert.Equal(ReferenceKey(checkout: tree.Root, roots: roots), (await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).Key);
+    }
+
+    [Fact]
+    public async Task DirectIndexReaderThrowsOnUnmergedInputInsideRoots() {
+        using var tree = Tree();
+        var branch = tree.Git("rev-parse", "--abbrev-ref", "HEAD").Trim();
+
+        tree.Write("src/conflict.cs", "left\n");
+        _ = tree.Commit(message: "left");
+        _ = tree.Git("checkout", "-b", "other", "HEAD~1");
+        tree.Write("src/conflict.cs", "right\n");
+        _ = tree.Commit(message: "right");
+        _ = tree.Git("checkout", branch);
+        Assert.NotEqual(0, CliGit.Run(repository: tree.Root, "-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", "other").ExitCode);
+        var error = await Assert.ThrowsAsync<IOException>(() => CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token));
+
+        Assert.Contains("Unmerged CLI input", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task HelperRefusalAndResolveCliRefuseNewerLeaseProtocolWithAdvice() {
+        using var tree = Tree();
+        var leases = Directory.CreateDirectory(path: Path.Combine(path1: tree.Root, path2: ".claude/leases")).FullName;
+        var higher = CliLease.Protocol + 1;
+
+        File.WriteAllText(Path.Combine(path1: leases, path2: "protocol"), $"{higher}\nabc123deadbeef\nD:/newer/worktree\n");
+        var advice = CliResolver.HelperRefusal(error: new LeaseProtocolException(root: leases, recorded: higher, spoken: CliLease.Protocol));
+
+        Assert.Contains($"lease protocol {CliLease.Protocol}", advice, StringComparison.Ordinal);
+        Assert.Contains($"records {higher}", advice, StringComparison.Ordinal);
+        Assert.Contains("abc123deadbeef", advice, StringComparison.Ordinal);
+        Assert.Contains("D:/newer/worktree", advice, StringComparison.Ordinal);
+        Assert.Contains("setup --launcher", advice, StringComparison.Ordinal);
+
+        var run = await ChildProcess.RunAsync(
+            arguments: [CliPaths.Tool, "--resolve-cli", "--version"],
+            cancellationToken: Token,
+            fileName: "dotnet",
+            input: string.Empty,
+            workingDirectory: tree.Root);
+
+        Assert.Equal(CliExit.Refused, run.ExitCode);
+        Assert.Contains($"lease protocol {CliLease.Protocol}", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"records {higher}", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains("abc123deadbeef", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains("D:/newer/worktree", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains("setup --launcher", run.Stderr, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task McpFrontActivationCachesBrokenKeyAndRecoversWhenPublishedOrChanged() {
+        using var tree = Tree();
+        var sources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+        var resolves = 0;
+        var transient = false;
+        using var activation = new Mcp.McpCommand.FrontActivation(checkout: tree.Root, resolve: (current, cancellationToken) => {
+            resolves++;
+            if (transient) { throw new CliBuildFailedException(key: null, message: "inputs changed"); }
+            if (current.Key == sources.Key) { throw new CliBuildFailedException(key: current.Key, message: "compile error"); }
+            _ = Publish(store: current.Store, key: current.Key);
+
+            return Task.FromResult(result: current.Store.OpenPublished(artifactName: CliSources.Entry, key: current.Key)!);
+        });
+
+        // A transient failure (key == null) is never cached.
+        transient = true;
+        await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
+        await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
+        Assert.Equal(2, resolves);
+
+        // A build failure for a specific key is remembered without re-running the failing build.
+        transient = false;
+        var failed = await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
+
+        Assert.Equal(sources.Key, failed.Key);
+        await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
+        Assert.Equal(3, resolves);
+
+        // Once another session publishes that key, activation picks it up at once without calling resolve.
+        _ = Publish(store: sources.Store, key: sources.Key);
+        var published = await activation.ActivateAsync(cancellationToken: Token);
+
+        Assert.Equal(sources.Key, File.ReadAllText(path: published));
+        Assert.Equal(3, resolves);
+
+        // Changing inputs clears the failure and resolves the new key.
+        tree.Write("src/one.cs", "changed\n");
+        var nextSources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+        var nextPath = await activation.ActivateAsync(cancellationToken: Token);
+
+        Assert.Equal(nextSources.Key, File.ReadAllText(path: nextPath));
+        Assert.Equal(4, resolves);
     }
 }

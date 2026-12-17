@@ -405,47 +405,54 @@ public static class McpCommand {
 
         return CliExit.Success;
     }
-    // Activation and connection run under the front's gate. Hold the selected build until its worker
-    // has pinned itself, including the gap between choosing a version and starting the process.
-    private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken) {
-        BuildArtifact? selected = null;
-        CliBuildFailedException? failed = null;
+    /// <summary>Selects and pins the active CLI build across tool calls in one MCP front session, remembering
+    /// broken sources until their inputs change or another session publishes them.</summary>
+    public sealed class FrontActivation(string checkout, Func<CliSources, CancellationToken, Task<BuildArtifact>>? resolve = null) : IDisposable {
+        private readonly Func<CliSources, CancellationToken, Task<BuildArtifact>> m_resolve = resolve ?? ((sources, token) => CliResolver.ResolveAsync(sources: sources, cancellationToken: token));
+        private BuildArtifact? m_selected;
+        private CliBuildFailedException? m_failed;
 
-        async Task<string> Activate(CancellationToken token) {
-            var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+        /// <summary>Resolves the current build for <see cref="OperatorMcpFront"/>, returning its entry assembly path.</summary>
+        public async Task<string> ActivateAsync(CancellationToken cancellationToken) {
+            var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
             if (sources.Store.OpenPublished(artifactName: CliSources.Entry, key: sources.Key) is { } hit) {
-                selected?.Dispose();
-                selected = hit;
-                failed = null;
+                m_selected?.Dispose();
+                m_selected = hit;
+                m_failed = null;
                 return hit.Path;
             }
             // Sources that failed to build fail again: every call while the worktree is broken keeps the serving
             // worker without paying for the build again.
-            if ((failed is not null) && (failed.Key == sources.Key)) { throw failed; }
+            if ((m_failed is not null) && (m_failed.Key == sources.Key)) { throw m_failed; }
             BuildArtifact next;
 
             try {
-                next = await CliResolver.ResolveAsync(cancellationToken: token, sources: sources).ConfigureAwait(continueOnCapturedContext: false);
+                next = await m_resolve(sources, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             } catch (CliBuildFailedException error) {
-                failed = error;
+                m_failed = error;
                 throw;
             }
 
-            selected?.Dispose();
-            selected = next;
-            failed = null;
+            m_selected?.Dispose();
+            m_selected = next;
+            m_failed = null;
             return next.Path;
         }
 
-        try {
-            await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
-                ["mcp", "worker", "--checkout", checkout, "--attach", (attachmentPath ?? Latest)],
-                Activate, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            return CliExit.Success;
-        } finally {
-            selected?.Dispose();
-        }
+        /// <summary>Releases the currently pinned build.</summary>
+        public void Dispose() => m_selected?.Dispose();
+    }
+
+    // Activation and connection run under the front's gate. Hold the selected build until its worker
+    // has pinned itself, including the gap between choosing a version and starting the process.
+    private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken) {
+        using var activation = new FrontActivation(checkout: checkout);
+
+        await OperatorMcpFront.RunAsync(Console.OpenStandardInput(), Console.OpenStandardOutput(),
+            ["mcp", "worker", "--checkout", checkout, "--attach", (attachmentPath ?? Latest)],
+            activation.ActivateAsync, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        return CliExit.Success;
     }
 
     private const string Latest = "latest";
