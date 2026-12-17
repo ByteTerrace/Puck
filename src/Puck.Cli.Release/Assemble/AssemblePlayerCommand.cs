@@ -879,7 +879,6 @@ public static class AssemblePlayerCommand {
         var executable = (windows ? "Puck.World.exe" : "./Puck.World");
         var setup = (windows ? "Puck.Launcher.Setup.exe" : "./Puck.Launcher.Setup");
         var official = Puck.Launcher.Release.OfficialRelease.Current;
-        var install = (windows ? InstallScripts.PowerShellLine(address: official.Source, channel: official.Channel) : InstallScripts.ShellLine(address: official.Source, channel: official.Channel));
         var joining = ((signIn is null)
             ? "This build carries no sign-in, so it plays offline and joins authorities that ask for none."
             : $"It can join the deployment it was made for, signing in through `{signIn.Type}`: `{executable} --connect <host:port> --authentication-config-file {SignInName}`.");
@@ -890,14 +889,10 @@ public static class AssemblePlayerCommand {
 
             ## Install
 
-            One line in {{(windows ? "PowerShell" : "a terminal")}} installs the newest release, makes an icon and keeps it updated:
-
-            ```text
-            {{install}}
-            ```
-
-            Run the installer again (`{{setup}}` in the install folder) to update. A running Puck also updates with
-            `update.check` and `update.apply`, and the new version starts the next time.
+            Download the {{(windows ? "installer" : "file")}} from <{{official.Source}}/{{official.Channel}}/{{ChannelDownloads.Page}}> and open it. {{(windows
+                ? "Puck installs, makes an icon and starts."
+                : "Puck installs and makes an icon, and on SteamOS it is in your Steam library, ready for Gaming Mode.")}}
+            It keeps itself up to date: a new version is fetched while you play and starts the next time.
 
             ## Play
 

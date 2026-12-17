@@ -1164,6 +1164,7 @@
           "Puck.Cli.Runs": "[1.0.0, )",
           "Puck.Cli.Source": "[1.0.0, )",
           "Puck.Cli.Worlds": "[1.0.0, )",
+          "Puck.Launcher.Setup": "[1.0.0, )",
           "Puck.Mcp": "[1.0.0, )",
           "Puck.World.Silo": "[1.0.0, )"
         }
@@ -1251,6 +1252,12 @@
           "ByteTerrace.Puck.Input": "[0.1.0-alpha, )",
           "Microsoft.Extensions.Hosting": "[11.*, )",
           "NuGet.Versioning": "[8.*, )"
+        }
+      },
+      "puck.launcher.setup": {
+        "type": "Project",
+        "dependencies": {
+          "Puck.Launcher": "[1.0.0, )"
         }
       },
       "puck.mcp": {

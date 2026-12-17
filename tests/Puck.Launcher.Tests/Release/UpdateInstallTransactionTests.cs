@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Microsoft.Extensions.DependencyInjection;
 using Puck.Assets;
 using Puck.Confinement;
 using Puck.Launcher.Release;
@@ -358,6 +360,34 @@ public sealed partial class UpdateInstallTransactionTests : IDisposable {
         Assert.Equal(actual: Current, expected: "1.0.1-Alpha");
     }
 
+    // An installed release updates by itself: nobody calls update.check, and the next start has the new version.
+    [Fact]
+    public async Task AHostInstallsTheNextReleaseWithoutBeingAsked() {
+        _ = InstallSeed.Install(installRoot: Install, version: "1.0.0");
+        Publish(manifest: Manifest(version: "1.1.0"));
+        var builder = Microsoft.Extensions.Hosting.Host.CreateEmptyApplicationBuilder(settings: null);
+
+        builder.Services.AddSelfUpdate(
+            options: new UpdateOptions(App: "puck.world", CacheRoot: Install, Channel: "stable", CheckInterval: TimeSpan.FromMilliseconds(milliseconds: 20), InstalledVersion: "1.0.0", InstallId: new string(c: '0', count: 32), TrustAnchor: m_fixture.TrustAnchor),
+            releaseSource: new DirectoryReleaseSource(root: Feed)
+        );
+        builder.Services.AddSingleton<TimeProvider>(implementationInstance: new FixtureClock());
+        using var host = builder.Build();
+
+        await host.StartAsync(cancellationToken: TestContext.Current.CancellationToken);
+        try {
+            Puck.Testing.TestLiveness.Until(reason: () => $"the install still holds {Current}", step: () => (Current == "1.1.0"));
+        } finally {
+            await host.StopAsync(cancellationToken: TestContext.Current.CancellationToken);
+        }
+    }
+
+    // The fixture signs for its own epoch; time passes from there.
+    private sealed class FixtureClock : TimeProvider {
+        private readonly long m_started = Stopwatch.GetTimestamp();
+
+        public override DateTimeOffset GetUtcNow() => (Now + Stopwatch.GetElapsedTime(startingTimestamp: m_started));
+    }
     private sealed class InterruptedVerifier(IReleaseVerifier inner, string boundary) : IReleaseVerifier {
         public ReleaseVerifyOutcome Verify(ReleaseManifest manifest, DateTimeOffset now, string installedVersion, bool advanceSequence, InstallTransaction transaction) =>
             inner.Verify(advanceSequence: advanceSequence, installedVersion: installedVersion, manifest: manifest, now: now, transaction: transaction);

@@ -2,6 +2,7 @@
     <PropertyGroup>
         <!-- What a shortcut, a Steam entry and the task bar show. -->
         <ApplicationIcon>../Puck.World/puck.ico</ApplicationIcon>
+        <ApplicationManifest>app.manifest</ApplicationManifest>
         <AssemblyName>Puck.Launcher.Stub</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
         <OutputType>Exe</OutputType>

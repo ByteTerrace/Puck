@@ -1,3 +1,5 @@
+using System.ComponentModel;
+using System.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
 using Puck.Confinement;
 using Puck.Launcher;
@@ -7,11 +9,14 @@ using Puck.Launcher.Setup;
 // Installs or updates a player build from a release channel into an install root, through the ordinary update chain:
 // the channel's signed manifest is verified against the anchor the root pinned, its files are staged by content pin and
 // the release record names the new version current. The stub the release carries is then laid beside the record, so the
-// stub starts the installed version from then on. The same program takes the install away again and collects its logs.
+// stub starts the installed version from then on. Opened by clicking, it shows a window, makes the icons, puts the game
+// into the Steam library where the system can, and opens it. The same program takes the install away again and collects
+// its logs.
 SetupArguments arguments;
 
 try {
-    arguments = SetupArguments.Parse(args: args);
+    // A file handed out for one channel installs that channel when it is opened without a word.
+    arguments = SetupArguments.Parse(args: args, own: SetupChannel.Read(path: Environment.ProcessPath));
 } catch (ArgumentException exception) {
     Console.Error.WriteLine(value: $"setup: {exception.Message}");
     Console.Error.WriteLine(value: SetupArguments.Usage);
@@ -26,7 +31,7 @@ var root = arguments.InstallRoot;
 var hasSubscription = ChannelSubscription.TryLoad(error: out var loadError, installRoot: root, subscription: out var pinned);
 var channel = (pinned?.Channel ?? arguments.Channel ?? OfficialRelease.Current.Channel);
 var configuration = SetupInstall.Configure(channel: channel, data: arguments.Data, installRoot: root, start: arguments.Start);
-// What the icons and the messages call the install.
+// What the icons, the Steam library and the messages call the install. A test says so everywhere a person meets it.
 var name = ((pinned?.Test ?? arguments.Test) ? $"Puck ({channel}, a test)" : (string.Equals(a: channel, b: OfficialRelease.Current.Channel, comparisonType: StringComparison.OrdinalIgnoreCase) ? "Puck" : $"Puck ({channel})"));
 
 try {
@@ -58,14 +63,16 @@ int Uninstall() {
 }
 async Task<int> InstallAsync() {
     using var log = RunLog.Open(directory: configuration.LogsDirectory, name: "setup");
+    using var cancel = new CancellationTokenSource();
+    using var window = SetupWindow.Open(arguments: arguments, cancel: cancel);
 
     void Say(string line) {
-        Console.Out.WriteLine(value: $"setup: {line}");
+        window.Say(text: line);
         log.Write(line: line);
     }
     int Refuse(string line, int code) {
-        Console.Error.WriteLine(value: $"setup: {line}");
         log.Write(line: line);
+        window.Fail(text: line);
         return code;
     }
 
@@ -74,7 +81,14 @@ async Task<int> InstallAsync() {
     if (hasSubscription) {
         if (((arguments.Source is { } named) && !string.Equals(a: named.TrimEnd('/'), b: pinned!.Source.TrimEnd('/'), comparisonType: StringComparison.Ordinal)) ||
             ((arguments.Channel is { } other) && !string.Equals(a: other, b: pinned!.Channel, comparisonType: StringComparison.Ordinal))) {
-            return Refuse(code: 2, line: $"{root} already follows {pinned!.Source} ({pinned.Channel}); install another channel into another folder.");
+            // The same test channel moves with the machine that serves it. The key the root pinned is what makes it the
+            // same, and only for a test: an official install never takes another address.
+            if (!pinned!.Test || !arguments.Test || (arguments.Source is null) || ((arguments.Channel ?? pinned.Channel) != pinned.Channel) || !string.Equals(a: arguments.Trust, b: pinned.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                return Refuse(code: 2, line: $"{root} already follows {pinned.Source} ({pinned.Channel}); install another channel into another folder.");
+            }
+            pinned = (pinned with { Source = arguments.Source.TrimEnd('/') });
+            pinned.Write(installRoot: root);
+            Say(line: $"The test channel is now read from {pinned.Source}.");
         }
         subscription = pinned!;
     } else if (loadError is not null) {
@@ -93,52 +107,71 @@ async Task<int> InstallAsync() {
     var channelSource = subscription.ToReleaseSource(httpClient: HttpReleaseSource.SharedClient);
 
     services.AddSelfUpdate(
-        options: new UpdateOptions(App: arguments.App, CacheRoot: root, Channel: subscription.Channel, InstalledVersion: current, Progress: new SetupProgress(), TrustAnchor: subscription.TrustAnchor),
+        options: new UpdateOptions(App: arguments.App, CacheRoot: root, Channel: subscription.Channel, InstalledVersion: current, Progress: window, TrustAnchor: subscription.TrustAnchor),
         releaseSource: ((arguments.Release is { } release) ? new PinnedReleaseSource(inner: channelSource, length: arguments.ReleaseSize, pin: release) : channelSource)
     );
     UpdateApplyOutcome applied;
 
-    await using (var provider = services.BuildServiceProvider()) {
+    try {
+        await using var provider = services.BuildServiceProvider();
         var updater = provider.GetRequiredService<UpdateService>();
-        var check = await updater.CheckAsync(cancellationToken: CancellationToken.None, now: DateTimeOffset.UtcNow);
+        var check = await updater.CheckAsync(cancellationToken: cancel.Token, now: DateTimeOffset.UtcNow);
 
         if (check.Outcome != UpdateCheckOutcome.Available) {
             applied = new UpdateApplyOutcome(Applied: false, Detail: $"{check.Outcome}: {check.Detail}");
         } else {
-            Say(line: $"installing {check.Manifest!.Version} over {current}{((check.Manifest.Notes is { Length: > 0 } notes) ? $" ({notes})" : string.Empty)}.");
-            applied = await updater.ApplyAsync(cancellationToken: CancellationToken.None, now: DateTimeOffset.UtcNow, waitForOtherAppliers: true);
+            Say(line: $"Installing {check.Manifest!.Version}{((current == "0.0.0") ? string.Empty : $" over {current}")}{((check.Manifest.Notes is { Length: > 0 } notes) ? $" ({notes})" : string.Empty)}.");
+            applied = await updater.ApplyAsync(cancellationToken: cancel.Token, now: DateTimeOffset.UtcNow, waitForOtherAppliers: true);
         }
+    } catch (OperationCanceledException) {
+        // What arrived is kept, so the next run downloads only the rest.
+        log.Write(line: "closed before the end");
+        return 1;
     }
 
     var installed = ReleasePolicy.ReadUnlocked(installRoot: root).Current;
 
     if (!applied.Applied) {
-        Say(line: $"nothing new was installed: {applied.Detail}");
-        if (installed is null) { return 1; }
+        if (installed is null) { return Refuse(code: 1, line: $"Nothing was installed. {applied.Detail}"); }
+        Say(line: $"Nothing new was installed: {applied.Detail}");
     }
     try {
         SetupInstall.LayLauncher(configuration: configuration, installRoot: root, version: installed!);
     } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-        return Refuse(code: 1, line: $"version {installed} is installed, but its launcher could not be laid beside it: {exception.Message}");
+        return Refuse(code: 1, line: $"Version {installed} is installed, but its launcher could not be laid beside it: {exception.Message}");
     }
     Say(line: $"{installed} is current in {root}.");
     if (arguments.Start != SetupArguments.DefaultStart) { return 0; }
+
+    var inSteam = false;
+
     if (arguments.Shortcuts) {
         try {
-            foreach (var icon in SetupShortcuts.Make(installRoot: root, name: name, version: installed!)) { Say(line: $"icon: {icon}"); }
+            foreach (var icon in SetupShortcuts.Make(installRoot: root, name: name, version: installed!)) { Say(line: $"Icon: {icon}"); }
+            if (SetupSteam.Offered() is { } command) {
+                Say(line: "Adding Puck to your Steam library");
+                var missing = SetupSteam.Add(artwork: root, command: command, entry: SetupShortcuts.MenuEntry(installRoot: root), name: name);
+
+                inSteam = (missing is null);
+                Say(line: (missing ?? $"{name} is in your Steam library."));
+            }
         } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-            // The install is whole without its icons, and the line below starts it.
-            _ = Refuse(code: 0, line: $"no icon could be made: {exception.Message}");
-        }
-        if (arguments.Steam) {
-            Say(line: ((SetupSteam.Add(entry: SetupShortcuts.MenuEntry(installRoot: root)) is { } refused)
-                ? $"not added to Steam: {refused}"
-                : $"Steam was asked to add {name}; it is in the library under Non-Steam."));
-        } else if (SetupSteam.IsOffered()) {
-            Say(line: $"to play in Gaming Mode, add it to Steam: {SetupSteam.Command} \"{SetupShortcuts.MenuEntry(installRoot: root)}\"");
+            // The install is whole without its icons, and it still opens below.
+            Say(line: $"No icon could be made: {exception.Message}");
         }
     }
-    Say(line: $"start it with its icon, or with \"{SetupInstall.StubOf(installRoot: root)}\"");
-    Say(line: $"something wrong? \"{SetupInstall.InstallerOf(installRoot: root)}\" --report packs the logs into one file to send.");
+    Say(line: $"Start it with its icon, or with \"{SetupInstall.StubOf(installRoot: root)}\"");
+    Say(line: $"Something wrong? \"{SetupInstall.InstallerOf(installRoot: root)}\" --report packs the logs into one file to send.");
+    if (!window.IsWindow) { return 0; }
+    // On a machine that plays through Steam the library is where the person goes next; anywhere else the game opens.
+    window.Finish(text: (inSteam ? $"{name} is installed and in your Steam library, under Non-Steam. Go back to Gaming Mode and play it there." : null));
+    if (!inSteam) { Play(); }
     return 0;
+}
+void Play() {
+    try {
+        using var game = Process.Start(startInfo: new ProcessStartInfo(fileName: SetupInstall.StubOf(installRoot: root)) { CreateNoWindow = true, UseShellExecute = false, WorkingDirectory = root });
+    } catch (Win32Exception) {
+        // The icon the install just made starts it.
+    }
 }

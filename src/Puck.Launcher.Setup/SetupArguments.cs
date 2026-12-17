@@ -33,11 +33,11 @@ public enum SetupAction {
 /// <param name="ReleaseSize">The byte length of <paramref name="Release"/>'s manifest; required with it.</param>
 /// <param name="Start">The executable, without an extension, the laid stub starts from the installed version.</param>
 /// <param name="Shortcuts">Whether a player install gets its icons.</param>
-/// <param name="Steam">Whether the install is also added to the Steam library, where the system offers a way.</param>
+/// <param name="Window">Whether the install shows itself in a window although a script started it.</param>
 /// <param name="Output">The file a report is written to, or <see langword="null"/> for a new one in the home
 /// folder.</param>
 public sealed record SetupArguments(SetupAction Action, string? Source, string? Channel, string InstallRoot, string? Trust, bool Test, string App, string? Data,
-    ContentPin? Release, long ReleaseSize, string Start, bool Shortcuts, bool Steam, string? Output) {
+    ContentPin? Release, long ReleaseSize, string Start, bool Shortcuts, bool Window, string? Output) {
     /// <summary>The application a channel's manifests name when none is given.</summary>
     public const string DefaultApp = "puck.world";
     /// <summary>The executable the stub starts when none is named.</summary>
@@ -55,8 +55,8 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
           --to <folder>      the install root (default: where this installer lies, or the per-user Puck folder)
           --data <folder>    where the saves and logs go (default: the per-user Puck folder)
           --test             the channel is a test channel: plain http is accepted, and the install says it is a test
-          --steam            also add Puck to the Steam library (SteamOS)
-          --no-shortcuts     make no icons
+          --window           show a window, as a click does, although a script started this
+          --no-shortcuts     make no icons and no Steam entry
           --app <id>, --start <executable>, --release <manifest pin> --release-size <bytes>
                              for hosting machines: the application, the executable the stub starts, one exact release
 
@@ -72,14 +72,16 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
         : $"player-{channel.ToLowerInvariant()}"));
     /// <summary>Parses the command line.</summary>
     /// <param name="args">The arguments.</param>
+    /// <param name="own">The channel this installer's file was handed out for, which an install that names no address
+    /// follows.</param>
     /// <returns>The parsed arguments.</returns>
     /// <exception cref="ArgumentException">An option lacks its value, or an argument is unknown.</exception>
-    public static SetupArguments Parse(IReadOnlyList<string> args) {
+    public static SetupArguments Parse(IReadOnlyList<string> args, SetupChannel? own = null) {
         string? source = null, channel = null, to = null, trust = null, release = null, releaseSize = null, data = null, output = null;
         var action = SetupAction.Install;
         var app = DefaultApp;
         var start = DefaultStart;
-        bool test = false, shortcuts = true, steam = false;
+        bool test = false, shortcuts = true, window = false;
 
         for (var index = 0; (index < args.Count); index++) {
             string Value() => (((index + 1) < args.Count) ? args[++index] : throw new ArgumentException(message: $"{args[index]} needs a value."));
@@ -94,7 +96,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
                 case "--release": release = Value(); break;
                 case "--release-size": releaseSize = Value(); break;
                 case "--start": start = Value(); break;
-                case "--steam": steam = true; break;
+                case "--window": window = true; break;
                 case "--no-shortcuts": shortcuts = false; break;
                 case "--uninstall": action = SetupAction.Uninstall; break;
                 case "--report": action = SetupAction.Report; break;
@@ -104,12 +106,13 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
                 case { } argument: throw new ArgumentException(message: $"'{argument}' is not an argument this installer takes.");
             }
         }
+        if ((own is not null) && (source is null) && (channel is null) && (trust is null)) { (source, channel, trust, test) = (own.Address, own.Channel, own.Trust, own.Test); }
         if ((channel is not null) && (!PortablePath.IsRelative(allowDirectories: false, path: channel) || !InstallLayout.IsPlainName(name: channel))) { throw new ArgumentException(message: $"--channel '{channel}' is not a channel's name."); }
 
-        var own = Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory);
+        var folder = Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory);
         var root = (to is not null)
             ? Path.GetFullPath(path: to)
-            : (File.Exists(path: Path.Combine(path1: own, path2: ChannelSubscription.FileName)) ? own : DefaultRoot(channel: channel));
+            : (File.Exists(path: Path.Combine(path1: folder, path2: ChannelSubscription.FileName)) ? folder : DefaultRoot(channel: channel));
 
         ContentPin? pin = null;
         long size = 0;
@@ -124,6 +127,6 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
         }
         if (!InstallLayout.IsPlainName(name: start)) { throw new ArgumentException(message: $"--start '{start}' is not an executable name."); }
         return new SetupArguments(Action: action, App: app, Channel: channel, Data: data, InstallRoot: root, Output: output, Release: pin, ReleaseSize: size, Shortcuts: shortcuts, Source: source,
-            Start: start, Steam: steam, Test: test, Trust: trust);
+            Start: start, Test: test, Trust: trust, Window: window);
     }
 }

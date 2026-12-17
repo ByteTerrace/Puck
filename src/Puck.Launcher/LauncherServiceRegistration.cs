@@ -382,6 +382,7 @@ public static class LauncherServiceRegistration {
         ));
         services.AddSingleton<ICommandModule, UpdateCommandModule>();
         services.AddHostedService<SelfUpdateHealthGateHostedService>();
+        services.AddHostedService<SelfUpdateHostedService>();
 
         return services;
     }

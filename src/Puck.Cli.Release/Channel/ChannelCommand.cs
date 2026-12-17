@@ -120,13 +120,16 @@ public static class ChannelCommand {
 
             var channelDirectory = Path.Combine(path1: tree, path2: channel);
 
-            // The official channel has one known address, so its install scripts are files beside its manifest; a server
-            // that only knows its address as it is asked writes its own (`channel serve`).
+            // The official channel has one known address, so its downloads are files beside its manifest; a server that only
+            // knows its address as it is asked writes its own (`channel serve`).
             if (channel == OfficialRelease.Current.Channel) {
-                foreach (var name in (string[])[InstallScripts.Shell, InstallScripts.PowerShell]) {
-                    if (InstallScripts.Write(address: OfficialRelease.Current.Source, anchor: signed.TrustAnchor, manifest: signed.Manifest, name: name, official: OfficialRelease.Current) is { } script) {
-                        Puck.Confinement.AtomicFile.WriteAllText(contents: script, path: Path.Combine(path1: channelDirectory, path2: name));
-                    }
+                var downloads = new ChannelDownloads(Address: OfficialRelease.Current.Source, Anchor: signed.TrustAnchor, Manifest: signed.Manifest);
+
+                foreach (var name in (string[])[ChannelDownloads.Page, ChannelDownloads.Shell, ChannelDownloads.PowerShell, ChannelDownloads.Desktop, ChannelDownloads.DesktopForFirefox]) {
+                    if (downloads.Write(name: name) is { } download) { Puck.Confinement.AtomicFile.WriteAllText(contents: download.Text, path: Path.Combine(path1: channelDirectory, path2: name)); }
+                }
+                if (downloads.Installer(rid: "win-x64") is { } installer) {
+                    _ = Puck.Confinement.AtomicFile.CopyIfChanged(destination: Path.Combine(path1: channelDirectory, path2: ChannelDownloads.Windows), source: Puck.Assets.ContentAddressedStore.ObjectPath(pin: Puck.Assets.ContentPin.Parse(text: installer.Hash), root: tree));
                 }
             }
             var documents = Directory.EnumerateFiles(path: channelDirectory, searchOption: SearchOption.AllDirectories, searchPattern: "*")

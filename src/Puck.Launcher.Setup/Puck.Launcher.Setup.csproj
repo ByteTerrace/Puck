@@ -1,12 +1,16 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <ApplicationIcon>../Puck.World/puck.ico</ApplicationIcon>
+        <ApplicationManifest>app.manifest</ApplicationManifest>
         <AssemblyName>Puck.Launcher.Setup</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
         <OutputType>Exe</OutputType>
         <PuckKind>Production</PuckKind>
         <PuckLayer>Composition roots</PuckLayer>
-        <PuckWaitRule>true</PuckWaitRule>
+        <!-- A program of its own that runs once for a person: no host loop waits behind its threads and no job pool runs in
+             it. -->
+        <PuckSchedulerRule>false</PuckSchedulerRule>
+        <PuckWaitRule>tool</PuckWaitRule>
         <RootNamespace>Puck.Launcher.Setup</RootNamespace>
         <!-- A consumer machine has no .NET: a player build (`puck assemble player`) publishes this installer as one
              self-contained file. The switch is this project's alone, as Puck.World's is, so referenced libraries keep their
@@ -24,6 +28,8 @@
     <ItemGroup>
         <!-- The icon a Linux desktop entry names. It lies beside the launcher, outside the single file. -->
         <Content Include="../../branding/assets/puck-app-icon-192.png" Link="puck.png" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
+        <!-- What the Steam library shows for it (SetupSteam). -->
+        <Content Include="../../branding/assets/puck-steam-*.png" Link="%(Filename)%(Extension)" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" ExcludeFromSingleFile="true" />
     </ItemGroup>
     <ItemGroup>
         <!-- The installer is the ordinary update chain (verifier, stager, applier, release record) run against a fresh

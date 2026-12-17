@@ -909,6 +909,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             releaseSource = subscription.ToReleaseSource(httpClient: Puck.Launcher.Release.HttpReleaseSource.SharedClient);
             updateCacheRoot = installRoot;
             updateChannel = subscription.Channel;
+            // An installed release keeps itself up to date unless its world says otherwise (0 turns it off).
+            if (updateSection?.CheckIntervalSeconds is null) { updateCheckInterval = Puck.Launcher.Release.AddSelfUpdateDefaults.CheckInterval; }
         } else if (subscriptionError is not null) {
             Console.Error.WriteLine(value: $"[update: the install's {Puck.Launcher.Release.ChannelSubscription.FileName} could not be read, so this World does not update: {subscriptionError}]");
         }

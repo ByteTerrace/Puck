@@ -1089,6 +1089,12 @@
           "NuGet.Versioning": "[8.*, )"
         }
       },
+      "puck.launcher.setup": {
+        "type": "Project",
+        "dependencies": {
+          "Puck.Launcher": "[1.0.0, )"
+        }
+      },
       "puck.mcp": {
         "type": "Project",
         "dependencies": {

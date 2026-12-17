@@ -10,6 +10,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Http.Features;
 using Microsoft.Extensions.Logging;
 using Puck.Abstractions;
+using Puck.Assets;
 using Puck.Assets.Documents;
 using Puck.Launcher.Release;
 
@@ -21,7 +22,7 @@ namespace Puck.Cli.Channel;
 /// where it stopped (ranges). An object under <c>objects/sha256/</c> carries no extension, so its content type comes from an
 /// official manifest that names it. CORS is permissive so the portal's development server can fetch across
 /// origins.</summary>
-internal static class ChannelServeCommand {
+public static class ChannelServeCommand {
     private const string Verb = "channel serve";
     private const int DefaultPort = 61102;
 
@@ -50,15 +51,20 @@ internal static class ChannelServeCommand {
         }
         return map;
     }
+    /// <summary>Returns the addresses a server listens on.</summary>
+    /// <param name="lan">Whether the machines on this machine's network may connect.</param>
+    /// <returns>The loopback address, and with <paramref name="lan"/> this machine's own network addresses.</returns>
+    public static IReadOnlyList<IPAddress> Addresses(bool lan) => (lan ? [IPAddress.Loopback, .. LanAddresses()] : [IPAddress.Loopback]);
+
     // This machine's own addresses on the networks it can be reached from. Each is bound by itself, never "any address", so
     // the server stands where the person asked for it and nowhere else.
-    private static IPAddress[] LanAddresses() => [.. NetworkInterface.GetAllNetworkInterfaces()
+    private static IEnumerable<IPAddress> LanAddresses() => NetworkInterface.GetAllNetworkInterfaces()
         .Where(predicate: static network => ((network.OperationalStatus == OperationalStatus.Up) && (network.NetworkInterfaceType != NetworkInterfaceType.Loopback) &&
             network.GetIPProperties().GatewayAddresses.Any(predicate: static gateway => (gateway.Address.AddressFamily == AddressFamily.InterNetwork))))
         .SelectMany(selector: static network => network.GetIPProperties().UnicastAddresses)
         .Select(selector: static unicast => unicast.Address)
         .Where(predicate: static address => (address.AddressFamily == AddressFamily.InterNetwork))
-        .Distinct()];
+        .Distinct();
     // The signed release a channel directory holds, or null when it holds none.
     private static (ReleaseManifest Manifest, ReleaseTrustAnchor Anchor)? Release(string root, string channel) {
         try {
@@ -82,18 +88,25 @@ internal static class ChannelServeCommand {
         var relative = (request.Path.Value ?? string.Empty).TrimStart(trimChar: '/');
 
         if ((relative.Length == 0) || relative.Contains(comparisonType: StringComparison.Ordinal, value: "..")) { response.StatusCode = StatusCodes.Status400BadRequest; return; }
-        // The install scripts name the address the machine reached this server at, so they are written as they are asked
-        // for.
-        if (relative.Split(separator: '/') is [var channel, (InstallScripts.Shell or InstallScripts.PowerShell) and var name]) {
-            var address = $"http://{new IPEndPoint(address: context.Connection.LocalIpAddress!.MapToIPv4(), port: context.Connection.LocalPort)}";
-            var script = ((Release(channel: channel, root: root) is { } release)
-                ? InstallScripts.Write(address: address, anchor: release.Anchor, manifest: release.Manifest, name: name, official: OfficialRelease.Current)
-                : null);
+        // What a person downloads names the address they reached this server at, so it is written as it is asked for.
+        if ((relative.Split(separator: '/') is [var channel, var name]) && (Release(channel: channel, root: root) is { } release)) {
+            var downloads = new ChannelDownloads(Address: $"http://{new IPEndPoint(address: context.Connection.LocalIpAddress!.MapToIPv4(), port: context.Connection.LocalPort)}", Anchor: release.Anchor, Manifest: release.Manifest);
 
-            if (script is null) { response.StatusCode = StatusCodes.Status404NotFound; return; }
-            response.ContentType = "text/plain; charset=utf-8";
-            await response.WriteAsync(cancellationToken: context.RequestAborted, text: script).ConfigureAwait(continueOnCapturedContext: false);
-            return;
+            if (downloads.Write(name: ((name.Length == 0) ? ChannelDownloads.Page : name)) is { } download) {
+                response.ContentType = download.ContentType;
+                await response.WriteAsync(cancellationToken: context.RequestAborted, text: download.Text).ConfigureAwait(continueOnCapturedContext: false);
+                return;
+            }
+            if ((name == ChannelDownloads.Windows) && (downloads.Installer(rid: "win-x64") is { } installer)) {
+                var trailer = downloads.InstallerTrailer();
+
+                response.ContentLength = (installer.Size + trailer.LongLength);
+                response.ContentType = "application/octet-stream";
+                if (HttpMethods.IsHead(method: request.Method)) { return; }
+                await response.SendFileAsync(cancellationToken: context.RequestAborted, fileName: ContentAddressedStore.ObjectPath(pin: ContentPin.Parse(text: installer.Hash), root: root)).ConfigureAwait(continueOnCapturedContext: false);
+                await response.Body.WriteAsync(buffer: trailer, cancellationToken: context.RequestAborted).ConfigureAwait(continueOnCapturedContext: false);
+                return;
+            }
         }
 
         var path = Path.GetFullPath(path: Path.Combine(path1: root, path2: relative));
@@ -117,11 +130,10 @@ internal static class ChannelServeCommand {
         if (!Directory.Exists(path: root)) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: root), why: "the tree directory does not exist."); }
         if (megabits is <= 0) { return CliExit.Refuse(verb: Verb, what: $"--limit-mbit {megabits}", why: "is not a rate."); }
 
-        var addresses = (lan ? LanAddresses() : []);
+        var bound = Addresses(lan: lan);
 
-        if (lan && (addresses.Length == 0)) { return CliExit.Refuse(verb: Verb, what: "--lan", why: "found no network this machine can be reached from."); }
+        if (lan && (bound.Count == 1)) { return CliExit.Refuse(verb: Verb, what: "--lan", why: "found no network this machine can be reached from."); }
 
-        IPAddress[] bound = [IPAddress.Loopback, .. addresses];
         var contentTypes = LoadContentTypes(root: root);
         var limit = ((megabits is { } rate) ? new RateLimit(bytesPerSecond: ((rate * 1_000_000L) / 8L)) : null);
         var builder = WebApplication.CreateSlimBuilder(options: new WebApplicationOptions { ContentRootPath = root });
@@ -153,15 +165,20 @@ internal static class ChannelServeCommand {
     private static void Offer(string root, string address, bool lan) {
         foreach (var channel in Directory.EnumerateDirectories(path: root).Select(selector: static path => Path.GetFileName(path: path)).Order(comparer: StringComparer.Ordinal)) {
             if (Release(channel: channel, root: root) is not { } release) { continue; }
-            Console.Out.WriteLine(value: $"{Verb}: {release.Manifest.App} {release.Manifest.Version} on '{channel}', signed by {release.Anchor.Domain}. To install or update it:");
-            Console.Out.WriteLine(value: $"  Linux                {InstallScripts.ShellLine(address: address, channel: channel)}");
-            Console.Out.WriteLine(value: $"  Windows PowerShell   {InstallScripts.PowerShellLine(address: address, channel: channel)}");
+            var downloads = new ChannelDownloads(Address: address, Anchor: release.Anchor, Manifest: release.Manifest);
+
+            Console.Out.WriteLine(value: $"{Verb}: {release.Manifest.App} {release.Manifest.Version} on '{channel}', signed by {release.Anchor.Domain}.");
+            Console.Out.WriteLine(value: $"  Open on the other machine   {address}/{channel}/");
+            Console.Out.WriteLine(value: $"  or type, on Linux           {downloads.ShellLine}");
+            Console.Out.WriteLine(value: $"  or type, in PowerShell      {downloads.PowerShellLine}");
         }
         Console.Out.WriteLine(value: (lan
             ? $"{Verb}: every machine on this network can read the tree while this runs. If one cannot reach it, this machine's firewall still holds the port."
             : $"{Verb}: only this machine can read it; --lan serves the machines on its network too."));
     }
 
+    /// <summary>Creates the <c>channel serve</c> verb.</summary>
+    /// <returns>The verb.</returns>
     public static Command Create() {
         var portOption = CliOptions.Count(defaultValue: DefaultPort, description: "The port to listen on, 1 to 65535.", maximum: 65535, minimum: 1, name: "--port");
         var treeOption = new Option<string>(name: "--tree") { Description = "The channel tree's root.", Required = true };
@@ -175,9 +192,10 @@ internal static class ChannelServeCommand {
         command.Detail(detail: """
             Serves every file under <tree> by its path (a channel or builds manifest.json, and every object under
             objects/sha256/...), answering requests concurrently and byte ranges, so an interrupted download goes on where
-            it stopped. For each signed release it also serves <channel>/install.sh and <channel>/install.ps1, and prints
-            the one line each platform types to run them: the script downloads the installer by its content pin, and the
-            installer then trusts the root key the script names, as a test channel's. Content-Type comes from an enclosing
+            it stopped. For each signed release it also serves <channel>/, a page with one download for each platform: the
+            installer on Windows, and a desktop entry that fetches it on a Steam Deck or another Linux desktop. Opened, each
+            installs this channel with nothing to type, trusting the root key the download names, as a test channel's. A
+            tester can type one line instead, which is printed too. Content-Type comes from an enclosing
             official manifest's own per-object contentType when one names the object, application/octet-stream otherwise;
             Cache-Control is immutable for an object, max-age=60 for the rest. CORS is permissive
             (Access-Control-Allow-Origin: *).

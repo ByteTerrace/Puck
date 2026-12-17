@@ -22,6 +22,8 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
 
     [LibraryImport(libraryName: "libc", EntryPoint = "kill")]
     private static partial int Kill(int process, int signal);
+    [LibraryImport(libraryName: "kernel32.dll")]
+    private static partial nint GetConsoleWindow();
 
     /// <summary>Runs the application to its end.</summary>
     /// <param name="executablePath">The executable.</param>
@@ -30,6 +32,8 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
     /// <returns>The application's exit code, or 2 when it could not be started.</returns>
     public async Task<int> RunAsync(string executablePath, string[] arguments, Action<string> say) {
         var startInfo = new ProcessStartInfo(fileName: executablePath, arguments: arguments) {
+            // Started from an icon the stub has no console, and the engine, a console program, must not open one.
+            CreateNoWindow = (OperatingSystem.IsWindows() && (GetConsoleWindow() == 0)),
             RedirectStandardError = true,
             // Redirected handles are not reliably inherited through Process.Start on Windows. Forward bytes explicitly so
             // piped consoles and stdio protocols reach the selected application just as an interactive terminal does.
