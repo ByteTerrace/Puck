@@ -30,6 +30,8 @@ internal sealed class OperatorOperation {
     public string Summary { get; }
     /// <summary>Gets when the operation was admitted, on the registry's clock.</summary>
     public long Begun { get; }
+    /// <summary>When the answer became available, for ordering recent results across workers. Read after completion.</summary>
+    public DateTimeOffset EndedUtc;
     /// <summary>Gets the source that cancels the operation: an explicit cancel, or the session's end.</summary>
     public CancellationTokenSource Stop { get; }
     /// <summary>Gets or sets where the operation is while it runs, such as <c>building</c>, <c>queued behind …</c> or
@@ -64,7 +66,7 @@ internal sealed class OperatorOperations : IDisposable {
     // Records kept on disk across every session of the user, oldest pruned first.
     private const int RecordedOperations = 512;
     // The most recently ended operations puck_worlds lists beside the pending ones.
-    private const int ListedEnded = 8;
+    internal const int ListedEnded = 8;
     private static readonly TimeSpan AdapterCheck = TimeSpan.FromSeconds(seconds: 30);
     // How long an operation that ended without its World's answer waits for the World to report it before it ends
     // unknown. A running pump reports in its next drain; a line waiting on a paused World's tick does not.
@@ -121,7 +123,7 @@ internal sealed class OperatorOperations : IDisposable {
         OperatorOperation operation;
 
         lock (m_admission) {
-            foreach (var old in m_operations.Values.Where(predicate: static entry => entry.Work.IsCompleted).OrderBy(keySelector: static entry => entry.Begun)
+            foreach (var old in m_operations.Values.Where(predicate: static entry => entry.Work.IsCompleted).OrderBy(keySelector: static entry => entry.EndedUtc)
                 .Take(count: Math.Max(val1: 0, val2: ((m_operations.Count + 1) - RetainedOperations)))) {
                 if (m_operations.TryRemove(key: old.Id, value: out var removed)) { removed.Stop.Dispose(); }
             }
@@ -164,6 +166,7 @@ internal sealed class OperatorOperations : IDisposable {
             }
             result = Stamped(id: operation.Id, result: result);
             Persist(operation: operation, result: result);
+            operation.EndedUtc = m_clock.GetUtcNow();
             return result;
         }
     }
@@ -268,11 +271,13 @@ internal sealed class OperatorOperations : IDisposable {
     /// <summary>The operations still pending, then the few most recently ended, as <c>puck_worlds</c> lists them.</summary>
     /// <returns>Each operation's id, kind, summary, status, stage and seconds since admission.</returns>
     internal OperatorMcpOperationEntry[] Listed() {
-        var all = m_operations.Values.ToArray();
+        // Classify once. An operation finishing between two enumerations must appear exactly once, and a long
+        // operation finishing now must not be buried by the quick calls that started and ended during its wait.
+        var all = m_operations.Values.OrderBy(keySelector: static operation => operation.Begun).Select(selector: Entry).ToArray();
 
         return [
-            .. all.Where(predicate: static operation => !operation.Work.IsCompleted).OrderBy(keySelector: static operation => operation.Begun).Select(selector: operation => Entry(operation: operation)),
-            .. all.Where(predicate: static operation => operation.Work.IsCompleted).OrderByDescending(keySelector: static operation => operation.Begun).Take(count: ListedEnded).Select(selector: operation => Entry(operation: operation)),
+            .. all.Where(predicate: static operation => (operation.Status == "pending")),
+            .. all.Reverse().Where(predicate: static operation => (operation.Status != "pending")).OrderByDescending(keySelector: static operation => operation.EndedUtc).Take(count: ListedEnded),
         ];
     }
     /// <summary>The operations still pending, of every kind.</summary>
@@ -376,6 +381,7 @@ internal sealed class OperatorOperations : IDisposable {
 
         return new OperatorMcpOperationEntry(
             ElapsedSeconds: ((int)m_clock.GetElapsedTime(startingTimestamp: operation.Begun).TotalSeconds),
+            EndedUtc: ((status == "pending") ? null : operation.EndedUtc),
             Kind: operation.Kind,
             OperationId: operation.Id,
             Stage: ((status == "pending") ? operation.Stage : null),

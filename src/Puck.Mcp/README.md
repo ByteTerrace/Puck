@@ -127,8 +127,10 @@ includes titles, descriptions, annotations and schemas. Clients can refresh
 with `tools/list`. Earlier backends retain their own Worlds,
 process streams and leases; stops are routed to the backend that started the
 named World. The front checks superseded backends once a second and disposes one
-after its in-flight calls, live Worlds and pending starts end; completed start
-answers remain available in the front's bounded cache. Session shutdown drains
+after its in-flight calls, live Worlds and pending operations end. `puck_worlds`
+asks all serving workers for their operations. It keeps the eight most recently
+ended entries across releases, including workers that have retired. Their
+answers remain available by id from the operation records. Session shutdown drains
 every remaining backend and stops those Worlds. A session ends only when its
 client goes (the end of its input, or a write its end refuses); a client slow to
 read keeps the session and its Worlds. Claude Code records a server's standard
@@ -185,10 +187,10 @@ own:
   whether it is the `current` World, which unnamed calls run on, and whether
   this adapter `started` it. A World this adapter started that still runs but
   answers on no attachment is listed too, `unreachable`, so it can be stopped.
-  Beside the Worlds it lists the session's `operations` (every pending relay wait, start,
-  exec or capture, then the eight most recently ended: `operationId`, `kind`,
+  Beside the Worlds it lists the session's `operations` (every pending relay wait, test, start,
+  exec or capture, then the eight most recently ended by `endedUtc`). Entries include `operationId`, `kind`,
   `summary`, `status`, `stage` while pending, `elapsedSeconds` and the `world`
-  it reached) and the `adapter` that answered (`processId`, `moduleId`,
+  it reached. The `adapter` that answered is also listed (`processId`, `moduleId`,
   installed `directory` and event `log`). The operations are read before the
   Worlds, so a start that finishes between the two reads is listed as one or the
   other, never neither. Its text content is the same JSON. It takes no arguments

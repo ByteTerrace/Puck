@@ -46,7 +46,7 @@ internal readonly record struct OperatorMcpListedWorld(
 );
 // An operation puck_worlds lists: every pending one, then the few most recently ended, each with what it is, what it does,
 // where it is (pending) or how it ended, how long since it was admitted, and the World it reached when known.
-internal readonly record struct OperatorMcpOperationEntry(string OperationId, string Kind, string Summary, string Status, string? Stage, int ElapsedSeconds, OperatorMcpWorldRef? World);
+internal readonly record struct OperatorMcpOperationEntry(string OperationId, string Kind, string Summary, string Status, string? Stage, int ElapsedSeconds, DateTimeOffset? EndedUtc, OperatorMcpWorldRef? World);
 // The adapter that answered: its process, the build it runs, where that build is installed, and its event log.
 internal readonly record struct OperatorMcpAdapter(int ProcessId, string ModuleId, string Directory, string? Log);
 // What puck_worlds answers: the session's whole view of its Worlds.

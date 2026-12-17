@@ -159,6 +159,31 @@ public sealed class OperatorOperationLawTests {
     }
 
     [Fact]
+    public async Task ALongWaitFinishingAfterManyNewerCallsIsStillDiscoverable() {
+        using var directory = new TemporaryDirectory(prefix: "puck-recent-");
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var agents = OperatorStdioLawTests.Operations(worker: "first");
+        await using var owner = await Adapter.StartAsync(directory: directory.RootPath, agents: agents with {
+            WaitRelay = async (id, token) => {
+                if (id == "long") { await release.Task.WaitAsync(Guard, token); }
+                return await agents.WaitRelay(id, token);
+            },
+        });
+        var pending = await owner.CallAsync("puck_wait", new() { ["relay"] = "long", ["waitMs"] = 0 });
+        for (var index = 0; index < 10; index++) {
+            owner.Clock.Advance(TimeSpan.FromMinutes(1));
+            _ = await owner.CallAsync("puck_wait", new() { ["relay"] = $"short-{index}" });
+        }
+        owner.Clock.Advance(TimeSpan.FromHours(1));
+        release.SetResult();
+        _ = await owner.CallAsync("puck_wait", new() { ["operationId"] = Text(pending, "operationId") });
+        var entries = (await owner.CallAsync("puck_worlds", [])).GetProperty("operations");
+        Assert.Equal(8, entries.GetArrayLength());
+        Assert.Equal("long", Text(entries[0], "summary"));
+        Assert.Equal("short-9", Text(entries[1], "summary"));
+    }
+
+    [Fact]
     public async Task OneRelayWaitOutlivesItsCallAndWakesAnotherSessionWithoutPolling() {
         using var directory = new TemporaryDirectory(prefix: "puck-follow-");
         var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

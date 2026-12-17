@@ -11,7 +11,7 @@ using Puck.Abstractions;
 namespace Puck.Mcp;
 
 /// <summary>A session's stable stdio endpoint. Activated releases serve new calls; superseded workers drain once
-/// their calls, Worlds and pending starts end. Every remaining worker drains when the client closes the session.</summary>
+/// their calls, Worlds and pending operations end. Every remaining worker drains when the client closes the session.</summary>
 public static class OperatorMcpFront {
     private static readonly JsonTypeInfo<ListToolsResult> ToolListType = (JsonTypeInfo<ListToolsResult>)McpJsonUtilities.DefaultOptions.GetTypeInfo(type: typeof(ListToolsResult));
     private static readonly TimeSpan ExitGrace = TimeSpan.FromSeconds(seconds: 2);
@@ -23,6 +23,7 @@ public static class OperatorMcpFront {
         public readonly Task Exited = exited;
 
         public int Calls;
+        public JsonElement[] Pending = [];
         public ListToolsResult? Tools;
     }
 
@@ -83,6 +84,7 @@ public static class OperatorMcpFront {
         // The worker that admitted each operation this session has seen, so a wait or a stop naming it reaches that worker;
         // an id no worker here admitted goes to the current one, which answers from the operation's record.
         var operations = new Dictionary<string, Worker>(comparer: StringComparer.Ordinal);
+        JsonElement[] recent = [];
         var gate = new SemaphoreSlim(initialCount: 1);
         using var lifetime = CancellationTokenSource.CreateLinkedTokenSource(token: cancellationToken);
         using var bounded = new BoundedMcpInput(ended: lifetime.Cancel, input: input);
@@ -176,14 +178,18 @@ public static class OperatorMcpFront {
             }
             return await running.ConfigureAwait(continueOnCapturedContext: false);
         }
+        void Route(string id, Worker worker) {
+            // An id no longer routed to a live worker still answers from its record.
+            if ((operations.Count >= 1024) && !operations.ContainsKey(key: id)) { operations.Remove(key: operations.Keys.First()); }
+            operations[id] = worker;
+        }
         void Record(Worker worker, CallToolResult result) {
-            if (result.StructuredContent is not { } data) { return; }
+            // Reading another session's start record grants neither ownership nor a route to stop that World.
+            if ((result.StructuredContent is not { } data) || data.TryGetProperty(propertyName: "recalled", value: out _)) { return; }
             var status = (data.TryGetProperty(propertyName: "status", value: out var state) ? state.GetString() : null);
 
-            if (data.TryGetProperty(propertyName: "operationId", value: out var id) && (id.ValueKind == JsonValueKind.String) && !data.TryGetProperty(propertyName: "recalled", value: out _)) {
-                // The newest ids route; the oldest are forgotten past a bound, and answer from their records.
-                if ((operations.Count >= 1024) && !operations.ContainsKey(key: id.GetString()!)) { operations.Remove(key: operations.Keys.First()); }
-                operations[id.GetString()!] = worker;
+            if (data.TryGetProperty(propertyName: "operationId", value: out var id) && (id.ValueKind == JsonValueKind.String)) {
+                Route(id: id.GetString()!, worker: worker);
             }
             if (status == "started") {
                 if (data.TryGetProperty(propertyName: "processId", value: out var pid)) { owners[pid.ToString()] = worker; }
@@ -191,12 +197,28 @@ public static class OperatorMcpFront {
                     reached.TryGetProperty(propertyName: "attachmentId", value: out var attachment)) { owners[attachment.GetString()!] = worker; }
             }
         }
-        async Task InspectAsync() {
+        // A client may have lost even the operation id. Keep the same bounded discovery window after a build
+        // switch, including after the worker retires. The records themselves remain the source of the answers.
+        // Keep the entries as JSON so a newer worker's extra fields pass through an older front.
+        void Remember(Worker worker, JsonElement entries) {
+            static string Id(JsonElement entry) => entry.GetProperty(propertyName: "operationId").GetString()!;
+            static bool Pending(JsonElement entry) => (entry.GetProperty(propertyName: "status").GetString() == "pending");
+            static DateTimeOffset Ended(JsonElement entry) => (entry.TryGetProperty(propertyName: "endedUtc", value: out var time) ? time.GetDateTimeOffset() : default);
+
+            worker.Pending = [.. entries.EnumerateArray().Where(predicate: Pending)];
+            foreach (var entry in entries.EnumerateArray()) { Route(id: Id(entry: entry), worker: worker); }
+            recent = [.. entries.EnumerateArray().Where(predicate: static entry => !Pending(entry: entry))
+                .Concat(second: recent).DistinctBy(keySelector: Id, comparer: StringComparer.Ordinal)
+                .OrderByDescending(keySelector: Ended).Take(count: OperatorOperations.ListedEnded)];
+        }
+        async Task InspectAsync(Worker? listing = null) {
             KeyValuePair<string, Worker>[] previous;
 
             await gate.WaitAsync(cancellationToken: lifetime.Token).ConfigureAwait(continueOnCapturedContext: false);
             try {
-                previous = [.. workers.Where(predicate: entry => ((entry.Key != current) && (entry.Value.Calls == 0)))];
+                previous = [.. workers.Where(predicate: entry => ((listing is null)
+                    ? ((entry.Key != current) && (entry.Value.Calls == 0))
+                    : (entry.Value != listing)))];
                 foreach (var entry in previous) { entry.Value.Calls++; }
             } finally { gate.Release(); }
             foreach (var (version, worker) in previous) {
@@ -204,15 +226,16 @@ public static class OperatorMcpFront {
 
                 try {
                     // The backend accounts for starts admitted despite a lost/cancelled front response, and for
-                    // Worlds that have exited without a stop call. Inspect only superseded, otherwise idle workers.
-                    var result = await worker.Client.CallToolAsync("puck_worlds", cancellationToken: lifetime.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    // Worlds that have exited without a stop call. The sweep checks idle workers only. An explicit
+                    // listing also asks busy workers, whose puck_worlds never waits behind their long operations.
+                    var result = await Forward(worker: worker, call: () => worker.Client.CallToolAsync("puck_worlds", cancellationToken: lifetime.Token).AsTask()).ConfigureAwait(continueOnCapturedContext: false);
 
                     await gate.WaitAsync(cancellationToken: lifetime.Token).ConfigureAwait(continueOnCapturedContext: false);
                     try {
-                        if (result.StructuredContent is { } data) {
-                            // A worker lists only its own Worlds as started, and its pending starts.
+                        if ((result.StructuredContent is { } data) && (workers.GetValueOrDefault(key: version) == worker)) {
+                            // A worker lists only its own Worlds as started, and its own operations.
                             var owned = 0;
-                            var pending = data.GetProperty(propertyName: "operations");
+                            Remember(worker: worker, entries: data.GetProperty(propertyName: "operations"));
 
                             foreach (var key in owners.Where(predicate: entry => (entry.Value == worker)).Select(selector: entry => entry.Key).ToArray()) { owners.Remove(key: key); }
                             foreach (var world in data.GetProperty(propertyName: "worlds").EnumerateArray()) {
@@ -223,18 +246,11 @@ public static class OperatorMcpFront {
                                     owners[attachment.GetString()!] = worker;
                                 }
                             }
-                            var running = 0;
-
-                            foreach (var operation in pending.EnumerateArray()) {
-                                operations[operation.GetProperty(propertyName: "operationId").GetString()!] = worker;
-                                if (operation.GetProperty(propertyName: "status").GetString() == "pending") { running++; }
-                            }
-                            if ((current != version) && (worker.Calls == 1) && (owned == 0) && (running == 0)) {
+                            if ((listing is null) && (current != version) && (worker.Calls == 1) && (owned == 0) && (worker.Pending.Length == 0)) {
                                 // Every ended operation's answer stands in its record, which any worker reads, so the
                                 // routes to this one are dropped with it and nothing it ran is lost.
                                 retired = true;
-                                workers.Remove(key: version);
-                                foreach (var key in owners.Where(predicate: entry => (entry.Value == worker)).Select(selector: entry => entry.Key).ToArray()) { owners.Remove(key: key); }
+                                Detach(worker: worker);
                             }
                         }
                     } finally { gate.Release(); }
@@ -243,12 +259,7 @@ public static class OperatorMcpFront {
                     AdapterLog.Write(line: $"[mcp.worker] inspect {version}: {error.Message}");
                 } finally {
                     await gate.WaitAsync().ConfigureAwait(continueOnCapturedContext: false);
-                    try {
-                        worker.Calls--;
-                        if (retired) {
-                            foreach (var key in operations.Where(predicate: entry => (entry.Value == worker)).Select(selector: entry => entry.Key).ToArray()) { operations.Remove(key: key); }
-                        }
-                    } finally { gate.Release(); }
+                    try { worker.Calls--; } finally { gate.Release(); }
                     if (retired) {
                         try { await worker.Stop().ConfigureAwait(continueOnCapturedContext: false); }
                         catch (Exception error) { AdapterLog.Write(line: $"[mcp.worker] retire {version}: {error.Message}"); }
@@ -324,6 +335,9 @@ public static class OperatorMcpFront {
                             return Fault(text: await Failure(what: parameters.Name, why: error.Message, worker: worker).ConfigureAwait(continueOnCapturedContext: false));
                         }
 
+                        if ((parameters.Name == "puck_worlds") && (result.StructuredContent is not null)) {
+                            await InspectAsync(listing: worker).ConfigureAwait(continueOnCapturedContext: false);
+                        }
                         await gate.WaitAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
                         try {
                             Record(worker, result);
@@ -332,6 +346,12 @@ public static class OperatorMcpFront {
                             if ((parameters.Name == "puck_worlds") && (result.StructuredContent is { } data)) {
                                 var listed = JsonNode.Parse(data.GetRawText())!;
 
+                                Remember(worker: worker, entries: data.GetProperty(propertyName: "operations"));
+                                var combined = new JsonArray();
+                                foreach (var operation in workers.Values.SelectMany(selector: static backend => backend.Pending).Concat(second: recent)) {
+                                    combined.Add(item: JsonNode.Parse(json: operation.GetRawText()));
+                                }
+                                listed["operations"] = combined;
                                 foreach (var entry in listed["worlds"]!.AsArray()) {
                                     if (owners.ContainsKey(key: entry!["processId"]!.ToString())) { entry["started"] = true; }
                                 }

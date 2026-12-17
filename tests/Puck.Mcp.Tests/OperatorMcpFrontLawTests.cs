@@ -156,8 +156,14 @@ public sealed class OperatorMcpFrontLawTests {
                 await first.Entered.Task.WaitAsync(Guard, Token);
             }
             Volatile.Write(location: ref version, value: 2);
-            _ = await Call("puck_worlds");
+            var switched = await Call("puck_worlds");
             Assert.Equal(2, backends.Count);
+            if (first.Pending) {
+                // Even if the original answer was lost, the first listing after activation finds the id.
+                var operation = Assert.Single(switched.GetProperty("operations").EnumerateArray());
+                Assert.Equal("start-1", operation.GetProperty("operationId").GetString());
+                Assert.Equal("building", operation.GetProperty("stage").GetString());
+            }
             await Sweep();
             if (scenario != "idle") {
                 Assert.False(condition: first.Disposed.Task.IsCompleted);
@@ -169,6 +175,7 @@ public sealed class OperatorMcpFrontLawTests {
                     Assert.Equal("pending",(await Call(args: args, name: "puck_wait")).GetProperty(propertyName: "status").GetString());
                     Assert.Equal(2, first.Waits);
                     first.Owned = (scenario == "pending");
+                    first.Failed = (scenario == "failed-start");
                     first.Pending = false;
                     if (first.Owned) {
                         Assert.Equal("started", (await Call(args: args, name: "puck_wait")).GetProperty(propertyName: "status").GetString());
@@ -187,6 +194,12 @@ public sealed class OperatorMcpFrontLawTests {
             await first.Disposed.Task.WaitAsync(Guard, Token);
             Assert.False(condition: backends[1].Disposed.Task.IsCompleted);
             if (scenario == "failed-start") {
+                var listing = await front.CallToolAsync("puck_worlds", cancellationToken: Token);
+                var data = listing.StructuredContent!.Value;
+                Assert.True(JsonElement.DeepEquals(data, JsonElement.Parse(Assert.IsType<TextContentBlock>(Assert.Single(listing.Content)).Text)));
+                var operation = Assert.Single(data.GetProperty("operations").EnumerateArray());
+                Assert.Equal("start-1", operation.GetProperty("operationId").GetString());
+                Assert.Equal("refused", operation.GetProperty("status").GetString());
                 // A retired worker's operations answer from their records, which the current worker reads: the wait
                 // reaches it rather than a route to the disposed one.
                 Assert.Equal("refused", (await Call("puck_wait", new() { ["operationId"] = "start-1" })).GetProperty(propertyName: "status").GetString());
@@ -211,6 +224,7 @@ public sealed class OperatorMcpFrontLawTests {
 
         public volatile bool Owned;
         public volatile bool Pending;
+        public volatile bool Failed;
         public int Waits;
 
         public readonly TaskCompletionSource Entered = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
@@ -230,7 +244,8 @@ public sealed class OperatorMcpFrontLawTests {
                                 worlds = (Owned
                                     ? new object[] { new { processId = 123, attachmentId = "attachment-1", started = true }, new { processId = 7, attachmentId = "foreign" } }
                                     : [new { processId = 7, attachmentId = "foreign" }]),
-                                operations = (Pending ? new[] { new { operationId = "start-1", kind = "start", summary = "start", status = "pending", stage = "building", elapsedSeconds = 0 } } : []),
+                                operations = (Pending ? new object[] { new { operationId = "start-1", kind = "start", summary = "start", status = "pending", stage = "building", elapsedSeconds = 0 } }
+                                    : Failed ? [new { operationId = "start-1", kind = "start", summary = "start", status = "refused", elapsedSeconds = 5, endedUtc = DateTimeOffset.UnixEpoch }] : []),
                             }));
                         }
                         if (context.Params.Name == "puck_exec") {
