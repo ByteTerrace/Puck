@@ -50,6 +50,10 @@ public sealed class Win32XboxAcquisitionSource : IGamepadAcquisitionSource {
         m_diagnostics = diagnostics;
     }
 
+    /// <inheritdoc />
+    /// <remarks>XInput says nothing about a controller it does not read.</remarks>
+    public IReadOnlyList<GamepadNotice> Notices => [];
+
     private void CloseSlot(XInputGamepadConnection connection) {
         m_registry!.Unregister(connection: connection);
         connection.Dispose();

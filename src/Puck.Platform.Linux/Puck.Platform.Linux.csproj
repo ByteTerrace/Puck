@@ -10,6 +10,9 @@
         <ProjectReference Include="../Puck.Platform/Puck.Platform.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <InternalsVisibleTo Include="Puck.Platform.Linux.Tests" />
+    </ItemGroup>
+    <ItemGroup>
         <Using Include="Puck.Abstractions.Windowing" />
         <Using Include="Puck.Platform" />
     </ItemGroup>
