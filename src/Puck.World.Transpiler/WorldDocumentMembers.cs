@@ -345,7 +345,7 @@ internal static class WorldDocumentMembers {
             DiagnosticText.Compose(problem: $"'{key}' is not a member of {location} ({type.Name}) in this build's schema"),
             suggestion,
             " ",
-            DiagnosticText.Compose(problem: "If the member is new, this build of the compiler or the engine may be older than the document: rebuild the CLI and the engine from the same source and compile again")
+            DiagnosticText.Compose(problem: "If the member is new, this compiler may be older than the document. Run puck compile in the worktree that defines the member")
         );
     }
     private const int MaxListedMembers = 12;
