@@ -76,6 +76,12 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         "VK_KHR_present_id",
         "VK_KHR_present_wait",
     ];
+    /// <summary>The display's refresh cycle as the presentation engine shows the swapchain's frames
+    /// (<c>vkGetRefreshCycleDurationGOOGLE</c>, <see cref="Interop.VulkanSwapchain.RefreshCycleNanoseconds"/>): Gamescope's
+    /// WSI layer offers it on every surface it composes, a Steam Deck's included, where no window protocol tells a game
+    /// the panel's rate or Steam's frame limit. Enabled whenever a presenting device offers it; it adds nothing to a
+    /// present unless one chains its timing structure, which none does.</summary>
+    private const string DisplayTimingExtension = "VK_GOOGLE_display_timing";
 
     // The 0-based VkPhysicalDeviceFeatures flag index of shaderSampledImageArrayDynamicIndexing: an array of sampled
     // images or samplers may be indexed by a dynamically uniform value, as the SDF screen shading always indexes its
@@ -450,6 +456,15 @@ public sealed class VulkanLogicalDeviceFactory : IVulkanLogicalDeviceFactory {
         EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[present-timing] VK_KHR_present_wait/present_id {(presentTiming
             ? "ENABLED (closed-loop pacing)"
             : "unavailable (open-loop pacing)")}");
+
+        if (presents && m_physicalDeviceApi.HasDeviceExtension(
+            extensionName: DisplayTimingExtension,
+            instance: instance,
+            physicalDeviceHandle: physicalDeviceHandle
+        )) {
+            extensions.Add(item: DisplayTimingExtension);
+            EngineDiagnostics.For(source: "Puck.Vulkan")?.WriteLine(value: $"[present-timing] {DisplayTimingExtension} enabled: the swapchain reads the display's refresh cycle");
+        }
 
         AppendCapabilityFloorFeatures(
             featureStructureTypes: featureStructureTypes,

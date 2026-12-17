@@ -1,3 +1,4 @@
+using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 
 namespace Puck.Vulkan.Interop;
@@ -6,7 +7,7 @@ namespace Puck.Vulkan.Interop;
 /// Owns a native swapchain (<c>VkSwapchainKHR</c>) handle, along with the image format and extent it was
 /// created with, and destroys it when disposed.
 /// </summary>
-public sealed class VulkanSwapchain : IDisposable {
+public sealed unsafe class VulkanSwapchain : IDisposable {
     private readonly IVulkanSwapchainApi m_swapchainApi;
 
     private bool m_disposed;
@@ -64,6 +65,22 @@ public sealed class VulkanSwapchain : IDisposable {
         m_swapchainApi = swapchainApi;
     }
 
+    /// <summary>Returns the display's refresh cycle as the presentation engine shows this swapchain's frames
+    /// (<c>vkGetRefreshCycleDurationGOOGLE</c>): under Gamescope the panel's live cycle, or the cycle of Steam's frame
+    /// limit while one is set. Zero when the device was created without <c>VK_GOOGLE_display_timing</c>, the swapchain
+    /// is disposed, or the call fails. Never waits.</summary>
+    /// <returns>The cycle, in nanoseconds, or zero.</returns>
+    public ulong RefreshCycleNanoseconds() {
+        var refreshCycle = Device.GetRefreshCycleDurationGoogle;
+
+        if ((refreshCycle is null) || (Handle == 0)) {
+            return 0UL;
+        }
+
+        var nanoseconds = 0UL;
+
+        return ((refreshCycle(Device.Handle, Handle, &nanoseconds) == VkResult.Success) ? nanoseconds : 0UL);
+    }
     /// <summary>Destroys the owned swapchain handle. Safe to call more than once.</summary>
     public void Dispose() {
         if (m_disposed) {

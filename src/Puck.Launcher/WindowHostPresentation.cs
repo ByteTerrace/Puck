@@ -271,7 +271,9 @@ public sealed class WindowHostPresentation {
                 var frequency = m_time.TimestampFrequency;
                 // Display-aware presentation pacing. Active signal timing and explicit VRR capabilities are independent
                 // facts. Refresh the signal and range when the window reports a display or topology change.
-                var displayTimingInfo = (window as IDisplayTimingInfo);
+                // The window knows its monitor's signal on Windows; under Gamescope only the presenter's presentation
+                // engine knows the panel's (DisplayTimingSources).
+                var displayTimingInfo = DisplayTimingSources.Of(presenter: m_presenter, window: window);
                 var displayTiming = (displayTimingInfo?.QueryDisplayTiming() ?? DisplayTimingSnapshot.Unknown);
                 var displayConfigurationVersion = (displayTimingInfo?.DisplayConfigurationVersion ?? 0UL);
                 const int DisplayTimingRetryLimit = 8;
