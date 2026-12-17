@@ -254,6 +254,14 @@
               "Aliases": []
             },
             {
+              "Name": "--bake-places",
+              "Description": "Stand the baking boots at only the world\u0027s first this many spawn points, where a start begins; a player\u0027s machine bakes what the others show. 0, every spawn point.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "0",
+              "Aliases": []
+            },
+            {
               "Name": "--direct3d-agility",
               "Description": "Ship Microsoft\u0027s Direct3D 12 Agility SDK runtime in the engine\u0027s D3D12/ folder, so its Direct3D 12 devices come from that runtime rather than the operating system\u0027s. An opt-in vendor package: its licence asks the distributor to bind end users to terms protecting Microsoft and to indemnify it (docs/decisions/runtime-and-delivery.md, vendor binaries). Omitted, the build carries no Microsoft binary.",
               "Max": 1,
@@ -1376,6 +1384,22 @@
               "Multiple": true
             },
             {
+              "Name": "--backend",
+              "Description": "The backends whose meshes are baked here: directx, vulkan. Absent, both. A platform whose backend is not baked ships no meshes, and its players bake them.",
+              "Min": 1,
+              "Max": 100000,
+              "Aliases": [],
+              "Multiple": true
+            },
+            {
+              "Name": "--bake-places",
+              "Description": "Stand the baking boots at only the world\u0027s first this many spawn points, where a start begins; a player\u0027s machine bakes what the others show. 0, every spawn point.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "0",
+              "Aliases": []
+            },
+            {
               "Name": "--bake-seconds",
               "Description": "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.",
               "Min": 1,
@@ -1653,7 +1677,7 @@
         {
           "Name": "serve",
           "Description": "Serve a channel tree (release channels, cache sets, an official tree) over HTTP until Ctrl\u002BC: to this machine, or with --lan to the machines on its network.",
-          "Detail": "Serves every file under \u003Ctree\u003E by its path (a channel or builds manifest.json, and every object under\nobjects/sha256/...), answering requests concurrently and byte ranges, so an interrupted download goes on where\nit stopped. For each signed release it also serves \u003Cchannel\u003E/, a page with one download for each platform: the\ninstaller on Windows, and a desktop entry that fetches it on a Steam Deck or another Linux desktop. Opened, each\ninstalls this channel with nothing to type, trusting the root key the download names, as a test channel\u0027s. A\ntester can type one line instead, which is printed too. Content-Type comes from an enclosing\nofficial manifest\u0027s own per-object contentType when one names the object, application/octet-stream otherwise;\nCache-Control is immutable for an object, max-age=60 for the rest. CORS is permissive\n(Access-Control-Allow-Origin: *).\n\nExit codes: 0 stopped; 2 the tree does not exist, --lan found no network, or the port cannot be listened on.",
+          "Detail": "Serves every file under \u003Ctree\u003E by its path (a channel or builds manifest.json, and every object under\nobjects/sha256/...), answering requests concurrently and byte ranges, so an interrupted download goes on where\nit stopped. For each signed release it also serves \u003Cchannel\u003E/, a page with one download for each platform: the\ninstaller for Windows and the installer for a Steam Deck or another Linux desktop. Opened, each\ninstalls this channel with nothing to type, trusting the root key the download names, as a test channel\u0027s. A\ntester can type one line instead, which is printed too. Content-Type comes from an enclosing\nofficial manifest\u0027s own per-object contentType when one names the object, application/octet-stream otherwise;\nCache-Control is immutable for an object, max-age=60 for the rest. CORS is permissive\n(Access-Control-Allow-Origin: *).\n\nExit codes: 0 stopped; 2 the tree does not exist, --lan found no network, or the port cannot be listened on.",
           "Runs": true,
           "Aliases": [],
           "Arguments": [],
