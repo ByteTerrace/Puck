@@ -22,6 +22,8 @@ internal sealed class FakeLinux : ILinuxGamepadSystem {
     public Dictionary<string, (string Text, long Stamp)> Files { get; } = [];
     public List<LinuxHidNode> Hid { get; } = [];
     public List<LinuxPowerNode> Power { get; } = [];
+    public bool RefuseOpen { get; set; }
+    public bool RefuseWrite { get; set; }
     public List<(string Path, FakeEvdevDevice Device)> OpenedEvents { get; } = [];
     public List<(string Path, TestHidDevice Device)> OpenedHid { get; } = [];
     public int Scans { get; private set; }
@@ -50,8 +52,15 @@ internal sealed class FakeLinux : ILinuxGamepadSystem {
     }
 
     public string? FindSteamSettings(string steamDirectory) => (Files.ContainsKey(key: SettingsPath) ? SettingsPath : null);
-    public IEvdevDevice? OpenEvent(EventGamepad pad) {
+    public IEvdevDevice? OpenEvent(EventGamepad pad, out int error) {
         lock (m_gate) {
+            if (RefuseOpen || (RefuseWrite && pad.MayWrite)) {
+                error = 13;
+
+                return null;
+            }
+
+            error = 0;
             var device = new FakeEvdevDevice(canRumble: (pad.MayWrite && pad.Node.OffersRumble && pad.Node.Access.HasFlag(flag: NodeAccess.Write)), node: pad.Node);
 
             OpenedEvents.Add(item: (pad.Node.Path, device));
@@ -59,8 +68,15 @@ internal sealed class FakeLinux : ILinuxGamepadSystem {
             return device;
         }
     }
-    public IHidDevice? OpenHid(NativeGamepad pad, GamepadNodeLease lease) {
+    public IHidDevice? OpenHid(NativeGamepad pad, GamepadNodeLease lease, out int error) {
         lock (m_gate) {
+            if (RefuseOpen) {
+                error = 13;
+
+                return null;
+            }
+
+            error = 0;
             var caps = pad.Node.Collections[pad.Collection];
             var device = new TestHidDevice {
                 DevicePath = LinuxGamepadDirectory.DevicePath(pad: pad),
@@ -181,6 +197,7 @@ internal sealed class FakeEvdevDevice : IEvdevDevice {
     }
 
     public bool CanRumble { get; }
+    public bool RejectRumble { get; set; }
     public bool IsDisposed { get; private set; }
     public List<(ushort Strong, ushort Weak, ushort Milliseconds)> Rumbles { get; } = [];
     public SemaphoreSlim Rumbled { get; } = new(initialCount: 0);
@@ -219,7 +236,7 @@ internal sealed class FakeEvdevDevice : IEvdevDevice {
         Rumbles.Add(item: (strong, weak, milliseconds));
         _ = Rumbled.Release();
 
-        return CanRumble;
+        return (CanRumble && !RejectRumble);
     }
 
     /// <summary>Moves the device without telling the reader, as events lost to a full buffer do.</summary>

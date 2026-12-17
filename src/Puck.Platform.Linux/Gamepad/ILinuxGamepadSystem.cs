@@ -26,12 +26,14 @@ internal interface ILinuxGamepadSystem {
     /// <summary>Opens a <c>hidraw</c> node's collection.</summary>
     /// <param name="pad">The controller.</param>
     /// <param name="lease">What the engine may do with it, for as long as it may.</param>
+    /// <param name="error">The system error on failure, zero on success.</param>
     /// <returns>The device, or <see langword="null"/> if it cannot be opened now.</returns>
-    IHidDevice? OpenHid(NativeGamepad pad, GamepadNodeLease lease);
+    IHidDevice? OpenHid(NativeGamepad pad, GamepadNodeLease lease, out int error);
     /// <summary>Opens an evdev node.</summary>
     /// <param name="pad">The controller.</param>
+    /// <param name="error">The system error on failure, zero on success.</param>
     /// <returns>The device, or <see langword="null"/> if it cannot be opened now.</returns>
-    IEvdevDevice? OpenEvent(EventGamepad pad);
+    IEvdevDevice? OpenEvent(EventGamepad pad, out int error);
     /// <summary>Lists the battery nodes, which can appear after the input nodes without a change in /dev.</summary>
     IReadOnlyList<LinuxPowerNode> Batteries();
     /// <summary>Reads a kernel battery.</summary>

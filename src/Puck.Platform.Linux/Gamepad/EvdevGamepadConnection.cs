@@ -36,6 +36,7 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
     private GamepadState m_latest = GamepadState.Neutral;
     private volatile SteamDeckMotionLink? m_motion;
     private bool m_outputStarted;
+    private bool m_rumbleFailed;
     private ulong m_sequence;
 
     /// <summary>Creates a connection over an opened node. It reads nothing until <see cref="Start"/>.</summary>
@@ -353,11 +354,17 @@ internal sealed class EvdevGamepadConnection : IGamepadConnection {
         var high = ((effect.DurationMilliseconds == 0u) ? 0f : GamepadNormalization.NormalizeIntensity(intensity: effect.HighFrequency));
         var milliseconds = ((ushort)Math.Min(val1: effect.DurationMilliseconds, val2: MaximumRumbleMilliseconds));
 
-        _ = m_device.TryRumble(
+        var played = m_device.TryRumble(
             milliseconds: milliseconds,
             strong: ((ushort)(low * ushort.MaxValue)),
             weak: ((ushort)(high * ushort.MaxValue))
         );
+
+        if (!played && !m_rumbleFailed) {
+            m_diagnostics?.Invoke(obj: $"[gamepad] {Name} on {Key} refused rumble during force-feedback upload or playback");
+        }
+
+        m_rumbleFailed = !played;
 
         return (((low > 0f) || (high > 0f))
             ? m_time.TimestampAfter(milliseconds: milliseconds)

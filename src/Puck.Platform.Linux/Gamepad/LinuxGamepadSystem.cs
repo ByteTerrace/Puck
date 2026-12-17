@@ -1,4 +1,5 @@
 using System.Globalization;
+using System.Runtime.InteropServices;
 using Puck.Input.Devices;
 using Puck.Input.Hid;
 using Puck.Platform.Linux.Hid;
@@ -38,18 +39,21 @@ internal sealed class LinuxGamepadSystem(TimeProvider timeProvider) : ILinuxGame
         }
     }
     /// <inheritdoc />
-    public IEvdevDevice? OpenEvent(EventGamepad pad) => LinuxEvdevDevice.Open(
-        loop: m_loop,
-        mayWrite: pad.MayWrite,
-        node: pad.Node
-    );
+    public IEvdevDevice? OpenEvent(EventGamepad pad, out int error) {
+        var device = LinuxEvdevDevice.Open(loop: m_loop, mayWrite: pad.MayWrite, node: pad.Node);
+
+        error = ((device is null) ? Marshal.GetLastPInvokeError() : 0);
+
+        return device;
+    }
     /// <inheritdoc />
-    public IHidDevice? OpenHid(NativeGamepad pad, GamepadNodeLease lease) => LinuxHidDevice.Open(
-        lease: lease,
-        loop: m_loop,
-        pad: pad,
-        timeProvider: timeProvider
-    );
+    public IHidDevice? OpenHid(NativeGamepad pad, GamepadNodeLease lease, out int error) {
+        var device = LinuxHidDevice.Open(lease: lease, loop: m_loop, pad: pad, timeProvider: timeProvider);
+
+        error = ((device is null) ? Marshal.GetLastPInvokeError() : 0);
+
+        return device;
+    }
     /// <inheritdoc />
     public IReadOnlyList<LinuxPowerNode> Batteries() => [.. Entries(directory: PowerClass)
         .Select(selector: static path => new LinuxPowerNode(Device: LinuxDeviceKey.FromSysfsPath(sysfsPath: path), Path: path))];

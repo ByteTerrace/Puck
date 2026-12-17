@@ -138,8 +138,10 @@ power then its accessories when it reports them: `battery N%`, `charging N%`,
 gamepad goes by its family, or by its product name when it has none. A
 controller that is present but not read, or read with something missing, follows
 the devices with the reason. Controller diagnostics use `[gamepad]` or
-`[gameinput]` lines on stderr; on Linux they name the node each controller is
-read from. Bindings are data in `Puck.World`; they are not hard-coded in
+`[gameinput]` lines on stderr. On Linux they name the selected node and report
+open failures with the system error number. If the kernel refuses a writable
+evdev open, the engine tries again for input alone. A driver that advertises
+rumble but refuses an effect is logged too. Bindings are data in `Puck.World`; they are not hard-coded in
 this project.
 
 `--devices none` opens no pad and drops the window's keyboard and mouse events

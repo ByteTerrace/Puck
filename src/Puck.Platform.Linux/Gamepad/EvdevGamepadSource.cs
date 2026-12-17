@@ -74,8 +74,7 @@ internal sealed class EvdevGamepadSource : IGamepadAcquisitionSource {
         connection.Dispose();
     }
     private void Open(IGamepadConnectionRegistry registry, EventGamepad pad) {
-        // Gone, or its permissions moved, since the plan: the next plan says which.
-        if (m_system.OpenEvent(pad: pad) is not { } device) {
+        if (m_directory.OpenEvent(pad: pad) is not { } device) {
             return;
         }
 

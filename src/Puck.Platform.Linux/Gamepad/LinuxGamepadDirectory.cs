@@ -16,6 +16,7 @@ internal sealed class LinuxGamepadDirectory {
     public const int SettleMilliseconds = 2000;
 
     private readonly Action<string>? m_diagnostics;
+    private readonly Dictionary<string, (int Error, bool ReadOnly)> m_openErrors = [];
     private readonly Dictionary<string, long> m_firstSeen = [];
     private readonly Lock m_gate = new();
     private readonly Dictionary<string, (NativeGamepad Pad, GamepadNodeLease Lease)> m_leases = [];
@@ -106,6 +107,29 @@ internal sealed class LinuxGamepadDirectory {
 
         return plan;
     }
+    /// <summary>Opens an evdev controller, retaining input when a writable open fails.</summary>
+    public IEvdevDevice? OpenEvent(EventGamepad pad) {
+        lock (m_gate) {
+            if (!m_plan.Events.Contains(value: pad)) {
+                return null;
+            }
+
+            var device = m_system.OpenEvent(pad: pad, error: out var error);
+            var node = pad.Node;
+
+            if ((device is null) && pad.MayWrite && node.OffersRumble && node.Access.HasFlag(flag: NodeAccess.Write)) {
+                device = m_system.OpenEvent(pad: pad with { MayWrite = false }, error: out var readError);
+
+                if (device is null) {
+                    error = readError;
+                }
+            }
+
+            ReportOpen(name: pad.Name, path: node.Path, error: error, readOnly: (device is not null));
+
+            return device;
+        }
+    }
     /// <summary>Opens a controller the current plan reads natively.</summary>
     /// <param name="devicePath">The controller's <see cref="DevicePath"/>.</param>
     /// <returns>The device, or <see langword="null"/> if the plan no longer has it or it cannot be opened now.</returns>
@@ -142,7 +166,9 @@ internal sealed class LinuxGamepadDirectory {
 
     private IHidDevice? Open(NativeGamepad pad) {
         var lease = new GamepadNodeLease(scope: pad.Scope);
-        var device = m_system.OpenHid(lease: lease, pad: pad);
+        var device = m_system.OpenHid(lease: lease, pad: pad, error: out var error);
+
+        ReportOpen(name: pad.Node.Name, path: pad.Node.Path, error: error, readOnly: false);
 
         if (device is not null) {
             if (m_leases.TryGetValue(key: pad.Node.Path, value: out var previous)) {
@@ -153,6 +179,16 @@ internal sealed class LinuxGamepadDirectory {
         }
 
         return device;
+    }
+    private void ReportOpen(string name, string path, int error, bool readOnly) {
+        if (error == 0) {
+            _ = m_openErrors.Remove(key: path);
+        } else if (m_openErrors.GetValueOrDefault(key: path) != (error, readOnly)) {
+            m_openErrors[path] = (error, readOnly);
+            var failure = (readOnly ? "has no rumble: cannot write" : "cannot open");
+
+            m_diagnostics?.Invoke(obj: $"[gamepad] {name} {failure} {path} (errno {error})");
+        }
     }
     // A node the plan now reads another way, or not at all, is let go of: its reads end, and nothing the old owner still
     // sends reaches the controller.

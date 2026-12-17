@@ -531,6 +531,38 @@ public sealed class GamepadLifecycleLawTests {
         Assert.Contains(collection: said, filter: static line => line.Contains(value: "Some Flight Stick is not read"));
     }
     [Fact]
+    public async Task When_open_disagrees_with_permissions_the_log_says_why_and_input_recovers() {
+        var linux = DeckUnderSteam();
+
+        linux.RefuseOpen = true;
+        using var machine = new Machine(linux: linux, steam: Nodes.LaunchedBySteam());
+
+        await machine.UntilAsync(condition: () => machine.HasSaid(text: "cannot open /dev/input/event10"), what: "the failed open");
+        linux.RefuseWrite = true;
+        linux.RefuseOpen = false;
+        await machine.UntilAsync(condition: () => (machine.Names() == "SteamDeck"), what: "read-only recovery");
+        Assert.True(condition: machine.HasSaid(text: "cannot write /dev/input/event10"));
+        Assert.False(condition: linux.Event(path: "/dev/input/event10").CanRumble);
+    }
+    [Fact]
+    public async Task A_driver_refusing_rumble_says_so_without_losing_input() {
+        var linux = new FakeLinux();
+
+        linux.Events.Add(item: Nodes.XboxWired());
+        using var machine = new Machine(linux: linux, steam: Nodes.FromATerminal());
+
+        await machine.UntilAsync(condition: () => (machine.Names() == "XboxSeries"), what: "the pad");
+        var pad = linux.Event(path: "/dev/input/event41");
+
+        pad.RejectRumble = true;
+        Assert.True(condition: machine.Manager.TryGetOutput(deviceId: machine.Manager.ConnectedDevices()[0], output: out var output));
+        Assert.True(condition: output.Rumble(effect: new RumbleEffect(DurationMilliseconds: 80u, HighFrequency: 0f, LowFrequency: 1f)));
+        Assert.True(condition: await pad.Rumbled.WaitAsync(cancellationToken: TestContext.Current.CancellationToken, timeout: Laws.Patience));
+        await pad.SendAsync((EvdevCodes.TypeKey, EvdevCodes.ButtonSouth, 1));
+        Assert.Equal(expected: GamepadButtons.ButtonSouth, actual: machine.Only().Latest.Buttons);
+        await Laws.UntilAsync(condition: () => machine.HasSaid(text: "/dev/input/event41 refused rumble"), what: "the rumble diagnostic");
+    }
+    [Fact]
     public async Task Rumble_stops_when_its_time_is_up() {
         var linux = new FakeLinux();
 
