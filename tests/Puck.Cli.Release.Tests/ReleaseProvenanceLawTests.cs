@@ -18,6 +18,9 @@ public sealed class ReleaseProvenanceLawTests {
         _ = checkout.Commit(message: "the sticks move the camera");
         _ = checkout.Git("checkout", "--quiet", "main");
         _ = checkout.Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", "--quiet", "--no-ff", "-m", "Merge branch 'controls' into main", "controls");
+        // A commit to the documentation alone changes no release, so a release made without it is not behind.
+        checkout.Write(name: "docs/guide.md", text: "how to play");
+        _ = checkout.Commit(message: "say how to play");
         _ = checkout.Git("checkout", "--quiet", "lane");
 
         Assert.True(condition: ReleaseProvenance.TryRead(baseBranch: "main", provenance: out var behind, repository: checkout.Root, why: out var why), userMessage: why);
