@@ -1,7 +1,7 @@
 using Puck.SdfVm;
 using Xunit;
 
-namespace Puck.World.Presentation.Tests;
+namespace Puck.World.Tests;
 
 /// <summary>Laws for <see cref="WorldWaitWords"/>: a residency's wait in a player's words, with how far it has come. The
 /// Deck's first run told its player nothing for minutes.</summary>
