@@ -93,6 +93,33 @@ public sealed class WorldFolderTrustBootLawTests {
         });
     }
     [Theory]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(true, true)]
+    public void TheTwoLiveImagePermissionsAreIndependent(bool camera, bool desktop) {
+        var services = new ServiceCollection();
+        services.AddWorldAuthoritativeCore(liveCapture: new WorldFolderTrust.LiveCapture(Camera: camera, Desktop: desktop), scenario: false);
+        using var provider = services.BuildServiceProvider();
+
+        Assert.Equal(actual: (provider.GetRequiredService<ICameraCaptureService>() is not NullCameraCaptureService), expected: (camera && OperatingSystem.IsWindows()));
+        Assert.Equal(actual: (provider.GetRequiredService<INativeImageCaptureService>() is not NullNativeImageCaptureService), expected: (desktop && OperatingSystem.IsWindows()));
+    }
+    [Theory]
+    [InlineData("camera", "--allow-camera")]
+    [InlineData("capture", "--allow-desktop-capture")]
+    public void AnUnapprovedScreenNamesTheLaunchOption(string producer, string option) {
+        using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-live-screens-");
+        var definition = Document(listen: null);
+        var source = ((producer == WorldImageProducerSettings.CameraId)
+            ? WorldImageProducerSettings.SourceOf(id: producer, settings: new WorldCameraSettings())
+            : WorldImageProducerSettings.SourceOf(id: producer, settings: new WorldCaptureSettings(Profile: WorldFeedProfile.Default, MonitorIndex: 0)));
+        var screen = definition.Screens[0] with { Source = source };
+
+        Boot(definition: definition with { ScreensRaw = [screen] }, files: files, inspect: services => {
+            Assert.Contains(actualString: Answer(line: "world.status", services: services), expectedSubstring: option);
+        }, path: files.PathOf(name: "world.json"));
+    }
+    [Theory]
     [InlineData(true)]
     [InlineData(false)]
     public void AFullscreenRequestCannotHideTheOnlyAccountWarning(bool readOnly) {
@@ -105,7 +132,7 @@ public sealed class WorldFolderTrustBootLawTests {
 
         services.AddSingleton(implementationInstance: settings);
         services.AddSingleton(implementationInstance: new WorldDefinitionSource(Definition: definition, SourcePath: files.PathOf(name: "world.json")));
-        services.AddSingleton(implementationInstance: new WorldHostNotices(account: account, settings: settings));
+        services.AddSingleton(implementationInstance: new WorldHostNotices(account: account, liveCapture: default, screens: [], settings: settings));
         services.AddWorldPresentation(hostsOnDirectX: OperatingSystem.IsWindows(), physicalDevices: false);
         using var provider = services.BuildServiceProvider();
         var window = provider.GetRequiredService<IOptions<NativeWindowOptions>>().Value;
@@ -174,7 +201,7 @@ public sealed class WorldFolderTrustBootLawTests {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-toast-");
         var definition = Document(listen: Asked);
         using var account = new WorldOwnedWorlds(directory: files.PathOf(name: "owned-worlds"), machineId: Guid.NewGuid(), template: definition);
-        var notices = new WorldHostNotices(account: account, settings: Settings(allowedListen: null, host: definition.Host));
+        var notices = new WorldHostNotices(account: account, liveCapture: default, screens: [], settings: Settings(allowedListen: null, host: definition.Host));
         var readiness = new Readiness();
         var toasts = new OverlayToastStore();
 

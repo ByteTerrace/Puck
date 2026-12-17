@@ -25,6 +25,17 @@ public sealed class WorldFolderTrust {
     /// <summary>The directory native extensions install under, one subdirectory each.</summary>
     public const string ExtensionsDirectoryName = "extensions";
 
+    /// <summary>Live image sources the person enabled for this run. Neither a document, a live edit nor a
+    /// seat's control of a screen grants access. The default value gives the host no device backends.</summary>
+    /// <param name="Camera">Whether to enumerate and open physical cameras.</param>
+    /// <param name="Desktop">Whether to capture windows and monitors.</param>
+    public readonly record struct LiveCapture(bool Camera, bool Desktop) {
+        /// <summary>Gets the refusal for camera sources, or null when allowed.</summary>
+        public string? CameraRefusal => (Camera ? null : "camera access is off. To allow it for this run, start with --allow-camera");
+        /// <summary>Gets the refusal for window and monitor sources, or null when allowed.</summary>
+        public string? DesktopRefusal => (Desktop ? null : "window and monitor capture is off. To allow it for this run, start with --allow-desktop-capture");
+    }
+
     private readonly string m_engineDirectory;
     private readonly string m_enrolments;
     private readonly string m_ownWorlds;

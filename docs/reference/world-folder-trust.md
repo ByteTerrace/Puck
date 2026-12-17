@@ -13,6 +13,8 @@ how to allow it.
 | Load native [extensions](extensions.md) | They are installed beside the engine, in the checkout it was built in, or in a folder named with `--extensions-dir`. The CLI adds the enrolled checkout it is run in. | They are not looked for. The current directory is never searched for its own sake. |
 | Have its Rust guests built | Its `wasm/` is at the top of an [enrolled checkout](#enrolled-checkouts). | A module file that is there is the module. Without one, a cached product of exactly those sources is used, or the load is refused. No build script runs. |
 | Listen for network connections | The person passed `--listen <ip:port>`, or the silo document's row names `listen`. | The world runs without it. Standard error, `world.status` and `world.peers` give the endpoint it asked for and what to write to allow it. |
+| Use physical cameras | The person passed `--allow-camera`. | No physical camera is enumerated or opened. |
+| Capture windows or monitors | The person passed `--allow-desktop-capture`. | No desktop image is acquired. |
 | Be written to by a save | The file is in the person's own folder or a checkout. | A file of an installed release is refused before anything is written, an import included, with the place the person's own copy would go. |
 
 A document's `host.listen` is therefore a request. `world.save`,
@@ -65,8 +67,7 @@ checkout, so the CLI records the checkout it came from, and names the checkout's
 
 - A folder that is a whole Puck checkout. `puck` run inside one builds and runs
   that checkout's own CLI, as `dotnet build` there would.
-- A document can read any other file of this machine by its full path, and can
-  show the camera or a window as a screen source.
+- A document can read other local files by their full paths.
 - A world with a signing identity dials the authorities its documents name.
 
 ## An account in use

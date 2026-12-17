@@ -197,8 +197,9 @@ public static class WorldBootComposition {
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="scenario">Whether the process hosts an isolated deterministic scenario.</param>
+    /// <param name="liveCapture">The live image sources allowed by the launch options.</param>
     /// <returns>The same service collection, for chaining.</returns>
-    public static IServiceCollection AddWorldAuthoritativeCore(this IServiceCollection services, bool scenario = false) {
+    public static IServiceCollection AddWorldAuthoritativeCore(this IServiceCollection services, WorldFolderTrust.LiveCapture liveCapture, bool scenario) {
         ArgumentNullException.ThrowIfNull(argument: services);
         Puck.Memory.PuckMemoryServiceRegistration.AddPuckAllocator(services: services);
 
@@ -480,13 +481,10 @@ public static class WorldBootComposition {
         // What the world.rates levers held: the bodies, views, screens and far cascades that updated less often.
         services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderSettings>().RateCounts);
 
-        // The live-content platform seams the screen binder pulls CPU pixels through: the webcam (Media Foundation
-        // on Windows, the CPU tier) and compositor-owned desktop-window capture. Registered here (not presentation)
-        // because WorldScreenBinder's constructor needs them regardless of boot shape — see below. Puck.World
-        // references both Puck.Platform.Windows and Puck.Platform.Linux directly (it stays one universal build, per
-        // AGENTS.md rule 3), so this OperatingSystem.IsWindows() branch is the one composition-time choice between
-        // them; it is not a falsifier target itself — that property belongs to Puck.Launcher.Linux/.Headless, which
-        // touch neither package.
+        // Both platforms TryAdd their backends. Supply the inert ones first so even discovery, a late rebind,
+        // a probe and a HUD source can only reach devices the person allowed at launch.
+        if (!liveCapture.Camera) { services.AddSingleton<ICameraCaptureService, NullCameraCaptureService>(); }
+        if (!liveCapture.Desktop) { services.AddSingleton<INativeImageCaptureService, NullNativeImageCaptureService>(); }
         if (OperatingSystem.IsWindows()) {
             services.AddWindowsCameraCapture();
         } else {
@@ -1398,7 +1396,7 @@ public static class WorldBootComposition {
         // The authoritative core registers in every shape; the GPU host, render root, overlays, audio device,
         // screens/machines, gamepads, and editor register only when presentation is composed. WorldPostBuildWiring
         // holds the shared every-shape wiring that runs once the container is built.
-        services.AddWorldAuthoritativeCore(scenario: inputs.Scenario);
+        services.AddWorldAuthoritativeCore(liveCapture: inputs.LiveCapture, scenario: inputs.Scenario);
         if (inputs.Scenario || inputs.ConnectionSubject is not null) {
             object[] arguments = inputs.ConnectionSubject is { } connectionSubject
                 ? [connectionSubject, inputs.Scenario]

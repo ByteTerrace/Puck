@@ -1,16 +1,19 @@
+using Puck.Abstractions;
 using Puck.Overlays;
 using Puck.World.Server;
 
 namespace Puck.World;
 
 /// <summary>What this run withholds from the person or from the world, for as long as it runs: an account another engine
-/// holds, so nothing done to a character is kept, and a network listener the world asked for that no one allowed. Each is
+/// holds, a network listener or live images the world asked for that no one allowed. Each is
 /// a sentence that says what to do about it, short enough that a toast shows it whole
 /// (<see cref="ToastWriter.MaxMessageLines"/> lines). The one list is what standard error, the window, <c>world.status</c> and the
 /// control attachment all state, so no surface knows something another leaves out.</summary>
 /// <param name="account">The account this run opened.</param>
 /// <param name="settings">The resolved host settings.</param>
-public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings settings) {
+/// <param name="liveCapture">The live images allowed by the launch options.</param>
+/// <param name="screens">The screens declared at startup.</param>
+public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings settings, WorldFolderTrust.LiveCapture liveCapture, IReadOnlyList<WorldScreen> screens) {
     private bool m_raised;
 
     /// <summary>What a window's title carries while the account is read-only, beside the world's own title.</summary>
@@ -22,7 +25,16 @@ public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings
         : null);
     /// <summary>Gets every notice, the one about the person's own progress last, where a surface showing one at a time
     /// leaves it standing.</summary>
-    public IReadOnlyList<string> Lines => [.. new[] { settings.ListenWithheld, Account }.OfType<string>()];
+    public IReadOnlyList<string> Lines => [.. new[] { settings.ListenWithheld, m_camera, m_desktop, Account }.OfType<string>()];
+
+    private readonly string? m_camera = ScreenNotice(screens: screens, producer: WorldImageProducerSettings.CameraId, refusal: liveCapture.CameraRefusal);
+    private readonly string? m_desktop = ScreenNotice(screens: screens, producer: WorldImageProducerSettings.CaptureId, refusal: liveCapture.DesktopRefusal);
+
+    private static string? ScreenNotice(IReadOnlyList<WorldScreen> screens, string producer, string? refusal) =>
+        (((refusal is not null) && screens.Any(predicate: screen =>
+            ((screen.Source is WorldScreenSource.Producer source) && (source.Id == producer))))
+            ? $"[screen.source: {refusal}]"
+            : null);
 
     /// <summary>Raises each notice as a toast, once, on the first call that finds the world on screen. A toast is held for
     /// seconds of presented time, which a starting window spends on frames that show nothing yet. Call it on the host pump

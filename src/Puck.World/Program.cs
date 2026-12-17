@@ -289,12 +289,20 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     };
 
     devicesOption.AcceptOnlyFromAmong(values: ["all", "none"]);
+    var allowCameraOption = new Option<bool>(name: "--allow-camera") {
+        Description = "Allow this run to enumerate and open physical cameras for live image sources.",
+    };
+    var allowDesktopOption = new Option<bool>(name: "--allow-desktop-capture") {
+        Description = "Allow this run to capture windows and whole monitors for live image sources.",
+    };
     // A developer diagnostic, never world-authored: native heap misuse otherwise faults later, inside the allocator, on
     // whichever thread next allocates.
     var debugAllocatorOption = new Option<bool>(name: "--debug-allocator") {
         Description = "Guard every native block the engine allocates (GuardedAllocator): a double free, a write past a block's end, a free of a foreign pointer and a write into a freed block (held poisoned in a 1 GiB quarantine) end the process with [memory.guard] naming the block and the stack that freed it. Costs a stack walk per free.",
     };
     var launchCommand = new RootCommand(description: "Puck World") {
+        allowCameraOption,
+        allowDesktopOption,
         backendOption,
         debugAllocatorOption,
         connectOption,
@@ -864,6 +872,10 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     ) {
         CaptureDirectory = parseResult.GetValue(option: captureDirOption),
         CaptureTool = captureTool,
+        LiveCapture = new WorldFolderTrust.LiveCapture(
+            Camera: parseResult.GetValue(option: allowCameraOption),
+            Desktop: parseResult.GetValue(option: allowDesktopOption)
+        ),
         ConnectAuthority = connectAuthority,
         ConnectEndpoint = connectTarget,
         ConnectionSubject = connectionSubject,

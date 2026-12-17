@@ -9,7 +9,16 @@ internal static class WorldOwnedWorldRegistration {
     /// <summary>Registers the owned-world directory and its live identity views.</summary>
     public static IServiceCollection AddWorldOwnedWorlds(this IServiceCollection services) {
         ArgumentNullException.ThrowIfNull(argument: services);
-        services.AddSingleton<WorldHostNotices>();
+        services.AddSingleton(implementationFactory: static sp => {
+            var boot = sp.GetRequiredService<WorldBootInputs>();
+
+            return new WorldHostNotices(
+                account: sp.GetRequiredService<WorldOwnedWorlds>(),
+                liveCapture: boot.LiveCapture,
+                screens: boot.Source.Definition.Screens,
+                settings: boot.HostSettings
+            );
+        });
         services.AddSingleton(implementationFactory: static serviceProvider => {
             var definition = serviceProvider.GetRequiredService<WorldDefinitionSource>().Definition;
             var catalog = serviceProvider.GetRequiredService<WorldMachineCatalog>();

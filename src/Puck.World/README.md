@@ -506,8 +506,7 @@ windowed boot admits. `screen.*` is
 registered in EVERY shape (the machine host is core
 state, not presentation-fed): `screen.insert`/`.eject` apply through the
 ordered domain headless exactly as windowed, and `screen.source <index> camera|capture|desktop|probe|view|qr` still
-attempts a real device open (or, for `qr`, a real encode) and reports the
-honest failure rather than refusing as unknown.
+checks the launch permissions before trying a device. QR encoding needs no device.
 `WorldBootComposition.cs` is the split: `AddWorldAuthoritativeCore` registers
 in EVERY shape, `AddWorldOffscreenPresentation` only offscreen, and
 `AddWorldPresentation` only when a window is composed. `AddWorldBoot` selects
@@ -1310,9 +1309,8 @@ Facts a script needs:
   `ScreenCommandModule.cs` (`screen.*`—the machine host is core state that
   boots and steps in every shape, so its whole verb surface is registered
   there too: `screen.insert`/`.eject` apply through the ordered domain headless exactly as windowed, and
-  `screen.source <index> camera|capture|desktop|probe|view|qr` still attempts a real
-  device open (or, for `qr`, a real encode) and reports the honest failure
-  rather than refusing as unknown; `world.screens`, `world.nesting` and
+  `screen.source <index> camera|capture|desktop|probe|view|qr` reports missing live
+  image permissions, and `world.screens`, `world.nesting` and
   `world.view-refresh` read only the screen binder, so every shape answers
   them), and
   most others are server-safe (registered in `AddWorldAuthoritativeCore`,
@@ -1746,6 +1744,13 @@ creation text until federation gains asset transport and multi-world atlas mergi
 the locally loaded world's text remains fully rendered.
 
 ## The diegetic screens
+
+The World opens physical cameras only with `--allow-camera`. Capturing a window
+or a whole monitor requires `--allow-desktop-capture`. Each option gives the
+whole session that access, including live edits, HUD sources and probes.
+`--devices all` grants neither. At startup, a screen requesting an unavailable
+permission names the option in the console and `world.status`. The
+`screen.source` command reports it on demand.
 
 Three primitives, split cleanly: a **surface** (a `WorldScreen` slab in the
 document), a **source** (the signal it carries—a `WorldScreenSource`: none, a
