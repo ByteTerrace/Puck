@@ -2,8 +2,8 @@ namespace Puck.Abstractions;
 
 /// <summary>
 /// The one per-user directory Puck keeps state and caches under: <c>Puck</c> in the user's local application data
-/// (<c>%LOCALAPPDATA%</c> on Windows, <c>$XDG_DATA_HOME</c> or <c>~/.local/share</c> on Linux), or in the temporary
-/// directory when the platform names no such folder. Each owner keeps one subdirectory of it under a lower-case name.
+/// (<c>%LOCALAPPDATA%</c> on Windows, <c>$XDG_DATA_HOME</c> or <c>~/.local/share</c> on Linux, which a fresh account
+/// may not have made yet), or in the temporary directory when the platform names no such folder at all. Each owner keeps one subdirectory of it under a lower-case name.
 /// The folder comes from the platform's known-folder resolution, which on Windows ignores a <c>LOCALAPPDATA</c>
 /// environment override; an owner that needs another location takes it as an explicit argument.
 /// </summary>
@@ -11,9 +11,10 @@ public static class PuckUserDirectory {
     /// <summary>Gets the per-user Puck directory. It is not created here; each owner creates what it writes.</summary>
     public static string Root => ResolveRoot(requireUserProfile: false);
 
-    private static string ResolveRoot(bool requireUserProfile) {
-        var local = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData,
-            requireUserProfile ? Environment.SpecialFolderOption.DoNotVerify : Environment.SpecialFolderOption.None);
+    private static string ResolveRoot(bool requireUserProfile) => RootOf(local: Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData, Environment.SpecialFolderOption.DoNotVerify), requireUserProfile: requireUserProfile);
+    // The folder is named whether or not it exists yet: verified, a fresh Linux account's ~/.local/share is no folder, and
+    // everything a person keeps would land in a directory emptied at the next start.
+    private static string RootOf(string? local, bool requireUserProfile) {
         if (string.IsNullOrEmpty(local)) {
             if (requireUserProfile) { throw new IOException("The host has no per-user application data directory."); }
             local = Path.GetTempPath();

@@ -41,9 +41,7 @@ public static class SetupShortcuts {
     public static void Remove(string installRoot, string name) {
         if (OperatingSystem.IsWindows()) {
             foreach (var path in WindowsFiles(name: name)) { File.Delete(path: path); }
-            using var installed = Registry.CurrentUser.OpenSubKey(name: UninstallKey, writable: true);
-
-            installed?.DeleteSubKeyTree(subkey: KeyOf(installRoot: installRoot), throwOnMissingSubKey: false);
+            Unregister(installRoot: installRoot);
             return;
         }
         foreach (var path in LinuxFiles(installRoot: installRoot)) { File.Delete(path: path); }
@@ -105,6 +103,13 @@ public static class SetupShortcuts {
         } catch (Exception exception) when (exception is TargetInvocationException or System.Runtime.InteropServices.COMException) {
             throw new IOException(innerException: exception, message: $"{path} could not be made: {(exception.InnerException ?? exception).Message}");
         }
+    }
+    // A method that names the registry needs Windows' own assembly to be compiled at all, so only such methods do.
+    [SupportedOSPlatform(platformName: "windows")]
+    private static void Unregister(string installRoot) {
+        using var installed = Registry.CurrentUser.OpenSubKey(name: UninstallKey, writable: true);
+
+        installed?.DeleteSubKeyTree(subkey: KeyOf(installRoot: installRoot), throwOnMissingSubKey: false);
     }
     [SupportedOSPlatform(platformName: "windows")]
     private static void Register(string installRoot, string name, string version) {

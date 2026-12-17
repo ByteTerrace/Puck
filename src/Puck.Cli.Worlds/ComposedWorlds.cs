@@ -179,6 +179,14 @@ public static class ComposedWorlds {
             }
             var directory = WorldDocumentPaths.DirectoryOf(documentPath: path);
 
+            // The characters a world's visitors start from are read when the world runs, so their template belongs to what
+            // the composition reads although no import names it.
+            if (definition!.PlayerDefaults.IdentityTemplate is { } identity) {
+                if (!WorldDocumentPaths.TryResolve(documentDirectory: directory, path: identity, reason: out reason, resolved: out var template) ||
+                    !WorldDefinitionFileSource.TryComposeDocumentTree(catalog: machines, catalogFingerprint: catalogFingerprint, documents: WorldCompileSession.Shared, path: template, reason: out reason, tree: out _)) {
+                    throw new InvalidDataException(message: $"Cannot compose the identity template of {relative}: {reason}");
+                }
+            }
             needs.Note(definition: definition!, documentDirectory: directory);
             shadeSets.Add(item: WorldRenderSettings.DeclaredShades(definition: definition!));
             worlds.Add(item: (name, definition!, directory));
