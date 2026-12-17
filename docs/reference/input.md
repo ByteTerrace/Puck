@@ -254,9 +254,6 @@ pads and its file exactly as they were and only stops feeding the pads. The
 directory therefore also reads the per-game setting from the player's
 `localconfig.vdf` and then reads the controllers directly. Steam writes that
 file in its own time, so a change can take until Steam's next restart to show.
-The launch options
-`SDL_GAMECONTROLLER_ALLOW_STEAM_VIRTUAL_GAMEPAD=0 SDL_GAMECONTROLLER_IGNORE_DEVICES= %command%`
-have the same effect at once.
 
 **What is written.** The transport decides it, not the parser
 (`HidWriteScope`). A controller the engine owns takes everything. One that Steam
@@ -284,32 +281,21 @@ uses their menu buttons only to pause motion and haptics.
 | Steam and quick-access buttons | Steam's own; the game never sees them |
 | Gyro and accelerometer | The controller's raw reports, read beside Steam by `SteamDeckMotionLink` |
 
-Steam turns the motion sensors off while the layout uses no gyro, so the link turns
-them on when they read zero, at once and then at most every four seconds. A press of
-the Steam or quick-access button clears the last pose and pending gyro samples
-and pauses motion and trackpad pulses. They resume after the button is released
-and the player moves the virtual pad from rest. A menu opened by a swipe on the
-touchscreen leaves no mark in either stream,
-so motion goes on behind it.
+Steam can turn the sensors off. The link requests samples when all six axes
+read zero, at most once every four seconds. A Steam or quick-access press clears
+pending motion and pauses samples and pulses until the button is released and
+the virtual pad moves from rest. A menu opened by touch need not leave any
+signal. On both Deck paths the manager drains and discards gyro, acceleration
+and orientation by default. Only a focused seat that explicitly enabled
+motion (`player.motion.controls`) admits them. After opt-in, a touch menu
+without a focus change is still invisible to the game.
 
-`src/Puck.Platform.Linux/SteamInput/controller_neptune_puck.vdf` is the layout for the
-standard world. It keeps the pad controls as they are and adds what the standard
-world otherwise needs a keyboard or a mouse for:
-
-| On the Deck | Sends | Does |
-|---|---|---|
-| L4, L5 | Mouse wheel | Zoom in, zoom out |
-| R4 | Middle mouse button | Reset the camera |
-| R5 | `` ` `` | Open the console, or a terminal's command line |
-| Right trackpad, and its click | Mouse, and the left button | Point, and tap |
-| Left trackpad menu | `H` `-` `=` `C` `R` `F` `V` `B` `T` `Tab` `Y` `K` `L` | The editor's actions without a pad button, each labelled with its key |
-
-To use it, copy the file to `~/.steam/steam/controller_base/templates/` in Desktop
-Mode, restart Steam, and pick **Puck** under Templates in the game's controller
-settings. Steam's keyboard (Steam + X) types text. A player who changes the layout
-keeps every other part of this. Native play without Steam has no layout, so there the
-keyboard-only actions in the table need a world that binds the back buttons
-(`gamepad.leftUpperGrip` and its kin) or the trackpads.
+The host log records the first live and zeroed IMU readings and the first
+turn past 0.5 rad/s in each direction on each axis, at most eight lines per
+connection. Each `SteamDeck IMU` line contains the packet number, six
+little-endian sensor words and the converted acceleration in g and angular
+velocity in rad/s. This lets a player or developer compare signs with a known
+movement during ordinary play. No button history or controller serial is recorded.
 
 ### Motion fusion
 
@@ -747,8 +733,7 @@ observation is separate:
   gyro and the fused orientation.
 - **The classic Steam Controller is protocol-derived** and has not been run on
   physical hardware.
-- **The Steam Deck is protocol-derived** and awaits its hardware session
-  ([how to run it](../../tests/Puck.Platform.Linux.Tests/README.md#the-hardware-session)).
+- **The Steam Deck is protocol-derived** and awaits physical validation.
   Its report layout is SDL's and Linux's, and its node identities, sysfs paths,
   capability bitmaps and Steam's environment and file are as a Deck OLED on
   SteamOS 3.8 listed them.
@@ -819,7 +804,7 @@ The concrete controller parsers are `NintendoSwitchController`,
 The [Input test suite](../../tests/Puck.Input.Tests/README.md) owns the test
 coverage and run instructions, and the
 [Linux platform suite](../../tests/Puck.Platform.Linux.Tests/README.md) the Linux
-path rule, transports and Deck session. Live hardware checks use the [Quick start](#quick-start)
+path rule, transports and shared motion. Live hardware checks use the [Quick start](#quick-start)
 inspection path, stderr diagnostics, and physical output observation.
 
 A hardware run drives a `GamepadManager` from `WindowsInputTransports` in a

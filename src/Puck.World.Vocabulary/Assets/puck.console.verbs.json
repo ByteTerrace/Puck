@@ -136,6 +136,8 @@
     { "name": "player.move", "bindable": true, "audience": "anyone", "valueKind": "axis2d", "wireArgs": true, "forms": ["\u003Cx\u003E \u003Cy\u003E"] },
     { "name": "player.move.strafe", "bindable": true, "audience": "anyone", "valueKind": "axis2d", "wireArgs": true, "forms": ["\u003Cx\u003E \u003Cy\u003E"] },
     { "name": "player.orbit", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": false },
+    { "name": "player.pointer.move", "bindable": true, "audience": "anyone", "valueKind": "axis2d", "wireArgs": false },
+    { "name": "player.pointer.press", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": false },
     { "name": "player.profile.step", "bindable": true, "audience": "anyone", "valueKind": "axis1d", "wireArgs": false },
     { "name": "player.row.set", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Cplayer\u003E \u003Cpath\u003E \u003Cjson\u003E"] },
     { "name": "player.signal", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Csource\u003E \u003Cpress|release|value\u003E", "\u003Csource\u003E \u003Cx\u003E \u003Cy\u003E"] },
@@ -410,7 +412,7 @@
     { "name": "world.view.wheel", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[\u003Cplayer\u003E]"] },
     { "name": "world.views-rate", "bindable": true, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[\u003Cdetail\u003E \u003Clobe\u003E]"], "rendered": true },
     { "name": "world.volume", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Clevel 0..8\u003E"], "rendered": true },
-    { "name": "world.wait", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Cticks\u003E", "until \u003Ctick\u003E", "ready \u003Cseconds\u003E", "bakes \u003Cseconds\u003E", "residency \u003Cseconds\u003E", "captures \u003Cseconds\u003E", "iteration \u003Cseconds\u003E"] },
+    { "name": "world.wait", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Cticks\u003E", "until \u003Ctick\u003E", "ready [\u003Cseconds\u003E]", "bakes [\u003Cseconds\u003E]", "residency [\u003Cseconds\u003E]", "captures [\u003Cseconds\u003E]", "iteration [\u003Cseconds\u003E]"] },
     { "name": "world.watch", "bindable": false, "audience": "local", "valueKind": "digital", "wireArgs": true, "forms": ["on|off"] },
     { "name": "world.why", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Cgrantee\u003E \u003Ccapability\u003E \u003Csubject\u003E [verbs:\u003Cname,...\u003E] [writes:\u003Cname,...\u003E]"] },
     { "name": "world.window", "bindable": false, "audience": "local", "valueKind": "digital", "wireArgs": true, "forms": ["size \u003Cwidth\u003E \u003Cheight\u003E", "frame-bar [auto|\u003Cprofile\u003E]", "center", "move \u003Cx\u003E \u003Cy\u003E", "fullscreen [on|off]"] }
