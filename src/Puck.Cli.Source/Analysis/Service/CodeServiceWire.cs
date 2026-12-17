@@ -31,9 +31,11 @@ public sealed record CodeServiceReply {
 /// <param name="StartedUtc">When it started.</param>
 /// <param name="IdleSeconds">How long ago its last question ended.</param>
 /// <param name="Answered">The questions it has answered.</param>
-/// <param name="MemoryMb">The memory it holds, in MiB.</param>
-/// <param name="LimitMb">The memory past which it lets go of what it compiled, in MiB.</param>
-public sealed record CodeServiceStatus(int ProcessId, string Build, string Target, DateTimeOffset StartedUtc, int IdleSeconds, int Answered, long MemoryMb, long LimitMb);
+/// <param name="Holding">What it holds ready.</param>
+/// <param name="HeldMb">What its heap held when it was last quiet, in MiB.</param>
+/// <param name="MemoryMb">The memory the process has from the machine, in MiB.</param>
+/// <param name="LimitMb">What its heap may hold between questions, in MiB, as the machine's free memory now has it.</param>
+public sealed record CodeServiceStatus(int ProcessId, string Build, string Target, DateTimeOffset StartedUtc, int IdleSeconds, int Answered, CodeServiceHolding Holding, long HeldMb, long MemoryMb, long LimitMb);
 
 /// <summary>The process serving a checkout, as it names itself in the checkout's store. Where two builds of the CLI each
 /// start one, the later is the checkout's and the earlier ends.</summary>

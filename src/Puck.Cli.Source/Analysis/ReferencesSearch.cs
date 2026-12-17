@@ -1,5 +1,3 @@
-using System.Collections.Concurrent;
-
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp.Syntax;
 using Microsoft.CodeAnalysis.FindSymbols;
@@ -50,14 +48,17 @@ internal static class ReferencesSearch {
 
         // The references to symbols no name tells apart, by the definition each resolves to.
         async Task<IReadOnlyList<((string, string) Key, List<(ISymbol, IEnumerable<Location>)> Hits)>> ReferencesToAsync(IReadOnlyList<ISymbol> symbols) {
-            var groups = new ConcurrentBag<(ISymbol Definition, IReadOnlyList<Location> Locations)>();
+            // A plain list: a concurrent bag's contents outlive it until finalizers run, and a symbol holds its whole compilation.
+            var groups = new List<(ISymbol Definition, IReadOnlyList<Location> Locations)>();
 
             await Parallel.ForEachAsync(body: async (symbol, token) => {
                 foreach (var group in await SymbolFinder.FindReferencesAsync(cancellationToken: token, documents: spelling.UsersOf(symbol: symbol), solution: solution, symbol: symbol).ConfigureAwait(continueOnCapturedContext: false)) {
                     // The search cascades: constructing a type reports under the constructor's group, and an interface-dispatched
                     // call reports under the interface's. --strict keeps only the queried symbol's own group and hides both.
                     if (query.Strict && !SymbolEqualityComparer.Default.Equals(x: group.Definition, y: symbol)) { continue; }
-                    groups.Add(item: (group.Definition, [.. group.Locations.Select(selector: static location => location.Location).Where(predicate: location => (!query.NoDoc || !IsInDocumentation(location: location)))]));
+                    IReadOnlyList<Location> locations = [.. group.Locations.Select(selector: static location => location.Location).Where(predicate: location => (!query.NoDoc || !IsInDocumentation(location: location)))];
+
+                    lock (groups) { groups.Add(item: (group.Definition, locations)); }
                 }
             }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = 4 }, source: symbols).ConfigureAwait(continueOnCapturedContext: false);
             return [.. groups.GroupBy(keySelector: static group => (Display: group.Definition.ToDisplayString(), Identity: Identity(symbol: group.Definition)))
@@ -97,7 +98,7 @@ internal static class ReferencesSearch {
     // Matching asks each compilation for the symbols its sources declare. --kind only narrows results after the fact: the
     // search always runs at the widest filter first, since a kind filter also changes which symbol sets get enumerated.
     private static async Task<IReadOnlyCollection<ISymbol>> FindTargetsAsync(Solution solution, NameSpelling spelling, ReferencesQuery query, CancellationToken cancellationToken) {
-        var found = new ConcurrentBag<ISymbol>();
+        var found = new List<ISymbol>();
         // A top-level-statements file declares no type, so the compiler synthesizes `Program`/`<Main>$` with real source
         // locations that the declaration index does not carry. Asking each compilation for its entry point is exact.
         var entries = (query.Selects(candidate: "Program") || query.Selects(candidate: "<Main>$"));
@@ -108,10 +109,10 @@ internal static class ReferencesSearch {
             // that can only come back empty.
             foreach (var symbol in (query.Metadata
                 ? await SymbolFinder.FindDeclarationsAsync(cancellationToken: token, filter: SymbolFilter.All, ignoreCase: query.IgnoreCase, name: query.Name, project: project).ConfigureAwait(continueOnCapturedContext: false)
-                : compilation.GetSymbolsWithName(cancellationToken: token, filter: SymbolFilter.All, predicate: query.Selects))) { found.Add(item: symbol); }
+                : compilation.GetSymbolsWithName(cancellationToken: token, filter: SymbolFilter.All, predicate: query.Selects))) { lock (found) { found.Add(item: symbol); } }
             if (entries && (compilation.GetEntryPoint(cancellationToken: token) is { } entry)) {
                 foreach (var symbol in (ISymbol[])[entry, entry.ContainingType]) {
-                    if (symbol.Locations.Any(predicate: static location => location.IsInSource) && query.Selects(candidate: symbol.Name)) { found.Add(item: symbol); }
+                    if (symbol.Locations.Any(predicate: static location => location.IsInSource) && query.Selects(candidate: symbol.Name)) { lock (found) { found.Add(item: symbol); } }
                 }
             }
         }, parallelOptions: new ParallelOptions { CancellationToken = cancellationToken, MaxDegreeOfParallelism = Math.Max(val1: 2, val2: (Environment.ProcessorCount / 2)) }, source: ((query.Contains || query.IgnoreCase || query.Metadata) ? solution.Projects : spelling.Declarers())).ConfigureAwait(continueOnCapturedContext: false);

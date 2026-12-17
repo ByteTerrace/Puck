@@ -144,21 +144,36 @@ public sealed partial class CodeServiceLawTests {
         Assert.Equal(actual: await running, expected: 0);
     }
 
-    public static TheoryData<int, long, bool, bool, string> Conditions => new() {
-        { 0, long.MaxValue, true, false, nameof(CodeServiceStep.Stay) },
-        { 1, 0, false, true, nameof(CodeServiceStep.Stay) },
-        { 1, 101, false, true, nameof(CodeServiceStep.Release) },
-        { 1, 0, false, false, nameof(CodeServiceStep.Exit) },
-        { 59, 0, true, true, nameof(CodeServiceStep.Stay) },
-        { 60, 0, true, true, nameof(CodeServiceStep.Exit) },
-        { 899, 100, false, true, nameof(CodeServiceStep.Stay) },
-        { 900, 0, false, true, nameof(CodeServiceStep.Exit) },
+    public static TheoryData<int, string, long, bool, bool, string> Conditions => new() {
+        // Idle seconds, holding, held of a limit of 100, strained, wanted, and what comes of it.
+        { 0, nameof(CodeServiceHolding.Compiled), long.MaxValue, true, false, nameof(CodeServiceStep.Stay) },
+        { 1, nameof(CodeServiceHolding.Compiled), 100, false, true, nameof(CodeServiceStep.Stay) },
+        { 1, nameof(CodeServiceHolding.Compiled), 101, false, true, nameof(CodeServiceStep.Trim) },
+        { 1, nameof(CodeServiceHolding.Parsed), 101, false, true, nameof(CodeServiceStep.Release) },
+        { 1, nameof(CodeServiceHolding.Facts), 101, false, true, nameof(CodeServiceStep.Stay) },
+        { 119, nameof(CodeServiceHolding.Compiled), 1, false, true, nameof(CodeServiceStep.Stay) },
+        { 120, nameof(CodeServiceHolding.Compiled), 1, false, true, nameof(CodeServiceStep.Trim) },
+        { 120, nameof(CodeServiceHolding.Parsed), 1, false, true, nameof(CodeServiceStep.Stay) },
+        { 899, nameof(CodeServiceHolding.Parsed), 1, false, true, nameof(CodeServiceStep.Stay) },
+        { 900, nameof(CodeServiceHolding.Parsed), 1, false, true, nameof(CodeServiceStep.Exit) },
+        { 1, nameof(CodeServiceHolding.Compiled), 1, true, true, nameof(CodeServiceStep.Release) },
+        { 59, nameof(CodeServiceHolding.Facts), 1, true, true, nameof(CodeServiceStep.Stay) },
+        { 60, nameof(CodeServiceHolding.Facts), 1, true, true, nameof(CodeServiceStep.Exit) },
+        { 1, nameof(CodeServiceHolding.Compiled), 1, false, false, nameof(CodeServiceStep.Exit) },
     };
 
     [Theory]
     [MemberData(memberName: nameof(Conditions))]
-    public void AServiceYieldsToTheMachineAndToNobodyAsking(int idleSeconds, long held, bool strained, bool wanted, string step) =>
-        Assert.Equal(actual: CodeServiceLifetime.Next(condition: new CodeServiceCondition(Held: held, Idle: TimeSpan.FromSeconds(seconds: idleSeconds), Limit: 100, Strained: strained, Wanted: wanted)).ToString(), expected: step);
+    public void AServiceYieldsToTheMachineAndToNobodyAsking(int idleSeconds, string holding, long held, bool strained, bool wanted, string step) =>
+        Assert.Equal(actual: CodeServiceLifetime.Next(condition: new CodeServiceCondition(Held: held, Holding: Enum.Parse<CodeServiceHolding>(value: holding), Idle: TimeSpan.FromSeconds(seconds: idleSeconds), Limit: 100, Strained: strained, Wanted: wanted)).ToString(), expected: step);
+
+    [Fact]
+    public void AServiceCompilesAheadOnlyWhatItMayKeep() {
+        Assert.True(condition: CodeServiceLifetime.MayWarm(limit: 1, strained: false, warm: 0));
+        Assert.True(condition: CodeServiceLifetime.MayWarm(limit: 100, strained: false, warm: 100));
+        Assert.False(condition: CodeServiceLifetime.MayWarm(limit: 100, strained: false, warm: 101));
+        Assert.False(condition: CodeServiceLifetime.MayWarm(limit: 100, strained: true, warm: 0));
+    }
 
     [Fact]
     public void ServicesOfSeveralCheckoutsShareWhatTheMachineCanSpare() {

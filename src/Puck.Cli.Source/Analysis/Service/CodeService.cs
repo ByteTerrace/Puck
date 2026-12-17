@@ -25,9 +25,17 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
     private int m_busy;
     private long m_quietSince = clock.GetTimestamp();
     private bool m_settled = true;
+    private CodeServiceHolding m_holding = CodeServiceHolding.Facts;
+    private long m_held;
+    private long m_warm;
+    private Task m_warming = Task.CompletedTask;
 
     // The collector sees the machine's memory, or a container's share of it, as it was at the last collection.
-    private static long Limit => (GC.GetGCMemoryInfo() is var memory ? CodeServiceLifetime.LimitOf(free: Math.Max(val1: 0, val2: (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes)), held: GC.GetTotalMemory(forceFullCollection: false)) : 0);
+    private static (long Limit, bool Strained) Room(long held) {
+        var memory = GC.GetGCMemoryInfo();
+
+        return (CodeServiceLifetime.LimitOf(free: Math.Max(val1: 0, val2: (memory.TotalAvailableMemoryBytes - memory.MemoryLoadBytes)), held: held), (memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes));
+    }
 
     /// <summary>Serves until its life ends.</summary>
     /// <param name="cancellationToken">Ends it.</param>
@@ -63,6 +71,7 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
             await next.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
             await m_stop.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
             await living.ConfigureAwait(continueOnCapturedContext: false);
+            await m_warming.ConfigureAwait(options: ConfigureAwaitOptions.SuppressThrowing);
             record.Remove(store: store);
             m_analysis.Dispose();
         }
@@ -110,10 +119,22 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
             }
             await CodeServiceWire.SendAsync(cancellationToken: left.Token, message: await answering.ConfigureAwait(continueOnCapturedContext: false), stream: pipe).ConfigureAwait(continueOnCapturedContext: false);
             _ = Interlocked.Increment(location: ref m_answered);
+            if (query.Declarations is null) { Warm(); }
         } finally {
             // A client that left has no use for the rest of its answer.
             await left.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
             await ((Task)answering).ConfigureAwait(options: ConfigureAwaitOptions.SuppressThrowing);
+        }
+    }
+    // Compiles the rest while nobody waits, on a quarter of the processors: someone who asked once asks about more.
+    private void Warm() {
+        lock (m_lock) {
+            var (limit, strained) = Room(held: m_held);
+
+            m_holding = CodeServiceHolding.Compiled;
+            if (m_warming.IsCompleted && CodeServiceLifetime.MayWarm(limit: limit, strained: strained, warm: m_warm)) {
+                m_warming = Task.Run(cancellationToken: m_stop.Token, function: () => m_analysis.WarmAsync(cancellationToken: m_stop.Token, jobs: Math.Max(val1: 1, val2: (Environment.ProcessorCount / 4))));
+            }
         }
     }
     private CodeServiceStatus Describe() {
@@ -121,8 +142,10 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
             return new CodeServiceStatus(
                 Answered: m_answered,
                 Build: m_build,
+                HeldMb: (m_held >> 20),
+                Holding: m_holding,
                 IdleSeconds: (int)clock.GetElapsedTime(startingTimestamp: m_quietSince).TotalSeconds,
-                LimitMb: (Limit >> 20),
+                LimitMb: (Room(held: m_held).Limit >> 20),
                 MemoryMb: (System.Diagnostics.Process.GetCurrentProcess().PrivateMemorySize64 >> 20),
                 ProcessId: Environment.ProcessId,
                 StartedUtc: m_started,
@@ -131,6 +154,18 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
         }
     }
 
+    private void LetGo(CodeServiceHolding to) {
+        // A question that came meanwhile compiled again what it needed.
+        lock (m_lock) { if (m_busy == 0) { m_holding = to; } }
+        GiveBack();
+    }
+    // Twice: what finalizers held is only free once they have run.
+    private void GiveBack() {
+        GC.Collect();
+        GC.WaitForPendingFinalizers();
+        GC.Collect(blocking: true, compacting: true, generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive);
+        m_held = GC.GetTotalMemory(forceFullCollection: false);
+    }
     private async Task LiveAsync(CodeServiceRecord record, string store, CancellationToken cancellationToken) {
         using var timer = new PeriodicTimer(period: Look, timeProvider: clock);
 
@@ -143,27 +178,36 @@ public sealed class CodeService(CodeTarget target, TimeProvider clock) {
                     idle = ((m_busy > 0) ? TimeSpan.Zero : clock.GetElapsedTime(startingTimestamp: m_quietSince));
                     settled = m_settled;
                 }
+                // Nothing is let go of in the middle of compiling it.
+                if (!m_warming.IsCompleted) { continue; }
                 if (!settled && (idle > Look)) {
                     m_analysis.Settle();
-                    // Give back what the last question took before judging what is held.
-                    GC.Collect(blocking: true, compacting: true, generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive);
-                    lock (m_lock) { m_settled = (m_busy == 0); }
+                    GiveBack();
+                    lock (m_lock) {
+                        m_settled = (m_busy == 0);
+                        if (m_holding == CodeServiceHolding.Compiled) { m_warm = m_held; }
+                    }
                 }
-                var memory = GC.GetGCMemoryInfo();
+                var (limit, strained) = Room(held: m_held);
 
                 switch (CodeServiceLifetime.Next(condition: new CodeServiceCondition(
-                    Held: GC.GetTotalMemory(forceFullCollection: false),
+                    Held: m_held,
+                    Holding: m_holding,
                     Idle: idle,
-                    Limit: Limit,
-                    Strained: (memory.MemoryLoadBytes >= memory.HighMemoryLoadThresholdBytes),
+                    Limit: limit,
+                    Strained: strained,
                     Wanted: (File.Exists(path: target.Path) && (CodeServiceRecord.Read(store: store) == record))
                 ))) {
                     case CodeServiceStep.Exit:
                         await m_stop.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
                         return;
+                    case CodeServiceStep.Trim:
+                        await m_analysis.TrimAsync().ConfigureAwait(continueOnCapturedContext: false);
+                        LetGo(to: CodeServiceHolding.Parsed);
+                        break;
                     case CodeServiceStep.Release:
                         m_analysis.Release();
-                        GC.Collect(blocking: true, compacting: true, generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive);
+                        LetGo(to: CodeServiceHolding.Facts);
                         break;
                     default:
                         break;

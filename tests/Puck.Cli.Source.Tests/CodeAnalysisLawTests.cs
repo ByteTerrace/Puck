@@ -61,7 +61,19 @@ public sealed class CodeAnalysisLawTests {
 
         foreach (var (name, edit) in edits) {
             await edit();
+            // What an analysis let go of, and what it compiled before it was asked, changes nothing it says.
+            switch (states.Count % 4) {
+                case 1: await followed.TrimAsync(); break;
+                case 2: followed.Release(); break;
+                case 3: await followed.WarmAsync(cancellationToken: TestContext.Current.CancellationToken, jobs: 2); break;
+                default: break;
+            }
             var warm = await AskAsync(analysis: followed, scratch: scratch);
+
+            if ((states.Count % 4) == 1) {
+                await followed.TrimAsync();
+                Assert.Equal(actual: await AskAsync(analysis: followed, scratch: scratch), expected: warm);
+            }
 
             using (var kept = new CodeAnalysis(target: scratch.Target)) { Assert.True(condition: warm.SequenceEqual(second: await AskAsync(analysis: kept, scratch: scratch)), userMessage: $"after {name}, kept facts"); }
             scratch.Forget();

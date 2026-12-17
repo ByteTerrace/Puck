@@ -5502,10 +5502,16 @@ made is kept beside the command lines, and one runs again only when its
 project's own files or a declaration it can see in another project changed.
 
 **The process** serves one checkout for one build of the CLI. It keeps no file of
-the checkout open and takes no lock. It ends after fifteen minutes without a
-question, after one when the machine is short of memory, when the checkout is
-gone, and when a service of another build takes its place. Past a tenth of the
-machine's memory it lets go of what it compiled.
+the checkout open and takes no lock. After an answer it compiles the remaining
+projects on a quarter of the processors, so that a first question about a new
+name is quick too. What it holds follows what the machine can spare: at most a
+quarter of the memory that is free or its own, so services of several checkouts
+leave most of it alone. Past that, or after two minutes without a question, it
+keeps the parsed sources and compiles again when asked; past it again, or when
+the machine is short of memory, it keeps the project facts alone. It ends after
+fifteen minutes without a question, after one on a machine short of memory, when
+the checkout is gone, and when a service of another build takes its place.
+`puck analysis status` says what it holds.
 
 **A sandboxed session** is answered by the running process: whoever may read the
 checkout may ask it. Reading projects runs what their files say, so it never does
