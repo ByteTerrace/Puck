@@ -42,6 +42,12 @@
           "System.Composition": "10.0.10"
         }
       },
+      "Wasmtime": {
+        "type": "Direct",
+        "requested": "[50.0.1, 50.0.1]",
+        "resolved": "50.0.1",
+        "contentHash": "YLMAwzmjCkpsA2dPzO91tcG12PTO2tt6eQw1pcMwMTujHpcn2RlPmvF8id++5V+3gI/qTkI/aWPnrwaeaXCyhA=="
+      },
       "FSharp.Core": {
         "type": "Transitive",
         "resolved": "11.0.102",

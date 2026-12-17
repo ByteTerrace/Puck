@@ -1190,7 +1190,8 @@
           "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.*, )",
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
-          "Puck.Cli.Harness": "[1.0.0, )"
+          "Puck.Cli.Harness": "[1.0.0, )",
+          "Wasmtime": "[50.0.1, 50.0.1]"
         }
       },
       "puck.cli.tools": {

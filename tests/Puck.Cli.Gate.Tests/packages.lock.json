@@ -264,6 +264,11 @@
         "resolved": "6.0.1",
         "contentHash": "IQ4NXP/B3Ayzvw0rDQzVTYsCKyy0Jp9KI6aYcK7UnGVlR9+Awz++TIPCQtPYfLJfOpm8ajowMR09V7quD3sEHw=="
       },
+      "Wasmtime": {
+        "type": "Transitive",
+        "resolved": "50.0.1",
+        "contentHash": "YLMAwzmjCkpsA2dPzO91tcG12PTO2tt6eQw1pcMwMTujHpcn2RlPmvF8id++5V+3gI/qTkI/aWPnrwaeaXCyhA=="
+      },
       "xunit.analyzers": {
         "type": "Transitive",
         "resolved": "2.4.0",
@@ -558,7 +563,8 @@
           "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.*, )",
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
-          "Puck.Cli.Harness": "[1.0.0, )"
+          "Puck.Cli.Harness": "[1.0.0, )",
+          "Wasmtime": "[50.0.1, 50.0.1]"
         }
       },
       "puck.world.authoring": {

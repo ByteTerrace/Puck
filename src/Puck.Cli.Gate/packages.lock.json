@@ -198,6 +198,11 @@
         "resolved": "11.0.1",
         "contentHash": "ES2UAKbqf2VlwjGDGDj3kosrDEJ9BtEQ45MBmNKZ72wXgGsyyuv+FDORkunOYfWgf14PVbSFzLwaOeBgyXZwTg=="
       },
+      "Wasmtime": {
+        "type": "Transitive",
+        "resolved": "50.0.1",
+        "contentHash": "YLMAwzmjCkpsA2dPzO91tcG12PTO2tt6eQw1pcMwMTujHpcn2RlPmvF8id++5V+3gI/qTkI/aWPnrwaeaXCyhA=="
+      },
       "ByteTerrace.Puck.Abstractions": {
         "type": "Project",
         "dependencies": {
@@ -410,7 +415,8 @@
           "Microsoft.CodeAnalysis.CSharp.Workspaces": "[5.*, )",
           "Microsoft.CodeAnalysis.Workspaces.MSBuild": "[5.*, )",
           "Puck.Cli.Core": "[1.0.0, )",
-          "Puck.Cli.Harness": "[1.0.0, )"
+          "Puck.Cli.Harness": "[1.0.0, )",
+          "Wasmtime": "[50.0.1, 50.0.1]"
         }
       },
       "puck.world.authoring": {

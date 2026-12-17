@@ -44,7 +44,7 @@ public sealed class McpInteropTests {
 
         // Share only immutable Git objects. Build entries, worktree records and admission are all private.
         tree.Write(".git/objects/info/alternates", Path.Combine(checkout.CommonDirectory, "objects").Replace('\\', '/') + "\n");
-        _ = tree.Git("checkout", "--quiet", "--detach", head);
+        _ = tree.Git("checkout", "--quiet", "-B", "main", head);
         var peer = tree.AddWorktree(name: "peer", revision: head, detached: true);
         var broken = Path.Combine(peer, "src/Puck.SdfVm/Unavailable.cs");
 
