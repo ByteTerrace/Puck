@@ -12,6 +12,33 @@ public sealed class AgentPruneLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
     [Fact]
+    public void A_supervisor_hidden_from_the_reader_keeps_its_chain_while_it_writes_the_log() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows enforces file sharing for writers."); return; }
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store);
+        Ended(at: DateTimeOffset.UnixEpoch, id: "goal", scratch: scratch);
+        Assert.True(store.TryCreate(run: scratch.Run(created: DateTimeOffset.UnixEpoch, id: "lane") with { RelayOf = "goal" }));
+        scratch.Claim(at: DateTimeOffset.UnixEpoch, id: "lane", supervisor: (int.MaxValue, 0), turn: 1);
+        var path = store.SupervisorLogOf(id: "lane", turn: 1);
+
+        using (var log = new StreamWriter(path: path, append: true)) {
+            var report = runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false);
+
+            Assert.Empty(report.Removed);
+            Assert.Equal(["lane"], report.Running);
+            Assert.Equal("lane", Assert.Single(runs.List(cancellationToken: Token, running: true)).Id);
+            scratch.End(id: "lane", reason: AgentEndReason.Stopped, turn: 1);
+            Assert.Empty(runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: false).Removed);
+        }
+        using var reading = File.OpenRead(path: path);
+        var dry = runs.Prune(age: TimeSpan.Zero, cancellationToken: Token, dryRun: true);
+
+        Assert.Equal(["goal", "lane"], dry.Removed);
+        Assert.Empty(dry.Running);
+    }
+
+    [Fact]
     public async Task Send_waits_for_pruning_and_cannot_recreate_a_removed_run() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;

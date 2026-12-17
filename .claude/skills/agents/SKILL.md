@@ -150,8 +150,9 @@ A pending request or an existing successor rules out another relay.
 
 - `running` can mean a launch in progress. The supervisor's summary, rewritten
   at least every 30 seconds, stays fresh for 90 seconds even inside a sandbox
-  that hides the PID. With no end record and no live process, fresh summary or
-  launch grace, the turn is `lost`. `files.supervisor` and `files.stderr` help
+  that hides the PID. On Windows a supervisor that still holds its log open
+  for writing also shows the turn is live. With no end record and no sign of
+  life or launch in progress, the turn is `lost`. `files.supervisor` and `files.stderr` help
   explain a missing leg.
 - `succeeded` needs a successful CLI end event and an exit. A failed exit
   with evidence of a provider refusal in failure events or stderr reads

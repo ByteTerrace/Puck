@@ -53,7 +53,9 @@ record. Quiet time and liveness are measured on the caller's `TimeProvider`.
 
 A turn with no end record is running while its summary is younger than
 `AgentRuns.HeartbeatFresh`, its supervisor or agent process lives, or its launch
-is within `AgentRuns.LaunchGrace`; otherwise it is lost. An ended turn is what
+is within `AgentRuns.LaunchGrace`. On Windows an open supervisor log writer
+also shows liveness across a sandbox even if publication fails. A turn with
+none of these signals is lost. An ended turn is what
 its end record says; `exited` succeeds only on the CLI's own successful
 end-of-turn event, reads `exhausted` when a provider refusal appears in the
 CLI's failure events or its stderr tail, and `failed` otherwise.

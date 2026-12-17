@@ -65,6 +65,24 @@ public sealed class AgentRunStore(string root) {
     /// <summary>The supervisor's own log for a turn.</summary>
     public string SupervisorLogOf(string id, int turn) => TurnFile(id: id, turn: turn, suffix: "supervisor.log");
 
+    // The supervisor holds its log open for writing for its entire lifetime. Windows enforces write sharing
+    // even across a process sandbox. Allow other readers so inspecting a log cannot keep a dead turn alive.
+    internal bool HasSupervisorWriter(string id, int turn) {
+        if (!OperatingSystem.IsWindows()) { return false; }
+        var path = SupervisorLogOf(id: id, turn: turn);
+
+        if (!File.Exists(path: path)) { return false; }
+        try {
+            using var log = File.OpenHandle(path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete));
+
+            return false;
+        } catch (IOException exception) when (FileLock.IsContention(exception: exception)) {
+            return true;
+        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
+            return false;
+        }
+    }
+
     /// <summary>Every run in the store, oldest first: the run directories that hold a run record, the supervisors' CLI copies
     /// and a directory a failed create left behind excluded.</summary>
     public IReadOnlyList<AgentRunRecord> Runs() {

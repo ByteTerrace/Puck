@@ -32,7 +32,8 @@ internal sealed class AgentPruning(AgentRunStore store, AgentTurns turns) {
             var turn = store.LastTurn(id: run.Id);
             var end = store.End(id: run.Id, turn: turn);
 
-            if ((end is null) && turns.IsRunning(run: run)) {
+            // Stop can publish the end before the process has released the log. Keep that chain too.
+            if ((end is null) ? turns.IsRunning(run: run) : store.HasSupervisorWriter(id: run.Id, turn: turn)) {
                 running.Add(item: run.Id);
                 continue;
             }

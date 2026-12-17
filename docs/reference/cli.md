@@ -6198,6 +6198,9 @@ The latest turn has one of seven states (`AgentRunState`).
   ago (`AgentRuns.HeartbeatFresh`) suffices even inside a sandbox that hides
   the process. Otherwise the reader checks the recorded supervisor PID and UTC
   start ticks and then the recorded agent process. Either live process suffices.
+  On Windows the supervisor also holds its log open for writing. This keeps
+  the turn visible if the sandbox hides both processes and the supervisor
+  cannot publish its summary.
   With neither record the launch has two minutes from the turn's
   claim (`AgentRuns.LaunchGrace`), or from run creation while no turn is
   claimed (`turn: 0`).
@@ -6508,7 +6511,9 @@ from its latest turn's claim. A run whose latest turn is `running` is never
 removed. A relay's legs (runs linked by `relayOf`) qualify together. A chain
 with a leg still running or one that ended more recently is kept whole.
 Deletion needs exclusive access to `.prune.lock` while selecting and removing
-runs. If a launch, relay, stop or another prune holds the store, prune reports
+runs. On Windows, a supervisor still writing its log keeps the whole chain
+even if a stop has already recorded the end. If a launch, relay, stop or
+another prune holds the store, prune reports
 it busy and removes nothing. A file removal error stops that chain and is
 reported in `failed`. Files already deleted stay deleted.
 `--dry-run` names what would be removed and removes nothing. Worktrees,

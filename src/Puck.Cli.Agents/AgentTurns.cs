@@ -108,7 +108,10 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
         var supervisor = store.Supervisor(id: run.Id, turn: number);
 
         if ((supervisor is not null) && AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks)) { return true; }
-        if (store.Process(id: run.Id, turn: number) is { } agent) { return AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks); }
-        return (supervisor is null) && (store.Turn(id: run.Id, turn: number) is { } launch) && ((now - launch.CreatedUtc) < AgentRuns.LaunchGrace);
+        var agent = store.Process(id: run.Id, turn: number);
+
+        if ((agent is not null) && AgentProcesses.IsAlive(processId: agent.ProcessId, startTicks: agent.StartTicks)) { return true; }
+        if ((supervisor is null) && (agent is null) && (store.Turn(id: run.Id, turn: number) is { } launch) && ((now - launch.CreatedUtc) < AgentRuns.LaunchGrace)) { return true; }
+        return store.HasSupervisorWriter(id: run.Id, turn: number);
     }
 }
