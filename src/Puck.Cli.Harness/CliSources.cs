@@ -51,6 +51,7 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
     // Query the index and the worktree concurrently. The index already names every unchanged file by content.
     // Overlay the changed files with the same on-disk blob ids the build stamp uses, irrespective of whether
     // they are staged. A commit, a branch change and a different worktree can all leave these inputs identical.
+    // (One `ls-files --modified --others` replaces both, but lacks status's threaded stat preload and runs slower.)
     public static async Task<CliSources> ReadAsync(string checkout, CancellationToken cancellationToken = default) {
         var manifest = Path.Combine(path1: checkout, path2: Inputs);
         var inputs = (File.Exists(path: manifest) ? File.ReadAllText(path: manifest) : LegacyInputs).ReplaceLineEndings(replacementText: "\n").TrimEnd().Split(separator: '\n');
@@ -68,8 +69,7 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
 
         var changes = Query(["status", "--porcelain=v1", "-z", "--no-renames", "--untracked-files=all", "--", .. roots]);
         var index = Query(["ls-files", "--stage", "-z", "--", .. roots]);
-        var directory = Query("rev-parse", "--path-format=absolute", "--git-common-dir");
-        var answers = await Task.WhenAll(changes, index, directory).ConfigureAwait(continueOnCapturedContext: false);
+        var answers = await Task.WhenAll(changes, index).ConfigureAwait(continueOnCapturedContext: false);
 
         var files = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
@@ -95,6 +95,20 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
         }
         var digest = SHA256.HashData(source: Encoding.UTF8.GetBytes(s: listing.ToString()));
 
-        return new CliSources(Checkout: checkout, CommonDirectory: answers[2].TrimEnd(), Key: Convert.ToHexStringLower(bytes: digest.AsSpan(start: 0, length: 16)));
+        return new CliSources(Checkout: checkout, CommonDirectory: CommonDirectoryOf(checkout: checkout), Key: Convert.ToHexStringLower(bytes: digest.AsSpan(start: 0, length: 16)));
+    }
+    // What `git rev-parse --git-common-dir` answers, read from the files it reads: a main checkout's .git directory, or
+    // the commondir a linked worktree's gitdir names. A third git process would cost every launch more than the reads.
+    private static string CommonDirectoryOf(string checkout) {
+        var git = Path.Combine(path1: checkout, path2: ".git");
+
+        if (Directory.Exists(path: git)) { return Path.GetFullPath(path: git); }
+        var link = File.ReadAllText(path: git).Trim();
+
+        if (!link.StartsWith(value: "gitdir:", comparisonType: StringComparison.Ordinal)) { throw new InvalidDataException(message: $"{git} names no gitdir."); }
+        var directory = Path.GetFullPath(path: link["gitdir:".Length..].Trim(), basePath: checkout);
+        var common = Path.Combine(path1: directory, path2: "commondir");
+
+        return File.Exists(path: common) ? Path.GetFullPath(path: File.ReadAllText(path: common).Trim(), basePath: directory) : directory;
     }
 }
