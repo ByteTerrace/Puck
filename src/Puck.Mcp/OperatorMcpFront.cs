@@ -308,8 +308,10 @@ public static class OperatorMcpFront {
                         CallToolResult result;
 
                         // A waiting call's window is the front's to decide: the worker sees only the front, never the
-                        // client whose own limit the window must stay under.
+                        // client whose own limit the window must stay under. Strip any progress token so only the front
+                        // emits progress notifications for the request.
                         var meta = ((parameters.Meta?.DeepClone() as JsonObject) ?? []);
+                        _ = meta.Remove(propertyName: "progressToken");
 
                         if (OperatorCallWindow.Waits(tool: parameters.Name)) {
                             meta[OperatorCallWindow.MetaKey] = (long)OperatorCallWindow.Of(parameters: parameters, own: OperatorCallWindow.For(

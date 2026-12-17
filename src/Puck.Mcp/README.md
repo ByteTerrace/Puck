@@ -347,7 +347,7 @@ ceiling, and pass it on: `.codex/config.toml` (`tool_timeout_sec = 3600`),
 |---|---|---|---|
 | Claude Code (`claude-code`) | `MCP_TOOL_TIMEOUT`, default 100,000,000 ms, or a server's `timeout`; a 30-minute stdio idle limit | resets the idle limit; interactive sessions move a call past two minutes to a background task | the 2026-07-28 tasks extension only |
 | Codex (`codex-mcp-client`) | `tool_timeout_sec`, documented default 60 s, a wall clock | no extension assumed | none relied upon |
-| Antigravity (unverified; its configuration passes `--tool-timeout`) | `timeoutSeconds`, default 180 s; `-1` turns it off | recorded; not shown to extend the limit | none |
+| Antigravity (`--tool-timeout 3600` overrides `clientInfo`) | `timeoutSeconds`, default 180 s; `-1` turns it off (`.agents/plugins/puck` passes `3600` and passes `agy plugin validate --strict`; live start, exec, `pending`/`puck mcp wait` and `puck_wait` recall verified) | recorded; not shown to extend the limit | none |
 
 Sources: [Claude Code MCP](https://code.claude.com/docs/en/mcp.md) and
 [environment variables](https://code.claude.com/docs/en/env-vars.md);

@@ -134,19 +134,47 @@ internal sealed class McpInput {
     }
 
     // The declarations whose names are nearest a written one, closest first: the same name in another case, then names
-    // sharing more of its words (timeoutSeconds and timeoutMs share "timeout"), then within a third of its length in edits.
+    // sharing more of its words (timeoutSeconds and timeoutMs share "timeout"), then within a third of its length in edits;
+    // when no name is near, fall back to parameters whose own declared description names the guessed word.
     private McpParameter[] Nearest(string name) {
         var words = Words(name: name);
         var limit = Math.Max(val1: 2, val2: (name.Length / 3));
-
-        return [.. m_parameters
+        var byName = m_parameters
             .Select(selector: parameter => (Parameter: parameter, Same: string.Equals(a: parameter.Name, b: name, comparisonType: StringComparison.OrdinalIgnoreCase), Shared: Words(name: parameter.Name).Intersect(second: words).Count(), Distance: EditDistance(a: name.ToLowerInvariant(), b: parameter.Name.ToLowerInvariant())))
             .Where(predicate: entry => (entry.Same || (entry.Shared > 0) || (entry.Distance <= limit)))
             .OrderByDescending(keySelector: static entry => entry.Same)
             .ThenByDescending(keySelector: static entry => entry.Shared)
             .ThenBy(keySelector: static entry => entry.Distance)
             .Take(count: 3)
+            .Select(selector: static entry => entry.Parameter)
+            .ToArray();
+
+        if (byName.Length > 0) { return byName; }
+        return [.. m_parameters
+            .Select(selector: (parameter, position) => (Parameter: parameter, Position: position, Match: DescriptionMatchIndex(description: (parameter.Schema["description"] as JsonValue)?.GetValue<string>(), name: name)))
+            .Where(predicate: static entry => entry.Match is not null)
+            .OrderBy(keySelector: static entry => entry.Match!.Value)
+            .ThenBy(keySelector: static entry => entry.Position)
+            .Take(count: 3)
             .Select(selector: static entry => entry.Parameter)];
+
+        static int? DescriptionMatchIndex(string? description, string name) {
+            if (string.IsNullOrEmpty(value: description) || string.IsNullOrEmpty(value: name)) { return null; }
+            var searchFrom = 0;
+
+            while (searchFrom <= (description.Length - name.Length)) {
+                var index = description.IndexOf(value: name, startIndex: searchFrom, comparisonType: StringComparison.OrdinalIgnoreCase);
+
+                if (index < 0) { return null; }
+                var beforeOk = ((index == 0) || !char.IsAsciiLetterOrDigit(c: description[index - 1]));
+                var afterIndex = (index + name.Length);
+                var afterOk = ((afterIndex == description.Length) || !char.IsAsciiLetterOrDigit(c: description[afterIndex]));
+
+                if (beforeOk && afterOk) { return index; }
+                searchFrom = (index + 1);
+            }
+            return null;
+        }
 
         static string[] Words(string name) {
             List<string> words = [];

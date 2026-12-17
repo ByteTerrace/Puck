@@ -178,6 +178,54 @@ public sealed class OperatorOperationLawTests {
         Assert.True(JsonElement.DeepEquals(ended.GetProperty("relay"), recalled.GetProperty("relay")));
     }
 
+    // Law: a transient lock or torn JSON on a record file retries instead of refusing as missing, and a dead-adapter
+    // relay record refuses with guidance that the relay itself is unaffected.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task CrossSessionWaitRetriesTransientRecordFailuresAndRefusesDeadRelayRecord(bool corrupt) {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
+        using var directory = new TemporaryDirectory(prefix: "puck-recall-retry-");
+        var world = new World();
+        using var host = world.Serve(directory: directory.RootPath);
+        string id;
+
+        await using (var earlier = await Adapter.StartAsync(directory: directory.RootPath)) {
+            id = Text(await earlier.CallAsync(arguments: new() { ["command"] = "read", ["world"] = host.Info.Id }, tool: "puck_exec"), "operationId")!;
+        }
+        var recordPath = Path.Combine(directory.RootPath, "puck-mcp-operations", $"{id}.json");
+        var original = File.ReadAllText(recordPath);
+        await using var later = await Adapter.StartAsync(directory: directory.RootPath);
+
+        FileStream? locked = null;
+        Task<JsonElement> waiting;
+        try {
+            if (corrupt) {
+                File.WriteAllText(recordPath, "{broken");
+            } else {
+                locked = File.Open(recordPath, FileMode.Open, FileAccess.ReadWrite, FileShare.None);
+            }
+            waiting = later.CallAsync(arguments: new() { ["operationId"] = id }, tool: "puck_wait");
+            await later.Clock.WhenArmedAsync(TimeSpan.FromMilliseconds(50), 1, Token).WaitAsync(Guard, Token);
+        } finally {
+            locked?.Dispose();
+            if (corrupt) { File.WriteAllText(recordPath, original); }
+        }
+        later.Clock.Advance(TimeSpan.FromMilliseconds(50));
+        var recalled = await waiting;
+        Assert.Equal(("completed", "read", id), (Text(recalled, "status"), Text(recalled, "output"), Text(recalled, "operationId")));
+
+        var lostRelay = Guid.NewGuid().ToString(format: "N");
+        File.WriteAllText(Path.Combine(directory.RootPath, "puck-mcp-operations", $"{lostRelay}.json"), new JsonObject {
+            ["operationId"] = lostRelay, ["kind"] = "relay", ["summary"] = "r",
+            ["adapter"] = new JsonObject { ["processId"] = 0, ["startedUtc"] = DateTimeOffset.UtcNow.ToString("O") },
+        }.ToJsonString());
+        var refused = await later.CallAsync(arguments: new() { ["operationId"] = lostRelay }, tool: "puck_wait");
+        Assert.Equal("refused", Text(refused, "status"));
+        Assert.Contains("no active writer", Text(refused, "output"));
+        Assert.Contains("The relay is unaffected; follow it again with puck_wait or puck agents wait --relay.", Text(refused, "output"));
+    }
+
     // Law: a call that waits answers just before the client's own tool-call limit: the one its configuration names
     // (--tool-timeout), else the known default of the client it says it is, else the unknown client's 55 seconds, each
     // less a tenth (between five and thirty seconds) for the answer to travel.
@@ -211,8 +259,13 @@ public sealed class OperatorOperationLawTests {
             Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["timeoutSeconds"] = 5 }, tool: "puck_exec"), "output"));
         Assert.Contains("Nearest: waitMs (an integer in 0..3600000)",
             Text(await adapter.CallAsync(arguments: new() { ["waitSeconds"] = 5 }, tool: "puck_world_start"), "output"));
-        Assert.Contains("It takes: command (required), lines, match, fields, maxBytes, timeoutMs, waitMs, world.",
-            Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["attachmentId"] = "a" }, tool: "puck_exec"), "output"));
+        var attachmentGuess = Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["attachmentId"] = "a" }, tool: "puck_exec"), "output");
+        Assert.Contains("Nearest: world (a nonempty string).", attachmentGuess);
+        Assert.Contains("It takes: command (required), lines, match, fields, maxBytes, timeoutMs, waitMs, world.", attachmentGuess);
+        Assert.Contains("Nearest: document (a nonempty string, default \"worlds/gallery/gallery.puck\")",
+            Text(await adapter.CallAsync(arguments: new() { ["world"] = "worlds/gallery/gallery.puck" }, tool: "puck_world_start"), "output"));
+        Assert.Equal("Invalid argument: world. It takes a nonempty string; got 12345.",
+            Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["world"] = 12345 }, tool: "puck_exec"), "output"));
         Assert.Equal("Invalid argument: maxBytes. It takes an integer in 256..1048576; got 5.",
             Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["maxBytes"] = 5 }, tool: "puck_exec"), "output"));
         Assert.StartsWith("Invalid argument: operationId. It is required: a nonempty string: The operationId",

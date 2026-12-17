@@ -169,9 +169,26 @@ internal sealed class OperatorOperations : IDisposable {
         var begun = m_clock.GetTimestamp();
         if ((id.Length != 32) || !id.All(predicate: char.IsAsciiHexDigitLower)) { return null; }
         using var signal = new DirectoryChangeSignal(filter: $"{id}.json");
+        var seen = false;
+        var transientErrors = 0;
 
         while (true) {
-            if (Recall(id: id) is not { } recalled) { return null; }
+            var state = RecallState(id: id);
+
+            if ((state.Kind == RecallKind.Missing) && !seen) { return null; }
+            if (state.Kind != RecallKind.Found) {
+                if (++transientErrors > 3) { return null; }
+                var retryLeft = (window - m_clock.GetElapsedTime(startingTimestamp: begun));
+                if (retryLeft <= TimeSpan.Zero) { return null; }
+                var delay = TimeSpan.FromMilliseconds(milliseconds: 50);
+
+                await Task.Delay(delay: ((retryLeft < delay) ? retryLeft : delay), timeProvider: m_clock, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                continue;
+            }
+
+            seen = true;
+            transientErrors = 0;
+            var recalled = state.Recalled!.Value;
             var left = (window - m_clock.GetElapsedTime(startingTimestamp: begun));
             if (!recalled.Pending || (left <= TimeSpan.Zero)) { return recalled.Answer; }
             signal.Watch(directories: [m_directory]);
@@ -274,6 +291,8 @@ internal sealed class OperatorOperations : IDisposable {
     // What a record says, read back: the answer it holds and whether the operation was still running when it was last
     // written by an adapter that still runs.
     private readonly record struct Recalled(CallToolResult Answer, bool Pending);
+    private enum RecallKind { Found, Missing, TransientFailure }
+    private readonly record struct RecallResult(RecallKind Kind, Recalled? Recalled = null);
 
     private string RecordPath(string id) => Path.Combine(path1: m_directory, path2: $"{id}.json");
     private string ImagePath(string id) => Path.Combine(path1: m_directory, path2: $"{id}.png");
@@ -289,12 +308,12 @@ internal sealed class OperatorOperations : IDisposable {
         }
     }
     // An exclusive handle dies with its owner, even on a system where an unclean exit
-    // can leave the file behind. Missing or readable means nobody holds it.
+    // can leave the file behind. Missing, delete-pending or readable means nobody holds it.
     private bool IsActive(string id) {
         try {
             using var marker = File.OpenHandle(path: ActivePath(id: id), share: (FileShare.ReadWrite | FileShare.Delete));
             return false;
-        } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) {
+        } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException or UnauthorizedAccessException) {
             return false;
         } catch (IOException error) when (Abstractions.FileLock.IsContention(exception: error)) {
             return true;
@@ -338,8 +357,9 @@ internal sealed class OperatorOperations : IDisposable {
         }
     }
     // Reads a record this session does not hold: the answer it ended with, or, for one still running, a pending answer
-    // while the adapter that runs it still runs and an unknown outcome once it does not.
-    private Recalled? Recall(string id) {
+    // while the adapter that runs it still runs and an unknown outcome once it does not. Distinguishes a missing record
+    // from a transient read or parse failure so a wait can retry brief replacement contention.
+    private RecallResult RecallState(string id) {
         JsonObject? record;
         bool active;
 
@@ -347,10 +367,12 @@ internal sealed class OperatorOperations : IDisposable {
             // Probe first. Once the marker is gone the following read sees any published answer.
             active = IsActive(id: id);
             record = (JsonNode.Parse(utf8Json: AtomicFile.ReadAllBytes(path: RecordPath(id: id))) as JsonObject);
+        } catch (Exception error) when (error is FileNotFoundException or DirectoryNotFoundException) {
+            return new(Kind: RecallKind.Missing);
         } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or JsonException)) {
-            return null;
+            return new(Kind: RecallKind.TransientFailure);
         }
-        if (record is null) { return null; }
+        if (record is null) { return new(Kind: RecallKind.TransientFailure); }
         var kind = (record["kind"]?.GetValue<string>() ?? "exec");
         var adapter = record["adapter"]?["processId"]?.GetValue<int>() ?? 0;
         var worldProcess = record["world"]?["processId"]?.GetValue<int>();
@@ -370,20 +392,22 @@ internal sealed class OperatorOperations : IDisposable {
             if ((answer["image"]?.GetValue<bool>() == true) && File.Exists(path: ImagePath(id: id))) {
                 content.Add(item: ImageContentBlock.FromBytes(bytes: File.ReadAllBytes(path: ImagePath(id: id)), mimeType: "image/png"));
             }
-            return new Recalled(Answer: new CallToolResult { Content = content, IsError = (answer["isError"]?.GetValue<bool>() ?? false), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: false);
+            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = content, IsError = (answer["isError"]?.GetValue<bool>() ?? false), StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: false));
         }
         if (active) {
             var data = new JsonObject { ["status"] = "pending", ["operationId"] = id, ["record"] = RecordPath(id: id), ["kind"] = kind, ["stage"] = "running in another session", ["recalled"] = $"{note} That adapter still runs it; this wait reads its record." };
 
-            return new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true);
+            return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = $"pending {id} {kind}: running in the session of adapter process {adapter}" }], IsError = false, StructuredContent = JsonElement.Parse(json: data.ToJsonString()) }, Pending: true));
         }
         var lost = $"Operation {id} ({kind}: {record["summary"]?.GetValue<string>()}) has no active writer and no recorded outcome from adapter process {adapter}." +
-            ((worldProcess is { } world)
-                ? (IsVisible(processId: world) ? $" Its World (process {world}) still runs: read its `host.log last 20` and the state the operation changes before retrying." : $" Its World (process {world}) has exited or is outside this caller's process list.")
-                : string.Empty);
-        var unknown = new JsonObject { ["status"] = ((kind == "start") ? "refused" : "unknown"), ["operationId"] = id, ["output"] = lost, ["isError"] = true, ["recalled"] = note };
+            ((kind == "relay")
+                ? " The relay is unaffected; follow it again with puck_wait or puck agents wait --relay."
+                : ((worldProcess is { } world)
+                    ? (IsVisible(processId: world) ? $" Its World (process {world}) still runs: read its `host.log last 20` and the state the operation changes before retrying." : $" Its World (process {world}) has exited or is outside this caller's process list.")
+                    : string.Empty));
+        var unknown = new JsonObject { ["status"] = ((kind is "start" or "relay") ? "refused" : "unknown"), ["operationId"] = id, ["output"] = lost, ["isError"] = true, ["recalled"] = note };
 
-        return new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = lost }], IsError = true, StructuredContent = JsonElement.Parse(json: unknown.ToJsonString()) }, Pending: false);
+        return new(Kind: RecallKind.Found, Recalled: new Recalled(Answer: new CallToolResult { Content = [new TextContentBlock { Text = lost }], IsError = true, StructuredContent = JsonElement.Parse(json: unknown.ToJsonString()) }, Pending: false));
     }
     private static bool IsVisible(int processId) {
         if (processId <= 0) { return false; }

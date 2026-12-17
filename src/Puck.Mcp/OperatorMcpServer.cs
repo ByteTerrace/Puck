@@ -529,21 +529,6 @@ public static class OperatorMcpServer {
         // A listing is data alone, so its text is the same JSON for a client that reads only text.
         return new() { Content = [new TextContentBlock { Text = data.GetRawText() }], IsError = false, StructuredContent = data };
     }
-    private static (string? Selector, CallToolResult? Invalid) SelectedWorld(CallToolRequestParams? parameters) {
-        if (
-            (parameters?.Arguments is { } arguments) &&
-            arguments.TryGetValue(key: "world", value: out var value)
-        ) {
-            return (((value.ValueKind == JsonValueKind.String) && !string.IsNullOrWhiteSpace(value: value.GetString()))
-                ? (value.GetString()!.Trim(), null)
-                : (null, Error(
-                    "Invalid argument: world. Give an attachmentId or processId from puck_worlds.",
-                    unknown: false
-                )));
-        }
-
-        return (null, null);
-    }
     private static JsonElement? DataOf(string output, bool truncated) {
         if (truncated || (output.AsSpan().TrimStart() is not [('{' or '['), ..])) { return null; }
         try {
@@ -724,14 +709,12 @@ public static class OperatorMcpServer {
     // Admits a console script or capture as an operation on its World's lane and waits for it as long as the window
     // allows. Argument refusals and a World that cannot be reached answer at once, with nothing admitted.
     private static async Task<CallToolResult> DispatchAsync(CallToolRequestParams parameters, OperatorAttachment attachment, OperatorOperations operations, TimeProvider clock, TimeSpan window, CancellationToken cancellationToken) {
-        var (selector, invalid) = SelectedWorld(parameters: parameters);
-
-        if (invalid is not null) { return invalid; }
         var input = InputOf(tool: parameters.Name, local: true);
 
         if (!input.TryRead(arguments: parameters.Arguments, invalid: out var refused, read: out var read)) {
             return Error($"Invalid argument: {input.Explain(arguments: parameters.Arguments, invalid: refused, tool: parameters.Name)}", unknown: false);
         }
+        var selector = read.Text(name: "world")?.Trim();
         var (client, refusal) = await attachment.ResolveAsync(cancellationToken: cancellationToken, world: selector).ConfigureAwait(continueOnCapturedContext: false);
 
         if (client is null) { return Error(refusal!, unknown: false); }
