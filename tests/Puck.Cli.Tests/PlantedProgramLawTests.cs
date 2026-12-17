@@ -24,6 +24,9 @@ public sealed class PlantedProgramLawTests {
         var setup = await ChildProcess.RunAsync(
             arguments: [CliPaths.Tool, "setup", "--check"],
             cancellationToken: TestContext.Current.CancellationToken,
+            // Some shells set this, agents' among them, and Windows then skips the current directory by itself. An ordinary
+            // terminal does not.
+            environment: new Dictionary<string, string?> { ["NoDefaultCurrentDirectoryInExePath"] = null },
             fileName: "dotnet",
             input: string.Empty,
             workingDirectory: folder.RootPath
