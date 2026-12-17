@@ -32,6 +32,8 @@ public static class ChannelReleaseCommand {
         var noBake = new Option<bool>(name: "--no-bake") { Description = "Skip the baking boots, which need a GPU. The meshes then come from --caches, or a player's machine bakes what it needs." };
         var caches = new Option<string?>(name: "--caches") { Description = "With --no-bake: a channel store (an https URL or a directory) to take the mesh cache sets of this build's bake identity from. A missing set is a warning: the release ships without it." };
         var targets = new Option<string[]>(name: "--target") { AllowMultipleArgumentsPerToken = true, Description = "A device the build is checked for, as `puck assemble player --target` takes it. Repeatable." };
+        var backends = new Option<string[]>(name: "--backend") { AllowMultipleArgumentsPerToken = true, Description = "The backends whose meshes are baked here: directx, vulkan. Absent, both. A platform whose backend is not baked ships no meshes, and its players bake them." };
+        var bakePlaces = PlayerAssembly.BakePlacesOption();
         var bakeSeconds = CliOptions.Count(defaultValue: 600, description: "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.", maximum: 600, minimum: 1, name: "--bake-seconds");
         var stateGeneration = CliOptions.Count(defaultValue: 0, description: "The generation of the saves this release writes: one more than the last release's when an older release could not read them. The launcher then keeps a copy of the saves until the new version has started.", minimum: 0, name: "--state-generation");
         var minimumSupported = new Option<string?>(name: "--minimum-supported") { Description = "The oldest version this release upgrades from. Absent leaves no floor." };
@@ -40,7 +42,7 @@ public static class ChannelReleaseCommand {
         var behindOk = new Option<bool>(name: "--behind-ok") { Description = "Make the release although the checkout lacks commits of --base, which it then says wherever it names itself." };
         var wait = HeavyLease.WaitOption();
         var command = new Command(description: "Make one player release for every platform from this checkout: assemble, publish as one tree, check, and sign.", name: "release") {
-            package, output, test, channel, version, sequence, signingKey, extensions, signIn, noBake, caches, targets, bakeSeconds, stateGeneration, minimumSupported, notes, baseBranch, behindOk, wait,
+            package, output, test, channel, version, sequence, signingKey, extensions, signIn, noBake, caches, targets, backends, bakePlaces, bakeSeconds, stateGeneration, minimumSupported, notes, baseBranch, behindOk, wait,
         };
 
         command.Detail(detail: $"""
@@ -99,9 +101,10 @@ public static class ChannelReleaseCommand {
             var root = Path.GetFullPath(path: parse.GetRequiredValue(option: output));
             var host = new PlayerAssembly(
                 Agility: false,
-                BackendNames: [],
+                BackendNames: (parse.GetValue(option: backends) ?? []),
                 Bake: !parse.GetValue(option: noBake),
                 BakeSeconds: parse.GetValue(option: bakeSeconds),
+                BakePlaces: parse.GetValue(option: bakePlaces),
                 Extensions: (parse.GetValue(option: extensions) ?? []),
                 From: null,
                 Output: Path.Combine(path1: root, path2: "builds", path3: PlayerAssembly.HostRid),
