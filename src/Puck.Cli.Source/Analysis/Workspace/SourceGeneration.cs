@@ -51,10 +51,9 @@ public sealed class SourceGeneration(string directory) {
 
     /// <summary>Finds an earlier result for a project, from this process or the store.</summary>
     /// <param name="project">The project.</param>
-        /// <param name="seen">What <see cref="GeneratedProject.Seen"/> must be, or <see langword="null"/>. With neither, the
-    /// latest result is found, whatever it was made from.</param>
+    /// <param name="seen">The generator inputs for this state.</param>
     /// <returns>The result, or <see langword="null"/>.</returns>
-    public GeneratedProject? Find(ProjectFacts project, string? whole = null, string? seen = null) {
+    public GeneratedProject? Find(ProjectFacts project, string seen) {
         Named? named;
 
         lock (m_lock) {

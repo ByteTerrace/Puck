@@ -51,7 +51,7 @@ internal static class DeclarationsWalker {
         switch (node) {
             // An extension block is a type declaration that names nothing, so there is no declaration to
             // report; its members are attributed to the enclosing static class (see QualifiedName).
-            case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax when (Identifier(node: node).Text.Length == 0):
+            case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax when (Identifier(node: node).ValueText.Length == 0):
                 break;
             case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax:
                 Add(
@@ -70,7 +70,7 @@ internal static class DeclarationsWalker {
                     node: member,
                     kind: "field",
                     identifier: member.Identifier,
-                    simpleName: member.Identifier.Text,
+                    simpleName: member.Identifier.ValueText,
                     declarations: declarations
                 );
 
@@ -80,7 +80,7 @@ internal static class DeclarationsWalker {
                     node: parameter,
                     kind: "property",
                     identifier: parameter.Identifier,
-                    simpleName: parameter.Identifier.Text,
+                    simpleName: parameter.Identifier.ValueText,
                     declarations: declarations
                 );
 
@@ -95,7 +95,7 @@ internal static class DeclarationsWalker {
                         ? "event"
                         : "field"),
                         identifier: declarator.Identifier,
-                        simpleName: declarator.Identifier.Text,
+                        simpleName: declarator.Identifier.ValueText,
                     declarations: declarations
                     );
                 }
@@ -207,14 +207,14 @@ internal static class DeclarationsWalker {
             switch (current) {
                 // A nameless enclosing type — an extension block — contributes no segment, so its members
                 // read as members of the static class holding it rather than picking up an empty one.
-                case TypeDeclarationSyntax { Identifier.Text.Length: 0 }:
+                case TypeDeclarationSyntax { Identifier.ValueText.Length: 0 }:
                     break;
                 case TypeDeclarationSyntax type:
-                    parts.Add(item: (type.Identifier.Text + (TypeParameters(list: type.TypeParameterList) ?? string.Empty)));
+                    parts.Add(item: (type.Identifier.ValueText + (TypeParameters(list: type.TypeParameterList) ?? string.Empty)));
 
                     break;
                 case EnumDeclarationSyntax @enum:
-                    parts.Add(item: @enum.Identifier.Text);
+                    parts.Add(item: @enum.Identifier.ValueText);
 
                     break;
                 case BaseNamespaceDeclarationSyntax @namespace:
@@ -274,8 +274,8 @@ internal static class DeclarationsWalker {
             OperatorDeclarationSyntax op => $"operator {op.OperatorToken.Text}",
             ConversionOperatorDeclarationSyntax conversion => $"operator {Flatten(node: conversion.Type)}",
             IndexerDeclarationSyntax => "this",
-            DestructorDeclarationSyntax destructor => $"~{destructor.Identifier.Text}",
-            _ => Identifier(node: node).Text,
+            DestructorDeclarationSyntax destructor => $"~{destructor.Identifier.ValueText}",
+            _ => Identifier(node: node).ValueText,
         };
     private static string TypeKind(SyntaxNode node) =>
         node switch {
