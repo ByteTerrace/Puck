@@ -63,9 +63,10 @@ public sealed class WorldDirectoryClaims {
     public WorldDocumentClaims? PassedSource(string name) => (m_stems.TryGetValue(key: name, value: out var source) ? source : null);
 
     internal bool TrySelectDocument(string name, out WorldDocumentCarrier? carrier, out string reason) {
-        var claims = Carrying(name);
+        var claims = Carrying(name: name);
+
         carrier = null;
-        if (!WorldDocumentName.TryCarriers(claims: claims, carriers: out var carriers, reason: out reason)) {
+        if (!WorldDocumentName.TryCarriers(carriers: out var carriers, claims: claims, reason: out reason)) {
             _ = WorldDocumentName.TryCarriers(
                 carriers: out _,
                 claims: claims.Select(selector: static claim => claim with { Path = WorldDocumentLabel.Of(path: claim.Path) }),
@@ -108,8 +109,8 @@ public static class WorldSourceIndex {
 
     private const string DeclarationExtension = ".declaration";
     private const string DeclarationsDirectory = "declarations";
-    private static readonly Puck.Abstractions.CacheBound DeclarationRetention = new(MaxBytes: (4L << 20), MaxEntries: 4096);
 
+    private static readonly Puck.Abstractions.CacheBound DeclarationRetention = new(MaxBytes: (4L << 20), MaxEntries: 4096);
     // A source's declaration by the digest of its bytes; null for bytes that do not parse. Every table is a product of
     // the parser, so a hot-reload edit to it forgets them all (CodeDerivedCache).
     private static readonly CodeDerivedCache<(string Compiler, string Content), WorldSourceDeclaration?> Held = new(capacity: MaxHeldDeclarations);
@@ -152,32 +153,37 @@ public static class WorldSourceIndex {
     internal static bool TryResolveImport(string directory, string name, out string? path, out bool library, out string reason) {
         path = null;
         library = false;
-        if (!WorldDefinitionFileSource.TryResolveDocumentIn(directory, name, out var document, out _, out reason)) { return false; }
+        if (!WorldDefinitionFileSource.TryResolveDocumentIn(directory: directory, documentPath: out var document, name: name, reason: out reason, sourcePath: out _)) { return false; }
 
-        var slash = document.LastIndexOf('/');
+        var slash = document.LastIndexOf(value: '/');
         var leaf = WorldDocumentName.OfDocumentFile(path: document[(slash + 1)..]);
-        var index = Index(directory: document[..slash]);
+        // A document at a volume's root keeps the root's separator: "/" alone on Linux, never the empty name, and "C:/"
+        // on Windows, never "C:", the drive's current directory.
+        var index = Index(directory: (((slash == 0) || (document[(slash - 1)] == ':')) ? document[..(slash + 1)] : document[..slash]));
+
         if (index.PassedSource(name: leaf) is { Names.Count: 0 } module) {
             path = module.Path;
             library = true;
             return true;
         }
-        if (!index.TrySelectDocument(name: leaf, carrier: out var carrier, reason: out reason)) { return false; }
+        if (!index.TrySelectDocument(carrier: out var carrier, name: leaf, reason: out reason)) { return false; }
         if (carrier is not { } found) {
             reason = $"Imported '{name}' has neither a source nor a document.";
             return false;
         }
 
         path = found.Path;
-        if (!found.IsSource || Declaration(path: found.Path) is not null) { return true; }
+        if (!found.IsSource || (Declaration(path: found.Path) is not null)) { return true; }
 
         var faults = ParseFaults(path: found.Path);
         var intro = DiagnosticText.Compose(problem: $"The imported source '{name}' does not parse");
-        reason = (faults.Count == 0)
+
+        reason = ((faults.Count == 0)
             ? intro
-            : $"{intro} The source reports:\n{Diagnostic.Summarize(diagnostics: faults, filePath: found.Path)}";
+            : $"{intro} The source reports:\n{Diagnostic.Summarize(diagnostics: faults, filePath: found.Path)}");
         return false;
     }
+
     // A directory's claims, built from its listing and what each source there declares, read through the door, or the
     // claims held for the same listing and digests. The one function behind both a claims fact's recording (Index) and
     // its answer (the claim RegisterDeclarer registers), so the two cannot disagree.
@@ -250,6 +256,7 @@ public static class WorldSourceIndex {
 
         return text.ToString();
     }
+
     // What one source's bytes declare: whether it is a world source, and the names it emits when it is (null for one
     // that does not parse).
     private readonly record struct Known(bool IsWorld, WorldSourceDeclaration? Declaration);
@@ -321,6 +328,7 @@ public static class WorldSourceIndex {
                 str0: (declaration.EmitsDocument ? "world emits\n" : "world library\n"),
                 str1: string.Concat(values: declaration.Worlds.Select(selector: static world => $"{world.Length}:{world}\n"))
             )));
+
     /// <summary>Returns whether source text is a world source: its <c>schema:</c> names the world vocabulary
     /// (<see cref="WorldDefinition.SchemaVersion"/>), or it names none, as a module library and an imported fragment
     /// do. A source naming another vocabulary's schema (a cartridge's) is not, whatever its folder or file
@@ -366,7 +374,7 @@ public static class WorldSourceIndex {
                 source: CompileInputs.ReadAllText(path: path),
                 vocabulary: WorldDocumentVocabulary.Instance
             );
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return [];
         }
 
@@ -397,7 +405,9 @@ public static class WorldSourceIndex {
             key: DeclarationKey(digest: ContentPin.Compute(content: content).Hex)
         );
     }
+
     private static (string Compiler, string Content) DeclarationKey(string digest) => (WorldCompileSession.CompilerIdentity, digest);
+
     /// <summary>Forgets every declaration held in memory, so the next read of each source reads its persisted
     /// declaration or parses it.</summary>
     public static void ForgetHeld() {
@@ -465,7 +475,6 @@ public static class WorldSourceIndex {
                 return false;
         }
     }
-
     // The parse a compile of the same bytes starts from (WorldCompiler.Compile), and nothing after it. Text is decoded
     // as a compile reads it: a byte-order mark selects the encoding, UTF-8 otherwise.
     private static WorldSourceDeclaration? Parse(byte[] content) {
