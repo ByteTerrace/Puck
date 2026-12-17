@@ -121,6 +121,12 @@ public sealed record CliSources(string Checkout, string GitDirectory, string Com
             CollectExpandedEntries(statusOutput: expanded, filter: filter, unstaged: unstaged);
         }
         ApplyUnstaged(checkout: checkout, unstaged: unstaged, files: files);
+        if (engine && (required >= 3)) {
+            // The engine's own build rewrites these, so a key that held them would discard the build that changed one.
+            var regenerated = ProjectClosure.Regenerated(repositoryRoot: checkout);
+
+            foreach (var path in files.Keys.Where(predicate: path => regenerated(obj: path)).ToArray()) { _ = files.Remove(key: path); }
+        }
 
         return new CliSources(Checkout: checkout, GitDirectory: gitDirectory, CommonDirectory: commonDirectory, Key: ComputeKey(files: files, protocol: required, engine: engine), RequiredProtocol: required) { Engine = engine };
     }

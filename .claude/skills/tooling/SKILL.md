@@ -13,7 +13,10 @@ description: >-
 Run `puck` on PATH from the worktree. The protocol-3 launcher and MCP
 front use the `Puck.Cli.Tools` graph. Engine commands and MCP language
 requests resolve `Puck.Cli` separately. `ProjectClosure` follows both live
-graphs, ignoring conditions. Keep tools independent of engine projects.
+graphs, ignoring conditions. The `Puck.Cli.Tools` profile in
+`build/Architecture.props` names every project the tools may reach. Adding one
+makes each edit to it rebuild the tools everywhere, so put engine work behind
+`Puck.Cli` first.
 Change command factories once and run `puck generate cli` after changing
 the engine command surface. `CliResolver` publishes under the build lease.
 The lease record's launcher protocol and resolver capability qualify a

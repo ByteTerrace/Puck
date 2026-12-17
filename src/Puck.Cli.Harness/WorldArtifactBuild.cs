@@ -33,7 +33,7 @@ public static class WorldArtifactBuild {
     private static string DefaultRoot => Puck.Abstractions.PuckUserDirectory.Resolve(name: "world-builds");
 
     private static string? MissingVulkanStage(string directory) =>
-        Puck.SdfVm.SdfKernelInterfaces.HasVulkanShaders(directory) ? null : "sdf-mesh.frag.spv";
+        Puck.World.WorldBuildShaders.HasVulkan(directory: directory) ? null : Path.GetFileName(path: Puck.World.WorldBuildShaders.VulkanStage);
 
     /// <summary>The artifact a leg launches, inside every build.</summary>
     public const string ArtifactName = "Puck.World.dll";

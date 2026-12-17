@@ -7,7 +7,7 @@ namespace Puck.Cli;
 
 /// <summary>A generated projection of the engine's commands. Values and validators belong to the executable
 /// command. The tools image needs the command paths, argument slots, option spellings, help and hints.</summary>
-public sealed record EngineCommands(EngineCommands.Verb[] Verbs, EngineCommands.Verb[] Shaders) {
+public sealed record EngineCommands(EngineCommands.Verb[] Verbs) {
     private const string FileName = "src/Puck.Cli.Tools/EngineCommands.generated.json";
 
     public sealed record Slot(string Name, string? Description, string? HelpName, int Min, int Max, bool Hidden, bool Flag,
@@ -87,8 +87,7 @@ public sealed record EngineCommands(EngineCommands.Verb[] Verbs, EngineCommands.
         }
     }
 
-    public static EngineCommands Describe(IEnumerable<Command> verbs, IEnumerable<Command> shaders) =>
-        new(Verbs: [.. verbs.Select(selector: Verb.Describe)], Shaders: [.. shaders.Select(selector: Verb.Describe)]);
+    public static EngineCommands Describe(IEnumerable<Command> verbs) => new(Verbs: [.. verbs.Select(selector: Verb.Describe)]);
 
     public static EngineCommands Load() {
         using var stream = typeof(EngineCommands).Assembly.GetManifestResourceStream(name: "EngineCommands")!;

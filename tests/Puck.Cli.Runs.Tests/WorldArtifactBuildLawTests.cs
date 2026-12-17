@@ -278,12 +278,15 @@ public sealed class WorldArtifactBuildLawTests {
 
         checkout.Write(name: "src/Puck.SdfVm/Puck.SdfVm.csproj", text: "<Project />");
         checkout.Write(name: ProjectClosure.WorldProject, text: "<Project><ItemGroup><ProjectReference Include=\"../Puck.SdfVm/Puck.SdfVm.csproj\" /></ItemGroup></Project>");
-        foreach (var declaration in generated) { checkout.Write(name: declaration.Path, text: "old generated text"); }
+        // The key learns what the model owns from the checkout alone, so the list must name every file the build rewrites.
+        var list = generated.Single(predicate: static declaration => (declaration.Path == ProjectClosure.DeclarationList));
+
+        foreach (var declaration in generated) { checkout.Write(name: declaration.Path, text: ((declaration == list) ? list.Generate() : "old generated text")); }
         checkout.Git("add", "--all");
         checkout.Commit(message: "generated outputs");
         var key = checkout.Key();
         var builder = new CountingBuilder(entered: () => {
-            foreach (var declaration in generated) { checkout.Write(name: declaration.Path, text: "regenerated text"); }
+            foreach (var declaration in generated) { checkout.Write(name: declaration.Path, text: ((declaration == list) ? $"{list.Generate()}src/Puck.SdfVm/Next.hlsli\n" : "regenerated text")); }
         });
         using var build = Resolve(checkout, checkout.Store, builder);
 

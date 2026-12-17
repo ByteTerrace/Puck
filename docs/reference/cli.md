@@ -231,8 +231,8 @@ The first line of `build/cli.inputs` names the minimum launcher protocol.
 The remaining lines add input roots to each executable's live project graph.
 Protocol 2 follows the full CLI graph and protocol 1 lists its roots explicitly.
 Each key combines the Git index, unstaged changes, deletions, untracked inputs,
-runtime identifier and CI setting. Markdown and ignored outputs have no effect.
-Worktrees with the same inputs share a Release build in `puck-cli` under
+runtime identifier and CI setting. Markdown, ignored outputs and the shader
+declarations a build regenerates from its model have no effect. Worktrees with the same inputs share a Release build in `puck-cli` under
 the common Git directory, including across commits. `puck --version` reports
 the running publication's source key, checkout, current HEAD and whether
 a fallback is serving. A directly installed package retains its package version
@@ -248,19 +248,21 @@ meet the requirements. An older record without the capability cannot supply
 a resolver. A newer capable lease holder replaces it even when the lease
 protocol is unchanged. The installed helper covers a missing or ineligible
 publication. An MCP front activates the tools build for session calls. Only
-compilation, library queries and tests activate the engine worker. This
-resolution happens outside the session routing lock.
+compilation, library queries and tests activate the engine worker. A wait or a
+stop for something the session started reaches its own worker without activating
+either build.
 
 While a worktree's sources do not build, `puck` stays usable. The helper
 quotes the first errors and runs the worktree's last build, which
-`puck-tools.last` (engine commands use `puck-cli.last`) in the worktree's Git directory names. A notice says that
-the build lacks the changes since. When a build's errors are located in the
+`puck-tools.last` (engine commands use `puck-cli.last`) in the worktree's Git
+directory names. A notice says that the build lacks the changes since. When a build's errors are located in the
 checkout's own files, the store records them as `<key>.failed`. Later
 commands for the same sources quote the first error without the lease or a
 build. A locked file or another environmental failure is retried. An MCP
 front keeps serving its worker, and a new session starts on the last build.
-A worktree with no last build reports the errors and stops. The next edit
-is built again.
+A worktree that has no last tools build runs the launcher's helper instead,
+which says so. An engine command there reports the errors and stops. The next
+edit is built again.
 
 `puck lease` wraps the builds that make edits current. On a miss it runs
 the worktree's last build without building the CLI first, with a notice.
@@ -5878,7 +5880,7 @@ can be found. The authoritative asset map and variant rationale live in
 
 ## puck lease—shared machine work
 
-Run `puck lease gpu [--holder <lane>] [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). `--holder` defaults to `--lane` or the checkout directory name (`CliLease.LaneOf`). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable receives the remaining argument vector without shell expansion. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
+Run `puck lease gpu [--holder <lane>] [--lane <lane>] [--wait <seconds>] [--exclusive] -- <executable> <arguments...>`, or replace `gpu` with `heavy` (which takes `--exclusive` too) for a heavy suite or `build` for a World build (the one the World build store takes itself). `--holder` defaults to `--lane` or the checkout directory name (`CliLease.LaneOf`). Options precede `--`, which the command must follow: a token that reaches the command before `--` (a mistyped option, or a missing separator) is refused at parse time, before any queue wait. The executable is the first one the caller's `PATH` names, as the calling shell would choose it (`CommandPath`), never one Windows finds sooner in its system directory, and a name `PATH` does not hold is refused before the queue. It receives the remaining argument vector without shell expansion, so a batch file is refused an argument `cmd.exe` would parse again. The child keeps the caller's output streams and exit code. A refused acquisition exits 2; cancellation exits 130 and kills the child tree before releasing the lease.
 
 The GPU lease is shared with other admitted device holders unless `--exclusive` (a timing leg) keeps it to itself; the same disk, CPU and device admission applies to every holder. Full CPU-heavy suites still take the heavy lease too. A verb that starts a device World takes this same lease through its World launch, nesting under a `puck lease gpu` it runs beneath.
 

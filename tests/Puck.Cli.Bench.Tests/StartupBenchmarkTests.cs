@@ -24,10 +24,10 @@ public sealed class StartupBenchmarkTests {
         using var scratch = new TemporaryDirectory(prefix: "puck-startup-benchmark-");
         var package = scratch.PathOf("cache");
         File.WriteAllText(scratch.PathOf("player.json"), """{"complete":true}""");
-        var player = WorldDevices.MeshStore(package);
+        var player = CliWorldDocuments.MeshDirectories(cacheRoot: package);
         Assert.NotNull(player.Package);
         var root = StartupBenchmarks.ColdCache(Path.GetDirectoryName(package)!);
-        var cold = WorldDevices.MeshStore(root);
+        var cold = CliWorldDocuments.MeshDirectories(cacheRoot: root);
         Assert.Null(cold.Package);
         Assert.NotEqual(player.Writable, cold.Writable);
         Assert.Equal(Path.Join(root, "meshes"), cold.Writable);

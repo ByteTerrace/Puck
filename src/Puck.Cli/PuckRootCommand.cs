@@ -104,8 +104,7 @@ public static class PuckRootCommand {
     public static RootCommand Create(TimeProvider clock, string? invoked, bool schemaBootstrap) {
         var engine = schemaBootstrap ? [GenerateCommand.Create(products: [SchemaCommand.Product(clock: clock)])] : EngineVerbs(clock: clock, invoked: invoked);
 
-        return ToolsRoot.Compose(clock: clock, engine: engine, language: EngineLanguage.Create,
-            schemaBootstrap: schemaBootstrap, shaderVerbs: schemaBootstrap ? [] : WorldsRoot.ShaderVerbs());
+        return ToolsRoot.Compose(clock: clock, engine: engine, language: EngineLanguage.Create, schemaBootstrap: schemaBootstrap);
     }
 
     private static Command[] EngineVerbs(TimeProvider clock, string? invoked) => [
@@ -130,6 +129,7 @@ public static class PuckRootCommand {
         OfficialCommand.Create(),
         ProfileCommand.Create(),
         PullRequestCommand.Create(),
+        ShadersCommand.Create(composed: WorldsRoot.ShaderVerbs()),
         SiloCommand.Create(clock: clock),
         SoakCommand.Create(),
         SweepCommand.Create(),
@@ -137,8 +137,7 @@ public static class PuckRootCommand {
         .. WorldsRoot.Verbs(),
     ];
 
-    public static EngineCommands Contract(TimeProvider clock) => EngineCommands.Describe(
-        verbs: EngineVerbs(clock: clock, invoked: null), shaders: WorldsRoot.ShaderVerbs());
+    public static EngineCommands Contract(TimeProvider clock) => EngineCommands.Describe(verbs: EngineVerbs(clock: clock, invoked: null));
 
     // An unavailable extension verb refuses before parsing, so any subcommand, option or --help of it is refused with the
     // reason rather than read as unknown.

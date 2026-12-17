@@ -3713,6 +3713,432 @@
       ]
     },
     {
+      "Name": "shaders",
+      "Description": "Shader tools outside the build: compile, inspect, specialize and compare shaders.",
+      "Aliases": [],
+      "Arguments": [],
+      "Options": [],
+      "SubcommandHints": {
+        "check": "To check generated shader includes, run \u0027puck generate shaders --check\u0027."
+      },
+      "Children": [
+        {
+          "Name": "cache",
+          "Description": "Maintain the shader compiler cache.",
+          "Aliases": [],
+          "Arguments": [],
+          "Options": [],
+          "Children": [
+            {
+              "Name": "prune",
+              "Description": "Remove every file of a shader compiler cache that no compile has used for --unused-minutes.",
+              "Detail": "A compile stamps each cache entry and duration record it reads, and publishing writes a\nnew one, so a file\u0027s last write time is when a compile last used it. Prune removes each\nentry (*.spv, *.dxil), each abandoned staged publication (*.tmp) and each duration record\nolder than the bound, and leaves anything else in the directory alone. CI restores a\ncache, builds, then prunes with a bound longer than the job before it saves, so the saved\ncache holds what that job\u0027s builds used. Exit 0 pruned (a missing cache holds nothing),\n2 an invalid bound.",
+              "Runs": true,
+              "Aliases": [],
+              "Arguments": [],
+              "Options": [
+                {
+                  "Name": "--cache",
+                  "Description": "The cache directory; the per-user shader cache the build and the CLI share when omitted.",
+                  "Min": 1,
+                  "Max": 1,
+                  "Aliases": []
+                },
+                {
+                  "Name": "--unused-minutes",
+                  "Description": "Remove every file no compile has used for this many minutes, at least 1.",
+                  "Min": 1,
+                  "Max": 1,
+                  "Aliases": [],
+                  "Required": true
+                }
+              ],
+              "Children": []
+            }
+          ]
+        },
+        {
+          "Name": "collect",
+          "Description": "Copy every compiled SPIR-V module into one directory at its repository path.",
+          "Detail": "Walks the checkout as puck shaders compare does, skipping .git, .tmp, artifacts, BenchmarkDotNet.Artifacts, bin, node_modules, obj, publish,\nso the collected tree lines up path for path with another host\u0027s checkout.\nDXIL is not collected: only a Windows build compiles it, so no other host compares it.\nCI collects the Windows build\u0027s SPIR-V into an artifact this way. Exit 0 copied, 2 the\ncheckout holds no SPIR-V or the directory cannot be written.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "directory",
+              "Description": "The directory to copy into, outside the repository\u0027s walk (such as under artifacts/).",
+              "Min": 1,
+              "Max": 1
+            }
+          ],
+          "Options": [],
+          "Children": []
+        },
+        {
+          "Name": "compare",
+          "Description": "Compare every compiled SPIR-V module with another tree\u0027s byte for byte.",
+          "Detail": "Walks both trees for .spv files, skipping .git, .tmp, artifacts, BenchmarkDotNet.Artifacts, bin, node_modules, obj, publish,\nand matches them by relative path: a module in one tree only, or one whose bytes differ,\nfails by name with its first differing byte. DXIL is no part of it: Direct3D 12 alone\nreads DXIL, so only a Windows build compiles it, and a .dxil file in either tree is ignored.\nWith --build it first builds the shader build\u0027s host, then runs the build\u0027s own\nCompileShaders target (build/Shaders.targets) in every\ntracked project outside experimental/ that declares a vertex, fragment or compute shader\nitem, with the dxc on the path and an empty shader cache, so a second host really compiles\nevery output with exactly the arguments the first did. CI runs it on Linux against\nthe Windows build\u0027s SPIR-V artifact, the P7 gate\u0027s cross-host leg. --cache names that\ncache, which must be absent or empty, and keeps it: CI saves it once the comparison\npasses, as the Linux shader cache the container builds restore.\n\nExit 0 every module matches, 1 any differs or is missing or the build fails, 2 a tree holds\nno SPIR-V or cannot be read, or --cache is not empty or is given without --build.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "expected",
+              "Description": "The reference tree, such as another host\u0027s build of the same commit.",
+              "Min": 1,
+              "Max": 1
+            },
+            {
+              "Name": "actual",
+              "Description": "The tree held to it; the repository root when omitted.",
+              "Max": 1
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--build",
+              "Description": "First compile the checkout\u0027s shaders through each shader project\u0027s CompileShaders target, into an empty shader cache.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--cache",
+              "Description": "With --build, compile into this absent or empty directory and keep it, rather than a temporary cache removed afterwards.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
+          "Name": "compile",
+          "Description": "Compile one shader stage for Vulkan and Direct3D 12.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "source",
+              "Description": "HLSL source path.",
+              "Min": 1,
+              "Max": 1
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--name",
+              "Description": "The base name of the written bytecode files; defaults to the source\u0027s file name.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--output",
+              "Description": "SPIR-V and DXIL output directory.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": [],
+              "Required": true
+            },
+            {
+              "Name": "--toolchain",
+              "Description": "The shader toolchain directory; defaults to the one the compiler finds.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--stage",
+              "Description": "compute, vertex, or fragment.",
+              "HelpName": "compute|fragment|vertex",
+              "Min": 1,
+              "Max": 1,
+              "Default": "compute",
+              "Aliases": []
+            },
+            {
+              "Name": "--entry",
+              "Description": "The entry point.",
+              "Min": 1,
+              "Max": 1,
+              "Default": "main",
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
+          "Name": "interface",
+          "Description": "Print or write the frame-block declarations a pipeline\u0027s passes or an engine package read, and their echo passes.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "source",
+              "Description": "The graph document or one-off shader source; with --package, its shader directory.",
+              "Min": 1,
+              "Max": 1
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--package",
+              "Description": "The engine package (such as overlay or sdf.film-grain) whose declared interface to generate, rather than a document\u0027s.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--write",
+              "Description": "Write generated declarations beside the source.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--echo",
+              "Description": "Also generate each interface\u0027s echo pass, as \u003Cinterface\u003E.echo.hlsl.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
+          "Name": "loop-weight",
+          "Description": "Print each DXIL kernel\u0027s loop-weighted size.",
+          "Detail": "For every function a container defines: its instructions, its deepest loop nesting, how\nmany instructions sit at each loop depth, and the sum over its instructions of 2 raised to\neach one\u0027s depth, the measure WARP\u0027s shader JIT grows with. A .dxil file is disassembled\nwith dxc -dumpbin; any other file is read as LLVM disassembly (dxc -Fc). Exit 0 measured,\n2 a file that cannot be read or disassembled.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "files",
+              "Description": "DXIL containers (.dxil) or their LLVM disassembly.",
+              "Min": 1,
+              "Max": 100000
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--toolchain",
+              "Description": "The shader toolchain directory; defaults to the one the compiler finds.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
+          "Name": "pipeline",
+          "Description": "Validate a connected pipeline and compile every pass for both GPU backends, or write or load its package.",
+          "Detail": "A graph document or a one-off shader compiles every pass for both backends; with --output its\nsource-closure package is written instead, through the same loader and compiler. A package directory is\nverified and loaded. --inspect prints the execution plan and compiles nothing.\n\nExit codes: 0 compiled (and written or loaded); 1 a document or pass that did not compile; 2 a usage error,\na missing source, a refused closure or output, or a missing tool.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "source",
+              "Description": "Pipeline document, one-off shader source, or shader package directory.",
+              "Min": 1,
+              "Max": 1
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--inspect",
+              "Description": "Validate and print the execution plan without compiling shaders.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--output",
+              "Description": "Write the source\u0027s puck.shader.package.v1 package into this directory; replaced only once the new package is complete, and only when it is absent, empty, or already a package.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--root",
+              "Description": "With --output, the directory every file of the closure must lie within and logical paths are relative to; defaults to the source\u0027s directory.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--json",
+              "Description": "Write the outcome as one JSON object (status, message, and for a package its name, files and passes) instead of text.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--toolchain",
+              "Description": "The shader toolchain directory; defaults to the one the compiler finds.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--cache",
+              "Description": "Shader cache directory; defaults to the per-user shader cache the build shares.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
+          "Name": "specialize",
+          "Description": "Audit authored shade specialization offline: programs, generated bytes, include bytes and DXC invocations.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [
+            {
+              "Name": "world",
+              "Description": "One world source or document; neighbours are not visited.",
+              "Min": 1,
+              "Max": 1
+            }
+          ],
+          "Options": [
+            {
+              "Name": "--tree",
+              "Description": "Kernel source tree; defaults to the deployed SDF tree.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--cache",
+              "Description": "Compiler cache; defaults to the shared shader cache.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--target",
+              "Description": "dxil or spirv.",
+              "HelpName": "dxil|spirv",
+              "Min": 1,
+              "Max": 1,
+              "Default": "dxil",
+              "Aliases": []
+            },
+            {
+              "Name": "--compile",
+              "Description": "Run DXC on misses, then repeat to prove a warm round invokes no tools.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--includes",
+              "Description": "List each kernel\u0027s include paths and UTF-8 bytes.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--serial",
+              "Description": "Compile one unit at a time for offline diagnosis.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--profile",
+              "Description": "Write DXC pass timing reports into this directory (cache misses only).",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--edit-probe",
+              "Description": "After warming, change one program\u0027s output and compile its misses to check cache granularity.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--output",
+              "Description": "With --compile: write each program\u0027s kernel tree here, \u003Cprogram\u003E/ holding the deployed kernels with that program\u0027s specialized ones in their place, for shaders statistics --directory.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--set",
+              "Description": "Plan one unit a kernel holding every program as an arm, the cold boot\u0027s unit, instead of one unit a program. Refused with --edit-probe and --output.",
+              "Max": 1,
+              "Flag": true,
+              "Default": "False",
+              "Aliases": []
+            },
+            {
+              "Name": "--emit",
+              "Description": "Write each program\u0027s generated sdf-shade.hlsli here, \u003Cprogram\u003E/ holding it, and compile nothing: a kernel tree with it in place of isa/sdf-shade.hlsli compiles that program\u0027s unit.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--binned",
+              "Description": "Compile only the binned views kernel with these comma-separated SdfShadeVariant flags. Use Full for no omissions.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--unit",
+              "Description": "Limit the audit to a program name or identity prefix. With --binned, plain selects the unprogrammed unit.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            }
+          ],
+          "Children": []
+        },
+        {
+          "Name": "statistics",
+          "Description": "Print each SDF kernel\u0027s driver-reported registers, waves, spills and memory, created on a headless Vulkan device.",
+          "Detail": "Each kernel\u0027s compute pipeline is created as a World creates it. One line per kernel on standard output\ncarries its registers, waves, spills and private and shared memory; every statistic the driver reports\n(VK_KHR_pipeline_executable_properties) goes to standard error as one [pipeline-statistics] line. A kernel\nthat needs a capability the device lacks is skipped and named.\n\nExit codes: 0 every selected kernel\u0027s pipeline was created; 1 one failed; 2 a --kernel that names no kernel,\nan unreadable kernel tree, or no Vulkan device.",
+          "Runs": true,
+          "Aliases": [],
+          "Arguments": [],
+          "Options": [
+            {
+              "Name": "--directory",
+              "Description": "The directory of compiled kernels (the sdf-*.comp.spv of a kernel tree\u0027s passes); absent reads this build\u0027s deployed kernels.",
+              "Min": 1,
+              "Max": 1,
+              "Aliases": []
+            },
+            {
+              "Name": "--kernel",
+              "Description": "Only these kernels, by file stem (sdf-mesh-bake-gradient); repeat it, or name several.",
+              "Min": 1,
+              "Max": 100000,
+              "Aliases": [],
+              "Multiple": true
+            }
+          ],
+          "Children": []
+        }
+      ]
+    },
+    {
       "Name": "silo",
       "Description": "Run the programs a hosting machine runs from its installed host release (its bootstrap, services and guest commands), or probe a deployed world\u0027s QUIC endpoint.",
       "Aliases": [],
@@ -5274,149 +5700,6 @@
           "Flag": true,
           "Default": "False",
           "Aliases": []
-        }
-      ],
-      "Children": []
-    }
-  ],
-  "Shaders": [
-    {
-      "Name": "specialize",
-      "Description": "Audit authored shade specialization offline: programs, generated bytes, include bytes and DXC invocations.",
-      "Runs": true,
-      "Aliases": [],
-      "Arguments": [
-        {
-          "Name": "world",
-          "Description": "One world source or document; neighbours are not visited.",
-          "Min": 1,
-          "Max": 1
-        }
-      ],
-      "Options": [
-        {
-          "Name": "--tree",
-          "Description": "Kernel source tree; defaults to the deployed SDF tree.",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        },
-        {
-          "Name": "--cache",
-          "Description": "Compiler cache; defaults to the shared shader cache.",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        },
-        {
-          "Name": "--target",
-          "Description": "dxil or spirv.",
-          "HelpName": "dxil|spirv",
-          "Min": 1,
-          "Max": 1,
-          "Default": "dxil",
-          "Aliases": []
-        },
-        {
-          "Name": "--compile",
-          "Description": "Run DXC on misses, then repeat to prove a warm round invokes no tools.",
-          "Max": 1,
-          "Flag": true,
-          "Default": "False",
-          "Aliases": []
-        },
-        {
-          "Name": "--includes",
-          "Description": "List each kernel\u0027s include paths and UTF-8 bytes.",
-          "Max": 1,
-          "Flag": true,
-          "Default": "False",
-          "Aliases": []
-        },
-        {
-          "Name": "--serial",
-          "Description": "Compile one unit at a time for offline diagnosis.",
-          "Max": 1,
-          "Flag": true,
-          "Default": "False",
-          "Aliases": []
-        },
-        {
-          "Name": "--profile",
-          "Description": "Write DXC pass timing reports into this directory (cache misses only).",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        },
-        {
-          "Name": "--edit-probe",
-          "Description": "After warming, change one program\u0027s output and compile its misses to check cache granularity.",
-          "Max": 1,
-          "Flag": true,
-          "Default": "False",
-          "Aliases": []
-        },
-        {
-          "Name": "--output",
-          "Description": "With --compile: write each program\u0027s kernel tree here, \u003Cprogram\u003E/ holding the deployed kernels with that program\u0027s specialized ones in their place, for shaders statistics --directory.",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        },
-        {
-          "Name": "--set",
-          "Description": "Plan one unit a kernel holding every program as an arm, the cold boot\u0027s unit, instead of one unit a program. Refused with --edit-probe and --output.",
-          "Max": 1,
-          "Flag": true,
-          "Default": "False",
-          "Aliases": []
-        },
-        {
-          "Name": "--emit",
-          "Description": "Write each program\u0027s generated sdf-shade.hlsli here, \u003Cprogram\u003E/ holding it, and compile nothing: a kernel tree with it in place of isa/sdf-shade.hlsli compiles that program\u0027s unit.",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        },
-        {
-          "Name": "--binned",
-          "Description": "Compile only the binned views kernel with these comma-separated SdfShadeVariant flags. Use Full for no omissions.",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        },
-        {
-          "Name": "--unit",
-          "Description": "Limit the audit to a program name or identity prefix. With --binned, plain selects the unprogrammed unit.",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        }
-      ],
-      "Children": []
-    },
-    {
-      "Name": "statistics",
-      "Description": "Print each SDF kernel\u0027s driver-reported registers, waves, spills and memory, created on a headless Vulkan device.",
-      "Detail": "Each kernel\u0027s compute pipeline is created as a World creates it. One line per kernel on standard output\ncarries its registers, waves, spills and private and shared memory; every statistic the driver reports\n(VK_KHR_pipeline_executable_properties) goes to standard error as one [pipeline-statistics] line. A kernel\nthat needs a capability the device lacks is skipped and named.\n\nExit codes: 0 every selected kernel\u0027s pipeline was created; 1 one failed; 2 a --kernel that names no kernel,\nan unreadable kernel tree, or no Vulkan device.",
-      "Runs": true,
-      "Aliases": [],
-      "Arguments": [],
-      "Options": [
-        {
-          "Name": "--directory",
-          "Description": "The directory of compiled kernels (the sdf-*.comp.spv of a kernel tree\u0027s passes); absent reads this build\u0027s deployed kernels.",
-          "Min": 1,
-          "Max": 1,
-          "Aliases": []
-        },
-        {
-          "Name": "--kernel",
-          "Description": "Only these kernels, by file stem (sdf-mesh-bake-gradient); repeat it, or name several.",
-          "Min": 1,
-          "Max": 100000,
-          "Aliases": [],
-          "Multiple": true
         }
       ],
       "Children": []

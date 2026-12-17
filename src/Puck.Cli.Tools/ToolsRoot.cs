@@ -8,7 +8,6 @@ using Puck.Cli.Locks;
 using Puck.Cli.Mcp;
 using Puck.Cli.Scan;
 using Puck.Cli.Search;
-using Puck.Cli.Shaders;
 using Puck.Cli.Worktrees;
 using Puck.Mcp;
 
@@ -16,7 +15,7 @@ namespace Puck.Cli;
 
 /// <summary>The common root. The full image supplies executable commands where the tools image supplies their contract.</summary>
 public static class ToolsRoot {
-    public static RootCommand Compose(TimeProvider clock, IEnumerable<Command> engine, IEnumerable<Command> shaderVerbs, Func<string, OperatorLanguage>? language, bool schemaBootstrap = false) {
+    public static RootCommand Compose(TimeProvider clock, IEnumerable<Command> engine, Func<string, OperatorLanguage>? language, bool schemaBootstrap = false) {
         var verbs = schemaBootstrap ? engine : [
             AgentsCommand.Create(clock: clock),
             ArchitectureCommand.Create(),
@@ -30,7 +29,6 @@ public static class ToolsRoot {
             ScanCommand.Create(),
             SearchCommand.Create(),
             SetupCommand.Create(installLauncher: CliLauncher.InstallAsync),
-            ShadersCommand.Create(composed: shaderVerbs),
             WorktreesCommand.Create(clock: clock),
             .. engine,
         ];
@@ -89,8 +87,7 @@ public static class ToolsRoot {
     public static RootCommand Create() {
         var contract = EngineCommands.Load();
 
-        return Compose(clock: TimeProvider.System, engine: contract.Verbs.Select(selector: static verb => verb.Create()),
-            shaderVerbs: contract.Shaders.Select(selector: static verb => verb.Create()), language: null);
+        return Compose(clock: TimeProvider.System, engine: contract.Verbs.Select(selector: static verb => verb.Create()), language: null);
     }
 
     public static async Task<int> InvokeAsync(string[] args) {

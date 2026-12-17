@@ -1,6 +1,6 @@
 # Puck.Cli.Runs
 
-Puck.Cli.Runs holds the verbs that boot a World and judge it: `test` (test worlds, canary proofs and disclosure fixtures under one scheduler), `motion`, `soak`, `sweep` and `schema`; `WorldBenchServer`, the in-process World the bench lanes boot; and `CountersReading`, the counters reading `bench counters` and `soak` take.
+Puck.Cli.Runs holds the verbs that boot a World and judge it: `test` (test worlds, canary proofs and disclosure fixtures under one scheduler), `motion`, `soak`, `sweep` and `schema`; `WorldOffscreenLeg`, the one-World-per-backend leg `bench counters` and `soak` run; `WorldBenchServer`, the in-process World the bench lanes boot; and `CountersReading`, the counters reading `bench counters` and `soak` take.
 
 ## Documentation
 
