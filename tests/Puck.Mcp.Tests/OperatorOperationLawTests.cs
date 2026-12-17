@@ -548,6 +548,15 @@ public sealed class OperatorOperationLawTests {
             Text(await adapter.CallAsync(arguments: new() { ["world"] = "worlds/gallery/gallery.puck" }, tool: "puck_world_start"), "output"));
         Assert.Equal("Invalid argument: world. It takes a nonempty string; got 12345.",
             Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["world"] = 12345 }, tool: "puck_exec"), "output"));
+        // The words agents wrote for arguments that have another name still find it.
+        foreach (var (tool, guessed, meant) in new[] {
+            ("puck_exec", "script", "command"), ("puck_exec", "processId", "world"), ("puck_world_start", "devices", "ownerPlay"), ("puck_world_start", "timeoutSeconds", "timeoutMs"),
+            ("puck_wait", "timeoutMs", "waitMs"), ("puck_wait", "waitSeconds", "waitMs"),
+        }) {
+            var answer = await adapter.CallAsync(arguments: new() { [guessed] = "x" }, tool: tool);
+
+            Assert.Matches($@"^Invalid argument: {guessed}\. .*Nearest: {meant}\b", Text(answer, "output"));
+        }
         Assert.Equal("Invalid argument: maxBytes. It takes an integer in 256..1048576; got 5.",
             Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["maxBytes"] = 5 }, tool: "puck_exec"), "output"));
         Assert.StartsWith("Invalid argument: operationId. It is required: a nonempty string: The operationId",

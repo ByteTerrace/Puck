@@ -6355,14 +6355,15 @@ The latest turn has one of seven states (`AgentRunState`).
 
 ### `puck agents probe`—live machine and CLI report
 
-`puck agents probe [--cli <name>]... [--json]` reads everything live and decides
-nothing. `--cli` is repeatable (multiple values per token allowed; every CLI by
+`puck agents probe [--cli <name>]... [--models] [--json]` reads everything live and
+decides nothing. `--cli` is repeatable (multiple values per token allowed; every CLI by
 default). Each CLI is queried with a 30-second per-call timeout for `--version`,
 sign-in (`claude auth status` checking JSON `loggedIn`, `codex login status`,
-`agy login --status`), models where supported (`codex debug models` filtered to
+`agy login --status`) and, to resolve the repository's default, models where
+supported (`codex debug models` filtered to
 `visibility` null or `"list"`, `agy models` tab-separated slugs and names with
 no effort catalogue; Claude Code lists no models and accepts aliases such as
-`opus` or `sonnet` or full names). Individual CLI probe timeouts or errors do not fail the command; text
+`opus` or `sonnet` or full names). `--models` reports what they list. Individual CLI probe timeouts or errors do not fail the command; text
 output renders a null or false `signedIn` as `NOT signed in`.
 
 Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
@@ -6370,27 +6371,43 @@ Host readings combine `GC.GetGCMemoryInfo().TotalAvailableMemoryBytes`
 `cpuPercent`, nullable `gpuMemoryGb`/`gpuMemoryUsedGb` even without a GPU
 holder—`gpuMemoryUsedGb` is null and omitted from text if the meter exceeds
 `gpuMemoryGb`—`gpuHolder`, and live admitted GPU/heavy `leases`). When run
-inside a git repository, `runs` reports `store` and `running` summaries (`id`,
-`"cli"`, `worktree`, `machine`); outside a repository `runs` is omitted.
+inside a git repository, `runs` reports `store`, every run whose turn is
+`running`, the eight newest of the rest in `recent` (`AgentRuns.RecentRuns`), how
+many are `older`, and, when any are, the id to ask for them with in `before`;
+outside a repository `runs` is omitted. `puck agents probe --before <id>` answers
+only the next eight ended runs in `runs.recent`, with the store and paging
+fields. It omits `running` and skips the machine and CLI probes.
+`puck agents list` prints every run. Each run is a brief (`AgentRunBrief`): `id`,
+`"cli"`, `state`, `turn` and `worktree`, with `quietMinutes` and the latest step
+in `activity` while it runs, and `endedUtc` and `error` once it ended, the step
+and error clipped to 120 characters. A member with nothing to say is left out.
 
 In `--json` output (`AgentProbeReport`), each CLI has `name`, `product`,
-`installed`, `path`, `version`, `signedIn`, `models` (`slug`, `name`,
-`efforts`, `defaultEffort`) and `default`, each null where it does not apply
-(an absent CLI has only its name, product and `installed: false`). `default`
+`installed`, `path`, `version`, `signedIn` and `default`, each null where it does
+not apply (an absent CLI has only its name, product and `installed: false`), and
+with `--models` its `models` (`slug`, `name`, `efforts`, `defaultEffort`), empty
+for a CLI that lists none. `default`
 gives `family`, `model` and `effort` resolved from `.agents/puck-agents.json`
 for the current checkout, shown in text as `; repository default ...`; a
 defaults file that cannot be read gives `error` instead, shown as
 `; repository default unreadable: ...`, and refuses any run that would take a
 default from it.
-Exit codes: **0** printed; **2** refused (an unknown `--cli`).
+Exit codes: **0** printed; **2** refused (an unknown `--cli`, or no run with the
+`--before` id).
 
 ### `puck agents start`—start a run
 
 `puck agents start --cli <claude|codex|agy> [--worktree <dir> | --new-worktree
 <name> [--base <ref>]] (--brief <file> | --prompt <text>) [--model <m>]
 [--effort <e>] [--name <id>] [--timeout-minutes <minutes>] [--wait] [--json]
-[-- <cli arguments>...]` launches turn 1 and prints status immediately, or after turn 1 ends
-with `--wait`.
+[-- <cli arguments>...]` launches turn 1 and prints a receipt immediately, or the
+full status after turn 1 ends with `--wait`.
+
+A receipt is the run's brief with two more members: `next`, the command to run
+next (`puck agents wait <id>`, with `--relay` while a hand-off follows, or
+`puck agents status <id>` once the turn has ended), and `relay`, the hand-off after
+this run: the `next` leg's id and whether it is still `waiting`, or why it is
+`held`. `start`, `send`, `relay` and `stop` print one; `status` prints the rest.
 
 - `--worktree` accepts any existing directory (current directory by default) and
   is mutually exclusive with `--new-worktree`. If `git rev-parse HEAD` succeeds
@@ -6399,10 +6416,12 @@ with `--wait`.
   under the main checkout's `.claude/worktrees/<name>` on a new branch `<name>`
   from `--base` (default `HEAD`; `--base` requires `--new-worktree`),
   refuses an existing directory, validates `--cli`, executable presence, blank
-  prompt and `--name` before `git worktree add` runs, gives `git worktree add`
-  5 minutes, and runs `puck setup`; failures after `git worktree add` (such as
-  `puck setup` or default resolution) do not roll back the created worktree or
-  branch. Setup diagnostics go to standard error.
+  prompt and `--name` before `git worktree add` runs. Git gets five minutes to
+  populate a private detached worktree. On timeout the launcher removes that
+  checkout and reports whether cleanup succeeded. Only a completed checkout
+  gets the requested branch and directory name. Later failures such as
+  `puck setup` or default resolution leave that worktree and branch in place.
+  Setup diagnostics go to standard error.
 - `--brief` (`-` for stdin) and `--prompt` are mutually exclusive (one required;
   whitespace-only prompts are refused). `--name` defaults to
   `<canonical-cli>-yyyyMMdd-HHmmss` in UTC (suffixed `-2`, `-3`, … on collision;
@@ -6487,7 +6506,7 @@ The reasons are `converged` (the leg made no commit and succeeded),
 (Git cannot establish the count), `max-legs`, or `not-started`. A new relay can replace a held request. A pending
 request or an existing successor rules out a second request.
 
-The command prints the source status and exits **0** on acceptance. With
+The command prints the source run's receipt and exits **0** on acceptance. With
 `--wait` it waits for the source turn, allows up to two minutes
 (`AgentRuns.NextLegLaunch`) for the next run to launch (`AgentRuns.NextLegAsync`),
 then waits for that run's first turn and prints its status.
@@ -6500,7 +6519,7 @@ request, an unavailable CLI or a taken name.
 
 `puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>]
 [--wait] [--json]` launches the next turn in the first session id recorded
-across prior turns once the latest turn ends and its relay is idle. If the
+across prior turns, and prints a receipt, once the latest turn ends and its relay is idle. If the
 turn has ended with a queued request, `send` settles it first, including
 starting the successor when due. A running leg or another leg's pending
 hand-off prevents continuation. An earlier session can resume once the
@@ -6616,8 +6635,11 @@ waiting was cancelled; **2** refused (outside a git repository, unknown
 
 ### `puck agents stats`—what runs did
 
-`puck agents stats [--runs] [--json]` reads every run in the store and
-recommends nothing. Each run counts under the model its CLI's stream reported
+`puck agents stats [--runs [--before <id>]] [--json]` reads every run in the store and
+recommends nothing. It answers the totals in `groups`; with `--runs` it answers a
+page of the runs behind them in `runs` instead, newest first, ten at a time
+(`AgentStatsReport.PageRuns`), with how many are `older` and the id to ask for the
+next page with in `before`. Each run counts under the model its CLI's stream reported
 (Claude Code and Antigravity name one; Codex does not), else the model it was
 asked for, else `default`, and under its asked effort or `default`. Each
 `runs` entry gives `id`, `"cli"`, `model`, `modelAsked`, `effort`, `relayOf`,
@@ -6670,16 +6692,17 @@ runs that reported no usage, which add to no class.
 The median uses unrounded durations and averages the two middle values
 for an even group. `followedRuns` counts every run with a successor.
 `linesChangedAfter` excludes pairs where either run shared its worktree.
-Text output prints one line per group, and with `--runs` one per run. Each
-line gives the four token classes, `?` for an unknown one, or says the run
+Text output prints one line per group, or with `--runs` one per run of the page.
+Each line gives the four token classes, `?` for an unknown one, or says the run
 reported no usage.
 
-Exit codes: **0** printed; **2** refused (outside a git repository).
+Exit codes: **0** printed; **2** refused (outside a git repository, or no run with
+the `--before` id).
 
 ### `puck agents stop`—stop a running turn
 
-`puck agents stop <id> [--json]` writes the `stopped` end record (with
-`endCommit`, without `peakCommitGb`) if the latest turn is `running`, then attempts best-effort
+`puck agents stop <id> [--json]` prints a receipt. It writes the `stopped` end record
+(with `endCommit`, without `peakCommitGb`) if the latest turn is `running`, then attempts best-effort
 process-tree kills of the supervisor (closing its Windows job object when
 assigned so remaining job members terminate) and the
 recorded agent process (matched by PID and start ticks), and holds a relay
