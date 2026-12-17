@@ -427,8 +427,9 @@ public static class AgentsCommand {
             Reads every run in the store. Each run is counted under the model its CLI's stream reported running
             (Claude Code's and Antigravity's do; Codex's does not), else the one it was asked for, else default;
             and under the effort it was asked for, or default. Tokens are the CLI's own counts, cache reads
-            included. Changes run from the starting commit to the recorded end commit, falling back to the
-            next run's start in that worktree or HEAD; a range between two commits is counted once and kept.
+            included. Output already includes reasoning. Changes run from the starting commit to the
+            recorded end commit, falling back to the next run's start in that worktree or HEAD.
+            A range between two commits is counted once and kept.
             A turn's end keeps its range while the worktree and branch exist, so removing them erases nothing.
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.
             Group totals exclude overlapping runs. The count of lines changed after a run excludes pairs where

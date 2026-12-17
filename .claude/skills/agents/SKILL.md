@@ -63,7 +63,8 @@ when no entry applies; an explicit `--model` or `--effort` overrides. `probe`
 shows how each CLI's default resolves now, and nothing else picks. `stats`
 reports how runs here ended under each, their time and tokens, what they
 committed, what the run after them changed and how many relay legs converged.
-Runs that shared a worktree at once are left out of change totals. A turn's
+Output tokens already include reasoning. Runs that shared a worktree at
+once are left out of change totals. A turn's
 end keeps what the run committed through it, so removing the worktree or
 deleting its branch erases nothing. A missing worktree cannot supply `HEAD`.
 Stats estimate a lost turn's end from its last heartbeat or its launch.

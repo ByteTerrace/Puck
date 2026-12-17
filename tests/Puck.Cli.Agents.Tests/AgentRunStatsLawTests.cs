@@ -54,6 +54,34 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal([true, true, true, true, false], report.Runs.Select(static row => row.SharedWorktree));
     }
 
+    // The two session totals already include reasoning in output_tokens. The recorded Codex stream has zero
+    // reasoning tokens, so give it a nonzero breakdown. A third turn without usage must keep the earlier counts.
+    [Theory]
+    [InlineData("claude", 6 + 16297 + 89919 + 2 + 114 + 35741, 486 + 29)]
+    [InlineData("agy", 24760 + 58230, 647)]
+    [InlineData("codex", 89393, 360)]
+    public async Task Stats_count_cache_and_reasoning_once_across_a_resumed_session(string cli, long input, long output) {
+        using var scratch = new ScratchStore();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
+
+        scratch.Claim(cli: cli, id: "lane", turn: 1);
+        StandInLauncher.End(id: "lane", store: scratch.Store);
+        scratch.Claim(id: "lane", turn: 2);
+        var resumed = AgentStreams.Lines(cli: cli, name: "resumed");
+        if (cli == "codex") {
+            resumed[^1] = """{"type":"turn.completed","usage":{"input_tokens":89393,"cached_input_tokens":84395,"output_tokens":360,"reasoning_output_tokens":80}}""";
+        }
+        scratch.Events(id: "lane", lines: resumed, turn: 2);
+        scratch.End(id: "lane", reason: AgentEndReason.Exited, turn: 2);
+        scratch.Claim(id: "lane", turn: 3);
+        scratch.End(id: "lane", reason: AgentEndReason.Stopped, turn: 3);
+
+        var report = await runs.StatsAsync(cancellationToken: Token);
+        var run = Assert.Single(report.Runs);
+        var group = Assert.Single(report.Groups);
+        Assert.Equal((input, output), (run.InputTokens, run.OutputTokens));
+        Assert.Equal((input, output), (group.InputTokens, group.OutputTokens));
+    }
     [Fact]
     public async Task An_unavailable_token_count_leaves_the_other_counts_readable() {
         using var scratch = new ScratchStore();

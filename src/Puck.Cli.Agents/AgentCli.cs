@@ -103,8 +103,6 @@ public abstract partial class AgentCli {
     protected abstract bool UsageIsCumulative { get; }
     /// <summary>Gets the usage members that count input tokens.</summary>
     protected abstract IReadOnlyList<string> InputTokenMembers { get; }
-    /// <summary>Gets the usage members that count output tokens.</summary>
-    protected abstract IReadOnlyList<string> OutputTokenMembers { get; }
 
     /// <summary>Finds a CLI by its name or one of its aliases, ignoring case.</summary>
     /// <param name="name">The name.</param>
@@ -167,23 +165,17 @@ public abstract partial class AgentCli {
             return reading;
         }
     }
-    /// <summary>The tokens a run used, from its turns' usage reports, by this CLI's own count.</summary>
-    /// <param name="usages">Each turn's usage, in turn order; <see langword="null"/> where a turn reported none.</param>
-    /// <returns>The tokens.</returns>
-    public AgentTokens Tokens(IReadOnlyList<JsonElement?> usages) {
-        if (UsageIsCumulative) {
-            var last = usages.LastOrDefault(predicate: static usage => usage is not null);
+    // Fold each turn as stats reads it. All three CLIs include reasoning in output_tokens. Only the input
+    // breakdown and whether a report replaces the session total differ.
+    internal AgentTokens CountTokens(AgentTokens previous, JsonElement? usage) {
+        if (usage is not { ValueKind: JsonValueKind.Object } report) { return previous; }
+        var total = (UsageIsCumulative ? default : previous);
+        var input = total.Input;
+        foreach (var member in InputTokenMembers) { input += Count(member: member); }
+        return new AgentTokens(Input: input, Output: (total.Output + Count(member: "output_tokens")));
 
-            return new AgentTokens(Input: Count(usage: last, members: InputTokenMembers), Output: Count(usage: last, members: OutputTokenMembers));
-        }
-        return new AgentTokens(
-            Input: usages.Sum(selector: usage => Count(usage: usage, members: InputTokenMembers)),
-            Output: usages.Sum(selector: usage => Count(usage: usage, members: OutputTokenMembers))
-        );
-
-        static long Count(JsonElement? usage, IReadOnlyList<string> members) => members.Sum(selector: member =>
-            (((usage is { ValueKind: JsonValueKind.Object } report) && report.TryGetProperty(propertyName: member, value: out var count) &&
-                (count.ValueKind == JsonValueKind.Number) && count.TryGetInt64(value: out var tokens)) ? tokens : 0));
+        long Count(string member) => ((Member(member: member, node: report) is { ValueKind: JsonValueKind.Number } count) &&
+            count.TryGetInt64(value: out var tokens)) ? tokens : 0;
     }
 
     /// <summary>Folds one event into a reading.</summary>

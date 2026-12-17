@@ -6464,10 +6464,10 @@ running), `inputTokens` and `outputTokens`, `commits` and `linesChanged`,
 
 - A lost turn has no recorded end. Stats use its last heartbeat, or its
   launch if it never sent one, to estimate duration, overlap and succession.
-- Tokens are each CLI's own counts: Claude Code's per turn, summed, with cache
-  creation and reads as input; Codex's and Antigravity's latest session totals,
-  with reasoning or thinking tokens as output and Antigravity's cache reads as
-  input.
+- Stats sum Claude Code's per-turn reports and use the latest session report
+  for Codex and Antigravity. Input includes cache reads and Claude Code's
+  cache creation. Each CLI's `output_tokens` already includes reasoning or
+  thinking tokens. A turn without usage leaves the previous counts intact.
 - A run's changes run from its `baseCommit` to its last turn's `endCommit`,
   else to the start of the next run created in its worktree after it ended,
   else `HEAD` (null when either end is unknown). Whoever records a turn's end

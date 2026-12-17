@@ -91,7 +91,9 @@ and an unknown count as `unknown-commits`. Full status shows the ordered
 
 ## Stats and pruning
 
-`AgentStatistics` reads each turn once. It visits runs in start order per
+`AgentStatistics` reads each turn once, adding Claude Code's per-turn usage
+or taking Codex's or Antigravity's latest session totals. All three include
+reasoning in `output_tokens`. It visits runs in start order per
 worktree and tracks the latest end for overlap and a queue of ends for
 succession. A lost turn counts through its last heartbeat or, without one,
 its launch. The report asks

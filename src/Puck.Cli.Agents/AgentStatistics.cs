@@ -1,4 +1,3 @@
-using System.Text.Json;
 using System.Text.Json.Serialization;
 
 using Puck.Abstractions;
@@ -161,14 +160,14 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
     // One run's own figures, from its records alone.
     private Facts Read(AgentRunRecord run, DateTimeOffset now) {
         var latest = turns.Latest(run: run);
-        var usages = new JsonElement?[latest.Number];
+        var tokens = new AgentTokens();
         string? observed = null;
         var minutes = 0.0;
 
         for (var turn = 1; turn <= latest.Number; turn++) {
             var view = ((turn == latest.Number) ? latest : turns.View(number: turn, run: run));
 
-            usages[turn - 1] = view.Reading.Usage;
+            tokens = run.Cli.CountTokens(previous: tokens, usage: view.Reading.Usage);
             observed = (view.Reading.Model ?? observed);
             if (view.Launch is { } launch) {
                 minutes += Math.Max(val1: 0, val2: (Through(view: view) - launch.CreatedUtc).TotalMinutes);
@@ -182,7 +181,7 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
             Run: run,
             SpanEnd: Through(view: latest),
             State: latest.State,
-            Tokens: run.Cli.Tokens(usages: usages),
+            Tokens: tokens,
             Turns: latest.Number
         );
 

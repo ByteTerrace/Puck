@@ -16,7 +16,6 @@ public abstract partial class AgentCli {
         // Each turn reports its own usage.
         protected override bool UsageIsCumulative => false;
         protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"];
-        protected override IReadOnlyList<string> OutputTokenMembers { get; } = ["output_tokens"];
 
         // Claude Code lists no models: its model option takes a family's alias (opus, sonnet, haiku, fable), which it
         // resolves itself to that family's newest model.
@@ -96,7 +95,6 @@ public abstract partial class AgentCli {
         // Each turn reports the session's running total.
         protected override bool UsageIsCumulative => true;
         protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens"];
-        protected override IReadOnlyList<string> OutputTokenMembers { get; } = ["output_tokens", "reasoning_output_tokens"];
 
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
             "exec",
@@ -177,7 +175,6 @@ public abstract partial class AgentCli {
         // Each turn reports the session's running total.
         protected override bool UsageIsCumulative => true;
         protected override IReadOnlyList<string> InputTokenMembers { get; } = ["input_tokens", "cache_read_tokens"];
-        protected override IReadOnlyList<string> OutputTokenMembers { get; } = ["output_tokens", "thinking_tokens"];
 
         // Antigravity's slugs carry their effort (gemini-4-neon-xhigh): the newest of the family at the effort asked for,
         // which then needs no effort option; failing that, the family's newest with the effort passed beside it.
