@@ -124,7 +124,10 @@ public static class WorldSiloApplication {
 
             return 1;
         }
-        var builder = Host.CreateApplicationBuilder(args: args);
+        var builder = Host.CreateApplicationBuilder(settings: new HostApplicationBuilderSettings {
+            Args = args,
+            ContentRootPath = WorldFolderTrust.Process.HostContentRoot,
+        });
         // Standard output carries the tagged console answers a driving script reads; every log line goes to standard
         // error beside the narration.
         builder.Logging.AddConsole(configure: static options => options.LogToStandardErrorThreshold = LogLevel.Trace);

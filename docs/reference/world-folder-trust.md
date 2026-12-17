@@ -48,6 +48,10 @@ checkout, so the CLI records the checkout it came from, and names the checkout's
 
 ## What else a folder cannot do
 
+- **Supply host configuration.** The World, silo, silo health service and remote
+  MCP server read `appsettings.json` and its environment variants beside the
+  running program. A file in the launch folder cannot add a Kestrel endpoint.
+
 - **Supply programs.** A child process named without a path (`git`, `dotnet`) is
   found beside this program or on `PATH`, never in the current directory, which
   Windows and .NET would search first.

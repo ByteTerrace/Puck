@@ -78,6 +78,10 @@ public sealed class WorldFolderTrust {
         ownWorlds: PuckUserDirectory.OwnWorlds
     );
 
+    /// <summary>Gets the root for the host's configuration files, including the HTTP server's endpoint settings.
+    /// Set this before creating a builder, which otherwise loads appsettings.json from the working directory.</summary>
+    public string HostContentRoot => m_engineDirectory;
+
     /// <summary>Returns the directories native extensions load from. Those a person named are searched alone. Otherwise they
     /// are <see cref="ExtensionsDirectoryName"/> beside the engine, in the checkout the engine was built in, and in the
     /// checkout holding <paramref name="workingIn"/> when that checkout is enrolled. The current directory is never one of

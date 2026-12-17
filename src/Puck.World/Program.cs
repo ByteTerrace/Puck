@@ -829,7 +829,10 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     if (parseResult.GetResult(option: workersOption) is { Implicit: false }) {
         Console.Error.WriteLine(value: $"[world.host] workers={workers.Count} (--workers {workers.Requested}){(workers.Serial ? "; every partition runs on the frame thread" : string.Empty)}");
     }
-    var builder = Host.CreateApplicationBuilder(args: args);
+    var builder = Host.CreateApplicationBuilder(settings: new HostApplicationBuilderSettings {
+        Args = args,
+        ContentRootPath = WorldFolderTrust.Process.HostContentRoot,
+    });
     // Standard output carries the console's read-back answers, which a script parses; every log line, whatever its level
     // and whichever thread writes it, goes to standard error beside the narration.
     builder.Logging.AddConsole(configure: static options => options.LogToStandardErrorThreshold = LogLevel.Trace);
