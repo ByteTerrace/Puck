@@ -23,12 +23,33 @@ if ((args is ["--resolve-cli", ..]) && (Puck.SourceTreeStamp.CheckoutAbove(start
             cancel.Cancel();
         };
 
+        CliSources? sources = null;
+
         Console.CancelKeyPress += handler;
         try {
-            build = await CliResolver.ResolveAsync(checkout: checkout, cancellationToken: cancel.Token);
+            sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancel.Token);
+            // `puck lease` wraps the builds that make the edits current. Building the CLI first would queue every
+            // edit's build for the lease twice, so a miss runs the worktree's last build.
+            var lease = (args is ["lease", ..]);
+            var current = lease ? sources.Store.OpenPublished(artifactName: CliSources.Entry, key: sources.Key) : null;
+            var last = (lease && (current is null)) ? sources.OpenLastBuild() : null;
+
+            if (last is not null) {
+                Console.Error.WriteLine(value: $"puck: lease runs this worktree's last CLI build ({last.Key}) without building the changes since.");
+                build = last;
+            } else {
+                build = current ?? await CliResolver.ResolveAsync(sources: sources, cancellationToken: cancel.Token);
+                sources.RememberBuild(key: build.Key);
+            }
         } catch (CliLockedRestoreException) when (CliBootstrap.LocksRequested(args: args)) {
             Console.Error.WriteLine(value: "puck: NU1004 prevented a locked CLI build. Running the requested restore with the launcher's build helper.");
             return await CliBootstrap.RunAsync(args: args, checkout: checkout);
+        } catch (CliBuildFailedException error) when ((error.Key is not null) && (sources?.OpenLastBuild() is { } previous)) {
+            // Sources mid-edit must not take puck away (lease, search, the build that shows the errors): the MCP front
+            // keeps serving its worker the same way.
+            Console.Error.WriteLine(value: error.Recorded ? $"puck: {checkout} does not build its CLI: {error.FirstError}" : $"puck: {error.Message}");
+            Console.Error.WriteLine(value: $"puck: running this worktree's last CLI build ({previous.Key}), which lacks the changes since. Fix the build to run current code.");
+            build = previous;
         } finally {
             Console.CancelKeyPress -= handler;
         }

@@ -9,7 +9,7 @@ namespace Puck.Cli;
 
 /// <summary>One worktree's CLI inputs. Line one of build/cli.inputs is the minimum resolver protocol.
 /// The remaining lines name inputs in addition to the CLI's live project graph.</summary>
-public sealed record CliSources(string Checkout, string CommonDirectory, string Key, int RequiredProtocol) {
+public sealed record CliSources(string Checkout, string GitDirectory, string CommonDirectory, string Key, int RequiredProtocol) {
     public const string StoreName = "puck-cli";
     public const string Entry = "Puck.Cli.dll";
     public BuildArtifactStore Store => new(root: Path.Combine(path1: CommonDirectory, path2: StoreName), capacity: 16);
@@ -29,6 +29,38 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
 
         return IsKey(text: key) ? Store.OpenPublished(artifactName: Entry, key: key!) : null;
     }
+
+    // The worktree's own Git directory names the last build its sources resolved to: the build a worktree whose
+    // current sources do not build runs meanwhile.
+    private string LastBuildRecord => Path.Combine(path1: GitDirectory, path2: "puck-cli.last");
+
+    /// <summary>Records <paramref name="key"/> as the worktree's last build when it names another. A session that
+    /// cannot write the Git directory leaves the record as it was.</summary>
+    /// <param name="key">The key of the build this worktree's sources resolved to.</param>
+    public void RememberBuild(string key) {
+        var record = LastBuildRecord;
+
+        try {
+            if (Puck.Hosting.LiveFiles.ReadLines(path: record) is [var recorded] && (recorded == key)) { return; }
+            var staged = $"{record}.{Environment.ProcessId}.{Guid.NewGuid():N}";
+
+            try {
+                File.WriteAllText(path: staged, contents: key);
+                File.Move(sourceFileName: staged, destFileName: record, overwrite: true);
+            } finally {
+                File.Delete(path: staged);
+            }
+        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+            // A read-only session or a racing writer: the record is advice.
+        }
+    }
+
+    /// <summary>Opens the worktree's last build (<see cref="RememberBuild"/>) while the store still publishes it.</summary>
+    /// <returns>The held build, or <see langword="null"/> when none is recorded or it was evicted.</returns>
+    public BuildArtifact? OpenLastBuild() =>
+        ((Puck.Hosting.LiveFiles.ReadLines(path: LastBuildRecord) is [var key]) && IsKey(text: key) && (key != Key))
+            ? Store.OpenPublished(artifactName: Entry, key: key)
+            : null;
 
     /// <summary>The file in the launcher's directory naming its installed helper's key (<c>CliLauncher</c>).</summary>
     public const string HelperPointer = "puck-helper";
@@ -82,7 +114,7 @@ public sealed record CliSources(string Checkout, string CommonDirectory, string 
         }
         ApplyUnstaged(checkout: checkout, unstaged: unstaged, files: files);
 
-        return new CliSources(Checkout: checkout, CommonDirectory: commonDirectory, Key: ComputeKey(files: files, protocol: required), RequiredProtocol: required);
+        return new CliSources(Checkout: checkout, GitDirectory: gitDirectory, CommonDirectory: commonDirectory, Key: ComputeKey(files: files, protocol: required), RequiredProtocol: required);
     }
 
     private static Task<string> QueryGitAsync(string checkout, string[] arguments, CancellationToken cancellationToken) => Task.Run(function: () =>

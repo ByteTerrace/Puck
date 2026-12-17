@@ -17,6 +17,8 @@ try {
     held = sources?.Store.OpenPublished(key: sources.Key, artifactName: CliSources.Entry);
     if (held is not null) {
         start.ArgumentList.Add(item: held.Path);
+        // What this worktree runs while a later edit does not build. Written only when it changes.
+        sources!.RememberBuild(key: held.Key);
     } else {
         // A miss builds with the published CLI the lease record names, so a lease protocol raised since
         // this launcher was installed never refuses it. Only a store with no such build needs the installed helper.

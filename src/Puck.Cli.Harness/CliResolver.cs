@@ -11,6 +11,13 @@ public sealed class CliLockedRestoreException(string message) : InvalidOperation
 public sealed class CliBuildFailedException(string? key, string message) : IOException(message) {
     /// <summary>The source key whose build failed, or null when the sources changed during the build.</summary>
     public string? Key { get; } = key;
+
+    /// <summary>Whether an earlier build of the same sources recorded this failure, so none ran now.</summary>
+    public bool Recorded { get; init; }
+
+    /// <summary>The first error line the failure quotes, or its first line.</summary>
+    public string FirstError => Message.Split(separator: '\n').Select(selector: static line => line.Trim())
+        .FirstOrDefault(predicate: static line => line.Contains(value: ": error ", comparisonType: StringComparison.Ordinal)) ?? Message.Split(separator: '\n')[0].Trim();
 }
 
 /// <summary>The checkout build both the installed tool and a persistent Operator front follow.</summary>
@@ -59,6 +66,7 @@ public static class CliResolver {
         var store = sources.Store;
 
         if (store.OpenPublished(artifactName: Entry, key: sources.Key) is { } hit) { return hit; }
+        ThrowIfRecordedFailure(sources: sources, store: store);
 
         try {
             return await PublishAsync(sources: sources, store: store, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
@@ -71,6 +79,7 @@ public static class CliResolver {
                     fileName: "dotnet", workingDirectory: sources.Checkout).ConfigureAwait(continueOnCapturedContext: false);
 
                 if (store.OpenPublished(artifactName: Entry, key: sources.Key) is { } ready) { return ready; }
+                ThrowIfRecordedFailure(sources: sources, store: store);
                 var detail = built.Stderr.Trim();
 
                 if ((built.ExitCode == 0) ||
@@ -89,6 +98,13 @@ public static class CliResolver {
             }
         } catch (Exception error) when ((error is not CliBuildFailedException) && (error is IOException or UnauthorizedAccessException or System.Security.SecurityException)) {
             throw new IOException(message: $"No cached CLI for {sources.Key}. Run 'puck --version' in {sources.Checkout} from a writable session to populate it. {error.Message}", innerException: error);
+        }
+    }
+
+    // Sources whose build blamed their own files fail the same way again: say so without the lease or a build.
+    private static void ThrowIfRecordedFailure(CliSources sources, BuildArtifactStore store) {
+        if (store.Failure(key: sources.Key) is { } recorded) {
+            throw new CliBuildFailedException(key: sources.Key, message: $"{sources.Checkout} does not build its CLI (recorded for these sources): {recorded}") { Recorded = true };
         }
     }
 
@@ -115,6 +131,8 @@ public static class CliResolver {
         }
         await CheckSourcesAsync().ConfigureAwait(continueOnCapturedContext: false);
         if (store.OpenPublished(artifactName: Entry, key: key) is { } ready) { return ready; }
+        // Every call in a broken worktree queues for the lease. Only the first builds.
+        ThrowIfRecordedFailure(sources: sources, store: store);
 
         var staging = store.CreateStaging(claim: claim);
 
@@ -128,6 +146,15 @@ public static class CliResolver {
                 if ((build is not null) && (build.Stdout.Contains(value: "error NU1004", comparisonType: StringComparison.Ordinal) ||
                     build.Stderr.Contains(value: "error NU1004", comparisonType: StringComparison.Ordinal))) {
                     throw new CliLockedRestoreException(message: $"The CLI's locked restore failed. Run 'puck locks' in {checkout} and retry. {error}");
+                }
+                if ((build is not null) && CliProjectBuild.BlamesSources(build: build, repositoryRoot: checkout)) {
+                    // A file edited mid-build is no verdict on the sources it now holds.
+                    await CheckSourcesAsync().ConfigureAwait(continueOnCapturedContext: false);
+                    try {
+                        store.RecordFailure(claim: claim, reason: error);
+                    } catch (Exception unrecorded) when (unrecorded is IOException or UnauthorizedAccessException) {
+                        // The record saves a later call a build; the failure itself is what this call reports.
+                    }
                 }
                 throw new CliBuildFailedException(key: key, message: $"{checkout} does not build its CLI: {error}");
             }

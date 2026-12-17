@@ -100,7 +100,8 @@ The front resolves the checkout's inputs for each new call. It launches a
 worker from the selected assembly and keeps it while the build is current.
 If the checkout no longer builds, the adapter logs the failure and keeps the
 last live worker available so the session can still reach its Worlds.
-Without a live worker the call reports the failure. If a new worker dies
+A session with no worker yet starts on the worktree's last CLI build, as
+`puck` on PATH does. With no last build, the call reports the failure. If a new worker dies
 during initialization, the error includes its exit code and last stderr lines.
 When a new backend's tool definitions differ from the last list the client
 received, the front sends `notifications/tools/list_changed`. The comparison

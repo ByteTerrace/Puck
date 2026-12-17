@@ -398,38 +398,28 @@ public static class McpCommand {
 
         return CliExit.Success;
     }
-    /// <summary>Selects and pins the active CLI build across tool calls in one MCP front session, remembering
-    /// broken sources until their inputs change or another session publishes them.</summary>
+    /// <summary>Selects and pins the active CLI build across tool calls in one MCP front session. Sources that do not
+    /// build keep the serving build; a session with none yet starts on the worktree's last build, as puck on PATH does.
+    /// The store records a failure its own sources caused, so a later call fails without building again.</summary>
     public sealed class FrontActivation(string checkout, Func<CliSources, CancellationToken, Task<BuildArtifact>>? resolve = null) : IDisposable {
         private readonly Func<CliSources, CancellationToken, Task<BuildArtifact>> m_resolve = resolve ?? ((sources, token) => CliResolver.ResolveAsync(sources: sources, cancellationToken: token));
         private BuildArtifact? m_selected;
-        private CliBuildFailedException? m_failed;
 
         /// <summary>Resolves the current build for <see cref="OperatorMcpFront"/>, returning its entry assembly path.</summary>
         public async Task<string> ActivateAsync(CancellationToken cancellationToken) {
             var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-
-            if (sources.Store.OpenPublished(artifactName: CliSources.Entry, key: sources.Key) is { } hit) {
-                m_selected?.Dispose();
-                m_selected = hit;
-                m_failed = null;
-                return hit.Path;
-            }
-            // Sources that failed to build fail again: every call while the worktree is broken keeps the serving
-            // worker without paying for the build again.
-            if ((m_failed is not null) && (m_failed.Key == sources.Key)) { throw m_failed; }
             BuildArtifact next;
 
             try {
-                next = await m_resolve(sources, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            } catch (CliBuildFailedException error) {
-                m_failed = error;
-                throw;
+                next = sources.Store.OpenPublished(artifactName: CliSources.Entry, key: sources.Key)
+                    ?? await m_resolve(sources, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                sources.RememberBuild(key: next.Key);
+            } catch (CliBuildFailedException error) when ((error.Key is not null) && (m_selected is null) && (sources.OpenLastBuild() is { } last)) {
+                Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {checkout} does not build its CLI ({error.FirstError}); serving its last build {last.Key}.");
+                next = last;
             }
-
             m_selected?.Dispose();
             m_selected = next;
-            m_failed = null;
             return next.Path;
         }
 

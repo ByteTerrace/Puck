@@ -245,12 +245,25 @@ is too old for the worktree, the launcher uses the installed helper. If
 the installed helper is older than the lease directory, the refusal names the
 command that refreshes it. An MCP front (`puck mcp operator`) resolves the
 same build before each tool call and builds a miss itself, through the named
-CLI once the lease directory has moved past its own protocol. While a
-checkout does not build, `puck` quotes the first compiler errors and the
-front keeps serving its current worker without rebuilding until the inputs
-change. The store retains the last sixteen publications and
-any older ones still held by running processes. A hit only reads files and
-holds a shared handle. If a read-only session reports a miss, run
+CLI once the lease directory has moved past its own protocol.
+
+While a worktree's sources do not build, `puck` stays usable. The helper
+quotes the first errors and runs the worktree's last build, which
+`puck-cli.last` in the worktree's Git directory names. A notice says that
+the build lacks the changes since. When a build's errors are located in the
+checkout's own files, the store records them as `<key>.failed`. Later
+commands for the same sources quote the first error without the lease or a
+build. A locked file or another environmental failure is retried. An MCP
+front keeps serving its worker, and a new session starts on the last build.
+A worktree with no last build reports the errors and stops. The next edit
+is built again.
+
+`puck lease` wraps the builds that make edits current. On a miss it runs
+the worktree's last build without building the CLI first, with a notice.
+That way an edit's build waits for the build lease once.
+
+The store retains the last sixteen publications and any older ones still
+held by running processes. A hit only reads files and holds a shared handle. If a read-only session reports a miss, run
 `puck --version` in that worktree from a writable session and retry. A verb
 that writes files still needs its own permissions.
 

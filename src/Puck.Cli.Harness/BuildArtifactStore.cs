@@ -41,7 +41,8 @@ public sealed class BuildClaim : IDisposable {
 /// written only once that build is complete, so a reader finds a build complete or not at all;
 /// <c>&lt;key&gt;.lease</c> is opened shared by every run using the build; <c>&lt;key&gt;.used</c> is rewritten each
 /// time a run takes the build, and orders the entries for pruning; <c>&lt;key&gt;.build.lock</c> is held open
-/// exclusively by the one run building that key (<see cref="BuildClaim"/>); <c>store.lock</c> is held
+/// exclusively by the one run building that key (<see cref="BuildClaim"/>); <c>&lt;key&gt;.failed</c> holds why a key's
+/// sources do not build (<see cref="RecordFailure"/>); <c>store.lock</c> is held
 /// exclusively for each short read or change of the layout. Every lock is an open file handle, so a killed run releases
 /// it with its process.
 /// </para>
@@ -55,7 +56,7 @@ public sealed class BuildClaim : IDisposable {
 /// (<see cref="Puck.Abstractions.CacheRetention"/>). An entry a run still holds a lease on is kept whatever its age,
 /// since opening its lease exclusively fails; an evicted entry loses its <c>.entry</c> before its directory is deleted.
 /// A directory no <c>.entry</c> names is deleted whatever its age once the pruning run holds both its key's build lock
-/// and its key's lease, which proves no builder and no run owns it. A lease or used file whose key has no entry is
+/// and its key's lease, which proves no builder and no run owns it. A lease, used or failed file whose key has no entry is
 /// deleted once it is older than six hours. A <c>&lt;key&gt;.build.lock</c> nobody holds is deleted while this run
 /// holds it (<see cref="FileLock.TryAcquireForDeletion"/>), so no builder can lock the file between its release and its
 /// deletion.
@@ -65,7 +66,29 @@ public sealed partial class BuildArtifactStore {
     private static readonly TimeSpan AbandonedAge = TimeSpan.FromHours(value: 6);
     // The build lock is deliberately absent: builders take it without the store lock, so it is deleted only while held
     // (see PruneBuildLocks), never by a release-then-delete.
-    private static readonly string[] SidecarSuffixes = [".lease", ".used"];
+    private static readonly string[] SidecarSuffixes = [".lease", ".used", FailureSuffix];
+    private const string FailureSuffix = ".failed";
+
+    /// <summary>Records why the claimed key does not build, so a later run of the same sources reports it without
+    /// building them again. A publication of the key removes it, and pruning removes it six hours after it was written.</summary>
+    /// <param name="claim">The held claim on the key whose build failed.</param>
+    /// <param name="reason">The failure, as the build reported it.</param>
+    public void RecordFailure(BuildClaim claim, string reason) {
+        ArgumentNullException.ThrowIfNull(argument: claim);
+        claim.ThrowUnlessHeldIn(root: Root);
+        AtomicFile.WriteAllText(contents: reason, path: Sibling(key: claim.Key, suffix: FailureSuffix));
+    }
+
+    /// <summary>Reads the recorded failure of a key with no publication (<see cref="RecordFailure"/>).</summary>
+    /// <param name="key">The key to look up.</param>
+    /// <returns>The recorded failure, or <see langword="null"/> when none is recorded.</returns>
+    public string? Failure(string key) {
+        try {
+            return File.ReadAllText(path: Sibling(key: key, suffix: FailureSuffix));
+        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
+            return null;
+        }
+    }
 
     // The key a store directory belongs to: its name up to the first dot. Keys hold no dot, so this names the key of a
     // build directory, and of any other directory a store run once left.
@@ -236,6 +259,7 @@ public sealed partial class BuildArtifactStore {
                 )
             );
         }
+        _ = FileRemoval.TryDelete(path: Sibling(key: key, suffix: FailureSuffix));
 
         return TakeLocked(
             artifactName: artifactName,

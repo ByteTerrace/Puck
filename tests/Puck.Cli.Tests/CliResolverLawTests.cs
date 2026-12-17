@@ -337,48 +337,130 @@ public sealed class CliResolverLawTests {
         Assert.Contains("setup --launcher", run.Stderr, StringComparison.Ordinal);
     }
 
+    // Law: a front keeps no failure of its own. A session with no build yet starts on the worktree's last build while the
+    // sources do not build, one already serving keeps its worker (the failure reaches OperatorMcpFront), a failure the
+    // sources did not cause never falls back, and a publication of the sources is picked up without resolving.
     [Fact]
-    public async Task McpFrontActivationCachesBrokenKeyAndRecoversWhenPublishedOrChanged() {
+    public async Task McpFrontStartsOnTheLastBuildWhileTheSourcesDoNotBuild() {
+        using var tree = Tree();
+        var good = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+
+        _ = Publish(store: good.Store, key: good.Key);
+        using (var first = new Mcp.McpCommand.FrontActivation(checkout: tree.Root, resolve: static (_, _) => throw new InvalidOperationException(message: "a hit never resolves"))) {
+            Assert.Equal(good.Key, File.ReadAllText(path: await first.ActivateAsync(cancellationToken: Token)));
+        }
+        tree.Write("src/one.cs", "broken\n");
+        var broken = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+        var resolves = 0;
+        var transient = true;
+        using (var unrelated = new Mcp.McpCommand.FrontActivation(checkout: tree.Root, resolve: (current, _) => {
+            resolves++;
+            throw new CliBuildFailedException(key: transient ? null : current.Key, message: "src/one.cs(1,1): error CS1002: ; expected");
+        })) {
+            await Assert.ThrowsAsync<CliBuildFailedException>(() => unrelated.ActivateAsync(cancellationToken: Token));
+            transient = false;
+            Assert.Equal(good.Key, File.ReadAllText(path: await unrelated.ActivateAsync(cancellationToken: Token)));
+            var kept = await Assert.ThrowsAsync<CliBuildFailedException>(() => unrelated.ActivateAsync(cancellationToken: Token));
+
+            Assert.Equal(broken.Key, kept.Key);
+            Assert.Equal(3, resolves);
+            _ = Publish(store: broken.Store, key: broken.Key);
+            Assert.Equal(broken.Key, File.ReadAllText(path: await unrelated.ActivateAsync(cancellationToken: Token)));
+            Assert.Equal(3, resolves);
+        }
+        // The activation remembered the sources it published, so they are no fallback for themselves.
+        Assert.Null((await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token)).OpenLastBuild());
+    }
+
+    // Law: a build that blames the checkout's own files is recorded for its sources. A later resolve of the same sources
+    // fails at once without the build lease, and a publication of the key clears the record.
+    [Fact]
+    public async Task ARecordedFailureFailsTheSameSourcesWithoutTheLeaseUntilTheyPublish() {
         using var tree = Tree();
         var sources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
-        var resolves = 0;
-        var transient = false;
-        using var activation = new Mcp.McpCommand.FrontActivation(checkout: tree.Root, resolve: (current, cancellationToken) => {
-            resolves++;
-            if (transient) { throw new CliBuildFailedException(key: null, message: "inputs changed"); }
-            if (current.Key == sources.Key) { throw new CliBuildFailedException(key: current.Key, message: "compile error"); }
-            _ = Publish(store: current.Store, key: current.Key);
+        var store = sources.Store;
 
-            return Task.FromResult(result: current.Store.OpenPublished(artifactName: CliSources.Entry, key: current.Key)!);
-        });
+        using (var claim = store.AcquireBuild(sources.Key, Stopwatch.StartNew(), TimeSpan.FromMinutes(minutes: 1), out _, cancellationToken: Token)!) {
+            store.RecordFailure(claim: claim, reason: "the Puck.Cli build exited 1. First errors:\n  src/one.cs(1,1): error CS1002: ; expected\nIts whole output is in obj/Puck.Cli.build.log.");
+        }
+        var failed = await Assert.ThrowsAsync<CliBuildFailedException>(() => CliResolver.ResolveAsync(sources: sources, cancellationToken: Token));
 
-        // A transient failure (key == null) is never cached.
-        transient = true;
-        await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
-        await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
-        Assert.Equal(2, resolves);
-
-        // A build failure for a specific key is remembered without re-running the failing build.
-        transient = false;
-        var failed = await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
-
+        Assert.True(failed.Recorded);
         Assert.Equal(sources.Key, failed.Key);
-        await Assert.ThrowsAsync<CliBuildFailedException>(() => activation.ActivateAsync(cancellationToken: Token));
-        Assert.Equal(3, resolves);
+        Assert.Equal("src/one.cs(1,1): error CS1002: ; expected", failed.FirstError);
+        Assert.False(Directory.Exists(path: Path.Combine(path1: tree.Root, path2: ".claude/leases")));
+        _ = Publish(store: store, key: sources.Key);
+        Assert.Null(store.Failure(key: sources.Key));
+        using var held = await CliResolver.ResolveAsync(sources: sources, cancellationToken: Token);
 
-        // Once another session publishes that key, activation picks it up at once without calling resolve.
-        _ = Publish(store: sources.Store, key: sources.Key);
-        var published = await activation.ActivateAsync(cancellationToken: Token);
+        Assert.Equal(sources.Key, held.Key);
+    }
 
-        Assert.Equal(sources.Key, File.ReadAllText(path: published));
-        Assert.Equal(3, resolves);
+    // Law: only an error MSBuild locates at a line of a file in the checkout blames the sources. The SDK's targets (a locked
+    // output), an unlocated compiler error and another checkout's file are the environment, which a retry may get past.
+    [Fact]
+    public void OnlyErrorsLocatedInTheCheckoutBlameItsSources() {
+        var root = Path.Combine(path1: Path.GetTempPath(), path2: "puck law checkout");
+        var sibling = $"{root}-sibling";
 
-        // Changing inputs clears the failure and resolves the new key.
-        tree.Write("src/one.cs", "changed\n");
-        var nextSources = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
-        var nextPath = await activation.ActivateAsync(cancellationToken: Token);
+        static CliProcessResult Build(string stdout) => new(ExitCode: 1, OutputLines: [], Stderr: string.Empty, Stdout: stdout, TimedOut: false);
 
-        Assert.Equal(nextSources.Key, File.ReadAllText(path: nextPath));
-        Assert.Equal(4, resolves);
+        Assert.True(CliProjectBuild.BlamesSources(repositoryRoot: root, build: Build(stdout: $"  3>{Path.Combine(path1: root, path2: "src", path3: "One.cs")}(29,1): error CS1031: Type expected [{Path.Combine(path1: root, path2: "src", path3: "One.csproj")}]")));
+        Assert.True(CliProjectBuild.BlamesSources(repositoryRoot: root, build: Build(stdout: $"{Path.Combine(path1: root, path2: "Directory.Build.props")}(4,5): error MSB4025: The project file could not be loaded.")));
+        Assert.False(CliProjectBuild.BlamesSources(repositoryRoot: root, build: Build(stdout: @"C:\Program Files\dotnet\sdk\11.0.100\Microsoft.Common.CurrentVersion.targets(5034,5): error MSB3027: Could not copy. The file is locked.")));
+        Assert.False(CliProjectBuild.BlamesSources(repositoryRoot: root, build: Build(stdout: "CSC : error CS2012: Cannot open 'obj/One.dll' for writing")));
+        Assert.False(CliProjectBuild.BlamesSources(repositoryRoot: root, build: Build(stdout: $"{Path.Combine(path1: sibling, path2: "One.cs")}(1,1): error CS1002: ; expected")));
+        Assert.False(CliProjectBuild.BlamesSources(repositoryRoot: root, build: Build(stdout: $"{Path.Combine(path1: root, path2: "One.cs")}(1,1): warning CS0168: mentions error CS1002: here")));
+    }
+
+    // Law: the helper a launcher miss runs keeps puck usable while the sources do not build: it names the first error and
+    // runs the worktree's last build (here a stand-in whose start fails) rather than refusing the command.
+    [Fact]
+    public async Task AHelperRunsTheWorktreesLastBuildWhileItsSourcesDoNotBuild() {
+        using var tree = Tree();
+        var good = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+
+        _ = Publish(store: good.Store, key: good.Key);
+        good.RememberBuild(key: good.Key);
+        tree.Write("src/one.cs", "broken\n");
+        var broken = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+
+        Assert.Equal(good.Key, (broken.OpenLastBuild() ?? throw new InvalidOperationException(message: "no last build")).Key);
+        using (var claim = broken.Store.AcquireBuild(broken.Key, Stopwatch.StartNew(), TimeSpan.FromMinutes(minutes: 1), out _, cancellationToken: Token)!) {
+            broken.Store.RecordFailure(claim: claim, reason: "First errors:\n  src/one.cs(1,1): error CS1002: ; expected");
+        }
+        var run = await ChildProcess.RunAsync(
+            arguments: [CliPaths.Tool, "--resolve-cli", "--version"],
+            cancellationToken: Token,
+            fileName: "dotnet",
+            input: string.Empty,
+            workingDirectory: tree.Root);
+
+        Assert.Contains("src/one.cs(1,1): error CS1002: ; expected", run.Stderr, StringComparison.Ordinal);
+        Assert.Contains($"last CLI build ({good.Key})", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("does not build its CLI (recorded", run.Stderr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(path: Path.Combine(path1: tree.Root, path2: ".claude/leases")));
+    }
+
+    // Law: `puck lease` wraps the builds that make edits current, so a miss runs the worktree's last build at once instead
+    // of queueing a CLI build for the same lease first. Other verbs still build the edits.
+    [Fact]
+    public async Task ALeaseMissRunsTheLastBuildWithoutBuildingTheEditsFirst() {
+        using var tree = Tree();
+        var good = await CliSources.ReadAsync(checkout: tree.Root, cancellationToken: Token);
+
+        _ = Publish(store: good.Store, key: good.Key);
+        good.RememberBuild(key: good.Key);
+        tree.Write("src/one.cs", "edited\n");
+        var run = await ChildProcess.RunAsync(
+            arguments: [CliPaths.Tool, "--resolve-cli", "lease", "list"],
+            cancellationToken: Token,
+            fileName: "dotnet",
+            input: string.Empty,
+            workingDirectory: tree.Root);
+
+        Assert.Contains($"lease runs this worktree's last CLI build ({good.Key})", run.Stderr, StringComparison.Ordinal);
+        Assert.DoesNotContain("puck: building", run.Stderr, StringComparison.Ordinal);
+        Assert.False(Directory.Exists(path: Path.Combine(path1: tree.Root, path2: ".claude/leases")));
     }
 }
