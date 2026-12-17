@@ -87,13 +87,12 @@ internal sealed class LinuxGamepadDirectory {
             if (nodesChanged || m_isSettling) {
                 var isFirst = (m_scan is null);
 
-                m_scan = m_system.Scan();
-                Settle(isFirst: isFirst);
+                m_scan = Settle(scan: m_system.Scan(), isFirst: isFirst);
             }
 
             plan = LinuxGamepadRule.Decide(
                 listing: m_listing,
-                scan: Settled(scan: m_scan!),
+                scan: m_scan!,
                 steam: m_steamNow
             );
             m_plan = plan;
@@ -126,6 +125,11 @@ internal sealed class LinuxGamepadDirectory {
     /// <returns>The link, or <see langword="null"/> if the node cannot be opened now.</returns>
     public SteamDeckMotionLink? OpenMotion(NativeGamepad motion) {
         lock (m_gate) {
+            // The independent HID scan may have transferred the controller since the evdev scan read the plan.
+            if (!m_plan.Events.Any(predicate: pad => (pad.Motion == motion))) {
+                return null;
+            }
+
             return ((Open(pad: motion) is { } device) ? new SteamDeckMotionLink(device: device) : null);
         }
     }
@@ -141,13 +145,17 @@ internal sealed class LinuxGamepadDirectory {
         var device = m_system.OpenHid(lease: lease, pad: pad);
 
         if (device is not null) {
+            if (m_leases.TryGetValue(key: pad.Node.Path, value: out var previous)) {
+                previous.Lease.End(reason: "the controller was reopened");
+            }
+
             m_leases[pad.Node.Path] = (pad, lease);
         }
 
         return device;
     }
     // A node the plan now reads another way, or not at all, is let go of: its reads end, and nothing the old owner still
-    // sends goes past the new scope.
+    // sends reaches the controller.
     private void RenewLeases() {
         foreach (var (path, (held, lease)) in m_leases.ToArray()) {
             var now = (
@@ -164,10 +172,7 @@ internal sealed class LinuxGamepadDirectory {
                 continue;
             }
 
-            lease.End(
-                reason: ((now is null) ? "the controller is no longer read here" : "who may write to the controller changed"),
-                scope: (now?.Scope ?? HidWriteScope.None)
-            );
+            lease.End(reason: ((now is null) ? "the controller is no longer read here" : "who may write to the controller changed"));
             _ = m_leases.Remove(key: path);
         }
     }
@@ -195,13 +200,12 @@ internal sealed class LinuxGamepadDirectory {
         m_said.Clear();
         m_said.UnionWith(other: lines);
     }
-    private void Settle(bool isFirst) {
+    private LinuxGamepadScan Settle(LinuxGamepadScan scan, bool isFirst) {
         var present = new HashSet<string>();
+        var waiting = new HashSet<LinuxDeviceKey>();
         var now = m_time.GetTimestamp();
 
-        m_isSettling = false;
-
-        foreach (var (path, access) in Nodes(scan: m_scan!)) {
+        foreach (var (path, access, device) in Nodes(scan: scan)) {
             _ = present.Add(item: path);
 
             // Nodes that were here before the game have whatever permissions they will get.
@@ -210,27 +214,22 @@ internal sealed class LinuxGamepadDirectory {
                 m_firstSeen[path] = seen;
             }
 
-            m_isSettling |= IsWaiting(access: access, now: now, seen: seen);
+            if (
+                !access.HasFlag(flag: NodeAccess.Read) &&
+                (seen != long.MinValue) &&
+                (m_time.GetElapsedTime(endingTimestamp: now, startingTimestamp: seen) < TimeSpan.FromMilliseconds(milliseconds: SettleMilliseconds))
+            ) {
+                _ = waiting.Add(item: device);
+            }
         }
 
         foreach (var path in m_firstSeen.Keys.Where(predicate: path => !present.Contains(item: path)).ToArray()) {
             _ = m_firstSeen.Remove(key: path);
         }
-    }
-    private LinuxGamepadScan Settled(LinuxGamepadScan scan) {
+        m_isSettling = (waiting.Count != 0);
+
         if (!m_isSettling) {
             return scan;
-        }
-
-        var now = m_time.GetTimestamp();
-        var waiting = new HashSet<LinuxDeviceKey>();
-
-        foreach (var node in scan.Hid.Where(predicate: node => IsWaiting(access: node.Access, now: now, seen: m_firstSeen[node.Path]))) {
-            _ = waiting.Add(item: node.Device);
-        }
-
-        foreach (var node in scan.Events.Where(predicate: node => IsWaiting(access: node.Access, now: now, seen: m_firstSeen[node.Path]))) {
-            _ = waiting.Add(item: node.Device);
         }
 
         return (scan with {
@@ -238,17 +237,13 @@ internal sealed class LinuxGamepadDirectory {
             Hid = [.. scan.Hid.Where(predicate: node => !waiting.Contains(item: node.Device))],
         });
     }
-    private bool IsWaiting(NodeAccess access, long seen, long now) => (
-        !access.HasFlag(flag: NodeAccess.Read) &&
-        (seen != long.MinValue) &&
-        (m_time.GetElapsedTime(endingTimestamp: now, startingTimestamp: seen) < TimeSpan.FromMilliseconds(milliseconds: SettleMilliseconds))
-    );
-    // Only nodes a controller can be behind, so a keyboard no one may read holds nothing up.
-    private static IEnumerable<(string Path, NodeAccess Access)> Nodes(LinuxGamepadScan scan) => scan.Hid
+    // Only physical controllers have a fallback to defer. Steam's virtual pad establishes ownership as soon as it
+    // appears, even before this user can read it.
+    private static IEnumerable<(string Path, NodeAccess Access, LinuxDeviceKey Device)> Nodes(LinuxGamepadScan scan) => scan.Hid
         .Where(predicate: static node => (GamepadFamilyCatalog.HasParser(family: node.Family) && (node.FindInputCollection() >= 0)))
-        .Select(selector: static node => (node.Path, node.Access))
+        .Select(selector: static node => (node.Path, node.Access, node.Device))
         .Concat(second: scan.Events
-            .Where(predicate: static node => node.IsGamepad)
-            .Select(selector: static node => (node.Path, node.Access))
+            .Where(predicate: static node => (node.IsGamepad && !node.IsSteamVirtualPad))
+            .Select(selector: static node => (node.Path, node.Access, node.Device))
         );
 }

@@ -388,6 +388,53 @@ public sealed class GamepadLifecycleLawTests {
         Assert.Empty(collection: shared.RefusedWrites);
     }
     [Fact]
+    public void Waiting_for_a_new_pad_ignores_non_controller_nodes_already_on_the_Deck() {
+        var linux = DeckUnderSteam();
+        var directory = new LinuxGamepadDirectory(diagnostics: null, steam: Nodes.LaunchedBySteam(), system: linux, time: linux.Time);
+
+        _ = directory.Refresh();
+        linux.Change(change: () => {
+            linux.Events.AddRange(collection: Nodes.DualSenseExtras(transport: HidTransport.Usb));
+            linux.Hid.Add(item: Nodes.DualSenseHid(access: NodeAccess.None, transport: HidTransport.Usb));
+        });
+        Assert.Equal(expected: GamepadType.SteamDeck, actual: Assert.Single(collection: directory.Refresh().Events).Family);
+    }
+    [Fact]
+    public void A_new_Steam_pad_takes_ownership_even_before_its_permissions_arrive() {
+        var linux = new FakeLinux();
+        var directory = new LinuxGamepadDirectory(diagnostics: null, steam: Nodes.FromATerminal(), system: linux, time: linux.Time);
+
+        linux.Hid.Add(item: Nodes.Deck());
+        var owned = Assert.Single(collection: directory.Refresh().Native);
+
+        using var device = directory.OpenNative(devicePath: LinuxGamepadDirectory.DevicePath(pad: owned));
+
+        Assert.Equal(expected: HidWriteScope.All, actual: device!.WriteScope);
+        linux.Change(change: () => linux.Events.Add(item: Nodes.SteamPad(access: NodeAccess.None, slot: 0)));
+        Assert.Equal(expected: HidWriteScope.SteamShared, actual: Assert.Single(collection: directory.Refresh().Native).Scope);
+        Assert.False(condition: device.TrySetFeatureReport(buffer: [0, 0x85, 0]));
+    }
+    [Fact]
+    public void A_stale_motion_plan_cannot_replace_the_lease_on_an_owned_controller() {
+        var linux = DeckUnderSteam();
+
+        linux.WriteFile(path: FakeLinux.SettingsPath, text: "");
+
+        var directory = new LinuxGamepadDirectory(diagnostics: null, steam: Nodes.LaunchedBySteam(), system: linux, time: linux.Time);
+        var motion = Assert.Single(collection: directory.Refresh().Events).Motion!;
+
+        linux.WriteFile(path: FakeLinux.SettingsPath, text: "\"UserLocalConfigStore\" { \"apps\" { \"3996473244\" { \"UseSteamControllerConfig\" \"0\" } } }");
+        var owned = Assert.Single(collection: directory.Refresh().Native);
+
+        using var device = directory.OpenNative(devicePath: LinuxGamepadDirectory.DevicePath(pad: owned));
+        using var stale = directory.OpenMotion(motion: motion);
+
+        linux.WriteFile(path: FakeLinux.SettingsPath, text: "");
+        _ = directory.Refresh();
+        Assert.False(condition: device!.TrySetFeatureReport(buffer: [0, 0x85, 0]));
+        Assert.Null(stale);
+    }
+    [Fact]
     public void A_node_still_waiting_for_its_permissions_is_not_settled_for() {
         var linux = new FakeLinux();
         var directory = new LinuxGamepadDirectory(diagnostics: null, steam: Nodes.FromATerminal(), system: linux, time: linux.Time);

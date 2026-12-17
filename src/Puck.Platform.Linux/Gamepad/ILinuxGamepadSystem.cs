@@ -38,23 +38,17 @@ internal interface ILinuxGamepadSystem {
     GamepadPower ReadBattery(string path);
 }
 /// <summary>The engine's hold on one <c>hidraw</c> node. The directory ends it when the rule gives the controller to
-/// someone else, and from that moment the node takes only what its new scope allows, even from a parser putting the
-/// controller back as it closes.</summary>
+/// someone else. The old handle then takes no writes, even from a parser restoring the controller as it closes.</summary>
 /// <param name="scope">What may be written now.</param>
 internal sealed class GamepadNodeLease(HidWriteScope scope) {
     private volatile string? m_ended;
-    private volatile HidWriteScope m_scope = scope;
 
     /// <summary>What may be written now.</summary>
-    public HidWriteScope Scope => m_scope;
+    public HidWriteScope Scope => ((m_ended is null) ? scope : HidWriteScope.None);
     /// <summary>Why the hold ended, or <see langword="null"/> while it lasts.</summary>
     public string? Ended => m_ended;
 
     /// <summary>Ends the hold.</summary>
-    /// <param name="scope">What the node takes from now on.</param>
     /// <param name="reason">Why.</param>
-    public void End(HidWriteScope scope, string reason) {
-        m_scope = scope;
-        m_ended = reason;
-    }
+    public void End(string reason) => m_ended = reason;
 }
