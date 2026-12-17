@@ -26,8 +26,8 @@ public sealed class OutboxLawTests {
             Snapshots++;
             var cells = string.Join(" ", snapshot.DocumentCells.ToArray().Select(static cell => string.Create(CultureInfo.InvariantCulture,
                 $"{cell.Row}:{cell.Cell}:{cell.Raw}:{cell.Image.Key}={cell.Image.Value}")));
-            var bodies = string.Join(" ", snapshot.Entries.ToArray().Select(static entry => string.Create(CultureInfo.InvariantCulture,
-                $"{entry.Index}/{entry.Generation}@{entry.Position}[{string.Join(",", entry.State.ToArray())}]")));
+            var bodies = snapshot.Entries.IsEmpty ? string.Empty
+                : WorldFederationCodec.SnapshotEntriesDigest(in snapshot).ToString("x16", CultureInfo.InvariantCulture);
             Records.Add(string.Create(CultureInfo.InvariantCulture,
                 $"snapshot {Stamp(stream)} tick={snapshot.Tick} full={snapshot.Fields.Full} revision={snapshot.Revision} cells=[{cells}] bodies=[{bodies}] scales={snapshot.SolidScales.Length} cues={snapshot.Cues.Length}"));
         }
@@ -49,6 +49,32 @@ public sealed class OutboxLawTests {
         public override void DeliverSnapshot(in WorldSnapshot snapshot, in WorldStreamStamp stream) {
             onSnapshot();
             base.DeliverSnapshot(in snapshot, in stream);
+        }
+    }
+
+    [Fact]
+    public void ADeferredDeliveryOwnsBothBorrowedSlices() {
+        var boundary = new WorldLinkBoundary();
+        var hub = new WorldOutputHub { Boundary = boundary };
+        var deferred = new Recorder();
+        var route = hub.RouteTo(deferred, static exception => throw exception);
+        var expected = new Recorder();
+        long[] state = [1, -2];
+        short[] wears = [-1, 300];
+        var entry = new EntitySnapshot(0, Vector3.Zero, Quaternion.Identity, Vector3.One, true, 1, 2, default, State: state, Wears: wears);
+        var snapshot = new WorldSnapshot(1, 0, 1, new[] { entry });
+        expected.DeliverSnapshot(snapshot, default);
+        boundary.RegisterPump();
+        try {
+            route.DeliverSnapshot(snapshot, default);
+            Assert.Empty(deferred.Records);
+            state[1] = 3;
+            wears[1] = 4;
+            boundary.Open(drain: false);
+            try { hub.Collect(); } finally { boundary.Close(); }
+            Assert.Equal(expected.Records, deferred.Records);
+        } finally {
+            boundary.UnregisterPump();
         }
     }
 

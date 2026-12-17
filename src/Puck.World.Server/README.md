@@ -2373,6 +2373,18 @@ and primer before more changes can flow. Peers with the same projected entries
 and baseline share body bytes. Inputs, cues, cell writes and stamps remain
 specific to the recipient.
 
+`WorldBodySample` embeds `EntitySnapshot` as a wire shape. The generator
+requires a classification on each constructor parameter and uses declaration
+order for the full record and delta mask. The two fields local to the sample
+travel through the placement and event tables above. Retained samples copy
+the borrowed register and attachment slices.
+
+The test batch hashes the tick, entry count and reconstructed table digest.
+The disclosure report prints the generated fields of the same records.
+`WorldFederationSnapshotWireLawTests` discovers the public entity members
+independently and changes each one alone. This checks what a digest shared
+by both peers cannot detect, including a field omitted by both.
+
 A creation or shade edit reaches a primed replica stream as a
 `PresentationRows` record of the changed rows. Its stamp advances the stream
 without replacing the held body table.
