@@ -166,9 +166,9 @@ configuration serves every run. The checkout carries that configuration for ever
 `.vscode/mcp.json`. The adapter outlives Worlds and attaches on each tool call:
 started before any World, or after the World exits, a call is refused with
 nothing dispatched; once a World runs `world.control start`, the next call
-attaches. An operation whose attachment closes (its own deadline, a cancel,
-World exit or `world.control stop`) reports an unknown outcome and is never
-replayed; the next
+attaches. An operation whose attachment closes is never replayed. While its
+World still runs the answer says
+[what each line came to](#what-a-closed-operation-came-to). The next
 call attaches anew, possibly to a restarted World with fresh state. A World
 started while the adapter is attached elsewhere is not followed by unnamed
 calls. `--attach <printed-file>` pins one World where several run.
@@ -299,7 +299,7 @@ than writing a boot line:
 ### Waiting for an operation
 
 A start (`puck_world_start`), a console script (`puck_exec`), a capture
-(`puck_capture_frame`) and a relay wait (`puck_wait` with `relay`) each run as an **operation** with an `operationId`
+(`puck_capture_frame`), a test run (`puck_test`) and a relay wait (`puck_wait` with `relay`) each run as an **operation** with an `operationId`
 (`OperatorOperations`). The operation runs on its own: no call's wait bounds it,
 and a client that stops waiting (its own timeout, which a client reports as a
 cancellation) ends only that call's wait. The call that dispatched it waits for
@@ -310,8 +310,9 @@ stays open and the operation keeps its place. `puck_wait` takes the
 `operationId` and answers the operation's outcome the moment it ends, in the
 shape its own tool answers, or `pending` again when its own window ends first.
 `cancel: true` cancels the operation first: a start stops any World it launched;
-a console operation drops its queued lines and closes its attachment, so work
-already dispatched may have applied. Every answer of an operation carries its
+a console operation drops its queued lines, closes its attachment and answers
+what each line came to; one still queued never ran. A cancelled test run answers
+at once, and the Worlds it had started finish before the next run begins. Every answer of an operation carries its
 `operationId`, and an ended operation's answer repeats.
 
 For a shell wait with no tool-call deadline, run `puck mcp wait "<record>"`
@@ -328,8 +329,8 @@ in arrival order, so a call made while an earlier operation still runs on that
 World is `queued behind` it, and calls to other Worlds never wait. The World's
 own deadline for a console operation is `timeoutMs` (1–3600000, default
 600000): a hold still standing then (`world.wait`) ends with a refusal naming
-what stands, and other work still running closes the attachment with an unknown
-outcome. A keyword `world.wait` (`bakes`, `residency`, `ready`, `captures`,
+what stands, and other work still running closes the attachment, with the answer
+the next section describes. A keyword `world.wait` (`bakes`, `residency`, `ready`, `captures`,
 `iteration`) that names no seconds holds until its condition holds, bounded by
 that deadline, so a wait names what it means instead of a time.
 
@@ -362,13 +363,40 @@ Code's idle limit from ending it. No client here offers a protocol feature that
 keeps a call alive past its own limit on all three, so the operation, not the
 call, is what lasts.
 
+#### What a closed operation came to
+
+The World keeps what every console operation came to under its `operationId`
+until the adapter has read the answer, the 16 newest, apart from the connection
+that ran it ([outcomes](../../docs/reference/hosting.md#outcomes)). So when an
+operation ends without its World's answer (its own deadline passed, it was
+cancelled, the connection broke, or the session that ran it died) the adapter
+opens a second connection and asks. The answer takes the operation's usual shape
+with `closed` naming why the session ended, and each line carries its own status:
+
+| A line that | Answers |
+|---|---|
+| settled before or after the close | its own status and output |
+| was holding (`world.wait`) | `refused`: it no longer waits |
+| was never reached | `refused`: not run, so it changed nothing |
+| the World took but has not settled (an authority's verdict, a build, a paused World's tick) | `unknown`: in flight |
+| was a capture | `refused`: withdrawn, which changes nothing |
+
+An operation ends `unknown` only while a line is in flight, or when its World
+has exited or no longer holds the outcome. The adapter waits five seconds for
+the last line before it answers `unknown`. A later `puck_wait` on that
+`operationId`, from this session or another, or a shell's
+`puck mcp wait "<record>"`, asks the World again, waits for the line to settle,
+and keeps the answer in the record. Nothing is replayed.
+
+#### Records
+
 An operation's record (`puck-mcp-operations/<operationId>.json` beside the
 Worlds' attachment files, the 512 newest and pending records kept) is written when it is admitted
 and again with its answer, a capture's PNG beside it. A `puck_wait` naming an id
 this session does not hold reads that record: the recorded answer (with
 `recalled` naming the session that left it), `pending` while the adapter holds
-the operation's exclusive file handle, or a report that the writer disappeared
-without leaving an answer. The wait wakes on a record change and checks the
+the operation's exclusive file handle, or, when the writer disappeared without
+leaving an answer, what the World says the operation came to. The wait wakes on a record change and checks the
 handle every 30 seconds. This works even when a sandbox shares the record
 directory but cannot see the host process list.
 
@@ -721,7 +749,9 @@ the process's compiles, compositions, validations and rule compilations since th
 summary line. Clients that expose only one channel receive the same facts.
 Captured images remain separate image blocks. Null and false fields with documented defaults are omitted.
 `requestId` is omitted when no reliable host reply exists. `status` is `completed`,
-`submitted`, `refused` or `unknown`; an uncertain outcome is never certified as success.
+`submitted`, `refused` or `unknown`; an uncertain outcome is never certified as
+success. `closed` is present when the operation's session
+[closed before its last line](#what-a-closed-operation-came-to).
 `world` names the World the call reached (`attachmentId` and `processId`) on
 local stdio, including for an unknown outcome, only when the call named none; it
 is omitted over HTTP and for a refusal before any World was reached.
@@ -754,18 +784,19 @@ answer, while a refused test run, a library search that missed an unparsed
 source or an uncheckable source is an error. Malformed JSON string escapes
 are invalid protocol parameters before tool dispatch. A local call's
 cancellation ends only its wait; its operation continues and `puck_wait`
-answers it. The operation's own deadline, an explicit `cancel`, or a remote
-call's timeout closes the attachment and reports an uncertain dispatched outcome.
+answers it. The operation's own deadline or an explicit `cancel` closes the
+attachment and answers what each line came to. A remote call's timeout closes
+its attachment and reports an uncertain dispatched outcome.
 Explicit cancellation follows the selected SDK protocol's rules; the adapter
 sends no extra late result.
 
 A closed attachment never ends the local adapter. An operation's deadline or
 cancellation, a host that stopped control or exited, or a transport failure
-closes only the attachment: the operation that found it closed reports an
-unknown outcome, and the next call attaches anew, to the pinned
-file or the newest World. A new attachment is a new Console session, so waits or
-ordering held by the old one do not carry over. Inspect state before deciding
-whether to retry. Nothing is automatically replayed. With no World to attach, a
+closes only the attachment: the operation that found it closed answers what its
+World says it came to, or `unknown` when the World is gone, and the next call
+attaches anew, to the pinned file or the newest World. A new attachment is a new Console session, so waits or
+ordering held by the old one do not carry over. Nothing is automatically
+replayed: read the lines' own statuses before deciding what to run again. With no World to attach, a
 call is refused and nothing runs.
 EOF and adapter crashes release the attachment while World and its recordings
 retain their own lifetimes. Local Operator `quit` and reload retain their normal meaning; the remote guard refuses them.

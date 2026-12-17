@@ -52,7 +52,7 @@ public sealed class WorldConsoleWaitGate {
 
                     return CommandResult.Error(output: string.Create(
                         provider: CultureInfo.InvariantCulture,
-                        handler: $"[world.wait: this call's answer was due at tick {Tick}, before release tick {release}, so the session stopped waiting; {cause} — wait in shorter steps or give the call a longer deadline]"
+                        handler: $"[world.wait: this call's answer was due at tick {Tick}, before release tick {release}, so the session stopped waiting; {cause} — world.wait {release - Tick} in a call with a longer deadline waits out the rest]"
                     ));
                 }
 

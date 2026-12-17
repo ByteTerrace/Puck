@@ -542,6 +542,8 @@ on adjacent ticks. Scripts continue after refusals and report each command's
 status and output with its one-based source line number in `commands`. A
 single output budget is shared across the script. A deadline covers the whole
 call, and cancellation discards queued lines, without undoing dispatched work.
+Every line a settling session took still settles after it closes, so its caller
+can learn [what each one came to](hosting.md#outcomes).
 Native JSON object or array output is available as `data` alongside the text,
 including for individual script lines; truncated output has null data.
 

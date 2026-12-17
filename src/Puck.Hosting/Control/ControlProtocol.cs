@@ -178,7 +178,8 @@ public sealed record ControlResponse(long Id, string Status, string Output, bool
 public sealed record ControlCommandResult(int Line, string Command, string Status, string Output, bool IsError, bool ClearTranscript, bool Truncated);
 /// <summary>One authenticated connection's host operations. Calls are serial; disposal closes only this ingress.</summary>
 public interface IControlSession : IDisposable {
-    /// <summary>Runs one bounded request. Cancellation may leave already-dispatched work with an unknown outcome.</summary>
+    /// <summary>Runs one bounded request. Cancellation ends this call without an answer; what the work already
+    /// dispatched came to is the request's <see cref="Outcome"/>.</summary>
     /// <param name="request">The admitted request.</param>
     /// <param name="cancellationToken">The connection and request deadline.</param>
     /// <returns>The operation's correlated result.</returns>

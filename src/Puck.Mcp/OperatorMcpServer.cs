@@ -826,9 +826,9 @@ public static class OperatorMcpServer {
 
     /// <summary>Serves the tools until EOF or cancellation, independent of any World's lifetime. Each call runs on the
     /// current attachment, opening one first when there is none: to the capability file <paramref name="target"/>
-    /// names, or to the newest World in the directory it names that answers. A call whose attachment closes is
-    /// reported with an unknown outcome and never replayed; the next call attaches anew, so a World restart needs no
-    /// adapter restart.</summary>
+    /// names, or to the newest World in the directory it names that answers. A call whose attachment closes
+    /// is never replayed: its World is asked what it came to, and the next call attaches anew, so a World restart needs
+    /// no adapter restart.</summary>
     /// <param name="target">A World's private capability file, or a directory of them whose newest answering World
     /// each attachment follows; Worlds publish theirs in the user's temporary directory.</param>
     /// <param name="input">MCP JSON-RPC input, with a 64 KiB line ceiling.</param>

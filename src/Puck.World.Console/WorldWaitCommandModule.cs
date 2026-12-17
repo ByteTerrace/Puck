@@ -151,7 +151,7 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
                 ) {
                     return CommandResult.Error(output: string.Create(
                         provider: CultureInfo.InvariantCulture,
-                        handler: $"[world.wait: refused ({ticks} ticks at {rateHz} Hz take {span.TotalSeconds:0.###} s, longer than the {Math.Max(val1: due.Remaining.TotalSeconds, val2: 0d):0.###} s this call can wait for its answer; wait in shorter steps or give the call a longer deadline)]"
+                        handler: $"[world.wait: refused ({ticks} ticks at {rateHz} Hz take {span.TotalSeconds:0.###} s, longer than the {Math.Max(val1: due.Remaining.TotalSeconds, val2: 0d):0.###} s this call can wait for its answer; give the call a deadline of at least {due.SecondsToHold(span: span)} s)]"
                     ));
                 }
 
@@ -218,7 +218,7 @@ public sealed class WorldWaitCommandModule(IWorldConsoleAuthority authority, IWo
         ) {
             return CommandResult.Error(output: string.Create(
                 provider: CultureInfo.InvariantCulture,
-                handler: $"[world.wait: refused (tick {target} is {target - now} ticks away at {rateHz} Hz, {span.TotalSeconds:0.###} s, longer than the {Math.Max(val1: due.Remaining.TotalSeconds, val2: 0d):0.###} s this call can wait for its answer; wait in shorter steps or give the call a longer deadline)]"
+                handler: $"[world.wait: refused (tick {target} is {target - now} ticks away at {rateHz} Hz, {span.TotalSeconds:0.###} s, longer than the {Math.Max(val1: due.Remaining.TotalSeconds, val2: 0d):0.###} s this call can wait for its answer; give the call a deadline of at least {due.SecondsToHold(span: span)} s)]"
             ));
         }
 
