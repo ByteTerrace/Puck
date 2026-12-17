@@ -102,10 +102,13 @@ public sealed class WorldFolderTrustBootLawTests {
             Assert.Equal(actual: notices.TitleOf(title: "Gallery"), expected: $"Gallery ({WorldHostNotices.ReadOnlyTitle})");
 
             // What an attached Operator reads before it runs a line.
-            var attachment = services.GetRequiredService<WorldControlCommandModule>();
+            const string Attached = "[world.control: operator attachment ";
 
-            Assert.Contains(actualString: Puck.Networking.LocalEndpointCapability.ReadDescriptor(path: attachment.Start()).Info.Notice, expectedSubstring: Statement);
-            attachment.Dispose();
+            var attachment = Answer(line: "world.control start", services: services);
+
+            Assert.StartsWith(actualString: attachment, expectedStartString: Attached);
+            Assert.Contains(actualString: Puck.Networking.LocalEndpointCapability.ReadDescriptor(path: attachment[Attached.Length..^1]).Info.Notice, expectedSubstring: Statement);
+            _ = Answer(line: "world.control stop", services: services);
         }, path: files.PathOf(name: "world.json"));
     }
     [Fact]

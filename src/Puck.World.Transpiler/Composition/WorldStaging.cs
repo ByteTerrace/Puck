@@ -118,7 +118,7 @@ public static class WorldStaging {
     /// and never cleaned, so a caller that restages removes the old staging first.</param>
     /// <param name="catalog">The host's machine catalog (<see cref="TryWrite"/>).</param>
     /// <param name="path">The full path of the world's staged document on success.</param>
-    /// <param name="reason">The named refusal, or empty on success.</param>
+    /// <param name="reason">The named refusal, such as a reference by a full path, or empty on success.</param>
     /// <param name="siblings">Documents staged beside the world as the caller authored them, each by name; they are
     /// not reached again.</param>
     /// <param name="reached">Called with each reached document's name, resolved path and tree before it is staged, and
@@ -140,8 +140,10 @@ public static class WorldStaging {
             return false;
         }
 
-        // A documentId that cannot name a file stays under the generated name, and the boot refuses it by name.
-        var ownId = (((Read(file: staged)["documentId"]?.GetValue<string>() is { } documentId) && WorldDocumentName.TryValidate(name: documentId, reason: out _))
+        // A documentId that cannot name a file stays under the generated name, and the boot refuses it by name. One that
+        // leads out of the staging directory names a file of someone else's, which staging would replace.
+        var ownId = (((Read(file: staged)["documentId"]?.GetValue<string>() is { } documentId) && WorldDocumentName.TryValidate(name: documentId, reason: out _) &&
+            Puck.Confinement.PortablePath.IsRelative(allowParentSegments: false, path: documentId))
             ? documentId
             : name
         );
@@ -171,6 +173,13 @@ public static class WorldStaging {
         foreach (var (document, resolved, namedFrom, found) in WorldCompileSession.Shared.ReachDocuments(roots: roots)) {
             if (reached?.Invoke(document, resolved, found) is { } refusal) {
                 reason = refusal;
+
+                return false;
+            }
+            // A full path has no place in the staged tree: combined with one, it is that path still, so staging it would
+            // replace the very file it names.
+            if (Path.IsPathRooted(path: document)) {
+                reason = $"the document '{document}' is named by its full path, and a staged world reaches only documents named relative to it; name it relative to the world that references it";
 
                 return false;
             }

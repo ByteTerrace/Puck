@@ -1,4 +1,5 @@
 using Puck.Abstractions;
+using Puck.Testing;
 using Xunit;
 
 namespace Puck.Cli.Core.Tests;
@@ -38,6 +39,24 @@ public sealed class CliGitLawTests {
         Assert.Empty(unrelated);
         Assert.Contains(basis, refusal);
         Assert.Contains(independent, refusal);
+    }
+
+    // A repository's own configuration may name a command as its file-system monitor, and a verb may be reading one somebody
+    // downloaded. The control runs git plainly, which does start it.
+    [Fact]
+    public async Task ARepositorysFileSystemMonitorIsNeverStarted() {
+        using var checkout = new GitScratchCheckout();
+        using var outside = new TemporaryDirectory(prefix: "puck-git-monitor-");
+        var marker = outside.PathOf(name: "ran");
+        var monitor = outside.WriteText(name: "monitor.sh", text: $"#!/bin/sh\necho ran > '{PuckPaths.Slashed(path: marker)}'\nexit 1\n");
+
+        if (!OperatingSystem.IsWindows()) { File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, path: monitor); }
+        _ = checkout.Git("config", "core.fsmonitor", PuckPaths.Slashed(path: monitor));
+        Assert.True(condition: CliGit.TryListFiles(paths: out _, reason: out var reason, repository: checkout.Root), userMessage: reason);
+        Assert.Equal(actual: CliGit.Run(checkout.Root, "status", "--porcelain").ExitCode, expected: 0);
+        Assert.False(condition: File.Exists(path: marker), userMessage: "the repository's own monitor ran");
+        _ = await ChildProcess.RunAsync(arguments: ["-C", checkout.Root, "status", "--porcelain"], cancellationToken: TestContext.Current.CancellationToken, fileName: "git", input: string.Empty);
+        Assert.True(condition: File.Exists(path: marker), userMessage: "the control never started the monitor, so the law proved nothing");
     }
 
     // The child is a real caller of CliGit whose operating-system stdin stays open throughout the verdict. An

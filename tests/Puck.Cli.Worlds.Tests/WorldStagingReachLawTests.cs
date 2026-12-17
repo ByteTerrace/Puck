@@ -45,6 +45,35 @@ public sealed class WorldStagingReachLawTests {
         Assert.False(condition: Directory.Exists(path: files.PathOf(name: "staged/a/b")));
     }
 
+    // A test world somebody downloaded is staged before it runs. A reference by a full path was once staged onto the very
+    // file it named, and a documentId that climbs named any file above the staging directory.
+    [Fact]
+    public void Staging_never_replaces_a_file_outside_its_own_tree() {
+        using var files = new TemporaryDirectory(prefix: "puck-staging-escape-");
+        var mine = files.WriteText(name: "mine/world.world.json", text: Document(id: "mine", reference: null));
+        var before = File.ReadAllText(path: mine);
+        var named = Puck.Abstractions.PuckPaths.Slashed(path: files.PathOf(name: "mine/world"));
+
+        _ = Directory.CreateDirectory(path: files.PathOf(name: "source"));
+        Assert.False(condition: Stage(documentId: "entry", reason: out var reason, reference: named, staged: out _));
+        Assert.Contains(actualString: reason, expectedSubstring: "is named by its full path");
+        foreach (var documentId in new[] { "../../mine/world", named }) {
+            Assert.True(condition: Stage(documentId: documentId, reason: out reason, reference: null, staged: out var staged), userMessage: reason);
+            Assert.True(condition: Puck.Abstractions.PuckPaths.IsWithin(path: staged, root: files.PathOf(name: "staged/a")), userMessage: staged);
+        }
+        Assert.Equal(actual: File.ReadAllText(path: mine), expected: before);
+
+        bool Stage(string documentId, string? reference, out string staged, out string reason) => WorldStaging.TryStageReaching(
+            catalog: CliWorldVocabulary.EnsureInstalled(),
+            directory: files.PathOf(name: "staged/a"),
+            name: "entry",
+            path: out staged,
+            reason: out reason,
+            sourceDirectory: files.PathOf(name: "source"),
+            world: JsonNode.Parse(json: Document(id: documentId, reference: reference))!.AsObject()
+        );
+    }
+
     private static string Document(string id, string? reference) {
         var document = new JsonObject { ["schema"] = WorldDefinition.SchemaVersion, ["documentId"] = id };
 

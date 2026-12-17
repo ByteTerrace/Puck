@@ -8,7 +8,7 @@ namespace Puck.World;
 /// control attachment all state, so no surface knows something another leaves out.</summary>
 /// <param name="account">The account this run opened.</param>
 /// <param name="settings">The resolved host settings.</param>
-internal sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings settings) {
+public sealed class WorldHostNotices(WorldOwnedWorlds account, WorldHostSettings settings) {
     /// <summary>What a window's title carries while the account is read-only, beside the world's own title.</summary>
     public const string ReadOnlyTitle = "read-only account: characters are not saved";
 

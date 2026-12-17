@@ -60,6 +60,14 @@
             ],
             "default": null
           },
+          "listen": {
+            "description": "The ip:port this row\u0027s door may listen on, or null for a row that listens nowhere. The world document\u0027s own host.listen is a request: a silo reports one this row does not allow, and activates the world without it.",
+            "type": [
+              "string",
+              "null"
+            ],
+            "default": null
+          },
           "rootKey": {
             "description": "Gets the key this world\u0027s checkpoint and recovery root is held under: the owner\u0027s UUID and the world id.",
             "type": [
