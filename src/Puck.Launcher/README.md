@@ -119,7 +119,12 @@ address, name and the root anchor pinned at first install. The installer
 ([Puck.Launcher.Setup](../Puck.Launcher.Setup/README.md)) writes it, and a
 `Puck.World` running from that install reads it to update from the same channel
 through `HttpReleaseSource` (or `DirectoryReleaseSource` for a directory
-address). `PlayerBuildLayout` names the parts of a player build its producer,
+address). `SelfUpdateHostedService` does that by itself: the first look comes a
+minute after the start, the next ones every `UpdateOptions` interval, and what it
+finds is installed beside the running version for the next start. A download goes
+on where it stopped, across a sleep or a lost connection, and is given up only
+after minutes without a byte (`HttpReleaseSource`). `OfficialRelease` is the
+address, channel and root key an installer trusts by itself. `PlayerBuildLayout` names the parts of a player build its producer,
 publisher and installer share. `SelfUpdateConfigFile.Channel` can select a local development
 channel alongside its explicit source, trust anchor and install root.
 The [local Operator](../Puck.Mcp/README.md) uses the checkout's CLI

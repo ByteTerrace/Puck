@@ -12,7 +12,8 @@
 <p align="center">
   <a href="#the-gallery-in-code-and-frames">See how it works</a> ·
   <a href="#how-puck-compares">How Puck compares</a> ·
-  <a href="#try-it">Try it</a> ·
+  <a href="#play-it">Play it</a> ·
+  <a href="#try-it">Build it</a> ·
   <a href="#start-here">Start here</a> ·
   <a href="#how-the-engine-fits-together">Architecture</a> ·
   <a href="#license">License</a>
@@ -221,9 +222,19 @@ The exact same engine and standard library power completely different game genre
 | **Where it runs** | Desktop/console binary | Same world authority runs desktop, headless, Orleans silo, or browser WASM |
 | **In-world screens** | Pre-rendered video or fake UI textures | Live portal views, shader graphs, and deterministic GB/GBC/GBA/NES cores |
 
+## Play it
+
+Open the [download page](https://puck.byteterrace.com/official/releases/player/index.html) on the machine you play on, download its one file and open it. Nothing else has to be installed.
+
+- **Windows 11:** `Install-Puck.exe` installs Puck, adds it to the Start menu and the desktop, and starts it.
+- **Steam Deck and other SteamOS machines:** in Desktop Mode, `Install-Puck.desktop` installs Puck and puts it in your Steam library. Back in Gaming Mode it is there.
+- **Other Linux desktops:** the same file adds Puck to the application menu.
+
+Puck keeps itself up to date, plays without a network, and goes back by itself when an update does not start. Your characters, worlds and settings stay through all of that, and through an uninstall. If something goes wrong, [the installer's page](src/Puck.Launcher.Setup/README.md) says where the logs are and how to send them.
+
 ## Try it
 
-Prerequisites: the .NET SDK pinned in [global.json](global.json), a Direct3D 12 or Vulkan GPU, and the DirectX Shader Compiler (`dxc`) on your `PATH`. From the repository root:
+To build and change it, you need the .NET SDK pinned in [global.json](global.json), a Direct3D 12 or Vulkan GPU, and the DirectX Shader Compiler (`dxc`) on your `PATH`. From the repository root:
 
 ```powershell
 # Build and open the Gallery interactively:

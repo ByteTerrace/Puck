@@ -759,7 +759,7 @@ channel tree, or a directory): it computes each backend's identity from
 `--build` (absent, the tool's own build), plans the world argument offline,
 reads only each matching manifest and compares its plan. It names each backend
 that lacks a whole set and what to run in the job summary and as a warning
-annotation, and exits 1; CI runs it on every Azure run, holding nothing. `fetch`
+annotation, and exits 1; the player pipeline runs it every time, holding nothing. `fetch`
 computes the same identities for a folder built with `--no-bake`, reads each
 matching manifest from `--store`, refuses one that names another backend or
 identity or lists an entry that is not one mesh file of the set, plans the
