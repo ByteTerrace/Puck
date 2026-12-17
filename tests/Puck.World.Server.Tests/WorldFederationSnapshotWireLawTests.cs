@@ -1,6 +1,4 @@
 using System.Numerics;
-using System.Reflection;
-using Puck.Physics.Motion;
 using Puck.World.Protocol;
 using Xunit;
 
@@ -42,38 +40,7 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
         Tick: 1UL
     );
 
-    // Discover the fields on the delivered record, independently of the wire declaration. An unfamiliar type
-    // must ask for a witness, never make the round trip pass by comparing two defaults.
-    private static readonly MemberInfo[] Members = [.. typeof(EntitySnapshot)
-        .GetMembers(BindingFlags.Public | BindingFlags.Instance).Where(member => member is PropertyInfo or FieldInfo)];
-
-    public static TheoryData<string> EntityMembers => new(Members.Select(member => member.Name));
-
-    private static EntitySnapshot PopulatedExcept(string? omitted = null) {
-        object entry = default(EntitySnapshot);
-        foreach (var member in Members) {
-            if (member.Name == omitted) { continue; }
-            var type = member is PropertyInfo property ? property.PropertyType : ((FieldInfo)member).FieldType;
-            object value = type switch {
-                _ when type == typeof(int) => member.Name == nameof(EntitySnapshot.Index) ? 7 : 3,
-                _ when type == typeof(byte) => (byte)2,
-                _ when type == typeof(ushort) => (ushort)300,
-                _ when type == typeof(float) => -0.25f,
-                _ when type == typeof(bool) => true,
-                _ when type == typeof(string) => "placed/one",
-                _ when type == typeof(Vector3) => new Vector3(1.5f, -2f, 3f),
-                _ when type == typeof(Quaternion) => Motion.Rotation,
-                _ when type == typeof(BodyFacts) => BodyFacts.Grounded | BodyFacts.Carrying,
-                _ when type == typeof(EntityContinuity) => new EntityContinuity(EntityContinuityKind.Carry, 0.5f, Motion),
-                _ when type == typeof(ReadOnlyMemory<long>) => new ReadOnlyMemory<long>([long.MinValue, 17]),
-                _ when type == typeof(ReadOnlyMemory<short>) => new ReadOnlyMemory<short>([-1, 300]),
-                _ => throw new InvalidOperationException($"Supply a non-default value for EntitySnapshot.{member.Name} ({type})."),
-            };
-            if (member is PropertyInfo p) { p.SetValue(entry, value); }
-            else { ((FieldInfo)member).SetValue(entry, value); }
-        }
-        return (EntitySnapshot)entry;
-    }
+    public static TheoryData<string> EntityMembers => new(EntityWitness.Members.Select(static member => member.Name));
 
     private static string Render(byte[] encoded) {
         var payload = WorldFederationCodec.Stamped(new WorldStreamStamp(1, 1, 1), encoded);
@@ -85,8 +52,8 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
     [Theory]
     [MemberData(nameof(EntityMembers))]
     public void EveryEntityMemberReachesThePeerTheBatchAndTheDisclosureReport(string member) {
-        var full = Snapshot([PopulatedExcept()]);
-        var changed = Snapshot([PopulatedExcept(member)]);
+        var full = Snapshot([EntityWitness.Populated()]);
+        var changed = Snapshot([EntityWitness.Populated(member)]);
 
         static byte[] RoundTrip(WorldSnapshot snapshot) {
             var encoded = WorldFederationCodec.EncodeSnapshot(in snapshot);
@@ -108,10 +75,14 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
         var current = true;
         var sink = new WorldFederationProjectionSink(WorldDisclosureTier.Replica,
             static () => new WorldSinkDisclosure(new WorldObserverDisclosure(UpdateSeconds: 0), -1), isCurrent: () => current);
-        var full = PopulatedExcept();
+        var full = EntityWitness.Populated();
         var rows = new List<EntitySnapshot> { full };
-        foreach (var member in Members) {
-            rows.Add(PopulatedExcept(member.Name));
+        foreach (var member in EntityWitness.Members) {
+            rows.Add(EntityWitness.Populated(member.Name));
+            rows.Add(full);
+        }
+        foreach (var member in EntityWitness.Borrowed) {
+            rows.Add(EntityWitness.Reversed(member));
             rows.Add(full);
         }
         // Numeric equality alone would drop a change in the sign bit of zero.
@@ -120,7 +91,13 @@ public sealed class WorldFederationSnapshotWireLawTests(ITestOutputHelper output
         rows.Add(zero with { Position = new(-0f, 0, 0), Orientation = new(0, 0, -0f, 1), BodyColor = new(0, -0f, 0), Heading = -0f });
         rows.Add(zero);
 
-        foreach (var row in rows) { sink.DeliverSnapshot(Snapshot([row]), default); }
+        // The producer lends its slices from scratch that its next snapshot overwrites, so the retained sample a
+        // delta compares against must own a copy of every borrowed member.
+        var lender = new EntityWitness.Lender();
+        foreach (var row in rows) {
+            sink.DeliverSnapshot(Snapshot([lender.Lend(row)]), default);
+            lender.Scribble();
+        }
         current = false;
         sink.DeliverSnapshot(default, default); // Close the producer before draining its reliable queue.
         using var wire = new MemoryStream();

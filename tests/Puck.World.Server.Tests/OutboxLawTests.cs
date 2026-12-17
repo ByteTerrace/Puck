@@ -52,24 +52,24 @@ public sealed class OutboxLawTests {
         }
     }
 
+    // Every borrowed member of an entity (found by reflection, so one added to the record is covered the day it is
+    // added) reaches a deferred sink as it was composed, though the composer overwrote its scratch before the collect.
     [Fact]
-    public void ADeferredDeliveryOwnsBothBorrowedSlices() {
+    public void ADeferredDeliveryOwnsEveryBorrowedSlice() {
+        Assert.NotEmpty(EntityWitness.Borrowed);
         var boundary = new WorldLinkBoundary();
         var hub = new WorldOutputHub { Boundary = boundary };
         var deferred = new Recorder();
         var route = hub.RouteTo(deferred, static exception => throw exception);
         var expected = new Recorder();
-        long[] state = [1, -2];
-        short[] wears = [-1, 300];
-        var entry = new EntitySnapshot(0, Vector3.Zero, Quaternion.Identity, Vector3.One, true, 1, 2, default, State: state, Wears: wears);
-        var snapshot = new WorldSnapshot(1, 0, 1, new[] { entry });
-        expected.DeliverSnapshot(snapshot, default);
+        var lender = new EntityWitness.Lender();
+        var entry = EntityWitness.Populated();
+        expected.DeliverSnapshot(new WorldSnapshot(1, 0, 1, new[] { entry }), default);
         boundary.RegisterPump();
         try {
-            route.DeliverSnapshot(snapshot, default);
+            route.DeliverSnapshot(new WorldSnapshot(1, 0, 1, new[] { lender.Lend(entry) }), default);
             Assert.Empty(deferred.Records);
-            state[1] = 3;
-            wears[1] = 4;
+            lender.Scribble();
             boundary.Open(drain: false);
             try { hub.Collect(); } finally { boundary.Close(); }
             Assert.Equal(expected.Records, deferred.Records);
