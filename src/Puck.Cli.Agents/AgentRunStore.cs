@@ -180,6 +180,15 @@ public sealed class AgentRunStore {
     public AgentRelayRecord? Relay(string id) => Read<AgentRelayRecord>(path: FileOf(id: id, name: "relay.json"));
     /// <summary>Reads why a run's relay was held, or <see langword="null"/> when it was not.</summary>
     public AgentRelayHold? RelayHold(string id) => Read<AgentRelayHold>(path: FileOf(id: id, name: "relay.held.json"));
+    /// <summary>Moves a held relay's records aside (to <c>relay.&lt;n&gt;.json</c> and <c>relay.&lt;n&gt;.held.json</c>), so
+    /// the run can be relayed again; the earlier ones are kept for the record.</summary>
+    public void ArchiveRelay(string id) {
+        var index = 1;
+
+        while (File.Exists(path: FileOf(id: id, name: $"relay.{index}.json"))) { index++; }
+        File.Move(destFileName: FileOf(id: id, name: $"relay.{index}.json"), sourceFileName: FileOf(id: id, name: "relay.json"));
+        if (File.Exists(path: FileOf(id: id, name: "relay.held.json"))) { File.Move(destFileName: FileOf(id: id, name: $"relay.{index}.held.json"), sourceFileName: FileOf(id: id, name: "relay.held.json")); }
+    }
     /// <summary>Records once why a run's relay was held.</summary>
     public bool TryWriteRelayHold(string id, AgentRelayHold hold) => TryWriteOnce(path: FileOf(id: id, name: "relay.held.json"), value: hold);
     /// <summary>Writes the relay asked of a run, once.</summary>

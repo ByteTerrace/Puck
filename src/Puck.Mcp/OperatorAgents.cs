@@ -37,7 +37,7 @@ public sealed record OperatorAgents(
     // A brief status omits files, and message while running. Usage is native CLI JSON.
     private const string StatusProperties = """
         "id":{"type":"string"},"cli":{"type":"string"},"worktree":{"type":"string"},"machine":{"type":"string"},
-        "state":{"type":"string","enum":["running","succeeded","failed","stopped","timed-out","lost"]},
+        "state":{"type":"string","enum":["running","succeeded","failed","exhausted","stopped","timed-out","lost"]},
         "model":{"type":["string","null"]},"effort":{"type":["string","null"]},"session":{"type":["string","null"]},
         "turn":{"type":"integer"},"events":{"type":"integer"},"createdUtc":{"type":"string"},
         "startedUtc":{"type":["string","null"]},"endedUtc":{"type":["string","null"]},"exitCode":{"type":["integer","null"]},

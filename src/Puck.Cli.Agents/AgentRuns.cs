@@ -46,7 +46,7 @@ public sealed record AgentAnswer(JsonObject? Status, string? Refusal);
 /// <param name="clock">The clock every time and wait runs on.</param>
 public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// <summary>A run's states, as <see cref="StatusAsync"/> reports them.</summary>
-    public static readonly IReadOnlyList<string> States = ["running", "succeeded", "failed", "stopped", "timed-out", "lost"];
+    public static readonly IReadOnlyList<string> States = ["running", "succeeded", "failed", "exhausted", "stopped", "timed-out", "lost"];
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
     // How long a launch, from its prompt written to its supervisor recorded, can take: a first launch of a build copies
     // the CLI into the store before the supervisor starts.
@@ -102,7 +102,12 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
         if (AgentCli.Named(name: request.Cli) is not { } cli) { return Refused(why: $"names no CLI: {request.Cli} (one of {string.Join(separator: ", ", values: AgentCli.All.Select(selector: static known => known.Name))})."); }
         if ((request.Id is { } named) && !AgentRunStore.IsValidId(id: named)) { return Refused(why: $"{named} is no run name: letters, digits, '-', '_' and '.', starting with a letter or digit, at most 80 characters."); }
         try { ChildProcess.FindExecutable(name: cli.Name); } catch (FileNotFoundException) { return Refused(why: $"{cli.Product} ({cli.Name}) is not installed on this machine: it is not on PATH."); }
-        if (store.Relay(id: id) is { } asked) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
+        if (store.Relay(id: id) is { } asked) {
+            if ((store.RelayHold(id: id) is null) || (store.Run(id: asked.Next) is not null)) { return Refused(why: $"{id} is already relayed to {asked.Next} ({asked.Cli})."); }
+            // A held relay (converged, failed, exhausted, at its most legs) can be asked again: after switching accounts, or
+            // waiting, or to carry a converged relay on with a new note.
+            store.ArchiveRelay(id: id);
+        }
         var next = (request.Id ?? NextLegName(cli: cli, id: id));
 
         if (store.Run(id: next) is not null) { return Refused(why: $"a run named {next} already exists; name the next leg."); }
@@ -112,7 +117,7 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
         }
         // Fired here when the turn has already ended; otherwise the supervisor fires it when the turn ends. Asked just as
         // the turn ended, both may try, and the next leg's fixed name lets only one succeed.
-        if (!Running(id: id, turn: store.LastTurn(id: id)) && (await FireRelayAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is { Refusal: { } refusal })) {
+        if (!Running(id: id, turn: store.LastTurn(id: id)) && (await FireRelayAsync(asked: true, cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false) is { Refusal: { } refusal })) {
             return Refused(why: $"the relay could not start: {refusal}");
         }
         return await AnswerAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
@@ -121,11 +126,29 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
     /// supervisor when its turn ends, and by <see cref="RelayAsync"/>.</summary>
     /// <param name="id">The run whose relay to fire.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
+    /// <param name="asked">Whether the relay is being asked now of a turn already ended, by a caller who can see how it
+    /// ended: it then fires whatever that end was. A relay fired as its turn ends (by the supervisor) is held instead when
+    /// the turn did not succeed.</param>
     /// <returns>The next leg's answer, or <see langword="null"/> when there is no relay or it has already started.</returns>
-    public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default) {
+    public async Task<AgentAnswer?> FireRelayAsync(string id, CancellationToken cancellationToken = default, bool asked = false) {
         if ((store.Run(id: id) is not { } run) || (store.Relay(id: id) is not { } relay) || (store.Run(id: relay.Next) is not null) || (store.RelayHold(id: id) is not null)) { return null; }
-        // A plan's leg fires only while the leg before it changed something, and never past the plan's most legs.
-        if (relay.WhenChanged && (await LegCommitsAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false) == 0)) {
+        // Only a leg that succeeded hands its work on, or, having changed nothing in a plan, ends the relay converged. A leg
+        // the provider refused for its account hands the work to the next leg if that leg runs on another CLI (whose
+        // account is not the one that ran out), and holds otherwise. Any other end (failed, timed out) holds the relay with
+        // that reason, so a failure is never mistaken for agreement.
+        var (state, _) = State(id: id, turn: store.LastTurn(id: id));
+
+        if (asked) {
+            // The caller saw how the turn ended and asked anyway: after switching accounts, or waiting, or to salvage.
+        } else if (state == "exhausted") {
+            if (string.Equals(a: relay.Cli, b: run.Cli, comparisonType: StringComparison.Ordinal)) {
+                store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "exhausted"), id: id);
+                return null;
+            }
+        } else if (state != "succeeded") {
+            store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: state), id: id);
+            return null;
+        } else if (relay.WhenChanged && (await LegCommitsAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false) == 0)) {
             store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: clock.GetUtcNow(), Reason: "converged"), id: id);
             return null;
         }
@@ -215,6 +238,7 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
         baton.Append(value: $"You are leg {legs.Count + 1} of a relay, as run {store.Relay(id: previous.Id)?.Next}. You take this work over from {previousCli?.Product ?? previous.Cli} (run {previous.Id}), in its worktree {previous.Worktree}, on its branch. Nobody else works in it while you do.\n\n");
         baton.Append(value: "You own the work now, not a review of it. Read the goal and the work as it stands (the commits below and the tree), then fix directly whatever you judge wrong and carry the work on toward the goal. Put your effort where it moves the goal, not into matters of taste. Commit as you go. When you stop, end with a hand-off for whoever comes next: what you changed and why, what you verified and how, and what remains open.\n\n");
         baton.Append(value: "If you judge that the work already meets the goal and find nothing worth changing, change nothing and say so: a leg that changes nothing ends the relay.\n\n");
+        if (state == "exhausted") { baton.Append(value: $"The previous leg did not finish: its provider refused it for its account ({Exhaustion(id: previous.Id, turn: lastTurn)}). Its work so far is in the tree and the commits below; carry it on from there.\n\n"); }
         baton.Append(value: $"## The goal (the first leg's brief, run {first.Id})\n\n{goal.Trim()}\n\n");
         baton.Append(value: $"## The previous leg's hand-off (run {previous.Id}, {previous.Cli}, {state})\n\n{(handOff?.Trim() is { Length: > 0 } said ? said : "(it left no message)")}\n\n");
         baton.Append(value: $"## Commits so far ({ShortCommit(commit: first.BaseCommit)}..HEAD)\n\n{commits}\n");
@@ -358,6 +382,7 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
             error = $"{cli.Name} exited {end.ExitCode} without ending its turn{((tail is null) ? "." : $": {tail}")}";
         }
         if ((state == "failed") && (error is null) && (end?.Reason == "not-started")) { error = end.Detail; }
+        if (state == "exhausted") { error = $"the provider refused the turn for its account: {Exhaustion(id: id, turn: turn)}"; }
         if (state == "lost") {
             error = (((launch is null) && (store.Process(id: id, turn: turn) is null))
                 ? "the turn's launch never recorded a supervisor: whoever launched it was ended mid-launch."
@@ -460,6 +485,7 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
             "stopped" => "stopped",
             "timed-out" => "timed-out",
             "exited" when (store.Run(id: id) is { } run) && (AgentCli.Named(name: run.Cli) is { } cli) && Reading(cli: cli, id: id, turn: turn).Succeeded => "succeeded",
+            "exited" when (Exhaustion(id: id, turn: turn) is not null) => "exhausted",
             _ => "failed",
         }, end);
     }
@@ -474,6 +500,12 @@ public sealed partial class AgentRuns(AgentRunStore store, TimeProvider clock) {
         if (store.Turn(id: id, turn: turn) is { } launch) { return Alive(processId: launch.SupervisorId, startTicks: launch.SupervisorStartTicks); }
         if (store.Process(id: id, turn: turn) is { } agent) { return Alive(processId: agent.ProcessId, startTicks: agent.StartTicks); }
         return ((now.UtcDateTime - File.GetLastWriteTimeUtc(path: store.PromptOf(id: id, turn: turn))) < LaunchGrace);
+    }
+    // What the provider said when it refused a turn for its account: from the CLI's failure events, or failing those from
+    // what it wrote to standard error; null when it did not refuse.
+    private string? Exhaustion(string id, int turn) {
+        if ((store.Run(id: id) is not { } run) || (AgentCli.Named(name: run.Cli) is not { } cli)) { return null; }
+        return (Reading(cli: cli, id: id, turn: turn).Exhausted ?? AgentCli.ExhaustionIn(text: Tail(path: store.ErrorsOf(id: id, turn: turn))));
     }
     private double? QuietMinutes(string id, int turn) {
         var events = store.EventsOf(id: id, turn: turn);
