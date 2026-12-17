@@ -12,8 +12,6 @@ namespace Puck.Cli.Analysis;
 public sealed record MutationRun(string[] Executed, string[] Failed, long Milliseconds) {
     /// <summary>The test method of each executed case.</summary>
     public IReadOnlyDictionary<string, string> Methods { get; init; } = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
-    /// <summary>The test methods whose recorded failure carried an <see cref="OutOfMemoryException"/>.</summary>
-    public string[] OutOfMemoryMethods { get; init; } = [];
     /// <summary>The peak commit memory of the test host's job in MiB, when measured.</summary>
     public double? PeakCommitMb { get; init; }
 
@@ -72,7 +70,8 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
                 message: $"{suite} exceeded {timeout}."
             );
         }
-        if ((!File.Exists(path: path) || (run.ExitCode is not (0 or CliTestRun.TestsFailed))) &&
+        var hasReport = File.Exists(path: path) && (run.ExitCode is 0 or CliTestRun.TestsFailed or CliTestRun.ZeroTests);
+        if (!hasReport &&
             ((run.ExitCode is unchecked((int)0x8007000E) or unchecked((int)0xC0000017)) ||
              (!OperatingSystem.IsWindows() && (run.ExitCode == 137)) ||
              run.Stderr.Contains(value: "OutOfMemoryException", comparisonType: StringComparison.Ordinal) ||
@@ -87,7 +86,7 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         if ((run.ExitCode < 0) || (run.ExitCode == CliTestRun.SessionAborted)) {
             throw new MutationCrashException(message: $"{suite} crashed (exit {run.ExitCode}). {Clip(text: run.Stderr)} {Clip(text: run.Stdout)}");
         }
-        if ((run.ExitCode is not (0 or CliTestRun.TestsFailed)) || !File.Exists(path: path)) {
+        if (!hasReport) {
             throw new InvalidOperationException(message: $"{suite} did not finish with a report (exit {run.ExitCode}). {run.Stderr} {run.Stdout}");
         }
 
@@ -99,13 +98,6 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             Console.Error.WriteLine(value: reportXml.Descendants().FirstOrDefault(predicate: static element => (element.Name.LocalName == "Message"))?.Value);
         }
         File.Delete(path: path);
-        if (result.OutOfMemoryMethods.Length > 0) {
-            throw new MutationMemoryLimitException(
-                failed: result.OutOfMemoryMethods,
-                message: $"{suite} threw OutOfMemoryException in {string.Join(separator: ", ", value: result.OutOfMemoryMethods)}."
-            );
-        }
-
         return result;
     }
 
@@ -140,10 +132,7 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
                     failed.Add(item: name);
                     var errorInfo = row.Element(name: ns + "Output")?.Element(name: ns + "ErrorInfo");
                     var errorMessage = errorInfo?.Element(name: ns + "Message")?.Value;
-                    var stackTrace = errorInfo?.Element(name: ns + "StackTrace")?.Value;
-
-                    if (((errorMessage is not null) && errorMessage.Contains(value: "OutOfMemoryException", comparisonType: StringComparison.Ordinal)) ||
-                        ((stackTrace is not null) && stackTrace.Contains(value: "OutOfMemoryException", comparisonType: StringComparison.Ordinal))) {
+                    if (errorMessage?.StartsWith(value: "System.OutOfMemoryException", comparisonType: StringComparison.Ordinal) == true) {
                         oom.Add(item: name);
                     }
                     break;
@@ -159,12 +148,19 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         if (((int?)counts?.Attribute(name: "total") != rows.Length) ||
             ((int?)counts?.Attribute(name: "executed") != executed.Count) ||
             ((int?)counts?.Attribute(name: "failed") != failed.Count) ||
-            (executed.Count == 0) || (exit != ((failed.Count > 0) ? CliTestRun.TestsFailed : 0))) {
+            (executed.Count == 0) || ((exit != ((failed.Count > 0) ? CliTestRun.TestsFailed : 0)) &&
+                !((exit == CliTestRun.ZeroTests) && (oom.Count > 0)))) {
             throw new InvalidDataException(message: $"TRX records {executed.Count} executed and {failed.Count} failed with exit {exit}.");
+        }
+        // Under heap pressure MTP can exit 8 even after xUnit wrote a complete failed case. Only a reconciled
+        // report naming the exception establishes a detection. A zero-test run alone proves nothing.
+        if (oom.Count > 0) {
+            var exhausted = oom.Select(selector: name => methods[name]).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal).ToArray();
+
+            throw new MutationMemoryLimitException(failed: exhausted, message: $"OutOfMemoryException in {string.Join(separator: ", ", value: exhausted)}.");
         }
         return new MutationRun(Executed: [.. executed.Order(comparer: StringComparer.Ordinal)], Failed: [.. failed.Order(comparer: StringComparer.Ordinal)], Milliseconds: milliseconds) {
             Methods = methods,
-            OutOfMemoryMethods = [.. oom.Select(selector: name => methods.GetValueOrDefault(key: name, defaultValue: name)).Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)],
         };
     }
 

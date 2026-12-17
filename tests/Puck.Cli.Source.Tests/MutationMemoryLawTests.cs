@@ -6,7 +6,7 @@ using Xunit;
 
 namespace Puck.Cli.Source.Tests;
 
-// Synthetic child allocators and a reduced TRX prove that a runaway mutant host stops promptly within its memory
+// Synthetic child allocators and a reduced recorded TRX prove that a runaway mutant host stops promptly within its memory
 // bound while normal hosts finish cleanly and keep headroom.
 public sealed class MutationMemoryLawTests {
     private const long LimitBytes = (256L * 1024 * 1024);
@@ -54,31 +54,36 @@ public sealed class MutationMemoryLawTests {
         }
     }
 
-    [Fact]
-    public void AnOutOfMemoryFailureInTrxIsRecordedAsMemoryLimit() {
-        // Synthetic TRX payload mirroring xUnit v3's TestDefinitions + ErrorInfo structure.
+    [Theory]
+    [InlineData(CliTestRun.TestsFailed)]
+    [InlineData(CliTestRun.ZeroTests)]
+    public void AnOutOfMemoryFailureInTrxIsRecordedAsMemoryLimit(int exit) {
+        // Reduced from RunawayManagedAllocatorChild on .NET 11. MTP printed "Zero tests ran" and exited 8.
         var report = XDocument.Parse(text: """
             <TestRun xmlns="http://microsoft.com/schemas/VisualStudio/TeamTest/2010">
               <TestDefinitions>
                 <UnitTest id="1">
-                  <TestMethod className="Puck.Cli.Source.Tests.Example" name="AllocatesTooMuch" />
+                  <TestMethod className="Puck.Cli.Source.Tests.MutationMemoryLawTests" name="RunawayManagedAllocatorChild" />
                 </UnitTest>
               </TestDefinitions>
               <Results>
-                <UnitTestResult testId="1" testName="Puck.Cli.Source.Tests.Example.AllocatesTooMuch" outcome="Failed">
+                <UnitTestResult testId="1" testName="Puck.Cli.Source.Tests.MutationMemoryLawTests.RunawayManagedAllocatorChild" outcome="Failed">
                   <Output>
                     <ErrorInfo>
-                      <Message>System.OutOfMemoryException : Insufficient memory to continue the execution of the program.</Message>
+                      <Message>System.OutOfMemoryException : Exception of type 'System.OutOfMemoryException' was thrown.</Message>
                     </ErrorInfo>
                   </Output>
                 </UnitTestResult>
               </Results>
-              <ResultSummary><Counters total="1" executed="1" failed="1" /></ResultSummary>
+              <ResultSummary outcome="Failed"><Counters total="1" executed="1" failed="1" error="1" /></ResultSummary>
             </TestRun>
             """);
-        var run = MutationRun.Read(exit: CliTestRun.TestsFailed, milliseconds: 10, report: report);
+        var refused = Assert.Throws<MutationMemoryLimitException>(testCode: () => MutationRun.Read(exit: exit, milliseconds: 10, report: report));
 
-        Assert.Equal(expected: ["Puck.Cli.Source.Tests.Example.AllocatesTooMuch"], actual: run.OutOfMemoryMethods);
+        Assert.Equal(expected: [$"{typeof(MutationMemoryLawTests).FullName}.{nameof(RunawayManagedAllocatorChild)}"], actual: refused.Failed);
+        // An assertion mentioning the exception must not turn a platform failure into a detection.
+        report.Descendants().Single(predicate: node => (node.Name.LocalName == "Message")).Value = "Assert.Throws() Failure: Expected System.OutOfMemoryException";
+        Assert.Throws<InvalidDataException>(testCode: () => MutationRun.Read(exit: CliTestRun.ZeroTests, milliseconds: 10, report: report));
     }
 
     [Fact(Explicit = true)]
