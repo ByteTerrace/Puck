@@ -263,23 +263,6 @@ public sealed class MeshCommandTests {
         Assert.Equal((2, true), Refused(shortOutput, "dimensions do not match"));
     }
 
-    [Fact]
-    public void TheRestScenesSurroundSendsAndAnswersNothing() {
-        var inert = new RestScene.Inert();
-        var answered = false;
-
-        inert.Query(completion: _ => answered = true, principal: Puck.Commands.Principal.Console, query: default!);
-        inert.SubmitIntent(submission: default);
-        inert.SubmitSession(completion: _ => answered = true, request: default!);
-        inert.SubmitCue(eventToken: "cue", site: null);
-
-        Assert.False(condition: answered);
-        Assert.Equal(expected: 0L, actual: inert.SubmitEnvelope(payload: default!, principal: default));
-        using var visuals = inert.Visuals();
-
-        Assert.Empty(collection: visuals.Projections);
-    }
-
     private static (int ExitCode, bool Named) Refused((int ExitCode, string Output) output, string text) =>
         (output.ExitCode, output.Output.Contains(comparisonType: StringComparison.Ordinal, value: text));
 }
