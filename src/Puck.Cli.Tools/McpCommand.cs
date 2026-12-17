@@ -310,22 +310,13 @@ public static class McpCommand {
     /// build keep the serving build; a session with none yet starts on the worktree's last build, as puck on PATH does.
     /// The store records a failure its own sources caused, so a later call fails without building again.</summary>
     public sealed class FrontActivation(string checkout, Func<CliSources, CancellationToken, Task<BuildArtifact>>? resolve = null) : IDisposable {
-        private readonly Func<CliSources, CancellationToken, Task<BuildArtifact>> m_resolve = resolve ?? ((sources, token) => CliResolver.ResolveAsync(sources: sources, cancellationToken: token));
         private BuildArtifact? m_selected;
 
         /// <summary>Resolves the current build for <see cref="OperatorMcpFront"/>, returning its entry assembly path.</summary>
         public async Task<string> ActivateAsync(CancellationToken cancellationToken) {
             var sources = await CliSources.ReadAsync(checkout: checkout, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            BuildArtifact next;
+            var next = await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, resolve: resolve, sources: sources, stale: ((m_selected is null) ? Stale(sources: sources) : null)).ConfigureAwait(continueOnCapturedContext: false);
 
-            try {
-                next = sources.Store.OpenPublished(artifactName: sources.Artifact, key: sources.Key)
-                    ?? await m_resolve(sources, cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-                sources.RememberBuild(key: next.Key);
-            } catch (CliBuildFailedException error) when ((error.Key is not null) && (m_selected is null) && (sources.OpenLastBuild() is { } last)) {
-                Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {checkout} does not build its CLI ({error.FirstError}); serving its last build {last.Key}.");
-                next = last;
-            }
             m_selected?.Dispose();
             m_selected = next;
             return next.Path;
@@ -334,6 +325,18 @@ public static class McpCommand {
         /// <summary>Releases the currently pinned build.</summary>
         public void Dispose() => m_selected?.Dispose();
     }
+    /// <summary>Selects the checkout's engine for one language call, its last build while the engine's sources do not
+    /// build. The caller releases the build once its worker has pinned itself.</summary>
+    /// <param name="checkout">The checkout whose engine answers.</param>
+    /// <param name="cancellationToken">Cancels the build and its waits.</param>
+    /// <returns>The held build.</returns>
+    public static async Task<BuildArtifact> SelectEngineAsync(string checkout, CancellationToken cancellationToken) {
+        var sources = await CliSources.ReadAsync(checkout: checkout, engine: true, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+
+        return await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, sources: sources, stale: Stale(sources: sources)).ConfigureAwait(continueOnCapturedContext: false);
+    }
+    private static Action<CliBuildFailedException, BuildArtifact> Stale(CliSources sources) => (error, last) =>
+        Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {sources.Checkout} does not build {sources.ProjectFile} ({error.FirstError}); serving its last build {last.Key}.");
 
     // Activation and connection run under the front's gate. Hold the selected build until its worker
     // has pinned itself, including the gap between choosing a version and starting the process.
@@ -341,10 +344,8 @@ public static class McpCommand {
         using var activation = new FrontActivation(checkout: checkout);
 
         async Task<(string Assembly, IDisposable Pin)> EngineAsync(CancellationToken token) {
-            var sources = await CliSources.ReadAsync(checkout: checkout, engine: true, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
-            var build = await CliResolver.ResolveAsync(sources: sources, cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+            var build = await SelectEngineAsync(cancellationToken: token, checkout: checkout).ConfigureAwait(continueOnCapturedContext: false);
 
-            sources.RememberBuild(key: build.Key);
             return (build.Path, build);
         }
 

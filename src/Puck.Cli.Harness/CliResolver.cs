@@ -100,6 +100,29 @@ public static class CliResolver {
         }
     }
 
+    /// <summary>Opens the sources' build as <see cref="ResolveAsync(CliSources, CancellationToken)"/> does and remembers
+    /// it as the worktree's last. While the sources do not build, opens that last build instead, so an edit in progress
+    /// never takes a command or a session away.</summary>
+    /// <param name="sources">The worktree's sources.</param>
+    /// <param name="stale">Told why the last build is served and which it is, or <see langword="null"/> for a caller
+    /// that already serves a build and wants the failure.</param>
+    /// <param name="cancellationToken">Cancels the build and its waits.</param>
+    /// <param name="resolve">Replaces the resolver of a miss, or <see langword="null"/>.</param>
+    /// <returns>The held build.</returns>
+    /// <exception cref="CliBuildFailedException">The sources do not build and no last build remains.</exception>
+    public static async Task<BuildArtifact> ResolveOrLastAsync(CliSources sources, Action<CliBuildFailedException, BuildArtifact>? stale, CancellationToken cancellationToken, Func<CliSources, CancellationToken, Task<BuildArtifact>>? resolve = null) {
+        try {
+            var build = (sources.Store.OpenPublished(artifactName: sources.Artifact, key: sources.Key)
+                ?? await (resolve ?? ResolveAsync)(sources, cancellationToken).ConfigureAwait(continueOnCapturedContext: false));
+
+            sources.RememberBuild(key: build.Key);
+            return build;
+        } catch (CliBuildFailedException error) when ((stale is not null) && (error.Key is not null) && (sources.OpenLastBuild() is { } last)) {
+            stale(error, last);
+            return last;
+        }
+    }
+
     // Sources whose build blamed their own files fail the same way again: say so without the lease or a build.
     private static void ThrowIfRecordedFailure(CliSources sources, BuildArtifactStore store) {
         if (store.Failure(key: sources.Key) is { } recorded) {
