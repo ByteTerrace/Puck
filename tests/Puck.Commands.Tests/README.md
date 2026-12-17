@@ -26,9 +26,9 @@ Their deadlines are failure bounds, with cancellation shared by the producers.
   `CommandRegistryBoundaryTests` covers the per-entry exception boundary
   `ApplySnapshot` promises. `CommandNearestVerbLawTests` pins the refusals that
   teach, each on a line an agent typed against a live World: an unknown verb
-  and an unmatched `help` prefix naming the nearest registered verbs with their
-  forms, a bare verb naming every form, and a `key=value` clause answered with
-  its spelling. `TextCommandSourceTests` drives the drain and its
+  and an unmatched `help` prefix naming the verbs that do what was asked, with
+  their forms and what each says it does, or saying that there is none; a bare
+  verb naming every form; and a `key=value` clause answered with its spelling. `TextCommandSourceTests` drives the drain and its
   hold gate, `TextCommandSessionTests` the per-session read-after-write barrier.
   `CommandSettlementTests` covers final verdict ordering, quiet mode, cancellation,
   observer failures, input overflow, and router disposal.

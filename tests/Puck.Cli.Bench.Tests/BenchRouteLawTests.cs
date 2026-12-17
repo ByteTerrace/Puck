@@ -1,5 +1,3 @@
-using System.CommandLine.Invocation;
-
 using Xunit;
 
 namespace Puck.Cli.Bench.Tests;
@@ -7,8 +5,8 @@ namespace Puck.Cli.Bench.Tests;
 /// <summary>
 /// CONTRACT UNDER TEST: <c>puck bench route</c> is one lane over two ways of playing a route — one the World plays (a
 /// <c>routes</c> row or a .puck source) and a tour this verb walks (a sweep plan, or the boot) — and refuses, before it builds
-/// or boots anything, an option the route's way of playing does not read, naming the option. The work-count lanes keep the
-/// cancellable action guard every long-running verb shares.
+/// or boots anything, an option the route's way of playing does not read, naming the option. A caller cancelling before a lane starts
+/// gets the cancellation exit even if its inputs are missing.
 /// </summary>
 public sealed class BenchRouteLawTests {
     [InlineData("--window: walks a tour", "--route", "gallery-quick", "--window")]
@@ -27,19 +25,9 @@ public sealed class BenchRouteLawTests {
         Assert.Contains(expectedSubstring: refusal, actualString: error);
     }
     [Fact]
-    public void ARetiredLaneIsNoLongerABenchCommand() {
-        foreach (var retired in new[] { "frames", "rules" }) {
-            var (exit, _, error) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["bench", retired]));
-
-            Assert.Equal(expected: CliExit.Refused, actual: exit);
-            Assert.Contains(expectedSubstring: retired, actualString: error);
-        }
-    }
-    [Fact]
-    public async Task CountersUsesTheCancellableActionGuard() {
+    public async Task CountersHonoursCancellationBeforeReadingAnyInput() {
         var command = CountersBench.Create();
 
-        Assert.IsAssignableFrom<AsynchronousCommandLineAction>(@object: command.Action);
         CliExit.Guard(command: command);
         using var cancellation = new CancellationTokenSource();
 

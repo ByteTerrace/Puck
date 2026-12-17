@@ -3,6 +3,7 @@ using Xunit;
 
 namespace Puck.Cli.Gate.Tests;
 
+// Synthetic suite plans separate the heavy-start rule from the machine's current load.
 /// <summary>Covers how <c>puck gate</c>'s suites step runs its suites side by side: at most <c>--suite-jobs</c> at once, heavy
 /// suites first, and every suite reported once with its wall time. Which suite is heavy, and when one may run, is the one
 /// machine-wide rule <see cref="HostProcesses.IsHeavyTestAssembly"/> and <see cref="HostAdmission"/> own.</summary>

@@ -58,15 +58,35 @@ public static class AgentText {
     public static string Line(AgentStatus status) =>
         $"{status.Id}  {status.Cli.Name}  {Name(state: status.State)}  turn {status.Turn}{Quiet(minutes: status.QuietMinutes)}  {status.Worktree}" +
         ((status.Activity is { } activity) ? $"  · {activity}" : string.Empty);
-    /// <summary>Describes a stats report: one line per CLI, model and effort; with <paramref name="runs"/>, one per run after
-    /// them.</summary>
-    /// <param name="report">The report.</param>
-    /// <param name="runs">Whether to list each run too.</param>
+    /// <summary>Describes a brief on one line, as a probe lists it.</summary>
+    /// <param name="brief">The brief.</param>
+    /// <returns>The line.</returns>
+    public static string Line(AgentRunBrief brief) =>
+        $"{brief.Id}  {brief.Cli.Name}  {Name(state: brief.State)}  turn {brief.Turn}{Quiet(minutes: brief.QuietMinutes)}" +
+        ((brief.EndedUtc is { } ended) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  ended {ended.UtcDateTime:yyyy-MM-dd HH:mm}Z") : string.Empty) +
+        $"  {brief.Worktree}{((brief.Activity is { } activity) ? $"  · {activity}" : string.Empty)}";
+    /// <summary>Describes a receipt: the run's line, the hand-off after it and what to call next, then its error and
+    /// message when it carries them.</summary>
+    /// <param name="receipt">The receipt.</param>
     /// <returns>The text.</returns>
-    public static string Describe(AgentStatsReport report, bool runs) {
+    public static string Describe(AgentRunBrief receipt) =>
+        Line(brief: receipt) +
+        (receipt.Relay switch {
+            { Next: { } next, Waiting: true } => $"; {next} waits for this turn to end",
+            { Next: { } next } => $"; {next} took over",
+            { Held: { } held } => $"; relay held: {Name(reason: held)}",
+            _ => string.Empty,
+        }) +
+        ((receipt.Next is { } call) ? $"; next: {call}" : string.Empty) +
+        ((receipt.Error is { } error) ? $"\n  error: {error}" : string.Empty) +
+        ((receipt.Message is { } message) ? $"\n  message:\n{message}" : string.Empty);
+    /// <summary>Describes a stats answer: one line per CLI, model and effort, or one per run of its page.</summary>
+    /// <param name="stats">The answer.</param>
+    /// <returns>The text.</returns>
+    public static string Describe(AgentStatsAnswer stats) {
         var text = new StringBuilder();
 
-        foreach (var group in report.Groups) {
+        foreach (var group in (stats.Groups ?? [])) {
             if (text.Length > 0) { text.Append(value: '\n'); }
             var states = group.States.Select(selector: static state => $"{state.Value} {Name(state: state.Key)}");
 
@@ -77,23 +97,35 @@ public static class AgentText {
             if (group.SharedWorktreeRuns > 0) { text.Append(handler: $" (not counting {group.SharedWorktreeRuns} that shared a worktree)"); }
             text.Append(handler: $"; {group.FollowedRuns} taken over after, who changed {group.LinesChangedAfter} lines; {group.ConvergedLegs} converged legs");
         }
-        foreach (var row in (runs ? report.Runs : [])) {
-            text.Append(handler: $"\n  {row.Id}  {row.Cli.Name} {row.Model} {row.Effort}  {Name(state: row.State)}  {Number(value: row.Minutes)} min");
+        foreach (var row in (stats.Runs ?? [])) {
+            if (text.Length > 0) { text.Append(value: '\n'); }
+            text.Append(handler: $"{row.Id}  {row.Cli.Name} {row.Model} {row.Effort}  {Name(state: row.State)}  {Number(value: row.Minutes)} min");
             text.Append(handler: $"  {Count(value: row.Commits)} commits {Count(value: row.LinesChanged)} lines  {Tokens(tokens: row.Tokens)}");
             if (row.FollowedBy is { } next) { text.Append(handler: $"  then {next.Id} ({next.Cli.Name}): {Count(value: next.Commits)} commits {Count(value: next.LinesChanged)} lines"); }
             if (row.Converged) { text.Append(value: "  converged"); }
             if (row.SharedWorktree) { text.Append(value: "  (shared its worktree: changes not its own alone)"); }
         }
+        if (stats is { Before: { } before, Older: { } older }) { text.Append(handler: $"\n{older} older: before {before}"); }
         return text.ToString();
     }
-    /// <summary>Describes a probe report: one line for the machine, one per CLI, then one per run (every run's when the report
-    /// holds them all, else each running one's). What each run said is left to the report itself, so the text grows by a
-    /// line a run however much the runs said.</summary>
+    /// <summary>Describes a probe report: one line for the machine, one per CLI, then one per run it lists and how many are
+    /// older.</summary>
     /// <param name="report">The report.</param>
     /// <returns>The text.</returns>
     public static string Describe(AgentProbeReport report) {
+        var lines = new List<string>();
+
+        if (report.Machine is { } machine) { lines.Add(item: Describe(machine: machine)); }
+        foreach (var cli in (report.Clis ?? [])) { lines.Add(item: Describe(cli: cli)); }
+        if (report.Runs is { } runs) {
+            var counts = ((runs.Running is { } running) ? $"{running.Count} running, {runs.Recent.Count} recent" : $"{runs.Recent.Count} ended");
+            lines.Add(item: $"runs: {counts}, {runs.Older} older{((runs.Before is { } before) ? $" (before {before})" : string.Empty)}");
+            lines.AddRange(collection: (runs.Running ?? []).Concat(second: runs.Recent).Select(selector: static run => $"  {Line(brief: run)}"));
+        }
+        return string.Join(separator: '\n', values: lines);
+    }
+    private static string Describe(AgentMachineReport machine) {
         var text = new StringBuilder();
-        var machine = report.Machine;
 
         text.Append(handler: $"machine {machine.Name}: {machine.Cores} cores, {Number(value: machine.MemoryGb)} GB memory ({Number(value: machine.FreeMemoryGb)} free)");
         text.Append(handler: $", CPU {Number(value: machine.CpuPercent)}%");
@@ -101,25 +133,19 @@ public static class AgentText {
             text.Append(handler: $", GPU memory {Number(value: gpu)} GB{((machine.GpuMemoryUsedGb is { } used) ? $" ({Number(value: used)} used)" : string.Empty)}");
         }
         if (machine.GpuHolder is { } holder) { text.Append(handler: $", GPU held by {holder}"); }
-        foreach (var cli in report.Clis) {
-            if (!cli.Installed) {
-                text.Append(handler: $"\n{cli.Name}: not installed");
-                continue;
-            }
-            text.Append(handler: $"\n{cli.Name} ({cli.Product} {cli.Version}): {((cli.SignedIn is true) ? "signed in" : "NOT signed in")}");
-            if (cli.Default is { Error: { } unreadable }) {
-                text.Append(handler: $"; repository default unreadable: {unreadable}");
-            } else if (cli.Default is { } chosen) {
-                text.Append(handler: $"; repository default {chosen.Model ?? $"(no model of {chosen.Family})"}{((chosen.Effort is { } effort) ? $" at {effort}" : string.Empty)}");
-            }
-            if (cli.Models is { } models) { text.Append(handler: $"; models {string.Join(separator: ", ", values: models.Select(selector: static model => model.Slug))}"); }
+        return text.ToString();
+    }
+    private static string Describe(AgentCliReport cli) {
+        if (!cli.Installed) { return $"{cli.Name}: not installed"; }
+        var text = new StringBuilder();
+
+        text.Append(handler: $"{cli.Name} ({cli.Product} {cli.Version}): {((cli.SignedIn is true) ? "signed in" : "NOT signed in")}");
+        if (cli.Default is { Error: { } unreadable }) {
+            text.Append(handler: $"; repository default unreadable: {unreadable}");
+        } else if (cli.Default is { } chosen) {
+            text.Append(handler: $"; repository default {chosen.Model ?? $"(no model of {chosen.Family})"}{((chosen.Effort is { } effort) ? $" at {effort}" : string.Empty)}");
         }
-        if (report.Runs?.All is { } all) {
-            foreach (var status in all) { text.Append(value: '\n').Append(value: Line(status: status)); }
-        } else if (report.Runs is { } runs) {
-            text.Append(handler: $"\nruns running: {runs.Running.Count}");
-            foreach (var run in runs.Running) { text.Append(handler: $"\n  {run.Id} ({run.Cli.Name}) in {run.Worktree}"); }
-        }
+        if (cli.Models is { } models) { text.Append(handler: $"; models {((models.Count == 0) ? "not listed" : string.Join(separator: ", ", values: models.Select(selector: static model => model.Slug)))}"); }
         return text.ToString();
     }
     /// <summary>Describes what a prune removed.</summary>

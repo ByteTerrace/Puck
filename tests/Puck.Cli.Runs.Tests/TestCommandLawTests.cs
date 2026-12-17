@@ -8,6 +8,7 @@ namespace Puck.Cli.Runs.Tests;
 /// <remarks>The run passes <c>--world-artifact</c> at the repository's own Release output rather than letting the verb
 /// build <c>Puck.World</c> again: the test project already depends on that build.</remarks>
 public sealed class TestCommandLawTests {
+    // Synthetic documents and batch requests make the real World worker encounter each failure in isolation.
     [Fact]
     public void FilterSelectsAuthoredNamesAndGeneratedGlobsForReproduceRecordAndCompare() {
         using var directory = new TemporaryDirectory(prefix: "puck-test-filter-");

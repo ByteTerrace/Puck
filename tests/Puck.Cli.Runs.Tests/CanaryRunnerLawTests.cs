@@ -66,6 +66,13 @@ public sealed class CanaryRunnerLawTests : IDisposable {
                 stderr: ["[pipeline: ink wait compiled failed: failed pass 'visualize']"]
             )
         ));
+        Assert.Null(@object: CanaryRun.UnsupportedReason(
+            exitCode: 2,
+            transcript: Transcript(
+                runDirectory: m_directory.RootPath,
+                stderr: ["[world.host: unsupported: http listener 127.0.0.1:8080 unavailable: already in use]"]
+            )
+        ));
     }
     [Fact]
     public void EveryArmedPipelineWaitMustResolveWithoutRunningOutItsDeadline() {

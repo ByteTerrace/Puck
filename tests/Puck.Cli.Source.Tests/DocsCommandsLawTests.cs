@@ -79,9 +79,12 @@ public sealed class DocsCommandsLawTests {
     }
     [Fact]
     public void APartialCompositionIsNeverAskedToJudgeCommands() {
-        var root = Tree(complete: false);
+        const string Page = "Run `puck lease stauts`.\n";
+        var (partialExit, partialOutput) = Check(commands: Tree(complete: false), page: Page);
+        var (completeExit, completeOutput) = Check(commands: Tree(complete: true), page: Page);
 
-        Assert.False(condition: CliGuidance.IsCompleteTree(root: root));
-        Assert.True(condition: CliGuidance.IsCompleteTree(root: Tree(complete: true)));
+        Assert.True(condition: (partialExit == 0), userMessage: partialOutput);
+        Assert.Equal(expected: CliExit.Failed, actual: completeExit);
+        Assert.Contains(expectedSubstring: "'puck lease stauts' names no command", actualString: completeOutput);
     }
 }

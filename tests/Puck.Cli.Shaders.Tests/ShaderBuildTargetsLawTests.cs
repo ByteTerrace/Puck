@@ -259,6 +259,7 @@ public sealed class ShaderSourceChangeLawTests : ShaderBuildTargetsLaws {
         Assert.Equal(expected: 3, actual: fixture.Compiles());
         fixture.RequireSuccess(run: fixture.Run(target: "Build"));
         Assert.Equal(expected: 4, actual: fixture.Compiles());
+        Assert.Equal(expected: ["a.comp.hlsl", "a.comp.hlsl"], actual: fixture.CompiledSources().Skip(count: 2));
         Assert.Empty(collection: Directory.EnumerateFiles(path: fixture.Root, searchPattern: "*.tmp", searchOption: SearchOption.AllDirectories));
     }
 }

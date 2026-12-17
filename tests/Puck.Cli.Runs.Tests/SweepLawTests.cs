@@ -47,6 +47,7 @@ public sealed class SweepLawTests {
     }
     [Fact]
     public void EachParserReadsTheAnswersTheWorldGives() {
+        // Synthetic transcripts isolate the individual fields the shipped plan consumes.
         var cells = SweepSignals.Read(extra: null, output: "[world.state.row 'w' kind=Int cells=2/4096 domain=keys]\n[world.state.cell 'w'.'count' value=2]\n[world.state.cell 'w'.'last' value='t=5 below-floor']", parse: "cells");
 
         Assert.Equal(expected: "2", actual: cells["count"]);

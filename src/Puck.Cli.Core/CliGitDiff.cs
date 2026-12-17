@@ -78,14 +78,14 @@ public static class CliGitDiff {
         foreach (var raw in diff.Split(separator: '\n')) {
             var line = raw.TrimEnd(trimChar: '\r');
 
-            if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "+++ ")) {
+            // An added source line can also begin with "+++ ". Only a file boundary ends the current hunks.
+            if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "diff --git ")) {
                 current = null;
-
-                if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "+++ b/")) {
-                    current = [];
-                    added[line[6..]] = current;
-                }
-
+                continue;
+            }
+            if ((current is null) && line.StartsWith(comparisonType: StringComparison.Ordinal, value: "+++ b/")) {
+                current = [];
+                added[line[6..]] = current;
                 continue;
             }
 

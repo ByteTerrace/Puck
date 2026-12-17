@@ -9,6 +9,7 @@ public static class AgentsCommand {
     /// <summary>The exit code of a wait that ended while the turn still runs.</summary>
     public const int StillRunning = 3;
     private const string Verb = "agents";
+    private const string ReceiptJson = "Write the receipt, or with --wait the status, as one JSON object.";
     private const string StatusJson = "Write the status as one JSON object.";
 
     /// <summary>Creates <c>puck agents</c>.</summary>
@@ -62,20 +63,25 @@ public static class AgentsCommand {
             AllowMultipleArgumentsPerToken = true,
             Description = "Read only these CLIs (claude, codex, agy); repeatable. Every CLI by default.",
         };
+        var modelsOption = new Option<bool>(name: "--models") { Description = "Also list each CLI's models." };
+        var beforeOption = BeforeOption();
         var jsonOption = CliOptions.Json(description: "Write the report as one JSON object.");
         var command = new Command(
-            description: "Report this machine for handing out work: each agent CLI (installed, version, signed in, models, repository default), the hardware and its load, and the runs going.",
+            description: "Report this machine for handing out work: each agent CLI (installed, version, signed in, repository default), the hardware and its load, and the runs going and lately ended.",
             name: "probe"
-        ) { cliOption, jsonOption };
+        ) { cliOption, modelsOption, beforeOption, jsonOption };
 
-        command.Detail(detail: """
-            Use: puck agents probe [--cli <name>]... [--json]
-            Reads everything live: each CLI by running its own version, sign-in and model reports
-            (codex debug models, agy models; Claude Code lists no models: its --model takes
-            an alias such as opus or sonnet, or a full name) and its resolved repository default
-            (.agents/puck-agents.json), the machine's cores, memory, GPU memory, CPU load
-            and held leases, and the runs whose turn is running. It decides nothing.
-            Exit codes: 0 printed; 2 refused (an unknown --cli).
+        command.Detail(detail: $"""
+            Use: puck agents probe [--cli <name>]... [--models] [--json]
+                 puck agents probe --before <id> [--json]
+            Reads everything live: each CLI by running its own version and sign-in reports and its
+            resolved repository default (.agents/puck-agents.json), the machine's cores, memory, GPU
+            memory, CPU load and held leases, every running run, the {AgentRuns.RecentRuns} newest of the rest and how many
+            are older. --before lists the next {AgentRuns.RecentRuns}, older than the run it names, and probes nothing else;
+            puck agents list prints every run. --models adds the models codex debug models and agy models
+            list; Claude Code lists none: its --model takes an alias such as opus or sonnet, or a full name.
+            It decides nothing.
+            Exit codes: 0 printed; 2 refused (an unknown --cli or --before run).
             """);
         command.SetAction(action: async (result, cancellationToken) => {
             List<AgentCli> clis = [];
@@ -85,12 +91,18 @@ public static class AgentsCommand {
                 if (!clis.Contains(item: cli)) { clis.Add(item: cli); }
             }
             var workingDirectory = (checkout ?? Environment.CurrentDirectory);
+            var runs = Runs(checkout: workingDirectory, clock: clock);
+            var before = result.GetValue(option: beforeOption);
+
             try {
+                if ((before is not null) && (runs?.Store.Run(id: before) is null)) { return CliExit.Refuse(verb: $"{Verb} probe", what: "--before", why: AgentRefusals.NoRun(id: before)); }
                 var report = await AgentProbe.ReadAsync(
+                    before: before,
                     cancellationToken: cancellationToken,
                     checkout: workingDirectory,
                     clis: ((clis.Count == 0) ? null : clis),
-                    runs: Runs(checkout: workingDirectory, clock: clock)
+                    models: result.GetValue(option: modelsOption),
+                    runs: runs
                 ).ConfigureAwait(continueOnCapturedContext: false);
 
                 Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(report: report) : AgentText.Describe(report: report)));
@@ -114,7 +126,7 @@ public static class AgentsCommand {
         var timeoutOption = TimeoutOption();
         var cliArguments = CliArguments();
         var waitOption = WaitOption();
-        var jsonOption = CliOptions.Json(description: StatusJson);
+        var jsonOption = CliOptions.Json(description: ReceiptJson);
         var command = new Command(
             description: "Start a run: one agent CLI working in one directory, its first turn launched in a supervisor that outlives this command.",
             name: "start"
@@ -131,8 +143,8 @@ public static class AgentsCommand {
             Use: puck agents start --cli <claude|codex|agy> [--worktree <dir> | --new-worktree <name> [--base <ref>]]
                    (--brief <file> | --prompt <text>) [--model <m>] [--effort <e>] [--name <id>] [--timeout-minutes <minutes>]
                    [--wait] [--json] [-- <cli arguments>...]
-            Prints the run's id and status at once, or with --wait after its first turn ends (and, while it waits, a
-            progress line on standard error every 30 seconds). Arguments after -- reach the CLI on every turn as
+            Prints a receipt at once (the run's id, state, worktree and what to run next), or with --wait its full
+            status after its first turn ends (and, while it waits, a progress line on standard error every 30 seconds). Arguments after -- reach the CLI on every turn as
             given, option-shaped ones included.
             Exit codes: 0 started (with --wait: the turn succeeded); 1 with --wait, the turn ended without
             succeeding; 2 refused (an unknown CLI, a CLI not installed, a missing worktree or prompt, a run
@@ -187,7 +199,7 @@ public static class AgentsCommand {
         var (briefOption, promptOption) = PromptOptions();
         var timeoutOption = TimeoutOption();
         var waitOption = WaitOption();
-        var jsonOption = CliOptions.Json(description: StatusJson);
+        var jsonOption = CliOptions.Json(description: ReceiptJson);
         var command = new Command(
             description: "Continue a run with another turn in the same CLI session, once its last turn has ended.",
             name: "send"
@@ -198,7 +210,7 @@ public static class AgentsCommand {
             Use: puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>] [--wait] [--json]
             The CLI continues the session the run's turns have used (codex exec resume, agy --conversation,
             claude --resume). Send settles a queued relay before resuming. A leg can resume only when
-            the whole relay is idle.
+            the whole relay is idle. Prints a receipt, or with --wait the full status.
             Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
             succeeding; 2 refused (no such run, missing worktree, busy relay, running turn, or no session to continue).
             """);
@@ -316,7 +328,7 @@ public static class AgentsCommand {
     }
     private static Command Stop(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
-        var jsonOption = CliOptions.Json(description: StatusJson);
+        var jsonOption = CliOptions.Json(description: "Write the receipt as one JSON object.");
         var command = new Command(
             description: "Stop a run's running turn: record it stopped and end the agent's whole process tree.",
             name: "stop"
@@ -327,7 +339,7 @@ public static class AgentsCommand {
             Ends the CLI's process tree (builds and tools it started included) and the turn's supervisor. A run
             whose turn has already ended is left as it is. Its worktree, commits and logs are kept.
             If the caller cannot reach the processes, the supervisor checks for the stop every five seconds.
-            Send and relay can refuse until cleanup finishes.
+            Send and relay can refuse until cleanup finishes. Prints a receipt.
             Exit codes: 0 stopped (or already ended); 2 refused (no such run).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "stop", act: async (result, runs, cancellationToken) => {
@@ -335,7 +347,7 @@ public static class AgentsCommand {
             var answer = await runs.StopAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
             if (answer.Refused) { return CliExit.Refuse(verb: $"{Verb} stop", what: id, why: answer.Refusal); }
-            Print(json: result.GetValue(option: jsonOption), status: answer.Status);
+            PrintReceipt(json: result.GetValue(option: jsonOption), status: answer.Status);
             return CliExit.Success;
         }));
         return command;
@@ -357,7 +369,7 @@ public static class AgentsCommand {
         var waitOption = new Option<bool>(name: "--wait") {
             Description = "Keep this command running until the next leg has started and its first turn ended, then print its status.",
         };
-        var jsonOption = CliOptions.Json(description: StatusJson);
+        var jsonOption = CliOptions.Json(description: ReceiptJson);
         var command = new Command(
             description: "Hand a run's work to another CLI as the next leg of a relay: when its turn ends, the next leg takes over the same worktree and carries the work on.",
             name: "relay"
@@ -381,7 +393,8 @@ public static class AgentsCommand {
             Each --then follows a successful leg only if it committed. A zero count holds the plan as converged,
             an unavailable count as unknown-commits. --cycle repeats the legs up to --max-legs. Every plan leg
             gets the note and timeout. Arguments after -- reach the next leg only. The baton tells each leg
-            its run's name and what its CLI's environment needs.
+            its run's name and what its CLI's environment needs. Prints the source run's receipt, naming the
+            next leg and whether it waits, or with --wait that leg's full status.
             Exit codes: 0 relayed (with --wait: the next leg's first turn succeeded); 1 with --wait, it ended
             without succeeding or never started; 2 refused (no such run, an unknown or missing CLI, a relay
             already asked, or a run already named --name).
@@ -415,7 +428,7 @@ public static class AgentsCommand {
 
             if (answer.Refused) { return CliExit.Refuse(verb: $"{Verb} relay", what: id, why: answer.Refusal); }
             if (!result.GetValue(option: waitOption)) {
-                Print(json: json, status: answer.Status);
+                PrintReceipt(json: json, status: answer.Status);
                 return CliExit.Success;
             }
             // The next leg starts when this run's turn ends: wait for that, then for the next leg's launch and its first
@@ -437,16 +450,21 @@ public static class AgentsCommand {
         return command;
     }
     private static Command Stats(TimeProvider clock, string? checkout) {
-        var runsOption = new Option<bool>(name: "--runs") { Description = "List each run after the totals." };
+        var runsOption = new Option<bool>(name: "--runs") { Description = $"List runs instead of the totals, newest first, {AgentStatsReport.PageRuns} at a time." };
+        var beforeOption = BeforeOption();
         var jsonOption = CliOptions.Json(description: "Write the report as one JSON object.");
         var command = new Command(
             description: "Report what the runs did, by CLI, model and effort: how they ended, their time and tokens, what they changed, and how much the run that took over after them changed.",
             name: "stats"
-        ) { runsOption, jsonOption };
+        ) { runsOption, beforeOption, jsonOption };
 
+        command.Validators.Add(item: result => {
+            if ((result.GetValue(option: beforeOption) is not null) && !result.GetValue(option: runsOption)) { result.AddError(errorMessage: "--before requires --runs."); }
+        });
         command.Detail(detail: """
-            Use: puck agents stats [--runs] [--json]
-            Reads every run in the store. Each run is counted under the model its CLI's stream reported running
+            Use: puck agents stats [--runs [--before <id>]] [--json]
+            Reads every run in the store and prints the totals; --runs prints a page of the runs behind them
+            instead, and --before the page older than the run it names. Each run is counted under the model its CLI's stream reported running
             (Claude Code's and Antigravity's do; Codex's does not), else the one it was asked for, else default;
             and under the effort it was asked for, or default. Tokens are the CLI's own counts in four classes:
             fresh input, cache writes, cache reads and output, which already includes reasoning. A class the
@@ -459,12 +477,16 @@ public static class AgentsCommand {
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.
             Group totals exclude overlapping runs. The count of lines changed after a run excludes pairs where
             either run shared its worktree. A converged leg is a relay leg that succeeded without a commit.
-            Exit codes: 0 printed; 2 refused (not in a git repository).
+            Exit codes: 0 printed; 2 refused (not in a git repository, or no run has the --before id).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "stats", act: async (result, runs, cancellationToken) => {
-            var report = await runs.StatsAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            var before = result.GetValue(option: beforeOption);
 
-            Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(report: report) : AgentText.Describe(report: report, runs: result.GetValue(option: runsOption))));
+            if ((before is not null) && (runs.Store.Run(id: before) is null)) { return CliExit.Refuse(verb: $"{Verb} stats", what: "--before", why: AgentRefusals.NoRun(id: before)); }
+            var report = await runs.StatsAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+            var stats = (result.GetValue(option: runsOption) ? report.Page(before: before) : report.Summary());
+
+            Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(stats: stats) : AgentText.Describe(stats: stats)));
             return CliExit.Success;
         }));
         return command;
@@ -549,6 +571,7 @@ public static class AgentsCommand {
         DefaultValueFactory = static _ => [],
         Description = "Arguments after -- that reach the CLI on every turn, as given.",
     };
+    private static Option<string?> BeforeOption() => new(name: "--before") { Description = "List the runs older than this run id: the one a page names when more are older." };
     private static Argument<string> RunArgument() => new(name: "id") { Description = "The run's id (puck agents list names them)." };
     private static (Option<string?> Brief, Option<string?> Prompt) PromptOptions(string what = "The prompt") => (
         new Option<string?>(name: "--brief") { Description = $"A file holding {char.ToLowerInvariant(c: what[0])}{what[1..]}; - reads it from standard input." },
@@ -586,20 +609,26 @@ public static class AgentsCommand {
     }
     private static async Task<int> FinishAsync(AgentAnswer answer, AgentRuns runs, string verb, bool wait, bool json, CancellationToken cancellationToken) {
         if (answer.Refused) { return CliExit.Refuse(verb: $"{Verb} {verb}", what: "the run", why: answer.Refusal); }
-        var status = answer.Status;
-
-        if (wait) {
-            var waited = await runs.WaitAsync(cancellationToken: cancellationToken, id: status.Id, progress: Progress, timeout: null).ConfigureAwait(continueOnCapturedContext: false);
-
-            status = (waited.Status ?? status);
+        if (!wait) {
+            PrintReceipt(json: json, status: answer.Status);
+            return CliExit.Success;
         }
+        var waited = await runs.WaitAsync(cancellationToken: cancellationToken, id: answer.Status.Id, progress: Progress, timeout: null).ConfigureAwait(continueOnCapturedContext: false);
+        var status = (waited.Status ?? answer.Status);
+
         Print(json: json, status: status);
-        return (wait ? ExitOf(state: status.State) : CliExit.Success);
+        return ExitOf(state: status.State);
     }
     private static int ExitOf(AgentRunState state) => state switch {
         AgentRunState.Succeeded => CliExit.Success,
         AgentRunState.Running => StillRunning,
         _ => CliExit.Failed,
     };
+    // What an operation that does not wait answers: enough to find the run again and what to run next.
+    private static void PrintReceipt(AgentStatus status, bool json) {
+        var receipt = AgentRunBrief.Receipt(status: status, tools: false);
+
+        Console.Out.WriteLine(value: (json ? AgentJson.Write(receipt: receipt) : AgentText.Describe(receipt: receipt)));
+    }
     private static void Print(AgentStatus status, bool json) => Console.Out.WriteLine(value: (json ? AgentJson.Write(status: status) : AgentText.Describe(status: status)));
 }

@@ -1,4 +1,3 @@
-using System.Text.Json.Nodes;
 using System.Diagnostics;
 using Microsoft.CodeAnalysis;
 using Microsoft.CodeAnalysis.CSharp;
@@ -25,6 +24,10 @@ public sealed class McpInteropTests {
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static string Cli => CliPaths.Tool;
+    // The budget of what every connected agent reads before it calls anything, in characters of JSON.
+    private const int ToolListCharacters = 31_000;
+    private const int ToolCharacters = 6_000;
+    private const int InstructionCharacters = 300;
 
     // A real PATH launcher and two independent clients of a private lease root. A child of the lease
     // owner would inherit it and hide a regression, so the second session and every probe are siblings.
@@ -266,7 +269,11 @@ public sealed class McpInteropTests {
 
             Assert.NotEqual(true, queued.IsError);
             Assert.Equal("fixture", queued.StructuredContent!.Value.GetProperty("id").GetString());
-            Assert.True(queued.StructuredContent.Value.GetProperty("relay").GetProperty("next").GetProperty("waiting").GetBoolean());
+            var handOff = queued.StructuredContent.Value.GetProperty("relay");
+
+            Assert.Equal("successor", handOff.GetProperty("next").GetString());
+            Assert.True(handOff.GetProperty("waiting").GetBoolean());
+            Assert.Equal("puck_wait with relay fixture", queued.StructuredContent.Value.GetProperty("next").GetString());
             Assert.Null(store.Run(id: "successor"));
             process.Kill(entireProcessTree: true);
             await process.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
@@ -316,7 +323,8 @@ public sealed class McpInteropTests {
             }, cancellationToken: Token);
 
             Assert.Equal(2, sent.StructuredContent!.Value.GetProperty("turn").GetInt32());
-            Assert.Equal("fixture-session", sent.StructuredContent.Value.GetProperty("session").GetString());
+            Assert.Equal("running", sent.StructuredContent.Value.GetProperty("state").GetString());
+            Assert.Equal("fixture-session", store.Turn(id: "successor", turn: 2)?.Session);
             using var continuation = Process.GetProcessById(store.Supervisor(id: "successor", turn: 2)!.ProcessId);
             var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "successor" }, cancellationToken: Token);
 
@@ -339,7 +347,7 @@ public sealed class McpInteropTests {
             "puck_world_start",
             new Dictionary<string, object?> { ["checkout"] = directory.RootPath, ["windowed"] = false },
             cancellationToken: Token
-        );
+        ).AsTask().WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
         Assert.True(condition: result.IsError);
         Assert.Contains(expectedSubstring: "is not a checkout of this repository", actualString: result.StructuredContent!.Value.GetProperty(propertyName: "output").GetString());
@@ -406,13 +414,22 @@ public sealed class McpInteropTests {
             tools,
             tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
-        // The agent tools advertise the schemas exported from the records they answer with, their values left open.
-        foreach (var (tool, schema) in new[] { ("puck_agent_status", AgentJson.StatusSchema), ("puck_agent_wait", AgentJson.StatusSchema), ("puck_agents", AgentJson.ProbeSchema), ("puck_agent_stats", AgentJson.StatsSchema) }) {
-            Assert.True(
-                condition: JsonNode.DeepEquals(node1: Shape(schema: schema), node2: Shape(schema: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value)),
-                userMessage: tool
-            );
+        // The agent tools advertise the members of the records they answer with, exported from those records.
+        foreach (var (tool, schema) in new[] {
+            ("puck_agent_start", AgentJson.ReceiptSchema), ("puck_agent_relay", AgentJson.ReceiptSchema), ("puck_agent_send", AgentJson.ReceiptSchema),
+            ("puck_agent_stop", AgentJson.ReceiptSchema), ("puck_agent_wait", AgentJson.ReceiptSchema), ("puck_agent_status", AgentJson.StatusSchema),
+            ("puck_agents", AgentJson.ProbeSchema), ("puck_agent_stats", AgentJson.StatsSchema),
+        }) {
+            Assert.Equal(Members(schema: schema), Members(schema: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value));
         }
+        // Every definition is in an agent's context whether it calls the tool or not, and some clients repeat the
+        // instructions beside each tool. The seventeen tools take 28,500 and puck_world_start, with the most arguments,
+        // 5,500; the bounds leave about a tenth over that, so a new argument fits and a paragraph does not.
+        var definitions = tools.ToDictionary(elementSelector: static tool => System.Text.Json.JsonSerializer.Serialize(value: tool.ProtocolTool, options: ModelContextProtocol.McpJsonUtilities.DefaultOptions).Length, keySelector: static tool => tool.Name);
+
+        Assert.InRange(actual: definitions.Values.Sum(), high: ToolListCharacters, low: 1);
+        Assert.All(collection: definitions, action: static tool => Assert.InRange(actual: tool.Value, high: ToolCharacters, low: 1));
+        Assert.InRange(actual: client.ServerInstructions!.Length, high: InstructionCharacters, low: 1);
         Assert.All(
             tools,
             tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
@@ -425,7 +442,7 @@ public sealed class McpInteropTests {
 
             Assert.True(condition: missing.IsError);
             Assert.Null(missing.StructuredContent);
-            Assert.Contains("no run is named invalid/id", Assert.IsType<TextContentBlock>(Assert.Single(missing.Content)).Text);
+            Assert.Contains("Refused: no run is named invalid/id", Assert.IsType<TextContentBlock>(Assert.Single(missing.Content)).Text);
         }
         // A source with a parse error answers located, structured findings and the warm session's held bytes; its open
         // output schema admits members a later build adds.
@@ -622,21 +639,7 @@ public sealed class McpInteropTests {
         );
     }
     // A schema without the prose and value lists, which the adapter merges when it opens a schema to later builds.
-    private static JsonNode Shape(System.Text.Json.JsonElement schema) {
-        var root = JsonNode.Parse(json: schema.GetRawText())!;
-
-        Strip(node: root);
-        return root;
-
-        static void Strip(JsonNode? node) {
-            if (node is JsonArray items) { foreach (var item in items) { Strip(node: item); } }
-            if (node is not JsonObject value) { return; }
-            // A member named description or enum holds a schema, never a string or an array.
-            if (value["description"] is JsonValue) { _ = value.Remove(propertyName: "description"); }
-            if (value["enum"] is JsonArray) { _ = value.Remove(propertyName: "enum"); }
-            foreach (var (_, child) in value) { Strip(node: child); }
-        }
-    }
+    private static string[] Members(System.Text.Json.JsonElement schema) => [.. schema.GetProperty(propertyName: "properties").EnumerateObject().Select(selector: static member => member.Name)];
     private static Process Start(string attach, TemporaryDirectory directory, bool front = false, Action<ProcessStartInfo>? configure = null) {
         // A direct launch outside a checkout serves a single backend. Inside the checkout, exercise
         // the actual front, its resolver and the worker's inherited MCP streams.

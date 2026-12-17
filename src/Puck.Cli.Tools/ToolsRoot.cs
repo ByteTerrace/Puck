@@ -25,6 +25,7 @@ public static class ToolsRoot {
             LeaseCommand.Create(clock: clock),
             LocksCommand.Create(),
             McpCommand.Create(language: language),
+            MutateCommand.Create(),
             ReferencesCommand.Create(),
             ScanCommand.Create(),
             SearchCommand.Create(),

@@ -210,7 +210,13 @@ public static class McpCommand {
         var unavailable = Refused(why: $"{root} {AgentRefusals.NoStore}");
 
         static OperatorAgentAnswer Refused(string why) => new(Data: null, Text: why);
-        static OperatorAgentAnswer Answer(AgentAnswer answer) => (answer.Refused ? Refused(why: answer.Refusal) : new(Data: AgentJson.Element(status: answer.Status), Text: AgentText.Describe(status: answer.Status)));
+        static OperatorAgentAnswer Receipt(AgentAnswer answer, bool message = false) {
+            if (answer.Refused) { return Refused(why: answer.Refusal); }
+            var receipt = AgentRunBrief.Receipt(message: message, status: answer.Status, tools: true);
+
+            return new(Data: AgentJson.Element(receipt: receipt), Text: AgentText.Describe(receipt: receipt));
+        }
+        static bool Missing(AgentRuns runs, string? before) => ((before is not null) && (runs.Store.Run(id: before) is null));
         async Task<OperatorAgentAnswer> With(Func<AgentRuns, Task<OperatorAgentAnswer>> act) {
             if (runs is null) { return unavailable; }
             try {
@@ -221,26 +227,28 @@ public static class McpCommand {
         }
 
         return new OperatorAgents(
-            Probe: (names, token) => With(act: async runs => {
+            Probe: (names, models, before, token) => With(act: async runs => {
                 List<AgentCli> clis = [];
+
+                if (Missing(before: before, runs: runs)) { return Refused(why: AgentRefusals.NoRun(id: before!)); }
 
                 foreach (var name in names) {
                     if (AgentCli.Named(name: name) is not { } cli) { return Refused(why: AgentRefusals.UnknownCli(name: name)); }
                     if (!clis.Contains(item: cli)) { clis.Add(item: cli); }
                 }
-                var report = await AgentProbe.ReadAsync(cancellationToken: token, checkout: root, clis: ((clis.Count == 0) ? null : clis), includeAllRuns: true, runs: runs).ConfigureAwait(continueOnCapturedContext: false);
+                var report = await AgentProbe.ReadAsync(before: before, cancellationToken: token, checkout: root, clis: ((clis.Count == 0) ? null : clis), models: models, runs: runs).ConfigureAwait(continueOnCapturedContext: false);
 
                 return new OperatorAgentAnswer(Data: AgentJson.Element(report: report), Text: AgentText.Describe(report: report));
             }),
             Relay: (id, request, token) => With(act: async runs => {
                 if (!AgentLegSpec.TryParseAll(legs: out var then, texts: request.Then, unknown: out var unknown)) { return Refused(why: $"then {unknown}: {AgentRefusals.UnknownCli(name: (unknown ?? string.Empty))}"); }
-                return Answer(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
+                return Receipt(answer: await runs.RelayAsync(cancellationToken: token, id: id, request: new AgentRelayRequest(
                     Cli: request.Cli, Cycle: request.Cycle, Effort: request.Effort, Extra: request.Args, Id: request.Name,
                     MaxLegs: request.MaxLegs, Model: request.Model, Note: request.Note, Then: then, TimeoutMinutes: request.TimeoutMinutes
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
-            Schemas: new OperatorAgentSchemas(Probe: AgentJson.ProbeSchema, Stats: AgentJson.StatsSchema, Status: AgentJson.StatusSchema),
-            Send: (id, prompt, minutes, token) => With(act: async runs => Answer(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
+            Schemas: new OperatorAgentSchemas(Probe: AgentJson.ProbeSchema, Receipt: AgentJson.ReceiptSchema, Stats: AgentJson.StatsSchema, Status: AgentJson.StatusSchema),
+            Send: (id, prompt, minutes, token) => With(act: async runs => Receipt(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
             Start: (request, token) => With(act: async runs => {
                 var worktree = Path.GetFullPath(basePath: root, path: (request.Worktree ?? "."));
 
@@ -251,25 +259,27 @@ public static class McpCommand {
                     if (created is null) { return Refused(why: (refusal ?? $"the worktree {name} was not created.")); }
                     worktree = created;
                 }
-                return Answer(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
+                return Receipt(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
                     Cli: request.Cli, Effort: request.Effort, Extra: request.Args, Id: request.Name, Model: request.Model,
                     Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
-            Stats: token => With(act: async runs => {
+            Stats: (listRuns, before, token) => With(act: async runs => {
+                if (Missing(before: before, runs: runs)) { return Refused(why: AgentRefusals.NoRun(id: before!)); }
                 var report = await runs.StatsAsync(cancellationToken: token).ConfigureAwait(continueOnCapturedContext: false);
+                var stats = (listRuns ? report.Page(before: before) : report.Summary());
 
-                return new OperatorAgentAnswer(Data: AgentJson.Element(report: report), Text: AgentText.Describe(report: report, runs: false));
+                return new OperatorAgentAnswer(Data: AgentJson.Element(stats: stats), Text: AgentText.Describe(stats: stats));
             }),
             Status: (id, token) => With(act: async runs => ((await runs.StatusAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false) is { } status)
-                ? Answer(answer: AgentAnswer.Of(status: status))
+                ? new OperatorAgentAnswer(Data: AgentJson.Element(status: status), Text: AgentText.Describe(status: status))
                 : Refused(why: AgentRefusals.NoRun(id: id)))),
-            Stop: (id, token) => With(act: async runs => Answer(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
+            Stop: (id, token) => With(act: async runs => Receipt(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
             WaitRelay: (id, token) => With(act: async runs => {
                 var relay = await runs.WaitRelayAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
                 return new OperatorAgentAnswer(Data: AgentJson.Element(relay: relay), Text: AgentText.Describe(relay: relay));
             }),
-            Wait: (id, timeout, token) => With(act: async runs => Answer(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false)))
+            Wait: (id, timeout, token) => With(act: async runs => Receipt(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false), message: true))
         );
     }
 

@@ -57,13 +57,13 @@ public class StateArithmeticKernels {
     private long[] m_widths = [];
 
     /// <summary>Gets or sets the numeric kind the entry point is driven in.</summary>
-    [Params(KernelKind.Int, KernelKind.Fixed)]
+    [ParamsAllValues]
     public KernelKind Kind { get; set; }
     /// <summary>Gets or sets the operand width the scenario feeds.</summary>
-    [Params(KernelOperands.Small, KernelOperands.Wide)]
+    [ParamsAllValues]
     public KernelOperands OperandWidth { get; set; }
     /// <summary>Gets or sets whether the scenario feeds accepted or refused operands.</summary>
-    [Params(KernelOutcome.Successful, KernelOutcome.Refused)]
+    [ParamsAllValues]
     public KernelOutcome Outcome { get; set; }
 
     /// <summary>Fills the operand arrays for the selected scenario.</summary>

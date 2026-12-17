@@ -3,6 +3,7 @@ using Puck.Abstractions.Documents;
 using Puck.Cli.Format;
 using Puck.Cli.Transpiler;
 using Puck.GamingBricks.Forge;
+using Puck.Testing;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Formatting;
 using Puck.Transpiler.Parsing;
@@ -146,5 +147,21 @@ public sealed class FormatProjectionLawTests {
                 expected: compiled
             );
         }
+    }
+    [InlineData("cart.puck", "schema: \"puck.cartridge.v1\"\ntarget: \"cgb\"\ntitle:   \"TEST\"\n")]
+    [InlineData("estate.puck", "module room(value) { state { world { slot charge = value } } }\nentry world north = room(1)\nworld south   = room(2)\n")]
+    [Theory]
+    public void FormattingMislaidOutCartridgeAndCompositionLeavesDocumentsUnchanged(string fileName, string source) {
+        // Synthetic fixtures: exercise both the cartridge and multi-world composition arms when bytes move.
+        using var directory = new TemporaryDirectory(prefix: "puck-format-projection-");
+        var path = directory.WriteText(name: fileName, text: source);
+        var once = Format(label: fileName, source: source);
+
+        Assert.NotEqual(expected: source, actual: once);
+        Assert.Equal(expected: once, actual: Format(label: $"{fileName}: formatted", source: once));
+        Assert.Equal(
+            expected: Compile(label: fileName, source: source, sourcePath: path),
+            actual: Compile(label: $"{fileName}: formatted", source: once, sourcePath: path)
+        );
     }
 }

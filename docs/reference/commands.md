@@ -455,20 +455,53 @@ scripted driver depends on them:
   verb leads with the sentence that answers the question, the
   `wire.reject: unknown command '…'` line, rather than with System.CommandLine's
   "Required command was not provided", which is about its own grammar and not
-  about the line. The line names the registered verbs nearest the one typed,
-  each with the forms it declares (`CommandNearestVerbs`), from what `help`
-  lists for the session: a verb holding a word the line used after its
-  namespace (`world.go` → `debug.go`, `world.instances` →
-  `world.instance.status`), a form spelling that word as a keyword
-  (`world.residency` → `world.wait residency [<seconds>]`), an optional clause
-  (`host.match` → `host.log` with `match`), an argument name in that namespace
-  (`world.tick` → `world.wait <ticks>` and `world.wait until <tick>`), a namespace guessed as
-  a word (`world.bodies` → `body.* (… verbs; help body)`), or the same name
-  misspelled segment by segment under the rule document refusals suggest by
-  (`DocumentNearestNames.Distance`). A verb named for the word comes before one
-  that only accepts it in an optional clause (`[instance:<name>]`). A name nothing is near is refused with a
-  pointer at `help` and no invented suggestion, and `help <prefix>` that matches
-  nothing answers with the same nearest verbs.
+  about the line. The line then answers the guess (`CommandNearestVerbs`) from
+  what the verbs `help` lists for the session say about themselves: their
+  names, the forms they declare and their purpose, the opening clause of their
+  description. Each verb it names comes with its grammar and that purpose, so
+  the caller can tell which one it was after:
+
+  ```text
+  [wire.reject: unknown command 'world.pause' — nearest: world.rate pause [instance:<name>] (reads an instance's completed ticks, rate and state, or pauses and resumes it); `help <verb>` describes one]
+  ```
+
+  Nearest first, a verb answers when it is:
+
+  1. the same name in another number (`world.rows` → `world.row`) or a
+     spelling correction (`world.wiat` → `world.wait`), answered alone;
+  2. named for the words: a verb the written name goes on past
+     (`world.row.get` → `world.row <path> <key>`), a verb whose name continues
+     the written one (`world.state.cell` → `world.state.cell.set`), is the same
+     words in another order (`world.state.body` → `body.state`), matches a
+     multiword name under another namespace (`world.state.cell.toggle` →
+     `player.state.cell.toggle`), holds the
+     words in the written namespace (`world.instances` →
+     `world.instance.status`), leads a form with the word (`world.pause` →
+     `world.rate pause`), uses the whole phrase in its purpose (`world.step` →
+     `world.wait`, which says “the world steps”), or is a whole namespace of
+     that name (`world.bodies` → `body.*`);
+  3. about the words in the written namespace: it leads a form with an argument
+     of that name (`world.tick` → `world.wait <ticks>`), or opens its purpose
+     with them (`world.journal` → `world.status`);
+  4. the same words under another namespace (`host.window` → `world.window`).
+
+  Corrections require one edit or a swap of adjacent letters, at least four
+  letters in the mistyped segment, and no match for the words as written
+  beyond a shorter parent. Thus `world.clock` finds `world.timeline`, which
+  reports clocks, and `world.next` finds `gallery.next`. When nothing in the
+  written namespace fits, every namespace is searched (`world.teleport` →
+  `body.pose`, which teleports a body). A name shared by too many other
+  namespaces stays ambiguous even on that second search.
+
+  Only the nearest and what stands one step behind it are named, at most four. A
+  clause many verbs take (`[instance:<name>]`) or a word many purposes hold is
+  no evidence for any of them. When nothing is near, the line says that no verb
+  is named for the guess or says it does it, and which `help` lists them. A verb
+  the wired catalog holds but this host does not register (`world.detail` in a
+  headless World) is answered as that, with its forms. `help <prefix>` that
+  matches nothing answers the same way. A guess that finds the wrong verb, or
+  none, is corrected where the right verb describes itself: its name, its forms
+  or its description's first clause.
 - **An `@`-prefixed argument is an ordinary token.** System.CommandLine's
   response-file expansion is switched off for both of the registry's parse
   sites, so a submitted line never reads the filesystem and never depends on the

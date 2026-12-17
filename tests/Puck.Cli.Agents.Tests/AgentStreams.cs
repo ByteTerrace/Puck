@@ -11,7 +11,7 @@ internal static class AgentStreams {
 
     /// <summary>A stream's lines.</summary>
     /// <param name="cli">The CLI's name: claude, codex or agy.</param>
-    /// <param name="name">The stream: first, resumed, failed or (Claude Code) stopped.</param>
+    /// <param name="name">The stream: first, resumed, failed, (Claude Code) stopped or (Antigravity) init or retries.</param>
     public static string[] Lines(string cli, string name) => File.ReadAllLines(path: Path.Combine(path1: AppContext.BaseDirectory, path2: "Streams", path3: cli, path4: $"{name}.events.jsonl"));
     /// <summary>A stream's text as its supervisor writes it: each line ended by '\n'.</summary>
     public static string Text(string cli, string name) => string.Concat(values: Lines(cli: cli, name: name).Select(selector: static line => (line + "\n")));

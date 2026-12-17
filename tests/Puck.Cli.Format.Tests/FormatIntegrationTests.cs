@@ -6,6 +6,7 @@ using Xunit;
 
 namespace Puck.Cli.Format.Tests;
 
+// Synthetic source files let a reader keep a mapping across a real replacement.
 public sealed class FormatIntegrationTests {
     [Fact]
     public void AnInlineTaskResolvesSdkTasksWithoutExecutingItsBody() {
