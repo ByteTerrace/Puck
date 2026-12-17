@@ -57,10 +57,16 @@ public sealed record AgentTurnReading(bool Finished, bool Succeeded, int Events,
 /// <summary>Reads and writes an <see cref="AgentCli"/> as its <see cref="AgentCli.Name"/>, refusing a name no CLI answers to.</summary>
 public sealed class AgentCliJsonConverter : JsonConverter<AgentCli> {
     /// <inheritdoc/>
-    public override AgentCli Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) =>
-        ((reader.GetString() is { } name) && (AgentCli.Named(name: name) is { } cli))
+    public override AgentCli Read(ref Utf8JsonReader reader, Type typeToConvert, JsonSerializerOptions options) {
+        if (reader.TokenType != JsonTokenType.String) {
+            throw new JsonException(message: $"expected a CLI name string, not {reader.TokenType}.");
+        }
+        var name = reader.GetString();
+
+        return ((name is not null) && (AgentCli.Named(name: name) is { } cli))
             ? cli
-            : throw new JsonException(message: $"names no CLI: {reader.GetString()}.");
+            : throw new JsonException(message: $"names no CLI: {name}.");
+    }
     /// <inheritdoc/>
     public override void Write(Utf8JsonWriter writer, AgentCli value, JsonSerializerOptions options) => writer.WriteStringValue(value: value.Name);
 }

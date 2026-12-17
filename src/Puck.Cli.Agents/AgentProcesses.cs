@@ -10,11 +10,34 @@ internal static class AgentProcesses {
     public static bool IsAlive(int processId, long startTicks) => Matching(processId: processId, startTicks: startTicks, act: static process => !process.HasExited);
     /// <summary>Ends the named process and its whole tree, if it still runs.</summary>
     public static void Kill(int processId, long startTicks) => Matching(processId: processId, startTicks: startTicks, act: static process => {
-        process.Kill(entireProcessTree: true);
+        _ = KillTree(process: process);
         return true;
     });
+    /// <summary>Ends <paramref name="process"/> and its whole tree, returning any failure message if parts remain live.</summary>
+    public static string? KillTree(Process process) {
+        try {
+            process.Kill(entireProcessTree: true);
+            return null;
+        } catch (InvalidOperationException) {
+            return null;
+        } catch (Win32Exception exception) {
+            return (Exited(process: process) ? null : exception.Message);
+        } catch (AggregateException exception) when (exception.InnerExceptions.All(predicate: static inner => inner is InvalidOperationException or Win32Exception)) {
+            return (Exited(process: process)
+                ? null
+                : string.Join(separator: "; ", values: exception.InnerExceptions.Select(selector: static inner => inner.Message)));
+        }
+    }
     /// <summary>The start time a record names a process by.</summary>
     public static long StartTicksOf(Process process) => process.StartTime.ToUniversalTime().Ticks;
+
+    private static bool Exited(Process process) {
+        try {
+            return process.HasExited;
+        } catch (Exception exception) when (exception is InvalidOperationException or Win32Exception) {
+            return false;
+        }
+    }
 
     // A process that has exited, or that another process now holds the id of, is no match: a process that ends between the
     // lookup and the act is gone either way.

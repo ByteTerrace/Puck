@@ -295,11 +295,9 @@ public static class AgentSupervisor {
                 seen?.Invoke(obj: line);
             }
         }
-        private static void Kill(Process process) {
-            try {
-                process.Kill(entireProcessTree: true);
-            } catch (InvalidOperationException) {
-                // It exited first.
+        private void Kill(Process process) {
+            if (AgentProcesses.KillTree(process: process) is { } failure) {
+                Note(text: $"could not end the full process tree: {failure}");
             }
         }
     }

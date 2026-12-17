@@ -88,6 +88,25 @@ public sealed class AgentRunStoreLawTests {
         File.WriteAllText(path: store.FileOf(id: "lane", name: "turn-1.end.json"), contents: $$"""{"endedUtc":"2026-01-01T00:00:00+00:00","reason":{{reason}}}""");
         Assert.Equal(expected: read, actual: (store.End(id: "lane", turn: 1) is not null));
     }
+    [Theory]
+    [InlineData("\"claude\"", true)]
+    [InlineData("\"unknown\"", false)]
+    [InlineData("1", false)]
+    [InlineData("{}", false)]
+    [InlineData("[]", false)]
+    [InlineData("true", false)]
+    public void A_run_CLI_is_read_only_as_a_known_CLI_name(string cli, bool read) {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "lane")));
+        File.WriteAllText(
+            path: store.FileOf(id: "lane", name: "run.json"),
+            contents: $$"""{"id":"lane","cli":{{cli}},"worktree":"w","extra":[],"createdUtc":"2026-01-01T00:00:00+00:00","machine":"m"}"""
+        );
+        Assert.Equal(expected: read, actual: (store.Run(id: "lane") is not null));
+        if (!read) { Assert.Empty(collection: store.Runs()); }
+    }
     [Fact]
     public async Task Only_one_request_can_replace_the_same_held_relay() {
         using var scratch = new ScratchStore();

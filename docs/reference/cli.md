@@ -6276,8 +6276,8 @@ with `--wait`.
   `.agents/puck-agents.json` (refusing if the file cannot be read, if a
   configured family matches no listed model, or if the CLI could not list its
   models, naming which).
-- `--timeout-minutes` (1–71582 minutes, unlimited when unset) starts after the
-  supervisor writes and closes the CLI's stdin.
+- `--timeout-minutes` (1–71582 minutes, unlimited when unset) includes prompt
+  delivery, even if the CLI stalls before reading stdin.
 - Every argument after the literal `--` goes to the CLI verbatim on every turn,
   including options such as `--add-dir "two words"`. Codex receives them before
   its trailing `-`. Put Puck options before the separator.
