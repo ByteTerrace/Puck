@@ -1,6 +1,5 @@
 using System.Text.Json;
 
-using ModelContextProtocol;
 using ModelContextProtocol.Protocol;
 
 namespace Puck.Mcp;
@@ -180,6 +179,10 @@ public sealed record OperatorAgents(
             static (agents, read, token) => agents.Stop(read.Text(name: "id")!, token)),
     ];
 
+    /// <summary>Whether a name is one of the agent tools.</summary>
+    /// <param name="tool">The name a call gives.</param>
+    /// <returns><see langword="true"/> for a tool <see cref="CallAsync"/> answers.</returns>
+    internal static bool Offers(string? tool) => Operations.Any(predicate: operation => (operation.Name == tool));
     internal IEnumerable<Tool> Tools() => Operations.Select(selector: operation => new Tool {
         Name = operation.Name,
         Title = operation.Title,
@@ -196,9 +199,8 @@ public sealed record OperatorAgents(
     });
 
     internal async Task<CallToolResult> CallAsync(CallToolRequestParams parameters, CancellationToken token) {
-        var operation = Array.Find(array: Operations, match: candidate => (candidate.Name == parameters.Name));
+        var operation = Operations.Single(predicate: candidate => (candidate.Name == parameters.Name));
 
-        if (operation is null) { throw new McpProtocolException(errorCode: McpErrorCode.InvalidParams, message: "Unknown tool."); }
         if (!operation.Input.TryRead(arguments: parameters.Arguments, read: out var read, invalid: out var invalid)) {
             return OperatorMcpServer.Refused(message: $"Invalid argument: {operation.Input.Explain(arguments: parameters.Arguments, invalid: invalid, tool: parameters.Name)}");
         }

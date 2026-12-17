@@ -74,8 +74,8 @@ reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
 
 A receipt gives the run's id, state and worktree, the hand-off after it and, in
 `next`, what to call next. `status` holds the detail. An Operator error that
-begins `Refused:` or `Invalid argument:` changed nothing; after any other, look at the
-run before retrying.
+begins `Refused:` or `Invalid argument:` started and changed no run; after any other,
+look at the run before retrying.
 
 Repository defaults live in `.agents/puck-agents.json` at each checkout's
 root, naming each CLI's model family and effort. Unset `--model` or `--effort`

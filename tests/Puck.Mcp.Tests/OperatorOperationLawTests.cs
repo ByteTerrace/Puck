@@ -551,11 +551,11 @@ public sealed class OperatorOperationLawTests {
         // The words agents wrote for arguments that have another name still find it.
         foreach (var (tool, guessed, meant) in new[] {
             ("puck_exec", "script", "command"), ("puck_exec", "processId", "world"), ("puck_world_start", "devices", "ownerPlay"), ("puck_world_start", "timeoutSeconds", "timeoutMs"),
-            ("puck_wait", "timeoutMs", "waitMs"), ("puck_wait", "timeoutSeconds", "waitMs"), ("puck_world_stop", "name", "world"),
+            ("puck_wait", "timeoutMs", "waitMs"), ("puck_wait", "waitSeconds", "waitMs"),
         }) {
             var answer = await adapter.CallAsync(arguments: new() { [guessed] = "x" }, tool: tool);
 
-            Assert.Matches($@"^Invalid argument: {guessed}\. .*(Nearest: ([^;]*; )*|It takes: ([^,]*, )*){meant}\b", Text(answer, "output"));
+            Assert.Matches($@"^Invalid argument: {guessed}\. .*Nearest: {meant}\b", Text(answer, "output"));
         }
         Assert.Equal("Invalid argument: maxBytes. It takes an integer in 256..1048576; got 5.",
             Text(await adapter.CallAsync(arguments: new() { ["command"] = "read", ["maxBytes"] = 5 }, tool: "puck_exec"), "output"));

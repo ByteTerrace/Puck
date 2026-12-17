@@ -618,8 +618,8 @@ CLI's configured default. Every answer about a run names it by `id`, with its CL
   relay's legs and log paths in `files`.
 
 A failed turn is a valid answer. An operation that was refused returns `isError`
-with text that begins `Refused:` or `Invalid argument:`, and changed nothing. Any other
-error (a worker lost during the call, a failure after the run was recorded)
+with text that begins `Refused:` or `Invalid argument:`, and no run was started or
+changed. Any other error (a worker lost during the call, a failure after the run was recorded)
 leaves the outcome unknown: look at `puck_agents` or `puck_agent_status` before
 retrying.
 

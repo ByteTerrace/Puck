@@ -35,7 +35,7 @@ public static class OperatorMcpServer {
     /// <summary>The arguments <c>puck_exec</c> takes, locally and over HTTP, before each side adds its deadline and
     /// selector.</summary>
     internal static readonly McpInput ExecArguments = new(
-        McpParameter.Text(name: "command", description: "A console line, or up to 64 lines separated by newlines (\\n in JSON).", maxLength: ControlLimits.CommandCharacters, required: true),
+        McpParameter.Text(name: "command", description: "A console line, or a script of up to 64 lines separated by newlines (\\n in JSON).", maxLength: ControlLimits.CommandCharacters, required: true),
         McpParameter.Text(name: "lines", description: "Keep only these lines of each answer, such as 1-20,40,60-."),
         McpParameter.Text(name: "match", description: "Keep only answer lines holding one of these terms, such as wall|cpu: literal, any case, no regex."),
         McpParameter.Shaped(name: "fields", admits: static value => (StringsOf(value: value) is not null),
@@ -906,7 +906,7 @@ public static class OperatorMcpServer {
                             client: OperatorCallWindow.ClientOf(parameters: context.Params, session: context.Server.ClientInfo),
                             configured: toolTimeout));
 
-                        if ((agents is not null) && (name?.StartsWith(value: "puck_agent", comparisonType: StringComparison.Ordinal) == true)) {
+                        if ((agents is not null) && OperatorAgents.Offers(tool: name)) {
                             return await agents.CallAsync(parameters: WithWindow(parameters: context.Params!, window: window), token: token).ConfigureAwait(continueOnCapturedContext: false);
                         }
                         if ((name == "puck_compile") && (language is not null)) {
