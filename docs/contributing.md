@@ -29,6 +29,10 @@ dotnet src/Puck.Cli/bin/Release/net11.0/Puck.Cli.dll setup
 - **`core.hooksPath`** points at the tracked `.githooks/`, which blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
 - **`.agents/skills`** becomes the gitignored link to `.claude/skills`, so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
 
+### Coding-agent CLIs
+
+Machines that run peer coding agents through [`puck agents`](reference/cli.md#puck-agentscoding-agent-clis-and-runs) need each CLI they intend to drive (`claude`, `codex`, `agy`) installed on `PATH` and signed in; run `puck agents probe` to verify what the machine offers. Any sandboxed CLI running from a linked worktree needs write access to the main checkout's `.claude/agents` (the shared run store) in addition to `.claude/leases` and the common `.git` directory—for Codex, add the main checkout's `.claude/agents` path alongside `.claude/leases` in `~/.codex/config.toml`.
+
 ## Repository build invariants
 
 - **Default `Release` & warnings as errors:** `Directory.Build.props` defaults `Configuration=Release`, enables `TreatWarningsAsErrors` and `EnforceCodeStyleInBuild`, and wires `src/Puck.Analyzers` plus the MSBuild architecture gate (`build/Puck.Architecture.targets`).
