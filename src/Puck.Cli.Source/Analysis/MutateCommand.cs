@@ -120,6 +120,10 @@ public static class MutateCommand {
 
         // Keep the tree stamp check and repository discovery intact. The configuration name is read by build laws.
         var scratch = Path.Combine(paths: [root, ".claude", "scratch", $"mutate-{Guid.NewGuid():N}"]);
+        // Faulty code can write outside the directory its test owns, as an edit that drops a path check does. Every host
+        // gets a temporary directory of this run's own, so such a write never reaches the machine's shared one. Its path is
+        // short because some laws read path lengths.
+        var temporary = Directory.CreateTempSubdirectory(prefix: "pm-").FullName;
 
         try {
             var hosts = new List<MutationSuite>();
@@ -141,10 +145,7 @@ public static class MutateCommand {
                         cancellationToken: cancellationToken,
                         control: true,
                         directory: host.Directory,
-                        environment: new Dictionary<string, string?>(comparer: StringComparer.Ordinal) {
-                            [MutationSchema.ActiveVariable] = null,
-                            [MutationSchema.HitsVariable] = (reach ? host.Hits : null),
-                        },
+                        environment: HostEnvironment(active: null, hits: (reach ? host.Hits : null), temporary: temporary),
                         methods: null,
                         suite: host.Name,
                         timeout: (request.Timeout ?? TimeSpan.FromHours(hours: 1))
@@ -183,7 +184,7 @@ public static class MutateCommand {
             await Task.WhenAll(tasks: sampled.Select(selector: async (mutation, index) => {
                 await gate.WaitAsync(cancellationToken: cancellationToken);
                 try {
-                    outcomes[index] = await JudgeAsync(allTests: request.AllTests, cancellationToken: cancellationToken, hosts: hosts, mutation: mutation, timeout: request.Timeout);
+                    outcomes[index] = await JudgeAsync(allTests: request.AllTests, cancellationToken: cancellationToken, hosts: hosts, mutation: mutation, temporary: temporary, timeout: request.Timeout);
                 } finally {
                     _ = gate.Release();
                 }
@@ -223,10 +224,23 @@ public static class MutateCommand {
             return ((errors > 0) || (scored == 0)) ? CliExit.Refused : CliExit.Success;
         } finally {
             ConfinedDirectory.RemoveTree(path: scratch);
+            try {
+                ConfinedDirectory.RemoveTree(path: temporary);
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+                // A host killed at its deadline can leave a link or a locked file; the directory is this run's alone.
+                Console.Error.WriteLine(value: $"mutate: {temporary} was not removed: {exception.Message}");
+            }
         }
     }
 
-    private static async Task<MutationOutcome> JudgeAsync(IReadOnlyList<MutationSuite> hosts, Mutation mutation, bool allTests, TimeSpan? timeout, CancellationToken cancellationToken) {
+    private static Dictionary<string, string?> HostEnvironment(int? active, string? hits, string temporary) => new(comparer: StringComparer.OrdinalIgnoreCase) {
+        [MutationSchema.ActiveVariable] = active?.ToString(provider: CultureInfo.InvariantCulture),
+        [MutationSchema.HitsVariable] = hits,
+        ["TEMP"] = temporary,
+        ["TMP"] = temporary,
+        ["TMPDIR"] = temporary,
+    };
+    private static async Task<MutationOutcome> JudgeAsync(IReadOnlyList<MutationSuite> hosts, Mutation mutation, bool allTests, string temporary, TimeSpan? timeout, CancellationToken cancellationToken) {
         var failed = new List<string>();
         var selected = 0;
         var milliseconds = 0L;
@@ -246,10 +260,7 @@ public static class MutateCommand {
                     cancellationToken: cancellationToken,
                     control: false,
                     directory: host.Directory,
-                    environment: new Dictionary<string, string?>(comparer: StringComparer.Ordinal) {
-                        [MutationSchema.ActiveVariable] = mutation.Id.ToString(provider: CultureInfo.InvariantCulture),
-                        [MutationSchema.HitsVariable] = null,
-                    },
+                    environment: HostEnvironment(active: mutation.Id, hits: null, temporary: temporary),
                     methods: methods,
                     suite: host.Name,
                     timeout: (timeout ?? TimeSpan.FromMilliseconds(milliseconds: ((4 * host.Slowest) + 60_000)))

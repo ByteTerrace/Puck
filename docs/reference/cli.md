@@ -2417,7 +2417,8 @@ method) and compiles them all into one assembly, a mutant schema, in which each 
 invalid; an edit that compiles alone but not beside the others is counted as unrepresented, a real gap in the
 measurement. `MutationSchemaLawTests` holds the schema to the single edits it stands for.
 
-The schema goes into a private copy of each suite under `.claude/scratch`. The first control run of each suite
+The schema goes into a private copy of each suite under `.claude/scratch`, and every host gets a temporary
+directory of the run's own, because faulty code can write outside the directory its test owns. The first control run of each suite
 records which test method reaches which edit. An edit no test reaches is reported as unreached and never run. The
 sample (`--sample`, default 40) is drawn from the reached edits in an order fixed by `--seed` (default zero) and
 each edit's coordinates. Each sampled edit runs only the tests that reached it, or the whole suite when it was
