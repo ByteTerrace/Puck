@@ -1,0 +1,29 @@
+probe code 384394af9f750ab4be38cb2bed778617b59094f9
+
+spirv-val --target-env vulkan1.3 and fixture equality
+out/ours/shape.vert.spv 908 B, 54 instructions F8FECCFF224EBE4B4DEC939140EB8BBD78A03DA9FCAB326B329F6C48654CB06C
+out/ours/shape.frag.spv 464 B, 30 instructions AC06BAA5AC7E25CD5504424988E59CEF71A2F7D607620F07D32B1BB162435DF8
+out/ours/shape.comp.spv 488 B, 31 instructions 0EFDD07EF1A7271FE61EC94A7FB50ADAE495BA5E358797A1B364758CD3394625
+out/raw/shape.vert.spv 1128 B, 69 instructions 7D2C56C4BB6DF73DF2E37E9AFC418BDC40ABE1AFDC0C25029051B9D2CA10B154
+out/raw/shape.frag.spv 512 B, 33 instructions 35EBBE628561252DBBBB4B46B6E2EB68C58BD35F3B3EAE2D1C90C421F8496E3F
+out/raw/shape.comp.spv 504 B, 32 instructions 5C81327A65868E1F6837A40811FCC3F3A442F73495CB5ED9EFEE0EB191C3A642
+out/opt/shape.vert.spv 1128 B, 69 instructions 7D2C56C4BB6DF73DF2E37E9AFC418BDC40ABE1AFDC0C25029051B9D2CA10B154
+out/opt/shape.frag.spv 512 B, 33 instructions 35EBBE628561252DBBBB4B46B6E2EB68C58BD35F3B3EAE2D1C90C421F8496E3F
+out/opt/shape.comp.spv 504 B, 32 instructions 5C81327A65868E1F6837A40811FCC3F3A442F73495CB5ED9EFEE0EB191C3A642
+offline controls, DXC dump and container checks
+        %265 = OpCompositeExtract %uint %264 0
+        %272 = OpAccessChain %_ptr_StorageBuffer_uint %269 %uint_0 %uint_0
+               OpStore %272 %265
+        %265 = OpCompositeExtract %uint %264 0
+        %266 = OpIAdd %uint %265 %265
+        %273 = OpAccessChain %_ptr_StorageBuffer_uint %270 %uint_0 %266
+               OpStore %273 %265
+out/dxil/shape.vert.dxil DXBC 4144 B
+out/air/shape.vert.air MTLB 1946 B
+out/dxil/shape.frag.dxil DXBC 1752 B
+out/air/shape.frag.air MTLB 1770 B
+out/dxil/shape.comp.dxil DXBC 1496 B
+out/air/shape.comp.air MTLB 1802 B
+out/dxil/shape.vert.dxil validation status 0x00000000
+out/dxil/shape.frag.dxil validation status 0x00000000
+out/dxil/shape.comp.dxil validation status 0x00000000
