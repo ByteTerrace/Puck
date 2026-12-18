@@ -92,7 +92,7 @@ unsafe {
     var viewport=Info(22); viewport[5]=viewport[8]=1; Ptr(pipeline,14,viewport);
     var vp=(float*)Info(); vp[2]=vp[3]=512; vp[5]=1; Ptr(viewport,6,vp);
     var sc=Info(); sc[2]=sc[3]=512; Ptr(viewport,10,sc);
-    var raster=Info(23); ((float*)raster)[13]=1; Ptr(pipeline,16,raster);
+    var raster=Info(23); ((float*)raster)[14]=1; Ptr(pipeline,16,raster); // lineWidth at byte 56
     var ms=Info(24); ms[5]=1; Ptr(pipeline,18,ms);
     var blend=Info(26); blend[7]=1; Ptr(pipeline,22,blend);
     var attachment=Info(); attachment[7]=15; Ptr(blend,8,attachment);
