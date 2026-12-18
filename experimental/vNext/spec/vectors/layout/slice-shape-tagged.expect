@@ -1,0 +1,8 @@
+meaning: the shape block with numeric tags as keys (pos#1, vel#2): the other spelling of field identity
+expect: accept
+sha256: 999422cc17284b4495ddc93d400fb81577dd811b974ccfa20903c2ec08573ce0
+rule: state
+size: 32
+align: 8
+fields: 1@0:vec2<fixed> 2@16:vec2<fixed>
+default-runs: 0

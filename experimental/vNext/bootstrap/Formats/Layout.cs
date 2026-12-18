@@ -1,0 +1,453 @@
+using System.Buffers.Binary;
+using System.Text.RegularExpressions;
+
+namespace Puck.Formats;
+
+/// <summary>A list compared by value, so records holding one compare structurally.</summary>
+public sealed class Seq<T> : IEquatable<Seq<T>>, IReadOnlyList<T> {
+    readonly T[] items;
+    public Seq(IEnumerable<T> items) => this.items = [.. items];
+    public static Seq<T> Empty { get; } = new([]);
+    public int Count => items.Length;
+    public T this[int i] => items[i];
+    public IEnumerator<T> GetEnumerator() => ((IEnumerable<T>)items).GetEnumerator();
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => items.GetEnumerator();
+    public bool Equals(Seq<T>? other) => other is not null && items.AsSpan().SequenceEqual(other.items);
+    public override bool Equals(object? obj) => obj is Seq<T> s && Equals(s);
+    public override int GetHashCode() {
+        var h = new HashCode();
+        foreach (var x in items) {
+            h.Add(x);
+        }
+        return h.ToHashCode();
+    }
+    public override string ToString() => "[" + string.Join(", ", items) + "]";
+    public static implicit operator Seq<T>(T[] items) => new(items);
+}
+
+/// <summary>spec/layout.md §1.</summary>
+public enum LayoutRule { State = 1, Gpu = 2 }
+
+/// <summary>Scalar kinds, numbered as descriptor type records number them (spec/layout.md §4).</summary>
+public enum Scalar : byte { Bool = 1, U8, I8, U16, I16, U32, I32, U64, I64, Fixed, Fixed32, Snorm16, F16, F32 }
+
+/// <summary>A type a block can hold (spec/layout.md §2).</summary>
+public abstract record LType {
+    public static LType Of(Scalar s) => new ScalarType(s);
+}
+
+public sealed record ScalarType(Scalar Kind) : LType {
+    public override string ToString() => Kind.ToString().ToLowerInvariant();
+}
+
+public sealed record VecType(Scalar Element, int Count) : LType {
+    public override string ToString() => $"vec{Count}<{Element.ToString().ToLowerInvariant()}>";
+}
+
+public sealed record ArrayType(LType Element, int Count) : LType {
+    public override string ToString() => $"[{Element}; {Count}]";
+}
+
+public sealed record StructType(Seq<Field> Fields, Seq<string> Retired) : LType {
+    public StructType(params Field[] fields) : this(fields, Seq<string>.Empty) { }
+    public override string ToString() => "{" + string.Join(", ", Fields.Select(f => $"{f.Key}: {f.Type}")) + "}";
+}
+
+public sealed record Field(string Key, string Name, LType Type, Seq<string> Was) {
+    public Field(string key, LType type) : this(key, key, type, Seq<string>.Empty) { }
+}
+
+public sealed record PoolType(LType Element, int Capacity) : LType {
+    public override string ToString() => $"pool<{Element}, {Capacity}>";
+}
+
+public sealed record HandleType(string Pool) : LType {
+    public override string ToString() => $"handle<{Pool}>";
+}
+
+public sealed record StreamType : LType {
+    public override string ToString() => "stream";
+}
+
+/// <summary>Sizes, alignments and offsets by the rules of spec/layout.md §2 and §3.</summary>
+public static class Measure {
+    public static int ScalarSize(Scalar s) => s switch {
+        Scalar.Bool or Scalar.U8 or Scalar.I8 => 1,
+        Scalar.U16 or Scalar.I16 or Scalar.Snorm16 or Scalar.F16 => 2,
+        Scalar.U32 or Scalar.I32 or Scalar.Fixed32 or Scalar.F32 => 4,
+        _ => 8,
+    };
+
+    public static int Round(int x, int a) => (x + a - 1) / a * a;
+
+    public static (int Size, int Align) Of(LType t, LayoutRule rule) => t switch {
+        ScalarType s => (ScalarSize(s.Kind), ScalarSize(s.Kind)),
+        VecType v => Vec(v, rule),
+        ArrayType a => ArraySize(a, rule),
+        StructType st => StructSize(st, rule),
+        PoolType p => (Pool(p, rule).Size, 8),
+        HandleType => (8, 4),
+        StreamType => (16, 8),
+        _ => throw new ArgumentException($"unknown type {t}"),
+    };
+
+    static (int, int) StructSize(StructType st, LayoutRule rule) {
+        var (size, align, _) = Struct(st, rule);
+        return (size, align);
+    }
+
+    static (int, int) ArraySize(ArrayType a, LayoutRule rule) {
+        var (s, al) = Of(a.Element, rule);
+        return (checked(a.Count * Round(s, al)), al);
+    }
+
+    static (int, int) Vec(VecType v, LayoutRule rule) {
+        var s = ScalarSize(v.Element);
+        if (rule == LayoutRule.State) {
+            return (v.Count * s, s);
+        }
+        return (v.Count * s, v.Count == 2 ? 2 * s : 4 * s);
+    }
+
+    public static (int Size, int Align, int[] Offsets) Struct(StructType st, LayoutRule rule) {
+        var offsets = new int[st.Fields.Count];
+        var end = 0;
+        var align = 1;
+        for (var i = 0; i < st.Fields.Count; i++) {
+            var (s, a) = Of(st.Fields[i].Type, rule);
+            var at = Round(end, a);
+            offsets[i] = at;
+            end = checked(at + s);
+            align = Math.Max(align, a);
+        }
+        return (Round(end, align), align, offsets);
+    }
+
+    /// <summary>A pool's parts: occupancy words, the generation array's offset, the slot array's offset and stride.</summary>
+    public static (int Words, int Generations, int Slots, int Stride, int Size) Pool(PoolType p, LayoutRule rule) {
+        var words = (p.Capacity + 63) / 64;
+        var (s, a) = Of(p.Element, rule);
+        var stride = Round(s, a);
+        var gens = 8 * words;
+        var slots = Round(gens + 4 * p.Capacity, a);
+        return (words, gens, slots, stride, Round(checked(slots + p.Capacity * stride), 8));
+    }
+}
+
+/// <summary>
+/// A layout descriptor (spec/layout.md §4): a block's rule, its root struct and its default image. Its bytes are a
+/// product; their SHA-256 is the layout hash.
+/// </summary>
+public sealed class LayoutDescriptor {
+    public LayoutRule Rule { get; }
+    public StructType Root { get; }
+    public int Size { get; }
+    public int Align { get; }
+    /// <summary>The block's default image: <see cref="Size"/> bytes.</summary>
+    public byte[] Defaults { get; }
+
+    public LayoutDescriptor(LayoutRule rule, StructType root, byte[]? defaults = null) {
+        Rule = rule;
+        Root = root;
+        (Size, Align, _) = Measure.Struct(root, rule);
+        Defaults = defaults ?? new byte[Size];
+        if (Defaults.Length != Size) {
+            throw new ArgumentException($"a default image of {Defaults.Length} bytes for a block of {Size}");
+        }
+        LayoutCheck.Types(rule, root);
+        Handles(root);
+    }
+
+    /// <summary>The default image as the descriptor stores it: maximal runs of non-zero bytes.</summary>
+    public IReadOnlyList<(int At, byte[] Bytes)> DefaultRuns => LayoutCodec.Runs(Defaults);
+
+    void Handles(LType t) {
+        switch (t) {
+            case HandleType h:
+                LType? target = null;
+                try {
+                    target = Locate(h.Pool).Type;
+                } catch (ArgumentException) {
+                }
+                Require.That(target is PoolType, "LAY13", $"a handle names '{h.Pool}', which is not a pool in this block; name the field path of the pool it indexes");
+                break;
+            case StructType st:
+                foreach (var f in st.Fields) {
+                    Handles(f.Type);
+                }
+                break;
+            case ArrayType a:
+                Handles(a.Element);
+                break;
+            case PoolType p:
+                Handles(p.Element);
+                break;
+        }
+    }
+
+    public byte[] Encode() => LayoutCodec.Encode(Rule, Root, Size, Align, Defaults);
+
+    /// <summary>Encodes without the rule checks the constructor makes: for refusal vectors only.</summary>
+    public static byte[] EncodeUnchecked(LayoutRule rule, StructType root, byte[]? defaults = null) {
+        var (size, align, _) = Measure.Struct(root, rule);
+        return LayoutCodec.Encode(rule, root, size, align, defaults ?? new byte[size]);
+    }
+    public Digest Hash => Digest.Of(Encode());
+    public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) => LayoutCodec.Decode(bytes);
+
+    /// <summary>The offset and type of the field at a key path (<c>body/vel</c>).</summary>
+    public (int Offset, LType Type) Locate(string path) {
+        var at = 0;
+        LType t = Root;
+        foreach (var key in path.Split('/')) {
+            if (t is not StructType st) {
+                throw new ArgumentException($"'{path}' passes through {t}, which has no fields");
+            }
+            var (_, _, offsets) = Measure.Struct(st, Rule);
+            var i = Enumerable.Range(0, st.Fields.Count).FirstOrDefault(k => st.Fields[k].Key == key, -1);
+            if (i < 0) {
+                throw new ArgumentException($"no field '{key}' in '{path}'");
+            }
+            at += offsets[i];
+            t = st.Fields[i].Type;
+        }
+        return (at, t);
+    }
+}
+
+static partial class LayoutCheck {
+    [GeneratedRegex("^[A-Za-z0-9_]{1,64}$")]
+    private static partial Regex KeyPattern();
+
+    public static void Key(string key) =>
+        Require.That(KeyPattern().IsMatch(key), "LAY11", $"key '{key}' is not 1 to 64 characters of A-Z, a-z, 0-9 and _; rename it");
+
+    public static void Types(LayoutRule rule, LType t) {
+        switch (t) {
+            case ScalarType s:
+                Scalar(rule, s.Kind, t);
+                break;
+            case VecType v:
+                Require.That(v.Count is >= 2 and <= 4, "LAY05", $"vector width is {v.Count} but the layout rules give 2, 3 or 4; recompute offsets with spec/layout.md §2");
+                Scalar(rule, v.Element, t);
+                break;
+            case ArrayType a:
+                Require.That(a.Count >= 1, "LAY05", $"array length is {a.Count} but the layout rules give at least 1; recompute offsets with spec/layout.md §2");
+                Types(rule, a.Element);
+                break;
+            case PoolType p:
+                StateOnly(rule, t);
+                Require.That(p.Capacity >= 1, "LAY05", $"pool capacity is {p.Capacity} but the layout rules give at least 1; recompute offsets with spec/layout.md §2");
+                Types(rule, p.Element);
+                break;
+            case HandleType:
+            case StreamType:
+                StateOnly(rule, t);
+                break;
+            case StructType st:
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                void Use(string key) {
+                    Key(key);
+                    Require.That(seen.Add(key), "LAY06", $"key '{key}' is used twice in a struct (as a field, a was entry or a retired key); keys are never reused, so pick a new key");
+                }
+                foreach (var f in st.Fields) {
+                    Use(f.Key);
+                    foreach (var w in f.Was) {
+                        Use(w);
+                    }
+                    Types(rule, f.Type);
+                }
+                foreach (var r in st.Retired) {
+                    Use(r);
+                }
+                break;
+        }
+    }
+
+    static void StateOnly(LayoutRule rule, LType t) =>
+        Require.That(rule == LayoutRule.State, "LAY04", $"{t} is not allowed by rule gpu: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
+
+    static void Scalar(LayoutRule rule, Scalar s, LType t) {
+        var ok = rule == LayoutRule.State
+            ? s is not (Formats.Scalar.F16 or Formats.Scalar.F32)
+            : s is Formats.Scalar.I32 or Formats.Scalar.U32 or Formats.Scalar.F32 or Formats.Scalar.F16;
+        Require.That(ok, "LAY04", $"{t} is not allowed by rule {rule.ToString().ToLowerInvariant()}: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
+    }
+}
+
+static class LayoutCodec {
+    static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x4C, 0x41, 0x59, 0x01];
+
+    public static byte[] Encode(LayoutRule rule, StructType rootType, int size, int align, byte[] defaults) {
+        var table = new List<LType>();
+        var index = new Dictionary<LType, int>();
+        int Visit(LType t) {
+            if (index.TryGetValue(t, out var have)) {
+                return have;
+            }
+            switch (t) {
+                case VecType v: Visit(LType.Of(v.Element)); break;
+                case ArrayType a: Visit(a.Element); break;
+                case PoolType p: Visit(p.Element); break;
+                case StructType st:
+                    foreach (var f in st.Fields) {
+                        Visit(f.Type);
+                    }
+                    break;
+            }
+            // a child visit may have added t already only if t contains itself, which records cannot
+            index[t] = table.Count;
+            table.Add(t);
+            return table.Count - 1;
+        }
+        var root = Visit(rootType);
+        var runs = Runs(defaults);
+        var w = new ByteWriter().Bytes(Magic).U32((uint)rule).U32(size).U32(align)
+            .U32(table.Count).U32(root).U32(runs.Count);
+        foreach (var t in table) {
+            switch (t) {
+                case ScalarType s: w.U8((byte)s.Kind).Zeros(3); break;
+                case VecType v: w.U8(16).Zeros(3).U32(index[LType.Of(v.Element)]).U32(v.Count); break;
+                case ArrayType a: w.U8(17).Zeros(3).U32(index[a.Element]).U32(a.Count); break;
+                case StructType st:
+                    w.U8(18).Zeros(3).U32(st.Fields.Count);
+                    var (_, _, offsets) = Measure.Struct(st, rule);
+                    for (var i = 0; i < st.Fields.Count; i++) {
+                        var f = st.Fields[i];
+                        w.Str(f.Key).Str(f.Name).U32(index[f.Type]).U32(offsets[i]).U16(f.Was.Count);
+                        foreach (var was in f.Was) {
+                            w.Str(was);
+                        }
+                    }
+                    w.U16(st.Retired.Count);
+                    foreach (var r in st.Retired) {
+                        w.Str(r);
+                    }
+                    break;
+                case PoolType p: w.U8(19).Zeros(3).U32(index[p.Element]).U32(p.Capacity); break;
+                case HandleType h: w.U8(20).Zeros(3).Str(h.Pool); break;
+                case StreamType: w.U8(21).Zeros(3); break;
+            }
+        }
+        foreach (var (at, bytes) in runs) {
+            w.U32(at).U32(bytes.Length).Bytes(bytes);
+        }
+        return w.ToArray();
+    }
+
+    public static List<(int At, byte[] Bytes)> Runs(byte[] image) {
+        var runs = new List<(int, byte[])>();
+        var i = 0;
+        while (i < image.Length) {
+            if (image[i] == 0) {
+                i++;
+                continue;
+            }
+            var start = i;
+            while (i < image.Length && image[i] != 0) {
+                i++;
+            }
+            runs.Add((start, image[start..i]));
+        }
+        return runs;
+    }
+
+    public static LayoutDescriptor Decode(ReadOnlySpan<byte> bytes) {
+        var r = new ByteReader(bytes, "LAY01", "layout descriptor");
+        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "LAY02", "magic is not PUCKLAY version 1; this is not a layout descriptor, or it is from a newer compiler");
+        r.Position = 8;
+        var ruleValue = r.U32("rule");
+        Require.That(ruleValue is 1 or 2, "LAY04", $"rule {ruleValue} is not 1 (state) or 2 (gpu); state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs");
+        var rule = (LayoutRule)ruleValue;
+        var size = (int)r.U32("size");
+        var align = (int)r.U32("alignment");
+        var count = (int)r.U32("type count");
+        var root = (int)r.U32("root");
+        var runCount = (int)r.U32("default run count");
+        var table = new List<LType>();
+        LType Ref(uint i, string what) {
+            Require.That(i < table.Count, "LAY03", $"type {table.Count} points at type {i}, which is not earlier in the table; list types children first ({what})");
+            return table[(int)i];
+        }
+        for (var k = 0; k < count; k++) {
+            var kind = r.U8("type kind");
+            r.Zeros(3, "type record's reserved bytes", "LAY99");
+            LType t = kind switch {
+                >= 1 and <= 14 => LType.Of((Scalar)kind),
+                16 => Vector(Ref(r.U32("vector element"), "vector element"), (int)r.U32("vector width")),
+                17 => new ArrayType(Ref(r.U32("array element"), "array element"), (int)r.U32("array length")),
+                18 => ReadStruct(ref r, rule, Ref),
+                19 => new PoolType(Ref(r.U32("pool element"), "pool element"), (int)r.U32("pool capacity")),
+                20 => new HandleType(r.Str("handle pool", "LAY11")),
+                21 => new StreamType(),
+                _ => throw new Refusal("LAY99", $"type kind {kind} at byte {r.Position - 4} is unknown; layout descriptor is not in canonical form, so rewrite it with the descriptor writer"),
+            };
+            LayoutCheck.Types(rule, t);
+            table.Add(t);
+        }
+        Require.That(count > 0 && root == count - 1 && table[root] is StructType, "LAY99", $"root type {root} is not the last record or not a struct; layout descriptor is not in canonical form, so rewrite it with the descriptor writer");
+        var rootType = (StructType)table[root];
+        var (wantSize, wantAlign, _) = Measure.Struct(rootType, rule);
+        Require.That(size == wantSize, "LAY05", $"block size is {size} but the layout rules give {wantSize}; recompute offsets with spec/layout.md §2");
+        Require.That(align == wantAlign, "LAY05", $"block alignment is {align} but the layout rules give {wantAlign}; recompute offsets with spec/layout.md §2");
+        var image = new byte[size];
+        var end = -1;  // the previous run's exclusive end
+        for (var k = 0; k < runCount; k++) {
+            var at = (int)r.U32("default run offset");
+            var len = (int)r.U32("default run length");
+            var run = r.Bytes(len, "default run bytes");
+            var canonical = len > 0 && at >= 0 && (long)at + len <= size && run.IndexOf((byte)0) < 0 && at > end;
+            Require.That(canonical, "LAY12", $"default run at {at} is not canonical (runs are maximal stretches of non-zero bytes, sorted, inside the block); rewrite it with the descriptor writer");
+            run.CopyTo(image.AsSpan(at));
+            end = at + len;
+        }
+        r.End("LAY99");
+        var d = new LayoutDescriptor(rule, rootType, image);
+        var again = d.Encode();
+        if (!again.AsSpan().SequenceEqual(bytes)) {
+            var at = 0;
+            while (at < again.Length && at < bytes.Length && again[at] == bytes[at]) {
+                at++;
+            }
+            throw new Refusal("LAY99", $"layout descriptor is not in canonical form at byte {at}; rewrite it with the descriptor writer");
+        }
+        return d;
+    }
+
+    static VecType Vector(LType element, int count) {
+        Require.That(element is ScalarType, "LAY03", "a vector's element must be a scalar type record; list types children first");
+        return new VecType(((ScalarType)element).Kind, count);
+    }
+
+    delegate LType Refer(uint index, string what);
+
+    static StructType ReadStruct(ref ByteReader r, LayoutRule rule, Refer refer) {
+        var n = (int)r.U32("field count");
+        var fields = new List<Field>();
+        var recorded = new List<int>();
+        for (var i = 0; i < n; i++) {
+            var key = r.Str("field key", "LAY11");
+            var name = r.Str("field name", "LAY11");
+            var type = refer(r.U32("field type"), "field type");
+            recorded.Add((int)r.U32("field offset"));
+            var wasCount = r.U16("was count");
+            var was = new List<string>();
+            for (var k = 0; k < wasCount; k++) {
+                was.Add(r.Str("was key", "LAY11"));
+            }
+            fields.Add(new Field(key, name, type, was.ToArray()));
+        }
+        var retiredCount = r.U16("retired count");
+        var retired = new List<string>();
+        for (var k = 0; k < retiredCount; k++) {
+            retired.Add(r.Str("retired key", "LAY11"));
+        }
+        var st = new StructType(fields.ToArray(), retired.ToArray());
+        LayoutCheck.Types(rule, st);
+        var (_, _, want) = Measure.Struct(st, rule);
+        for (var i = 0; i < want.Length; i++) {
+            Require.That(recorded[i] == want[i], "LAY05", $"offset of field '{st.Fields[i].Key}' is {recorded[i]} but the layout rules give {want[i]}; recompute offsets with spec/layout.md §2");
+        }
+        return st;
+    }
+}

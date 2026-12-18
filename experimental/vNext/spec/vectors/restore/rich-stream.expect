@@ -1,0 +1,4 @@
+meaning: the stream's inc is even
+defect: the u64 at 120 is 2
+expect: refuse LAY10
+in.layout: rich

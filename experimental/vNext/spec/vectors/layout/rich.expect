@@ -1,0 +1,8 @@
+meaning: a pool of 3 structs, a handle into it, a stream, an i16 array, a bool defaulting to true, a fixed defaulting to 0.5 renamed from 'velocity', and a retired key
+expect: accept
+sha256: ba62a6cc2c31f04079530b781795403a540ebedc37756295d645a7ee4e17f736
+rule: state
+size: 144
+align: 8
+fields: count@0:u32 alive@4:bool people@8:pool<{pos: vec2<fixed>, hp: i32}, 3> target@104:handle<people> rng@112:stream history@128:[i16; 3] speed@136:fixed
+default-runs: 2

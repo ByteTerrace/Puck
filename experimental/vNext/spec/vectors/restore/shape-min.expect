@@ -1,0 +1,4 @@
+meaning: pos.y holds fixed MIN, which is not a value
+defect: the i64 at 8 is MIN
+expect: refuse LAY10
+in.layout: slice-shape

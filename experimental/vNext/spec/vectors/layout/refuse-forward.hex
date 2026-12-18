@@ -1,0 +1,10 @@
+# vec2's element points at type 5, which is not earlier in the table
+# defect: the u32 at 36 (vec2's element) is 5
+# 98 bytes; the comment after each line is the offset of its first byte
+50 55 43 4b 4c 41 59 01 01 00 00 00 20 00 00 00 # 0000
+08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00 # 0010
+0a 00 00 00 05 00 00 00 00 00 00 00 02 00 00 00 # 0020
+12 00 00 00 02 00 00 00 03 00 70 6f 73 03 00 70 # 0030
+6f 73 01 00 00 00 00 00 00 00 00 00 03 00 76 65 # 0040
+6c 03 00 76 65 6c 01 00 00 00 10 00 00 00 00 00 # 0050
+00 00                                           # 0060

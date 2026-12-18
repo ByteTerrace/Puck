@@ -1,0 +1,3 @@
+meaning: a type record of kind 15, which no type has
+defect: byte 32 (the first type's kind) is 15
+expect: refuse LAY99

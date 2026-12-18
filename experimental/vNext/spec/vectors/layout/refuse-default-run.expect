@@ -1,0 +1,3 @@
+meaning: rich with its last default run moved to offset 0, out of order
+defect: the u32 at 364 (the last run's offset) is 0
+expect: refuse LAY12

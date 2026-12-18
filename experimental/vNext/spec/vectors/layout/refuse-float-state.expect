@@ -1,0 +1,3 @@
+meaning: a state block holding an f32: state holds no floats
+defect: field x is f32 under the state rule
+expect: refuse LAY04

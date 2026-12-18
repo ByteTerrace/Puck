@@ -1,0 +1,7 @@
+# a state block holding an f32: state holds no floats
+# defect: field x is f32 under the state rule
+# 62 bytes; the comment after each line is the offset of its first byte
+50 55 43 4b 4c 41 59 01 01 00 00 00 04 00 00 00 # 0000
+04 00 00 00 02 00 00 00 01 00 00 00 00 00 00 00 # 0010
+0e 00 00 00 12 00 00 00 01 00 00 00 01 00 78 01 # 0020
+00 78 00 00 00 00 00 00 00 00 00 00 00 00       # 0030
