@@ -3,6 +3,7 @@ using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using Puck.Abstractions.Memory;
 using Puck.Hosting;
+using Puck.Hosting.Jobs;
 using Puck.Testing;
 using Xunit;
 using static Puck.SdfVm.Tests.SdfWorldTablesUploadLawTests;
@@ -96,7 +97,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
     public void ARefusedStoredArrivalRetriesOnlyWithRoomOrOnACheaperStoredTier(bool scratch, bool recover, bool warm) {
         using var directory = new TemporaryDirectory(prefix: "puck-stored-arrival-", bestEffortDelete: true);
         var clock = VirtualClock.ForDevice();
-        var account = SdfTestMemory.Account();
+        var account = ShortfallAccount();
         account.SetAuthoringOnPlayBar(true);
         var store = new SdfMeshStore(directory.PathOf("meshes"), time: clock) { Account = account, WorkspacePatience = TimeSpan.Zero };
         using var rig = new Rig(slots: 1, selector: new SdfResidencySelector(account, PhysicalMemory.Device, clock), clock: clock);
@@ -158,7 +159,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
                 TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
                     _ = run.Dresser.Dress(frame);
                     bake.ObserveResidency(rig.Engine);
-                    return bake.Describe().Contains("loads-declined=2 ", StringComparison.Ordinal) && bake.DescribeUnsettled().Contains("wait for host room", StringComparison.Ordinal);
+                    return bake.Describe().Contains("loads-declined=2 ", StringComparison.Ordinal) && bake.DescribeResidency(100f).Contains("room-wait-arrivals=1 ", StringComparison.Ordinal);
                 });
                 for (var at = 0; at < 2 * SdfMeshTier.HandFrames; at++) {
                     _ = run.Dresser.Dress(frame);
@@ -166,9 +167,16 @@ public sealed partial class SdfMeshPathBakeLawTests {
                     Assert.True(bake.Pending, bake.DescribeUnsettled());
                 }
                 Assert.Contains("loaded=0 ", bake.Describe());
-                // The room returns: the stored rung loads, and still nothing bakes.
+                // A lone read can use the headroom. There is still no space for a normal play
+                // reservation, but the scratch and the decoded planes now fit together.
                 other.ReleaseReservation();
-                account.SetHostBar(null);
+                account.SetHostBar(64L << 20);
+                Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).Room);
+                for (var at = 0; at < MostAhead && bake.Pending; at++) {
+                    _ = run.Dresser.Dress(frame);
+                    bake.ObserveResidency(rig.Engine);
+                }
+                Assert.Contains("room-wait-arrivals=0 ", bake.DescribeResidency(100f));
             }
 
             TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
@@ -324,12 +332,16 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
     }
 
-    // A host room refusal is a wait for room, never an outcome: an arrival refused room at its coarsest rung, with no
-    // cheaper rung to draw meanwhile, says it waits for room while the room is short, and lands once the room returns.
-    [Fact]
-    public void AnArrivalRefusedRoomAtItsCoarsestRungLandsOnceTheRoomReturns() {
+    // No process sample or low-memory signal from the test runner changes the profile under test.
+    private static MemoryAccount ShortfallAccount() => new(availablePhysicalBytes: static () => 8L << 30,
+        installedPhysicalBytes: 16L << 30, lowMemorySignaled: static () => false, processUsage: static () => (0L, 0L));
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void AnArrivalRefusedRoomAtItsCoarsestRungLandsOnceTheRoomReturns(bool exceedsCapacity) {
         var clock = VirtualClock.ForDevice();
-        var account = SdfTestMemory.Account();
+        var account = ShortfallAccount();
         var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
         using var rig = new Rig(slots: 1, selector: selector, clock: clock);
         using var run = new MeshBakeTestRun(new SdfMeshPathBake {
@@ -343,8 +355,11 @@ public sealed partial class SdfMeshPathBakeLawTests {
         bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
         rig.Engine.UploadProgram(program);
         rig.Engine.MeshDemand = bake.Demand;
-        // A profile's bar with no room: the bake owns its admission and gives the arrival's workspace up.
-        account.SetHostBar(1, includeAuthoring: true);
+        // With one byte even an empty pool cannot admit the window. The other bar
+        // has room once the one competing authoring job returns its slot.
+        account.SetHostBar(exceedsCapacity ? 1 : 1L << 30, includeAuthoring: true);
+        using var other = account.CreateOwner("other", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
+        if (!exceedsCapacity) { Assert.True(other.TryReserve(512L << 20)); }
         TestLiveness.Until(reason: () => bake.DescribeResidency(100f), step: () => {
             Step();
             return bake.DescribeResidency(100f).Contains("workspace-refusals=1 ", StringComparison.Ordinal);
@@ -352,11 +367,20 @@ public sealed partial class SdfMeshPathBakeLawTests {
         for (var at = 0; at < MostAhead; at++) { Step(); }
         Assert.False(bake.DrawsOwn);
         // While the room is short the arrival reads pending, never a finished bake with a hole in it.
-        var pendingWhileShort = bake.Pending;
-        var waiting = bake.DescribeUnsettled();
+        Assert.True(bake.Pending);
+        var report = bake.DescribeResidency(100f);
+        if (exceedsCapacity) {
+            Assert.Contains("capacity-refused=1 ", report);
+            Assert.Contains($"tier=8 request=Readback allowance=Authoring need={SdfMeshPathBake.ReadbackBytes}B capacity=1B", report);
+            Assert.Contains("exceeds host capacity", bake.DescribeUnsettled());
+        } else {
+            Assert.Contains("capacity-refused=0 ", report);
+            Assert.Contains("wait for host room", bake.DescribeUnsettled());
+        }
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
-        account.SetHostBar(null);
+        if (exceedsCapacity) { account.SetHostBar(null); }
+        else { other.ReleaseReservation(); }
         var frames = 0;
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             var seen = SdfMeshPathBake.Progress;
@@ -371,9 +395,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
         LandRootCut(rig, landed);
         bake.ObserveResidency(rig.Engine);
         Assert.True(rig.Engine.MeshStands(landed.DressedDraws().Single(draw => draw.Mesh is not null).Mesh));
-        Assert.True(pendingWhileShort);
-        Assert.Contains("wait for host room", waiting);
         Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
+        Assert.Contains("capacity-refused=0 ", bake.DescribeResidency(100f));
 
         void Step() {
             var dressed = run.Dresser.Dress(frame);
