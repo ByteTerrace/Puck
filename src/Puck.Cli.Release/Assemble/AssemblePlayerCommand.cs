@@ -39,8 +39,8 @@ public sealed record PlayerAssembly(string Package, string Output, string Rid, s
 /// <remarks>The caches are filled by the published engine itself (its baking boots run with the folder's own cache
 /// root), so every identity it derives is the one the consumer derives: the mesh store keys by the bake's code and
 /// kernel bytecode, never by the adapter. One boot a backend fills the store under the engine's ladder policy
-/// (<see cref="Puck.SdfVm.SdfMeshCachePolicy.Ladder"/>): every tier of every mesh it draws, at every place the world's
-/// documents author, so the tiers a target's window size, distance or memory budget asks are all there, with no boot
+/// (<see cref="Puck.SdfVm.SdfMeshCachePolicy.Ladder"/>): every reachable tier of each mesh at every authored place,
+/// up to the host profile's capacity, with no fill
 /// per target and no list of tiers kept here. Each <c>--target</c> is then booted as a player's build boots
 /// (<see cref="Puck.SdfVm.SdfMeshCachePolicy.Stored"/>), and the folder is complete when every such boot settles at
 /// every place. A shipped cache is a warm start, never a precondition: a tier a check boot asked that the fill did not
@@ -119,7 +119,7 @@ public static class AssemblePlayerCommand {
             --cache-dir cache, once per backend with --mesh-cache ladder (the fill) and then once per backend and --target
             with --mesh-cache stored on the target's device profile (the check). Every boot waits for its bakes to settle
             where it spawns and at each spawn point the world's documents author, posing the first body there. The fill
-            bakes every tier of every mesh those places draw into cache/ (meshes, compiled-worlds, compilations, derived)
+            bakes each mesh up to the host's capacity into cache/ (meshes, compiled-worlds, compilations, derived)
             under the identities a consumer's boot of the same folder derives; a bake's intermediates land in
             cache/meshes-intermediates/, which a rerun reuses and a release never ships. The check is what a player's boot
             does: it draws stored tiers alone, and reads the engine's sdf.mesh-cache counters. With --no-bake, one headless
@@ -314,9 +314,7 @@ public static class AssemblePlayerCommand {
                 // every one, so the residencies a place opens (a portal's far side, a screen's session) are drawn there.
                 // The composition lists the primary world first.
                 var places = composed.Worlds[0].Definition.SpawnPoints.Select(selector: static point => point.Id).ToArray();
-                // One boot a backend fills the store: under the ladder policy it bakes every tier of every mesh it draws,
-                // whatever the window or the device's memory would have demanded, so no boot per target is needed to
-                // cover a target's tiers. It runs on this adapter's own profile, at the largest target's window.
+                // One fill per backend, on this adapter's own profile at the largest target's window.
                 var widest = targets.MaxBy(keySelector: static target => (((long)target.Width) * target.Height))!;
                 var sets = KeepOwnMeshSets(backends: backends, output: output);
 
@@ -651,7 +649,7 @@ public static class AssemblePlayerCommand {
     /// <param name="RungsFilled">The tiers a ladder boot baked beyond its demand.</param>
     /// <param name="Loaded">The groups the boot's bakes loaded from the store, summed over every start it reported.</param>
     /// <param name="Missed">The tiers missed that a cache answers for, each with where the boot stood when it asked.</param>
-    /// <param name="RefusedGroups">The groups whose last bake the engine refused, which the set lacks.</param>
+    /// <param name="RefusedGroups">Groups with a tier still refused at the end of the boot.</param>
     public sealed record BootReading(int Places, IReadOnlyList<string> Unsettled, long Dispatches, long LiveDispatches, long GroupsBaked, long LiveBaked, long RungsMissed, long RungsMissedLive, long LoadsDeclined, long RungsFilled, int Loaded, IReadOnlyList<MissedTier> Missed, int RefusedGroups = 0) {
         /// <summary>Gets whether the boot took from the store everything a cache can hold: no lattice dispatched and
         /// no group baked but for geometry the world made as it ran, and no tier missed but live geometry's.</summary>
@@ -801,15 +799,17 @@ public static class AssemblePlayerCommand {
                 }
             }
 
-            // The groups whose last bake the engine refused, so the set lacks them: a set baked with refusals is partial.
+            // Landing a different tier does not clear an outstanding refusal.
             int Refused() {
-                var last = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+                var refused = new HashSet<(string? Residency, string? Group, string? Tier)>();
 
                 foreach (var row in process.LinesFrom(from: 0)) {
                     if (!row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf.mesh-bake] bake-ended ")) { continue; }
-                    last[$"{CliLineFields.Field(line: row.Text, name: "residency")}/{CliLineFields.Field(line: row.Text, name: "group")}"] = (CliLineFields.Field(line: row.Text, name: "outcome") ?? string.Empty);
+                    var key = (CliLineFields.Field(line: row.Text, name: "residency"), CliLineFields.Field(line: row.Text, name: "group"), CliLineFields.Field(line: row.Text, name: "tier"));
+                    if (CliLineFields.Field(line: row.Text, name: "outcome")?.EndsWith(comparisonType: StringComparison.Ordinal, value: "Refused") == true) { _ = refused.Add(item: key); }
+                    else { _ = refused.Remove(item: key); }
                 }
-                return last.Values.Count(predicate: static outcome => outcome.EndsWith(comparisonType: StringComparison.Ordinal, value: "Refused"));
+                return refused.DistinctBy(keySelector: static key => (key.Residency, key.Group)).Count();
             }
             // The engine's own counts of what the boot has asked of its mesh cache so far.
             BootReading Read() {

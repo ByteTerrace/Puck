@@ -205,6 +205,7 @@ public sealed partial class SdfMeshPathBake {
             // A fill temporarily unlists the group it draws. Its other waits still belong to it
             // when GiveBack restores it. Retirement, not the temporary exchange, ends them.
             if (waits && (!holder.Listed || !wait.Room.CanResume(in host, window))) {
+                if (wait.Ladder is { } ladder) { ladder.BeyondCapacity = wait.Room.Peak > wait.Room.Capacity(in host); }
                 m_roomWaits[kept++] = wait;
                 continue;
             }

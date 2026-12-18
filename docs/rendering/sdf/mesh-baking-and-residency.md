@@ -195,6 +195,8 @@ Large worlds with portals, mirrors, and split-screen seats must fit inside a bou
 
 #### Tier ladder and safety floors
 
+A release fills each ladder from coarsest to finest. Temporary workspace shortages keep the fill pending. Once a group draws its own geometry, a rung that exceeds the host's entire capacity sets the limit for this profile. The fill can settle there. The request stays visible under `capacity-refused` and resumes if the profile grows. An arrival still missing its first draw stays pending even at that limit.
+
 Every bake group lives on a power-of-two spacing ladder starting at 1 mm ($\text{cell}(t) = 1\text{ mm} \times 2^t$, up to *t* = 24). For each group, Puck picks the coarsest rung whose cell stays below **0.5 display pixels** at the nearest demand point, guarded by √2 hysteresis and an 8-frame hold so cameras parked near a threshold never thrash between tiers.
 
 An arriving group bakes a floor before its first detail. A window adds demand through its fitted aperture at the height visible on the display. A shared scene takes the union of its own seats and windows. A second scene for the same authority does not inherit the boot camera. Hidden groups wait behind readers. When the library or a replan supplies detail directly, the bake fills its missing floor through the replacement queue while the detail stays on screen.

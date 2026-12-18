@@ -15,7 +15,7 @@ namespace Puck.SdfVm;
 // made as the world runs: it bakes under every policy and is counted apart.
 //
 // Invariant, under SdfMeshCachePolicy.Ladder: the bake's detail is not settled (DetailSettled) while any geometry a
-// listed group draws has a rung between its finest and coarsest tiers that the store lacks. FillLadders is the one
+// listed group draws has a reachable rung that the store lacks. FillLadders is the one
 // place a ladder advances, and Retier, the one writer of the settle count, asks it at every decision.
 //
 // A group that arrives when no rung of its shape is held waits its turn to bake, drawing nothing, and a finer rung of
@@ -105,8 +105,9 @@ public sealed partial class SdfMeshPathBake {
         // Whether the rung in hand waits for the host room its fill was refused (AwaitRoom): no attempt is spent on it, and
         // the ladder is asked again once the room returns.
         public bool WaitsForRoom { get; private set; }
+        public bool BeyondCapacity { get; set; }
         public void AwaitRoom() => WaitsForRoom = true;
-        public void RoomReturned() => WaitsForRoom = false;
+        public void RoomReturned() => WaitsForRoom = BeyondCapacity = false;
 
         // Each rung has exactly one initial attempt and one retry. A gap stays visible and owed.
         public void Miss(Group group, string reason) {
@@ -461,6 +462,9 @@ public sealed partial class SdfMeshPathBake {
             if (!ladders.TryGetValue(key, out var ladder)) { ladders.Add(key, ladder = new Ladder(group.CoarsestTier)); }
             if (ladder.Next < group.FinestTier || ladder.Filling is not null) { continue; }
             if (ladder.WaitsForRoom) {
+                // Even an empty host cannot finish this upgrade under the current profile. Leave it
+                // parked for a profile change. A temporary shortfall still holds the release open.
+                if (group.DrawsOwn && ladder.BeyondCapacity) { continue; }
                 owed++;
                 first ??= $"group={group.Selector} tier={ladder.Next} waits for host room";
                 continue;

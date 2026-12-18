@@ -501,9 +501,9 @@ so the residencies a place opens (a portal's far side, a screen's session) are
 drawn too. Each place waits for the engine to report settled without a time limit. Cancelling the command stops the boot and leaves the build incomplete.
 
 - **The fill**, once per `--backend`, runs with `--mesh-cache ladder`: it bakes
-  every detail tier of every mesh those places draw, not only the tier its own
-  view asks, so the tiers a target's window size, distance or memory budget
-  asks are all in the store. It fills `cache/` with the baked meshes, compiled
+  each mesh those places draw from coarsest to finest. A tier over the host's
+  entire capacity stops that ladder once the group draws its own geometry.
+  Temporary shortages keep the fill pending. It fills `cache/` with the baked meshes, compiled
   worlds and compiles a consumer's boot of the same folder reads. The bakes'
   intermediates (stage checkpoints and sample sets) land in
   `cache/meshes-intermediates/` under their own bound, where a rerun reuses

@@ -491,13 +491,14 @@ public sealed partial class SdfMeshPathBakeLawTests {
             bake.ObserveResidency(rig.Engine);
         }
     }
-    // A ladder bake (a release's) spends no attempt on a rung the host refused room for: the ladder holds the rung, stays
-    // unsettled while the room is short, and fills it once the room returns, so every rung ends in the store.
-    [Fact]
-    public void ALadderRungRefusedRoomIsFilledOnceTheRoomReturns() {
+    // Only a permanent capacity limit lets a covered ladder settle. Both waits survive until room returns.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ALadderRungRefusedRoomIsFilledOnceTheRoomReturns(bool exceedsCapacity) {
         using var scratch = new TemporaryDirectory(prefix: "puck-room-ladder-", bestEffortDelete: true);
         var clock = VirtualClock.ForDevice();
-        var account = SdfTestMemory.Account();
+        var account = ShortfallAccount();
         var store = new SdfMeshStore(scratch.PathOf("meshes"), time: clock,
             readVolume: static _ => new HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: 64L << 30)) { Account = account };
         var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
@@ -521,21 +522,26 @@ public sealed partial class SdfMeshPathBakeLawTests {
             return false;
         });
         // No room from the drawn rung on: the next rung the ladder fills is refused.
-        account.SetHostBar(1, includeAuthoring: true);
+        account.SetHostBar(exceedsCapacity ? 1 : 1L << 30, includeAuthoring: true);
+        using var other = account.CreateOwner("other", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
+        if (!exceedsCapacity) { Assert.True(other.TryReserve(480L << 20)); }
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             Step();
             return !bake.DescribeResidency(100f).Contains(" workspace-refusals=0 ", StringComparison.Ordinal);
         });
         for (var at = 0; at < 2 * MostAhead; at++) {
             Step();
-            Assert.False(bake.DetailSettled, bake.DescribeUnsettled());
+            if (!exceedsCapacity) { Assert.False(bake.DetailSettled, bake.DescribeUnsettled()); }
         }
+        Assert.Equal(exceedsCapacity, bake.DetailSettled);
+        Assert.True(bake.DrawsOwn);
         var whileShort = bake.DescribeResidency(100f);
         Assert.True(SdfMeshStore.WaitForWrites(TestLiveness.Bound));
         var storedWhileShort = store.EntryPaths().Count;
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
-        account.SetHostBar(null);
+        if (exceedsCapacity) { account.SetHostBar(null); }
+        else { other.ReleaseReservation(); }
         var frames = 0;
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             var seen = SdfMeshPathBake.Progress;
@@ -552,7 +558,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.DoesNotContain(" room-refusals=0 ", whileShort);
         // The same group can also owe a finer draw. The ladder request survives
         // while that replacement temporarily takes the group's place.
-        Assert.Contains("exceeds host capacity group=-1 tier=7 request=Readback", whileShort);
+        if (exceedsCapacity) { Assert.Contains("exceeds host capacity group=-1 tier=7 request=Readback", whileShort); }
+        else { Assert.Contains("capacity-refused=0 ", whileShort); }
         Assert.Contains("capacity-refused=0 ", bake.DescribeResidency(100f));
         Assert.DoesNotContain("ladder incomplete", bake.DescribeUnsettled());
 

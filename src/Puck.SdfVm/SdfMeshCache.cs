@@ -11,9 +11,8 @@ namespace Puck.SdfVm;
 public enum SdfMeshCachePolicy : byte {
     /// <summary>Bakes the rung the demand asks, and no other: what an author's own boot does.</summary>
     Demand,
-    /// <summary>Bakes the rung the demand asks and then every other rung of each group's ladder, into the store alone:
-    /// what the producer of a whole cache does, so a later boot that draws only stored rungs
-    /// (<see cref="Stored"/>) finds whichever one its own demand, window size or memory budget asks.</summary>
+    /// <summary>Bakes the demanded rung and fills the store from coarsest to finest for later
+    /// <see cref="Stored"/> boots. A covered ladder can settle at the host's capacity limit.</summary>
     Ladder,
     /// <summary>Starts from stored rungs, a shipped cache being a warm start: a group arriving draws the nearest stored
     /// rung of its shape, coarser first, before anything bakes, and a rung the store lacks is counted
