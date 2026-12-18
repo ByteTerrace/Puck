@@ -15,13 +15,17 @@ public sealed unsafe partial class Native : IDisposable {
     readonly nuint size;
     public nint Base { get; }
     public MachineCode Code { get; }
-    readonly int tables, slots;
+    readonly int tables, rows, slots;
 
     Native(MachineCode code, IReadOnlyDictionary<string, nint> imports) {
         Code = code;
         static int Page(int n) => (n + 4095) / 4096 * 4096;
         tables = Page(code.Text.Length);
-        slots = tables + Page(code.Tables.Length);
+        // As in an image's const (spec/image.md §2): the tables, the RUNTIME_FUNCTION rows, then what they name.
+        var framed = code.Functions.Where(f => f.Unwind is not null).ToList();
+        rows = tables + ((code.Tables.Length + 15) / 16 * 16);
+        var info = rows + (12 * framed.Count);
+        slots = Page(info + framed.Sum(f => f.Unwind!.Length));
         size = (nuint)(slots + Page(8 * code.Imports.Count + 64 * code.Cells.Count + 64));
         Base = Memory.Allocate(size);
         var text = (byte[])code.Text.Clone();
@@ -35,6 +39,12 @@ public sealed unsafe partial class Native : IDisposable {
         }
         Marshal.Copy(text, 0, Base, text.Length);
         Marshal.Copy(code.Tables, 0, Base + tables, code.Tables.Length);
+        for (var i = 0; i < framed.Count; i++) {
+            var row = (uint*)(Base + rows) + (3 * i);
+            (row[0], row[1], row[2]) = ((uint)framed[i].Offset, (uint)(framed[i].Offset + framed[i].Size), (uint)info);
+            Marshal.Copy(framed[i].Unwind!, 0, Base + info, framed[i].Unwind!.Length);
+            info += framed[i].Unwind!.Length;
+        }
         for (var i = 0; i < code.Imports.Count; i++) {
             *(nint*)(Base + slots + 8 * i) = imports[code.Imports[i].Name];
         }
@@ -75,6 +85,35 @@ public sealed unsafe partial class Native : IDisposable {
         9 => ((delegate* unmanaged<long, long, long, long, long, long, long, long, long, long>)f)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7], a[8]),
         _ => throw new ArgumentException("at most nine arguments"),
     };
+
+    /// <summary>The function an address lies in, or null.</summary>
+    public string? NameAt(nint address) => Code.Functions.FirstOrDefault(f => address > Base + f.Offset && address <= Base + f.Offset + f.Size)?.Name;
+
+    /// <summary>
+    /// Registers the code's unwind rows with Windows as the stub does (spec/image.md §5 step 3), so its walks, its
+    /// exception dispatch and a debugger's all pass through our frames. Nothing to do on Linux, where rbp serves.
+    /// </summary>
+    public IDisposable RegisterUnwind() => new Rows(this);
+
+    sealed class Rows : IDisposable {
+        readonly nint table;
+
+        public Rows(Native n) {
+            if (OperatingSystem.IsWindows()) {
+                table = n.Base + n.rows;
+                Assert.True(RtlAddFunctionTable(table, (uint)n.Code.Functions.Count(f => f.Unwind is not null), n.Base) != 0, "Windows takes the unwind rows");
+            }
+        }
+
+        public void Dispose() {
+            if (table != 0) {
+                RtlDeleteFunctionTable(table);
+            }
+        }
+    }
+
+    [LibraryImport("kernel32")] private static partial byte RtlAddFunctionTable(nint rows, uint count, nint image);
+    [LibraryImport("kernel32")] private static partial byte RtlDeleteFunctionTable(nint rows);
 
     public void Dispose() => Memory.Free(Base, size);
 
