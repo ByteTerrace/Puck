@@ -44,19 +44,22 @@ public sealed class InstalledSpellingLawTests {
         using var directory = new TemporaryDirectory(prefix: "puck-silo-spelling-");
         // A stand-in for the installed CLI: it answers `silo --help` as a CLI that knows (or predates) silo does, and
         // echoes every other command line it is given.
-        var cli = directory.WriteText(name: "puck", text: ("#!/bin/sh\n" +
-            "if [ \"$2\" = --help ]; then printf '%s' \"$FIXTURE_HELP\"; exit 0; fi\n" +
-            "echo \"ran: $*\"\n"));
+        var cli = directory.WriteText(name: "puck", text: "#!/bin/sh\nif [ \"$2\" = --help ]; then printf '%s' \"$FIXTURE_HELP\"; exit 0; fi\necho \"ran: $*\"\n");
 
         if (!OperatingSystem.IsWindows()) {
-            File.SetUnixFileMode(mode: (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), path: cli);
+            File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, path: cli);
         }
 
         var start = new ProcessStartInfo(fileName: shell) { RedirectStandardError = true, RedirectStandardOutput = true, UseShellExecute = false };
 
+        // Launching Git's sh.exe directly skips the PATH setup Git performs for its hooks.
+        // The guest function needs the grep beside that shell even from an ordinary Windows terminal.
+        if (OperatingSystem.IsWindows()) {
+            start.Environment["PATH"] = $"{Path.GetDirectoryName(path: shell)}{Path.PathSeparator}{start.Environment["PATH"]}";
+        }
         start.Environment["FIXTURE_HELP"] = (knowsSilo ? SiloHelp : RootHelp);
         start.ArgumentList.Add(item: "-c");
-        start.ArgumentList.Add(item: $"{WorldHostLayout.SiloFunction(executable: cli.Replace(oldChar: '\\', newChar: '/'))}\npuck_silo status\npuck_silo request POST '/release/x' --timeout-seconds 5\n");
+        start.ArgumentList.Add(item: $"{WorldHostLayout.SiloFunction(executable: cli.Replace(newChar: '/', oldChar: '\\'))}\npuck_silo status\npuck_silo request POST '/release/x' --timeout-seconds 5\n");
         using var process = Process.Start(startInfo: start)!;
         var output = await process.StandardOutput.ReadToEndAsync(cancellationToken: TestContext.Current.CancellationToken);
         var error = await process.StandardError.ReadToEndAsync(cancellationToken: TestContext.Current.CancellationToken);

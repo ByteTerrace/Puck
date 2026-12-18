@@ -95,7 +95,7 @@ u32 n   ports               {str key, u32 kind (1 sampled in, 2 event in, 3 even
                              str source ('family.export' for an inbound port, '' for outbound)};
                              a sampled port has capacity 1 and max bytes its record's size (PLN16)
 u32 n   exports             {str key, u32 kind (1 sampled, 2 event), D record layout, u32 offset, u32 size}
-u32 n   migrations          {D from: a predecessor's arena digest (§6), program: u32 n, ops[n] (§6)}
+u32 n   migrations          {D from: a predecessor's arena digest (§3), program: u32 n, ops[n] (§6)}
 ```
 
 Lists are sorted: seats, ports and exports by key (bytewise), migrations by `from`; blocks and the code table are in
@@ -195,7 +195,7 @@ code, so a layout, constant-block, shader or frame edit stays hot there and a ti
 
 ## 7. What compose refuses
 
-The composer refuses, before anything is published, with the language's diagnostics (`lang.md`), the layout refusals
+The composer refuses, before anything is published, with the language's diagnostics (`lang.md` has those of the slice; the rest are constructs after the slice, not yet there), the layout refusals
 (`spec/layout.md`) and the budget refusals (`spec/budget.md`), and these:
 
 | Code | Text |

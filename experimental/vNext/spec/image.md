@@ -81,7 +81,7 @@ executable at once.
 ## 4. Mapped bindings
 
 A **mapped binding** is one copy of an image's text and const with one sealed binding page. A plan's code table
-(`spec/plan.md` §3) lists its mapped bindings, each an image and, for each import slot, the mapped binding and export
+(`spec/plan.md` §2) lists its mapped bindings, each an image and, for each import slot, the mapped binding and export
 ordinal it calls (or a data cell). Two instances of one image share a mapped binding only when the composer gave them
 the same entry; distinct bindings of one image are distinct copies, each charged to the code pool (`spec/budget.md`).
 
@@ -151,28 +151,10 @@ New CPU code (a changed tick) needs a new executable. v1 builds none of this.
 | `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
 | `PKM25` | `this platform cannot make code executable at run time, and plan {plan} was not linked into the executable; link it ahead of time or ship a new executable` |
 
-The stub's executable writers (`spec/release.md` §5, `bootstrap/Executables`) refuse a malformed `ExecutableImage` before
-they write a byte: the ELF writer's codes from `EXE01`, the PE writer's from `EXE40`.
-
-| Code | Text |
-|---|---|
-| `EXE40` | `the image is for {platform}, and the PE writer writes Windows and UEFI executables; write a Linux image with the ELF writer` |
-| `EXE41` | `subsystem {n} is not Windows GUI (2), Windows console (3) or EFI application (10); choose one of them` |
-| `EXE42` | `the text is empty; an executable needs the code its entry runs` |
-| `EXE43` | `the entry at text offset {offset} is not inside the text of {size} bytes; point the entry at code` |
-| `EXE44` | `fixup {i}'s displacement at text offset {at} (next instruction {next}) is not four bytes inside the text …; place the fixup on the instruction's disp32`, or `fixup {i} at text offset {at} overlaps fixup {j} at {at}; give each displacement one fixup` |
-| `EXE45` | `fixup {i} targets offset {offset} of {section} ({size} bytes); point it inside its section` (an import target is 8 times an import's index) |
-| `EXE46` | `import {i} '{library}!{symbol}' needs a library and a symbol of 1 to 255 printable ASCII characters …`, or `… repeats an earlier import; import each function once and share its slot` |
-| `EXE47` | `unwind entry {i} covers [{begin}, {end}), which is not a non-empty range inside the text … after the previous entry; sort the entries and keep them disjoint` |
-| `EXE48` | `unwind entry {i}'s UNWIND_INFO ({n} bytes) is not version 1 with no handler or chained entry and exactly its {codes} unwind codes, padded to an even count; write Microsoft's x64 UNWIND_INFO` |
-| `EXE49` | `an EFI application imports {n} functions, but UEFI loads no import table; reach the firmware through the system table its entry receives` |
-
 ## Vectors
 
 `spec/vectors/image/`: `hello` (one export, `run`, which logs "hello, puck" through `host.log` and returns 0: slice step
 1's image), `answer` (a leaf returning 42, no unwind rows) and `caller` (imports `answer` and returns its result plus 1000 through
 `call [rip + slot]` and a const). Both non-leaves have unwind rows. All three have real x86-64 code a mapper can run. Refusals cover each
 of `PKM01`–`PKM12`. Law `image/bindings` seals plan/two-bindings against its images (`Binding.Check`) and refuses a
-wrong ordinal (`PKM21`), interface (`PKM22`) and signature (`PKM23`). The PE writer's laws build their image by hand:
-`pe/run-hello` runs it on Windows, `pe/headers` and `pe/headers-efi` read the headers back, `pe/refusals` covers
-`EXE40`–`EXE49`, and `pe/defender` checks Defender's events for the emitted files.
+wrong ordinal (`PKM21`), interface (`PKM22`) and signature (`PKM23`).

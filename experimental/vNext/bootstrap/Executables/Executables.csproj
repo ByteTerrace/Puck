@@ -8,6 +8,7 @@
     </PropertyGroup>
 
     <ItemGroup>
+        <!-- Refusals (codes and texts) are the one type every vNext format refuses with. -->
         <ProjectReference Include="../Formats/Formats.csproj" />
     </ItemGroup>
 

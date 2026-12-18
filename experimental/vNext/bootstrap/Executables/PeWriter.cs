@@ -12,7 +12,7 @@ namespace Puck.Executables;
 /// exception handling. No section is writable and executable. A section with no bytes is left out. The code holds no
 /// absolute address, so the image has no base relocations and loads at any base: the flags ask for high-entropy ASLR
 /// (DYNAMIC_BASE, HIGH_ENTROPY_VA, LARGE_ADDRESS_AWARE) and NX (NX_COMPAT). Output is deterministic: no timestamp, no
-/// checksum, the same bytes for the same image. A malformed image is refused (<c>EXE</c> codes, spec/release.md §5).
+/// checksum, the same bytes for the same image. A malformed image is refused (<c>EXE40</c>-<c>EXE49</c>, spec/executables.md).
 /// </summary>
 public static class PeWriter {
     /// <summary>The preferred base of a 64-bit executable; the loader moves it, since every flag allows it.</summary>

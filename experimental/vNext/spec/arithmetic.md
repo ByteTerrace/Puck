@@ -73,7 +73,7 @@ grammar is `-?[0-9]+(\.[0-9]+)?`; `0.004` is raw 262 (`262.144` rounds down) and
 ## 3. Integers
 
 `i8 i16 i32 i64 u8 u16 u32 u64`, two's complement, with width `w`. Each arithmetic operation comes in three forms; the
-language spells them (`lang.md`), PIR names them (`spec/pir.md`):
+language will spell them (a construct after the slice, not yet in `lang.md`), PIR names them (`spec/pir.md`):
 
 | Form | Meaning |
 |---|---|
@@ -96,7 +96,7 @@ language spells them (`lang.md`), PIR names them (`spec/pir.md`):
 
 ## 4. Streams
 
-A `stream` (`spec/layout.md` §3) is a PCG32-XSH-RR generator: 16 bytes, `u64 state` then `u64 inc`, `inc` always odd.
+A `stream` (`spec/layout.md` §2) is a PCG32-XSH-RR generator: 16 bytes, `u64 state` then `u64 inc`, `inc` always odd.
 All arithmetic below is on `u64` modulo 2^64; `M = 6364136223846793005`.
 
 **Draw** (`next`, a `u32`):

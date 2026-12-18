@@ -17,7 +17,12 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
 - **Vulkan 1.3 core** with `dynamicRendering` and `synchronization2` enabled; no render passes or framebuffers.
 - Instance extensions: `VK_KHR_surface` and `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`. Device extension:
   `VK_KHR_swapchain`.
-- Optional, used when present: `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6);
+- Optional, used when present: `VK_KHR_present_id2` and `VK_KHR_present_wait2` where the surface reports them
+  (`VkSurfaceCapabilitiesPresentId2KHR`, `VkSurfaceCapabilitiesPresentWait2KHR`; the swapchain is created with
+  `PRESENT_ID_2 | PRESENT_WAIT_2`), else `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6). Only the
+  second pair's `vkWaitForPresent2KHR` may wait on a retired swapchain; `vkWaitForPresentKHR` may not
+  (`VUID-vkWaitForPresentKHR-swapchain-04997`), so with the first pair the frames still queued on a replaced swapchain
+  go unpaced;
   `VK_EXT_swapchain_maintenance1` with the instance extensions it requires (`VK_EXT_surface_maintenance1`,
   `VK_KHR_get_surface_capabilities2`; the attack on X 7 measured the validation error without them), for present
   fences and `VK_KHR_pipeline_executable_properties` (register statistics, §2). Without present timing report
@@ -30,6 +35,23 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
 - Swapchain: FIFO; format `B8G8R8A8_SRGB`, else `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`; colour space `SRGB_NONLINEAR`;
   usage `COLOR_ATTACHMENT`. Request `minImageCount + 1` images capped at a nonzero `maxImageCount`
   ([VkSwapchainCreateInfoKHR](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html)).
+- **Swapchain replacement is never the frame thread's.** The platform thread sees the resize (a `ConfigureNotify` of a
+  new size on xcb), or the frame thread sees `VK_SUBOPTIMAL_KHR` or `VK_ERROR_OUT_OF_DATE_KHR` from acquire or present,
+  and either asks a worker. The worker builds the new swapchain with `oldSwapchain`, its views and its present wait
+  semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
+  current swapchain over after that frame's pacing wait and does not touch it until the build is done; it switches to
+  the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
+  `VK_EXT_swapchain_maintenance1`'s present fences where available (each present carries one; the worker destroys
+  the old swapchain once every fence of its presents has signalled and the frame thread has waited its last present),
+  else after the timeline passes their last frame. Never `vkDeviceWaitIdle`. Measured on RADV under KWin's XWayland
+  (`design/probes-p2/wsi`): the handover takes 2.6 ms median, 3.2 ms at most; a frame boundary never misses a
+  refresh across four resizes (call-to-call 21.5 ms at most, against 31.9 ms when the frame thread rebuilt behind a
+  device wait); old swapchains retire 14 to 50 ms after the switch. Mesa's xcb WSI reports `SUBOPTIMAL` twice per
+  resize, the second time on the swapchain built for the new size, so a resize costs two builds.
+- **Minimize** under KWin's XWayland unmaps the window but keeps its surface extent, and FIFO presents keep completing
+  at the refresh rate (17.3 ms median): nothing blocks and the 100 ms timeout does not fire; minimize and restore each
+  report `SUBOPTIMAL` once. gamescope and native Wayland are untested.
+- On an xcb surface (XWayland, RADV) the formats are `B8G8R8A8_SRGB` and `B8G8R8A8_UNORM`; the first is taken.
 - One graphics queue for the slice; background work (pipeline creation, uploads) on worker threads and other queues
   where they exist. A queue is used from one thread at a time.
 - Every entry point comes from `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr`.
@@ -45,10 +67,12 @@ Every SPIR-V module the compiler emits is:
   attack on X 14 and on A 9 measured `spirv-val` refusing the omission, and lavapipe failing it).
 - **Call-free**: every function is inlined into `main` (a real `OpFunctionCall` lost the device on NVIDIA,
   `docs/upstream/nvidia-vulkan-spirv-defects.md`).
-- Free of `OpSRem` and `OpSMod` (signed remainder is wrong on NVIDIA for negative operands); an unsigned remainder is
-  used where the operands are proved non-negative, and the language refuses the rest.
-- Free of dynamically indexed `Function`-storage arrays (they spill to local memory); a local table is indexed by
-  constants only.
+- Free of `OpSRem` and `OpSMod`: in Vulkan's SPIR-V environment their result is undefined for negative operands unless
+  `VK_KHR_maintenance8` is enabled ([SPIR-V environment](https://docs.vulkan.org/spec/latest/appendices/spirvenv.html);
+  `design/shokado/report.md`). NVIDIA answering them wrongly for negative operands is how we found it. An unsigned
+  remainder is used where the operands are proved non-negative, and the language refuses the rest.
+- Free of dynamically indexed `Function`-storage arrays (they spill to local memory). Each array index must be an
+  in-range constant, including for an array inside a struct or reached through successive access chains.
 - Free of undefined behaviour the compiler can see: division by a value not proved non-zero, `OpSDiv` of `MIN / -1`,
   shifts by a count not proved in `[0, 31]`, an index not proved in range (the compiler emits a guard where it cannot
   prove one), reads of undefined values.
@@ -61,8 +85,13 @@ rules. A failure here carries the validator's message (`FRM08`).
 
 At prepare, on each device, the `gpu` module creates each pipeline on a worker and, where
 `VK_KHR_pipeline_executable_properties` exists, reads its statistics: a pipeline with a non-zero spill or scratch
-statistic is refused on that device with the statistic's name and value (`FRM02`). A register-count limit per device
-profile is open until wave 0's RADV figures (choice.md, "Open").
+statistic is refused on that device with the statistic's name and value (`FRM02`). There is no register-count limit per
+device profile: wave 0 measured the slice's shaders far below any limit (RADV NAVI33: vertex 16 VGPRs, fragment and
+compute 8, 108 SGPRs allocated, no spill or scratch, `bootstrap/Laws/GpuLaws.cs` and `design/shokado`; the 4070:
+16 registers, stack 0, `design/shokado/results/4070.txt`), so occupancy stays the driver's and a limit comes only with
+a measured pass that needs one. The statistics are named per driver: RADV reports `Spilled SGPRs`, `Spilled VGPRs`
+and `Scratch size`; NVIDIA reports `Stack Size` and a `Local Memory Size` of 68719476736 for these spill-free
+shaders, which is not a spill and must not be read as one.
 
 ## 3. Push and uniform layouts
 
@@ -148,10 +177,12 @@ A platform thread owns the window and input; the frame thread only presents (cho
 - acquire a swapchain image (it blocks there in FIFO, bounded by a 100 ms timeout: a timeout skips the frame);
 - write the frame's push bytes;
 - record the frame program's passes into a command buffer it owns and submit to the graphics queue;
-- present, and with `present_wait`, wait for frame `n - 2`'s presentation (pacing, bounded by the same timeout);
+- present, and with `present_wait`, wait for frame `n - 2`'s presentation on the swapchain it was presented to (pacing,
+  bounded by the same timeout);
+- hand the swapchain to the worker that replaces it, and take the new one at the next frame boundary (§1);
 - **poll** (never wait on) timeline semaphores, to learn which background work and which retired objects are done.
 
-It never waits on background work, creates or destroys pipelines, allocates memory, compiles, reads files, or touches
+It never waits on background work except that bounded handover, never creates or destroys swapchains or pipelines, allocates memory, compiles, reads files, or touches
 the network. It uses the newest plan whose pipelines are ready and whose present slot has a matching schema; a plan's GPU
 objects are destroyed after the timeline passes the last frame that used them. The frame records, per frame, what M7
 needs: `frame`, `present id`, the slot's `tick`, `alpha`, nanoseconds spent recording, submitting, blocked in acquire,
@@ -164,6 +195,13 @@ a successful wait for `n - 2` to that earlier present. Record `present_ns` as `n
 zero on timeout or error. This is a host observation. [vkWaitForPresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresentKHR.html)
 gives no precise pixel timestamp. For M1 report the observation for the first changed frame (accepted plan and
 slot tick at or after the switch) and mark the measurement unavailable if completion was unobserved.
+
+On an xcb surface the observation is present_wait's completion as XWayland reports it, not scan-out: under KWin's
+XWayland on RADV, `VK_EXT_present_timing` is advertised by the device but the xcb surface reports
+`presentTimingSupported = false`, and the wait returns about three refreshes after the present call with four images
+(49.8 ms median at 60 Hz, `design/probes-p2/wsi`). The slice stays on xcb. **Door, after the slice:**
+`VK_KHR_wayland_surface` with `VK_EXT_present_timing`'s `IMAGE_FIRST_PIXEL_OUT` stage, which the same GPU's Wayland
+surface reports, gives Linux scan-out timestamps.
 
 ## Refusals
 

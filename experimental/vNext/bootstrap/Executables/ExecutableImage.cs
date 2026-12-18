@@ -20,10 +20,23 @@ public sealed record Rel32Fixup(uint At, uint NextInstruction, FixupTarget Targe
 /// (Microsoft's x64 exception handling); the PE writer emits <c>.pdata</c> and <c>.xdata</c> from these, the ELF writer
 /// ignores them.</summary>
 public sealed record UnwindEntry(uint Begin, uint End, ReadOnlyMemory<byte> UnwindInfo);
+/// <summary>How a function keeps its frame under the Puck ABI (spec/abi.md §1), so unwinders (gdb, perf, libgcc) walk
+/// through it. <see cref="Rbp"/>: it begins <c>push rbp; mov rbp, rsp</c> (4 bytes) and keeps <c>rbp</c> as its frame
+/// pointer, the rule for every function that calls or allocates a frame. <see cref="Leaf"/>: it never moves <c>rsp</c>,
+/// so the return address stays at <c>[rsp]</c>. <see cref="Entry"/>: the process entry, which nothing returns into, so
+/// unwinding stops there.</summary>
+public enum FrameKind { Rbp, Leaf, Entry }
+/// <summary>A named function of the code, <c>[Offset, Offset + Size)</c> in <see cref="ExecutableImage.Text"/>, with its
+/// frame. For an <see cref="FrameKind.Rbp"/> frame, <paramref name="Epilogues"/> lists the offset, from the function's
+/// start, of each <c>ret</c> reached after <c>rbp</c> is restored (<c>pop rbp</c> or <c>leave</c>), where the frame is
+/// rsp-based again. The ELF writer turns symbols into <c>.symtab</c> and <c>.eh_frame</c> call-frame information;
+/// the PE writer may ignore them (its unwind data is <see cref="UnwindEntry"/>).</summary>
+public sealed record ExecutableSymbol(string Name, uint Offset, uint Size, FrameKind Frame = FrameKind.Rbp, IReadOnlyList<uint>? Epilogues = null);
 /// <summary>Everything an executable writer needs, produced by the compiler for the stub. Code is read and executed,
 /// read-only data read, data read and written; no section is ever writable and executable at once. The writer owns
 /// headers, section placement, import tables and their relocations, and every security flag (ASLR, NX, RELRO, bind
-/// now); the compiler owns the bytes inside the three sections.</summary>
+/// now); the compiler owns the bytes inside the three sections. <c>Symbols</c> is optional: with none, an executable
+/// still runs, but debuggers and profilers see only addresses.</summary>
 public sealed record ExecutableImage(
     ExecutablePlatform Platform,
     ReadOnlyMemory<byte> Text,
@@ -33,4 +46,5 @@ public sealed record ExecutableImage(
     IReadOnlyList<Rel32Fixup> Fixups,
     uint EntryOffset,
     IReadOnlyList<UnwindEntry> Unwind,
-    PeSubsystem Subsystem = PeSubsystem.WindowsConsole);
+    PeSubsystem Subsystem = PeSubsystem.WindowsConsole,
+    IReadOnlyList<ExecutableSymbol>? Symbols = null);
