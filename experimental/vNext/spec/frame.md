@@ -20,12 +20,16 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
 - Optional, used when present: `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6);
   `VK_EXT_swapchain_maintenance1` with the instance extensions it requires (`VK_EXT_surface_maintenance1`,
   `VK_KHR_get_surface_capabilities2`; the attack on X 7 measured the validation error without them), for present
-  fences; `VK_KHR_pipeline_executable_properties` (register statistics, §2). Their absence changes no frame's result:
-  without present fences the `gpu` module retires a swapchain image's semaphore after the frame two later has been
-  acquired; without present timing it reports `present_ns = 0`. `VK_GOOGLE_display_timing` is not used (it is absent on
-  NVIDIA Windows).
+  fences and `VK_KHR_pipeline_executable_properties` (register statistics, §2). Without present timing report
+  `present_ns = 0`. `VK_GOOGLE_display_timing` is absent on NVIDIA Windows.
+- Use one present wait semaphore per swapchain image. Reuse it only after the image's present fence signals or
+  after acquiring **that same image** and waiting on the acquire semaphore or fence. The rendering submission
+  can perform that wait. Acquiring images 1 and 2 after presenting image 0 gives no such evidence about image 0.
+  Retain outstanding presentation resources through swapchain replacement until their presentation use completes.
+  See the [Vulkan Guide on semaphore reuse](https://docs.vulkan.org/guide/latest/swapchain_semaphore_reuse.html).
 - Swapchain: FIFO; format `B8G8R8A8_SRGB`, else `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`; colour space `SRGB_NONLINEAR`;
-  usage `COLOR_ATTACHMENT`; at least `minImageCount + 1` images.
+  usage `COLOR_ATTACHMENT`. Request `minImageCount + 1` images capped at a nonzero `maxImageCount`
+  ([VkSwapchainCreateInfoKHR](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html)).
 - One graphics queue for the slice; background work (pipeline creation, uploads) on worker threads and other queues
   where they exist. A queue is used from one thread at a time.
 - Every entry point comes from `vkGetInstanceProcAddr` / `vkGetDeviceProcAddr`.
@@ -142,9 +146,11 @@ blocked in present or its wait.
 
 ## 6. Present timing
 
-With `VK_KHR_present_id` and `VK_KHR_present_wait`, each present carries `present id = frame number`, and the frame
-thread's wait on frame `n - 2` gives the time it was presented: `present_ns`, the `now_ns` after the wait returns. M1's
-"changed pixels" is the first frame whose present slot is at or after the switch tick and whose `present_ns` is known.
+With `VK_KHR_present_id` and `VK_KHR_present_wait`, number submitted presents from 1 per swapchain. Attribute
+a successful wait for `n - 2` to that earlier present. Record `present_ns` as `now_ns` at that observation,
+zero on timeout or error. This is a host observation. [vkWaitForPresentKHR](https://docs.vulkan.org/refpages/latest/refpages/source/vkWaitForPresentKHR.html)
+gives no precise pixel timestamp. For M1 report the observation for the first changed frame (accepted plan and
+slot tick at or after the switch) and mark the measurement unavailable if completion was unobserved.
 
 ## Refusals
 
