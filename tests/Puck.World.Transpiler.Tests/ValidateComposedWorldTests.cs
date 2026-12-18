@@ -111,7 +111,7 @@ public sealed class ValidateComposedWorldTests : IDisposable {
             sourcePath: rootPath
         );
 
-        Assert.Same(expected: root, actual: result);
+        Assert.Same(expected: root, actual: result?.Tree);
         Assert.False(condition: diagnostics.HasErrors);
     }
     [Fact]
