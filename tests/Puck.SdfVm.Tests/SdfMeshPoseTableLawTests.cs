@@ -12,8 +12,8 @@ namespace Puck.SdfVm.Tests;
 public sealed class SdfMeshPoseTableLawTests : SdfWorldPassesTestBase {
     // The pose table's header words (SdfWorldTables.PoseHeaderWords): the job count and the word the jobs start at.
     private const int HeaderWords = 2;
-    private const int SkinnedDraws = 48;
     private const int Frames = 24;
+    private const int SkinnedDraws = 48;
 
     [Fact]
     public void RewritingEveryRowWordLeavesTheSetRowsAsLaid() {
@@ -22,11 +22,11 @@ public sealed class SdfMeshPoseTableLawTests : SdfWorldPassesTestBase {
 
         rig.SourceFrame = rig.SourceFrame with { MeshDraws = drawn };
         rig.Produce();
-        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [.. drawn, .. Enumerable.Range(start: 0, count: SkinnedDraws).Select(selector: Skinned)] };
+        rig.SourceFrame = rig.SourceFrame with { MeshDraws = [.. drawn, .. Enumerable.Range(count: SkinnedDraws, start: 0).Select(selector: Skinned)] };
 
         // One view with no overlay lays one set row: no overlay slots and the first place, all zero.
         var header = SdfWorldTables.MinimumDrawCapacity;
-        var setWord = (header + HeaderWords + SdfMeshPosed.FlowWords);
+        var setWord = ((header + HeaderWords) + SdfMeshPosed.FlowWords);
         var read = 0;
 
         for (var frame = 0; (frame < Frames); frame++) {
@@ -36,8 +36,8 @@ public sealed class SdfMeshPoseTableLawTests : SdfWorldPassesTestBase {
                 var words = MemoryMarshal.Cast<byte, uint>(span: rig.Gpu.Memory(bufferHandle: table.Handle).AsSpan());
 
                 Assert.True(condition: (words.Length >= (setWord + 4)), userMessage: $"The pose table holds {words.Length} words, short of its set row at {setWord}.");
-                Assert.True(condition: words.Slice(start: setWord, length: 4).SequenceEqual(other: [0u, 0u, 0u, 0u]),
-                    userMessage: $"Frame {frame}: the set row reads {words[setWord]:x},{words[setWord + 1]:x},{words[setWord + 2]:x},{words[setWord + 3]:x}, not the overlay and first place laid.");
+                Assert.True(condition: words.Slice(length: 4, start: setWord).SequenceEqual(other: [0u, 0u, 0u, 0u]),
+                    userMessage: $"Frame {frame}: the set row reads {words[setWord]:x},{words[(setWord + 1)]:x},{words[(setWord + 2)]:x},{words[(setWord + 3)]:x}, not the overlay and first place laid.");
                 read++;
             }
         }

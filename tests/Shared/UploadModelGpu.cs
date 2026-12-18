@@ -201,9 +201,11 @@ internal sealed class UploadModelGpu :
     /// <param name="bufferHandle">The buffer's handle.</param>
     /// <returns>The buffer's current contents.</returns>
     public byte[] Memory(nint bufferHandle) => m_buffers[bufferHandle].Memory;
+
     /// <summary>Gets every live buffer's handle, the part of its name and its size, so a law can find a table by name.</summary>
     public IReadOnlyList<(nint Handle, string? Part, ulong SizeBytes, bool HostVisible)> Buffers =>
         [.. m_buffers.Values.Select(selector: static buffer => (buffer.BufferHandle, buffer.Part, buffer.SizeBytes, buffer.HostVisible))];
+
     /// <summary>Gets the host-visible bytes written since the last <see cref="ResetTallies"/>, per buffer size, for
     /// every storage buffer that received any; uniform blocks are <see cref="BlockBytes"/>'s.</summary>
     /// <returns>Each written buffer's size and the bytes written to it.</returns>
