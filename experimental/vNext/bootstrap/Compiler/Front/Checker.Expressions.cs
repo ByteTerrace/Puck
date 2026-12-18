@@ -371,8 +371,13 @@ public sealed partial class Checker {
             }
             var i = r.Find(name);
             if (i < 0) {
-                var near = Nearest.To(name, r.Members.Select(m => m.Name)) ?? r.Members[0].Name;
-                return Bad("N010", span, $"{r.Name} has no member '{name}'; it has {string.Join(", ", r.Members.Select(m => m.Name))}", Replace(span, near));
+                var names = r.Members.Select(m => m.Name).ToList();
+                if (r == Ty.Stick) {
+                    names.Add("dir");
+                }
+                var near = Nearest.To(name, names);
+                return Bad("N010", span, $"{r.Name} has no member '{name}'; it has {string.Join(", ", names)}",
+                    near is not null ? Replace(span, near) : names.Count > 0 ? Stand(span, names[0]) : Stand(all, "0"));
             }
             var leaf = r.Members.Take(i).Sum(m => m.Type.Leaves.Count());
             var type = r.Members[i].Type;
@@ -648,7 +653,7 @@ public sealed partial class Checker {
         }
         if (op is Arith.Div or Arith.Rem && !b.Range.ExcludesZero) {
             return Bad("R002", right, "this divisor is not proved non-zero; guard the division, or give zero a meaning", // A condition proves a name non-zero, but nothing about evaluating an expression a second time.
-                Replace(right, type.Type.IsVector && tb.IsVector ? Nonzero(tb) : b is Read ? $"(if {Text(right)} == 0 then 1 else {Text(right)})" : $"max({Text(right)}, 1)"));
+                tb.IsVector ? Stand(right, Nonzero(tb)) : b is Read ? Replace(right, $"(if {Text(right)} == 0 then 1 else {Text(right)})") : Stand(right, $"max({Text(right)}, 1)"));
         }
         return t.IsFixed ? FixedArithmetic(op, type, a, b) : IntegerArithmetic(op, type, a, b, left, right, all, mode);
     }
