@@ -47,7 +47,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
                 if ((m_pending is not null) || ((m_turn is null) && (run.Cli == AgentCli.Codex))) { continue; }
                 var (number, text) = mail.Waiting().FirstOrDefault();
                 if (text is null) { continue; }
-                text = mail.Compose(run: run, message: text);
+                text = mail.Compose(message: text, run: run);
                 m_number = number;
                 if (run.Cli == AgentCli.Codex) {
                     var args = Parameters(text: text);
@@ -129,11 +129,11 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
     private bool Acknowledges(JsonElement reply) {
         if (m_pending is null) { return false; }
         if (run.Cli == AgentCli.Claude) {
-            return reply.TryGetProperty(propertyName: "uuid", value: out var uuid) && (uuid.ValueKind == JsonValueKind.String) && (uuid.GetString() == m_pending);
+            return (reply.TryGetProperty(propertyName: "uuid", value: out var uuid) && (uuid.ValueKind == JsonValueKind.String) && (uuid.GetString() == m_pending));
         }
-        return reply.TryGetProperty(propertyName: "id", value: out var id) && (id.ValueKind == JsonValueKind.Number) && id.TryGetInt32(value: out var serial) && (serial == m_serial)
+        return (reply.TryGetProperty(propertyName: "id", value: out var id) && (id.ValueKind == JsonValueKind.Number) && id.TryGetInt32(value: out var serial) && (serial == m_serial)
             && reply.TryGetProperty(propertyName: "result", value: out var result) && (result.ValueKind == JsonValueKind.Object)
-            && result.TryGetProperty(propertyName: "turnId", value: out var turn) && (turn.ValueKind == JsonValueKind.String) && (turn.GetString() == m_pending);
+            && result.TryGetProperty(propertyName: "turnId", value: out var turn) && (turn.ValueKind == JsonValueKind.String) && (turn.GetString() == m_pending));
     }
     private void Acknowledge() {
         mail.Delivered(number: m_number);

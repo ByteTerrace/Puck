@@ -7,8 +7,7 @@ namespace Puck.Cli.Agents;
 internal sealed class AgentMail(AgentRunStore store, string id, int turn) {
     private string PathOf(int number) => store.FileOf(id: id, name: $"turn-{turn}.message-{number}.md");
 
-    internal string Compose(AgentRunRecord run, string message) => AgentMission.Read(store: store, run: run).Compose(run: run, message: message);
-
+    internal string Compose(AgentRunRecord run, string message) => AgentMission.Read(run: run, store: store).Compose(message: message, run: run);
     internal void Enqueue(string text) {
         var number = 1;
 

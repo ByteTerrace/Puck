@@ -11,11 +11,11 @@ public sealed class FastGateLawTests {
             new GateStep(Name: "format", Kind: GateStepKind.Puck, Arguments: ["format"], Sources: true),
             new GateStep(Name: "docs", Kind: GateStepKind.DocsCheck, Arguments: ["docs", "check"]),
         ]).ToArray();
-        Assert.Equal(["build Puck.Cli.Tests", "build Puck.Mcp.Tests", "suites", "format", "docs"], plan.Select(selector: static step => step.Name));
-        Assert.Equal(["Puck.Cli.Tests", "Puck.Mcp.Tests"], plan[2].Arguments);
-        Assert.Equal(GatePlan.SuiteArguments(suite: "Puck.Cli.Tests")[2], plan[0].Arguments[1]);
-    }
 
+        Assert.Equal(expected: ["build Puck.Cli.Tests", "build Puck.Mcp.Tests", "suites", "format", "docs"], actual: plan.Select(selector: static step => step.Name));
+        Assert.Equal(expectedSpan: ["Puck.Cli.Tests", "Puck.Mcp.Tests"], actualArray: plan[2].Arguments);
+        Assert.Equal(expected: GatePlan.SuiteArguments(suite: "Puck.Cli.Tests")[2], actual: plan[0].Arguments[1]);
+    }
     [Fact]
     public void The_fast_gate_takes_the_same_change_and_job_bound() {
         Assert.Empty(collection: CliRoot.UsageErrors(result: SuiteRoot.Create().Parse(args: ["gate", "--merge-base", "HEAD", "--suite-jobs", "1", "--fast"])));

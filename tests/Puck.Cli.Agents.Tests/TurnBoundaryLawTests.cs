@@ -139,9 +139,11 @@ public sealed class TurnBoundaryLawTests {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
         var runs = Open(scratch: scratch);
+
         checkout.Write(name: "file", text: "before");
         var head = checkout.Commit(message: "base");
         var request = new AgentStartRequest(Cli: "claude", Id: "lane", Prompt: "go", Worktree: checkout.Root, Obligations: ["a", "b", "c", "d", "e"]);
+
         StandInLauncher.Status(answer: await runs.StartAsync(request: request, cancellationToken: Token));
         var message = $"PUCK a passed {head} parser test\nPUCK b blocked no device\nPUCK c failed fixture\nPUCK d passed stale test\nPUCK converged";
         var reading = AgentTurnReading.Empty with { Finished = true, Succeeded = true, Message = message };
@@ -149,13 +151,13 @@ public sealed class TurnBoundaryLawTests {
         scratch.Beat(id: "lane", turn: 1, at: DateTimeOffset.UtcNow, reading: reading);
         scratch.End(id: "lane", turn: 1, reason: AgentEndReason.Exited, exitCode: 0, endCommit: head);
         var status = await runs.StatusAsync(id: "lane", cancellationToken: Token);
-        Assert.Equal(["passed", "blocked", "failed", "unverified", "unverified"], status!.Obligations!.Select(selector: static row => row.State));
-        checkout.Write(name: "file", text: "later");
-        Assert.Equal("unverified", (await runs.StatusAsync(id: "lane", cancellationToken: Token))!.Obligations![0].State);
-        checkout.Commit(message: "next");
-        Assert.Equal("unverified", (await runs.StatusAsync(id: "lane", cancellationToken: Token))!.Obligations![0].State);
-    }
 
+        Assert.Equal(expected: ["passed", "blocked", "failed", "unverified", "unverified"], actual: status!.Obligations!.Select(selector: static row => row.State));
+        checkout.Write(name: "file", text: "later");
+        Assert.Equal(expected: "unverified", actual: (await runs.StatusAsync(id: "lane", cancellationToken: Token))!.Obligations![0].State);
+        checkout.Commit(message: "next");
+        Assert.Equal(expected: "unverified", actual: (await runs.StatusAsync(id: "lane", cancellationToken: Token))!.Obligations![0].State);
+    }
     [Fact]
     public void Outcomes_have_distinct_exit_codes() {
         string[] reasons = ["ended", "converged", "max-legs", "stopped", "checks-failed", "failed"];

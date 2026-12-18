@@ -173,7 +173,7 @@ public static class AgentSupervisor {
                 prompt = await File.ReadAllTextAsync(path: store.PromptOf(id: id, turn: turn)).ConfigureAwait(continueOnCapturedContext: false);
                 executable = ChildProcess.FindExecutable(name: cli.Name);
                 arguments = cli.TurnArguments(launch: new AgentTurnLaunch(Effort: run.Effort, Extra: run.Extra, Model: run.Model, Session: launch.Session, Worktree: run.Worktree));
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)) {
                 return NotStarted(detail: exception.Message);
             }
             Process process;

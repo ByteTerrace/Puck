@@ -652,8 +652,7 @@ That turn passes unfinished work to a different CLI even without a commit,
 and holds for the same CLI. A next leg refused before it starts holds the
 request as `not-started`. This includes a queued name taken by another run.
 A leg whose supervisor never starts reads `failed`
-and holds its own plan leg. The next session gets the first prompt of the first
-leg, the previous leg's message and state, commits so far and the optional note,
+and holds its own plan leg. The next session gets the current goal and constraints, the previous leg's message and state, commits so far and the optional note,
 with its own run id and what its CLI's environment needs.
 After an uncertain outcome, check `puck_agent_status` on the source id.
 
