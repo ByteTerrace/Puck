@@ -41,7 +41,7 @@ at the top of the file.
 | `frame/` | bytes | `frame.md` §4 | `frame/<case>` |
 | `budget` | (laws) | `budget.md` §3 | `budget/need` |
 | `input/` | bytes | `input.md` §2, §5 | `input/<case>` |
-| `chain/` | generated table | `input.md` §3 | `chain/slice-trace` (600 ticks across a switch), `chain/plan-in-chain` |
+| `chain/` | bytes and generated table | `input.md` §3 | `chain/first`, `chain/refuse-gap`, `chain/slice-trace` (600 ticks across a switch), `chain/plan-in-chain` |
 | `lease/`, `checkpoint/`, `prepare/` | bytes | `input.md` §4, §6 | `<dir>/<case>` |
 | `report/` | text | `input.md` §6 | `report/<case>` |
 | `release/` | text | `release.md`, `channel.md` §5 | `release/<case>`, `release/accept`, `release/selector` |
@@ -53,3 +53,6 @@ Vectors), checked by `release/signatures`. Reports and signing inputs (leases, p
 signatures of zeros: their signers are node keys, and no vector holds one.
 
 `bootstrap/Pir/fixtures` holds PIR text (`pir.md` §7): laws `pir/<fixture>`, `pir/refuse-<fixture>`, `pir/tick-runs`.
+
+The [independent probes](../../design/probes-spec/README.md) compare decoded PKM and TickInput fields and
+refusals and follow `input/slice-spin` through migration, tick, chain, state and present bytes.

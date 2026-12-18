@@ -1,0 +1,3 @@
+meaning: truncated checkpoint
+defect: snapshot hash lacks its last byte
+expect: refuse INP01

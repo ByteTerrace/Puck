@@ -36,8 +36,9 @@ u16  n, events[n]            {u16 port, D sender world, u64 seq, u32 length, byt
 u16  n, acks[n]              {u16 port, u64 floor}: sorted by port, unique; event outbound ports only
 ```
 
-Seat and port numbers index the plan's sorted `seats` and `ports` (`spec/plan.md` §2) of the plan tick `t` runs under:
-the switch's plan when there is one. Nothing in a `TickInput` names a plan by index: a switch names the plan by its full
+Validate each command and sample against its layout descriptor before copying it (layout.md §8, `INP14`).
+Seat and port numbers index the sorted `seats` and `ports` (`spec/plan.md` §2) of the proposed plan on a switch,
+even if its migration later refuses (§6), and of the running plan otherwise. A switch names the plan by its full
 hash, and the chain names the plan of every tick (the attack on C 1's two readings of index 1 cannot arise).
 
 ## 3. The chain
@@ -46,6 +47,9 @@ hash, and the chain names the plan of every tick (the attack on C 1's two readin
 chain_0 = SHA-256(tag("puck.chain.genesis.v1") ‖ world[32] ‖ genesis plan[32])
 chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ plan_t[32] ‖ u32 n ‖ TickInput_t[n])
 ```
+
+Use the expected successor of the previous tick as `t`. Before hashing, check that the canonical input starts
+with this same nonzero tick (`INP11`, vectors `chain/first` and `chain/refuse-gap`).
 
 `plan_t` is the plan that computed tick `t`: the switch's plan when its migration succeeded, the running plan when the
 migration refused (§6). `epoch` is the lease epoch under which the authority sealed `t`. Authority metadata (epoch,
@@ -63,7 +67,7 @@ checkpoint  = tag("puck.checkpoint.v1") ‖ world[32] ‖ u32 epoch ‖ u64 tick
 
 - The **lease** at epoch 0 is signed by the owner key, with `from tick = 1`, checkpoint and previous lease zero. Epoch
   `e + 1` is signed by the holder of epoch `e`. Its signature is Ed25519 (RFC 8032) by `signer` over the lease body's
-  exact bytes; P3 implements it, and the vectors here give the signing input only. A lease's name is the SHA-256 of its
+  exact bytes. P3 implements it. A lease's name is the SHA-256 of its
   bytes, which the next lease's `previous lease` names.
 - A **checkpoint** is a product: the chain, plan and state hash after `tick`, and `snapshot`, the hash of the arena's raw
   bytes (a product too). Pending events, acknowledgement floors and routes are in the arena, so the checkpoint carries
@@ -115,7 +119,9 @@ under:
 1. **Clear** every seat's command and every inbound event port's `count` and entries.
 2. **Routes:** set the port's world. An inbound port whose source changes resets its `floor` to 0. An outbound port may
    change destination only with nothing pending (`acked = next seq - 1`, else `INP15`); it then resets `next seq` to 1
-   and `acked` to 0, so the new pair starts at seq 1 on both sides.
+   and `acked` to 0, so the new pair starts at seq 1 on both sides. Repeating the current route changes nothing.
+   Acknowledgements and deliveries are checked against this post-route state. An unbound source accepts no events.
+   Sequence numbers never wrap to zero. With `next seq = 2^64 − 1`, refuse emission until a new route is established.
 3. **Commands:** each into its seat.
 4. **Samples:** `sender world`, `sender tick` and the record bytes into the port.
 5. **Events:** each port's events, in seq order, into its entries; `count` and `floor` follow.
@@ -177,6 +183,9 @@ signature <128 hex>              Ed25519 by the node over every byte above this 
 ```
 
 ASCII, LF line endings, exactly these lines in this order, decimals without leading zeros, hex lowercase.
+The refusal reason is one or more printable ASCII bytes (0x20–0x7e). Use the diagnostic code and an ASCII
+description when the local detail contains other characters. Check the wire alphabet before decoding text
+so replacement characters cannot change the bytes being verified (`INP12`).
 
 ## Refusals
 
@@ -202,8 +211,16 @@ ASCII, LF line endings, exactly these lines in this order, decimals without lead
 ## Vectors
 
 `spec/vectors/input/`: the slice's first ticks (the empty input; a full-right stick; a stick with buttons), a tick with
-a switch, a tick with every record kind against a plan with ports, and refusals for `INP01`–`INP10`.
+a switch, a tick with every record kind against a plan with ports, rebinding, and refusals for `INP01`–`INP10`
+and `INP14`–`INP16`. In these vectors `in.port-state` gives `port:floor-or-acked:next-seq` before routes,
+and `in.peer` is the initial peer on those ports. Supply these as `EventState` to `TickInput.Check`.
+Omitting the callback checks only plan and value constraints. The scheduler must supply it before delivery.
 `spec/vectors/chain/slice-trace.txt`: the slice's golden trace, genesis then 600 ticks with each `TickInput`, chain and
 state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
 attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
-`checkpoint/`, `prepare/` and `report/` give the signing input of each, Ed25519 left to P3's laws.
+`prepare/` and `report/` give signing inputs, Ed25519 left to P3's laws. `checkpoint/slice` binds the chain and
+state at tick 300 to the raw arena in `state/slice-tick300`. The transfer example branches here, with a successor
+lease from tick 301. The main trace keeps epoch 0. Short lease and checkpoint records give `INP01`.
+`lease/genesis` and `prepare/ready-signed` carry the complete records (`in.record: signed`) with 64 zero bytes
+in each signature slot. `prepare/refuse-signature-length` ends one byte early (`INP01`). P3 replaces these
+placeholders in signing tests and recomputes successor links after signing.

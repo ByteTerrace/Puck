@@ -30,6 +30,10 @@
         <Deterministic>true</Deterministic>
         <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
         <EnableSourceLink>false</EnableSourceLink>
+        <!-- The SDK otherwise embeds different documents in the PDB for a checkout and an export.
+             The PDB checksum is part of the DLL, even with a fixed PathMap. -->
+        <EnableSourceControlManagerQueries>false</EnableSourceControlManagerQueries>
+        <EmbedUntrackedSources>false</EmbedUntrackedSources>
         <PathMap>$(VNextRoot)=/vnext/</PathMap>
         <!-- No NuGet packages at all (Directory.Build.targets refuses any). Restore still runs and finds nothing to
              fetch; nuget.config beside this file lists no source, so a package could not be fetched even by accident. -->

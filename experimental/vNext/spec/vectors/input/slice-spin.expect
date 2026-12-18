@@ -1,0 +1,7 @@
+meaning: branch after slice-right: switch at tick 2 to the added spin field, then apply slice-buttons
+expect: accept
+sha256: 60d73501ede0336486ca6be3111778e6a9139b4af7d776c58b8851447fa66d09
+in.plan: slice-spin
+tick: 2
+switch: 87f821cb492da89c52b2ae88140688316fafbc25670044c7ee9062d36b6411fc
+records: routes 0 commands 1 samples 0 events 0 acks 0

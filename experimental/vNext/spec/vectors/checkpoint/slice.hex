@@ -1,14 +1,14 @@
-# a checkpoint of the slice (stand-in chain and state values): the product a lease names
+# the trace at tick 300, naming state/slice-tick300
 # 191 bytes; the comment after each line is the offset of its first byte
 70 75 63 6b 2e 63 68 65 63 6b 70 6f 69 6e 74 2e # 0000
 76 31 00 6a df fd c8 0f da 66 42 04 46 41 1d 65 # 0010
 3c cf dd e1 0a 06 59 86 41 fe 53 60 64 76 64 46 # 0020
-87 3f 61 00 00 00 00 2c 01 00 00 00 00 00 00 a4 # 0030
-ee 00 f3 a1 2c 81 52 e9 5d 8d d9 55 4a 32 41 6a # 0040
-c7 6d 59 74 cd 42 12 31 bf 25 10 3f dc fa e4 67 # 0050
+87 3f 61 00 00 00 00 2c 01 00 00 00 00 00 00 08 # 0030
+14 71 3e 9f 2e f4 d5 a3 60 37 ef 23 d8 50 41 45 # 0040
+96 b5 0c 79 db 08 2f 00 78 28 08 ef de 42 60 67 # 0050
 fc 35 c1 e2 d4 bd f5 65 32 46 7c 27 ac 78 d6 31 # 0060
-8d 02 de b7 17 64 d1 be d0 74 4c fd fa 5e b7 73 # 0070
-dc b6 4e 3c ef 33 3d ee 02 e8 6e f8 77 a8 e2 92 # 0080
-f0 8e aa e9 d3 e8 af 77 ea 83 72 ed d9 2e 86 ad # 0090
-7f ac b2 58 6f c6 e9 66 c0 04 d7 d1 d1 6b 02 4f # 00a0
-58 05 ff 7c b4 7c 7a 85 da bd 8b 48 89 2c a7    # 00b0
+8d 02 de b7 17 64 d1 be d0 74 4c fd fa 5e b7 b4 # 0070
+da 9c 9d ce 12 06 f1 89 db a9 bf e1 db 5c 5d 4e # 0080
+1a 59 89 7e 14 34 32 3f 29 4b 4d d8 43 1c 2f 98 # 0090
+e6 67 c9 04 06 b5 a9 7c 58 a0 0c 75 df 48 fe 1f # 00a0
+63 02 82 61 a7 98 a1 72 f6 9c 15 4a f2 fd b6    # 00b0
