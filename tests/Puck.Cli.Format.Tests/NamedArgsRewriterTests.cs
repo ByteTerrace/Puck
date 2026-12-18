@@ -29,7 +29,7 @@ public sealed class NamedArgsRewriterTests {
         .Select(selector: static path => MetadataReference.CreateFromFile(path: path))
         .ToArray<MetadataReference>();
 
-    private static string Rewrite(string body) {
+    private static string Rewrite(string body, string? syntacticPass = null) {
         var tree = CSharpSyntaxTree.ParseText(text: (Receiver + body));
         var compilation = CSharpCompilation.Create(
             assemblyName: "Sample",
@@ -39,6 +39,14 @@ public sealed class NamedArgsRewriterTests {
         );
 
         Assert.Empty(collection: compilation.GetDiagnostics().Where(predicate: static diagnostic => (diagnostic.Severity == DiagnosticSeverity.Error)));
+
+        if (syntacticPass is not null) {
+            var pass = FormatPasses.All.Single(predicate: candidate => (candidate.Name == syntacticPass));
+            var merged = CSharpSyntaxTree.ParseText(text: pass.Apply(node: tree.GetRoot()).ToFullString());
+
+            compilation = compilation.ReplaceSyntaxTree(newTree: merged, oldTree: tree);
+            tree = merged;
+        }
 
         var rewritten = new NamedArgsRewriter(model: compilation.GetSemanticModel(syntaxTree: tree)).Visit(node: tree.GetRoot())!.ToFullString();
         var formatted = CSharpSyntaxTree.ParseText(text: rewritten);
@@ -67,6 +75,19 @@ public sealed class NamedArgsRewriterTests {
             actualString: rewritten,
             expectedSubstring: named
         );
+    }
+    [Fact]
+    public void AChainOfInterpolationsRemainsAHandlerConversion() {
+        var rewritten = Rewrite(body: """
+            internal static class Use {
+                private const string Label = "co" + "unt";
+                public static string Run(System.IFormatProvider culture, int count) =>
+                    string.Create(culture, $"{Label}" + $"={count}" + $"!");
+            }
+            """, syntacticPass: "string-merge");
+
+        Assert.Contains(actualString: rewritten, expectedSubstring: """Label = "count";""");
+        Assert.Contains(actualString: rewritten, expectedSubstring: """string.Create(provider: culture, handler: $"{Label}" + $"={count}" + $"!")""");
     }
     [Fact]
     public void AHandlerFollowsItsForwardedArgumentEvenWhenAlreadyNamed() {
