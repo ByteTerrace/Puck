@@ -211,7 +211,7 @@ public sealed partial class Checker {
 
     /// <summary>An expression's type, learned without reporting or recording anything.</summary>
     Ty Probe(Syntax s) {
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous) { where = where, flow = flow.Clone(), wrapping = wrapping };
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, broken) { where = where, flow = flow.Clone(), wrapping = wrapping };
         foreach (var (k, v) in declared) { quiet.declared[k] = v; }
         foreach (var (k, v) in records) { quiet.records[k] = v; }
         foreach (var (k, v) in constants) { quiet.constants[k] = v; }

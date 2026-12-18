@@ -77,7 +77,7 @@ public sealed class Session {
                 break;
             }
             var d = new Diagnostics();
-            if (Module(modules[name], name, worlds, products, d, stages, broken, rebuilt) is { } p) {
+            if (Module(modules[name], name, worlds, products, d, stages, broken, rebuilt, [.. modules.Keys.Where(m => !products.ContainsKey(m))]) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             } else if (!checking && !broken && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
@@ -140,7 +140,7 @@ public sealed class Session {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Diagnostics d, Stages stages, bool broken, List<string> rebuilt) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Diagnostics d, Stages stages, bool broken, List<string> rebuilt, IReadOnlyCollection<string> failed) {
         var source = syntax.Tree.Source;
         var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name)).Select(i => i.Name).Distinct().ToDictionary(i => i, i => products[i].Interface, StringComparer.Ordinal);
         var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
@@ -161,7 +161,7 @@ public sealed class Session {
         if (built.TryGetValue(full, out var known)) {
             return Placed(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, failed));
         if (d.Any || broken) {
             return null;
         }

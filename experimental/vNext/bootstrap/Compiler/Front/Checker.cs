@@ -15,6 +15,8 @@ public sealed partial class Checker {
     readonly Source source;
     readonly ModuleSymbol module;
     readonly IReadOnlyDictionary<string, ModuleInterface> imports;
+    /// <summary>The modules these sources have that did not check: an import of one is left unsaid, since its own errors are told.</summary>
+    readonly IReadOnlyCollection<string> broken;
     readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal);
     readonly Dictionary<string, Ty.Record> records = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick };
     readonly Dictionary<string, Syntax> constants = new(StringComparer.Ordinal);
@@ -28,9 +30,10 @@ public sealed partial class Checker {
     FunctionSymbol current;
     Flow flow = new();
 
-    Checker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous) {
+    Checker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous, IReadOnlyCollection<string>? broken = null) {
         this.diagnostics = diagnostics;
         this.imports = imports;
+        this.broken = broken ?? [];
         source = syntax.Tree.Source;
         module = new ModuleSymbol(NameOf(syntax, 1) ?? "Main", syntax) { Previous = previous };
         current = new FunctionSymbol("", syntax);
@@ -40,8 +43,8 @@ public sealed partial class Checker {
     /// Checks a module. <paramref name="previous"/> is the state layout <c>old</c> names; without one, what
     /// <c>migrate</c> reads of it has no known type and goes unchecked, and the module cannot be built.
     /// </summary>
-    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null) {
-        var c = new Checker(syntax, diagnostics, imports, previous);
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null, IReadOnlyCollection<string>? broken = null) {
+        var c = new Checker(syntax, diagnostics, imports, previous, broken);
         c.Module();
         return c.module;
     }
@@ -109,7 +112,7 @@ public sealed partial class Checker {
         Token? Name(int nth) => s.Token(TokenKind.Name, nth);
         switch (s.Kind) {
             case SyntaxKind.Import when Name(1) is { } n:
-                if (Declare(s.TextOf(n), "an import", n.Span) && !imports.ContainsKey(s.TextOf(n))) {
+                if (Declare(s.TextOf(n), "an import", n.Span) && !imports.ContainsKey(s.TextOf(n)) && !broken.Contains(s.TextOf(n))) {
                     var near = Nearest.To(s.TextOf(n), imports.Keys);
                     Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'", near is null ? Stand(s.Span, "") : Replace(n.Span, near));
                 }
@@ -359,7 +362,7 @@ public sealed partial class Checker {
         if (ownState is not null || module.Syntax.Child(SyntaxKind.State) is not { } block) {
             return ownState;
         }
-        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous);
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous, broken);
         foreach (var (k, v) in records) { quiet.records[k] = v; }
         foreach (var c in module.Syntax.All(SyntaxKind.Constant)) {
             if (NameOf(c, 1) is { } name) {

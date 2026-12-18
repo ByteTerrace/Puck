@@ -304,6 +304,19 @@ public static partial class FrontLaws {
         Assert.True(Fixed(text).Last.Succeeded, "a missing name next to the suggested one can be repaired");
     }
 
+    /// <summary>A module that did not check is still there: what imports it is told nothing about it, and its own errors still are.</summary>
+    [Law("front/broken-import")]
+    public static void BrokenImport() {
+        Source[] Files(string words) => [new("main.puck", "module Main\nimport Words\nfn twice(x: u32) -> u32 { return wrap(Words.output(x) + 1) + missing }\n"), new("words.puck", words)];
+        foreach (var (words, codes) in new[] {
+            ("module Words\nexport fn output(x: u32 -> u32 { return x }\n", "N001"), ("module Words\nexport fn output(x: u32) -> u32 { return y }\n", "N001"), ("module Others\n", "N001 N004 N008"),
+        }) {
+            var c = new Session().Check(Files(words));
+            Assert.Equal(codes, string.Join(' ', c.Diagnostics.Where(d => d.Source.Path == "main.puck").Select(d => d.Code).Order(StringComparer.Ordinal)), $"main.puck beside {words}{Told(c)}");
+            Assert.True(words.Contains("Others", StringComparison.Ordinal) || c.Diagnostics.Any(d => d.Source.Path == "words.puck"), "and the broken module says what is wrong with it");
+        }
+    }
+
     [Law("front/read-bound")]
     public static void ReadBound() {
         var file = Path.GetTempFileName();

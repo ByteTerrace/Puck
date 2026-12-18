@@ -139,6 +139,9 @@ public sealed partial class Checker {
             }
             return args is null ? UnknownValue : new Invoke(new Callee.Outside(symbol), args);
         }
+        if (left.Kind == SyntaxKind.Name && module.Imports.Contains(left.Text) && broken.Contains(left.Text)) {
+            return UnknownValue;
+        }
         var host = Bind(left, null);
         if (host.Type != Ty.Host) {
             return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
