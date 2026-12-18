@@ -33,9 +33,9 @@ public static class Linker {
             }
         }
         var imports = new List<External>();
-        foreach (var e in modules.SelectMany(m => m.Externals).Where(e => !executable || e.Convention != Convention.Puck)) {
-            if (imports.All(i => i.Name != e.Name)) {
-                imports.Add(e);
+        for (var m = 0; m < modules.Count; m++) {
+            foreach (var e in modules[m].Externals.Where(e => !executable || e.Convention != Convention.Puck)) {
+                imports.Add(e with { Name = Qualified(modules, m, e.Name) });
             }
         }
         var made = new Dictionary<string, FunctionCode>(StringComparer.Ordinal);
@@ -62,7 +62,7 @@ public static class Linker {
                 var (_, g) = functions[name[3..]];
                 return Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result);
             }
-            if (name == "start") {
+            if (name == Thunks.ProcessStart) {
                 var exit = imports.First(i => i.Symbol is "ExitProcess" or "exit");
                 return Thunks.MakeStart(exit.Convention == Convention.Win64, exit.Name);
             }
@@ -70,7 +70,11 @@ public static class Linker {
                 throw new Refusal("PIR09", $"nothing linked defines @{name}; give the module that exports it");
             }
             var code = Emitter.Emit(Selector.Select(f.Module, f.Function, executable));
-            return code with { Name = name, Fixups = [.. code.Fixups.Select(x => x with { Target = Resolve(modules, f.Module, x.Target) })] };
+            return code with {
+                Name = name,
+                Fixups = [.. code.Fixups.Select(x => x with { Target = Resolve(modules, f.Module, x.Target) })],
+                Callees = [.. code.Callees.Select(c => Resolve(modules, f.Module, new Symbol(SymbolKind.Function, c)).Name)],
+            };
         }
 
         var text = new List<byte>();
@@ -134,7 +138,7 @@ public static class Linker {
         if (index == 0 && !(s.Kind == SymbolKind.Function && from.Externals.Any(e => e.Name == s.Name))) {
             return s;
         }
-        if (s.Kind == SymbolKind.Import || s.Name.StartsWith("out ", StringComparison.Ordinal)) {
+        if (s.Name.StartsWith("out ", StringComparison.Ordinal)) {
             return s;
         }
         if (s.Kind == SymbolKind.Function && from.Externals.FirstOrDefault(e => e.Name == s.Name) is { } e) {
@@ -193,9 +197,9 @@ public static class Linker {
             _ => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, 64 * (uint)code.Cells.ToList().IndexOf(x.Target.Name)),
         }).ToList();
         return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
-            [.. code.Imports.Select(e => new ExecutableImport(e.Library, e.Symbol, e.Version))], fixups, (uint)code.Function("start").Offset,
+            [.. code.Imports.Select(e => new ExecutableImport(e.Library, e.Symbol, e.Version))], fixups, (uint)code.Function(Thunks.ProcessStart).Offset,
             [.. code.Functions.Where(f => f.Unwind is not null).Select(f => new UnwindEntry((uint)f.Offset, (uint)(f.Offset + f.Size), f.Unwind))],
             Symbols: [.. code.Functions.Select(f => new ExecutableSymbol(f.Name.Replace(' ', ':'), (uint)f.Offset, (uint)f.Size,
-                f.Name == "start" ? FrameKind.Entry : f.Unwind is null ? FrameKind.Leaf : FrameKind.Rbp, f.Name == "start" || f.Unwind is null ? null : [.. f.Epilogues.Select(e => (uint)e)]))]);
+                f.Name == Thunks.ProcessStart ? FrameKind.Entry : f.Unwind is null ? FrameKind.Leaf : FrameKind.Rbp, f.Name == Thunks.ProcessStart || f.Unwind is null ? null : [.. f.Epilogues.Select(e => (uint)e)]))]);
     }
 }

@@ -8,6 +8,8 @@ namespace Puck.Compiler.X64;
 /// the convention table (<see cref="Abi.Locate"/>), so an argument's place is written once.
 /// </summary>
 public static class Thunks {
+    // Like "in " and "out ", a name no source identifier can take.
+    public const string ProcessStart = "process start";
     const uint Control = 0x1F80;
 
     public static Symbol Outbound(Signature s) => new(SymbolKind.Function, $"out {s.Text}");
@@ -143,7 +145,7 @@ public static class Thunks {
         a.ZeroUpper();
         a.Call(Mem.Of(new Symbol(SymbolKind.Import, exit)));
         a.Trap();
-        return Finish("start", a, windows ? frame : null, 48, ["entry"]);
+        return Finish(ProcessStart, a, windows ? frame : null, 48, ["entry"]);
     }
 
     static FunctionCode Finish(string name, Assembler a, Frame? frame, int bytes, IReadOnlyList<string> callees, int? epilogue = null) {

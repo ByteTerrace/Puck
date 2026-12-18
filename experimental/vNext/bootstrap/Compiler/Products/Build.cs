@@ -257,6 +257,6 @@ public static class Builder {
         foreach (var e in modules.SelectMany(m => m.Externals).Where(e => e.Convention != Convention.Puck && e.Convention != convention)) {
             throw new Refusal("ABI03", $"'{e.Name}' is {e.Convention.ToString().ToLowerInvariant()}, and {platform} calls {convention.ToString().ToLowerInvariant()}; link the module written for this platform");
         }
-        return Linker.Executable(Linker.Compile([main, .. modules.Skip(1)], ["start"], true), platform);
+        return Linker.Executable(Linker.Compile([main, .. modules.Skip(1)], [Thunks.ProcessStart], true), platform);
     }
 }
