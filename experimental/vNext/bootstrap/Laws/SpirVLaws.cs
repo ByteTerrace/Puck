@@ -183,8 +183,46 @@ public static class SpirVLaws {
         });
     }
 
+    [Law("spirv/refuse-inlined-signed-rem")]
+    public static void InlinedSignedRem() {
+        var module = Parser.Parse("""
+            module indirect
+            fn @reduce(%x: i32) -> (i32) effect pure {
+              %three = const i32 3
+              %r = rem %x, %three
+              return %r
+            }
+            fn @pixel() -> (i32 @location(0)) effect gpu stage fragment {
+              %neg = const i32 -4
+              %out = call @reduce(%neg) -> (i32)
+              return %out
+            }
+            """);
+        var refusal = Assert.Refuses("PIR11", () => Backend.Compile(module, "pixel"), "signed rem in a pure helper");
+        Assert.True(refusal.Text.Contains("@reduce"), $"name the helper: {refusal.Text}");
+    }
+
+    [Law("spirv/clamp-crossed-lanes")]
+    public static void ClampCrossedLanes() {
+        var module = Parser.Parse("""
+            module bounds
+            fn @pixel() -> (vec2<i32> @location(0)) effect gpu stage fragment {
+              %x = const vec2<i32> (1, 2)
+              %lo = const vec2<i32> (3, 1)
+              %hi = const vec2<i32> (1, 3)
+              %out = clamp %x, %lo, %hi
+              return %out
+            }
+            """);
+        var blob = Backend.Compile(module, "pixel");
+        Validate(blob);
+        var ops = Instructions(blob).Where(i => i.Op == Ops.ExtInst).Select(i => i.Operands[3]).ToArray();
+        Assert.True(ops.SequenceEqual([Glsl450.SMax, Glsl450.SMin]),
+            $"clamp with lo > hi must compute min(max(x, lo), hi) in every lane, got GLSL.std.450 {string.Join(", ", ops)}");
+    }
+
     /// <summary>A compute module built by hand around one planted instruction, valid SPIR-V otherwise.</summary>
-    sealed record Plant(string Rule, bool SpirvValRefusesToo, Action<Assembler, uint, uint, uint> Body, bool ListInput = true, string Name = "main", bool Kill = false, uint Version = 0x00010600);
+    sealed record Plant(string Rule, bool SpirvValRefusesToo, Action<Assembler, uint, uint, uint> Body, bool ListInput = true, string Name = "main", bool Kill = false, uint Version = 0x00010600, bool Nested = false);
 
     static byte[] Build(Plant p) {
         var a = new Assembler();
@@ -203,7 +241,8 @@ public static class SpirVLaws {
         a.Code(Ops.Label, label);
         var helper = a.Id();
         var local = a.Id();
-        var arrayPtr = a.TypePointer(7, a.TypeArray(u32, a.Constant(u32, 4)));
+        var array = a.TypeArray(u32, a.Constant(u32, 4));
+        var arrayPtr = a.TypePointer(7, p.Nested ? a.TypeStruct(array) : array);
         a.Code(Ops.Variable, arrayPtr, local, 7);
         var g = a.Result(Ops.Load, v3, gid);
         var x = a.Result(Ops.CompositeExtract, u32, g, 0);
@@ -243,30 +282,59 @@ public static class SpirVLaws {
         new("known-opcode", false, (_, _, _, _) => { }),
     ];
 
+    [Law("spirv/nested-local-array")]
+    public static void NestedLocalArray() {
+        var blob = Build(new Plant("no-dynamic-local-array", false, (a, u32, x, local) => {
+            var ptr = a.Result(Ops.AccessChain, a.TypePointer(7, u32), local, a.Constant(u32, 0), x);
+            a.Code(Ops.Store, ptr, x);
+        }, Nested: true));
+        Validate(blob);
+        AssertRule(blob, "no-dynamic-local-array");
+    }
+
+    [Law("spirv/short-division")]
+    public static void ShortDivision() {
+        var words = Words(Build(new Plant("known-opcode-short", true,
+            (a, u32, x, _) => a.Result(Ops.UDiv, u32, x, a.Constant(u32, 2)))));
+        var at = Array.IndexOf(words, (5u << 16) | Ops.UDiv);
+        words[at] = (4u << 16) | Ops.UDiv;
+        uint[] shortForm = [.. words[..(at + 4)], .. words[(at + 5)..]];
+        AssertRule(MemoryMarshal.AsBytes(shortForm.AsSpan()).ToArray(), "known-opcode");
+    }
+
+    static void AssertRule(byte[] blob, string name) {
+        var rule = GpuRules.Rules.Single(r => r.Name == name);
+        var r = Assert.Refuses("FRM01", () => GpuRules.Check(blob), $"a module planted with a {name} violation");
+        Assert.True(r.Text.StartsWith($"SPIR-V {Digest.Of(blob)} fails the GPU rule {name}:", StringComparison.Ordinal)
+            && r.Text.Contains(rule.Source, StringComparison.Ordinal), $"the refusal names the rule and its source: {r.Text}");
+    }
+
     [LawSource]
     public static IEnumerable<Law> Planted() {
         foreach (var p in Plants) {
             yield return new Law($"spirv/rule-{p.Rule}", () => {
                 var blob = Build(p);
-                var r = Assert.Refuses("FRM01", () => GpuRules.Check(blob), $"a module planted with a {p.Rule} violation");
-                Assert.True(r.Text.Contains($"GPU rule {p.Rule}:", StringComparison.Ordinal), $"the refusal names rule {p.Rule}: {r.Text}");
+                AssertRule(blob, p.Rule);
                 // the planted module differs from a valid one only by its violation: spirv-val accepts the ones it
                 // cannot see, which is why the rule is ours
-                if (SpirvVal.Tool is null) {
-                    throw new LawFailure("not run: spirv-val not found, so the planted module's other validity is unchecked");
+                if (p.SpirvValRefusesToo) {
+                    AssertValidatorRefusal(blob);
+                } else {
+                    Validate(blob);
                 }
-                var valid = true;
-                try {
-                    SpirvVal.Check(blob);
-                } catch (Refusal) {
-                    valid = false;
-                }
-                Assert.Equal(!p.SpirvValRefusesToo, valid, $"spirv-val accepts the {p.Rule} plant (true: only our rule catches it)");
             });
         }
         yield return new Law("spirv/rules-planted", () => Assert.True(
             GpuRules.Rules.Select(r => r.Name).Order().SequenceEqual(Plants.Select(p => p.Rule).Order()),
             "every GPU rule has a planted violation"));
+    }
+
+    [Law("spirv/validator-code")]
+    public static void ValidatorCode() => AssertValidatorRefusal(Build(Plants.Single(p => p.Rule == "interface-complete")));
+
+    static void AssertValidatorRefusal(byte[] blob) {
+        var refusal = Assert.Refuses("FRM08", () => Validate(blob), "spirv-val rejecting invalid SPIR-V");
+        Assert.True(refusal.Text.StartsWith($"SPIR-V {Digest.Of(blob)} fails spirv-val:", StringComparison.Ordinal), refusal.Text);
     }
 
     [Law("spirv/cfg-phi-arity")]
