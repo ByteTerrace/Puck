@@ -10,7 +10,7 @@ description: >-
 
 ## Toolchain & commands
 
-Requires Azure CLI + Bicep `v0.48.1` (pinned in `.github/workflows/azure.yml`) and .NET 11 for file-based `bootstrap.cs`:
+Requires Azure CLI + Bicep `v0.50.24` (pinned in `.github/workflows/azure.yml`) and .NET 11 for file-based `bootstrap.cs`:
 
 ```text
 az bicep format --file <path>

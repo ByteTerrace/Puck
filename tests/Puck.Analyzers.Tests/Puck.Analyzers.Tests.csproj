@@ -11,9 +11,10 @@
         <NoWarn>$(NoWarn);CS1591</NoWarn>
     </PropertyGroup>
     <ItemGroup>
-        <!-- The compiler this suite drives: every case is a source string compiled in memory and handed to the
-             analyzer, so the test project needs the same Roslyn surface the analyzer is written against. -->
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.*, )" />
+        <!-- The in-memory compiler must match the analyzer's SDK-backed Roslyn pin. The harness uses Common types
+             directly, and an incompatible transitive Common resolution can omit that assembly from the build. -->
+        <PackageReference Include="Microsoft.CodeAnalysis.Common" Version="[5.12.0]" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.12.0]" />
     </ItemGroup>
     <ItemGroup>
         <!-- The state holders' own sources, compiled in memory by the door cases: a refusal there is the real door's,

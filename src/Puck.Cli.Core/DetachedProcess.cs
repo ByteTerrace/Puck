@@ -3,14 +3,13 @@ using System.Diagnostics;
 using System.Runtime.InteropServices;
 using System.Text;
 
-namespace Puck.Cli.Agents;
+namespace Puck.Cli;
 
 /// <summary>A process started to outlive its launcher: its id, its start time and whether it escaped the launcher's job.</summary>
 /// <param name="ProcessId">The process id.</param>
 /// <param name="StartTicks">Its start time in UTC ticks.</param>
 /// <param name="Detached">Whether ending the launcher, or closing a job the launcher runs in, cannot end it.</param>
 public readonly record struct DetachedStart(int ProcessId, long StartTicks, bool Detached);
-
 /// <summary>
 /// Starts a process that outlives the one starting it and holds none of its handles. A coding agent's shell often runs
 /// inside a job that ends every process in it when the command returns (Codex's Windows sandbox does), and a caller that
@@ -77,22 +76,25 @@ public static partial class DetachedProcess {
     /// <param name="fileName">The executable's full path.</param>
     /// <param name="arguments">Its arguments, each passed as one argument.</param>
     /// <param name="workingDirectory">Its working directory.</param>
+    /// <param name="environment">The variables it gets over this process's: a value sets one, <see langword="null"/>
+    /// removes it; <see langword="null"/> for none.</param>
     /// <returns>The started process.</returns>
     /// <exception cref="Win32Exception">The operating system refused to start it.</exception>
-    public static DetachedStart Start(string fileName, IReadOnlyList<string> arguments, string workingDirectory) {
+    public static DetachedStart Start(string fileName, IReadOnlyList<string> arguments, string workingDirectory, IReadOnlyDictionary<string, string?>? environment = null) {
         if (OperatingSystem.IsWindows()) {
             var commandLine = string.Join(separator: ' ', values: [Quote(argument: fileName), .. arguments.Select(selector: Quote)]);
 
-            const uint Detaching = (CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment);
+            const uint Detaching = CreateNewProcessGroup | CreateNoWindow | CreateUnicodeEnvironment;
 
-            var flags = (Detaching | CreateBreakawayFromJob);
+            var flags = Detaching | CreateBreakawayFromJob;
+            var block = EnvironmentBlock(overrides: environment);
 
-            if (TryCreate(commandLine: commandLine, error: out var error, fileName: fileName, flags: flags, started: out var started, workingDirectory: workingDirectory)) {
+            if (TryCreate(commandLine: commandLine, environment: block, error: out var error, fileName: fileName, flags: flags, started: out var started, workingDirectory: workingDirectory)) {
                 return started with { Detached = true };
             }
             if (error != ErrorAccessDenied) { throw new Win32Exception(error: error); }
             // The job the launcher runs in forbids breaking away: the process stays in it.
-            if (TryCreate(commandLine: commandLine, error: out error, fileName: fileName, flags: Detaching, started: out started, workingDirectory: workingDirectory)) {
+            if (TryCreate(commandLine: commandLine, environment: block, error: out error, fileName: fileName, flags: Detaching, started: out started, workingDirectory: workingDirectory)) {
                 return started with { Detached = false };
             }
             throw new Win32Exception(error: error);
@@ -108,6 +110,9 @@ public static partial class DetachedProcess {
 
         if (setsid is not null) { info.ArgumentList.Add(item: fileName); }
         foreach (var argument in arguments) { info.ArgumentList.Add(item: argument); }
+        foreach (var (name, value) in (environment ?? new Dictionary<string, string?>())) {
+            if (value is null) { _ = info.Environment.Remove(key: name); } else { info.Environment[name] = value; }
+        }
         using var process = (System.Diagnostics.Process.Start(startInfo: info) ?? throw new Win32Exception(message: $"{fileName} did not start."));
 
         process.StandardInput.Close();
@@ -116,20 +121,31 @@ public static partial class DetachedProcess {
         return new DetachedStart(Detached: (setsid is not null), ProcessId: process.Id, StartTicks: process.StartTime.ToUniversalTime().Ticks);
     }
 
-    private static unsafe bool TryCreate(string fileName, string commandLine, uint flags, string workingDirectory, out DetachedStart started, out int error) {
+    // The block CreateProcessW reads: each `name=value` ended by a null, in name order, the block ended by another. Null
+    // when nothing is overridden, so the child inherits this process's variables as they are.
+    private static string? EnvironmentBlock(IReadOnlyDictionary<string, string?>? overrides) {
+        if (overrides is not { Count: > 0 }) { return null; }
+        var info = new ProcessStartInfo();
+
+        foreach (var (name, value) in overrides) {
+            if (value is null) { _ = info.Environment.Remove(key: name); } else { info.Environment[name] = value; }
+        }
+        return (string.Concat(values: info.Environment.OrderBy(comparer: StringComparer.OrdinalIgnoreCase, keySelector: static pair => pair.Key).Select(selector: static pair => $"{pair.Key}={pair.Value}\0")) + '\0');
+    }
+    private static unsafe bool TryCreate(string fileName, string commandLine, string? environment, uint flags, string workingDirectory, out DetachedStart started, out int error) {
         var startup = new StartupInfo { Size = Marshal.SizeOf<StartupInfo>() };
         // CreateProcessW may write into the command line, so it gets a private, terminated copy.
         var buffer = (commandLine + '\0').ToCharArray();
         bool created;
         ProcessInformation information;
 
-        fixed (char* line = buffer) {
+        fixed (char* line = buffer, variables = environment) {
             created = CreateProcess(
                 applicationName: fileName,
                 commandLine: line,
                 creationFlags: flags,
                 currentDirectory: workingDirectory,
-                environment: 0,
+                environment: ((nint)variables),
                 inheritHandles: false,
                 processAttributes: 0,
                 processInformation: out information,
@@ -160,7 +176,7 @@ public static partial class DetachedProcess {
     /// <param name="argument">The argument.</param>
     /// <returns>Its spelling.</returns>
     public static string Quote(string argument) {
-        if ((argument.Length > 0) && !argument.Any(predicate: static c => (char.IsWhiteSpace(c: c) || c == '"'))) { return argument; }
+        if ((argument.Length > 0) && !argument.Any(predicate: static c => (char.IsWhiteSpace(c: c) || (c == '"')))) { return argument; }
         var quoted = new StringBuilder(value: "\"");
         var slashes = 0;
 

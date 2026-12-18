@@ -8,62 +8,32 @@ using Puck.Cli.Source;
 
 namespace Puck.Cli.Analysis;
 
+/// <summary>One declaration as its file spells it.</summary>
+/// <param name="Line">The 1-based line of its name.</param>
+/// <param name="Column">The 1-based column of its name.</param>
+/// <param name="Kind">Its kind, one of <see cref="AnalysisKinds"/>.</param>
+/// <param name="SimpleName">Its simple name.</param>
+/// <param name="Name">Its dotted path, with type parameters and parameter types.</param>
+/// <param name="Bases">The base list, or <see langword="null"/>.</param>
+/// <param name="Attributes">The names of its attributes.</param>
+internal sealed record Declaration(int Line, int Column, string Kind, string SimpleName, string Name, string? Bases, IReadOnlyList<string> Attributes);
 // The syntax tier of the analysis verbs: what a parsed file declares, read straight off the tree with no
 // compilation, no project load and no restore. It therefore sees every .cs file on disk — including the ones
 // no project compiles, which the semantic tier is blind to — and in exchange it knows names, not symbols.
 internal static class DeclarationsWalker {
-    private static void Add(
-        ParsedFile file,
-        SyntaxNode node,
-        string kind,
-        SyntaxToken identifier,
-        string simpleName,
-        DeclarationsOptions options,
-        List<AnalysisRecord> records
-    ) {
-        if (!options.SelectsKind(kind: kind)) {
-            return;
-        }
-
-        if (!options.Selects(simpleName: simpleName)) {
-            return;
-        }
-
-        var bases = Bases(node: node);
-
-        if (
-            (options.Base is { } baseFragment) &&
-            ((bases is null) || !bases.Contains(
-            comparisonType: StringComparison.Ordinal,
-            value: baseFragment
-        ))
-        ) {
-            return;
-        }
-
-        if (
-            (options.Attribute is { } attributeFragment) &&
-            !HasAttribute(
-            fragment: attributeFragment,
-            node: node
-        )
-        ) {
-            return;
-        }
-
+    private static void Add(SyntaxNode node, string kind, SyntaxToken identifier, string simpleName, List<Declaration> declarations) {
         var position = identifier.GetLocation().GetLineSpan().StartLinePosition;
 
-        records.Add(item: new AnalysisRecord(
-            Path: file.Relative,
-            Line: (position.Line + 1),
+        declarations.Add(item: new Declaration(
+            Attributes: ((node is MemberDeclarationSyntax member) ? [.. member.AttributeLists.SelectMany(selector: static list => list.Attributes).Select(selector: static attribute => attribute.Name.ToString())] : []),
+            Bases: Bases(node: node),
             Column: (position.Character + 1),
-            Relation: "decl",
             Kind: kind,
+            Line: (position.Line + 1),
             Name: QualifiedName(
                 node: node,
                 simpleName: (simpleName + Signature(node: node))
             ),
-            Detail: bases,
             SimpleName: simpleName
         ));
     }
@@ -77,77 +47,67 @@ internal static class DeclarationsWalker {
             )
             : null
         );
-    private static void CollectDeclarations(ParsedFile file, SyntaxNode node, DeclarationsOptions options, List<AnalysisRecord> records) {
+    private static void CollectDeclarations(SyntaxNode node, List<Declaration> declarations) {
         switch (node) {
             // An extension block is a type declaration that names nothing, so there is no declaration to
             // report; its members are attributed to the enclosing static class (see QualifiedName).
-            case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax when (Identifier(node: node).Text.Length == 0):
+            case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax when (Identifier(node: node).ValueText.Length == 0):
                 break;
-            case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax when options.WantTypes:
+            case BaseTypeDeclarationSyntax or DelegateDeclarationSyntax:
                 Add(
-                    file: file,
                     node: node,
                     kind: TypeKind(node: node),
                     identifier: Identifier(node: node),
                     simpleName: SimpleName(node: node),
-                    options: options,
-                    records: records
+                    declarations: declarations
                 );
 
                 break;
             // An enum member is a constant field of its enum, and a positional record parameter declares a property:
             // both are members a caller names, though neither is spelled as a field or property declaration.
-            case EnumMemberDeclarationSyntax member when options.WantMembers:
+            case EnumMemberDeclarationSyntax member:
                 Add(
-                    file: file,
                     node: member,
                     kind: "field",
                     identifier: member.Identifier,
-                    simpleName: member.Identifier.Text,
-                    options: options,
-                    records: records
+                    simpleName: member.Identifier.ValueText,
+                    declarations: declarations
                 );
 
                 break;
-            case ParameterSyntax { Parent.Parent: RecordDeclarationSyntax } parameter when options.WantMembers:
+            case ParameterSyntax { Parent.Parent: RecordDeclarationSyntax } parameter:
                 Add(
-                    file: file,
                     node: parameter,
                     kind: "property",
                     identifier: parameter.Identifier,
-                    simpleName: parameter.Identifier.Text,
-                    options: options,
-                    records: records
+                    simpleName: parameter.Identifier.ValueText,
+                    declarations: declarations
                 );
 
                 break;
-            case BaseFieldDeclarationSyntax field when options.WantMembers:
+            case BaseFieldDeclarationSyntax field:
                 // One record per declarator: `int a, b;` declares two fields, and the attributes and any
                 // filter apply to the whole declaration.
                 foreach (var declarator in field.Declaration.Variables) {
                     Add(
-                        file: file,
                         node: field,
                         kind: ((field is EventFieldDeclarationSyntax)
                         ? "event"
                         : "field"),
                         identifier: declarator.Identifier,
-                        simpleName: declarator.Identifier.Text,
-                        options: options,
-                        records: records
+                        simpleName: declarator.Identifier.ValueText,
+                    declarations: declarations
                     );
                 }
 
                 break;
-            case BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax when options.WantMembers:
+            case BaseMethodDeclarationSyntax or BasePropertyDeclarationSyntax:
                 Add(
-                    file: file,
                     node: node,
                     kind: MemberKind(node: node),
                     identifier: Identifier(node: node),
                     simpleName: SimpleName(node: node),
-                    options: options,
-                    records: records
+                    declarations: declarations
                 );
 
                 break;
@@ -217,24 +177,6 @@ internal static class DeclarationsWalker {
             )
         );
     }
-    private static bool HasAttribute(SyntaxNode node, string fragment) {
-        if (node is not MemberDeclarationSyntax member) {
-            return false;
-        }
-
-        foreach (var list in member.AttributeLists) {
-            foreach (var attribute in list.Attributes) {
-                if (attribute.Name.ToString().Contains(
-                    comparisonType: StringComparison.Ordinal,
-                    value: fragment
-                )) {
-                    return true;
-                }
-            }
-        }
-
-        return false;
-    }
     // The token a record's line and column point at — the name, not the modifiers or the doc comment.
     private static SyntaxToken Identifier(SyntaxNode node) =>
         node switch {
@@ -265,14 +207,14 @@ internal static class DeclarationsWalker {
             switch (current) {
                 // A nameless enclosing type — an extension block — contributes no segment, so its members
                 // read as members of the static class holding it rather than picking up an empty one.
-                case TypeDeclarationSyntax { Identifier.Text.Length: 0 }:
+                case TypeDeclarationSyntax { Identifier.ValueText.Length: 0 }:
                     break;
                 case TypeDeclarationSyntax type:
-                    parts.Add(item: (type.Identifier.Text + (TypeParameters(list: type.TypeParameterList) ?? string.Empty)));
+                    parts.Add(item: (type.Identifier.ValueText + (TypeParameters(list: type.TypeParameterList) ?? string.Empty)));
 
                     break;
                 case EnumDeclarationSyntax @enum:
-                    parts.Add(item: @enum.Identifier.Text);
+                    parts.Add(item: @enum.Identifier.ValueText);
 
                     break;
                 case BaseNamespaceDeclarationSyntax @namespace:
@@ -332,8 +274,8 @@ internal static class DeclarationsWalker {
             OperatorDeclarationSyntax op => $"operator {op.OperatorToken.Text}",
             ConversionOperatorDeclarationSyntax conversion => $"operator {Flatten(node: conversion.Type)}",
             IndexerDeclarationSyntax => "this",
-            DestructorDeclarationSyntax destructor => $"~{destructor.Identifier.Text}",
-            _ => Identifier(node: node).Text,
+            DestructorDeclarationSyntax destructor => $"~{destructor.Identifier.ValueText}",
+            _ => Identifier(node: node).ValueText,
         };
     private static string TypeKind(SyntaxNode node) =>
         node switch {
@@ -351,31 +293,46 @@ internal static class DeclarationsWalker {
             : Flatten(node: list)
         );
 
-    // Every record the options select, ordered by (path, line, column, relation, name) — a total order,
+    /// <summary>Reads everything a file declares.</summary>
+    /// <param name="root">The file's syntax.</param>
+    /// <returns>The declarations, in source order.</returns>
+    public static IReadOnlyList<Declaration> Read(SyntaxNode root) {
+        var declarations = new List<Declaration>();
+
+        foreach (var node in root.DescendantNodes()) { CollectDeclarations(declarations: declarations, node: node); }
+        return [.. declarations];
+    }
+    // Every record the query selects, ordered by (path, line, column, relation, name) — a total order,
     // so two runs over an unchanged tree emit byte-identical bytes.
     // Files are walked in parallel, each into its own list; the total order makes the merged result independent of
     // which walk finished first.
-    public static List<AnalysisRecord> Collect(SourceCorpus corpus, DeclarationsOptions options) {
-        var perFile = new List<AnalysisRecord>[corpus.Files.Count];
+    public static List<AnalysisRecord> Collect(SourceCorpus corpus, DeclarationsQuery query) =>
+        Collect(files: corpus.Files, query: query, read: static file => (file.Relative, Read(root: file.Root)));
+    /// <summary>Collects the records a query selects.</summary>
+    /// <param name="files">The files to read.</param>
+    /// <param name="query">The query.</param>
+    /// <param name="read">A file's display path and declarations.</param>
+    /// <returns>The records, in path then position order.</returns>
+    public static List<AnalysisRecord> Collect<T>(IReadOnlyList<T> files, DeclarationsQuery query, Func<T, (string Path, IReadOnlyList<Declaration> Declarations)> read) {
+        var perFile = new List<AnalysisRecord>[files.Count];
 
-        Parallel.For(
+        _ = Parallel.For(
             body: index => {
-                var file = corpus.Files[index];
-                var records = new List<AnalysisRecord>();
+                var (path, declarations) = read(arg: files[index]);
 
-                foreach (var node in file.Root.DescendantNodes()) {
-                    CollectDeclarations(
-                        file: file,
-                        node: node,
-                        options: options,
-                        records: records
-                    );
-                }
-
-                perFile[index] = records;
+                perFile[index] = [.. declarations.Where(predicate: query.Selects).Select(selector: declaration => new AnalysisRecord(
+                    Column: declaration.Column,
+                    Detail: declaration.Bases,
+                    Kind: declaration.Kind,
+                    Line: declaration.Line,
+                    Name: declaration.Name,
+                    Path: path,
+                    Relation: "decl",
+                    SimpleName: declaration.SimpleName
+                ))];
             },
             fromInclusive: 0,
-            toExclusive: corpus.Files.Count
+            toExclusive: files.Count
         );
 
         var merged = new List<AnalysisRecord>(capacity: perFile.Sum(selector: static records => records.Count));
