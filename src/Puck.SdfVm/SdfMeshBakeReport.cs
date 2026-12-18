@@ -1081,7 +1081,9 @@ internal static class SdfMeshBakeReport {
     /// <param name="room">The room the product needed.</param>
     /// <param name="why">What the host refused.</param>
     internal static void RoomRefused(MemoryAccount account, string residency, int selector, int tier, SdfHostRoom room, string why) {
-        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] room-refused residency={residency} group={selector} tier={tier} peak={room.Peak} allowance={room.Allowance} why=\"{why}\" room={account.ReadRoom(allowance: room.Allowance)} {RoomLimit(account: account)}"); }
+        if (Output is not { } output) { return; }
+        var host = account.ReadHostRoom();
+        Say(output: output, line: () => $"[sdf.mesh-bake] room-refused residency={residency} group={selector} tier={tier} peak={room.Peak} allowance={room.Allowance} request={room.Request} why=\"{why}\" room={room.Available(in host)} capacity={room.Capacity(in host)} {RoomLimit(account: account)}");
     }
     /// <summary>Writes the line for a rung that waited for host room and starts again now the room holds its peak.</summary>
     /// <param name="residency">The residency's name.</param>

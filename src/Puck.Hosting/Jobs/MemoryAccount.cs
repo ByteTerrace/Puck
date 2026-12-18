@@ -38,6 +38,30 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
     /// <summary>Gets physical bytes owned by participating subsystems; reservations are not physical allocations.</summary>
     public long Owned => checked((((Live + Cached) + Retirement) + Metadata));
 }
+/// <summary>Room for a host producer to restart, in bytes. Room varies with pressure and other reservations.
+/// Capacity is the upper bound even with an empty pool under the current settings.</summary>
+/// <param name="Authoring">Room for an authoring job, including the last runnable job's progress rule.</param>
+/// <param name="Play">Room for an ordinary play reservation.</param>
+/// <param name="PlayCapacity">Play's budget less the headroom.</param>
+/// <param name="Bar">The effective resident bar, or null without a bar.</param>
+/// <param name="BarRoom">Bytes left under the bar, including headroom, or unbounded without a bar.</param>
+/// <param name="AuthoringOnPlayBar">Whether authoring also pays against the bar.</param>
+/// <param name="ReadAlone">Whether a transient read can take its scratch alone.</param>
+/// <param name="LowMemory">Whether the machine has signalled low memory.</param>
+public readonly record struct HostMemoryRoom(long Authoring, long Play, long PlayCapacity, long? Bar, long BarRoom,
+    bool AuthoringOnPlayBar, bool ReadAlone, bool LowMemory) {
+    /// <summary>Can a deferred play job reserve scratch and hold its elastic result alongside it?
+    /// A lone read may spend the headroom, but its output still has to fit under the bar.</summary>
+    /// <param name="workspace">Simultaneous scratch bytes.</param>
+    /// <param name="elastic">Bytes of the result held alongside scratch.</param>
+    /// <returns>Whether this reading permits a retry. Reserves nothing.</returns>
+    public bool CanRead(long workspace, long elastic) {
+        ArgumentOutOfRangeException.ThrowIfNegative(workspace);
+        ArgumentOutOfRangeException.ThrowIfNegative(elastic);
+        if (LowMemory || workspace > long.MaxValue - elastic || (!ReadAlone && workspace > 0 && workspace > Play)) { return false; }
+        return (elastic == 0 && (!AuthoringOnPlayBar || workspace == 0)) || workspace + elastic <= BarRoom;
+    }
+}
 /// <summary>
 /// The process's admission authority and byte ledger. Owners report storage, never buffer addresses or references.
 /// <para>
@@ -826,36 +850,20 @@ public sealed class MemoryAccount {
             return (LimitOf(pool: pool) is not null);
         }
     }
-    /// <summary>Checks whether a deferred play job can retry its transient host reservation and
-    /// hold an elastic result alongside it. A low-memory signal postpones retries. This check
-    /// reserves nothing. Both owners still make their own admissions.</summary>
-    /// <param name="workspace">The simultaneous bytes of scratch, eligible to run alone.</param>
-    /// <param name="elastic">The bytes of the result while the scratch is still held, or zero.</param>
-    /// <returns>Whether the current reading allows another attempt.</returns>
-    public bool CanReserveHostWorkspace(long workspace, long elastic) {
-        ArgumentOutOfRangeException.ThrowIfNegative(workspace);
-        ArgumentOutOfRangeException.ThrowIfNegative(elastic);
-        if (workspace > long.MaxValue - elastic) { return false; }
+    /// <summary>Reads both host allowances and their capacity under one lock. A producer can
+    /// check all its deferred requests against one reading without reserving anything.</summary>
+    /// <returns>The room for a retry. Another caller may take the room first.</returns>
+    public HostMemoryRoom ReadHostRoom() {
         RefreshAvailable();
         lock (m_gate) {
-            // TryReserveWithin can reserve scratch alone. That exception never grants the
-            // destination the extra bytes its elastic owner will ask for during the decode.
-            if (m_lowMemory || (m_reserved > 0 && !Fits(PhysicalMemory.Host, workspace)) ||
-                (AuthoringOnPlayBar && !FitsHostBar(PhysicalMemory.Host, workspace))) { return false; }
-            return elastic == 0 || FitsHostBar(PhysicalMemory.Host, workspace + elastic);
+            var play = RoomOf(PhysicalMemory.Host) ?? long.MaxValue;
+            var authoring = AuthoringOnPlayBar ? play : AuthoringRoomLocked();
+            // TakeSlotLocked permits the last job alongside its standing slot to spend
+            // the headroom. A profile still bounds the pair, even when the machine is idle.
+            if (m_slotsHeld == m_standing && AuthoringOnPlayBar && m_hostBar.HasValue) { authoring = HostBarRoom; }
+            return new(authoring, play, Math.Max(0L, HostBudget - Headroom), EffectiveHostBar,
+                HostBarRoom, AuthoringOnPlayBar, m_reserved == 0, m_lowMemory);
         }
-    }
-    /// <summary>Reads the bytes a new host reservation in an allowance could take now, with nothing else of its producer
-    /// running: authoring's room apart from play (the machine's free memory less the authoring margin and what the pool
-    /// holds and has promised, <see cref="Owner.TryReserveWorkspace"/>), or play's room under its limit, which the authored
-    /// host bar bounds, and which authoring shares where it counts as play. What a producer that gave refused work up
-    /// compares the peak it needed with before it starts that work again, so a refusal lasts exactly while its reason
-    /// does. Reserves nothing: another caller may take the room first.</summary>
-    /// <param name="allowance">The allowance the refused storage draws on.</param>
-    /// <returns>The bytes, negative when the pool already stands past its limit.</returns>
-    public long ReadRoom(MemoryAllowance allowance) {
-        RefreshAvailable();
-        lock (m_gate) { return (Apart(allowance: allowance) ? AuthoringRoomLocked() : (RoomOf(pool: PhysicalMemory.Host) ?? long.MaxValue)); }
     }
     /// <summary>Reads one pool's admission figures under the account's lock: its limit, what it holds and has promised,
     /// and both by class.</summary>
@@ -1356,8 +1364,12 @@ public sealed class MemoryAccount {
     private bool FitsHostBar(PhysicalMemory pool, long extra, MemoryAllowance allowance = MemoryAllowance.Play) {
         if ((pool != PhysicalMemory.Host) || (extra <= 0L) || Apart(allowance: allowance)) { return true; }
 
-        return ((m_hostBar is not { } bar) || (extra <= ((Math.Min(val1: bar, val2: DefaultBudget) - PlayOverhead - PlayHeldOf(pool: pool)) - PlayPromisedOf(pool: pool))));
+        return extra <= HostBarRoom;
     }
+    private long? EffectiveHostBar => m_hostBar is { } bar ? Math.Min(bar, DefaultBudget) : null;
+    private long HostBarRoom => EffectiveHostBar is { } bar
+        ? bar - PlayOverhead - PlayHeldOf(PhysicalMemory.Host) - PlayPromisedOf(PhysicalMemory.Host)
+        : long.MaxValue;
     // Under m_gate.
     private MemorySegmentLimit? RecordedLimit(GpuMemorySegment segment) {
         foreach (var recorded in m_segmentLimits) {

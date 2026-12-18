@@ -359,7 +359,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         // has room once the one competing authoring job returns its slot.
         account.SetHostBar(exceedsCapacity ? 1 : 1L << 30, includeAuthoring: true);
         using var other = account.CreateOwner("other", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
-        if (!exceedsCapacity) { Assert.True(other.TryReserve(512L << 20)); }
+        if (!exceedsCapacity) { Assert.True(other.TryReserve(480L << 20)); }
         TestLiveness.Until(reason: () => bake.DescribeResidency(100f), step: () => {
             Step();
             return bake.DescribeResidency(100f).Contains("workspace-refusals=1 ", StringComparison.Ordinal);
@@ -462,7 +462,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
             if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
             return false;
         });
-        Assert.Contains("workspace-refusals=1 parked-stages=0 room-refusals=1 room-waits=1 ", refused);
+        Assert.Contains("workspace-refusals=1 parked-stages=0 room-refusals=1 room-waits=0 ", refused);
+        Assert.Contains("capacity-refused=1 ", refused);
         Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
 
         void Step() {
@@ -531,6 +532,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.True(store.EntryPaths().Count > storedWhileShort, $"{store.EntryPaths().Count} entries against {storedWhileShort} while short");
         Assert.Contains(" room-refusals=", whileShort);
         Assert.DoesNotContain(" room-refusals=0 ", whileShort);
+        Assert.Contains("capacity-refused=1 ", whileShort);
         Assert.DoesNotContain("ladder incomplete", bake.DescribeUnsettled());
 
         void Step() {

@@ -458,7 +458,7 @@ public sealed partial class SdfMeshPathBake {
             // A leader the host refused room for leaves its followers waiting for the same room, each for its own rung.
             group.Room = leader.Room;
             CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);
-            if (group.Room.Refused) { AwaitRefusedRoom(group: group, stored: false); }
+            if (group.Room.Refused) { AwaitRefusedRoom(group); }
             return;
         }
         // Renumbering the mesh for the follower's materials copies arrays as large as the mesh, so it runs on the
@@ -508,7 +508,7 @@ public sealed partial class SdfMeshPathBake {
             // A share whose leader the host refused room for leaves each waiter waiting for the same room.
             group.Room = share.Room;
             CompleteDraw(group, share.Outcome, reason: $"shared bake: {share.Outcome}");
-            if (group.Room.Refused) { AwaitRefusedRoom(group: group, stored: false); }
+            if (group.Room.Refused) { AwaitRefusedRoom(group); }
             return;
         }
         var empty = (!taken && Library.HoldsEmpty(geometry: group.Sealed, identity: group.Identity));
@@ -1386,10 +1386,7 @@ public sealed partial class SdfMeshPathBake {
             // such group's cell in display pixels and the longest wait, now and since the bake started, the finer tiers
             // landed, and the resident triangles by the tier they were baked at.
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" copy-refusals={m_copyRefusals} parked-copies={m_parked.Count} workspace-refusals={m_workspaceRefusals} parked-stages={m_waitingStages.Count}");
-            // The rungs the host refused room for, those still waiting for it (the arrivals among them drawing nothing), and
-            // those started again once the room held their peak (AwaitRoom), with the largest peak waited for and the room
-            // the account left at the latest check.
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" room-refusals={m_roomRefusals} room-waits={m_roomWaits.Count} room-resumed={m_roomResumed} room-wait-arrivals={m_roomArrivals} room-wait-peak={RoomWaitPeak()}B room-read=[authoring:{m_roomRead[(int)Puck.Hosting.Jobs.MemoryAllowance.Authoring]}B,play:{m_roomRead[(int)Puck.Hosting.Jobs.MemoryAllowance.Play]}B]");
+            _ = line.Append(' ').Append(DescribeRoom(residency: true));
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]},room:{m_tiersDropped[(int)TierDecline.Room]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name

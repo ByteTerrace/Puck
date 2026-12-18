@@ -821,7 +821,7 @@ public sealed partial class SdfMeshPathBake {
     /// reached the dressed frame yet: one the dresser has not listed, or one still landing in the mesh region ahead
     /// of the draws that will name it (<see cref="ObserveResidency"/>). Never waits: it reads what the latest release of
     /// the bake's lock left, and whether the dressed frame has taken the latest product.</summary>
-    public bool Pending => ((Volatile.Read(location: ref m_owing) != 0) || DressOwed());
+    public bool Pending => ((Volatile.Read(ref m_owing) & (OwingWork | OwingAhead | OwingStill)) != 0 || DressOwed());
     /// <summary>Gets whether the frame's draws still follow the bake: <see cref="Pending"/> less the products landing
     /// in the mesh region ahead of the draws, which move no draw until they take them. A view whose latest render
     /// stands need not render again while only those wait. Never waits, as <see cref="Pending"/>.</summary>
@@ -835,11 +835,8 @@ public sealed partial class SdfMeshPathBake {
     public bool StillPending => (((Volatile.Read(location: ref m_owing) & OwingStill) != 0) || StillDressOwed());
     private int m_failedProducts;
     private int m_shapeRefusedProducts;
-    // The listed groups whose product the host refused room for (Group.Room): each waits for that room, so none is a
-    // shape's own refusal.
-    private int m_roomRefusedProducts;
     private void CountRefused(Group group, int change) {
-        if (group.Room.Refused) { m_roomRefusedProducts += change; } else { m_shapeRefusedProducts += change; }
+        if (!group.Room.Refused) { m_shapeRefusedProducts += change; }
     }
     private int m_placementRefusedProducts;
     private long m_staticProductRevision;
@@ -861,11 +858,14 @@ public sealed partial class SdfMeshPathBake {
     private const int OwingWork = 2;
     // Work or a product ahead of the draws that is not live geometry's next plan (StillPending).
     private const int OwingStill = 4;
+    // Wake to check room even when a predecessor draws and the view has no outstanding work.
+    private const int OwingRoom = 8;
 
     // Publishes what the bake owes, at a release of its lock. Under the gate.
     private void PublishOwing() => Volatile.Write(location: ref m_owing, value:
         (m_ahead.Exists(static group => group.Ahead && !group.Retired) ? OwingAhead : 0) | (OwesWork() ? OwingWork : 0) |
-        (OwesStill() ? OwingStill : 0));
+        (OwesStill() ? OwingStill : 0) |
+        (m_roomWaits.Count + m_reloads.Count + m_parked.Count + m_waitingStages.Count > 0 ? OwingRoom : 0));
     // Whether a landed product has not reached the dressed frame: the dresser acknowledges outside the lock.
     internal bool DressOwed() => DressedBefore(revision: Volatile.Read(location: ref m_productRevision));
     // Whether a landed product of anything but live geometry has not reached the dressed frame.
@@ -907,10 +907,7 @@ public sealed partial class SdfMeshPathBake {
             if (m_shapeRefusedProducts > 0) { parts.Add(item: $"{m_shapeRefusedProducts} required mesh shape(s) refused"); }
             if (m_placementRefusedProducts > 0) { parts.Add(item: $"{m_placementRefusedProducts} required mesh placement(s) refused"); }
             if (LandsAhead && m_drawRetries.Count > 0) { parts.Add(item: $"{m_drawRetries.Count} mesh product(s) awaiting retry"); }
-            if (m_roomWaits.Count > 0) {
-                parts.Add(item: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture,
-                    handler: $"{m_roomWaits.Count} mesh rung(s) wait for host room, {m_roomArrivals} of them drawing nothing: the largest needs {RoomWaitPeak()} B, and the account leaves authoring {m_roomRead[(int)MemoryAllowance.Authoring]} B and play {m_roomRead[(int)MemoryAllowance.Play]} B ({SdfMeshBakeReport.RoomLimit(account: HostAccount)})"));
-            }
+            if (m_roomWaits.Count > 0) { parts.Add(DescribeRoom(residency: false)); }
             var ahead = m_ahead.Count(static group => group.Ahead && !group.Retired);
             if (ahead > 0) { parts.Add(item: $"{ahead} product(s) landing ahead of the draws"); }
             if ((m_program is not null) && (m_dressedRevision != m_productRevision)) { parts.Add(item: "a landed product the dressed frame has not taken"); }

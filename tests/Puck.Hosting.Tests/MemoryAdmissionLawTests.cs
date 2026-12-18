@@ -101,28 +101,28 @@ public sealed class MemoryAdmissionLawTests {
         account.SetAuthoringOnPlayBar(true);
         var before = account.ReadAdmission(PhysicalMemory.Host);
         Assert.Equal(0L, before.Room);
-        Assert.True(account.CanReserveHostWorkspace(Mebibyte, 0));
-        Assert.True(account.CanReserveHostWorkspace(Mebibyte - 1, 1));
-        Assert.False(account.CanReserveHostWorkspace(Mebibyte, 1));
-        Assert.False(account.CanReserveHostWorkspace(long.MaxValue, 1));
+        Assert.True(account.ReadHostRoom().CanRead(Mebibyte, 0));
+        Assert.True(account.ReadHostRoom().CanRead(Mebibyte - 1, 1));
+        Assert.False(account.ReadHostRoom().CanRead(Mebibyte, 1));
+        Assert.False(account.ReadHostRoom().CanRead(long.MaxValue, 1));
         var after = account.ReadAdmission(PhysicalMemory.Host);
         Assert.Equal((before.Promised, before.Refusals, before.Alone), (after.Promised, after.Refusals, after.Alone));
 
         using var reader = account.CreateOwner("read", memoryClass: MemoryClass.Workspace);
         var reason = new Puck.Abstractions.Waiting.WaitReason(Subsystem: "law", WaitsFor: "room");
         Assert.True(reader.TryReserveWithin(Mebibyte, TimeSpan.Zero, in reason));
-        Assert.False(account.CanReserveHostWorkspace(1, 0));
+        Assert.False(account.ReadHostRoom().CanRead(1, 0));
         using var result = account.CreateOwner("result", memoryClass: MemoryClass.Elastic);
         Assert.False(result.TryAcquire(1, MemoryBacking.NativeAllocator));
         reader.ReleaseReservation();
-        Assert.True(account.CanReserveHostWorkspace(1, 1));
+        Assert.True(account.ReadHostRoom().CanRead(1, 1));
         low = true;
         now += MemoryAccount.AvailableInterval;
-        Assert.False(account.CanReserveHostWorkspace(1, 1));
+        Assert.False(account.ReadHostRoom().CanRead(1, 1));
         Assert.True(account.ReadAdmission(PhysicalMemory.Host).MachineLowMemory);
         low = false;
         now += MemoryAccount.AvailableInterval;
-        Assert.True(account.CanReserveHostWorkspace(1, 1));
+        Assert.True(account.ReadHostRoom().CanRead(1, 1));
     }
 
     [Fact]
@@ -133,9 +133,9 @@ public sealed class MemoryAdmissionLawTests {
         account.SetHostBar(2 * Gibibyte);
         using var other = Authoring(account, "competing author");
         Assert.True(other.TryReserve(Gibibyte));
-        Assert.True(account.CanReserveHostWorkspace(Gibibyte, Gibibyte));
+        Assert.True(account.ReadHostRoom().CanRead(Gibibyte, Gibibyte));
         account.SetAuthoringOnPlayBar(true);
-        Assert.False(account.CanReserveHostWorkspace(Gibibyte, Gibibyte));
+        Assert.False(account.ReadHostRoom().CanRead(Gibibyte, Gibibyte));
     }
 
     [Fact]
