@@ -1083,7 +1083,8 @@ internal static class SdfMeshBakeReport {
     internal static void RoomRefused(MemoryAccount account, string residency, int selector, int tier, SdfHostRoom room, string why) {
         if (Output is not { } output) { return; }
         var host = account.ReadHostRoom();
-        Say(output: output, line: () => $"[sdf.mesh-bake] room-refused residency={residency} group={selector} tier={tier} peak={room.Peak} allowance={room.Allowance} request={room.Request} why=\"{why}\" room={room.Available(in host)} capacity={room.Capacity(in host)} {RoomLimit(account: account)}");
+        var available = room.Allowance == MemoryAllowance.Authoring ? host.Authoring : room.Available(in host, window: false);
+        Say(output: output, line: () => $"[sdf.mesh-bake] room-refused residency={residency} group={selector} tier={tier} peak={room.Peak} allowance={room.Allowance} request={room.Request} why=\"{why}\" room={available} capacity={room.Capacity(in host)} {RoomLimit(account, room)}");
     }
     /// <summary>Writes the line for a rung that waited for host room and starts again now the room holds its peak.</summary>
     /// <param name="residency">The residency's name.</param>
@@ -1099,10 +1100,12 @@ internal static class SdfMeshBakeReport {
     /// <summary>Names what limits the room a bake's workspace reserves in: the machine's free memory (less the authoring
     /// margin apart from play), the authored host bar, or an operator's budget, with the figures the account read.</summary>
     /// <param name="account">The account the bake reserves in.</param>
+    /// <param name="room">The request whose limit is being reported.</param>
     /// <returns>The words, such as <c>limit=machine machine-limit=2024100252 bar=8589934592 bar-held=4897824444</c>.</returns>
-    public static string RoomLimit(MemoryAccount account) {
+    internal static string RoomLimit(MemoryAccount account, SdfHostRoom room) {
         var host = account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host);
-        var machine = ((host.MachineLimit is { } machineLimit) && (!host.AuthoringOnPlayBar || ((host.Limit is { } limit) && (limit >= machineLimit))));
+        var machine = room.Request != SdfHostRequest.Publication && host.MachineLimit is { } machineLimit &&
+            ((room.Allowance == MemoryAllowance.Authoring && !host.AuthoringOnPlayBar) || host.Limit >= machineLimit);
 
         return string.Create(provider: CultureInfo.InvariantCulture, handler: $"limit={(machine ? "machine" : ((host.Bar is null) ? "budget" : "bar"))} machine-limit={host.MachineLimit} low-memory={(host.MachineLowMemory ? "yes" : "no")} authoring={(host.AuthoringOnPlayBar ? "on-play-bar" : "apart")} bar={host.Bar} bar-held={host.BarHeld} play-beyond-held={host.PlayBeyondHeld}");
     }

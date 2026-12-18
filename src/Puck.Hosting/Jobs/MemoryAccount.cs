@@ -40,16 +40,25 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 }
 /// <summary>Room for a host producer to restart, in bytes. Room varies with pressure and other reservations.
 /// Capacity is the upper bound even with an empty pool under the current settings.</summary>
-/// <param name="Authoring">Room for an authoring job, including the last runnable job's progress rule.</param>
+/// <param name="Authoring">Room for authoring before any last-job exception.</param>
 /// <param name="Play">Room for an ordinary play reservation.</param>
-/// <param name="PlayCapacity">Play's budget less the headroom.</param>
 /// <param name="Bar">The effective resident bar, or null without a bar.</param>
 /// <param name="BarRoom">Bytes left under the bar, including headroom, or unbounded without a bar.</param>
 /// <param name="AuthoringOnPlayBar">Whether authoring also pays against the bar.</param>
 /// <param name="ReadAlone">Whether a transient read can take its scratch alone.</param>
 /// <param name="LowMemory">Whether the machine has signalled low memory.</param>
-public readonly record struct HostMemoryRoom(long Authoring, long Play, long PlayCapacity, long? Bar, long BarRoom,
-    bool AuthoringOnPlayBar, bool ReadAlone, bool LowMemory) {
+/// <param name="Slots">Authoring slots currently taken.</param>
+/// <param name="Standing">Slots held for the lifetime of other jobs.</param>
+public readonly record struct HostMemoryRoom(long Authoring, long Play, long? Bar, long BarRoom,
+    bool AuthoringOnPlayBar, bool ReadAlone, bool LowMemory, int Slots, int Standing) {
+    /// <summary>Room to restart a producer that needs a standing slot and one job.
+    /// TakeSlotLocked admits the pair for progress when the pool is otherwise idle.
+    /// A standing slot belonging to another producer cannot serve this one.</summary>
+    /// <param name="holdsStanding">Whether this producer already has its standing slot.</param>
+    /// <returns>Room for the additional bytes, still bounded by an active profile.</returns>
+    public long ProducerRoom(bool holdsStanding) =>
+        (holdsStanding ? Slots == Standing : Slots == 0) ? (AuthoringOnPlayBar ? BarRoom : long.MaxValue) : Authoring;
+
     /// <summary>Can a deferred play job reserve scratch and hold its elastic result alongside it?
     /// A lone read may spend the headroom, but its output still has to fit under the bar.</summary>
     /// <param name="workspace">Simultaneous scratch bytes.</param>
@@ -858,11 +867,8 @@ public sealed class MemoryAccount {
         lock (m_gate) {
             var play = RoomOf(PhysicalMemory.Host) ?? long.MaxValue;
             var authoring = AuthoringOnPlayBar ? play : AuthoringRoomLocked();
-            // TakeSlotLocked permits the last job alongside its standing slot to spend
-            // the headroom. A profile still bounds the pair, even when the machine is idle.
-            if (m_slotsHeld == m_standing && AuthoringOnPlayBar && m_hostBar.HasValue) { authoring = HostBarRoom; }
-            return new(authoring, play, Math.Max(0L, HostBudget - Headroom), EffectiveHostBar,
-                HostBarRoom, AuthoringOnPlayBar, m_reserved == 0, m_lowMemory);
+            return new(authoring, play, EffectiveHostBar, HostBarRoom, AuthoringOnPlayBar,
+                m_reserved == 0, m_lowMemory, m_slotsHeld, m_standing);
         }
     }
     /// <summary>Reads one pool's admission figures under the account's lock: its limit, what it holds and has promised,

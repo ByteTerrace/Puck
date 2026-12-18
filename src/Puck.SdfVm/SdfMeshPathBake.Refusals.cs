@@ -212,7 +212,7 @@ public sealed partial class SdfMeshPathBake {
             if (wait.Resume == RoomResume.Ladder) { wait.Ladder!.RoomReturned(); }
             if (!waits) { continue; }
             m_roomResumed++;
-            SdfMeshBakeReport.RoomResumed(residency: Residency, room: wait.Room.Available(in host), selector: holder.Selector, tier: wait.Room.Tier, waitedFor: wait.Room,
+            SdfMeshBakeReport.RoomResumed(residency: Residency, room: wait.Room.Available(in host, window), selector: holder.Selector, tier: wait.Room.Tier, waitedFor: wait.Room,
                 waited: Stopwatch.GetElapsedTime(startingTimestamp: wait.Since), what: wait.Resume.ToString());
             switch (wait.Resume) {
                 case RoomResume.Arrival: QueueDrawRetry(group: holder, due: m_preparedFrames, tier: holder.Tier); break;
@@ -259,7 +259,7 @@ public sealed partial class SdfMeshPathBake {
         var status = reason is null ? "" : $"{refused} mesh rung(s) refused, request exceeds host capacity ({reason}). ";
         if (waiting > 0) { status += $"{waiting} mesh rung(s) wait for host room, largest needs {peak} B. "; }
         return string.Create(CultureInfo.InvariantCulture,
-            $"{status}{m_roomArrivals} drawing nothing, authoring {host.Authoring} B, play {host.Play} B ({SdfMeshBakeReport.RoomLimit(HostAccount)})");
+            $"{status}{m_roomArrivals} drawing nothing, authoring {host.Authoring} B, play {host.Play} B ({SdfMeshBakeReport.RoomLimit(HostAccount, m_roomWaits[0].Room)})");
     }
     // Parks a group's copy into the library that the account refused, to run again as `work` once `bytes` can be
     // reserved; the group waits where it stands, neither offering a lattice nor done. A group the bake no longer holds
@@ -308,19 +308,21 @@ internal readonly record struct SdfHostRoom(long Bytes, int Tier, SdfHostRequest
     public long Peak => Bytes + Destination + (AlongsideReadback ? SdfMeshPathBake.ReadbackBytes : 0);
 
     public long? Capacity(in HostMemoryRoom host) => Request switch {
-        SdfHostRequest.Publication => host.PlayCapacity,
+        SdfHostRequest.Publication => host.Bar,
         SdfHostRequest.StoredRead when Destination != 0 => host.Bar,
         _ => host.AuthoringOnPlayBar ? host.Bar : null,
     };
-    public long Available(in HostMemoryRoom host) => Request switch {
-        SdfHostRequest.Publication => host.Play,
+    public long Available(in HostMemoryRoom host, bool window) => Request switch {
+        // A new publication charges elastic mesh planes directly (Owner.TryAcquire).
+        // Only a parked copy still holding its source reserves a play workspace.
+        SdfHostRequest.Publication => host.BarRoom,
         SdfHostRequest.StoredRead when host.ReadAlone => host.BarRoom,
         SdfHostRequest.StoredRead => host.Play,
-        _ => host.Authoring,
+        _ => host.ProducerRoom(window),
     };
     public bool CanResume(in HostMemoryRoom host, bool window) => Request switch {
         SdfHostRequest.StoredRead => host.CanRead(Bytes, Destination),
         SdfHostRequest.Readback when window => true,
-        _ => (window && AlongsideReadback ? Bytes : Peak) <= Available(in host),
+        _ => (window && AlongsideReadback ? Bytes : Peak) <= Available(in host, window),
     };
 }

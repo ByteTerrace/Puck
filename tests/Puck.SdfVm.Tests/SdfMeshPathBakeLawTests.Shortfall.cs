@@ -379,7 +379,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
         }
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
-        if (exceedsCapacity) { account.SetHostBar(null); }
+        // Even a bar below the usual 512 MiB headroom admits this pair alone.
+        if (exceedsCapacity) { account.SetHostBar(256L << 20, includeAuthoring: true); }
         else { other.ReleaseReservation(); }
         var frames = 0;
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
@@ -407,11 +408,13 @@ public sealed partial class SdfMeshPathBakeLawTests {
     }
     // A detail the host refused room for leaves its floor drawing and is asked again once the room returns, though no
     // demand moves: the refusal declines the rung until the room holds its peak, not until the camera asks another.
-    [Fact]
-    public void ADetailRefusedRoomIsAskedAgainOnceTheRoomReturns() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void ADetailRefusedRoomIsAskedAgainOnceTheRoomReturns(bool includeAuthoring) {
         using var scratch = new TemporaryDirectory(prefix: "puck-room-detail-", bestEffortDelete: true);
         var clock = VirtualClock.ForDevice();
-        var account = SdfTestMemory.Account();
+        var account = ShortfallAccount();
         var store = new SdfMeshStore(scratch.PathOf("meshes"), time: clock,
             readVolume: static _ => new HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: 14L << 30)) { Account = account };
         var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
@@ -441,7 +444,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             return false;
         });
         Assert.NotNull(floor);
-        account.SetHostBar(1, includeAuthoring: true);
+        account.SetHostBar(1, includeAuthoring: includeAuthoring);
         TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
             Step();
             return !bake.Pending && !bake.IrradiancePending && bake.DetailSettled;
@@ -450,7 +453,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         var refused = bake.DescribeResidency(100f);
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
-        account.SetHostBar(null);
+        account.SetHostBar(256L << 20, includeAuthoring: includeAuthoring);
         var frames = 0;
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             var seen = SdfMeshPathBake.Progress;
@@ -462,7 +465,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
             return false;
         });
-        Assert.Contains("workspace-refusals=1 parked-stages=0 room-refusals=1 room-waits=0 ", refused);
+        Assert.Contains(includeAuthoring ? "request=Readback" : "request=Publication", refused);
         Assert.Contains("capacity-refused=1 ", refused);
         Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
 
@@ -532,7 +535,10 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.True(store.EntryPaths().Count > storedWhileShort, $"{store.EntryPaths().Count} entries against {storedWhileShort} while short");
         Assert.Contains(" room-refusals=", whileShort);
         Assert.DoesNotContain(" room-refusals=0 ", whileShort);
-        Assert.Contains("capacity-refused=1 ", whileShort);
+        // The same group can also owe a finer draw. The ladder request survives
+        // while that replacement temporarily takes the group's place.
+        Assert.Contains("exceeds host capacity group=-1 tier=7 request=Readback", whileShort);
+        Assert.Contains("capacity-refused=0 ", bake.DescribeResidency(100f));
         Assert.DoesNotContain("ladder incomplete", bake.DescribeUnsettled());
 
         void Step() {

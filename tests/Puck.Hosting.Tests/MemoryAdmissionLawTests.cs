@@ -573,6 +573,24 @@ public sealed class MemoryAdmissionLawTests {
     }
 
     [Fact]
+    public void AProducerCanSpendHeadroomOnlyWithItsOwnStandingSlot() {
+        var account = new MemoryAccount(availablePhysicalBytes: static () => 8 * Gibibyte,
+            installedPhysicalBytes: 16 * Gibibyte, processUsage: static () => (0L, 0L));
+        account.SetHostBar(128 * Mebibyte, includeAuthoring: true);
+        using var window = Authoring(account, "readback");
+        using var other = Authoring(account, "other readback");
+        using var slab = Authoring(account, "slab");
+        Assert.Equal(128 * Mebibyte, account.ReadHostRoom().ProducerRoom(holdsStanding: false));
+        Assert.True(window.TryReserveStanding(64 * Mebibyte));
+        var room = account.ReadHostRoom();
+        Assert.True(room.ProducerRoom(holdsStanding: false) <= 0);
+        Assert.False(other.TryReserveStanding(1));
+        Assert.Equal(64 * Mebibyte, room.ProducerRoom(holdsStanding: true));
+        Assert.False(slab.TryReserveWorkspace(64 * Mebibyte + 1, long.MaxValue));
+        Assert.True(slab.TryReserveWorkspace(64 * Mebibyte, long.MaxValue));
+    }
+
+    [Fact]
     public void AProfileBoundsColdBakeSlotsEvenWithOnlyAStandingReadback() {
         var account = PoolAccount();
         Assert.False(account.BoundsAuthoring);
