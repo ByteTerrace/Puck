@@ -63,10 +63,9 @@ public sealed partial class SdfWorldTables {
             set: set
         );
 
-    internal bool NeedsUpload => m_liveProgram is not null &&
-        (!BindsBackgroundWork || !ReferenceEquals(m_backgroundProgram, m_liveProgram) ||
-            m_keyedLights is not null || RetirementOwesUpload);
-
+    internal bool NeedsUpload => ((m_liveProgram is not null) &&
+        (!BindsBackgroundWork || !ReferenceEquals(objA: m_backgroundProgram, objB: m_liveProgram) ||
+            (m_keyedLights is not null) || RetirementOwesUpload));
     /// <summary>Gets whether background GPU work (<see cref="GpuWork"/>) may bind the World set of the latest upload's
     /// ring slot now: an upload has been submitted and nothing the set binds has moved since. Between a frame's pack and
     /// its upload the slot's buffers are owed contents the upload has not yet sent, so the work waits for the
@@ -75,7 +74,6 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets the program whose words the latest submitted upload sent, which background work's field reads, or
     /// <see langword="null"/> while it may not bind the World set (<see cref="BindsBackgroundWork"/>).</summary>
     internal SdfProgram? BackgroundProgram => (BindsBackgroundWork ? m_backgroundProgram : null);
-
     // The program's words and the dynamic transforms the background World set binds (BackgroundWorldSet), which a bake
     // capture copies back (SdfMeshBakeGpuWork.RecordCapture).
     internal (IGpuBuffer Program, IGpuBuffer DynamicTransforms) BackgroundReadBuffers =>
@@ -85,6 +83,7 @@ public sealed partial class SdfWorldTables {
 
     // The binding revision and the program the latest submitted upload sent.
     private long m_uploadedBindingRevision = -1;
+
     private SdfProgram? m_backgroundProgram;
 
     // Writes a World set of background work as the latest upload's ring slot's World set, with the work's own point
@@ -93,29 +92,32 @@ public sealed partial class SdfWorldTables {
     internal sealed class BackgroundBindings(nint set) {
         public nint Set { get; } = set;
         public long Revision = -1;
+
         public IGpuBuffer? Points;
         public IGpuBuffer? Sampled;
     }
 
     internal nint BackgroundWorldSet(BackgroundBindings[] sets, IGpuBuffer points, IGpuBuffer sampled) {
-        if (!BindsBackgroundWork) { throw new InvalidOperationException("Background work needs an uploaded World set."); }
+        if (!BindsBackgroundWork) { throw new InvalidOperationException(message: "Background work needs an uploaded World set."); }
         var bound = sets[m_currentSlot];
         var set = bound.Set;
+
         if (bound.Revision != m_bindingRevision) {
-            WriteWorldSet(set, m_currentSlot);
+            WriteWorldSet(set: set, slot: m_currentSlot);
             bound.Points = bound.Sampled = null;
             bound.Revision = m_bindingRevision;
         }
-        if (!ReferenceEquals(points, bound.Points)) {
-            WriteWorldBuffer(set, SdfWorldPackage.MeshBakePoints, points);
+        if (!ReferenceEquals(objA: points, objB: bound.Points)) {
+            WriteWorldBuffer(buffer: points, member: SdfWorldPackage.MeshBakePoints, set: set);
             bound.Points = points;
         }
-        if (!ReferenceEquals(sampled, bound.Sampled)) {
-            WriteWorldBuffer(set, SdfWorldPackage.SampledValues, sampled);
+        if (!ReferenceEquals(objA: sampled, objB: bound.Sampled)) {
+            WriteWorldBuffer(buffer: sampled, member: SdfWorldPackage.SampledValues, set: set);
             bound.Sampled = sampled;
         }
         return set;
     }
+
     // Writes a ring slot's World set: each table's buffer in the slot, the samplers and the glyph atlas, with the sampled
     // filler at an image not set, and the unused-member buffer at the bake's point table and sampled values, which only
     // background work binds (BackgroundWorldSet).
@@ -133,8 +135,8 @@ public sealed partial class SdfWorldTables {
         WriteWorldBuffer(buffer: m_meshRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshDrawRecords, set: set);
         WriteWorldBuffer(buffer: m_entryRegion.Buffer(slot: slot), member: SdfWorldPackage.MeshEntries, set: set);
         WriteWorldBuffer(buffer: m_dummyBuffer, member: SdfWorldPackage.MeshBakePoints, set: set);
-        WriteWorldBuffer(buffer: MeshIrradianceTable ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradiance, set: set);
-        WriteWorldBuffer(buffer: (m_followsLighting ? m_lightOverlay.Lights : m_meshIrradianceLights) ?? m_dummyBuffer, member: SdfWorldPackage.MeshIrradianceLights, set: set);
+        WriteWorldBuffer(buffer: (MeshIrradianceTable ?? m_dummyBuffer), member: SdfWorldPackage.MeshIrradiance, set: set);
+        WriteWorldBuffer(buffer: ((m_followsLighting ? m_lightOverlay.Lights : m_meshIrradianceLights) ?? m_dummyBuffer), member: SdfWorldPackage.MeshIrradianceLights, set: set);
         WriteWorldBuffer(buffer: m_dummyBuffer, member: SdfWorldPackage.SampledValues, set: set);
         WriteWorldBuffer(buffer: m_frameSampledRegion.Buffer(slot: slot), member: SdfWorldPackage.FrameSampled, set: set);
         WriteWorldBuffer(buffer: m_fieldEntriesRegion.Buffer(slot: slot), member: SdfWorldPackage.FieldEntries, set: set);
@@ -244,12 +246,13 @@ public sealed partial class SdfWorldTables {
         m_bindings.WriteConstantBuffer(
             arrayElement: 0,
             binding: 0,
-            bufferHandle: m_tablePassBlock.BufferHandle,
-            bufferSize: m_tablePassBlock.SizeBytes,
+            bufferHandle: m_tablePassBlocks[slot].BufferHandle,
+            bufferSize: m_tablePassBlocks[slot].SizeBytes,
             descriptorSetHandle: set
         );
         return set;
     }
+
     // Writes a buffer at a member of the mesh interface in a mesh pass set, when the set does not already bind it.
     internal void WriteMeshBuffer(ref IGpuBuffer? bound, IGpuBuffer buffer, string member, nint set) {
         if (ReferenceEquals(objA: bound, objB: buffer)) {

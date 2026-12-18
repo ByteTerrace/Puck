@@ -26,7 +26,6 @@ public enum SdfPoseCauses {
     /// <summary>A buffer the kernel reads was replaced: the mesh store's, or the pose kernel's pipeline.</summary>
     Buffers = 32,
 }
-
 /// <summary>Which posed rows a move reaches (<see cref="SdfMeshPosedRows.TouchAll"/>).</summary>
 public enum SdfPosedRowKind {
     /// <summary>Every posed row.</summary>
@@ -36,7 +35,6 @@ public enum SdfPosedRowKind {
     /// <summary>The bent rows, whose lean reads the flow.</summary>
     Bent = 2,
 }
-
 /// <summary>
 /// The rows the pose kernel poses (<see cref="SdfMeshPosed"/>), each with a lasting place in a pose set, a revision of
 /// its own inputs, and the revision each posed-vertices buffer holds of it, so an upload poses into its buffer only the
@@ -59,14 +57,16 @@ public enum SdfPosedRowKind {
 public sealed class SdfMeshPosedRows {
     /// <summary>The places a pose set holds at most: every place stays below <see cref="SdfMeshPosed.BendFlag"/>.</summary>
     public const long MostPlaces = SdfMeshPosed.BendFlag;
+
     // The span past twice the posed vertices the runs may reach before their places are laid again.
     private const long CompactionSlack = (1L << 16);
 
     private readonly ulong[][] m_held;
+
     private readonly List<int> m_live = [];
     private readonly MarkedIndexSet m_owed = new();
     private readonly List<int> m_stale = [];
-    private GpuRangeAllocator m_places = new(size: (ulong)MostPlaces);
+    private GpuRangeAllocator m_places = new(size: ((ulong)MostPlaces));
     // Each row's live index plus one (zero for a row not posed), its place, the places its run takes (one for a bent row),
     // whether it bends, the slots it reads and its revision; and the rows whose pose table word is owed.
     private int[] m_liveIndex = [];
@@ -76,6 +76,7 @@ public sealed class SdfMeshPosedRows {
     private int[] m_firstSlot = [];
     private int[] m_slotCount = [];
     private ulong[] m_revision = [];
+
     private ulong m_serial;
     private long m_vertices;
     private long m_jobs;
@@ -87,7 +88,7 @@ public sealed class SdfMeshPosedRows {
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="buffers"/> is less than one.</exception>
     public SdfMeshPosedRows(int buffers) {
         ArgumentOutOfRangeException.ThrowIfLessThan(value: buffers, other: 1);
-        m_held = [.. Enumerable.Range(start: 0, count: buffers).Select(selector: static _ => Array.Empty<ulong>())];
+        m_held = [.. Enumerable.Range(count: buffers, start: 0).Select(selector: static _ => Array.Empty<ulong>())];
     }
 
     /// <summary>Gets the rows posed.</summary>
@@ -96,11 +97,19 @@ public sealed class SdfMeshPosedRows {
     public ReadOnlySpan<int> Rows => CollectionsMarshal.AsSpan(list: m_live);
     /// <summary>Gets the places the posed rows take together.</summary>
     public long Vertices => m_vertices;
+
+    /// <summary>Returns a posed row's place, its places and whether it is bent, as the pose audit reads them.</summary>
+    /// <param name="row">A posed row.</param>
+    /// <returns>The place, the count and the bend.</returns>
+    public (uint Place, int Count, bool Bent) LayoutOf(int row) => (m_place[row], m_count[row], m_bent[row]);
+
+    /// <summary>Gets the rows the latest <see cref="PlanJobs"/> posed, as the pose audit reads them.</summary>
+    public ReadOnlySpan<int> LatestPosed => System.Runtime.InteropServices.CollectionsMarshal.AsSpan(list: m_stale);
     /// <summary>Gets the most jobs one posing of every row takes: a group of <see cref="SdfMeshPosed.GroupSize"/> vertices
     /// of a posed row, or a bent row's lean, each.</summary>
     public long JobCapacity => m_jobs;
     /// <summary>Gets the places one pose set holds (<see cref="Fit"/>): at least the runs' span.</summary>
-    public uint Stride => (uint)m_stride;
+    public uint Stride => ((uint)m_stride);
     /// <summary>Gets the latest revision given to any row.</summary>
     public ulong Serial => m_serial;
     /// <summary>Gets the rows whose pose table word changed since <see cref="ClearOwed"/>.</summary>
@@ -115,12 +124,12 @@ public sealed class SdfMeshPosedRows {
     /// <summary>Returns whether a row is posed.</summary>
     /// <param name="row">The staged row.</param>
     /// <returns>Whether it is posed.</returns>
-    public bool IsPosed(int row) => ((uint)row < (uint)m_liveIndex.Length) && (m_liveIndex[row] != 0);
+    public bool IsPosed(int row) => ((((uint)row) < ((uint)m_liveIndex.Length)) && (m_liveIndex[row] != 0));
     /// <summary>Returns a posed row's pose table word: its place, with <see cref="SdfMeshPosed.BendFlag"/> for a bent
     /// row's lean, or <see cref="SdfMeshPosed.Unposed"/> for a row not posed.</summary>
     /// <param name="row">The staged row.</param>
     /// <returns>The word.</returns>
-    public uint WordOf(int row) => (!IsPosed(row: row) ? SdfMeshPosed.Unposed : (m_place[row] | (m_bent[row] ? SdfMeshPosed.BendFlag : 0u)));
+    public uint WordOf(int row) => (!IsPosed(row: row) ? SdfMeshPosed.Unposed : m_place[row] | (m_bent[row] ? SdfMeshPosed.BendFlag : 0u));
     /// <summary>Returns the transform slots a posed row reads: a zero count names none.</summary>
     /// <param name="row">The staged row.</param>
     /// <returns>The first slot and the count.</returns>
@@ -133,7 +142,6 @@ public sealed class SdfMeshPosedRows {
     /// <param name="row">The staged row.</param>
     /// <returns>The places.</returns>
     public int PlacesOf(int row) => m_count[row];
-
     /// <summary>Poses a row: one that begins to be posed, or whose vertex count or bending changed, takes a new place and
     /// a new revision; one that stands keeps both, and takes the slots it reads now.</summary>
     /// <param name="row">The staged row.</param>
@@ -156,13 +164,13 @@ public sealed class SdfMeshPosedRows {
             m_live.Add(item: row);
             m_liveIndex[row] = m_live.Count;
         }
-        m_place[row] = (uint)m_places.Allocate(count: (ulong)count);
+        m_place[row] = ((uint)m_places.Allocate(count: ((ulong)count)));
         m_count[row] = count;
         m_bent[row] = bent;
         m_vertices += count;
-        m_jobs += JobsOf(count: count, bent: bent);
+        m_jobs += JobsOf(bent: bent, count: count);
         Owe(row: row);
-        Touch(row: row, cause: SdfPoseCauses.Layout);
+        Touch(cause: SdfPoseCauses.Layout, row: row);
         return true;
     }
     /// <summary>Stops posing a row, freeing its place; a row not posed is left alone.</summary>
@@ -202,7 +210,7 @@ public sealed class SdfMeshPosedRows {
                 _ => true,
             };
 
-            if (reached) { Touch(row: row, cause: cause); }
+            if (reached) { Touch(cause: cause, row: row); }
         }
     }
     /// <summary>Returns what moved rows since the previous call, and forgets it.</summary>
@@ -222,26 +230,25 @@ public sealed class SdfMeshPosedRows {
     }
     /// <summary>Forgets which pose table words are owed, once the owner wrote them.</summary>
     public void ClearOwed() => m_owed.Clear();
-
     /// <summary>Lays every place again in row order once the runs' span passes twice the posed vertices (giving every row a
     /// new revision and owing its word), and grows the stride to hold the span by an eighth.</summary>
     /// <returns>Whether the stride changed.</returns>
     public bool Fit() {
-        var end = (long)m_places.LiveEnd;
+        var end = ((long)m_places.LiveEnd);
         var compacted = (end > ((2L * m_vertices) + CompactionSlack));
 
         if (compacted) {
-            m_places = new GpuRangeAllocator(size: (ulong)MostPlaces);
+            m_places = new GpuRangeAllocator(size: ((ulong)MostPlaces));
             m_live.Sort();
             for (var index = 0; (index < m_live.Count); index++) {
                 var row = m_live[index];
 
                 m_liveIndex[row] = (index + 1);
-                m_place[row] = (uint)m_places.Allocate(count: (ulong)m_count[row]);
+                m_place[row] = ((uint)m_places.Allocate(count: ((ulong)m_count[row])));
                 Owe(row: row);
             }
             TouchAll(cause: SdfPoseCauses.Layout);
-            end = (long)m_places.LiveEnd;
+            end = ((long)m_places.LiveEnd);
         }
 
         var stride = (compacted
@@ -252,7 +259,6 @@ public sealed class SdfMeshPosedRows {
         m_stride = stride;
         return true;
     }
-
     /// <summary>Writes the jobs that bring one buffer current, and records that the buffer holds them: every posed row's
     /// when <paramref name="whole"/>, else each row whose revision the buffer does not hold. A job is
     /// <see cref="SdfMeshPosed.JobWords"/> words: the row, its first vertex the job poses, how many, and that vertex's place
@@ -287,14 +293,14 @@ public sealed class SdfMeshPosedRows {
             var place = m_place[row];
 
             if (m_bent[row]) {
-                if ((row == (lastBent + 1)) && (place == (lastPlace + 1u)) && (bentJob >= 0) && (jobs[bentJob + 2] < SdfMeshPosed.GroupSize)) {
-                    jobs[bentJob + 2]++;
+                if ((row == (lastBent + 1)) && (place == (lastPlace + 1u)) && (bentJob >= 0) && (jobs[(bentJob + 2)] < SdfMeshPosed.GroupSize)) {
+                    jobs[(bentJob + 2)]++;
                 } else {
                     bentJob = job;
-                    jobs[job] = (uint)row;
-                    jobs[job + 1] = SdfMeshPosed.BendJob;
-                    jobs[job + 2] = 1u;
-                    jobs[job + 3] = place;
+                    jobs[job] = ((uint)row);
+                    jobs[(job + 1)] = SdfMeshPosed.BendJob;
+                    jobs[(job + 2)] = 1u;
+                    jobs[(job + 3)] = place;
                     job += SdfMeshPosed.JobWords;
                 }
                 lastBent = row;
@@ -303,13 +309,13 @@ public sealed class SdfMeshPosedRows {
             }
             lastBent = -2;
 
-            var count = (uint)m_count[row];
+            var count = ((uint)m_count[row]);
 
             for (var vertex = 0u; (vertex < count); vertex += SdfMeshPosed.GroupSize) {
-                jobs[job] = (uint)row;
-                jobs[job + 1] = vertex;
-                jobs[job + 2] = Math.Min(val1: SdfMeshPosed.GroupSize, val2: (count - vertex));
-                jobs[job + 3] = (place + vertex);
+                jobs[job] = ((uint)row);
+                jobs[(job + 1)] = vertex;
+                jobs[(job + 2)] = Math.Min(val1: SdfMeshPosed.GroupSize, val2: (count - vertex));
+                jobs[(job + 3)] = (place + vertex);
                 job += SdfMeshPosed.JobWords;
             }
         }

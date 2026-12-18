@@ -52,6 +52,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     private static readonly CommandForms WorldIndirectForms = CommandForms.Of(verb: "world.indirect", "[off|medium|high]");
     private static readonly CommandForms WorldExposureForms = CommandForms.Of(verb: "world.exposure", "[pin [<ev100>|off]]");
     private static readonly CommandForms WorldResidencyForms = CommandForms.Of(verb: "world.residency", "[radius]", "groups [filter] [--file <path>]");
+    private static readonly CommandForms WorldMeshPosedForms = CommandForms.Of(verb: "world.mesh.posed", "[on [identity-filter]|off]");
     private static readonly CommandForms WorldProbeForms = CommandForms.Of(verb: "world.probe", "<x> <y> <z> [<nx> <ny> <nz>]", "pick <x> <y> <z> [<nx> <ny> <nz>]");
     private static readonly CommandForms WorldSkyFieldScaleForms = WorldSessionLevers.SkyFieldScaleForms;
 
@@ -112,7 +113,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         _ = echo.Append(provider: CultureInfo.InvariantCulture,
             handler: $"[world.rates: bodies={On(lever: SdfUpdateRates.Bodies, rates: rates)} views={On(lever: SdfUpdateRates.Views, rates: rates)} screens={On(lever: SdfUpdateRates.Screens, rates: rates)} shadow-far={On(lever: SdfUpdateRates.ShadowFar, rates: rates)} shadow-distant={On(lever: SdfUpdateRates.ShadowDistant, rates: rates)} bodies.posed={counts.Read(kind: SdfUpdateRateCounts.BodiesPosed)} bodies.held={counts.Read(kind: SdfUpdateRateCounts.BodiesHeld)} placements.posed={counts.Read(kind: SdfUpdateRateCounts.PlacementsPosed)} placements.held={counts.Read(kind: SdfUpdateRateCounts.PlacementsHeld)} views.rated={counts.Read(kind: SdfUpdateRateCounts.ViewsRated)} views.held={counts.Read(kind: SdfUpdateRateCounts.ViewsHeld)} screens.rated={counts.Read(kind: SdfUpdateRateCounts.ScreensRated)}");
         foreach (var entry in SdfUpdateRateCounts.ShadowEntries) {
-            foreach (var kind in (ReadOnlySpan<Puck.Abstractions.Counting.WorkKind>)[entry.Static, entry.Share, entry.Live, entry.Held]) {
+            foreach (var kind in ((ReadOnlySpan<Puck.Abstractions.Counting.WorkKind>)[entry.Static, entry.Share, entry.Live, entry.Held])) {
                 _ = echo.Append(provider: CultureInfo.InvariantCulture, handler: $" {kind.Name["sdf.rates.".Length..]}={counts.Read(kind: kind)}");
             }
         }
@@ -186,6 +187,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         var mode = (!enabled ? "off" : ((state.Pin > 0f) ? $"pin {WorldRenderScaleTiers.Spell(scale: state.Pin)}" : "auto"));
         var grid = settings.Grid(view: view);
         var signal = (enabled ? controller.Signal : WorldDynamicResolutionSignal.Off);
+
         var (low, high) = settings.PinRange(view: view);
 
         return string.Create(CultureInfo.InvariantCulture,
@@ -193,8 +195,9 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
     }
     // The world.temporal echo.
     private string TemporalEcho(WorldRenderSettings settings) {
-        var live = renderProbe.Views?.TemporalStatus(WorldViewGraphs.WorldInstance);
-        var status = live is { } cycle ? $"period={cycle.Period} frames={cycle.Frames}" : "period=unavailable";
+        var live = renderProbe.Views?.TemporalStatus(instance: WorldViewGraphs.WorldInstance);
+        var status = ((live is { } cycle) ? $"period={cycle.Period} frames={cycle.Frames}" : "period=unavailable");
+
         return $"[world.temporal: {(settings.Temporal ? "on" : "off")} {status}]";
     }
     // The world.detail echo's name of a level: the token that selects it.
@@ -374,7 +377,8 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             name: WorldSessionLevers.SkyQuality,
             a: ((double)preset.Sky)
         );
-        var rate = preset.ViewsRate ?? SdfViewsRate.Full;
+        var rate = (preset.ViewsRate ?? SdfViewsRate.Full);
+
         link.SubmitSessionLever(lever: WorldSessionLevers.ViewsRatePolicy(rate: rate), principal: principal);
         link.SubmitSessionLever(lever: WorldSessionLevers.TolerancePolicy(tolerance: preset.Tolerance), principal: principal);
         SubmitLever(link, principal, WorldSessionLevers.SkyFieldScale, preset.SkyFieldScale);
@@ -393,7 +397,6 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             verb: "world.quality"
         );
     }
-
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
         yield return BloomCommand();
@@ -430,6 +433,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                 }
 
                 ShadowTier? tier = null;
+
                 if ((args.Count == 1) && Enum.TryParse(value: args[0], ignoreCase: true, result: out ShadowTier parsed) &&
                     args.Is(index: 0, value: ShadowTierName(tier: parsed))) {
                     tier = parsed;
@@ -534,7 +538,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             forms: WorldViewsRateForms,
             description: $"Sets the bounds a moving view of the binned temporal views holds its tiles within, live: {WorldViewsRateForms.Spelling} — no argument echoes them with the interval a held tile shades at. The interval is the tolerance's (world.tolerance lag): from four frames of lag the surface pass holds each 8 by 8 tile whose shading inputs did not change and the view shades it whole one frame in four, and under that every tile shades on every frame. While the view moves a tile holds only within the bounds: <detail>, from 0 to 1, is the most contrast a pixel's neighbourhood may show and the pixel still be carried, and <lobe>, zero or more, the most of a material's narrowest specular lobe the eye may cross over the interval; at 0 0 a moving view shades every tile. A change restarts each view's colour history. The quality preset (world.quality, render.devices) sets the bounds too. world.counters gpu pass sdf.world$views-bins reads each tile in the row of what it did: rate-held, rate-turn, or the cause it shaded for.",
             handler: (context, args) => {
-                var render = server.ReadView(context).Render;
+                var render = server.ReadView(context: context).Render;
 
                 CommandResult Echo() {
                     var rate = (settings.ViewsRate ?? SdfViewsRate.Full);
@@ -616,7 +620,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                     value: "status"
                 )
                 ) {
-                    var moved = (renderProbe?.Residency is { } node
+                    var moved = ((renderProbe?.Residency is { } node)
                         ? node.CadenceMoves.Describe()
                         : "[world.cadence moved: renderer not built yet]");
 
@@ -686,10 +690,10 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                 }
 
                 var level = ((args.Count != 1) ? ((SdfMeshDetailLevel?)null)
-                    : args.Is(index: 0, value: "auto") ? SdfMeshDetailLevel.Auto
-                    : (int.TryParse(s: args[0], provider: System.Globalization.CultureInfo.InvariantCulture, result: out var forced) && (forced >= 0) && (forced <= SdfMeshCollapse.CellShares.Length))
+                    : (args.Is(index: 0, value: "auto") ? SdfMeshDetailLevel.Auto
+                    : ((int.TryParse(s: args[0], provider: System.Globalization.CultureInfo.InvariantCulture, result: out var forced) && (forced >= 0) && (forced <= SdfMeshCollapse.CellShares.Length))
                         ? ((SdfMeshDetailLevel)(forced + 1))
-                        : ((SdfMeshDetailLevel?)null));
+                        : ((SdfMeshDetailLevel?)null))));
 
                 if (level is not { } selected) {
                     return WorldDetailForms.Refuse(args: in args, got: args.Tail(start: 0).ToString());
@@ -848,13 +852,15 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                 }
 
                 var filter = ((groups && (((fileAt < 0) ? args.Count : fileAt) == 2)) ? args[1].ToString() : null);
+
                 IEnumerable<string> Describe(SdfWorldResidency residency) => (groups
-                    ? [residency.MeshPathBake.ListGroups(filter: filter).TrimEnd('\n')]
+                    ? [residency.MeshPathBake.ListGroups(filter: filter).TrimEnd(trimChar: '\n')]
                     : residency.DescribeResidency(radius: radius, composition: (ReferenceEquals(objA: residency, objB: node) ? renderProbe.Composition : null)));
                 var reports = (renderProbe.Views?.DescribeResidencies(describe: Describe) ?? [.. Describe(residency: node)]);
                 var text = string.Join(separator: Environment.NewLine, values: reports);
-                if (!groups && renderProbe.Views?.UnloadedWorlds() is { Count: > 0 } unloaded) {
-                    text += $"{Environment.NewLine}unloaded=[{string.Join(", ", unloaded)}]";
+
+                if (!groups && (renderProbe.Views?.UnloadedWorlds() is { Count: > 0 } unloaded)) {
+                    text += $"{Environment.NewLine}unloaded=[{string.Join(separator: ", ", values: unloaded)}]";
                 }
 
                 if (file is null) {
@@ -862,10 +868,30 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
                 }
                 try {
                     File.WriteAllText(contents: (text + Environment.NewLine), path: file);
-                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
+                } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)) {
                     return CommandResult.Error(output: $"[world.residency: {exception.Message}]");
                 }
                 return new CommandResult(Output: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[world.residency: wrote {reports.Count} residencies' groups, {text.Length} characters, to {file}]"));
+            }
+        );
+        yield return CommandDefinition.WithWireArgs(
+            audience: CommandAudience.Anyone,
+            bindability: CommandBindability.Unbindable,
+            name: "world.mesh.posed",
+            description: $"Audits the presentation residency's pose table, the place each posed draw's vertices are fetched from: {WorldMeshPosedForms.Spelling}. On, each upload copies its ring slot's table as the views read it and, once that slot's next upload has waited its fence, compares every row word and set row with what the frame thread laid; off stops. Bare reports whether it is armed, the uploads compared, those whose device table held a word not laid, and the latest such upload's first rows (row, device word, laid word, whether the row is posed). Diagnostic only; no simulation state changes.",
+            forms: WorldMeshPosedForms,
+            handler: (context, args) => {
+                if (args.Count > 2) { return WorldMeshPosedForms.Refuse(args: in args); }
+                if (renderProbe.Residency?.Tables is not { } tables) {
+                    return new CommandResult(Output: "[world.mesh.posed: renderer not built yet]");
+                }
+                if (args.Count >= 1) {
+                    var form = args[0].ToString();
+
+                    if ((form is not ("on" or "off")) || ((form == "off") && (args.Count == 2))) { return WorldMeshPosedForms.Refuse(args: in args, got: form); }
+                    tables.ArmPoseAudit(armed: (form == "on"), filter: ((args.Count == 2) ? args[1].ToString() : null));
+                }
+                return new CommandResult(Output: $"[world.mesh.posed: {tables.DescribePoseAudit()}]");
             }
         );
         yield return CommandDefinition.WithWireArgs(

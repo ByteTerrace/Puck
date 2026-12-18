@@ -42,6 +42,9 @@ public static class SdfMeshPosed {
     public const int FlowInputWords = 5;
     /// <summary>The words naming both flows, padded to a whole vector.</summary>
     public const int FlowWords = 12;
+    /// <summary>The flow's first padding word, which the pose audit (world.mesh.posed) sets to the posed vertices' pair the
+    /// stamps start at, zero while it is disarmed; the next word is the upload that stamps.</summary>
+    public const int StampBaseWord = 10;
     /// <summary>The posed buffer's header in pairs of words. It holds the preceding flow, padded to two places.</summary>
     public const int PosedHeaderPairs = 4;
     /// <summary>The pose table's header words, after the per-row words: the open upload's job count, then the word its

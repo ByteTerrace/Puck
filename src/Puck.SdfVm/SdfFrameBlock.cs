@@ -34,6 +34,7 @@ namespace Puck.SdfVm;
 /// entry to.</param>
 public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskWordCount, uint MeshDraws, int DebugMode, SdfViewExposures? Exposures = null, uint ShadeDefaultFirst = 0, DebugViewOptions DebugOptions = default, SdfFieldValues Field = default, SdfLights? Lights = null, uint ShadeDefaultReady = 0u, uint? FrameLightCount = null, uint PosedVertices = 0, IReadOnlyList<uint>? ShadeViews = null, IReadOnlyList<uint>? ShadeGlosses = null, uint MeshEntries = 0u) {
     internal float ResidentReach { get; init; }
+
     /// <summary>Distance to opaque haze over missing first floors, in metres. Null once coverage stands.</summary>
     public float? LandingReach { get; init; }
 
@@ -55,7 +56,7 @@ public readonly record struct SdfPassValues(uint ScreenCount, uint InstanceMaskW
 /// </summary>
 public static partial class SdfFrameBlock {
     internal static float ExposureOf(SdfFrame frame, int view, SdfViewExposures? exposures) =>
-        frame.ViewAt(view).FarOverlay is null ? exposures?.MultiplierOf(view) ?? 1f : frame.Exposure.GainAt(frame.Exposure.Ev100);
+        ((frame.ViewAt(index: view).FarOverlay is null) ? (exposures?.MultiplierOf(view: view) ?? 1f) : frame.Exposure.GainAt(ev100: frame.Exposure.Ev100));
 
     private static readonly ShaderPipelineParameterLayout Layout = SdfWorldInterfaces.WorldParameters;
     private static readonly int AspectRatio = Offset(member: SdfWorldPackage.AspectRatio);
@@ -187,8 +188,8 @@ public static partial class SdfFrameBlock {
 
         block.Clear();
         Write(block: block, frame: frame, height: height, selection: selection, tables: tables, view: view, width: width);
-        WriteSceneLighting(block, frame.ViewAt(view), residency.MeshIrradianceParameters, in cascades);
-        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, period: temporal.Period, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.ViewAt(view).Trail));
+        WriteSceneLighting(block, frame.ViewAt(index: view), residency.MeshIrradianceParameters, in cascades);
+        WriteTemporal(block: block, jitter: temporal.Jitter, historyFrames: temporal.Frames, temporal: temporalEnabled, period: temporal.Period, moved: temporal.Moving, trail: temporal.TrailOf(trail: frame.ViewAt(index: view).Trail));
         WritePreviousView(block: block, view: temporal.PreviousView, valid: temporal.HasPreviousView);
         WriteDrawThinningFrame(block: block, frame: drawThinningFrame);
         foreach (var copy in copies) {
@@ -279,6 +280,15 @@ public static partial class SdfFrameBlock {
     /// <param name="row">The pass's row.</param>
     public static void WriteWorkCounterRow(Span<byte> block, uint row) =>
         WriteUInt32(block: block, offset: WorkCounterRow, value: row);
+    /// <summary>Writes the mesh counts a block bounds its draw and look-entry words by, which <see cref="Write"/> writes
+    /// for a view and a table pass block carries alone (SdfWorldTables.WriteTablePassBlock).</summary>
+    /// <param name="block">The pass block, at least <see cref="SizeBytes"/> bytes.</param>
+    /// <param name="meshDraws">The staged draws.</param>
+    /// <param name="meshEntries">The staged look entries the bound entry region holds.</param>
+    public static void WriteMeshCounts(Span<byte> block, uint meshDraws, uint meshEntries) {
+        WriteUInt32(block: block, offset: MeshDraws, value: meshDraws);
+        WriteUInt32(block: block, offset: MeshEntries, value: meshEntries);
+    }
     /// <summary>Writes the first named detail row. Zero disables named detail counting.</summary>
     /// <param name="block">The pass block.</param>
     /// <param name="row">The first named detail row.</param>
@@ -329,17 +339,18 @@ public static partial class SdfFrameBlock {
         WriteTemporal(block: block, jitter: Vector2.Zero, historyFrames: 0, temporal: false);
         WritePreviousView(block: block, valid: false, view: default);
 
-        ref readonly var snapshot = ref frame.ViewAt(view);
+        ref readonly var snapshot = ref frame.ViewAt(index: view);
         var camera = snapshot.Camera;
         var far = snapshot.FarDistanceOf(sceneDistance: frame.FarDistance);
         var haze = 0f;
-        if (snapshot.FarOverlay is null && tables.ResidentReach > 0f && tables.ResidentReach < far) {
+
+        if ((snapshot.FarOverlay is null) && (tables.ResidentReach > 0f) && (tables.ResidentReach < far)) {
             far = tables.ResidentReach;
-            haze = MathF.Max(frame.Settings.InteractionReach, 0.8f * far);
+            haze = MathF.Max(x: frame.Settings.InteractionReach, y: (0.8f * far));
         }
         // Positive W fades surfaces at the granted horizon. Negative W covers all layers,
         // including a ray that would otherwise see sky through a missing first floor.
-        if (tables.LandingReach is { } landing) { haze = -MathF.Max(0.0001f, MathF.Min(landing, far)); }
+        if (tables.LandingReach is { } landing) { haze = -MathF.Max(x: 0.0001f, y: MathF.Min(x: landing, y: far)); }
         var quality = snapshot.Quality;
         var rate = (frame.Settings.ViewsRate ?? SdfViewsRate.Full);
 
@@ -353,7 +364,7 @@ public static partial class SdfFrameBlock {
 
         WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateBounds),
             value: new Vector4((holds ? frame.Settings.Tolerance.Value : 0f), (holds ? rate.Detail : 0f), (holds ? rate.Lobe : 0f),
-                (holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod(snapshot.RenderGrid)))));
+                (holds ? rate.LightChange : (1f / SdfWorldPackage.TemporalPeriod(renderScale: snapshot.RenderGrid)))));
         WriteVector4(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateTone),
             value: new Vector4(tone.Peak, tone.Contrast, tone.LinearStart, tone.LinearLength));
         WriteSingle(block: block, offset: Offset(member: SdfWorldPackage.ViewsRateToe), value: tone.Toe);
@@ -362,7 +373,7 @@ public static partial class SdfFrameBlock {
         WriteUInt32(block: block, offset: (ImageExtent + sizeof(uint)), value: height);
         WriteUInt32(block: block, offset: ViewportCount, value: 1u);
         WriteUInt32(block: block, offset: ViewBase, value: 0u);
-        WriteUInt32(block: block, offset: ScreenCount, value: snapshot.FarOverlay is null ? tables.ScreenCount : 0u);
+        WriteUInt32(block: block, offset: ScreenCount, value: ((snapshot.FarOverlay is null) ? tables.ScreenCount : 0u));
         WriteUInt32(block: block, offset: MeshDraws, value: tables.MeshDraws);
         WriteUInt32(block: block, offset: MeshEntries, value: tables.MeshEntries);
         WriteVector3(block: block, offset: ViewPosition, value: camera.Position);
@@ -377,18 +388,18 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: NearDistance, value: camera.Near);
         WriteVector4(block: block, offset: ViewClip, value: ((snapshot.Clip.Depth > 0f)
             ? new Vector4(x: snapshot.Clip.Depth, y: MathF.Max(x: 0f, y: snapshot.Clip.Radius), z: snapshot.Clip.Spread, w: haze)
-            : new Vector4(0f, 0f, 0f, haze)));
+            : new Vector4(w: haze, x: 0f, y: 0f, z: 0f)));
         WriteSingle(block: block, offset: FarDistance, value: far);
         WriteUInt32(block: block, offset: DebugMode, value: ((uint)tables.DebugMode));
         WriteVector4(block: block, offset: DebugOptions, value: new Vector4(x: tables.DebugOptions.Tolerance, y: (tables.DebugOptions.Bodies ? 1f : 0f), z: tables.DebugOptions.Band, w: 0f));
         WriteIndirectControls(block: block, frame: frame);
         // Face lights follow the frame's lights in the table. A product sees its world's own light records only.
-        var product = snapshot.FarOverlay is not null;
-        var lights = product ? frame.Lights : (tables.Lights ?? frame.Lights);
+        var product = (snapshot.FarOverlay is not null);
+        var lights = (product ? frame.Lights : (tables.Lights ?? frame.Lights));
         var curvature = lights.Curvature;
 
         WriteUInt32(block: block, offset: LightCount, value: ((uint)lights.Count));
-        WriteUInt32(block: block, offset: FrameLightCount, value: product ? (uint)lights.Count : (tables.FrameLightCount ?? ((uint)frame.Lights.Count)));
+        WriteUInt32(block: block, offset: FrameLightCount, value: (product ? (uint)lights.Count : (tables.FrameLightCount ?? ((uint)frame.Lights.Count))));
 
         var occluders = frame.Occluders;
         SdfViewLights shaded;
@@ -404,7 +415,7 @@ public static partial class SdfFrameBlock {
 
         WriteUInt32(block: block, offset: OccluderCount, value: ((uint)occluders.Count));
         WriteUInt32(block: block, offset: ViewBlendLights, value: unchecked((uint)shaded.SharedLights));
-        WriteUInt32(block: block, offset: (ViewBlendLights + sizeof(uint)), value: (uint)(shaded.SharedLights >> 32));
+        WriteUInt32(block: block, offset: (ViewBlendLights + sizeof(uint)), value: ((uint)(shaded.SharedLights >> 32)));
         WriteUInt32(block: block, offset: ViewLightShares, value: shaded.SharedMask);
         for (var word = 0; (word < 4); word++) {
             WriteUInt32(block: block, offset: (OccluderMask + (word * sizeof(uint))), value: BitWords.Word32(mask: shaded.Occluders, word: word));
@@ -412,8 +423,9 @@ public static partial class SdfFrameBlock {
             WriteUInt32(block: block, offset: (RangedLightMask + (word * sizeof(uint))), value: BitWords.Word32(mask: shaded.Ranged, word: word));
         }
         var gain = ExposureOf(frame, view, tables.Exposures);
+
         WriteSingle(block: block, offset: Exposure, value: gain);
-        WriteSingle(block: block, offset: LightScale, value: product ? SdfPhotometry.StoredLightScale(held: 0f, multiplier: gain) : (tables.Exposures?.LightScaleOf(view: view) ?? 1f));
+        WriteSingle(block: block, offset: LightScale, value: (product ? SdfPhotometry.StoredLightScale(held: 0f, multiplier: gain) : (tables.Exposures?.LightScaleOf(view: view) ?? 1f)));
         WriteFlag(block: block, offset: Offset(member: SdfWorldPackage.ShadePrograms), value: frame.ShadePrograms);
         WriteShadeDefault(block: block, first: tables.ShadeDefaultFirst, program: frame.ShadeDefault);
         // The bits as a float, exact at their few small values; the kernels read them back with uint().
@@ -435,27 +447,28 @@ public static partial class SdfFrameBlock {
         WriteSingle(block: block, offset: ExposeShare, value: (snapshot.Quality.GeometryOnly ? 0f : (snapshot.Unexposed ? Math.Clamp(value: snapshot.WindowAdaptation, min: 0f, max: 1f) : 1f)));
         // A reused view slot can still carry a live reader's last camera sample and meter. The sky consumer
         // exposes the product, so no sample of the shared world's light volume enters its pass.
-        var meter = product ? null : tables.Exposures;
+        var meter = (product ? null : tables.Exposures);
+
         WriteSingle(block: block, offset: AirLight, value: (meter?.AirLightOf(view: view) ?? 0f));
         WriteSingle(block: block, offset: MeterLuminance, value: (meter?.MeteredOf(view: view) ?? 0f));
         Span<Vector4> meterLight = stackalloc Vector4[6];
 
         if (meter is null) { meterLight.Clear(); } else { meter.LightOf(rows: meterLight, view: view); }
         for (var axis = 0; (axis < 6); axis++) { WriteVector4(block: block, offset: (MeterLight + (axis * 16)), value: meterLight[axis]); }
-        WriteSingle(block: block, offset: LocalAdaptation, value: ((!product && frame.Exposure.Mode == SdfExposureMode.Auto) ? Math.Clamp(value: frame.Exposure.Local, min: 0f, max: 1f) : 0f));
+        WriteSingle(block: block, offset: LocalAdaptation, value: ((!product && (frame.Exposure.Mode == SdfExposureMode.Auto)) ? Math.Clamp(value: frame.Exposure.Local, min: 0f, max: 1f) : 0f));
         WriteSingle(block: block, offset: LocalReflectance, value: ((float.IsFinite(f: frame.Exposure.LocalReflectance) && (frame.Exposure.LocalReflectance > 0f)) ? frame.Exposure.LocalReflectance : SdfExposure.DefaultLocalReflectance));
         WriteSingle(block: block, offset: LocalAdaptationRange, value: ((float.IsFinite(f: frame.Exposure.LocalRange) && (frame.Exposure.LocalRange >= 0f)) ? frame.Exposure.LocalRange : SdfExposure.DefaultLocalRange));
         WriteSingle(block: block, offset: SkyPeakLuminance, value: (tables.Exposures?.SkyPeakLuminance ?? 0f));
         WriteSingle(block: block, offset: FlowClock, value: FlowClockOf(frame: frame));
         WriteVector4(block: block, offset: WorldLanes, value: WorldLanesOf(frame: frame));
         for (var slot = 0; (slot < SdfShadowSlots.MaxSlots); slot++) {
-            WriteUInt32(block: block, offset: (ShadowSlots + (slot * sizeof(int))), value: product ? uint.MaxValue : unchecked((uint)lights.ShadowSlots[slot]));
+            WriteUInt32(block: block, offset: (ShadowSlots + (slot * sizeof(int))), value: (product ? uint.MaxValue : unchecked((uint)lights.ShadowSlots[slot])));
         }
-        WriteUInt32(block: block, offset: ShadowSlotCount, value: product ? 0u : ((uint)lights.ShadowSlots.SlotCount));
+        WriteUInt32(block: block, offset: ShadowSlotCount, value: (product ? 0u : ((uint)lights.ShadowSlots.SlotCount)));
         for (var role = 0; (role < 4); role++) {
-            WriteUInt32(block: block, offset: (ShadowRoles + (role * sizeof(int))), value: unchecked((uint)((!product && role < SdfShadowSlots.Roles) ? lights.RoleSlot(role: role) : -1)));
+            WriteUInt32(block: block, offset: (ShadowRoles + (role * sizeof(int))), value: unchecked((uint)((!product && (role < SdfShadowSlots.Roles)) ? lights.RoleSlot(role: role) : -1)));
         }
-        WriteUInt32(block: block, offset: ShadowFadeCount, value: product ? 0u : ((uint)lights.ShadowSlots.FadeCount));
+        WriteUInt32(block: block, offset: ShadowFadeCount, value: (product ? 0u : ((uint)lights.ShadowSlots.FadeCount)));
         WriteSingle(block: block, offset: CurvatureCavity, value: curvature.Cavity);
         WriteSingle(block: block, offset: CurvatureRim, value: curvature.Rim);
         WriteSingle(block: block, offset: CurvatureInk, value: curvature.Ink);
@@ -550,7 +563,8 @@ public static partial class SdfFrameBlock {
     internal static Vector4 WorldLanesOf(SdfFrame frame) {
         if (frame.HasMeshBend || ((ShadeReadsOf(frame: frame) & SdfShadeReads.WorldLanes) != 0)) { return frame.WorldLanes; }
         var volumes = frame.Volumes;
-        for (var i = 0; i < volumes.Count; i++) {
+
+        for (var i = 0; (i < volumes.Count); i++) {
             if (volumes[i].IntensityLane >= SdfLanes.FirstWorld) { return frame.WorldLanes; }
         }
 

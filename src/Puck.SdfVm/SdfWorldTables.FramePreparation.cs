@@ -246,11 +246,30 @@ public sealed partial class SdfWorldTables {
     /// <summary>Gets or sets the exposures of the views of the latest packed frame, which their pass blocks carry; none
     /// exposes every view by one.</summary>
     public SdfViewExposures? ViewExposures { get; set; }
+
     internal float? LandingReach { get; set; }
+
     /// <summary>Gets what every pass block of the latest packed frame takes from the tables: the bound screens, the
     /// instance-mask width, the mesh draws (the bound of the mesh hit door, zero on a frame <see cref="ForceHitBound"/>
     /// armed), the look entries (the bound of every look-entry word read), the debug view mode, the views' exposures, the field views, the lights the residency shades
     /// (<see cref="Lights"/>) and the vertices a pose set holds (<see cref="PosedVertices"/>).</summary>
+    // The draws and look entries a pass block bounds the draw and entry words it reads by: the views' and the table
+    // kernels' alike.
+    private uint PassMeshDraws => (m_hitBoundForced ? 0u : MeshDrawCount);
+    private uint PassMeshEntries => ((uint)Math.Min(val1: m_stagedEntryCount, val2: m_entryCapacity));
+
+    // Writes the slot's table pass block with the mesh counts its upload staged, when they moved since the slot's last.
+    // The slot's earlier upload has completed (OpenUpload waited its fence), so no kernel reads the block while it is
+    // written.
+    private void WriteTablePassBlock(int slot) {
+        var counts = (Draws: PassMeshDraws, Entries: PassMeshEntries);
+
+        if (m_tablePassCounts[slot] == counts) { return; }
+        SdfFrameBlock.WriteMeshCounts(block: m_tablePassBytes, meshDraws: counts.Draws, meshEntries: counts.Entries);
+        m_tablePassBlocks[slot].Write<byte>(data: m_tablePassBytes);
+        m_tablePassCounts[slot] = counts;
+    }
+
     public SdfPassValues PassValues => new(
         DebugMode: DebugMode,
         DebugOptions: DebugOptions,
@@ -259,15 +278,15 @@ public sealed partial class SdfWorldTables {
         FrameLightCount: ((uint)m_faceLightBase),
         InstanceMaskWordCount: InstanceMaskWordCount,
         Lights: m_shadedLights,
-        MeshDraws: (m_hitBoundForced ? 0u : MeshDrawCount),
-        MeshEntries: ((uint)Math.Min(val1: m_stagedEntryCount, val2: m_entryCapacity)),
+        MeshDraws: PassMeshDraws,
+        MeshEntries: PassMeshEntries,
         PosedVertices: m_posedVertices,
         ScreenCount: BoundScreenCount(),
         ShadeDefaultFirst: m_shadeDefaultFirst,
         ShadeDefaultReady: m_shadeDefaultReady,
         ShadeViews: m_shadeViewFirsts,
         ShadeGlosses: m_shadeGlossFirsts
-    ) { ResidentReach = Grant.ResidentReach, LandingReach = LandingReach };
+    ) { LandingReach = LandingReach, ResidentReach = Grant.ResidentReach };
 
     // Frames still to prepare with the hit door's bound forced to zero, and whether the frame being prepared is one.
     private int m_hitBoundArmed;
