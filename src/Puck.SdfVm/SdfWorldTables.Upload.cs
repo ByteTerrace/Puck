@@ -100,6 +100,8 @@ public sealed partial class SdfWorldTables {
             label: DebugLabel
         );
         StampUploadStart(commandBuffer: commandBuffer, slot: slot);
+        // The pose audit's check of the previous slot after its frame's views, before this upload writes anything.
+        RecordPoseCheckAfterViews(commandBuffer: commandBuffer, previousSlot: m_uploadPreviousSlot);
         m_bufferUploadBytes[slot] = 0;
         // The presentation's mesh region records what it owes that no landing job carries (a compaction's moves, a
         // grown region's carry) ahead of this residency's passes, whichever residency's plan owed it. Invariant: the
@@ -169,6 +171,7 @@ public sealed partial class SdfWorldTables {
         // The slot's previous upload has completed (its fence was waited before this one opened): its audit copy reads now.
         CompletePoseAudit(slot: slot);
         PlanPosing(slot: slot);
+        PlanPoseCheck(slot: slot);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         RecordRegionCopies();
         // Device-local mesh moves are unrelated to the host payload and share this timestamp.

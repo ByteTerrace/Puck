@@ -90,9 +90,9 @@ public sealed partial class SdfWorldTables {
     public uint PosedVertices => m_posedVertices;
 
     // The flow header and the bytes a ring slot's posed vertices hold for the sets and stride laid, and while the pose
-    // audit is armed its stamps past them, a pair a place of the first set.
+    // audit is armed its stamps past them, a pair a place of the first set, then its check's, a pair a place again.
     private static ulong PosedBytes(int sets, uint vertices, bool stamped = false) =>
-        ((((2UL * SdfMeshPosed.PosedHeaderPairs) + ((((ulong)sets) * vertices) * SdfMeshPosed.VertexWords)) + (stamped ? (2UL * vertices) : 0UL)) * sizeof(uint));
+        ((((2UL * SdfMeshPosed.PosedHeaderPairs) + ((((ulong)sets) * vertices) * SdfMeshPosed.VertexWords)) + (stamped ? (4UL * vertices) : 0UL)) * sizeof(uint));
     // Whether a staged draw is posed: live (its entry shows its mesh), and skinning or displacing its mesh, the two
     // deformations the pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples
     // (sdfMeshBendOf).
@@ -196,7 +196,8 @@ public sealed partial class SdfWorldTables {
         var flowWord = (header + PoseHeaderWords);
         var setWord = (flowWord + SdfMeshPosed.FlowWords);
         var jobWord = (setWord + setWordCount);
-        var words = checked((jobWord + ((int)(SdfMeshPosed.JobWords * m_posedRows.JobCapacity))));
+        var jobEnd = checked((jobWord + ((int)(SdfMeshPosed.JobWords * m_posedRows.JobCapacity))));
+        var words = checked((jobEnd + LayPoseCheck(jobEnd: jobEnd, setWords: setWords, sets: sets)));
 
         if ((((long)words) * sizeof(uint)) > m_poseTableRegion.ByteCount) {
             var grown = GpuCapacity.Grown(current: (m_poseTableRegion.ByteCount / sizeof(uint)), required: words, ceiling: (m_poseTableRegion.MostBytes / sizeof(uint)), divisor: 2);
@@ -215,6 +216,7 @@ public sealed partial class SdfWorldTables {
         m_poseFlowWords[(SdfMeshPosed.StampBaseWord + 1)] = (PoseAuditArmed ? ((uint)m_uploads) : 0u);
         _ = m_poseTableRegion.Write(offset: (((long)flowWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: m_poseFlowWords.AsSpan()));
         _ = m_poseTableRegion.Write(offset: (((long)setWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: setWords));
+        WritePoseCheckLay(setWords: setWords);
 
         var posedBytes = PosedBytes(sets: sets, vertices: m_posedVertices, stamped: PoseAuditArmed);
 

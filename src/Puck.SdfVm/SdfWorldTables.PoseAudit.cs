@@ -3,6 +3,8 @@ using System.Runtime.InteropServices;
 using System.Text;
 using Puck.Abstractions.Gpu;
 using Puck.Abstractions.Memory;
+using Puck.Maths;
+using Puck.Shaders;
 
 namespace Puck.SdfVm;
 
@@ -22,6 +24,12 @@ public sealed partial class SdfWorldTables {
     private const long PoseAuditMostPlaces = (4L << 20);
 
     private readonly PoseAuditSlot?[] m_poseAudits = new PoseAuditSlot?[FrameRingSize];
+    // The check block's header word in the pose table the latest lay reserved, -1 while disarmed, and the check's jobs.
+    private int m_poseCheckHeader = -1;
+    private uint[] m_poseCheckJobWords = [];
+
+    // A stored vertex lies this far from one posed now before the check counts it, in world units.
+    private const float PoseCheckTolerance = 1e-3f;
 
     private int m_poseAuditArmed;
     private int m_poseAuditArming;
@@ -61,7 +69,7 @@ public sealed partial class SdfWorldTables {
             var counts = m_poseAuditCounts;
 
             return string.Create(provider: CultureInfo.InvariantCulture,
-                handler: $"armed={PoseAuditArmed} filter={(m_poseAuditFilter ?? "none")} uploads={counts.Uploads} table-words-not-laid={counts.TableWords} places-checked={counts.Places} places-foreign={counts.Foreign} places-unwritten={counts.Unwritten} places-older-layout={counts.OlderLayout} rows-audited={counts.Rows} stamp-age-max={counts.AgeMax} places-older-than-2={counts.Aged} rows-inputs-moved={counts.InputsMoved} uploads-with-findings={counts.Findings} posed-rows={m_posedRows.Count} sample={SampleIdentities()} latest={m_poseAuditLatest}");
+                handler: $"armed={PoseAuditArmed} filter={(m_poseAuditFilter ?? "none")} uploads={counts.Uploads} table-words-not-laid={counts.TableWords} places-checked={counts.Places} places-foreign={counts.Foreign} places-unwritten={counts.Unwritten} places-older-layout={counts.OlderLayout} rows-audited={counts.Rows} stamp-age-max={counts.AgeMax} places-older-than-2={counts.Aged} rows-inputs-moved={counts.InputsMoved} check-jobs={counts.CheckJobs} checked-after-posing={counts.CheckedAfterPosing} off-after-posing={counts.OffAfterPosing} checked-after-views={counts.CheckedAfterViews} off-after-views={counts.OffAfterViews} worst-off={counts.WorstOff} uploads-with-findings={counts.Findings} posed-rows={m_posedRows.Count} sample={SampleIdentities()} places={AuditedPlaces()} latest={m_poseAuditLatest}");
         }
     }
 
@@ -173,19 +181,27 @@ public sealed partial class SdfWorldTables {
     // A slot's readbacks, made at its first armed upload; apart, so RecordPoseAudit allocates nothing while disarmed.
     private PoseAuditSlot NewPoseAuditSlot(int slot) => new(
         stamps: new GpuFittedBuffer(allocate: bytes => m_gpu.BufferFactory.CreateReadback(bytes, NameOf(index: slot, part: "pose-audit-stamps")), retire: buffer => Retire(buffer)),
-        table: new GpuFittedBuffer(allocate: bytes => m_gpu.BufferFactory.CreateReadback(bytes, NameOf(index: slot, part: "pose-audit")), retire: buffer => Retire(buffer)));
-    // Copies each posed (unbent) row's stamps, its places of the first set, from the slot's posed vertices into the
-    // stamps' readback, one run a row, noting the rows in order.
-    private void RecordPoseStampAudit(PoseAuditSlot audit, nint commandBuffer, int slot) {
+        table: new GpuFittedBuffer(allocate: bytes => m_gpu.BufferFactory.CreateReadback(bytes, NameOf(index: slot, part: "pose-audit")), retire: buffer => Retire(buffer)),
+        checkAfterPosing: new GpuFittedBuffer(allocate: bytes => m_gpu.BufferFactory.CreateReadback(bytes, NameOf(index: slot, part: "pose-audit-check-a")), retire: buffer => Retire(buffer)),
+        checkAfterViews: new GpuFittedBuffer(allocate: bytes => m_gpu.BufferFactory.CreateReadback(bytes, NameOf(index: slot, part: "pose-audit-check-b")), retire: buffer => Retire(buffer)));
+    // Before the open upload's region copies carry the pose table: chooses the rows the audit reads (posed, unbent, the
+    // filter's, up to the places one upload copies) and writes the check's jobs, every place of each, and its header into
+    // the check block the lay reserved past the posing's jobs (m_poseCheckHeader).
+    private void PlanPoseCheck(int slot) {
+        if (!PoseAuditArmed || (m_poseHeader < 0)) { return; }
+
+        var audit = (m_poseAudits[slot] ??= NewPoseAuditSlot(slot: slot));
+
         audit.Rows.Clear();
-
-        var stampBase = ((ulong)m_poseFlowWords[SdfMeshPosed.StampBaseWord]);
-
-        if (stampBase == 0UL) { return; }
+        audit.CheckJobs = 0;
+        audit.Places = 0L;
+        if (m_poseFlowWords[SdfMeshPosed.StampBaseWord] == 0u) { return; }
 
         var places = 0L;
+        var jobs = 0;
         var filter = m_poseAuditFilter;
 
+        ArrayCapacity.EnsureLength(array: ref m_poseCheckJobWords, required: ((int)(SdfMeshPosed.JobWords * m_posedRows.JobCapacity)));
         foreach (var row in m_posedRows.Rows) {
             var (place, count, bent) = m_posedRows.LayoutOf(row: row);
 
@@ -194,16 +210,91 @@ public sealed partial class SdfWorldTables {
             if ((places + count) > PoseAuditMostPlaces) { break; }
             audit.Rows.Add(item: new PoseAuditRow(Row: row, Place: place, Count: count, Offset: places, Placed: ArrayCapacity.ElementOr(array: m_poseRowPlaced, fallback: -1L, index: row)));
             places += count;
-        }
-        if (places == 0L) { return; }
+            for (var vertex = 0u; (vertex < ((uint)count)); vertex += SdfMeshPosed.GroupSize) {
+                if (((jobs + 1) * SdfMeshPosed.JobWords) > m_poseCheckJobWords.Length) { break; }
 
-        var posed = PosedBufferOf(slot: slot);
+                var at = (jobs * SdfMeshPosed.JobWords);
+
+                m_poseCheckJobWords[at] = ((uint)row);
+                m_poseCheckJobWords[(at + 1)] = vertex;
+                m_poseCheckJobWords[(at + 2)] = Math.Min(val1: SdfMeshPosed.GroupSize, val2: (((uint)count) - vertex));
+                m_poseCheckJobWords[(at + 3)] = (place + vertex);
+                jobs++;
+            }
+        }
+        audit.Places = places;
+        if ((jobs == 0) || (m_poseCheckHeader < 0)) { return; }
+
+        var jobWord = (((m_poseCheckHeader + PoseHeaderWords) + SdfMeshPosed.FlowWords) + (4 * m_poseSets));
+        Span<uint> header = [((uint)jobs), ((uint)jobWord)];
+
+        _ = m_poseTableRegion.Write(offset: (((long)jobWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: m_poseCheckJobWords.AsSpan(length: (jobs * SdfMeshPosed.JobWords), start: 0)));
+        _ = m_poseTableRegion.Write(offset: (((long)m_poseCheckHeader) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: header));
+        audit.CheckJobs = jobs;
+        audit.CheckHeader = m_poseCheckHeader;
+    }
+    // Lays the check block past the posing's jobs while armed: its header, the flow with the check bit on the stamp
+    // word, and the sets' rows; the words it holds, zero while disarmed.
+    private int LayPoseCheck(int jobEnd, int sets, ReadOnlySpan<uint> setWords) {
+        if (!PoseAuditArmed) {
+            m_poseCheckHeader = -1;
+            return 0;
+        }
+        m_poseCheckHeader = jobEnd;
+        return (((PoseHeaderWords + SdfMeshPosed.FlowWords) + (4 * sets)) + ((int)(SdfMeshPosed.JobWords * m_posedRows.JobCapacity)));
+    }
+    private void WritePoseCheckLay(ReadOnlySpan<uint> setWords) {
+        if (m_poseCheckHeader < 0) { return; }
+
+        Span<uint> flow = stackalloc uint[SdfMeshPosed.FlowWords];
+
+        m_poseFlowWords.AsSpan().CopyTo(destination: flow);
+        // The check stamps its own area, a stride past the posing's stamps, so they keep the row and upload that posed.
+        flow[SdfMeshPosed.StampBaseWord] = ((flow[SdfMeshPosed.StampBaseWord] == 0u) ? 0u : (flow[SdfMeshPosed.StampBaseWord] + m_posedVertices));
+        flow[(SdfMeshPosed.StampBaseWord + 1)] |= 0x80000000u;
+
+        Span<uint> empty = [0u, 0u];
+
+        _ = m_poseTableRegion.Write(offset: (((long)m_poseCheckHeader) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: empty));
+        _ = m_poseTableRegion.Write(offset: (((long)(m_poseCheckHeader + PoseHeaderWords)) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: ((ReadOnlySpan<uint>)flow)));
+        _ = m_poseTableRegion.Write(offset: (((long)((m_poseCheckHeader + PoseHeaderWords) + SdfMeshPosed.FlowWords)) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: setWords));
+    }
+    // Records the check: the pose kernel in its check mode over the check block's jobs, through the slot's pose kernel set
+    // (written already: a set an earlier upload used is not written again), stamping each audited place with its row and
+    // how far its stored vertex lies from one posed now.
+    private void RecordPoseCheck(PoseAuditSlot audit, nint commandBuffer, int slot, bool writeSet) {
+        if ((audit.CheckJobs == 0) || !m_pipelines.IsBuilt(kernel: SdfKernel.MeshPose)) { return; }
+
+        var pipeline = Pipeline(kernel: SdfKernel.MeshPose);
+
+        if (writeSet) { _ = PoseKernelSet(pipeline: pipeline, slot: slot); }
+        if (m_poseKernelSets[slot] == 0) { return; }
+        var posed = m_posed[audit.Physical].Buffer!;
+        var recorder = m_gpu.Recorder;
+        var jobs = ((uint)audit.CheckJobs);
+
+        recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: posed.BufferHandle,
+            sourceAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite | GpuAccess.TransferRead, sourceStageMask: TableReaders | GpuStage.Transfer,
+            destinationAccessMask: GpuAccess.ShaderRead | GpuAccess.ShaderWrite, destinationStageMask: GpuStage.ComputeShader);
+        recorder.BindPipeline(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, pipelineHandle: pipeline.Handle);
+        recorder.BindDescriptorSet(bindPoint: GpuBindPoint.Compute, commandBufferHandle: commandBuffer, descriptorSetHandle: m_poseKernelSets[slot],
+            group: ((uint)ShaderInterfaceGroup.Pass), pipelineLayoutHandle: pipeline.LayoutHandle);
+        recorder.DispatchStep(commandBufferHandle: commandBuffer, pipelineLayoutHandle: pipeline.LayoutHandle, index: ((uint)audit.CheckHeader),
+            groupCountX: Math.Min(val1: jobs, val2: SdfKernelInterfaces.MeshSelectionGroupsPerRow), groupCountY: jobs.CeilingDivide(divisor: SdfKernelInterfaces.MeshSelectionGroupsPerRow));
+    }
+    // Copies the audited rows' stamps, their places of the first set, from a posed buffer into a readback, one run a row,
+    // and hands the buffer back to its readers.
+    private void CopyPoseStamps(PoseAuditSlot audit, nint commandBuffer, GpuFittedBuffer destination, bool check = false) {
+        var stampBase = ((audit.StampBase == 0u) ? 0UL : (((ulong)audit.StampBase) + (check ? (ulong)audit.Stride : 0UL)));
+
+        if ((audit.Places == 0L) || (stampBase == 0UL)) { return; }
+
+        var posed = m_posed[audit.Physical].Buffer!;
         var pairBytes = (2UL * sizeof(uint));
 
-        if (((stampBase + ((ulong)m_posedVertices)) * pairBytes) > posed.SizeBytes) { audit.Rows.Clear(); return; }
-        _ = audit.Stamps.Fit(bytes: (((ulong)places) * pairBytes));
+        _ = destination.Fit(bytes: (((ulong)audit.Places) * pairBytes));
 
-        var readback = audit.Stamps.Buffer!;
+        var readback = destination.Buffer!;
 
         m_gpu.Recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: posed.BufferHandle,
             sourceAccessMask: GpuAccess.ShaderWrite, sourceStageMask: GpuStage.ComputeShader,
@@ -218,8 +309,34 @@ public sealed partial class SdfWorldTables {
         m_gpu.Recorder.TransitionBuffer(commandBufferHandle: commandBuffer, bufferHandle: posed.BufferHandle,
             sourceAccessMask: GpuAccess.TransferRead, sourceStageMask: GpuStage.Transfer,
             destinationAccessMask: GpuAccess.ShaderRead, destinationStageMask: TableReaders);
-        audit.Places = places;
+    }
+    // After the upload's posing: the stamps as posed, then the check right after posing (point A) and its stamps.
+    private void RecordPoseStampAudit(PoseAuditSlot audit, nint commandBuffer, int slot) {
         audit.Physical = m_posedRing.PhysicalOf(slot: slot);
+        audit.StampBase = m_poseFlowWords[SdfMeshPosed.StampBaseWord];
+        audit.CheckedAfterViews = false;
+
+        var posed = m_posed[audit.Physical].Buffer;
+        var pairBytes = (2UL * sizeof(uint));
+
+        audit.Stride = m_posedVertices;
+        if ((posed is null) || (((((ulong)audit.StampBase) + (2UL * m_posedVertices)) * pairBytes) > posed.SizeBytes)) {
+            audit.Rows.Clear();
+            audit.Places = 0L;
+            audit.CheckJobs = 0;
+            return;
+        }
+        CopyPoseStamps(audit: audit, commandBuffer: commandBuffer, destination: audit.Stamps);
+        RecordPoseCheck(audit: audit, commandBuffer: commandBuffer, slot: slot, writeSet: true);
+        if (audit.CheckJobs > 0) { CopyPoseStamps(audit: audit, check: true, commandBuffer: commandBuffer, destination: audit.CheckAfterPosing); }
+    }
+    // At the start of the next upload, which follows the previous frame's views on the queue and precedes every write
+    // this upload makes: the check of the previous slot's audited places (point B) and its stamps.
+    private void RecordPoseCheckAfterViews(nint commandBuffer, int previousSlot) {
+        if (!PoseAuditArmed || (m_poseAudits[previousSlot] is not { Recorded: true, CheckJobs: > 0 } audit)) { return; }
+        RecordPoseCheck(audit: audit, commandBuffer: commandBuffer, slot: previousSlot, writeSet: false);
+        CopyPoseStamps(audit: audit, check: true, commandBuffer: commandBuffer, destination: audit.CheckAfterViews);
+        audit.CheckedAfterViews = true;
     }
     // Notes that the slot's upload reached publication, so its copies will complete.
     private void PublishPoseAudit(int slot) {
@@ -239,6 +356,8 @@ public sealed partial class SdfWorldTables {
         var (places, foreign, unwritten, older) = CompareStamps(audit: audit, found: ref found, listed: listed);
         var (ageMax, aged) = StampAges(audit: audit);
         var (moved, firstMoved) = CompareInputs(audit: audit);
+        var afterPosing = CompareCheck(audit: audit, check: audit.CheckAfterPosing, point: "after-posing", listed: listed, found: ref found);
+        var afterViews = (audit.CheckedAfterViews ? CompareCheck(audit: audit, check: audit.CheckAfterViews, point: "after-views", listed: listed, found: ref found) : default);
 
         if (firstMoved is not null) { found++; _ = listed.Insert(index: 0, value: firstMoved); }
 
@@ -253,6 +372,12 @@ public sealed partial class SdfWorldTables {
             m_poseAuditCounts.AgeMax = Math.Max(val1: m_poseAuditCounts.AgeMax, val2: ageMax);
             m_poseAuditCounts.Aged += aged;
             m_poseAuditCounts.InputsMoved += moved;
+            m_poseAuditCounts.CheckJobs += audit.CheckJobs;
+            m_poseAuditCounts.CheckedAfterPosing += afterPosing.Places;
+            m_poseAuditCounts.OffAfterPosing += afterPosing.Off;
+            m_poseAuditCounts.CheckedAfterViews += afterViews.Places;
+            m_poseAuditCounts.OffAfterViews += afterViews.Off;
+            m_poseAuditCounts.WorstOff = Math.Max(val1: m_poseAuditCounts.WorstOff, val2: Math.Max(val1: afterPosing.Worst, val2: afterViews.Worst));
             if (found == 0) { return; }
             m_poseAuditCounts.Findings++;
             m_poseAuditLatest = string.Create(provider: CultureInfo.InvariantCulture, handler: $"upload {audit.Upload} slot {slot}: {listed}");
@@ -307,6 +432,38 @@ public sealed partial class SdfWorldTables {
         }
         return (audit.Places, foreign, unwritten, older);
     }
+    // A check's stamps: each audited place's row (its own, or the place was not checked) and how far its stored vertex lay
+    // from one posed at the check; the places farther than the tolerance, and the farthest.
+    private (long Places, long Off, float Worst) CompareCheck(PoseAuditSlot audit, GpuFittedBuffer check, string point, StringBuilder listed, ref int found) {
+        if ((audit.CheckJobs == 0) || (audit.Rows.Count == 0) || (check.Buffer is not IGpuReadbackBuffer readback)) { return default; }
+        ArrayCapacity.EnsureLength(array: ref audit.StampWords, required: ((int)(2L * audit.Places)));
+
+        var words = audit.StampWords.AsSpan(length: ((int)(2L * audit.Places)), start: 0);
+
+        var (off, worst, places) = (0L, 0f, 0L);
+
+        readback.Read(destination: MemoryMarshal.AsBytes(span: words));
+        foreach (var run in audit.Rows) {
+            for (var vertex = 0; (vertex < run.Count); vertex++) {
+                var at = ((int)(2L * (run.Offset + vertex)));
+
+                if (words[at] != ((uint)run.Row)) { continue; }
+                places++;
+
+                var distance = BitConverter.UInt32BitsToSingle(value: words[(at + 1)]);
+
+                if (!(distance <= PoseCheckTolerance)) {
+                    off++;
+                    worst = (float.IsFinite(f: distance) ? Math.Max(val1: worst, val2: distance) : float.PositiveInfinity);
+                    if (found++ < PoseAuditListed) {
+                        _ = listed.Append(provider: CultureInfo.InvariantCulture,
+                            handler: $"off-{point} row={run.Row} ({IdentityOf(row: run.Row)}) place={run.Place}+{vertex} of {run.Count} off={distance}; ");
+                    }
+                }
+            }
+        }
+        return (places, off, worst);
+    }
     // The oldest stamp among the audited places, in uploads before the audited one, and how many are older than two.
     private static (long Max, long Aged) StampAges(PoseAuditSlot audit) {
         if (audit.Rows.Count == 0) { return default; }
@@ -322,6 +479,18 @@ public sealed partial class SdfWorldTables {
             if (age > 2L) { aged++; }
         }
         return (max, aged);
+    }
+    // The audited rows' places, row:place:count:identity, from a slot's latest planned audit, so a pick's draw row can be
+    // matched to its posed place.
+    private string AuditedPlaces() {
+        var text = new StringBuilder();
+
+        foreach (var audit in m_poseAudits) {
+            if (audit is null) { continue; }
+            foreach (var run in audit.Rows) { _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"{run.Row}:{run.Place}:{run.Count}:{IdentityOf(row: run.Row).Replace(newChar: '_', oldChar: ' ')},"); }
+            break;
+        }
+        return text.ToString();
     }
     // The first posed rows' identities and types, for a report.
     private string SampleIdentities() {
@@ -351,6 +520,8 @@ public sealed partial class SdfWorldTables {
         for (var slot = 0; (slot < m_poseAudits.Length); slot++) {
             m_poseAudits[slot]?.Table.Dispose();
             m_poseAudits[slot]?.Stamps.Dispose();
+            m_poseAudits[slot]?.CheckAfterPosing.Dispose();
+            m_poseAudits[slot]?.CheckAfterViews.Dispose();
             m_poseAudits[slot] = null;
         }
     }
@@ -367,11 +538,26 @@ public sealed partial class SdfWorldTables {
         public long AgeMax;
         public long Aged;
         public long InputsMoved;
+        public long CheckJobs;
+        public long CheckedAfterPosing;
+        public long OffAfterPosing;
+        public long CheckedAfterViews;
+        public long OffAfterViews;
+        public float WorstOff;
     }
     private readonly record struct PoseAuditRow(int Row, uint Place, int Count, long Offset, long Placed);
-    private sealed class PoseAuditSlot(GpuFittedBuffer table, GpuFittedBuffer stamps) {
+    private sealed class PoseAuditSlot(GpuFittedBuffer table, GpuFittedBuffer stamps, GpuFittedBuffer checkAfterPosing, GpuFittedBuffer checkAfterViews) {
         public GpuFittedBuffer Table { get; } = table;
         public GpuFittedBuffer Stamps { get; } = stamps;
+        public GpuFittedBuffer CheckAfterPosing { get; } = checkAfterPosing;
+        public GpuFittedBuffer CheckAfterViews { get; } = checkAfterViews;
+
+        public int CheckJobs;
+        public int CheckHeader;
+        public uint StampBase;
+        public uint Stride;
+        public bool CheckedAfterViews;
+
         public List<PoseAuditRow> Rows { get; } = [];
         public uint[] Expected = [];
         public uint[] Read = [];
