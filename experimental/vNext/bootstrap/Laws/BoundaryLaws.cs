@@ -3,6 +3,29 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 static class BoundaryLaws {
+    [Law("restore/live-pool-padding")]
+    static void PoolPadding() {
+        var item = new StructType(new Field("a", LType.Of(Scalar.U8)), new Field("b", LType.Of(Scalar.U32)));
+        var pool = new PoolType(item, 1);
+        var layout = new LayoutDescriptor(LayoutRule.State, new StructType(new Field("pool", pool)));
+        var bytes = layout.Defaults.ToArray();
+        var offsets = Measure.Pool(pool, LayoutRule.State);
+        bytes[0] = 1;
+        bytes[offsets.Generations] = 1;
+        Restore.Check(layout, bytes);
+        bytes[offsets.Slots + 1] = 1;
+        Assert.Refuses("LAY10", () => Restore.Check(layout, bytes), "nonzero padding inside a live pool slot");
+    }
+
+    [Law("layout/stream-starts-zero")]
+    static void Stream() {
+        var image = new byte[16];
+        image[8] = 1;
+        var root = new StructType(new Field("seed", new StreamType()));
+        var bytes = LayoutDescriptor.EncodeUnchecked(LayoutRule.State, root, image);
+        Assert.Refuses("LAY10", () => LayoutDescriptor.Decode(bytes), "streams must start zero before seeding");
+    }
+
     [LawSource]
     static IEnumerable<Law> ResultTypes() {
         var z = new Pir.Value("z", Pir.PType.I32);
