@@ -211,11 +211,11 @@ public sealed class InstalledCheckLawTests {
         }
         File.WriteAllText(Path.Combine(path1: version, path2: "worlds/official/damaged.puckb"), "damaged");
         var scratch = Directory.CreateDirectory(path: Path.Combine(path1: temp.RootPath, path2: "scratch")).FullName;
-        var copy = CheckInstallation.Copy(source: install, scratch: scratch);
+        var copy = CheckInstallation.Copy(scratch: scratch, source: install);
         var folder = copy.Folder(version: "1.0.0");
 
         foreach (var path in shipped.Keys.Where(predicate: path => !path.Contains(comparisonType: StringComparison.Ordinal, value: "damaged"))) {
-            Assert.Equal(shipped[path], File.ReadAllText(Path.Combine(path1: folder, path2: path)));
+            Assert.Equal(shipped[path], File.ReadAllText(path: Path.Combine(path1: folder, path2: path)));
         }
         Assert.True(condition: File.Exists(path: Path.Combine(path1: folder, path2: InstallRecord.FileName)));
         foreach (var path in written.Append(element: "worlds/official/damaged.puckb")) {
@@ -223,6 +223,7 @@ public sealed class InstalledCheckLawTests {
         }
         Assert.Equal(written.Append(element: "worlds/official/damaged.puckb").Order(comparer: StringComparer.Ordinal), copy.LeftOut.Order(comparer: StringComparer.Ordinal));
     }
+
     // Installs version 1.0.0 of a player as the applier does: its files pinned in its install record, the channel's last
     // sequence marked, a subscription, a stub configuration and a stand-in stub.
     private static void Seed(ReleaseChainFixture chain, string feed, string install, IReadOnlyDictionary<string, string> shipped) {
@@ -236,7 +237,7 @@ public sealed class InstalledCheckLawTests {
             var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
             var mark = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: 0, RetainThroughUnixSeconds: (stamp + 3600), Sequence: 1);
 
-            Assert.Null(transaction.CommitApply(files: [.. shipped.Values.Select(selector: text => ContentPin.Compute(content: System.Text.Encoding.UTF8.GetBytes(s: text)).ToString())],
+            Assert.Null(@object: transaction.CommitApply(files: [.. shipped.Values.Select(selector: text => ContentPin.Compute(content: System.Text.Encoding.UTF8.GetBytes(s: text)).ToString())],
                 payloadPin: InstallSeed.Pin(label: "1.0.0"), precedence: ReleaseVersion.TryCompare, record: out _, recovering: false, rid: UpdateService.CurrentRid(), stateGeneration: 1, version: "1.0.0"));
             Assert.True(condition: transaction.RecordHealthy(version: "1.0.0"));
             Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(requirement: mark, transaction: transaction));
@@ -245,6 +246,7 @@ public sealed class InstalledCheckLawTests {
         File.WriteAllBytes(Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName), SetupInstall.Configure(channel: "test", data: Path.GetDirectoryName(path: install), installRoot: install, start: SetupArguments.DefaultStart).Serialize());
         File.WriteAllText(SetupInstall.StubOf(installRoot: install), "stub");
     }
+
     // player.signal routes on the simulation and folds into the next tick; world.view.pointer answers at once from the
     // last composed frame. A read in the same drain as the signal sees the state before it.
     [Fact]
@@ -260,6 +262,7 @@ public sealed class InstalledCheckLawTests {
 
     private sealed class RoutedPlayer {
         private readonly List<string> m_queued = [];
+
         private string m_buttons = "-";
         private string m_contact = "no contact down";
 
@@ -296,6 +299,7 @@ public sealed class InstalledCheckLawTests {
             return Task.FromResult(result: answers.First(predicate: answer => answer.StartsWith(comparisonType: StringComparison.Ordinal, value: prefix)));
         }
     }
+
     [Fact]
     public void CheckIsNeverAnInstallOrRemoval() {
         Assert.Equal(expected: "Check", actual: SetupArguments.Parse(args: ["--check"]).Action.ToString());

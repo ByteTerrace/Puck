@@ -146,7 +146,7 @@ public sealed class CheckReport {
         }
         Record("memory", (ok && evidence.Settled && (pools.Count > 0)), (evidence.Settled
             ? "Compare the settled and peak charges with all authored caps. Unified memory uses the host bar."
-            : $"No settled reading: {evidence.Waiting ?? "no frame reading"}. Current charges and peak values are retained."), pools);
+            : $"No settled reading: {(evidence.Waiting ?? "no frame reading")}. Current charges and peak values are retained."), pools);
     }
 
     internal static int Rate(string? bar) => (int.TryParse(Regex.Match(input: (bar ?? ""), pattern: @", (\d+) Hz").Groups[1].Value, CultureInfo.InvariantCulture, out var hz) ? hz : 0);
@@ -255,7 +255,7 @@ public sealed class StartEvidence(string name) {
             var depth = 0;
             var end = 0;
 
-            for (; (end < text.Length) && !((depth == 0) && (text[end] is ')' or ';')); end++) {
+            for (; ((end < text.Length) && !((depth == 0) && (text[end] is ')' or ';'))); end++) {
                 depth += text[end] switch { '(' => 1, ')' => -1, _ => 0 };
             }
             var reason = text[..end].Trim();
@@ -263,7 +263,6 @@ public sealed class StartEvidence(string name) {
             return ((reason.Length > 240) ? $"{reason[..240]}…" : reason.ToString());
         }
     }
-
     /// <summary>Gets or sets the original host iteration summary.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? FrameSummary { get; set; }
