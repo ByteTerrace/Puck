@@ -16,8 +16,7 @@ namespace Puck.Cli.Agents;
 /// limit, and records how it ended. The summary is republished at most once a <see cref="Publish"/> while events arrive and
 /// at every <see cref="Heartbeat"/>, so a reader resumes from it rather than rereading the stream, and a reader that cannot
 /// see this process (one inside a sandbox) still knows it lives. On Windows every process the agent starts runs in the
-/// turn's job, so nothing it leaves running outlives the turn, except a run the agent itself starts through
-/// <c>puck agents</c>, which asks to break away. A CLI that keeps running after its own end-of-turn event (a background task
+/// turn's job and cannot request breakaway. A CLI that keeps running after its own end-of-turn event (a background task
 /// it left behind) is given <see cref="EndGrace"/> to exit and is then ended. It has no console: what goes wrong is
 /// written to the turn's supervisor log.
 /// </summary>
@@ -27,6 +26,7 @@ public static class AgentSupervisor {
     // itself must allow the next relay supervisor to detach after the turn has ended.
     internal static void ContainSupervisor() {
         using var self = Process.GetCurrentProcess();
+
         ChildProcessJob.Measured(allowBreakaway: true)?.Assign(process: self);
     }
 
@@ -71,8 +71,9 @@ public static class AgentSupervisor {
     /// <param name="launcher">Launcher for any continuation or successor.</param>
     public static async Task<int> RunAsync(AgentRunStore store, string id, int turn, TimeProvider clock, Func<(long Charge, long Limit)?>? memory = null, IAgentLauncher? launcher = null) {
         using var log = new StreamWriter(append: true, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), path: store.SupervisorLogOf(id: id, turn: turn)) { AutoFlush = true };
-        if (!store.TryOwnLaunch(id: id, turn: turn, supervisor: true)) { return CliExit.Failed; }
-        var supervisor = new Supervision(commit: (memory ?? HostMemory.CommitBytes), clock: clock, id: id, log: log, store: store, turn: turn);
+
+        if (!store.TryOwnLaunch(id: id, supervisor: true, turn: turn)) { return CliExit.Failed; }
+        var supervisor = new Supervision(clock: clock, commit: (memory ?? HostMemory.CommitBytes), id: id, log: log, store: store, turn: turn);
         var end = await supervisor.RunAsync().ConfigureAwait(continueOnCapturedContext: false);
 
         if (end is null) { return CliExit.Failed; }
@@ -84,11 +85,11 @@ public static class AgentSupervisor {
         // Once the turn's job has ended what it left running, the run is settled: its changes are kept, and the next leg of
         // a relay asked of it takes the worktree over, or the request is held with why.
         try {
-            if (await new AgentRuns(clock: clock, store: store, launcher: launcher).CompleteAsync(id: id, turn: turn, end: end).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
-                supervisor.Note(text: (relayed.Refused ? $"the relay could not start: {relayed.Refusal}" : $"relayed to {relayed.Status.Id}."));
+            if (await new AgentRuns(clock: clock, launcher: launcher, store: store).CompleteAsync(end: end, id: id, turn: turn).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
+                supervisor.Note(text: (relayed.Refused ? $"continuation failed: {relayed.Refusal}" : $"continued as {relayed.Status.Id}, turn {relayed.Status.Turn}."));
             }
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)) {
-            store.TryWriteEnd(id: id, turn: turn, end: end);
+            store.TryWriteEnd(end: end, id: id, turn: turn);
             supervisor.Note(text: $"the turn could not be settled: {exception.Message}");
         }
         return ((end.Reason == AgentEndReason.Exited) ? (end.ExitCode ?? CliExit.Failed) : CliExit.Failed);
@@ -107,6 +108,7 @@ public static class AgentSupervisor {
         private DateTimeOffset m_published = DateTimeOffset.MinValue;
 
         private bool m_publishFailed;
+
         private readonly CancellationTokenSource m_stop = new();
 
         private void Activity(string text) {
@@ -138,8 +140,8 @@ public static class AgentSupervisor {
                 var publisher = PublishAsync(cancellationToken: publishing.Token);
 
                 try {
-                    while (commit() is { Limit: > 0 } memory && (memory.Charge >= (memory.Limit * 0.9))) {
-                        Activity(text: $"queued: {memory.Charge >> 20}/{memory.Limit >> 20} MiB committed");
+                    while ((commit() is { Limit: > 0 } memory) && (memory.Charge >= (memory.Limit * 0.9))) {
+                        Activity(text: $"queued: {(memory.Charge >> 20)}/{(memory.Limit >> 20)} MiB committed");
                         await Task.Delay(delay: Publish, timeProvider: clock, cancellationToken: m_stop.Token).ConfigureAwait(continueOnCapturedContext: false);
                     }
                     m_stop.Token.ThrowIfCancellationRequested();
@@ -165,18 +167,20 @@ public static class AgentSupervisor {
             var cli = run.Cli;
             string prompt;
             string executable;
+            IReadOnlyList<string> arguments;
 
             try {
                 prompt = await File.ReadAllTextAsync(path: store.PromptOf(id: id, turn: turn)).ConfigureAwait(continueOnCapturedContext: false);
                 executable = ChildProcess.FindExecutable(name: cli.Name);
-            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+                arguments = cli.TurnArguments(launch: new AgentTurnLaunch(Effort: run.Effort, Extra: run.Extra, Model: run.Model, Session: launch.Session, Worktree: run.Worktree));
+            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) {
                 return NotStarted(detail: exception.Message);
             }
-            var arguments = cli.TurnArguments(launch: new AgentTurnLaunch(Effort: run.Effort, Extra: run.Extra, Model: run.Model, Session: launch.Session, Worktree: run.Worktree));
             Process process;
 
             try {
                 var group = (OperatingSystem.IsLinux() && File.Exists(path: "/usr/bin/setsid"));
+
                 process = ChildProcess.StartRedirected(arguments: (group ? [executable, .. arguments] : arguments),
                     encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), fileName: (group ? "/usr/bin/setsid" : executable), workingDirectory: run.Worktree);
             } catch (Exception exception) when ((exception is Win32Exception or InvalidOperationException)) {
@@ -193,7 +197,7 @@ public static class AgentSupervisor {
                     return NotStarted(detail: $"cannot contain the agent: {exception.Message}");
                 }
                 store.TryWriteProcess(id: id, process: new AgentProcessRecord(Executable: executable, ProcessId: process.Id, StartTicks: RecordedProcess.StartTicksOf(process: process)), turn: turn);
-                Note(text: $"started {executable} as {process.Id}: {string.Join(separator: ' ', values: arguments.Select(selector: DetachedProcess.Quote))}");
+                Note(text: $"started {executable} as {process.Id} for {id}, turn {turn}.");
                 // `stop` records the end before it reads the process record, and this reads the end after writing the process
                 // record, so a stop racing the start is seen by one of the two: here, the agent is ended at once.
                 if (store.End(id: id, turn: turn) is { } stopped) {
@@ -201,7 +205,8 @@ public static class AgentSupervisor {
                     Kill(process: process);
                 }
                 try {
-                    var end = await SuperviseAsync(run: run, launch: launch, process: process, prompt: prompt).ConfigureAwait(continueOnCapturedContext: false);
+                    var end = await SuperviseAsync(launch: launch, process: process, prompt: prompt, run: run).ConfigureAwait(continueOnCapturedContext: false);
+
                     return end with { PeakCommitGb = job?.PeakCommitGb };
                 } finally {
                     if (OperatingSystem.IsLinux() && File.Exists(path: "/usr/bin/setsid")) {
@@ -214,7 +219,7 @@ public static class AgentSupervisor {
         // streams.
         private async Task<AgentEndRecord> SuperviseAsync(AgentRunRecord run, AgentTurnRecord launch, Process process, string prompt) {
             var cli = run.Cli;
-            var input = new AgentInput(run: run, launch: launch, mail: new AgentMail(store: store, id: id, turn: turn), input: process.StandardInput, note: Note);
+            var input = new AgentInput(run: run, launch: launch, mail: new AgentMail(id: id, store: store, turn: turn), input: process.StandardInput, note: Note);
             using var release = new CancellationTokenSource();
             using var sending = new CancellationTokenSource();
             var finished = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
@@ -230,6 +235,7 @@ public static class AgentSupervisor {
 
             var writer = input.DeliverAsync(prompt: prompt, cancellationToken: sending.Token);
             var end = await watching.ConfigureAwait(continueOnCapturedContext: false);
+
             await sending.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
             await writer.ConfigureAwait(continueOnCapturedContext: false);
 

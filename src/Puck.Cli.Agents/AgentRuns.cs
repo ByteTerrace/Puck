@@ -34,9 +34,11 @@ public sealed class AgentRuns {
     /// <summary>How long <see cref="NextLegAsync"/> gives a relay's next leg to launch once the leg before it has ended:
     /// its launch resolves the repository's defaults, which can list the CLI's models, before it claims the first turn.</summary>
     public static readonly TimeSpan NextLegLaunch = TimeSpan.FromMinutes(minutes: 2);
+
     /// <summary>How many runs that are not running <see cref="Overview"/> lists: the last day or two of a busy store, at a
     /// couple of hundred characters each.</summary>
     public const int RecentRuns = 8;
+
     private static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(seconds: 2);
     private static readonly TimeSpan ProgressInterval = TimeSpan.FromSeconds(seconds: 30);
 
@@ -170,11 +172,13 @@ public sealed class AgentRuns {
             if ((goal is not null) && string.IsNullOrWhiteSpace(value: goal)) { return AgentAnswer.Refuse(why: "the corrected goal is empty."); }
             var mission = AgentMission.Read(store: Store, run: run);
             var updated = mission with { Goal = (goal ?? mission.Goal), Constraints = (constraints ?? mission.Constraints) };
+
             if (m_turns.IsRunning(run: run)) {
                 if (updated != mission) { updated.Save(store: Store, run: run); }
-                new AgentMail(store: Store, id: run.Id, turn: last).Enqueue(text: updated.Compose(run: run, message: prompt));
-                var status = await m_statuses.FullAsync(run: run, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-                var mode = (run.Cli == AgentCli.Antigravity) ? "queued for the next turn when this one ends" : "queued for live delivery, otherwise the next turn";
+                new AgentMail(store: Store, id: run.Id, turn: last).Enqueue(text: prompt);
+                var status = await m_statuses.FullAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+                var mode = ((run.Cli == AgentCli.Antigravity) ? "queued for the next turn when this one ends" : "queued for live delivery, otherwise the next turn");
+
                 return AgentAnswer.Of(status: status with { Activity = mode });
             }
             if (!Directory.Exists(path: run.Worktree)) { return AgentAnswer.Refuse(why: AgentRefusals.MissingWorktree(path: run.Worktree)); }
@@ -350,7 +354,6 @@ public sealed class AgentRuns {
         }
         return null;
     }
-
     // A run's name and its CLI, judged before anything is recorded.
     private string? Admit(AgentCli cli, string? id) {
         if ((id is not null) && !AgentRunStore.IsValidId(id: id)) { return AgentRefusals.InvalidId(id: id); }
@@ -406,8 +409,7 @@ public sealed class AgentRuns {
             ? await m_relays.HoldAsync(cancellationToken: CancellationToken.None, run: run).ConfigureAwait(continueOnCapturedContext: false)
             : null);
 
-        if (handoff is not null) { m_relays.QueueFollowingLeg(relay: handoff.Relay); }
-        else {
+        if (handoff is not null) { m_relays.QueueFollowingLeg(relay: handoff.Relay); } else {
             new AgentMission(Goal: request.Prompt, Constraints: request.Constraints, Obligations: ((request.Obligations is { Count: > 0 }) ? request.Obligations : ["goal"])).Save(store: Store, run: run);
         }
         return await LaunchAsync(
@@ -423,7 +425,8 @@ public sealed class AgentRuns {
     // as not started, and the relay queued on the run, which no supervisor will settle, is settled here.
     private async Task<AgentAnswer> LaunchAsync(AgentRunRecord run, int turn, string prompt, string? session, int? timeoutMinutes, CancellationToken cancellationToken, int attempt = 1, AgentEndRecord? previous = null) {
         var message = (((turn == 1) && (run.RelayOf is null)) ? null : prompt);
-        var input = AgentMission.Read(store: Store, run: run).Compose(run: run, message: message);
+        var input = AgentMission.Read(store: Store, run: run).Compose(message: message, run: run);
+
         if (!Store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Attempt: attempt, CreatedUtc: m_clock.GetUtcNow(), Session: session, TimeoutMinutes: timeoutMinutes, Turn: turn)) ||
             !Store.TryWritePrompt(id: run.Id, prompt: input, turn: turn)) {
             return AgentAnswer.Refuse(why: $"turn {turn} of {run.Id} was launched by someone else at the same time.");
@@ -443,24 +446,27 @@ public sealed class AgentRuns {
         }
         return await AnswerAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
     }
+
     // The end, inbox and next claim share one decision with send/stop. Publish a retry's claim
     // before the previous end so a waiter never observes a transient successful finish.
     internal async Task<AgentAnswer?> CompleteAsync(string id, int turn, AgentEndRecord end) {
         var run = Store.Run(id: id)!;
         using var chain = await m_relays.HoldAsync(run: run, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
+
         if ((turn != Store.LastTurn(id: id)) || (Store.End(id: id, turn: turn) is not null)) { return null; }
         var launch = Store.Turn(id: id, turn: turn)!;
-        var reading = m_turns.Reading(run: run, number: turn);
+        var reading = m_turns.Reading(number: turn, run: run);
         var retry = (end.Reason == AgentEndReason.ChecksFailed);
         var mail = new AgentMail(store: Store, id: id, turn: turn).Waiting().Select(selector: static entry => entry.Text).ToList();
-        if ((reading.Session ?? launch.Session) is { } session && ((retry && (launch.Attempt < 3)) ||
+
+        if (((reading.Session ?? launch.Session) is { } session) && ((retry && (launch.Attempt < 3)) ||
             ((mail.Count > 0) && (end.Reason == AgentEndReason.Exited) && (end.ExitCode == 0) && reading.Succeeded))) {
             if (retry) { mail.Add(item: $"Checks failed on attempt {launch.Attempt} of 3. Correct the failure and finish.\n{end.Detail}"); }
             return await LaunchAsync(run: run, turn: (turn + 1), prompt: string.Join(separator: "\n\n", values: mail), session: session,
                 timeoutMinutes: launch.TimeoutMinutes, cancellationToken: CancellationToken.None, previous: end, attempt: (retry ? (launch.Attempt + 1) : 1)).ConfigureAwait(continueOnCapturedContext: false);
         }
         if (retry) { end = end with { Detail = $"Gave up on checks after {launch.Attempt} attempt(s){((launch.Attempt < 3) ? " (no session to resume)" : "")}. {end.Detail}" }; }
-        Store.TryWriteEnd(id: id, turn: turn, end: end);
+        Store.TryWriteEnd(end: end, id: id, turn: turn);
         return await SettleHeldAsync(run: run, cancellationToken: CancellationToken.None).ConfigureAwait(continueOnCapturedContext: false);
     }
 

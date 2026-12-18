@@ -681,7 +681,7 @@ For a lost turn, stats use the last heartbeat or, without one, the launch
 as the estimated end for timing, overlap and succession.
 After an end event the CLI has 60 seconds to exit before the supervisor ends
 its tree. A killed CLI fails. On Windows the turn job prevents explicit
-breakaway, so a nested supervisor can outlive it when enclosing jobs permit.
+breakaway. A nested supervisor may remain attached to the enclosing job.
 CLI turn waits print progress to standard error every 30 seconds. The relay
 wait is silent until it answers. MCP waits use
 the progress notifications described above.

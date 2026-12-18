@@ -38,7 +38,7 @@ public sealed class AgentSupervisorLawTests {
 
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
-            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
             var deadline = (reportsEnd ? AgentSupervisor.EndGrace : limit);
 
@@ -54,10 +54,10 @@ public sealed class AgentSupervisorLawTests {
 
             var end = Assert.IsType<AgentEndRecord>(@object: store.End(id: run.Id, turn: 1));
 
-            Assert.Equal(reason, end.Reason);
-            Assert.Equal(((reason == AgentEndReason.Stopped) ? run.CreatedUtc : clock.GetUtcNow()), end.EndedUtc);
-            Assert.Equal(reportsEnd, store.Summary(id: run.Id, turn: 1)?.Reading.Succeeded);
-            Assert.Equal(fixture, store.Process(id: run.Id, turn: 1)?.Executable);
+            Assert.Equal(expected: reason, actual: end.Reason);
+            Assert.Equal(expected: ((reason == AgentEndReason.Stopped) ? run.CreatedUtc : clock.GetUtcNow()), actual: end.EndedUtc);
+            Assert.Equal(expected: reportsEnd, actual: store.Summary(id: run.Id, turn: 1)?.Reading.Succeeded);
+            Assert.Equal(expected: fixture, actual: store.Process(id: run.Id, turn: 1)?.Executable);
         } finally {
             Environment.SetEnvironmentVariable(value: path, variable: "PATH");
             Kill(store: store, id: run.Id, turn: turn);
@@ -83,12 +83,12 @@ public sealed class AgentSupervisorLawTests {
 
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
-            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
             await clock.ExpireAsync(ct: Token, dueTime: AgentSupervisor.EndGrace, pending: turn).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
-            Assert.Equal(Convert.ToHexString(inArray: System.Text.Encoding.UTF8.GetBytes(s: run.Cli.TurnInput(prompt: Prompt))), store.Summary(id: run.Id, turn: 1)?.Reading.Message);
+            Assert.Equal(expected: Convert.ToHexString(inArray: System.Text.Encoding.UTF8.GetBytes(s: run.Cli.TurnInput(prompt: Prompt))), actual: store.Summary(id: run.Id, turn: 1)?.Reading.Message);
         } finally {
             Environment.SetEnvironmentVariable(value: path, variable: "PATH");
             Kill(store: store, id: run.Id, turn: turn);
@@ -111,26 +111,26 @@ public sealed class AgentSupervisorLawTests {
 
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
-            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
             var exit = await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
             Assert.Equal(actual: exit, expected: 0);
             var end = Assert.IsType<AgentEndRecord>(@object: store.End(id: run.Id, turn: 1));
 
-            Assert.Equal(AgentEndReason.Exited, end.Reason);
-            Assert.Equal(0, end.ExitCode);
+            Assert.Equal(expected: AgentEndReason.Exited, actual: end.Reason);
+            Assert.Equal(expected: 0, actual: end.ExitCode);
             if (OperatingSystem.IsWindows()) {
                 Assert.NotNull(value: end.PeakCommitGb);
                 Assert.True(condition: (end.PeakCommitGb > 0));
             }
-            Assert.Contains("warning on stderr", File.ReadAllText(path: store.ErrorsOf(id: run.Id, turn: 1)));
+            Assert.Contains(expectedSubstring: "warning on stderr", actualString: File.ReadAllText(path: store.ErrorsOf(id: run.Id, turn: 1)));
             var summary = store.Summary(id: run.Id, turn: 1);
 
             Assert.NotNull(@object: summary);
             Assert.True(condition: summary!.Reading.Succeeded);
-            Assert.Equal("done", summary.Reading.Message);
-            Assert.Equal(new FileInfo(fileName: store.EventsOf(id: run.Id, turn: 1)).Length, summary.Through);
+            Assert.Equal(expected: "done", actual: summary.Reading.Message);
+            Assert.Equal(expected: new FileInfo(fileName: store.EventsOf(id: run.Id, turn: 1)).Length, actual: summary.Through);
         } finally {
             Environment.SetEnvironmentVariable(value: path, variable: "PATH");
             Kill(store: store, id: run.Id, turn: turn);
@@ -144,54 +144,59 @@ public sealed class AgentSupervisorLawTests {
 
         scratch.Claim(id: "ended", turn: 1, at: clock.GetUtcNow());
         scratch.End(id: "ended", turn: 1, reason: AgentEndReason.Stopped, at: clock.GetUtcNow());
-        Assert.Equal(CliExit.Failed, await AgentSupervisor.RunAsync(clock: clock, id: "ended", store: store, turn: 1));
+        Assert.Equal(expected: CliExit.Failed, actual: await AgentSupervisor.RunAsync(clock: clock, id: "ended", store: store, turn: 1));
         Assert.Null(@object: store.Process(id: "ended", turn: 1));
 
         var missing = scratch.Run(created: clock.GetUtcNow(), id: "missing-prompt");
 
         Assert.True(condition: store.TryCreate(run: missing));
         Assert.True(condition: store.TryClaimTurn(id: missing.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
-        Assert.Equal(CliExit.Failed, await AgentSupervisor.RunAsync(clock: clock, id: missing.Id, store: store, turn: 1));
-        Assert.Equal(AgentEndReason.NotStarted, store.End(id: missing.Id, turn: 1)?.Reason);
+        Assert.Equal(expected: CliExit.Failed, actual: await AgentSupervisor.RunAsync(clock: clock, id: missing.Id, store: store, turn: 1));
+        Assert.Equal(expected: AgentEndReason.NotStarted, actual: store.End(id: missing.Id, turn: 1)?.Reason);
         Assert.Null(@object: store.Process(id: missing.Id, turn: 1));
     }
-
     // Ends a fixture the supervisor left running when a law failed.
     [Fact]
     public async Task A_dirty_hand_off_with_no_session_cannot_pass_checks() {
         using var scratch = new ScratchStore();
         using var checkout = new GitScratchCheckout();
+
         checkout.Write(name: "Puck.slnx", text: "fixture");
         var head = checkout.Commit(message: "base");
+
         checkout.Write(name: "dirty", text: "forgotten");
         var store = scratch.Store;
         var fixture = CreateFixture(directory: scratch.Worktree);
         var run = scratch.Run(id: "dirty") with { BaseCommit = head, Worktree = checkout.Root, Extra = ["normal"] };
+
         Assert.True(condition: store.TryCreate(run: run));
         scratch.Claim(id: run.Id, turn: 1);
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
+
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
-            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: 1).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             var status = await new AgentRuns(store: store, clock: TimeProvider.System).StatusAsync(id: run.Id, cancellationToken: Token);
-            Assert.Equal("checks-failed", AgentText.Name(state: status!.State));
+
+            Assert.Equal(expected: "checks-failed", actual: AgentText.Name(state: status!.State));
         } finally {
             Environment.SetEnvironmentVariable(value: path, variable: "PATH");
         }
     }
-
     [Fact]
     public async Task A_sub_run_names_its_owner() {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(store: scratch.Store, clock: TimeProvider.System, launcher: new StandInLauncher(store: scratch.Store));
+
         scratch.Claim(id: "parent", turn: 1);
         var identity = new AgentProcessRecord(ProcessId: Environment.ProcessId, StartTicks: Puck.Hosting.ProcessInspection.StartTicks(processId: Environment.ProcessId), Executable: "fixture");
-        Assert.True(condition: scratch.Store.TryWriteProcess(id: "parent", turn: 1, process: identity));
-        var status = StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "child", Worktree: scratch.Worktree, Prompt: "go"), cancellationToken: Token));
-        Assert.Equal("parent", status.Owner);
-    }
 
+        Assert.True(condition: scratch.Store.TryWriteProcess(id: "parent", process: identity, turn: 1));
+        var status = StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "child", Worktree: scratch.Worktree, Prompt: "go"), cancellationToken: Token));
+
+        Assert.Equal(expected: "parent", actual: status.Owner);
+    }
     [Fact]
     public async Task Pressure_queues_the_child_before_spawn_then_admits_on_a_fresh_reading() {
         using var scratch = new ScratchStore();
@@ -199,23 +204,26 @@ public sealed class AgentSupervisorLawTests {
         var store = scratch.Store;
         var fixture = CreateFixture(directory: scratch.Worktree);
         var run = scratch.Run(id: "child", created: clock.GetUtcNow()) with { Owner = "catalog", Extra = ["normal"] };
+
         Assert.True(condition: store.TryCreate(run: run));
         scratch.Claim(id: run.Id, turn: 1, at: clock.GetUtcNow());
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
         var charge = 37L;
+
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
-            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            var task = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1, memory: () => (charge << 30, 38L << 30));
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            var task = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1, memory: () => ((charge << 30), (38L << 30)));
+
             await clock.WhenArmedAsync(count: 2, dueTime: AgentSupervisor.Publish, ct: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             Assert.Null(@object: store.Process(id: run.Id, turn: 1));
-            Assert.Contains("queued", store.Summary(id: run.Id, turn: 1)!.Reading.Activity);
+            Assert.Contains(expectedSubstring: "queued", actualString: store.Summary(id: run.Id, turn: 1)!.Reading.Activity);
             charge = 20;
             clock.Advance(by: AgentSupervisor.Publish);
-            Assert.Equal(0, await task.WaitAsync(timeout: HangGuard, cancellationToken: Token));
+            Assert.Equal(expected: 0, actual: await task.WaitAsync(timeout: HangGuard, cancellationToken: Token));
             Assert.NotNull(@object: store.Process(id: run.Id, turn: 1));
         } finally {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
         }
     }
 
@@ -228,35 +236,39 @@ public sealed class AgentSupervisorLawTests {
     public async Task Three_failed_hand_off_checks_feed_back_twice_before_holding_the_plan() {
         using var scratch = new ScratchStore();
         using var checkout = new GitScratchCheckout();
+
         checkout.Write(name: "file", text: "base");
         var head = checkout.Commit(message: "base");
+
         checkout.Write(name: "dirty", text: "forgotten");
         var fixture = CreateFixture(directory: scratch.Worktree);
         var store = scratch.Store;
         var run = scratch.Run(id: "retry") with { Worktree = checkout.Root, BaseCommit = head, Extra = ["normal"] };
+
         Assert.True(condition: store.TryCreate(run: run));
         scratch.Claim(id: run.Id, turn: 1, session: "session");
         var launcher = new RetryLauncher();
         var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: launcher);
+
         StandInLauncher.Status(answer: await runs.RelayAsync(id: run.Id, request: new AgentRelayRequest(Cli: "codex", Id: "next"), cancellationToken: Token));
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
+
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
-            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            for (var attempt = 1; attempt <= 3; attempt++) {
-                Assert.Equal(attempt, store.LastTurn(id: run.Id));
-                if (attempt > 1) { Assert.Contains("Uncommitted paths", File.ReadAllText(path: store.PromptOf(id: run.Id, turn: attempt))); }
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            for (var attempt = 1; (attempt <= 3); attempt++) {
+                Assert.Equal(expected: attempt, actual: store.LastTurn(id: run.Id));
+                if (attempt > 1) { Assert.Contains(expectedSubstring: "Uncommitted paths", actualString: File.ReadAllText(path: store.PromptOf(id: run.Id, turn: attempt))); }
                 await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: attempt, launcher: launcher).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             }
-            Assert.Equal(3, store.LastTurn(id: run.Id));
-            Assert.Equal(AgentHoldReason.ChecksFailed, store.RelayHold(id: run.Id)?.Reason);
+            Assert.Equal(expected: 3, actual: store.LastTurn(id: run.Id));
+            Assert.Equal(expected: AgentHoldReason.ChecksFailed, actual: store.RelayHold(id: run.Id)?.Reason);
             Assert.Null(@object: store.Run(id: "next"));
-            Assert.Contains("Gave up", (await runs.StatusAsync(id: run.Id, cancellationToken: Token))!.Error);
+            Assert.Contains(expectedSubstring: "Gave up", actualString: (await runs.StatusAsync(id: run.Id, cancellationToken: Token))!.Error);
         } finally {
-            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
         }
     }
-
     [Fact]
     public async Task Stop_reaps_a_grandchild_after_its_launcher_exits_and_spares_an_unrelated_worker() {
         if (!OperatingSystem.IsWindows() && !File.Exists(path: "/usr/bin/setsid")) { Assert.Skip(reason: "Requires Windows jobs or setsid."); }
@@ -264,23 +276,29 @@ public sealed class AgentSupervisorLawTests {
         var store = scratch.Store;
         var fixture = CreateFixture(directory: scratch.Worktree);
         var run = scratch.Run(id: "orphan") with { Extra = ["orphan"] };
+
         Assert.True(condition: store.TryCreate(run: run));
         scratch.Claim(id: run.Id, turn: 1);
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
         using var unrelated = Puck.Abstractions.ChildProcess.StartRedirected(fileName: fixture, arguments: ["stall"], workingDirectory: scratch.Worktree);
         using var bound = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+
         bound.CancelAfter(delay: HangGuard);
         Task<int>? task = null;
+
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
-            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
             task = AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: 1);
             var ready = Path.Combine(path1: scratch.Worktree, path2: "ready");
+
             while (!File.Exists(path: ready)) { await Task.Delay(millisecondsDelay: 25, cancellationToken: bound.Token); }
             var pid = int.Parse(s: File.ReadAllText(path: Path.Combine(path1: scratch.Worktree, path2: "pid")), provider: System.Globalization.CultureInfo.InvariantCulture);
             using var worker = System.Diagnostics.Process.GetProcessById(processId: pid);
+
             Assert.False(condition: worker.HasExited);
             var runs = new AgentRuns(store: store, clock: TimeProvider.System);
+
             await runs.StopAsync(id: run.Id, cancellationToken: bound.Token);
             await task.WaitAsync(cancellationToken: bound.Token);
             await worker.WaitForExitAsync(cancellationToken: bound.Token);

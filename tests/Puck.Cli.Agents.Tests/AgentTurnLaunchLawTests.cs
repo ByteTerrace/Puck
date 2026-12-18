@@ -63,7 +63,7 @@ public sealed class AgentTurnLaunchLawTests {
                     Require("--verbose");
                     Require(name: "--permission-prompts", value: "none");
                 }
-                if (cli == "agy") { Require(name: "--settings", value: words[words.IndexOf(item: "--settings") + 1]); }
+                if (cli == "agy") { Require(name: "--settings", value: words[(words.IndexOf(item: "--settings") + 1)]); }
                 if (session is not null) { Require(name: ((cli == "agy") ? "--conversation" : "--resume"), value: session); }
             }
             if (configured && (cli != "codex")) {

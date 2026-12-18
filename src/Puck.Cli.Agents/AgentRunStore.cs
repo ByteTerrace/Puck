@@ -20,23 +20,27 @@ namespace Puck.Cli.Agents;
 public sealed class AgentRunStore(string root) {
     /// <summary>The store's directory under the main checkout.</summary>
     public static readonly string DirectoryUnderCheckout = Path.Combine(path1: ".claude", path2: "agents");
+
     /// <summary>
     /// The run store format this CLI writes and reads: format 1 kept supervisor identity in <c>turn-&lt;n&gt;.json</c> and
     /// <c>turn-&lt;n&gt;.heartbeat</c>; format 2 moves them to <c>turn-&lt;n&gt;.supervisor.json</c> and
     /// <c>turn-&lt;n&gt;.summary.json</c>. Raise this whenever a layout or liveness meaning changes incompatibly.
     /// </summary>
     public const int Format = 2;
+
     private const string FormatFile = "format";
-    private const string RunFile = "run.json";
-    private const string RelayFile = "relay.json";
     private const string HoldFile = "relay.held.json";
+    private const string RelayFile = "relay.json";
+    private const string RunFile = "run.json";
     // Older change.json figures include imported commits and lines.
     private const string ChangeFile = "own-change.json";
 
     /// <summary>Gets the store's directory.</summary>
     public string Root { get; } = root;
+
     // A waiter must distinguish an absent record (no relay, no end) from a failed read.
     private bool Strict { get; init; }
+
     internal AgentRunStore ForWait() => new(root: Root) { Strict = true };
 
     // Lifecycle changes can proceed together. Only pruning needs exclusive access, from discovery through removal.
@@ -59,8 +63,7 @@ public sealed class AgentRunStore(string root) {
     /// <summary>Whether <paramref name="id"/> can name a run: letters, digits, '-', '_' and '.', starting with a letter or
     /// digit, at most 80 characters.</summary>
     public static bool IsValidId(string id) => ((id.Length is > 0 and <= 80) && char.IsAsciiLetterOrDigit(c: id[0]) &&
-        id.All(predicate: static c => (char.IsAsciiLetterOrDigit(c: c) || c is '-' or '_' or '.')));
-
+        id.All(predicate: static c => (char.IsAsciiLetterOrDigit(c: c) || (c is '-' or '_' or '.'))));
     /// <summary>The directory of the run <paramref name="id"/>.</summary>
     public string RunDirectory(string id) => (IsValidId(id: id)
         ? Path.Combine(path1: Root, path2: id)
@@ -68,16 +71,15 @@ public sealed class AgentRunStore(string root) {
     /// <summary>The path of one of a run's files.</summary>
     public string FileOf(string id, string name) => Path.Combine(path1: RunDirectory(id: id), path2: name);
     /// <summary>The prompt file of a turn.</summary>
-    public string PromptOf(string id, int turn) => TurnFile(id: id, turn: turn, suffix: "prompt.md");
+    public string PromptOf(string id, int turn) => TurnFile(id: id, suffix: "prompt.md", turn: turn);
     /// <summary>The event stream of a turn: the CLI's standard output, one event a line.</summary>
-    public string EventsOf(string id, int turn) => TurnFile(id: id, turn: turn, suffix: "events.jsonl");
+    public string EventsOf(string id, int turn) => TurnFile(id: id, suffix: "events.jsonl", turn: turn);
     /// <summary>The CLI's standard error for a turn.</summary>
-    public string ErrorsOf(string id, int turn) => TurnFile(id: id, turn: turn, suffix: "stderr.log");
+    public string ErrorsOf(string id, int turn) => TurnFile(id: id, suffix: "stderr.log", turn: turn);
     /// <summary>The supervisor's own log for a turn.</summary>
-    public string SupervisorLogOf(string id, int turn) => TurnFile(id: id, turn: turn, suffix: "supervisor.log");
+    public string SupervisorLogOf(string id, int turn) => TurnFile(id: id, suffix: "supervisor.log", turn: turn);
     /// <summary>The legacy format-1 heartbeat file of a turn.</summary>
-    public string HeartbeatOf(string id, int turn) => TurnFile(id: id, turn: turn, suffix: "heartbeat");
-
+    public string HeartbeatOf(string id, int turn) => TurnFile(id: id, suffix: "heartbeat", turn: turn);
     /// <summary>Identifies the running CLI build as a store writer.</summary>
     /// <param name="checkout">The checkout directory the writer runs in, or <see langword="null"/> to discover it from
     /// the working directory.</param>
@@ -88,11 +90,10 @@ public sealed class AgentRunStore(string root) {
         var normalizedCheckout = ((resolvedCheckout is not null)
             ? PuckPaths.Slashed(path: Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: resolvedCheckout)))
             : null);
-        var build = (CliRevision.LeaseSpeaker?.Directory ?? CliRevision.ResolvedKey ?? CliRevision.Built);
+        var build = (CliRevision.LeaseSpeaker?.Directory ?? (CliRevision.ResolvedKey ?? CliRevision.Built));
 
         return new AgentStoreWriter(Build: build, Checkout: normalizedCheckout, Revision: revision);
     }
-
     /// <summary>Reads the highest format version and writer recorded at the store root, or <see langword="null"/> when none
     /// is recorded.</summary>
     public AgentStoreFormatRecord? StoreFormat() {
@@ -114,14 +115,13 @@ public sealed class AgentRunStore(string root) {
                 Format: version,
                 Revision: ReadString(element: document.RootElement, name: "revision")
             );
-        } catch (Exception exception) when (exception is JsonException or IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is JsonException or IOException or UnauthorizedAccessException)) {
             return null;
         }
     }
 
     /// <summary>Whether a directory exists for <paramref name="id"/>, whatever format its records use.</summary>
     internal bool Exists(string id) => (IsValidId(id: id) && Directory.Exists(path: RunDirectory(id: id)));
-
     // The supervisor holds its log open for writing for its entire lifetime. Windows enforces write sharing
     // even across a process sandbox. Allow other readers so inspecting a log cannot keep a dead turn alive.
     internal bool HasSupervisorWriter(string id, int turn) {
@@ -130,12 +130,12 @@ public sealed class AgentRunStore(string root) {
 
         if (!File.Exists(path: path)) { return false; }
         try {
-            using var log = File.OpenHandle(path: path, mode: FileMode.Open, access: FileAccess.Read, share: (FileShare.Read | FileShare.Delete));
+            using var log = File.OpenHandle(path: path, mode: FileMode.Open, access: FileAccess.Read, share: FileShare.Read | FileShare.Delete);
 
             return false;
         } catch (IOException exception) when (FileLock.IsContention(exception: exception)) {
             return true;
-        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
+        } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
             return false;
         }
     }
@@ -183,6 +183,7 @@ public sealed class AgentRunStore(string root) {
         if (Strict) { throw new InvalidDataException(message: $"Expected run {id}, read {run.Id}."); }
         return null;
     }
+
     /// <summary>Removes a run's directory and everything in it.</summary>
     internal void Remove(string id) => ConfinedDirectory.RemoveTree(path: RunDirectory(id: id));
 
@@ -191,7 +192,7 @@ public sealed class AgentRunStore(string root) {
     public int LastTurn(string id) {
         var turn = 0;
 
-        while (File.Exists(path: TurnFile(id: id, turn: (turn + 1), suffix: "json"))) { turn++; }
+        while (File.Exists(path: TurnFile(id: id, suffix: "json", turn: (turn + 1)))) { turn++; }
         return turn;
     }
     /// <summary>Claims a turn, the first thing its launcher writes: only one launcher of a turn succeeds.</summary>
@@ -202,7 +203,7 @@ public sealed class AgentRunStore(string root) {
         return true;
     }
     /// <summary>Reads a turn's claim.</summary>
-    public AgentTurnRecord? Turn(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "json"), runId: id, type: AgentStoreContext.Default.AgentTurnRecord);
+    public AgentTurnRecord? Turn(string id, int turn) => Read(path: TurnFile(id: id, suffix: "json", turn: turn), runId: id, type: AgentStoreContext.Default.AgentTurnRecord);
     /// <summary>Writes a claimed turn's prompt once.</summary>
     public bool TryWritePrompt(string id, int turn, string prompt) {
         var path = PromptOf(id: id, turn: turn);
@@ -210,11 +211,11 @@ public sealed class AgentRunStore(string root) {
         if (File.Exists(path: path)) { return false; }
         using var pending = AtomicFile.StageAllText(contents: prompt, path: path);
 
-        return Publish(pending: pending, path: path);
+        return Publish(path: path, pending: pending);
     }
     /// <summary>Reads a turn's supervisor record, falling back to a legacy format-1 claim's inline supervisor.</summary>
     public AgentSupervisorRecord? Supervisor(string id, int turn) {
-        if (Read(path: TurnFile(id: id, turn: turn, suffix: "supervisor.json"), runId: id, type: AgentStoreContext.Default.AgentSupervisorRecord) is { } recorded) {
+        if (Read(path: TurnFile(id: id, suffix: "supervisor.json", turn: turn), runId: id, type: AgentStoreContext.Default.AgentSupervisorRecord) is { } recorded) {
             return recorded;
         }
         if (Turn(id: id, turn: turn) is { Format: null or 1, SupervisorId: { } pid, SupervisorStartTicks: { } ticks } legacy) {
@@ -225,40 +226,40 @@ public sealed class AgentRunStore(string root) {
     // A timeout and the first instruction of a slow supervisor race for this single decision.
     // A PID, an open log or an observation of a missing end cannot arbitrate that race.
     public bool TryOwnLaunch(string id, int turn, bool supervisor) => TryWriteOnce(
-        path: TurnFile(id: id, turn: turn, suffix: "ownership.json"), type: AgentStoreContext.Default.Boolean, value: supervisor
+        path: TurnFile(id: id, suffix: "ownership.json", turn: turn), type: AgentStoreContext.Default.Boolean, value: supervisor
     );
-
     /// <summary>Writes a turn's supervisor record once.</summary>
     public bool TryWriteSupervisor(string id, int turn, AgentSupervisorRecord supervisor) => TryWriteOnce(
-        path: TurnFile(id: id, turn: turn, suffix: "supervisor.json"),
+        path: TurnFile(id: id, suffix: "supervisor.json", turn: turn),
         type: AgentStoreContext.Default.AgentSupervisorRecord,
         value: supervisor
     );
     /// <summary>Reads a turn's process record.</summary>
-    public AgentProcessRecord? Process(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "process.json"), runId: id, type: AgentStoreContext.Default.AgentProcessRecord);
+    public AgentProcessRecord? Process(string id, int turn) => Read(path: TurnFile(id: id, suffix: "process.json", turn: turn), runId: id, type: AgentStoreContext.Default.AgentProcessRecord);
     /// <summary>Writes a turn's process record once.</summary>
     public bool TryWriteProcess(string id, int turn, AgentProcessRecord process) => TryWriteOnce(
-        path: TurnFile(id: id, turn: turn, suffix: "process.json"),
+        path: TurnFile(id: id, suffix: "process.json", turn: turn),
         type: AgentStoreContext.Default.AgentProcessRecord,
         value: process
     );
     /// <summary>Reads a turn's end record.</summary>
-    public AgentEndRecord? End(string id, int turn) => Read(path: TurnFile(id: id, turn: turn, suffix: "end.json"), runId: id, type: AgentStoreContext.Default.AgentEndRecord);
+    public AgentEndRecord? End(string id, int turn) => Read(path: TurnFile(id: id, suffix: "end.json", turn: turn), runId: id, type: AgentStoreContext.Default.AgentEndRecord);
     /// <summary>Writes a turn's end record unless one is already written.</summary>
     /// <returns>Whether this call wrote it.</returns>
     public bool TryWriteEnd(string id, int turn, AgentEndRecord end) => TryWriteOnce(
-        path: TurnFile(id: id, turn: turn, suffix: "end.json"),
+        path: TurnFile(id: id, suffix: "end.json", turn: turn),
         type: AgentStoreContext.Default.AgentEndRecord,
         value: end
     );
     /// <summary>Reads what a turn's supervisor last published about it.</summary>
     public AgentTurnSummary? Summary(string id, int turn) =>
-        (Read(path: TurnFile(id: id, turn: turn, suffix: "summary.json"), runId: id, type: AgentStoreContext.Default.AgentTurnSummary) is { Through: >= 0 } summary) ? summary : null;
+        ((Read(path: TurnFile(id: id, suffix: "summary.json", turn: turn), runId: id, type: AgentStoreContext.Default.AgentTurnSummary) is { Through: >= 0 } summary) ? summary : null);
+
     /// <summary>Whether a turn uses legacy format 1 (inline supervisor or heartbeat file without a summary).</summary>
     internal bool IsLegacyTurn(string id, int turn, AgentTurnRecord? launch) =>
-        (launch?.Format is null or 1) &&
+        ((launch?.Format is null or 1) &&
         ((launch?.SupervisorId is not null) ||
-         (!File.Exists(path: TurnFile(id: id, turn: turn, suffix: "summary.json")) && File.Exists(path: HeartbeatOf(id: id, turn: turn))));
+         (!File.Exists(path: TurnFile(id: id, suffix: "summary.json", turn: turn)) && File.Exists(path: HeartbeatOf(id: id, turn: turn)))));
     /// <summary>When a legacy format-1 supervisor last wrote its heartbeat file, or <see langword="null"/> when absent.</summary>
     internal DateTimeOffset? LegacyHeartbeat(string id, int turn) {
         var path = HeartbeatOf(id: id, turn: turn);
@@ -271,7 +272,7 @@ public sealed class AgentRunStore(string root) {
                 return beat.ToUniversalTime();
             }
             return new DateTimeOffset(dateTime: File.GetLastWriteTimeUtc(path: path), offset: TimeSpan.Zero);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return null;
         }
     }
@@ -281,25 +282,26 @@ public sealed class AgentRunStore(string root) {
             var info = new FileInfo(fileName: EventsOf(id: id, turn: turn));
 
             return ((info.Exists && (info.Length > 0)) ? new DateTimeOffset(dateTime: info.LastWriteTimeUtc, offset: TimeSpan.Zero) : null);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             return null;
         }
     }
     /// <summary>When a turn's supervisor last showed it lives, from its summary or its legacy format-1 heartbeat.</summary>
     internal DateTimeOffset? BeatUtc(string id, int turn, AgentTurnSummary? summary, AgentTurnRecord? launch) =>
-        (summary?.BeatUtc ?? (IsLegacyTurn(id: id, turn: turn, launch: launch) ? LegacyHeartbeat(id: id, turn: turn) : null));
+        (summary?.BeatUtc ?? (IsLegacyTurn(id: id, launch: launch, turn: turn) ? LegacyHeartbeat(id: id, turn: turn) : null));
+
     /// <summary>Publishes what a turn's supervisor knows of it, replacing what it published before; only the supervisor
     /// writes it.</summary>
     /// <exception cref="IOException">The summary could not be published; the previous one stands.</exception>
     /// <exception cref="UnauthorizedAccessException">The summary could not be published; the previous one stands.</exception>
     public void WriteSummary(string id, int turn, AgentTurnSummary summary) => AtomicFile.WriteVerifiedCache(
-        path: TurnFile(id: id, turn: turn, suffix: "summary.json"),
+        path: TurnFile(id: id, suffix: "summary.json", turn: turn),
         state: summary,
         write: static (stream, value) => JsonSerializer.Serialize(jsonTypeInfo: AgentStoreContext.Default.AgentTurnSummary, utf8Json: stream, value: value)
     );
-
     /// <summary>Reads what a run's commit range changed, as last recorded.</summary>
     public AgentChangeRecord? Change(string id) => Read(path: FileOf(id: id, name: ChangeFile), runId: id, type: AgentStoreContext.Default.AgentChangeRecord);
+
     /// <summary>Records what a run's commit range changed. Any reader may: the same range always records the same change.</summary>
     /// <exception cref="IOException">The record could not be written.</exception>
     /// <exception cref="UnauthorizedAccessException">The record could not be written.</exception>
@@ -352,7 +354,7 @@ public sealed class AgentRunStore(string root) {
                 state: new AgentStoreFormatRecord(Build: writer.Build, Checkout: writer.Checkout, Format: Format, Revision: writer.Revision),
                 write: static (stream, value) => JsonSerializer.Serialize(jsonTypeInfo: AgentStoreContext.Default.AgentStoreFormatRecord, utf8Json: stream, value: value)
             );
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             // A racing writer or a read-only store root must not fail a run creation whose record is already published.
         }
     }
@@ -366,8 +368,8 @@ public sealed class AgentRunStore(string root) {
             var bytes = AtomicFile.ReadAllBytes(path: path);
 
             EnsureSupportedFormat(bytes: bytes, runId: runId);
-            return JsonSerializer.Deserialize(jsonTypeInfo: type, utf8Json: bytes) ?? throw new JsonException(message: $"Empty record: {path}.");
-        } catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException) {
+            return (JsonSerializer.Deserialize(jsonTypeInfo: type, utf8Json: bytes) ?? throw new JsonException(message: $"Empty record: {path}."));
+        } catch (Exception exception) when ((exception is FileNotFoundException or DirectoryNotFoundException)) {
             return null;
         } catch (JsonException) {
             if (StoreFormat() is { Format: > Format } newer) {
@@ -402,9 +404,9 @@ public sealed class AgentRunStore(string root) {
                 return;
             }
             var version = 0;
-            var valid = (formatProperty.ValueKind == JsonValueKind.Number) && formatProperty.TryGetInt32(value: out version);
+            var valid = ((formatProperty.ValueKind == JsonValueKind.Number) && formatProperty.TryGetInt32(value: out version));
 
-            if (valid && version is >= 1 and <= Format) { return; }
+            if (valid && (version is >= 1 and <= Format)) { return; }
             var writer = (ReadWriter(root: document.RootElement) ?? StoreFormat()?.Writer);
 
             throw new AgentStoreFormatException(
@@ -433,14 +435,14 @@ public sealed class AgentRunStore(string root) {
             : null);
     }
     private static string? ReadString(JsonElement element, string name) =>
-        (element.TryGetProperty(propertyName: name, value: out var property) && (property.ValueKind == JsonValueKind.String))
+        ((element.TryGetProperty(propertyName: name, value: out var property) && (property.ValueKind == JsonValueKind.String))
             ? property.GetString()
-            : null;
+            : null);
     private static bool TryWriteOnce<T>(string path, JsonTypeInfo<T> type, T value) {
         if (File.Exists(path: path)) { return false; }
         using var pending = AtomicFile.StageAllBytes(bytes: JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: type, value: value), path: path);
 
-        return Publish(pending: pending, path: path);
+        return Publish(path: path, pending: pending);
     }
     // The first writer of a record keeps it.
     private static bool Publish(AtomicFile.PendingWrite pending, string path) {

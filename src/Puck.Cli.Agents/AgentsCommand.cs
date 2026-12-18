@@ -8,14 +8,15 @@ namespace Puck.Cli.Agents;
 public static class AgentsCommand {
     /// <summary>The exit code of a wait that ended while the turn still runs.</summary>
     public const int StillRunning = 3;
-    private const string Verb = "agents";
+
     private const string ReceiptJson = "Write the receipt, or with --wait the status, as one JSON object.";
     private const string StatusJson = "Write the status as one JSON object.";
+    private const string Verb = "agents";
 
     /// <summary>Creates <c>puck agents</c>.</summary>
     /// <param name="clock">The CLI host's clock, which every run, wait and age runs on.</param>
     /// <returns>The command.</returns>
-    public static Command Create(TimeProvider clock) => Create(clock: clock, checkout: null);
+    public static Command Create(TimeProvider clock) => Create(checkout: null, clock: clock);
     /// <summary>Creates <c>puck agents</c> bound to <paramref name="checkout"/>, or the working directory when
     /// <see langword="null"/>.</summary>
     /// <param name="clock">The CLI host's clock, which every run, wait and age runs on.</param>
@@ -122,6 +123,7 @@ public static class AgentsCommand {
             Description = "Create a worktree of this name under the main checkout's .claude/worktrees, on a new branch of the same name, set it up (puck setup) and run the agent there.",
         };
         var baseOption = new Option<string?>(name: "--base") { Description = "With --new-worktree: the commit or branch it starts from; the current checkout's HEAD by default." };
+
         var (briefOption, promptOption) = PromptOptions();
         var (modelOption, effortOption) = ModelOptions(whose: "the CLI");
         var nameOption = new Option<string?>(name: "--name") { Description = "The run's name; the CLI's name and the time when unset." };
@@ -158,7 +160,7 @@ public static class AgentsCommand {
             }
             var cli = result.GetRequiredValue(option: cliOption);
             var name = result.GetValue(option: nameOption);
-            var worktree = (result.GetValue(option: worktreeOption) ?? checkout ?? Environment.CurrentDirectory);
+            var worktree = (result.GetValue(option: worktreeOption) ?? (checkout ?? Environment.CurrentDirectory));
 
             if (result.GetValue(option: newWorktreeOption) is { } newWorktree) {
                 if (runs.ValidateStart(cli: cli, id: name, prompt: prompt) is { } refused) {
@@ -199,6 +201,7 @@ public static class AgentsCommand {
     }
     private static Command Send(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
+
         var (briefOption, promptOption) = PromptOptions();
         var timeoutOption = TimeoutOption();
         var waitOption = WaitOption();
@@ -293,7 +296,7 @@ public static class AgentsCommand {
         var relayOption = new Option<bool>(name: "--relay") { Description = "Follow the entire relay from any leg until a hold, final turn, lost leg or missing successor." };
         var secondsOption = CliOptions.OptionalCount<int>(
             description: "Wait at most this many seconds. With no bound, wait until the turn ends.",
-            maximum: (int)((uint.MaxValue - 1L) / 1000),
+            maximum: ((int)((uint.MaxValue - 1L) / 1000)),
             minimum: 1,
             name: "--seconds"
         );
@@ -314,8 +317,10 @@ public static class AgentsCommand {
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "wait", act: async (result, runs, cancellationToken) => {
             var id = result.GetRequiredValue(argument: idArgument);
             TimeSpan? timeout = ((result.GetValue(option: secondsOption) is { } seconds) ? TimeSpan.FromSeconds(seconds: seconds) : null);
+
             if (result.GetValue(option: relayOption)) {
                 var relay = await runs.WaitRelayAsync(cancellationToken: cancellationToken, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false);
+
                 Console.Out.WriteLine(value: (result.GetValue(option: jsonOption) ? AgentJson.Write(relay: relay) : AgentText.Describe(relay: relay)));
                 return relay.ExitCode;
             }
@@ -361,8 +366,10 @@ public static class AgentsCommand {
     private static Command Relay(TimeProvider clock, string? checkout) {
         var idArgument = RunArgument();
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI that takes the work over: claude, codex or agy.", Required = true };
+
         var (modelOption, effortOption) = ModelOptions(whose: "the next leg's CLI");
         var nameOption = new Option<string?>(name: "--name") { Description = "The next leg's run name; this run's name and the CLI's when unset." };
+
         var (briefOption, promptOption) = PromptOptions(what: "A note added to the baton");
         var timeoutOption = TimeoutOption();
         var thenOption = new Option<string[]>(name: "--then") {
@@ -550,7 +557,6 @@ public static class AgentsCommand {
         });
         return command;
     }
-
     // A verb's action on the checkout's runs; outside a repository there is no run store, and the verb refuses.
     private static Func<ParseResult, CancellationToken, Task<int>> WithRuns(string verb, TimeProvider clock, string? checkout, Func<ParseResult, AgentRuns, CancellationToken, Task<int>> act) =>
         async (result, cancellationToken) => {
@@ -583,14 +589,14 @@ public static class AgentsCommand {
     );
     private static (Option<string?> Model, Option<string?> Effort) ModelOptions(string whose) => (
         new Option<string?>(name: "--model") {
-            Description = $"The model to ask {whose} for; when unset, the repository's default (.agents/puck-agents.json, its family's newest model), " +
-                "else the CLI's configured default (puck agents probe shows both).",
+            Description = ($"The model to ask {whose} for; when unset, the repository's default (.agents/puck-agents.json, its family's newest model), " +
+                "else the CLI's configured default (puck agents probe shows both)."),
         },
         new Option<string?>(name: "--effort") { Description = $"The reasoning effort to ask {whose} for; when unset, the repository's default, else the CLI's configured default." }
     );
     private static Option<int?> TimeoutOption() => CliOptions.OptionalCount<int>(
         description: "Stop the turn and its process tree after this many minutes, including prompt delivery. No limit by default. Status reports quietMinutes for the caller to judge.",
-        maximum: (int)((uint.MaxValue - 1L) / 60_000),
+        maximum: ((int)((uint.MaxValue - 1L) / 60_000)),
         minimum: 1,
         name: "--timeout-minutes"
     );
@@ -606,7 +612,7 @@ public static class AgentsCommand {
         }
         try {
             return ((brief == "-") ? Console.In.ReadToEnd() : File.ReadAllText(path: brief));
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             why = $"--brief {brief} cannot be read: {exception.Message}";
             return null;
         }

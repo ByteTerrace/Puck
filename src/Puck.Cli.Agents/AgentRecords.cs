@@ -7,8 +7,9 @@ namespace Puck.Cli.Agents;
 /// <summary>How a turn ended, as its end record names it.</summary>
 [JsonConverter(typeof(StrictEnumConverter<AgentEndReason>))]
 public enum AgentEndReason {
-    /// <summary>The CLI exited; its own end-of-turn event decides whether it succeeded.</summary>
+    /// <summary>The turn needs a correction after verification.</summary>
     [JsonStringEnumMemberName(name: "checks-failed")] ChecksFailed,
+    /// <summary>The CLI exited. Success needs exit zero and a terminal success event.</summary>
     [JsonStringEnumMemberName(name: "exited")] Exited,
     /// <summary><c>puck agents stop</c> ended the turn.</summary>
     [JsonStringEnumMemberName(name: "stopped")] Stopped,
@@ -17,7 +18,6 @@ public enum AgentEndReason {
     /// <summary>The CLI never started: its supervisor did not start, or could not start it.</summary>
     [JsonStringEnumMemberName(name: "not-started")] NotStarted,
 }
-
 /// <summary>Why a run's relay did not fire.</summary>
 [JsonConverter(typeof(StrictEnumConverter<AgentHoldReason>))]
 public enum AgentHoldReason {
@@ -40,7 +40,6 @@ public enum AgentHoldReason {
     /// <summary>The next leg was refused before it was created.</summary>
     [JsonStringEnumMemberName(name: "not-started")] NotStarted,
 }
-
 /// <summary>Identifies the CLI build that wrote a store record, so an older reader that does not understand a newer
 /// format names which checkout and revision to read it with instead of misreading it.</summary>
 /// <param name="Revision">The writer's build revision (with <c>dirty:&lt;tree&gt;</c> when dirty), or
@@ -49,7 +48,6 @@ public enum AgentHoldReason {
 /// format.</param>
 /// <param name="Build">The writer's published CLI directory, source key, or build revision.</param>
 public sealed record AgentStoreWriter(string? Revision = null, string? Checkout = null, string? Build = null);
-
 /// <summary>What the store root's <c>format</c> file records: the highest format version any writer has written there,
 /// and which build wrote it.</summary>
 /// <param name="Format">The store format version (<see cref="AgentRunStore.Format"/>).</param>
@@ -61,7 +59,6 @@ public sealed record AgentStoreFormatRecord(int Format, string? Revision = null,
     [JsonIgnore]
     public AgentStoreWriter Writer => new(Build: Build, Checkout: Checkout, Revision: Revision);
 }
-
 /// <summary>What a run is: written once when it starts and never changed.</summary>
 /// <param name="Id">The run's name, unique in the store.</param>
 /// <param name="Cli">The CLI.</param>
@@ -82,7 +79,6 @@ public sealed record AgentStoreFormatRecord(int Format, string? Revision = null,
 public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IReadOnlyList<string> Extra, DateTimeOffset CreatedUtc, string Machine,
     string? Model = null, string? Effort = null, string? BaseCommit = null, string? RelayOf = null, bool Defaulted = false, string? Owner = null,
     int? Format = null, AgentStoreWriter? Writer = null);
-
 /// <summary>One turn, claimed by whoever launches it before anything else of the turn is written. Its existence is the
 /// turn's: a second launcher of the same turn finds it taken.</summary>
 /// <param name="Turn">The one-based turn number.</param>
@@ -98,20 +94,17 @@ public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IR
 public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session = null, int? TimeoutMinutes = null, int Attempt = 1,
     int? Format = null, AgentStoreWriter? Writer = null,
     int? SupervisorId = null, long? SupervisorStartTicks = null, bool? Detached = null);
-
 /// <summary>A turn's supervisor, written once by the launcher that started it.</summary>
 /// <param name="ProcessId">The supervisor process's id.</param>
 /// <param name="StartTicks">Its start time in UTC ticks, which tells it from a later process that reuses the id.</param>
 /// <param name="Detached">Whether it escaped the launcher's job, so ending the launcher cannot end it.</param>
 /// <param name="Build">The pinned CLI source key, or the build revision for a directly launched CLI.</param>
 public sealed record AgentSupervisorRecord(int ProcessId, long StartTicks, bool Detached, string Build);
-
 /// <summary>The agent process of a turn, written once by its supervisor when it starts.</summary>
 /// <param name="ProcessId">The CLI process's id.</param>
 /// <param name="StartTicks">Its start time in UTC ticks.</param>
 /// <param name="Executable">The executable that was started.</param>
 public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string Executable);
-
 /// <summary>How a turn ended, written once by whoever saw it end first: its supervisor, <c>puck agents stop</c>, or a launch
 /// whose supervisor never started.</summary>
 /// <param name="EndedUtc">When it ended.</param>
@@ -125,7 +118,6 @@ public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string E
 /// <param name="Converged">An explicit leg declaration with current evidence.</param>
 /// <param name="Check">Outcome of the turn-end checks.</param>
 public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reason, int? ExitCode = null, string? Detail = null, double? PeakCommitGb = null, string? EndCommit = null, bool Converged = false, string? Check = null);
-
 /// <summary>What a turn's supervisor last published about its turn: the event stream folded through
 /// <paramref name="Through"/>, when the last line arrived, and when the supervisor last showed it lives. A reader folds only
 /// the stream's bytes after <paramref name="Through"/>, so reading a turn costs the same at its twentieth hour as at its
@@ -135,14 +127,12 @@ public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reas
 /// <param name="Through">How many bytes of the stream <paramref name="Reading"/> folds: whole lines only.</param>
 /// <param name="Reading">The stream so far.</param>
 public sealed record AgentTurnSummary(DateTimeOffset BeatUtc, long Through, AgentTurnReading Reading, DateTimeOffset? LastEventUtc = null);
-
 /// <summary>What a run's commit range changed, kept once both ends are commits: such a range never changes.</summary>
 /// <param name="From">The range's first commit, excluded.</param>
 /// <param name="To">Its last commit, included.</param>
 /// <param name="Commits">The commits in it.</param>
 /// <param name="Lines">The lines its diff inserts and deletes.</param>
 public sealed record AgentChangeRecord(string From, string To, int Commits, int Lines);
-
 /// <summary>A relay asked of a run: the CLI that takes its worktree over once its latest turn ends. Written once by whoever
 /// asked; fired once, by whichever of the run's supervisor and the asker sees the turn ended first (the next leg's name is
 /// fixed here, so a second firing finds it taken).</summary>
@@ -164,12 +154,10 @@ public sealed record AgentChangeRecord(string From, string To, int Commits, int 
 public sealed record AgentRelayRecord(string Next, AgentCli Cli, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc,
     string? Model = null, string? Effort = null, string? Note = null, int? TimeoutMinutes = null, IReadOnlyList<AgentLegSpec>? Then = null,
     bool Cycle = false, int? MaxLegs = null, bool AfterEnd = false);
-
 /// <summary>Why a run's relay did not fire. Written once, by whoever held it.</summary>
 /// <param name="Reason">Why.</param>
 /// <param name="HeldUtc">When it was held.</param>
 public sealed record AgentRelayHold(AgentHoldReason Reason, DateTimeOffset HeldUtc);
-
 /// <summary>One leg of a relay plan: the CLI that takes the work over, and the model and effort it is asked for.</summary>
 /// <param name="Cli">The CLI.</param>
 /// <param name="Model">The model, or <see langword="null"/> for the repository's default, else the CLI's default.</param>

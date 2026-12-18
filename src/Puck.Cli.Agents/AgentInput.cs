@@ -7,6 +7,7 @@ namespace Puck.Cli.Agents;
 /// <summary>One writer owns stdin. Only the peer's acknowledgment consumes a live correction.</summary>
 internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, AgentMail mail, StreamWriter input, Action<string> note) {
     private readonly Channel<JsonElement> m_replies = Channel.CreateUnbounded<JsonElement>();
+
     private int m_serial;
     private string? m_thread;
     private string? m_turn;
@@ -18,6 +19,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
         try {
             using var document = JsonDocument.Parse(json: line);
             var root = document.RootElement;
+
             if (root.ValueKind != JsonValueKind.Object) { return; }
             if (root.TryGetProperty(propertyName: "id", value: out _) ||
                 (root.TryGetProperty(propertyName: "isReplay", value: out var replay) && (replay.ValueKind == JsonValueKind.True))) {
@@ -25,7 +27,6 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
             }
         } catch (JsonException) { }
     }
-
     public async Task DeliverAsync(string prompt, CancellationToken cancellationToken) {
         try {
             if (run.Cli == AgentCli.Codex) {
@@ -38,50 +39,61 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
                 if (run.Cli == AgentCli.Antigravity) { return; }
             }
             using var poll = new PeriodicTimer(period: TimeSpan.FromMilliseconds(milliseconds: 250));
+
             do {
                 while (m_replies.Reader.TryRead(item: out var reply)) {
-                    if (!await ReceiveAsync(reply: reply, prompt: prompt, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)) { return; }
+                    if (!await ReceiveAsync(cancellationToken: cancellationToken, prompt: prompt, reply: reply).ConfigureAwait(continueOnCapturedContext: false)) { return; }
                 }
                 if ((m_pending is not null) || ((m_turn is null) && (run.Cli == AgentCli.Codex))) { continue; }
                 var (number, text) = mail.Waiting().FirstOrDefault();
                 if (text is null) { continue; }
+                text = mail.Compose(run: run, message: text);
                 m_number = number;
                 if (run.Cli == AgentCli.Codex) {
                     var args = Parameters(text: text);
+
                     args["expectedTurnId"] = m_turn;
-                    await RequestAsync(method: "turn/steer", args: args, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                    await RequestAsync(args: args, cancellationToken: cancellationToken, method: "turn/steer").ConfigureAwait(continueOnCapturedContext: false);
                     m_pending = m_turn;
                 } else {
                     var message = JsonNode.Parse(json: run.Cli.TurnInput(prompt: text))!;
+
                     m_pending = Guid.NewGuid().ToString();
                     message["uuid"] = m_pending;
                     await WriteAsync(text: (message.ToJsonString() + "\n"), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
                 }
             } while (await poll.WaitForNextTickAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false));
         } catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) {
-        } catch (Exception error) when (error is IOException or JsonException or InvalidOperationException or KeyNotFoundException) {
+        } catch (Exception error) when ((error is IOException or JsonException or InvalidOperationException or KeyNotFoundException)) {
             note(obj: $"input ended: {error.Message}");
         } finally {
             Puck.Abstractions.ChildProcess.CloseInput(input: input);
+            // A receipt and the final result can be in the same output buffer.
+            // Process an already-read acknowledgment even if the result ended polling.
+            while ((m_pending is not null) && m_replies.Reader.TryRead(item: out var last)) {
+                if (Acknowledges(reply: last)) { Acknowledge(); }
+            }
         }
     }
 
     private JsonObject Parameters(string text) => new() {
-        ["threadId"] = m_thread, ["input"] = JsonNode.Parse(json: run.Cli.TurnInput(prompt: text)),
+        ["threadId"] = m_thread,
+        ["input"] = JsonNode.Parse(json: run.Cli.TurnInput(prompt: text)),
     };
-
     private async Task<bool> ReceiveAsync(JsonElement reply, string prompt, CancellationToken cancellationToken) {
         if (run.Cli == AgentCli.Claude) {
-            if ((m_pending is not null) && reply.TryGetProperty(propertyName: "uuid", value: out var uuid) && (uuid.GetString() == m_pending)) { Acknowledge(); }
+            if (Acknowledges(reply: reply)) { Acknowledge(); }
             return true;
         }
         var id = reply.GetProperty(propertyName: "id");
+
         if (reply.TryGetProperty(propertyName: "method", value: out var method)) {
             // A headless adapter cannot grant permission or answer on behalf of the owner.
             var refusal = new JsonObject {
                 ["id"] = JsonNode.Parse(json: id.GetRawText()),
                 ["error"] = new JsonObject { ["code"] = -32601, ["message"] = $"No interactive handler for {method.GetString()}" },
             };
+
             await WriteAsync(text: (refusal.ToJsonString() + "\n"), cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
             return true;
         }
@@ -93,7 +105,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
         }
         switch (m_serial) {
             case 1:
-                await WriteAsync(text: "{\"method\":\"initialized\"}\n", cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                await WriteAsync(cancellationToken: cancellationToken, text: "{\"method\":\"initialized\"}\n").ConfigureAwait(continueOnCapturedContext: false);
                 var args = new JsonObject { ["cwd"] = run.Worktree };
                 if (launch.Session is { } session) { args["threadId"] = session; }
                 if (run.Model is { Length: > 0 }) { args["model"] = run.Model; }
@@ -103,16 +115,25 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
                 m_thread = result.GetProperty(propertyName: "thread").GetProperty(propertyName: "id").GetString();
                 var start = Parameters(text: prompt);
                 if (run.Effort is { Length: > 0 }) { start["effort"] = run.Effort; }
-                await RequestAsync(method: "turn/start", args: start, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+                await RequestAsync(args: start, cancellationToken: cancellationToken, method: "turn/start").ConfigureAwait(continueOnCapturedContext: false);
                 break;
             case 3:
                 m_turn = result.GetProperty(propertyName: "turn").GetProperty(propertyName: "id").GetString();
                 break;
             default:
-                if (result.GetProperty(propertyName: "turnId").GetString() == m_turn) { Acknowledge(); }
+                if (Acknowledges(reply: reply)) { Acknowledge(); }
                 break;
         }
         return true;
+    }
+    private bool Acknowledges(JsonElement reply) {
+        if (m_pending is null) { return false; }
+        if (run.Cli == AgentCli.Claude) {
+            return reply.TryGetProperty(propertyName: "uuid", value: out var uuid) && (uuid.ValueKind == JsonValueKind.String) && (uuid.GetString() == m_pending);
+        }
+        return reply.TryGetProperty(propertyName: "id", value: out var id) && (id.ValueKind == JsonValueKind.Number) && id.TryGetInt32(value: out var serial) && (serial == m_serial)
+            && reply.TryGetProperty(propertyName: "result", value: out var result) && (result.ValueKind == JsonValueKind.Object)
+            && result.TryGetProperty(propertyName: "turnId", value: out var turn) && (turn.ValueKind == JsonValueKind.String) && (turn.GetString() == m_pending);
     }
     private void Acknowledge() {
         mail.Delivered(number: m_number);

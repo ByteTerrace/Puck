@@ -55,7 +55,7 @@ public static class GateRun {
             return CliExit.Refuse(verb: Verb, what: refused, why: error);
         }
 
-        return Execute(fast: fast, change: change, clock: clock, directory: directory, gpu: gpu, gpuJobs: gpuJobs, repositoryRoot: repositoryRoot, runner: runner, suiteJobs: suiteJobs);
+        return Execute(change: change, clock: clock, directory: directory, fast: fast, gpu: gpu, gpuJobs: gpuJobs, repositoryRoot: repositoryRoot, runner: runner, suiteJobs: suiteJobs);
     }
     /// <summary>Reads what a run qualifies, once: the change against the merge base of HEAD and <paramref name="target"/>,
     /// and what <c>puck affected</c> chooses for it. Every step runs from this one plan.</summary>
@@ -95,8 +95,8 @@ public static class GateRun {
         var stepsPath = Path.Combine(path1: directory, path2: "gate.steps");
         var shownLog = CliPaths.ToDisplay(fullPath: logPath);
         var shownSteps = CliPaths.ToDisplay(fullPath: stepsPath);
-        using var log = new StreamWriter(logPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        using var summary = new StreamWriter(stepsPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
+        using var log = new StreamWriter(path: logPath, append: false, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        using var summary = new StreamWriter(path: stepsPath, append: false, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
         var fileList = Path.Combine(path1: directory, path2: "format-sources.json");
         var sources = FormatSourcesOf(changed: changed, repositoryRoot: repositoryRoot);
 
@@ -113,6 +113,7 @@ public static class GateRun {
         Console.Out.WriteLine(value: $"gate: {changed.Count} changed file(s) against {mergeBase[..12]}, the merge base of HEAD and {target}; full output in {shownLog}; steps in {shownSteps}.");
         try {
             var plan = GatePlan.Expand(affected: affected, fileList: fileList, gpu: gpu, gpuJobs: gpuJobs, sources: (sources.Count > 0));
+
             foreach (var step in (fast ? GatePlan.Fast(plan: plan) : plan)) {
                 // The process runner acquires a heavy suite's lease before sampling its capacity.
                 var leasedSuite = ((step.Kind == GateStepKind.DeviceSuite) && HostProcesses.IsHeavyTestAssembly(assembly: step.Name));
@@ -142,7 +143,7 @@ public static class GateRun {
                         case GateStepKind.Analysis:
                         case GateStepKind.FileApp:
                         case GateStepKind.DeviceSuite:
-                            result = runner.Dotnet(repositoryRoot, step.Arguments);
+                            result = runner.Dotnet(repositoryRoot: repositoryRoot, arguments: step.Arguments);
                             break;
                         case GateStepKind.Suites:
                             // The plan's suites run side by side on the build step's output, from this process.

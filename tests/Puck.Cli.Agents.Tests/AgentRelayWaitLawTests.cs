@@ -65,8 +65,8 @@ public sealed class AgentRelayWaitLawTests {
         StandInLauncher.End(store: plan.Store, id: third, clock: plan.Clock, converged: (maximum == 4));
         Assert.Null(@object: await plan.Settle(id: third));
         foreach (var result in new[] { await wait, await plan.Follow("two") }) {
-            Assert.Equal((reason, (maximum == 4 ? 4 : 5)), (result.Reason, result.ExitCode));
-            Assert.Equal(["one", "two", third], result.Legs);
+            Assert.Equal(expected: (reason, ((maximum == 4) ? 4 : 5)), actual: (result.Reason, result.ExitCode));
+            Assert.Equal(expected: ["one", "two", third], actual: result.Legs);
         }
     }
     [Fact]
@@ -81,7 +81,7 @@ public sealed class AgentRelayWaitLawTests {
         Assert.Null(@object: await plan.Settle(id: "one"));
         var result = await wait;
 
-        Assert.Equal(("failed", 1, "two"), (result.Reason, result.ExitCode, result.Next));
+        Assert.Equal(expected: ("failed", 1, "two"), actual: (result.Reason, result.ExitCode, result.Next));
     }
     [Fact]
     public async Task The_successors_grace_begins_at_the_end_even_if_the_wait_is_repeated() {
@@ -94,14 +94,14 @@ public sealed class AgentRelayWaitLawTests {
 
         await plan.Armed(delay: AgentRuns.NextLegLaunch);
         plan.Clock.Advance(by: limit);
-        Assert.Equal(3, (await bounded).ExitCode);
+        Assert.Equal(expected: 3, actual: (await bounded).ExitCode);
         var wait = plan.Follow();
 
-        await plan.Clock.ExpireAsync(dueTime: (AgentRuns.NextLegLaunch - limit), pending: wait, ct: Token).WaitAsync(Guard, Token);
+        await plan.Clock.ExpireAsync(dueTime: (AgentRuns.NextLegLaunch - limit), pending: wait, ct: Token).WaitAsync(timeout: Guard, cancellationToken: Token);
         var result = await wait;
 
-        Assert.Equal(("successor-timeout", 1, "two"), (result.Reason, result.ExitCode, result.Next));
-        Assert.Equal("successor-timeout", (await plan.Follow()).Reason);
+        Assert.Equal(expected: ("successor-timeout", 1, "two"), actual: (result.Reason, result.ExitCode, result.Next));
+        Assert.Equal(expected: "successor-timeout", actual: (await plan.Follow()).Reason);
         Assert.Null(@object: plan.Store.RelayHold(id: "one"));
     }
     [Fact]
@@ -111,10 +111,10 @@ public sealed class AgentRelayWaitLawTests {
         await plan.Start();
         var wait = plan.Follow();
 
-        await plan.Clock.ExpireAsync(dueTime: AgentRuns.HeartbeatFresh, pending: wait, ct: Token).WaitAsync(Guard, Token);
+        await plan.Clock.ExpireAsync(dueTime: AgentRuns.HeartbeatFresh, pending: wait, ct: Token).WaitAsync(timeout: Guard, cancellationToken: Token);
         var result = await wait;
 
-        Assert.Equal(("lost", 1, "two"), (result.Reason, result.ExitCode, result.Next));
+        Assert.Equal(expected: ("lost", 1, "two"), actual: (result.Reason, result.ExitCode, result.Next));
     }
     [Fact]
     public async Task An_unrelayed_run_is_identified_even_while_it_runs() {
@@ -123,8 +123,8 @@ public sealed class AgentRelayWaitLawTests {
         await plan.Start(relay: false);
         var result = await plan.Follow();
 
-        Assert.Equal(("not-relay", 2), (result.Reason, result.ExitCode));
-        Assert.Equal(["one"], result.Legs);
+        Assert.Equal(expected: ("not-relay", 2), actual: (result.Reason, result.ExitCode));
+        Assert.Equal(expected: ["one"], actual: result.Legs);
     }
     [InlineData(false)]
     [InlineData(true)]
@@ -149,9 +149,9 @@ public sealed class AgentRelayWaitLawTests {
         plan.Clock.Advance(by: TimeSpan.FromSeconds(seconds: 1));
         var result = await wait;
 
-        Assert.Equal(("one", "ended", 0), (result.Id, result.Reason, result.ExitCode));
-        Assert.Equal(["one", "two"], result.Legs);
-        Assert.Equal("ended", JsonElement.Parse(AgentJson.Write(relay: result)).GetProperty(propertyName: "reason").GetString());
+        Assert.Equal(expected: ("one", "ended", 0), actual: (result.Id, result.Reason, result.ExitCode));
+        Assert.Equal(expected: ["one", "two"], actual: result.Legs);
+        Assert.Equal(expected: "ended", actual: JsonElement.Parse(AgentJson.Write(relay: result)).GetProperty(propertyName: "reason").GetString());
     }
 
     // Stall the liveness read itself. Even a read which ignores cancellation cannot trap the wait.
@@ -176,14 +176,14 @@ public sealed class AgentRelayWaitLawTests {
         var wait = new AgentRuns(store: plan.Store, clock: clock).WaitRelayAsync(id: "one", cancellationToken: Token);
 
         try {
-            await clock.Entered.Task.WaitAsync(Guard, Token);
+            await clock.Entered.Task.WaitAsync(timeout: Guard, cancellationToken: Token);
             await plan.Armed(delay: TimeSpan.FromSeconds(seconds: 10));
             plan.Clock.Advance(by: TimeSpan.FromSeconds(seconds: 10));
             await plan.Armed(delay: TimeSpan.FromSeconds(seconds: 1));
             plan.End(id: "one", stream: "failed");
             Assert.Null(@object: await plan.Settle(id: "one"));
             plan.Clock.Advance(by: TimeSpan.FromSeconds(seconds: 1));
-            Assert.Equal("failed", (await wait.WaitAsync(Guard, Token)).Reason);
+            Assert.Equal(expected: "failed", actual: (await wait.WaitAsync(timeout: Guard, cancellationToken: Token)).Reason);
         } finally {
             release.Set();
         }
@@ -199,13 +199,13 @@ public sealed class AgentRelayWaitLawTests {
         plan.Clock.Advance(by: TimeSpan.FromDays(days: 1));
         var wait = plan.Follow();
 
-        await plan.Clock.ExpireAsync(dueTime: AgentSupervisor.Heartbeat, pending: wait, ct: Token).WaitAsync(Guard, Token);
+        await plan.Clock.ExpireAsync(dueTime: AgentSupervisor.Heartbeat, pending: wait, ct: Token).WaitAsync(timeout: Guard, cancellationToken: Token);
         await plan.Armed(delay: AgentSupervisor.Heartbeat);
         Assert.False(condition: wait.IsCompleted);
         plan.End("one");
         StandInLauncher.Status(answer: (await plan.Settle(id: "one"))!);
         plan.End("two");
-        Assert.Equal("ended", (await wait).Reason);
+        Assert.Equal(expected: "ended", actual: (await wait).Reason);
     }
     [Fact]
     public async Task A_newer_store_format_refuses_immediately_rather_than_retrying_or_reading_unreadable() {
@@ -218,7 +218,7 @@ public sealed class AgentRelayWaitLawTests {
         );
         var error = await Assert.ThrowsAsync<AgentStoreFormatException>(testCode: () => plan.Follow(id: "future"));
 
-        Assert.Equal(99, error.Recorded);
-        Assert.Contains("D:/worktrees/future", error.Message);
+        Assert.Equal(expected: 99, actual: error.Recorded);
+        Assert.Contains(expectedSubstring: "D:/worktrees/future", actualString: error.Message);
     }
 }

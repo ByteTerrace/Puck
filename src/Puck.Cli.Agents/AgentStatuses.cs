@@ -35,7 +35,7 @@ internal sealed class AgentStatuses(AgentRunStore store, AgentTurns turns, Agent
         var turn = status.Turn;
 
         return status with {
-            Obligations = AgentMission.Read(store: store, run: run).Ledger(reading: view.Reading, revision: revision,
+            Obligations = AgentMission.Read(run: run, store: store).Ledger(reading: view.Reading, revision: revision,
                 clean: ((status.UncommittedFiles == 0) && (revision == view.End?.EndCommit) && (view.State == AgentRunState.Succeeded))),
             Files = new AgentStatusFiles(
                 Events: store.EventsOf(id: run.Id, turn: turn),

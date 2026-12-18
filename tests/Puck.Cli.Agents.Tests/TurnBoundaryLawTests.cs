@@ -4,6 +4,7 @@ namespace Puck.Cli.Agents.Tests;
 
 public sealed class TurnBoundaryLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
+
     private static AgentRuns Open(ScratchStore scratch) => new(store: scratch.Store, clock: TimeProvider.System, launcher: new StandInLauncher(store: scratch.Store));
 
     [Fact]
@@ -13,20 +14,22 @@ public sealed class TurnBoundaryLawTests {
             """{"type":"system","subtype":"init"}""",
             """{"type":"result","subtype":"success","is_error":false,"num_turns":0,"stop_reason":null}""",
         ]);
+
         Assert.False(condition: reading.Finished);
         Assert.False(condition: reading.Succeeded);
-        Assert.True(condition: AgentCli.Claude.Fold(reading: reading, line: """{"type":"result","subtype":"success","is_error":false,"num_turns":1}""").Succeeded);
+        Assert.True(condition: AgentCli.Claude.Fold(line: """{"type":"result","subtype":"success","is_error":false,"num_turns":1}""", reading: reading).Succeeded);
     }
-
     [Fact]
     public async Task A_killed_CLI_cannot_succeed_on_an_earlier_result() {
         using var scratch = new ScratchStore();
+
         scratch.Claim(id: "lane", turn: 1);
-        scratch.Events(id: "lane", turn: 1, cli: "claude", stream: "first");
+        scratch.Events(cli: "claude", id: "lane", stream: "first", turn: 1);
         scratch.End(id: "lane", turn: 1, reason: AgentEndReason.Exited, exitCode: -1, detail: "linger deadline");
         var status = await Open(scratch: scratch).StatusAsync(id: "lane", cancellationToken: Token);
-        Assert.Equal(AgentRunState.Failed, status!.State);
-        Assert.Contains("linger deadline", status.Error);
+
+        Assert.Equal(expected: AgentRunState.Failed, actual: status!.State);
+        Assert.Contains(expectedSubstring: "linger deadline", actualString: status.Error);
     }
 
     private sealed class LateLauncher(AgentRunStore store) : IAgentLauncher {
@@ -38,53 +41,57 @@ public sealed class TurnBoundaryLawTests {
             throw new IOException(message: "late supervisor");
         }
     }
+
     [Fact]
     public async Task A_launcher_timeout_cannot_disown_a_supervisor_that_already_took_the_turn() {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(store: scratch.Store, clock: TimeProvider.System, launcher: new LateLauncher(store: scratch.Store));
         var answer = await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Worktree: scratch.Worktree, Prompt: "go", Id: "late"), cancellationToken: Token);
-        Assert.Null(@object: scratch.Store.End(id: "late", turn: 1));
-        Assert.Equal(AgentRunState.Running, StandInLauncher.Status(answer: answer).State);
-    }
 
-    [Theory]
+        Assert.Null(@object: scratch.Store.End(id: "late", turn: 1));
+        Assert.Equal(expected: AgentRunState.Running, actual: StandInLauncher.Status(answer: answer).State);
+    }
     [InlineData("claude")]
     [InlineData("agy")]
     [InlineData("codex")]
+    [Theory]
     public async Task First_input_carries_the_environment_and_handoff_and_a_running_turn_takes_mail(string cli) {
         using var scratch = new ScratchStore();
         var runs = Open(scratch: scratch);
         var status = StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: cli, Worktree: scratch.Worktree, Prompt: "go", Id: "lane"), cancellationToken: Token));
         var prompt = File.ReadAllText(path: status.Files!.Prompt);
         var input = status.Cli.TurnInput(prompt: prompt);
-        Assert.Contains("Your environment", input);
-        Assert.Contains("Hand-off", input);
-        Assert.Contains("go", input);
-        var sent = StandInLauncher.Status(answer: await runs.SendAsync(id: "lane", prompt: "change direction", cancellationToken: Token));
-        Assert.Equal(1, sent.Turn);
-        Assert.Contains("queued", sent.Activity);
-    }
 
+        Assert.Contains(actualString: input, expectedSubstring: "Your environment");
+        Assert.Contains(actualString: input, expectedSubstring: "Hand-off");
+        Assert.Contains(actualString: input, expectedSubstring: "go");
+        var sent = StandInLauncher.Status(answer: await runs.SendAsync(id: "lane", prompt: "change direction", cancellationToken: Token));
+
+        Assert.Equal(expected: 1, actual: sent.Turn);
+        Assert.Contains(expectedSubstring: "queued", actualString: sent.Activity);
+    }
     [Fact]
     public async Task A_stop_then_send_keeps_the_whole_plan() {
         using var scratch = new ScratchStore();
         var runs = Open(scratch: scratch);
+
         scratch.Claim(id: "lane", turn: 1);
-        scratch.Events(id: "lane", turn: 1, cli: "claude", stream: "first");
+        scratch.Events(cli: "claude", id: "lane", stream: "first", turn: 1);
         StandInLauncher.Status(answer: await runs.RelayAsync(id: "lane", request: new AgentRelayRequest(Cli: "agy", Id: "next", Then: [new AgentLegSpec(Cli: AgentCli.Codex)]), cancellationToken: Token));
         StandInLauncher.Status(answer: await runs.StopAsync(id: "lane", cancellationToken: Token));
         var resumed = StandInLauncher.Status(answer: await runs.SendAsync(id: "lane", prompt: "correct it", cancellationToken: Token));
-        Assert.Equal("next", resumed.Relay?.Next?.Id);
+
+        Assert.Equal(expected: "next", actual: resumed.Relay?.Next?.Id);
         StandInLauncher.End(store: scratch.Store, id: "lane");
         StandInLauncher.Status(answer: (await runs.SettleAsync(id: "lane", cancellationToken: Token))!);
-        Assert.Equal(AgentCli.Codex, scratch.Store.Relay(id: "next")?.Cli);
+        Assert.Equal(expected: AgentCli.Codex, actual: scratch.Store.Relay(id: "next")?.Cli);
     }
-
     [Fact]
     public async Task An_unchanged_leg_needs_explicit_current_evidence_to_converge() {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
         var runs = Open(scratch: scratch);
+
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "base");
         StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "go"), cancellationToken: Token));
@@ -92,70 +99,98 @@ public sealed class TurnBoundaryLawTests {
         StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "agy", Id: "next", Then: [new AgentLegSpec(Cli: AgentCli.Codex)]), cancellationToken: Token));
         StandInLauncher.End(store: scratch.Store, id: "next");
         var following = await runs.SettleAsync(id: "next", cancellationToken: Token);
+
         Assert.NotNull(@object: following);
         Assert.False(condition: following.Status!.Relay!.Converged);
     }
-
-    [Theory]
     [InlineData("claude", "--input-format", "stream-json")]
     [InlineData("codex", "app-server", "--listen")]
+    [Theory]
     public void Steerable_transports_are_opened(string cli, string option, string value) {
-        var args = AgentStreams.Cli(cli: cli).TurnArguments(launch: new AgentTurnLaunch(Worktree: ".", Session: null, Model: null, Effort: null, Extra: [])).ToList();
-        Assert.Contains(option, args);
-        Assert.Equal(value, args[args.IndexOf(item: option) + 1]);
-    }
+        var args = AgentStreams.Cli(cli: cli).TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], Model: null, Session: null, Worktree: ".")).ToList();
 
+        Assert.Contains(collection: args, expected: option);
+        Assert.Equal(expected: value, actual: args[(args.IndexOf(item: option) + 1)]);
+    }
     [Fact]
     public async Task Later_legs_take_the_corrected_goal_and_reread_the_checkout_guidance() {
         using var scratch = new ScratchStore();
         var runs = Open(scratch: scratch);
         var guidance = Path.Combine(path1: Directory.CreateDirectory(path: Path.Combine(path1: scratch.Worktree, path2: ".agents")).FullName, path2: "working-terms.md");
-        File.WriteAllText(path: guidance, contents: "earlier guidance");
+
+        File.WriteAllText(contents: "earlier guidance", path: guidance);
         StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Worktree: scratch.Worktree, Id: "one", Prompt: "obsolete goal", Constraints: "old rule"), cancellationToken: Token));
         StandInLauncher.End(store: scratch.Store, id: "one");
         StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "continue", goal: "fixed goal", constraints: "new rule", cancellationToken: Token));
-        File.WriteAllText(path: guidance, contents: "latest guidance");
+        File.WriteAllText(contents: "latest guidance", path: guidance);
         StandInLauncher.End(store: scratch.Store, id: "one");
         StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
         var input = AgentCli.Codex.TurnInput(prompt: File.ReadAllText(path: scratch.Store.PromptOf(id: "two", turn: 1)));
-        Assert.Contains("fixed goal", input);
-        Assert.Contains("latest guidance", input);
-        Assert.Contains("new rule", input);
-        Assert.DoesNotContain("obsolete goal", input);
-        Assert.DoesNotContain("earlier guidance", input);
-        Assert.DoesNotContain("old rule", input);
+
+        Assert.Contains(actualString: input, expectedSubstring: "fixed goal");
+        Assert.Contains(actualString: input, expectedSubstring: "latest guidance");
+        Assert.Contains(actualString: input, expectedSubstring: "new rule");
+        Assert.DoesNotContain(actualString: input, expectedSubstring: "obsolete goal");
+        Assert.DoesNotContain(actualString: input, expectedSubstring: "earlier guidance");
+        Assert.DoesNotContain(actualString: input, expectedSubstring: "old rule");
+    }
+    [Fact]
+    public async Task Evidence_covers_named_obligations_only_on_the_clean_revision_tested() {
+        using var checkout = new GitScratchCheckout();
+        using var scratch = new ScratchStore();
+        var runs = Open(scratch: scratch);
+        checkout.Write(name: "file", text: "before");
+        var head = checkout.Commit(message: "base");
+        var request = new AgentStartRequest(Cli: "claude", Id: "lane", Prompt: "go", Worktree: checkout.Root, Obligations: ["a", "b", "c", "d", "e"]);
+        StandInLauncher.Status(answer: await runs.StartAsync(request: request, cancellationToken: Token));
+        var message = $"PUCK a passed {head} parser test\nPUCK b blocked no device\nPUCK c failed fixture\nPUCK d passed stale test\nPUCK converged";
+        var reading = AgentTurnReading.Empty with { Finished = true, Succeeded = true, Message = message };
+
+        scratch.Beat(id: "lane", turn: 1, at: DateTimeOffset.UtcNow, reading: reading);
+        scratch.End(id: "lane", turn: 1, reason: AgentEndReason.Exited, exitCode: 0, endCommit: head);
+        var status = await runs.StatusAsync(id: "lane", cancellationToken: Token);
+        Assert.Equal(["passed", "blocked", "failed", "unverified", "unverified"], status!.Obligations!.Select(selector: static row => row.State));
+        checkout.Write(name: "file", text: "later");
+        Assert.Equal("unverified", (await runs.StatusAsync(id: "lane", cancellationToken: Token))!.Obligations![0].State);
+        checkout.Commit(message: "next");
+        Assert.Equal("unverified", (await runs.StatusAsync(id: "lane", cancellationToken: Token))!.Obligations![0].State);
     }
 
     [Fact]
     public void Outcomes_have_distinct_exit_codes() {
         string[] reasons = ["ended", "converged", "max-legs", "stopped", "checks-failed", "failed"];
         var exits = reasons.Select(selector: reason => new AgentRelayResult(Id: "one", Reason: reason, Legs: ["one"], State: AgentRunState.Succeeded).ExitCode);
-        Assert.Equal(reasons.Length, exits.Distinct().Count());
-    }
 
+        Assert.Equal(expected: reasons.Length, actual: exits.Distinct().Count());
+    }
     [Fact]
     public void Goal_and_constraints_are_independent_of_the_message() {
         var root = SuiteRoot.Create();
+
         Assert.Empty(collection: CliRoot.UsageErrors(result: root.Parse(args: ["agents", "start", "--cli", "claude", "--prompt", "go", "--obligation", "A", "--constraints", "local"])));
         Assert.Empty(collection: CliRoot.UsageErrors(result: root.Parse(args: ["agents", "send", "lane", "--prompt", "go", "--goal", "new", "--constraints", "other"])));
     }
-
     [Fact]
     public void Only_agent_worktrees_are_denied_feature_pushes() {
         using var checkout = new GitScratchCheckout();
+
         Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
         var hooks = Path.Combine(path1: root!, path2: ".githooks");
+
         checkout.Write(name: "file", text: "ok");
         checkout.Commit(message: "base");
         checkout.Git("config", "core.hooksPath", hooks);
         var tree = Path.Combine(path1: checkout.Root, path2: ".claude/worktrees/agent");
+
         checkout.Git("worktree", "add", "-b", "agent", tree);
         var ordinary = Path.Combine(path1: checkout.Root, path2: "other");
+
         checkout.Git("worktree", "add", "-b", "ordinary", ordinary);
         foreach (var path in new[] { checkout.Root, ordinary, tree }) {
             var result = CliGit.Run(repository: path, arguments: ["hook", "run", "pre-push"]);
-            Assert.Equal(((path == tree) ? 1 : 0), result.ExitCode);
-            if (path == tree) { Assert.Contains("lead", result.Stderr); }
+
+            Assert.Equal(expected: ((path == tree) ? 1 : 0), actual: result.ExitCode);
+            if (path == tree) { Assert.Contains(expectedSubstring: "lead", actualString: result.Stderr); }
         }
     }
 }
