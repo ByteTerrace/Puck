@@ -59,6 +59,9 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
     private HashSet<int>? m_ruleWritten;
     // The rows a search job writes its answer into.
     private HashSet<string>? m_searchWritten;
+    // RowChangesInPlay's answer for each catalog ordinal once the rules are known (0 unasked, 1 rests, 2 changes). The
+    // price sheet asks it for every read of every rule line, and finding the authored row is a scan of the state rows.
+    private byte[]? m_changesInPlay;
 
     /// <summary>Learns which rows the world's rules write, so a rule-owned row that no rule writes, no search answers
     /// into and no other world's row feeds is one play cannot change (<see cref="RowChangesInPlay"/>).</summary>
@@ -77,6 +80,7 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
             }
         }
         m_ruleWritten = written;
+        m_changesInPlay = null;
     }
     /// <inheritdoc/>
     /// <remarks>A rule-owned row refuses every write from outside the rules (a player's, the console's, a door's
@@ -86,10 +90,21 @@ public sealed class WorldFactsCompileContext : RuleCompileContext {
         if ((m_ruleWritten is not { } written) || written.Contains(item: rowOrdinal)) {
             return true;
         }
-        if (
-            (FindRowAt(rowOrdinal: rowOrdinal) is not { } declaration) ||
-            (WorldDefinitionRows.FindStateRow(rows: Definition.State, name: declaration.Name.Value) is not { RuleOwned: true, Follows: null, HostOwned: false } row)
-        ) {
+        if ((FindRowAt(rowOrdinal: rowOrdinal) is not { } declaration)) {
+            return true;
+        }
+
+        var answers = (m_changesInPlay ??= new byte[Catalog.Count]);
+
+        if (answers[rowOrdinal] == 0) {
+            answers[rowOrdinal] = (byte)(ChangesInPlay(name: declaration.Name.Value) ? 2 : 1);
+        }
+        return (answers[rowOrdinal] == 2);
+    }
+    // Whether the authored row by that name can change once the rules are known: any row but a rule-owned one no
+    // follow feeds and the host does not own, and such a row when a search job answers into it.
+    private bool ChangesInPlay(string name) {
+        if (WorldDefinitionRows.FindStateRow(rows: Definition.State, name: name) is not { RuleOwned: true, Follows: null, HostOwned: false } row) {
             return true;
         }
 
