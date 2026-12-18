@@ -1,0 +1,122 @@
+# Exercise the same folder command as the trials, including its exit code and diagnostic format.
+$ErrorActionPreference = 'Stop'
+$PSNativeCommandUseErrorActionPreference = $false
+$checker = Join-Path $PSScriptRoot 'bin/Release/net11.0/Syntax.dll'
+$root = Split-Path $PSScriptRoot
+$temp = Join-Path $PSScriptRoot "obj/laws-$([guid]::NewGuid())"
+
+function Test-Snapshot($form, $task, $source, $law, $code = '', $fix = '') {
+    $folder = Join-Path $temp "T$task"
+    [void][IO.Directory]::CreateDirectory($folder)
+    [IO.File]::WriteAllText((Join-Path $folder 'slice.puck'), $source)
+    $lines = @(dotnet $checker $form $folder)
+    $exitCode = $LASTEXITCODE
+    $why = "$form T$task $law (exit $exitCode) $($lines -join ' / ')"
+    if (!$code) {
+        if ($exitCode -ne 0 -or $lines.Count -ne 1 -or $lines[0] -cne 'ok') { throw $why }
+        return
+    }
+    if ($exitCode -ne 1 -or !($lines -match " $code ")) { throw $why }
+    foreach ($line in $lines) {
+        if ($line -cnotmatch '^slice\.puck:\d+:\d+: [A-Z]+ .+ fix \d+:\d+-\d+:\d+ = ".*"$') { throw $why }
+    }
+    if ($fix -and !(($lines -match " $code ") -match "fix .+ = .*${fix}")) { throw $why }
+}
+
+function Test-Edit($task, $before, $after, $code, $fix = '') {
+    if (!$examples[$task].Contains($before)) { throw "stale mutation $form $before" }
+    Test-Snapshot $form $task ($examples[$task].Replace($before, $after)) "$before => $after" $code $fix
+}
+
+$words = @()
+$bytes = @()
+foreach ($form in 'a','b','c') {
+    $page = Get-Content -Raw (Join-Path $root "form-$form.md")
+    $words += ($page | Measure-Object -Word).Words
+    $bytes += [Text.Encoding]::UTF8.GetByteCount($page)
+    $blocks = [regex]::Matches($page, '(?s)\x60{3}puck\r?\n(.*?)\r?\n\x60{3}')
+    if ($blocks.Count -ne 3) { throw "example count in $form" }
+    $examples = @{}
+    foreach ($task in 1..6) {
+        $examples[$task] = Get-Content -Raw (Join-Path $root "reference/$form/T$task/slice.puck")
+        Test-Snapshot $form $task $examples[$task] 'reference'
+    }
+
+    # Adapt only names in the local and peer examples to meet the task's required declarations.
+    $lift = $blocks[0].Groups[1].Value
+    $sample = $lift.Replace('Lift','Mover').Replace('lever','stick').Replace('stride','step').
+        Replace('Hall','Zone').Replace('height','x').Replace('offset','y')
+    Test-Snapshot $form 1 $sample 'page with other names, state can be left unchanged'
+    $worlds = $blocks[2].Groups[1].Value.Replace('Lift','Mover').Replace('lever','stick').
+        Replace('Pilot','Player').Replace('Hall','Zone').Replace('drive','intent').Replace('link','visitor')
+    $peer = $examples[6].Substring(0, $examples[6].IndexOf('world Player')) + $worlds
+    Test-Snapshot $form 6 $peer 'peer worlds from page'
+
+    Test-Edit 1 'Mover' 'Other' NAME 'Mover'
+    Test-Edit 1 'step' 'pace' NAME 'step'
+    Test-Edit 1 'stick' 'pad2' NAME 'stick'
+    Test-Edit 1 'Zone' 'Here' NAME 'Zone'
+    Test-Edit 1 'vertex(' 'vertex[' SYNTAX '\('
+    Test-Edit 1 'fragment' 'pixel' SYNTAX 'fragment'
+    Test-Edit 1 'push' 'pushed' SYNTAX 'push'
+    Test-Edit 1 'budget {' 'cost {' SYNTAX 'budget'
+    Test-Edit 1 'clamp(' 'clamp(,' SYNTAX
+    Test-Edit 1 'corner(i)' 'corner(unknown)' NAME 'i'
+    Test-Edit 1 'clamp(' 'f32(' FLOAT
+    Test-Edit 1 '0.02' '0.03' '' # Changing the value is for the judge.
+    Test-Edit 4 'x = old.x' 'x = old.ghost' NAME
+    Test-Edit 4 'travel = narrow(old.travel)' 'x = old.x' COVER 'travel'
+    Test-Edit 4 'narrow(old.travel)' 'f32(old.travel)' FLOAT
+    Test-Edit 4 'narrow(old.travel)' 'narrow(old.x)' '' # Well formed, loses data.
+    Test-Edit 6 'Player.intent' 'Player.typo' NAME 'intent'
+    Test-Edit 6 'visitor' 'wrong' NAME 'visitor'
+    Test-Edit 6 'east' 'wrong' NAME 'east'
+    Test-Snapshot $form 1 ($examples[1] + ' garbage') 'unconsumed tokens' SYNTAX
+    Test-Snapshot $form 4 $examples[3] 'no migration' COVER
+    Test-Snapshot $form 3 $examples[2] 'missing new field' NAME 'travel'
+    Test-Snapshot $form 6 $examples[5] 'missing player' NAME 'Player'
+    Test-Snapshot $form 1 '' 'empty file' SYNTAX
+    switch ($form) {
+        a {
+            Test-Edit 1 'x = clamp' 'stick.x = clamp' WRITE
+            Test-Edit 1 '0.8, 0.8' '0.8, 0.8f' FLOAT '0.8'
+            Test-Edit 1 'x: fixed = 0' 'x: fixed' DEFAULT
+            Test-Edit 1 'stick.x' 'stick.w' NAME
+            Test-Edit 4 '  y = old.y' '' COVER 'y'
+            Test-Edit 6 'stick = visitor' 'stick = pad' NAME 'visitor'
+            Test-Edit 1 'x: fixed = 0' 'x: fixed = 0 x: fixed = 0' NAME
+        }
+        b {
+            Test-Edit 1 'x = clamp' 'stick = clamp' WRITE
+            Test-Edit 1 '0.8fx, 0.8fx' '0.8fx, 0.8f' FLOAT '0.8fx'
+            Test-Edit 1 'x#1: fx = 0fx' 'x#1: fx' DEFAULT
+            Test-Edit 1 'x#1: fx' 'x: fx' TAG
+            Test-Edit 1 'y#2' 'y#1' TAG
+            Test-Edit 1 'prev(x, y)' 'prev(y)' ACCESS 'x'
+            Test-Edit 1 'read(stick)' 'read()' ACCESS 'stick'
+            Test-Edit 1 'write(x, y)' 'write(x)' ACCESS 'y'
+            Test-Edit 1 'read(point)' 'read(wrong)' ACCESS 'point'
+            Test-Edit 1 '0.02fx' '0.02' LITERAL '0.02fx'
+            Test-Edit 4 '    y = old.y' '' COVER 'y'
+            Test-Edit 6 'bind visitor' 'bind pad' NAME 'visitor'
+        }
+        c {
+            Test-Edit 1 's.x = clamp' 'stick.x = clamp' WRITE
+            Test-Edit 1 '0.8m, 0.8m' '0.8m, 0.8f' FLOAT '0.8m'
+            Test-Edit 1 'x: q48<m> = 0m' 'x: q48<m>' DEFAULT
+            Test-Edit 1 '@id(2)' '@id(1)' TAG
+            Test-Edit 1 'mut s' 'in s' SYNTAX 'mut'
+            Test-Edit 1 '@phase' '@stage' SYNTAX 'phase'
+            Test-Edit 1 '0.02m' '0.02' LITERAL '0.02m'
+            Test-Edit 1 'q48<m>' 'q48<s>' SYNTAX 'm'
+            Test-Edit 4 '    y = old.y,' '' COVER 'y'
+            Test-Edit 6 'stick = visitor' 'stick = pad' NAME 'visitor'
+        }
+    }
+    Write-Output "$form passed references T1-T6, page and planted errors"
+}
+foreach ($metric in $words,$bytes) {
+    $spread = $metric | Measure-Object -Minimum -Maximum
+    if ($spread.Maximum -gt 1.1 * $spread.Minimum) { throw "unequal pages $metric" }
+}
+Write-Output "Three examples each. Words $words. Bytes $bytes."
