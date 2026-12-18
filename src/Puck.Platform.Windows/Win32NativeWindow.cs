@@ -299,7 +299,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     private unsafe void PaintOpening(nint device) {
         var width = (int)m_opening.Width;
         var height = (int)m_opening.Height;
-        int* info = stackalloc int[] { 40, width, -height, (32 << 16) | 1, 3, 0, 0, 0, 0, 0, 0xff, 0xff00, 0xff0000 };
+        var info = stackalloc int[] { 40, width, -height, (32 << 16) | 1, 3, 0, 0, 0, 0, 0, 0xff, 0xff00, 0xff0000 };
 
         fixed (byte* pixels = m_opening.Pixels.Span) {
             _ = StretchDIBits(device, 0, 0, (int)Width, (int)Height, 0, 0, width, height, pixels, info, 0, 0x00cc0020);
