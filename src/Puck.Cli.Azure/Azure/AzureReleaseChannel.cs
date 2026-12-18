@@ -11,11 +11,16 @@ public static partial class AzureCommand {
     private const string ReleaseChannelKeySecret = "release-channel-root-key";
 
     /// <summary>Loads the release channels' root key from the deployment's key vault (<c>deploymentKeyVaultName</c>),
-    /// creating it there on first use. The runner must already be admitted to the vault (<c>puck azure vault-access</c>).</summary>
+    /// creating it there on first use. The machine must already be admitted to the vault (<c>puck azure vault-access</c>).</summary>
+    /// <param name="create">Whether a missing key is created.</param>
     /// <returns>The key, owned by the caller.</returns>
-    internal static async Task<ECDsa> LoadReleaseChannelKeyAsync() {
-        var vault = Text(value: Value(key: "deploymentKeyVaultName", outputs: Outputs()));
+    /// <exception cref="InvalidOperationException">The vault holds no such key and <paramref name="create"/> is
+    /// <see langword="false"/>.</exception>
+    internal static async Task<ECDsa> LoadReleaseChannelKeyAsync(bool create) {
+        var vault = Text(value: Value(key: "deploymentKeyVaultName", outputs: await DeployedOutputsAsync().ConfigureAwait(continueOnCapturedContext: false)));
         var secrets = await AzJsonAsync("keyvault", "secret", "list", "--vault-name", vault, "--query", "[].name", "-o", "json").ConfigureAwait(continueOnCapturedContext: false);
+
+        if (!create && !secrets.AsArray().Any(predicate: static secret => (Text(value: secret) == ReleaseChannelKeySecret))) { throw new InvalidOperationException(message: $"the vault {vault} holds no {ReleaseChannelKeySecret}"); }
         // The scratch can hold the key while it is created, so it is deleted however the step ends.
         using var scratch = RunDirectory.Create(keepOnFailure: false, prefix: "puck-channel-key-");
         var encoded = await LoadSigningKeyAsync(secret: ReleaseChannelKeySecret, secrets: secrets.AsArray(), temporary: scratch.Path, vault: vault).ConfigureAwait(continueOnCapturedContext: false);

@@ -81,7 +81,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     };
     var worldOption = new Option<string?>(name: "--world") {
         DefaultValueFactory = static _ => null,
-        Description = "The world to boot (required): an asset package folder (or its manifest.json), whose puck.asset-package.v1 manifest names the entry document beside it; a .puck source compiled in memory; or a .world.json document (puck.world.definition.v1). A .puck source that declares several worlds boots its entry world (see --entry). A missing or invalid world FAILS the boot with a named reason and exit 1, and so does a boot without --world: the engine has no default world.",
+        Description = "The world to boot: an asset package folder (or its manifest.json), whose puck.asset-package.v1 manifest names the entry document beside it; a .puck source compiled in memory; or a .world.json document (puck.world.definition.v1). A .puck source that declares several worlds boots its entry world (see --entry). A missing or invalid world FAILS the boot with a named reason and exit 1, and so does a local build's boot without --world: the engine has no default world. A player's build boots the world it was made for when none is named.",
     };
     var entryOption = new Option<string?>(name: "--entry") {
         DefaultValueFactory = static _ => null,
@@ -363,8 +363,11 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     if (parseResult.Action is not null) {
         return await parseResult.InvokeAsync();
     }
-    // The engine names no world of its own: a boot runs the world it is handed, so one without --world ends here.
-    if (parseResult.GetValue(option: worldOption) is not { Length: > 0 } worldPath) {
+    // The engine names no world of its own: a boot runs the world it is handed, on the command line or by the player's build
+    // it runs from, whose icon passes no arguments. A boot handed none ends here.
+    var playerBuild = WorldPlayerBuild.OfProcess();
+
+    if ((parseResult.GetValue(option: worldOption) ?? playerBuild.World) is not { Length: > 0 } worldPath) {
         Console.Error.WriteLine(value: "[world] definition refused: no --world. Puck.World boots the world it is handed: pass --world with an asset package folder (a folder whose manifest.json names its entry document), a .puck source, or a .world.json document.");
 
         return 1;
@@ -412,14 +415,14 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     }
     // The per-user default is resolved here and nowhere else: every consumer below takes this root from the service
     // collection, so a host or fixture that composes World services carries its own.
-    stateRoot = new Puck.World.Server.WorldStateRoot(path: (parseResult.GetValue(option: stateDirOption) ?? PuckUserDirectory.Resolve(name: "world")));
+    stateRoot = new Puck.World.Server.WorldStateRoot(path: (parseResult.GetValue(option: stateDirOption) ?? playerBuild.SavesDirectory));
+    Console.Error.WriteLine(value: $"[run: {playerBuild.Description}; world {worldPath}; saves in {stateRoot.FullPath}{((parseResult.GetValue(option: stateDirOption) is null) ? string.Empty : " (--state-dir)")}]");
     // The device caches are per user rather than under the state root, since each holds a pure function of its inputs and
     // the build, never of a run's state. Their per-user defaults are named here and nowhere else, like the state root's.
-    var cacheRoot = parseResult.GetValue(option: cacheDirOption);
-    var runsAsPlayer = Puck.Launcher.Release.PlayerBuildLayout.ProcessRunsAsPlayer();
-    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(
-        cacheRoot ?? (runsAsPlayer ? Path.Join(AppContext.BaseDirectory, Puck.Launcher.Release.PlayerBuildLayout.CacheDirectoryName) : null),
-        PuckUserDirectory.Resolve(name: "meshes"));
+    // A player's build keeps every one of them with its own version, so it and a local build never read each other's.
+    var cacheRoot = (parseResult.GetValue(option: cacheDirOption) ?? playerBuild.CacheDirectory);
+    var runsAsPlayer = playerBuild.IsPlayer;
+    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot, PuckUserDirectory.Resolve(name: "meshes"));
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
     PrepareCodeIdentities();
@@ -933,6 +936,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             releaseSource = subscription.ToReleaseSource(httpClient: Puck.Launcher.Release.HttpReleaseSource.SharedClient);
             updateCacheRoot = installRoot;
             updateChannel = subscription.Channel;
+            // An installed release keeps itself up to date unless its world says otherwise (0 turns it off).
+            if (updateSection?.CheckIntervalSeconds is null) { updateCheckInterval = Puck.Launcher.Release.AddSelfUpdateDefaults.CheckInterval; }
         } else if (subscriptionError is not null) {
             Console.Error.WriteLine(value: $"[update: the install's {Puck.Launcher.Release.ChannelSubscription.FileName} could not be read, so this World does not update: {subscriptionError}]");
         }
@@ -1033,6 +1038,16 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         _ = host.Services.GetRequiredService<WorldIterationClock>().FirstFrame.ContinueWith(
             continuationAction: static _ => WorldCodeWarmer.Start(entry: typeof(WorldCodeWarmer).Assembly, error: Console.Error),
             scheduler: TaskScheduler.Default
+        );
+    }
+    if (runsAsPlayer && (batchHost is null)) {
+        _ = WorldRunReport.Start(
+            device: (hostSettings.Headless ? null : host.Services.GetService<IGpuDeviceContext>()),
+            firstFrame: ((hostSettings.Presentation == WorldHostPresentation.None) ? new TaskCompletionSource().Task : host.Services.GetRequiredService<WorldIterationClock>().FirstFrame),
+            worldDrawn: ((hostSettings.Presentation == WorldHostPresentation.None) ? new TaskCompletionSource().Task : host.Services.GetRequiredService<WorldIterationClock>().WorldDrawn),
+            frames: host.Services.GetService<HostFrameTimeline>(),
+            output: Console.Error,
+            stopping: host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping
         );
     }
     if (script is not null) {

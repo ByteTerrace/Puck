@@ -13,9 +13,11 @@ namespace Puck.Launcher.Release;
 public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
     private readonly string m_root = Path.GetFullPath(path: root);
 
-    /// <summary>Publishes a built directory into this source's ordinary content-addressed layout: every file, or every
-    /// file <paramref name="include"/> admits, becomes a payload file named by its slashed path relative to
-    /// <paramref name="input"/>, executable as <see cref="ReleaseFileMode.IsExecutable"/> reads it. Optional signing runs after the complete payload inventory is known.</summary>
+    // Below these a compressed copy saves less than the request and the second hash cost.
+    private const long SmallestPacked = 1024;
+    private const double WorthPacking = 0.9;
+
+    /// <summary>Publishes one runtime's built directory (<see cref="Publish(IReadOnlyList{ValueTuple{string, string}}, ReleaseManifest, Func{ReleaseManifest, ReleaseManifest}?, Func{string, bool}?, bool)"/>).</summary>
     /// <param name="input">The built directory.</param>
     /// <param name="rid">The runtime identifier the payload targets.</param>
     /// <param name="manifest">The manifest whose payloads this replaces.</param>
@@ -23,20 +25,38 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
     /// <param name="include">Admits a file by its slashed relative path, or <see langword="null"/> to admit every file.</param>
     /// <returns>The manifest written.</returns>
     /// <exception cref="IOException">No file was admitted, or a file cannot be read or written.</exception>
-    public ReleaseManifest Publish(string input, string rid, ReleaseManifest manifest, Func<ReleaseManifest, ReleaseManifest>? sign = null, Func<string, bool>? include = null) {
+    public ReleaseManifest Publish(string input, string rid, ReleaseManifest manifest, Func<ReleaseManifest, ReleaseManifest>? sign = null, Func<string, bool>? include = null) =>
+        Publish(include: include, inputs: [(rid, input)], manifest: manifest, pack: false, sign: sign);
+    /// <summary>Publishes a built directory for each runtime into this source's ordinary content-addressed layout: every file, or every
+    /// file <paramref name="include"/> admits, becomes a payload file named by its slashed path relative to
+    /// its directory, executable as <see cref="ReleaseFileMode.IsExecutable"/> reads it. Optional signing runs after the complete payload inventory is known.</summary>
+    /// <param name="inputs">Each runtime identifier with the directory built for it.</param>
+    /// <param name="manifest">The manifest whose payloads this replaces.</param>
+    /// <param name="sign">Signs the complete manifest, or <see langword="null"/> to write it unsigned.</param>
+    /// <param name="include">Admits a file by its slashed relative path, or <see langword="null"/> to admit every file.</param>
+    /// <param name="pack">Whether a file that compresses well is held compressed (<see cref="ReleasePayloadFile.Packed"/>), so
+    /// its download is smaller. The launcher's files never are: a first install fetches them by their own hash.</param>
+    /// <returns>The manifest written.</returns>
+    /// <exception cref="IOException">No file was admitted, or a file cannot be read or written.</exception>
+    [OffPool(reason: OffPoolReason.Tool)]
+    public ReleaseManifest Publish(IReadOnlyList<(string Rid, string Input)> inputs, ReleaseManifest manifest, Func<ReleaseManifest, ReleaseManifest>? sign = null, Func<string, bool>? include = null, bool pack = false) {
         var store = new ContentAddressedStore(m_root);
-        var directory = Path.GetFullPath(path: input);
-        var files = Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*")
-            .Select(selector: path => (Path: path, Relative: Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: directory)))
-            .Where(predicate: file => include?.Invoke(arg: file.Relative) ?? true)
-            .Select(selector: file => {
-                var bytes = File.ReadAllBytes(path: file.Path);
+        var payloads = new List<ReleasePayload>();
 
-                return new ReleasePayloadFile(file.Relative, store.Put(content: bytes).ToString(), bytes.LongLength, ReleaseFileMode.IsExecutable(content: bytes, path: file.Path));
-            }).ToArray();
+        foreach (var (rid, input) in inputs) {
+            var directory = Path.GetFullPath(path: input);
+            var paths = Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*")
+                .Where(predicate: path => include?.Invoke(arg: Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: directory)) ?? true)
+                .ToArray();
+            var files = new ReleasePayloadFile[paths.Length];
 
-        if (files.Length == 0) { throw new IOException(message: $"No release files under {directory}"); }
-        manifest = manifest with { Payloads = [new ReleasePayload(rid, files)] };
+            if (files.Length == 0) { throw new IOException(message: $"No release files under {directory}"); }
+            // Compressing is the whole cost of a publish; half the machine keeps it responsive.
+            Parallel.For(body: index => files[index] = Store(pack: pack, path: paths[index], relative: Puck.Abstractions.PuckPaths.Relative(path: paths[index], relativeTo: directory), store: store),
+                fromInclusive: 0, parallelOptions: new ParallelOptions { MaxDegreeOfParallelism = (pack ? Math.Max(val1: 1, val2: (Environment.ProcessorCount / 2)) : 1) }, toExclusive: paths.Length);
+            payloads.Add(item: new ReleasePayload(Files: files, Rid: rid));
+        }
+        manifest = manifest with { Payloads = payloads };
         manifest = (sign?.Invoke(manifest) ?? manifest);
         var canonical = ReleaseCanonicalizer.Canonicalize(manifest);
         var channel = Path.Combine(path1: m_root, path2: manifest.Channel);
@@ -44,6 +64,19 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
         Directory.CreateDirectory(path: channel);
         Puck.Confinement.AtomicFile.WriteAllBytes(Path.Combine(path1: channel, path2: ChannelSubscription.ManifestFileName), canonical.Bytes);
         return manifest;
+    }
+    private static ReleasePayloadFile Store(ContentAddressedStore store, string path, string relative, bool pack) {
+        var bytes = File.ReadAllBytes(path: path);
+        var executable = ReleaseFileMode.IsExecutable(content: bytes, path: path);
+
+        if (pack && (bytes.LongLength >= SmallestPacked) && !relative.StartsWith(value: $"{PlayerBuildLayout.LauncherDirectoryName}/", comparisonType: StringComparison.Ordinal)) {
+            var packed = ReleasePacking.Pack(content: bytes);
+
+            if (packed.LongLength <= (bytes.LongLength * WorthPacking)) {
+                return new ReleasePayloadFile(Executable: executable, Hash: ContentPin.Compute(content: bytes).ToString(), Packed: new ReleasePackedObject(Hash: store.Put(content: packed).ToString(), Size: packed.LongLength), Path: relative, Size: bytes.LongLength);
+            }
+        }
+        return new ReleasePayloadFile(Executable: executable, Hash: store.Put(content: bytes).ToString(), Path: relative, Size: bytes.LongLength);
     }
     /// <inheritdoc/>
     public async Task<bool> TryGetFileAsync(ContentPin pin, Stream destination, long length, CancellationToken cancellationToken) {

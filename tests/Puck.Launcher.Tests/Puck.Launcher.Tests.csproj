@@ -19,6 +19,8 @@
         <ProjectReference Include="../../src/Puck.Hosting/Puck.Hosting.csproj" />
         <ProjectReference Include="../../src/Puck.Launcher/Puck.Launcher.csproj" />
         <ProjectReference Include="../../src/Puck.Overlays/Puck.Overlays.csproj" />
+        <!-- The installer's laws: whom it trusts, what it makes and what it leaves. -->
+        <ProjectReference Include="../../src/Puck.Launcher.Setup/Puck.Launcher.Setup.csproj" />
         <!-- The prune laws hold a version through the stub's own StubInstall.HoldVersion — a Test-kind project may
              reference any ranked project regardless of row, and the stub's own closure stays empty. -->
         <ProjectReference Include="../../src/Puck.Launcher.Stub/Puck.Launcher.Stub.csproj" />

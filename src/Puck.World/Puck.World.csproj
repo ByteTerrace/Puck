@@ -23,6 +23,7 @@
              whose graphs are portable, while here the current runtime identifier follows from SelfContained and the
              referenced libraries build portable as they always do. -->
         <SelfContained Condition="'$(PuckSelfContained)' == 'true'">true</SelfContained>
+        <RuntimeIdentifier Condition="'$(PuckRuntimeIdentifier)' != ''">$(PuckRuntimeIdentifier)</RuntimeIdentifier>
         <!-- Workstation GC with background gen2 collection and default 64-bit regions: one heap keeps stop-the-world
              ephemeral pauses short and leaves worker cores to JobPool rather than per-core server GC threads. Burst
              workspaces (mesh bake, contour, collapse, store payloads and program builds) live in native MimallocAllocator

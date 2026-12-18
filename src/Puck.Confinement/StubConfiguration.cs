@@ -9,7 +9,12 @@ namespace Puck.Confinement;
 /// <param name="AppExecutableFileName">The staged app's executable file name, resolved under
 /// <c>versions/&lt;version&gt;/</c> (e.g. <c>Puck.World.exe</c>).</param>
 /// <param name="MaxAttempts">Consecutive unhealthy attempts a version may accumulate before the health gate trips.</param>
-public sealed record StubConfiguration(string AppExecutableFileName, int MaxAttempts = 3) {
+/// <param name="SavesDirectory">The folder the install's versions keep the person's saves in, outside the install root. The
+/// application reads it from here too, so the launcher always protects the folder that is used; <see langword="null"/> for an
+/// install that keeps none (a hosting machine's).</param>
+/// <param name="LogsDirectory">The folder each run's log is written to, outside the install root; <see langword="null"/>
+/// keeps no log.</param>
+public sealed record StubConfiguration(string AppExecutableFileName, int MaxAttempts = 3, string? SavesDirectory = null, string? LogsDirectory = null) {
     /// <summary>Returns the file's bytes for this configuration.</summary>
     /// <returns>The bytes.</returns>
     public byte[] Serialize() => JsonSerializer.SerializeToUtf8Bytes(jsonTypeInfo: InstallJsonContext.Default.StubConfiguration, value: this);

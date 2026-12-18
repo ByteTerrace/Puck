@@ -12,6 +12,21 @@ public static class PlayerBuildLayout {
     public const string CacheDirectoryName = "cache";
     /// <summary>The baked-mesh store inside <see cref="CacheDirectoryName"/>.</summary>
     public const string MeshesDirectoryName = "meshes";
+    /// <summary>The runtimes a player release is made for. A release that lacks one of them is refused, so no platform is
+    /// ever left on an older version than the others.</summary>
+    public static readonly IReadOnlyList<string> Platforms = ["linux-x64", "win-x64"];
+
+    /// <summary>The per-user folder a channel's releases keep the person's saves in. A local build keeps its own
+    /// (<c>world</c>), and so does each channel, so no build opens a character or a world another one wrote.</summary>
+    /// <param name="channel">The channel's name.</param>
+    /// <param name="data">The folder that holds them, or <see langword="null"/> for the per-user Puck folder.</param>
+    /// <returns>The folder's path.</returns>
+    public static string SavesDirectory(string channel, string? data = null) => Path.Join(path1: (data ?? Puck.Abstractions.PuckUserDirectory.Root), path2: "saves", path3: channel.ToLowerInvariant());
+    /// <summary>The per-user folder a channel's releases log each run in.</summary>
+    /// <param name="channel">The channel's name.</param>
+    /// <param name="data">The folder that holds them, or <see langword="null"/> for the per-user Puck folder.</param>
+    /// <returns>The folder's path.</returns>
+    public static string RunLogsDirectory(string channel, string? data = null) => Path.Join(path1: (data ?? Puck.Abstractions.PuckUserDirectory.Root), path2: "logs", path3: channel.ToLowerInvariant());
     /// <summary>Resolves the two mesh roots shared by player boots, scene queries and audits. A complete player
     /// ships immutable sets. A producer filling an incomplete player and a private benchmark store write directly.</summary>
     /// <param name="cacheRoot">The device cache root, or null for the default user store.</param>
@@ -59,8 +74,4 @@ public static class PlayerBuildLayout {
         why = (((record is JsonObject) && (record["complete"] is JsonValue complete) && complete.TryGetValue(value: out bool done) && done) ? null : $"is not a complete player build ({RecordName} says so)");
         return (why is null);
     }
-    /// <summary>Returns whether this process runs from a complete player build: an installed player release or a
-    /// finished <c>puck assemble player</c> folder, the build a player runs, which never bakes.</summary>
-    /// <returns>Whether the process's base directory holds a complete player build.</returns>
-    public static bool ProcessRunsAsPlayer() => TryReadComplete(folder: AppContext.BaseDirectory, record: out _, why: out _);
 }

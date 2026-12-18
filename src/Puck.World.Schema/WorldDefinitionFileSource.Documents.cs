@@ -46,17 +46,23 @@ public static partial class WorldDefinitionFileSource {
 
     /// <summary>Returns whether a document path names a document that exists: its file, or, for a
     /// <c>.world.json</c> path, the <c>.puck</c> source of that name, which is what every door that reads
-    /// a document by its file name reads when no document file stands beside it.</summary>
+    /// a document by its file name reads when no document file stands beside it, or, for a <c>.puck</c> path, the document that
+    /// source compiled to, which is all an assembled world folder holds of it.</summary>
     /// <param name="path">The document path: a document file's, or a source file's.</param>
     /// <returns><see langword="true"/> when the file exists or its source does.</returns>
-    public static bool DocumentFileExists(string path) => (File.Exists(path: path) || HasSource(documentPath: path));
+    public static bool DocumentFileExists(string path) => (File.Exists(path: path) || HasSource(documentPath: path) || (CompiledOf(sourcePath: path) is not null));
 
     private static bool HasSource(string documentPath) => (WorldDocumentName.IsDocumentFile(path: documentPath) && File.Exists(path: WorldDocumentName.SourceFile(name: WorldDocumentName.OfDocumentFile(path: documentPath))));
 
+    // The document a source that is not there was compiled to, when that stands in its place.
+    private static string? CompiledOf(string sourcePath) => ((WorldDocumentName.IsSourceFile(path: sourcePath) && !File.Exists(path: sourcePath) && (WorldDocumentName.DocumentFile(name: WorldDocumentName.OfSourceFile(path: sourcePath)) is var compiled) && File.Exists(path: compiled))
+        ? compiled
+        : null);
+
     /// <summary>Reads the document a path names. A <c>.puck</c> path, and a <c>.world.json</c> path whose source of that
     /// name exists (the source wins over a document file beside it, as it does for every name), read as the document that source lowers to through
-    /// <paramref name="documents"/>, so a source resolves exactly as the document it compiles to would; any other
-    /// path is the file as it stands.</summary>
+    /// <paramref name="documents"/>, so a source resolves exactly as the document it compiles to would, which is read itself where it ships without its source; any
+    /// other path is the file as it stands.</summary>
     /// <param name="path">The document path.</param>
     /// <param name="content">The non-null document bytes on success; <see langword="null"/> on failure.</param>
     /// <param name="reason">The one-line refusal (absent, unreadable, or a source that supplies no document), or empty on
@@ -77,6 +83,7 @@ public static partial class WorldDefinitionFileSource {
             return false;
         }
 
+        path = (CompiledOf(sourcePath: path) ?? path);
         if (WorldDocumentName.IsSourceFile(path: path) || HasSource(documentPath: path)) {
             // A supplied source owns how a .puck root reads — it lowers to its document, named by the path without
             // its suffix — so a pin over the result covers the document that source produces, not the file's raw bytes.
