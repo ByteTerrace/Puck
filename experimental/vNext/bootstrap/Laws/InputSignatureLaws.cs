@@ -7,10 +7,24 @@ namespace Puck.Laws;
 /// <summary>
 /// spec/input.md's signed records with real keys: the genesis lease signed by the owner's root (SLH-DSA-SHA2-128s), a
 /// lease, the prepare and the report signed by the test node (ML-DSA-87), each named by the SHA-256 of its public key;
-/// the vectors' bodies are the signing inputs, and their placeholder signatures are replaced here.
+/// the vectors' bodies are the signing inputs.
 /// </summary>
 public static class InputSignatureLaws {
     static byte[] Vector(string dir, string name) => Hex.ReadVector(File.ReadAllText(Path.Combine(Paths.Vectors, dir, name + ".hex")));
+
+    [Law("input/signed-files")]
+    public static void OnDisk() {
+        var (lease, signer, signature) = Lease.Decode(Vector("lease", "genesis"));
+        Assert.True(Signatures.VerifyRecord(lease.Body(), signature, signer, Releases.Root.Bytes), "lease/genesis must verify as committed");
+        var nodeKey = MlDsa87.PublicKey(Releases.NodeSecret);
+        var (p, ps) = Prepare.Decode(Vector("prepare", "ready-signed"));
+        Assert.True(Signatures.VerifyRecord(p.Body(), ps, p.Node, nodeKey), "prepare/ready-signed must verify as committed");
+        foreach (var name in new[] { "accepted", "refused" }) {
+            var bytes = File.ReadAllBytes(Path.Combine(Paths.Vectors, "report", name + ".txt"));
+            var (report, rs) = Report.Decode(bytes);
+            Assert.True(Signatures.Verify(report, rs, nodeKey), $"report/{name} must verify as committed");
+        }
+    }
 
     [Law("input/signatures")]
     public static void Signed() {
