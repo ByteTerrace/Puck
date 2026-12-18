@@ -1,4 +1,4 @@
-meaning: the slice's report: slice-constant accepted at tick 301; an ml-dsa-87 signature of zeros (law input/signatures signs every line above it)
+meaning: the test node's signed report accepting slice-constant at tick 301
 expect: accept
-sha256: 334e684e390dfd6108cf44fa2065a3c4282d537427d390a640901d05ac3721d6
+sha256: cbaa42ddd308df8c4ea228f8d249a0bfd10a81f107a005c31691c61bda8b91d2
 outcome: accepted 301

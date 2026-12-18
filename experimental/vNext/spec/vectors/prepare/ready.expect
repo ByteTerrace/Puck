@@ -1,4 +1,4 @@
-meaning: node 02…02's ready acknowledgement for slice → slice-constant (signing input)
+meaning: the test node's ready acknowledgement for slice → slice-constant (signing input)
 expect: accept
 sha256: d237dc02bc1c9beddb910489b253447ce34ca58883dfa7550152b26d27c9cef8
 status: 1

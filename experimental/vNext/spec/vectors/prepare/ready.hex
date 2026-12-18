@@ -1,4 +1,4 @@
-# node 02?02's ready acknowledgement for slice ? slice-constant (signing input)
+# the test node's ready acknowledgement for slice ? slice-constant (signing input)
 # 154 bytes; the comment after each line is the offset of its first byte
 70 75 63 6b 2e 70 72 65 70 61 72 65 2e 76 31 00 # 0000
 6a df fd c8 0f da 66 42 04 46 41 1d 65 3c cf dd # 0010

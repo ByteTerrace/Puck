@@ -17,7 +17,7 @@ public static class Releases {
 
     public static Certificate Cert { get; } = Signed("certificate",
         new Certificate(Signatures.SignerKey(SignerSecret), new[] { "main", "test" }, 1830297600, Root, Schemes.Unsigned(Schemes.RootSignatureBytes)),
-        c => c.SigningInput, Certificate.Parse, c => Verifies(() => Signatures.Verify(c, Root, "test", 1_800_000_000)), c => Signatures.Sign(c, RootSecret));
+        c => c.SigningInput, Certificate.Parse, c => Signatures.Verify(c, Root, "test", 1_800_000_000), c => Signatures.Sign(c, RootSecret).Text);
 
     static Product P(byte[] bytes) => new(Digest.Of(bytes), (ulong)bytes.Length);
 
@@ -41,14 +41,14 @@ public static class Releases {
             new[] { new Role("linux", Digest.Of(nodeLinux), (ulong)nodeLinux.Length), new Role("win", Digest.Of(nodeWin), (ulong)nodeWin.Length) },
             new[] { new Role("slice", Digest.Of(plan), (ulong)plan.Length) },
             closure.ToArray(), Cert.Name, Schemes.Unsigned(Schemes.SignerSignatureBytes));
-        return Signed(vector, unsigned, m => m.SigningInput, Manifest.Parse, m => Verifies(() => Signatures.Verify(m, Cert, Root, 1_800_000_000)), m => Signatures.Sign(m, Cert, SignerSecret));
+        return Signed(vector, unsigned, m => m.SigningInput, Manifest.Parse, m => Signatures.Verify(m, Cert, Root, 1_800_000_000), m => Signatures.Sign(m, Cert, SignerSecret).Text);
     }
 
     public static BuildAssociation Build { get; } = Signed("build", new BuildAssociation("test",
         BuildKey.Of(BuildKey.Source([("shape.pk", Encoding.ASCII.GetBytes("module shape\n"))]), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
         new Product(Digest.Of(Images.Hello.Encode()), (ulong)Images.Hello.Encode().Length), new Product(Images.Interface("hello"), 0),
         Seq<Product>.Empty, Cert.Name, Schemes.Unsigned(Schemes.SignerSignatureBytes)),
-        b => b.SigningInput, BuildAssociation.Parse, b => Verifies(() => Signatures.Verify(b, Cert, Root, 1_800_000_000)), b => Signatures.Sign(b, Cert, SignerSecret));
+        b => b.SigningInput, BuildAssociation.Parse, b => Signatures.Verify(b, Cert, Root, 1_800_000_000), b => Signatures.Sign(b, Cert, SignerSecret).Text);
 
     public static InstallRecord Install { get; } = new("test", Digest.Of(Encoding.ASCII.GetBytes("stand-in stub win")), Digest.Zero,
         Digest.Of(Encoding.ASCII.GetBytes("a newer stub win")), 0, First.Name, 1);
@@ -58,33 +58,13 @@ public static class Releases {
         return SlhDsaSha2128s.KeyGen(seeds.AsSpan(0, 16), seeds.AsSpan(16, 16), seeds.AsSpan(32, 16)).Secret;
     }
 
-    /// <summary>
-    /// Both schemes sign hedged, so a fresh signature differs every time. The vector a text was written to keeps its
-    /// signature while the signing input is unchanged and the signature verifies; any change to the input signs anew.
-    /// --write-vectors then rewrites nothing that did not change, and every law still verifies what it reads.
-    /// </summary>
-    static T Signed<T>(string vector, T unsigned, Func<T, string> input, Func<string, T> parse, Func<T, bool> verifies, Func<T, T> sign) {
-        var path = Path.Combine(Paths.Vectors, "release", vector + ".txt");
-        if (File.Exists(path)) {
-            try {
-                var onDisk = parse(File.ReadAllText(path));
-                if (input(onDisk) == input(unsigned) && verifies(onDisk)) {
-                    return onDisk;
-                }
-            } catch (Refusal) {
-                // an older format: sign anew
-            }
-        }
-        return sign(unsigned);
-    }
-
-    static bool Verifies(Action verify) {
-        try {
-            verify();
-            return true;
-        } catch (Refusal) {
-            return false;
-        }
+    static T Signed<T>(string vector, T unsigned, Func<T, string> input, Func<string, T> parse, Action<T> verify, Func<T, string> sign) {
+        var record = new SignedVector("release", vector, true, Encoding.ASCII.GetBytes(input(unsigned)), bytes => {
+            var value = parse(Encoding.Latin1.GetString(bytes));
+            verify(value);
+            return Encoding.ASCII.GetBytes(input(value));
+        }, () => Encoding.ASCII.GetBytes(sign(unsigned)));
+        return parse(Encoding.ASCII.GetString(record.Bytes()));
     }
 }
 

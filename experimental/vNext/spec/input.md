@@ -210,6 +210,7 @@ so replacement characters cannot change the bytes being verified (`INP12`).
 | `INP15` | `port {port} changes destination with {n} events pending; wait for their acknowledgement before re-routing` |
 | `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
 | `INP17` | `the {record}'s signature names the scheme '{scheme}' with {n} bytes, but a {record} is signed with {scheme} ({size} bytes); sign it with the scheme spec/input.md names` |
+| `INP18` | `the signature does not verify under the named key. Check the signer and fetch the record again` |
 | `INP13` | `prepare status {status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does` |
 
 ## Vectors
@@ -222,10 +223,10 @@ Omitting the callback checks only plan and value constraints. The scheduler must
 `spec/vectors/chain/slice-trace.txt`: the slice's golden trace, genesis then 600 ticks with each `TickInput`, chain and
 state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
 attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
-`prepare/` and `report/` give signing inputs, which law `input/signatures` signs with the test keys (the owner's root,
-`spec/release.md` Vectors; the test node, the ML-DSA-87 key of the seed `SHA-256(tag("puck.test.node"))`) and verifies.
+`prepare/` and `report/` give signing inputs and records checked by `input/signed-files` under the test keys (the owner's root,
+`spec/release.md` Vectors; the test node, the ML-DSA-87 key of the seed `SHA-256(tag("puck.test.node"))`).
 `checkpoint/slice` binds the chain and state at tick 300 to the raw arena in `state/slice-tick300`. The transfer example
 branches here, with a successor lease from tick 301. The main trace keeps epoch 0. Short lease and checkpoint records
 give `INP01`. `lease/genesis` and `prepare/ready-signed` carry the complete records (`in.record: signed`) with a
-signature of zeros of their scheme's size; `prepare/refuse-signature-length` ends one byte early (`INP01`), and
+signature over the corresponding body. `prepare/refuse-signature-length` ends one byte early (`INP01`), and
 `prepare/refuse-scheme` and `report/refuse-scheme` name a scheme those records are not signed with (`INP17`).

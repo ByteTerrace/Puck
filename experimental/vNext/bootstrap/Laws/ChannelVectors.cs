@@ -62,7 +62,7 @@ public static partial class VectorFiles {
         var build = Releases.Build;
         yield return Ok("build-get", HttpMessage.Request("GET", $"/d/{build.Key}", [("Host", Host)]), "asking whether a build_key's outputs exist");
         yield return Ok("build-200", HttpMessage.Response(200, "OK", [plain], text(build.Text)), "the signed build association (release/build)");
-        var report = Encoding.ASCII.GetBytes(new Report(Slice.World, new Digest(Enumerable.Repeat((byte)2, 32).ToArray()), 0, m2.Name, Plans.Constant.Hash, true, 301, "").Text(new byte[Schemes.SignerSignatureBytes]));
+        var report = AcceptedReport.Value;
         yield return Ok("report-post", HttpMessage.Request("POST", "/r/test", [("Host", Host), plain], report), "the slice's authority reports slice-constant accepted at tick 301");
         yield return Ok("report-201", HttpMessage.Response(201, "Created", [("Location", "/r/test/1"), ("Content-Length", "0")]), "report number 1");
         yield return Ok("report-get", HttpMessage.Request("GET", "/r/test?after=0", [("Host", Host), ("Prefer", "wait=25")]), "a joiner reads the reports after 0, waiting for one if none");

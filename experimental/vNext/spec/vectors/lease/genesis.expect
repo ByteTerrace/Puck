@@ -1,6 +1,6 @@
-meaning: the full lease named by transfer-body: its signer, then an slh-dsa-sha2-128s signature of zeros (law input/signatures signs the body)
+meaning: the genesis lease signed by the owner's SLH-DSA-SHA2-128s root, named by transfer-body
 expect: accept
-sha256: afeb963c331a4394f66816a271b9e5fb40299503a5840c52583b470bdf0b8d7e
+sha256: 310afe634e1bd952ed9494442ecfe641e70f27908bb53aff1042867fd4d1c7bf
 in.record: signed
 epoch: 0
 from-tick: 1

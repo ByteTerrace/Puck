@@ -24,6 +24,23 @@ public static class ReleaseSignatureLaws {
         Signatures.Verify(BuildAssociation.Parse(Read("build")), cert, Releases.Root, 1_800_000_000);
     }
 
+    [Law("release/one-byte")]
+    public static void OneByte() {
+        // Keep canonical hex so verification, not parsing, decides.
+        static string Changed(string name) {
+            var text = Read(name).ToCharArray();
+            text[^2] = text[^2] == '0' ? '1' : '0';
+            return new string(text);
+        }
+        var cert = Certificate.Parse(Read("certificate"));
+        const ulong now = 1_800_000_000;
+        Assert.Refuses("REL14", () => Signatures.Verify(Certificate.Parse(Changed("certificate")), Releases.Root, "test", now), "certificate");
+        foreach (var name in new[] { "manifest-1", "manifest-2" }) {
+            Assert.Refuses("REL14", () => Signatures.Verify(Manifest.Parse(Changed(name)), cert, Releases.Root, now), name);
+        }
+        Assert.Refuses("REL14", () => Signatures.Verify(BuildAssociation.Parse(Changed("build")), cert, Releases.Root, now), "build");
+    }
+
     [Law("release/refuse-signatures")]
     public static void Refusals() {
         var (m1, cert, root) = (Releases.First, Releases.Cert, Releases.Root);
