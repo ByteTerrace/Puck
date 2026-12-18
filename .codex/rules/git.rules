@@ -1,5 +1,7 @@
-# Minimal Codex prefix guards backing up tracked .githooks/pre-push and GitHub branch protection.
-# Only protects main and blocks destructive remote history rewrites; local git workflows stay unencumbered.
+# Codex prefix guards: the same protections as the deny rules in .claude/settings.json, so every harness holds them.
+# Pushes: back up tracked .githooks/pre-push and GitHub branch protection (main, and destructive remote rewrites).
+# Local: commands that discard uncommitted work cannot be undone, and the stash is shared by every worktree, so another
+# agent's entry can be dropped. Merging pull requests is the owner's.
 
 prefix_rule(
     pattern = ["git", "push", ["-f", "--force", "--force-with-lease", "--force-if-includes", "--mirror", "--all", "--branches", "--delete", "-d", "--prune"]],
@@ -18,5 +20,51 @@ prefix_rule(
     match = [
         "git push origin main",
         "git push origin HEAD:main",
+    ],
+)
+
+prefix_rule(
+    pattern = ["git", "stash", ["drop", "pop", "clear"]],
+    decision = "forbidden",
+    justification = "The stash is shared by every worktree; set work aside with a WIP commit, or push -m a tagged entry and apply it by its SHA.",
+    match = [
+        "git stash pop",
+        "git stash drop stash@{0}",
+    ],
+)
+
+prefix_rule(
+    pattern = ["git", "reset", "--hard"],
+    decision = "forbidden",
+    justification = "A hard reset discards uncommitted work, which cannot be undone; commit it or revert instead.",
+    match = [
+        "git reset --hard HEAD~1",
+    ],
+)
+
+prefix_rule(
+    pattern = ["git", "clean"],
+    decision = "forbidden",
+    justification = "Cleaning the working tree discards work that cannot be recovered.",
+    match = [
+        "git clean -fdx",
+    ],
+)
+
+prefix_rule(
+    pattern = ["git", "checkout", "--"],
+    decision = "forbidden",
+    justification = "Checking out paths over the working tree discards uncommitted changes.",
+    match = [
+        "git checkout -- src/file.cs",
+    ],
+)
+
+prefix_rule(
+    pattern = ["gh", "pr", "merge"],
+    decision = "forbidden",
+    justification = "Merging pull requests is the owner's.",
+    match = [
+        "gh pr merge 12",
     ],
 )

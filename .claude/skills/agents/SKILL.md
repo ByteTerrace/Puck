@@ -219,6 +219,11 @@ A pending request or an existing successor rules out another relay.
 - Linked worktrees can need write access to the main checkout's common `.git`,
   `.claude/agents` and `.claude/leases`. Runs acquire no build or GPU lease for
   their work. A brief can capture the machine's permission and lease constraints.
+- Every worktree shares one stash, and uncommitted work cannot be recovered, so
+  the deny rules in `.claude/settings.json` and Codex's `.codex/rules/git.rules`
+  refuse `git stash drop`, `pop` and `clear`, hard resets, `git clean`,
+  `git checkout -- <paths>` and merging pull requests. Set work aside with a WIP
+  commit instead.
 - The run store stamps `format` and `writer` in `run.json`, `turn-<n>.json` and
   `.claude/agents/format`. Format-1 and format-2 runs both read accurately, while
   any newer or unrecognized format refuses with the writer's checkout and

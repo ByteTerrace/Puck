@@ -27,22 +27,6 @@
       "PowerShell(Get-Content *)"
     ],
     "ask": [
-      "Bash(git push * main)",
-      "Bash(git push * main *)",
-      "Bash(git push *:main*)",
-      "Bash(git push *refs/heads/main*)",
-      "Bash(git push *--force*)",
-      "Bash(git push * -f*)",
-      "Bash(git push *--delete*)",
-      "Bash(git push *--mirror*)",
-      "PowerShell(git push * main)",
-      "PowerShell(git push * main *)",
-      "PowerShell(git push *:main*)",
-      "PowerShell(git push *refs/heads/main*)",
-      "PowerShell(git push *--force*)",
-      "PowerShell(git push * -f*)",
-      "PowerShell(git push *--delete*)",
-      "PowerShell(git push *--mirror*)",
       "Bash(codex *--dangerously-bypass-approvals-and-sandbox*)",
       "Bash(codex *danger-full-access*)",
       "Bash(codex *--full-auto*)",
@@ -65,6 +49,25 @@
       "PowerShell(codex * -p*)",
       "PowerShell(codex -p*)",
       "PowerShell(codex *--profile*)"
+    ],
+    "deny": [
+      "Edit(/experimental/**)",
+      "Bash(gh pr merge *)",
+      "Bash(gh api *merge*)",
+      "Bash(git stash drop*)",
+      "Bash(git stash pop*)",
+      "Bash(git stash clear*)",
+      "Bash(git * --hard*)",
+      "Bash(git clean *)",
+      "Bash(git checkout -- *)",
+      "PowerShell(gh pr merge *)",
+      "PowerShell(gh api *merge*)",
+      "PowerShell(git stash drop*)",
+      "PowerShell(git stash pop*)",
+      "PowerShell(git stash clear*)",
+      "PowerShell(git * --hard*)",
+      "PowerShell(git clean *)",
+      "PowerShell(git checkout -- *)"
     ]
   },
   "worktree": {
