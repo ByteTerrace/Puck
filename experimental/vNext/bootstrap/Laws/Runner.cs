@@ -4,12 +4,13 @@ using System.Reflection;
 namespace Puck.Laws;
 
 /// <summary>A law: a named statement about vNext's behaviour that holds, or fails by throwing.</summary>
-public sealed record Law(string Name, Action Check);
+public sealed record Law(string Name, Action Check, bool Slow = false);
 
 /// <summary>Marks a static, parameterless method as a law.</summary>
 [AttributeUsage(AttributeTargets.Method)]
 public sealed class LawAttribute(string name) : Attribute {
     public string Name { get; } = name;
+    public bool Slow { get; init; }
 }
 
 /// <summary>Marks a static method returning <c>IEnumerable&lt;Law&gt;</c>: laws made from data, one per vector.</summary>
@@ -110,7 +111,7 @@ public static class Runner {
             foreach (var method in type.GetMethods(BindingFlags.Static | BindingFlags.Public | BindingFlags.NonPublic)) {
                 if (method.GetCustomAttribute<LawAttribute>() is { } law) {
                     var m = method;
-                    yield return new Law(law.Name, () => Invoke(m));
+                    yield return new Law(law.Name, () => Invoke(m), law.Slow);
                 } else if (method.GetCustomAttribute<LawSourceAttribute>() is not null) {
                     foreach (var made in (IEnumerable<Law>)method.Invoke(null, null)!) {
                         yield return made;

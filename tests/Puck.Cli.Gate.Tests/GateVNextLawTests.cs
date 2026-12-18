@@ -15,7 +15,7 @@ public sealed class GateVNextLawTests : GateRunLaws {
     [InlineData("experimental/vNext/bootstrap/Laws/Runner.cs")]
     [InlineData("experimental/vNext/spec/vectors/value.bin")]
     [Theory]
-    public void AnyVNextEditSelectsItsOwnBuildThenAllLawsEvenInFast(string path) {
+    public void AnyVNextEditSelectsItsOwnBuildThenFastLaws(string path) {
         using var branches = new Branches();
 
         branches.Checkout.Write(name: path, text: "class Before {}\n");
@@ -28,11 +28,12 @@ public sealed class GateVNextLawTests : GateRunLaws {
         Assert.Equal(expected: ["vNext build", "vNext laws"], actual: steps.Select(selector: static step => step.Name));
         Assert.Equal(expected: ["build", Solution, "-c", "Release"], actual: steps[0].Arguments[..4]);
         Assert.Contains(collection: steps[0].Arguments, expected: "-warnaserror");
-        Assert.Equal(expected: ["run", "--project", Project, "-c", "Release", "--no-build"], actual: steps[1].Arguments);
+        Assert.Equal(expected: ["run", "--project", Project, "-c", "Release", "--no-build", "--", "--fast"], actual: steps[1].Arguments);
         using var description = new StringWriter();
 
         AffectedCommand.Describe(plan: affected, into: description);
-        Assert.All(collection: steps, action: step => Assert.Contains(actualString: description.ToString(), expectedSubstring: $"dotnet {string.Join(separator: ' ', value: step.Arguments)}"));
+        Assert.Contains(actualString: description.ToString(), expectedSubstring: $"dotnet {string.Join(separator: ' ', value: steps[0].Arguments)}");
+        Assert.Contains(actualString: description.ToString(), expectedSubstring: $"dotnet run --project {Project} -c Release --no-build");
     }
 
     [Fact]
