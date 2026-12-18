@@ -199,6 +199,43 @@ public static class ElfLaws {
         }
     }
 
+    /// <summary>An image whose code does one forbidden thing, then exits 0 if the system let it.</summary>
+    static ExecutableImage Probe(Action<Code> forbidden) {
+        var c = new Code();
+        c.Emit(0x48, 0x83, 0xE4, 0xF0);                                     // and rsp, -16
+        forbidden(c);
+        c.Emit(0x31, 0xFF);                                                 // xor edi, edi
+        c.Call(0);                                                          // exit(0)
+        return new ExecutableImage(ExecutablePlatform.Linux, c.Done(), new byte[16], new byte[16], [new("libc.so.6", "exit", "GLIBC_2.2.5"), new("libc.so.6", "write", "GLIBC_2.2.5")], c.Fixups, 0, []);
+    }
+
+    static void KilledBySegv(ExecutableImage image, string what) {
+        LinuxOnly();
+        var path = WriteFile(ElfWriter.Write(image));
+        try {
+            // through sh with core dumps off, so the intended faults leave no core files or coredump records
+            var (exit, _, _) = Run("/bin/sh", "-c", "ulimit -c 0; exec \"$0\"", path);
+            Assert.Equal(128 + 11, exit, $"{what}: the exit status (139 is SIGSEGV; 0 means the system allowed it)");
+        } finally {
+            Directory.Delete(Path.GetDirectoryName(path)!, true);
+        }
+    }
+
+    /// <summary>PT_GNU_RELRO with BIND_NOW: once ld.so has bound the GOT, a store to a slot faults.</summary>
+    [Law("elf/relro-holds")]
+    public static void RelroHolds() => KilledBySegv(Probe(c => {
+        c.Rip([0x48, 0x8D, 0x05], FixupTarget.Import, 8);                   // lea rax, [slot 1] (write's; exit's stays bound)
+        c.Emit(0x48, 0xC7, 0x00, 0, 0, 0, 0);                               // mov qword [rax], 0
+    }), "storing into a bound GOT slot");
+
+    /// <summary>PT_GNU_STACK without X: a ret pushed on the stack and called faults.</summary>
+    [Law("elf/stack-not-executable")]
+    public static void StackNotExecutable() => KilledBySegv(Probe(c => {
+        c.Emit(0x6A, 0xC3);                                                 // push 0xc3 (a ret at [rsp])
+        c.Emit(0xFF, 0xD4);                                                 // call rsp
+        c.Emit(0x48, 0x83, 0xEC, 0x08);                                     // sub rsp, 8 (realign for the call)
+    }), "calling code on the stack");
+
     static ExecutableImage Bad(Func<ExecutableImage, ExecutableImage> change) => change(Hello());
 
     static readonly (string Name, string Code, Func<ExecutableImage> Image)[] Refusals = [
