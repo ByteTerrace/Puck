@@ -188,9 +188,9 @@ The composer refuses, before anything is published, with the language's diagnost
 |---|---|
 | `PLN01` | `plan ends inside {field}; the bytes are truncated: fetch the plan again by hash` |
 | `PLN02` | `magic is not PUCKPLN version 1; this is not a plan, or it is from a newer composer` |
-| `PLN03` | `{field} is {value}; a world plan has kind 1 and os 0, a node plan kind 2 and os 1 or 2` |
+| `PLN03` | `{field} is {value}; a world plan has kind 1 and os 0, a node plan kind 2 and os 1 or 2`. For entry fields, `entry block {block} and run ordinal {ordinal} must name a node instance and its run export, or both be 0xffffffff for a world; recompose the plan` |
 | `PLN04` | `rate {rate} does not divide 50400; choose a rate such as 30, 60 or 120` |
-| `PLN05` | `block '{key}' at {offset} (size {size}) overlaps another, leaves the arena of {arena} bytes, or is not 64-aligned; recompose the plan` |
+| `PLN05` | `block '{key}' at {offset} (size {size}) overlaps another, leaves the arena of {arena} bytes, or is not 64-aligned; recompose the plan` or `block 0 must be '_world' at arena offset 0 with no code or exports; recompose the plan` |
 | `PLN06` | `code entry {entry} slot {slot} names entry {target}, which does not exist, or the imports form a cycle; recompose the plan` |
 | `PLN07` | `the schedule is not each instance once in an order where every read follows its writer: {detail}; recompose, and break a same-tick cycle with prev` |
 | `PLN08` | `{what} offset {offset} (length {length}) is outside the arena or the world block; recompose the plan` |

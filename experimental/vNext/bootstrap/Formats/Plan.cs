@@ -357,7 +357,12 @@ public sealed record Plan(
     /// <summary>The structural rules of spec/plan.md §2-§4 (PLN05-PLN11).</summary>
     public void Validate() {
         Require.That(ArenaSize > 0 && ArenaSize % StateHash.BlockSize == 0, "PLN05", $"block '_world' at 0 (size {ArenaSize}) overlaps another, leaves the arena of {ArenaSize} bytes, or is not 64-aligned; recompose the plan");
-        Require.That(Blocks.Count >= 1 && Blocks[0].Key == "_world" && Blocks[0].Code == Block.None, "PLN05", "block '_world' at 0 (size 0) overlaps another, leaves the arena of {ArenaSize} bytes, or is not 64-aligned; recompose the plan");
+        Require.That(Blocks.Count >= 1 && Blocks[0].Key == "_world" && Blocks[0].Code == Block.None &&
+            Blocks[0].Offset == 0 && Blocks[0].Tick == Block.None && Blocks[0].Migrate == Block.None,
+            "PLN05", "block 0 must be '_world' at arena offset 0 with no code or exports; recompose the plan");
+        Require.That(Kind == PlanKind.World ? EntryBlock == Block.None && RunOrdinal == Block.None
+            : EntryBlock < Blocks.Count && Blocks[(int)EntryBlock].Code != Block.None && RunOrdinal != Block.None,
+            "PLN03", $"entry block {EntryBlock} and run ordinal {RunOrdinal} must name a node instance and its run export, or both be 0xffffffff for a world; recompose the plan");
         ulong end = 0;
         foreach (var b in Blocks) {
             var fits = b.Offset % 64 == 0 && b.Offset >= end && (ulong)b.Offset + b.Size <= ArenaSize;
