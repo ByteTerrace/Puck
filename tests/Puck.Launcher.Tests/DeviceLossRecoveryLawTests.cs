@@ -239,7 +239,8 @@ public sealed class DeviceLossRecoveryLawTests {
     [Fact]
     public async Task TheOffscreenHostRecoversThroughItsRegisteredRebuildAndProducesAgain() {
         var log = new List<string>();
-        var root = new LosingRoot(log: log);
+        var root = new ArmedRoot(log: log, loseFirstFrame: true);
+        var request = root.Arm();
         var time = new ManualTime();
         var rebuild = new ScriptedRebuild(
             absentRebuilds: 0,
@@ -252,9 +253,6 @@ public sealed class DeviceLossRecoveryLawTests {
 
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<TimeProvider>(time);
-        builder.Services.AddSingleton(implementationInstance: new LauncherOptions {
-            ExitAfter = TimeSpan.FromMilliseconds(value: 300),
-        });
         builder.Services.AddSingleton(implementationInstance: new OffscreenRenderOptions(
             height: 32U,
             width: 32U
@@ -262,8 +260,10 @@ public sealed class DeviceLossRecoveryLawTests {
         builder.Services.AddSingleton<IRenderRoot>(implementationInstance: root);
         builder.Services.AddSingleton<IDeviceRebuild>(implementationInstance: rebuild);
         builder.Services.AddLauncherOffscreenTerminal();
+        builder.Services.AddSingleton(HostPacing.Unpaced);
 
         using var host = builder.Build();
+        root.Terminal = host.Services.GetRequiredService<TerminalControl>();
         var pump = host.Services.GetServices<IHostedService>().OfType<OffscreenTickHostedService>().Single();
 
         await WindowedHostFixture.RunAsync(host: host);
@@ -277,9 +277,9 @@ public sealed class DeviceLossRecoveryLawTests {
             actual: rebuild.Calls,
             expected: 1
         );
-        Assert.True(condition: (root.FramesAfterLoss > 0));
+        Assert.Equal(1, root.FramesAfterLoss);
 
-        var refusal = Assert.IsType<DeviceLostException>(@object: (await root.Request.Completion).Error);
+        var refusal = Assert.IsType<DeviceLostException>(@object: (await request.Completion).Error);
 
         Assert.Equal(
             actual: refusal.Message,
@@ -308,9 +308,6 @@ public sealed class DeviceLossRecoveryLawTests {
         faults.ArmLoss(nth: 2);
         builder.Services.AddSingleton<TimeProvider>(time);
         builder.Logging.ClearProviders();
-        builder.Services.AddSingleton(implementationInstance: new LauncherOptions {
-            ExitAfter = TimeSpan.FromMilliseconds(value: 300),
-        });
         builder.Services.AddSingleton(implementationInstance: new OffscreenRenderOptions(
             height: 32U,
             width: 32U
@@ -319,8 +316,10 @@ public sealed class DeviceLossRecoveryLawTests {
         builder.Services.AddSingleton<IDeviceRebuild>(implementationInstance: rebuild);
         builder.Services.AddSingleton(implementationInstance: faults);
         builder.Services.AddLauncherOffscreenTerminal();
+        builder.Services.AddSingleton(HostPacing.Unpaced);
 
         using var host = builder.Build();
+        root.Terminal = host.Services.GetRequiredService<TerminalControl>();
         var pump = host.Services.GetServices<IHostedService>().OfType<OffscreenTickHostedService>().Single();
 
         await WindowedHostFixture.RunAsync(host: host);
@@ -331,7 +330,8 @@ public sealed class DeviceLossRecoveryLawTests {
             expected: ["release", "rebuild"]
         );
         Assert.False(condition: faults.TryGetArmedLoss(remaining: out _, removes: out _));
-        Assert.True(condition: (faults.FramesSeen > 2L));
+        Assert.Equal(3L, faults.FramesSeen);
+        Assert.Equal(1, root.FramesAfterLoss);
         Assert.Equal(
             actual: Assert.IsType<DeviceLostException>(@object: (await request.Completion).Error).Message,
             expected: CaptureRequestSlot.DeviceLostReason
@@ -432,8 +432,12 @@ public sealed class DeviceLossRecoveryLawTests {
             log.Add(item: $"recover {width}x{height}");
     }
     // A render root holding one capture slot, as a capture-capable node does, and refusing it on a loss.
-    private sealed class ArmedRoot(List<string> log) : IRenderRoot {
+    private sealed class ArmedRoot(List<string> log, bool loseFirstFrame = false) : IRenderRoot {
         private readonly CaptureRequestSlot m_slot = new();
+        private bool m_released;
+
+        public int FramesAfterLoss { get; private set; }
+        public TerminalControl Terminal { get; set; } = null!;
 
         public FrameCaptureRequest Arm() {
             var request = new FrameCaptureRequest(path: "capture.png");
@@ -449,41 +453,15 @@ public sealed class DeviceLossRecoveryLawTests {
         public void OnDeviceLost() {
             log.Add(item: "release");
             m_slot.RefuseForDeviceLoss();
-        }
-        public RootFrame ProduceFrame(in FrameContext context) => default;
-    }
-    // An offscreen render root whose first frame loses the device with a capture armed; every later frame is produced.
-    private sealed class LosingRoot : IRenderRoot {
-        private readonly List<string> m_log;
-        private readonly CaptureRequestSlot m_slot = new();
-
-        private bool m_lost;
-
-        public LosingRoot(List<string> log) {
-            m_log = log;
-            Request = new FrameCaptureRequest(path: "capture.png");
-            m_slot.Arm(
-                pendingPath: null,
-                request: Request
-            );
-        }
-
-        public int FramesAfterLoss { get; private set; }
-        public FrameCaptureRequest Request { get; }
-
-        public void Dispose() { }
-        public void OnDeviceLost() {
-            m_log.Add(item: "release");
-            m_slot.RefuseForDeviceLoss();
+            m_released = true;
         }
         public RootFrame ProduceFrame(in FrameContext context) {
-            if (!m_lost) {
-                m_lost = true;
-
+            if (m_released) {
+                FramesAfterLoss++;
+                Terminal.RequestExit();
+            } else if (loseFirstFrame) {
                 throw new DeviceLostException(message: "the first frame lost the device");
             }
-
-            FramesAfterLoss++;
 
             return default;
         }
