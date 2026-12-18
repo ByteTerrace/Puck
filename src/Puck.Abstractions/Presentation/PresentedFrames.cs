@@ -69,7 +69,7 @@ public sealed record PresentedFrameDelta(long Changed, long Pixels, double MeanL
     /// <returns>The difference.</returns>
     /// <exception cref="ArgumentException">A frame holds fewer than four bytes for each pixel of the extent.</exception>
     public static PresentedFrameDelta Of(ReadOnlySpan<byte> previous, ReadOnlySpan<byte> current, int width, int height, FrameCaptureRegion? region) {
-        var bytes = ((((long)width) * height) * 4L);
+        var bytes = (((long)width) * height * 4L);
 
         if ((previous.Length < bytes) || (current.Length < bytes)) {
             throw new ArgumentException(message: "Both frames must hold four bytes for each pixel of the extent.");
@@ -95,7 +95,7 @@ public sealed record PresentedFrameDelta(long Changed, long Pixels, double MeanL
                 }
 
                 // Rec. 709 luma in units of 1/10000 of a display step.
-                var luma = Math.Abs(value: (((2126 * red) + (7152 * green)) + (722 * blue)));
+                var luma = Math.Abs(value: ((2126 * red) + (7152 * green) + (722 * blue)));
 
                 changed++;
                 total += luma;
@@ -128,7 +128,7 @@ public sealed record PresentedFrameLevel(double Red, double Green, double Blue) 
     /// <returns>The mean values.</returns>
     /// <exception cref="ArgumentException">The frame holds fewer than four bytes for each pixel of the extent.</exception>
     public static PresentedFrameLevel Of(ReadOnlySpan<byte> rgba, int width, int height, FrameCaptureRegion? region) {
-        if (rgba.Length < ((((long)width) * height) * 4L)) {
+        if (rgba.Length < (((long)width) * height * 4L)) {
             throw new ArgumentException(message: "The frame must hold four bytes for each pixel of the extent.");
         }
 
@@ -145,7 +145,7 @@ public sealed record PresentedFrameLevel(double Red, double Green, double Blue) 
             }
         }
 
-        var pixels = ((double)(((long)columns) * rows));
+        var pixels = (double)(((long)columns) * rows);
 
         return new PresentedFrameLevel(Blue: (blue / pixels), Green: (green / pixels), Red: (red / pixels));
     }
@@ -163,12 +163,10 @@ public sealed record PresentedFrameRange(int Frames, long Pixels, IReadOnlyList<
     /// <summary>Gets the ranges, in 8-bit luma steps, a burst counts the pixels exceeding.</summary>
     public static IReadOnlyList<int> Thresholds { get; } = [4, 10, 20, 40];
 }
-
 /// <summary>Accumulates each pixel's smallest and largest luma over a presented burst's frames, in any order and from
 /// any thread.</summary>
 internal sealed class PresentedFrameRangeAccumulator {
     private readonly Lock m_gate = new();
-
     private byte[]? m_low;
     private byte[]? m_high;
     private int m_width;
@@ -192,15 +190,15 @@ internal sealed class PresentedFrameRangeAccumulator {
                     var offset = (column * 4);
 
                     // Rec. 709 luma of the display values, rounded to a display step.
-                    line[column] = ((byte)(((((2126 * span[offset]) + (7152 * span[(offset + 1)])) + (722 * span[(offset + 2)])) + 5000) / 10000));
+                    line[column] = (byte)((((2126 * span[offset]) + (7152 * span[(offset + 1)]) + (722 * span[(offset + 2)])) + 5000) / 10000);
                 }
             }
 
             lock (m_gate) {
                 if (m_low is null) {
                     (m_width, m_height, m_columns, m_rows) = (width, height, columns, rows);
-                    m_low = luma.AsSpan(length: count, start: 0).ToArray();
-                    m_high = luma.AsSpan(length: count, start: 0).ToArray();
+                    m_low = luma.AsSpan(start: 0, length: count).ToArray();
+                    m_high = luma.AsSpan(start: 0, length: count).ToArray();
                     m_frames = 1;
                     return;
                 }
@@ -248,7 +246,7 @@ internal sealed class PresentedFrameRangeAccumulator {
                     over[threshold] += ((range > thresholds[threshold]) ? 1L : 0L);
                 }
                 if (map is not null) {
-                    var grey = ((byte)Math.Min(val1: 255, val2: (range * 4)));
+                    var grey = (byte)Math.Min(val1: 255, val2: (range * 4));
 
                     (map[(index * 4)], map[((index * 4) + 1)], map[((index * 4) + 2)], map[((index * 4) + 3)]) = (grey, grey, grey, 255);
                 }
@@ -261,7 +259,6 @@ internal sealed class PresentedFrameRangeAccumulator {
         }
     }
 }
-
 /// <summary>One frame of a presented capture, as the display showed it.</summary>
 /// <param name="Index">The frame's position in the burst, from zero.</param>
 /// <param name="Path">The PNG the frame was written to.</param>
@@ -303,7 +300,7 @@ public static class PresentedFrameReport {
 
         var first = frames[0];
 
-        _ = text.Append(culture, $"[capture: presented {frames.Count} frame{((frames.Count == 1) ? "" : "s")} {first.Width}x{first.Height}{stampSuffix}, differences over {((region is null) ? "the whole frame" : $"region {region} ({DescribePixels(frame: first, region: region)})")}]");
+        _ = text.Append(culture, $"[capture: presented {frames.Count} frame{((frames.Count == 1) ? "" : "s")} {first.Width}x{first.Height}{stampSuffix}, differences over {((region is null) ? "the whole frame" : $"region {region} ({DescribePixels(region: region, frame: first)})")}]");
 
         var gaps = 0L;
         var repeats = 0;
@@ -313,7 +310,7 @@ public static class PresentedFrameReport {
         var maximumMean = 0d;
 
         foreach (var frame in frames) {
-            _ = text.Append(culture, $"\nframe {frame.Index} presentation {frame.Presentation} rendered {frame.Rendered} tick {(frame.Tick?.ToString(provider: culture) ?? "none")}");
+            _ = text.Append(culture, $"\nframe {frame.Index} presentation {frame.Presentation} rendered {frame.Rendered} tick {frame.Tick?.ToString(provider: culture) ?? "none"}");
 
             if (frame.Rendered < frame.Presentation) {
                 repeats++;
@@ -330,15 +327,15 @@ public static class PresentedFrameReport {
                 _ = text.Append(culture, $" level {level.Red:0.#}/{level.Green:0.#}/{level.Blue:0.#}");
             }
             if (frame.Index > 0) {
-                gaps += Math.Max(val1: 0L, val2: ((frame.Presentation - frames[(frame.Index - 1)].Presentation) - 1L));
+                gaps += Math.Max(val1: 0L, val2: (frame.Presentation - frames[(frame.Index - 1)].Presentation - 1L));
             }
 
             if (includePaths) { _ = text.Append(value: ' ').Append(value: frame.Path); }
         }
 
-        _ = text.Append(handler: $"\n[capture: {pairs} pair{((pairs == 1) ? "" : "s")} compared, {changedFrames} changed, most changed {maximumChanged} px, largest mean |dY| {maximumMean:0.####}; {repeats} standing frame{((repeats == 1) ? "" : "s")}; {gaps} presentation{((gaps == 1) ? "" : "s")} skipped]", provider: culture);
+        _ = text.Append(culture, $"\n[capture: {pairs} pair{((pairs == 1) ? "" : "s")} compared, {changedFrames} changed, most changed {maximumChanged} px, largest mean |dY| {maximumMean:0.####}; {repeats} standing frame{((repeats == 1) ? "" : "s")}; {gaps} presentation{((gaps == 1) ? "" : "s")} skipped]");
         if (range is not null) {
-            _ = text.Append(culture, $"\n[capture: luma range over {range.Frames} frames of {range.Pixels} px, more than {string.Join(separator: '/', values: PresentedFrameRange.Thresholds)}: {string.Join(separator: '/', values: range.Over)} px{((!includePaths || (range.MapPath is null)) ? "" : $"; map {range.MapPath}")}]");
+            _ = text.Append(culture, $"\n[capture: luma range over {range.Frames} frames of {range.Pixels} px, more than {string.Join(separator: '/', values: PresentedFrameRange.Thresholds)}: {string.Join(separator: '/', values: range.Over)} px{((!includePaths || range.MapPath is null) ? "" : $"; map {range.MapPath}")}]");
         }
 
         return text.ToString();
