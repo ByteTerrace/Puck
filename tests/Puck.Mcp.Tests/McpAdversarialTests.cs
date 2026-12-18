@@ -24,6 +24,7 @@ public sealed class McpAdversarialTests {
         "_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientInfo":{"name":"adapter-law","version":"1"},"io.modelcontextprotocol/clientCapabilities":{}}
         """;
     private const int StallMilliseconds = 100;
+    private const int StallWindowMilliseconds = 5000;
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
@@ -266,10 +267,7 @@ public sealed class McpAdversarialTests {
             Assert.True(condition: input.Closed);
         } finally { input.Dispose(); await run; }
     }
-    // Law: invalid parameters are refused without touching the attachment, and a closed attachment is reported, never
-    // replayed, and never ends the adapter. A stalled call is closed by whichever deadline reaches it, the adapter's or
-    // the World's, or by the client cancelling it; the next call attaches anew. With no World to attach, calls are
-    // refused before anything is dispatched while discovery still answers.
+    // The client decides to cancel before reading the reply already on the wire.
     [Fact]
     public async Task AReplyAlreadyInFlightAtCancellationCannotAnswerTheNextCall() {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Windows capability ACLs are required."); return; }
@@ -281,6 +279,7 @@ public sealed class McpAdversarialTests {
         Assert.Equal("completed", Status(await adapter.ExecAsync(id: 11, command: "alive")));
     }
 
+    // Cancelling a request releases its wait. Only the separate operation cancel closes the stalled attachment.
     [InlineData("adapter-deadline")]
     [InlineData("host-deadline")]
     [InlineData("client-cancel")]
@@ -369,9 +368,11 @@ public sealed class McpAdversarialTests {
                 id: 3
             );
             if (closure == "client-cancel") {
-                // A cancelled request is answered by nothing, and ends only its own wait: its operation still runs,
-                // listed with its id, until that id's cancel closes its attachment with an unknown outcome.
+                // Prove delivery: the request's wait goes away without advancing time or ending the operation.
+                var window = TimeSpan.FromMilliseconds(StallWindowMilliseconds);
+                await adapter.AdapterClock.WhenArmedAsync(window, count: 1, ct: Token).WaitAsync(HangGuard, Token);
                 adapter.Cancel(id: 3);
+                await adapter.AdapterClock.WhenDisarmedAsync(window, Token).WaitAsync(HangGuard, Token);
                 using var listing = await adapter.RequestAsync(id: 10, parameters: """{"name":"puck_worlds","arguments":{}}""");
                 var running = Assert.Single(collection: listing.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "operations").EnumerateArray(),
                     predicate: static operation => (operation.GetProperty(propertyName: "status").GetString() == "pending"));
@@ -756,9 +757,9 @@ public sealed class McpAdversarialTests {
     private static string? Status(JsonElement result) => result.GetProperty(propertyName: "status").GetString();
 
     // One adapter and the host it attaches to: pinned to that host's capability file, or following the newest World
-    // in the directory the host publishes into. Requests are sent serially and each reply is read before the next
-    // request, so a reply line always belongs to the request that preceded it.
+    // in the directory the host publishes into. A cancelled request can still have a reply in flight.
     private sealed class InProcessAdapter : IAsyncDisposable {
+        private readonly HashSet<int> m_cancelled = [];
         private readonly LineCaptureStream m_output = new();
         private readonly CancellationTokenSource m_stop = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
 
@@ -813,7 +814,13 @@ public sealed class McpAdversarialTests {
         }
         // Every structured tool reply in these laws must also be readable by a text-only client.
         internal async Task<JsonDocument> ReplyAsync() {
-            var reply = JsonDocument.Parse(json: await m_output.NextLineAsync(cancellationToken: Token).WaitAsync(HangGuard, Token));
+            JsonDocument reply;
+            while (true) {
+                reply = JsonDocument.Parse(json: await m_output.NextLineAsync(cancellationToken: Token).WaitAsync(HangGuard, Token));
+                // Discard only a response to an id this client actually cancelled, once.
+                if (!m_cancelled.Remove(reply.RootElement.GetProperty("id").GetInt32())) { break; }
+                reply.Dispose();
+            }
 
             if (reply.RootElement.TryGetProperty("result", out var result) && result.TryGetProperty("structuredContent", out var data)) {
                 var lines = result.GetProperty("content")[0].GetProperty("text").GetString()!.Split('\n');
@@ -829,7 +836,9 @@ public sealed class McpAdversarialTests {
                 method: method,
                 parameters: parameters
             ));
-            return await ReplyAsync();
+            var reply = await ReplyAsync();
+            Assert.Equal(id, reply.RootElement.GetProperty("id").GetInt32());
+            return reply;
         }
         // Reads the next reply, which must answer the given request, and returns its structured result.
         internal async Task<JsonElement> ResultAsync(int id) {
@@ -842,14 +851,20 @@ public sealed class McpAdversarialTests {
             return reply.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").Clone();
         }
         internal void Send(string line) => Input.Send(line: line);
-        internal void Cancel(int id) => Send(Request(id: null, method: "notifications/cancelled", parameters: $$"""{"requestId":{{id}}}"""));
+        internal void Cancel(int id) {
+            Assert.True(m_cancelled.Add(id));
+            Send(Request(id: null, method: "notifications/cancelled", parameters: $$"""{"requestId":{{id}}}"""));
+        }
         internal Task WhenReplyBufferedAsync() => m_output.WhenBufferedAsync().WaitAsync(HangGuard, Token);
         // Sends an exec the session holds until cancelled, due after the stall deadline, and waits until the session
         // has it. Its reply, if any, is read by the caller.
         internal async Task StallAsync(int id, TaskCompletionSource entered) {
             Send(line: Request(
                 id: id,
-                parameters: (("""{"name":"puck_exec","arguments":{"command":"stall","timeoutMs":""" + StallMilliseconds.ToString(provider: CultureInfo.InvariantCulture)) + "}}")
+                parameters: JsonSerializer.Serialize(new {
+                    name = "puck_exec",
+                    arguments = new { command = "stall", timeoutMs = StallMilliseconds, waitMs = StallWindowMilliseconds },
+                })
             ));
             await entered.Task.WaitAsync(
                 HangGuard,

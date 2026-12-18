@@ -259,12 +259,20 @@ internal sealed class VirtualClock : TimeProvider {
     /// <param name="count">How many such timers must be armed at once.</param>
     /// <param name="ct">The test's own cancellation.</param>
     /// <returns>The wait.</returns>
-    public async Task WhenArmedAsync(TimeSpan dueTime, int count, CancellationToken ct) {
+    public Task WhenArmedAsync(TimeSpan dueTime, int count, CancellationToken ct) =>
+        WhenTimersAsync(dueTime, armed => armed >= count, ct);
+    /// <summary>Waits until no timer with this due time remains armed.</summary>
+    /// <param name="dueTime">The due time the timers were armed with.</param>
+    /// <param name="ct">The test's own cancellation.</param>
+    /// <returns>The wait.</returns>
+    public Task WhenDisarmedAsync(TimeSpan dueTime, CancellationToken ct) =>
+        WhenTimersAsync(dueTime, static armed => armed == 0, ct);
+    private async Task WhenTimersAsync(TimeSpan dueTime, Func<int, bool> ready, CancellationToken ct) {
         while (true) {
             Task changed;
 
             lock (m_lock) {
-                if (m_timers.Count(predicate: timer => (timer.DueTime == dueTime)) >= count) {
+                if (ready(m_timers.Count(predicate: timer => (timer.DueTime == dueTime)))) {
                     return;
                 }
 
