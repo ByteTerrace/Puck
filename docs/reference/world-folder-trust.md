@@ -10,7 +10,7 @@ how to allow it.
 
 | A folder would | It happens when | Otherwise |
 |---|---|---|
-| Reuse assembly validation | The running engine registered its installed version, and the compiled product and every document it read match that version's installer pins. | The loader composes, parses and validates the document in full. |
+| Reuse assembly validation | The running engine registered its installed version, the world lies in that version's own `worlds/` folder, and the compiled product and every document it read match the installer's pins. | The loader composes, parses and validates the document in full. A byte-identical copy anywhere else, a download included, takes this path. |
 | Load native [extensions](extensions.md) | They are installed beside the engine, in the checkout it was built in, or in a folder named with `--extensions-dir`. The CLI adds the enrolled checkout it is run in. | They are not looked for. The current directory is never searched for its own sake. |
 | Have its Rust guests built | Its `wasm/` is at the top of an [enrolled checkout](#enrolled-checkouts). | A module file that is there is the module. Without one, a cached product of exactly those sources is used, or the load is refused. No build script runs. |
 | Listen for network connections | The person passed `--listen <ip:port>`, or the silo document's row names `listen`. | The world runs without it. Standard error, `world.status` and `world.peers` give the endpoint it asked for and what to write to allow it. |
@@ -30,8 +30,10 @@ version directory it runs from. The installer's SHA-256 pins cover the
 entire product and the source files. The product binds its ordered import
 graph to the composed source hash, the drawn definition, the producer
 build, the machine catalog and the instance. A source appearing beside a
-document also invalidates the proof. Confined reads refuse links, and
-neither a per-user cache nor a checkout enrolment confers this permission.
+document also invalidates the proof. The pins name content, not place:
+only reads confined to the version directory, which refuse links, tie them
+to the install. Neither a per-user cache nor a checkout enrolment confers
+this permission.
 
 Only portable checks recorded in the product can be reused. An override
 invalidates the checks whose declared inputs it changes. The running host
