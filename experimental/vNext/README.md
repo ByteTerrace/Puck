@@ -26,10 +26,18 @@ any package reference, any project reference and any source file outside `experi
 dotnet build experimental/vNext/vNext.slnx -c Release
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release              # every law; name filters may follow
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --list
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- gpu/ spirv/ --require gpu/
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vectors   # rewrite the generated vectors
 ```
 
-The runner prints one line per law and exits non-zero when any fails. `global.json` here applies when the current
+Filters are case-sensitive substrings. A match on any one selects a law, once. With no filters all laws run.
+The runner prints one line per law. For a missing prerequisite, throw `new LawFailure("not run: reason")`.
+The summary counts these separately from passes and failures. A repeated `--require prefix` can name several
+groups. It leaves selection unchanged and makes a missing group or a selected law that cannot run under that
+prefix a failure. The example selects GPU and SPIR-V laws and requires GPU laws. Any failure or empty selection
+exits 1. Use `--write-vectors` alone.
+
+`global.json` here applies when the current
 directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.
 
 When exporting the standalone tree, include its `.gitattributes`. This keeps C# and language sources and all text
