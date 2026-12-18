@@ -55,6 +55,8 @@ public sealed record ModuleProduct(string Name, Digest BuildKey, ModuleInterface
     /// <summary>The checked module, when it was compiled here: where a composer's refusal points.</summary>
     public ModuleSymbol? Symbol { get; init; }
     public bool Migrates => Migrate != Block.None;
+    /// <summary>The declared interface this module implements, or null: its interface product is that one's.</summary>
+    public string? Implements { get; init; }
 }
 
 /// <summary>Compiles one checked module to its products.</summary>
@@ -87,7 +89,7 @@ public static class Builder {
         BuildKey.Of(BuildKey.Source([($"{module.Tree.Source.Path}/{name}", Encoding.UTF8.GetBytes(module.Text))]), CompilerId, BuildKey.Target, "",
             previous is null ? imports : imports.Append(("old", previous.Hash)));
 
-    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages) {
+    public static ModuleProduct Build(ModuleSymbol symbol, Digest key, IReadOnlyDictionary<string, ModuleInterface> imports, Stages stages, DeclaredInterface? implemented = null) {
         var pir = stages.Run("lower", () => Lowering.Lower(symbol));
         var state = symbol.State ?? new LayoutDescriptor(LayoutRule.State, new StructType());
         var exported = ExportsOf(symbol);
@@ -97,7 +99,11 @@ public static class Builder {
         var signatures = cpu.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
         ulong Operations(string f) => Cost.Operations(cpu, f, e => ImportCost(e, x => x.Operations));
         var face = new ModuleInterface(symbol.Name, symbol.Inputs.Select(i => (i.Name, new LayoutDescriptor(LayoutRule.State, (StructType)i.Type.ToLayout()).Hash)).ToArray(),
-            exported.Select(e => new InterfaceExport(e, Linker.SignatureOf(signatures[e]), signatures[e].Params.Select(p => p.Type.ToString()).ToArray(), signatures[e].Results.Count == 0 ? "" : signatures[e].Results[0].ToString(), signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack))).ToArray());
+            exported.Select(e => new InterfaceExport(e, Linker.SignatureOf(signatures[e]), ParameterTypes(symbol, e, signatures[e]), signatures[e].Results.Count == 0 ? "" : signatures[e].Results[0].ToString(), signatures[e].Effect, ModuleInterface.Class(Operations(e)), ModuleInterface.Class(code.Function(e).Stack))).ToArray());
+        // An implementation's interface is the declared one, once it conforms: so every implementation has one hash.
+        if (implemented is not null) {
+            face = InterfaceChecker.Conform(face, implemented);
+        }
         // One SPIR-V module per stage (P2's back end): each entry on its own, its calls inlined.
         var shaders = symbol.Pass is null ? (Vertex: [], Fragment: []) : stages.Run("spir-v", () => (Vertex: SpirV.Backend.Compile(pir, symbol.Pass.Vertex!.Name), Fragment: SpirV.Backend.Compile(pir, symbol.Pass.Fragment!.Name)));
         return stages.Run("image", () => {
@@ -123,9 +129,15 @@ public static class Builder {
             var last = (uint)(exports.Count - 1);
             return new ModuleProduct(symbol.Name, key, face, name, state, symbol.Tick is null ? Block.None : 0, symbol.Migrate is null ? Block.None : last, pass,
                 symbol.Imports.ToArray(), symbol.Tick is null ? 0 : Operations("tick"), code.Functions.Select(f => f.Stack).DefaultIfEmpty(0UL).Max()) {
-                Bytes = bytes, Pir = pir, Code = image, Symbol = symbol,
+                Bytes = bytes, Pir = pir, Code = image, Symbol = symbol, Implements = implemented?.Name,
             };
         });
+    }
+
+    /// <summary>An export's parameter types as importers check them: the HostTable stays Host, so an importer passes it on.</summary>
+    static Seq<string> ParameterTypes(ModuleSymbol symbol, string export, Function f) {
+        var declared = symbol.Functions.FirstOrDefault(x => x.Name == export);
+        return f.Params.Select((p, i) => declared is not null && i < declared.Parameters.Count && declared.Parameters[i].Type == Ty.Host ? "Host" : p.Type.ToString()).ToArray();
     }
 
     static List<string> ExportsOf(ModuleSymbol symbol) => [.. symbol.Tick is null ? Array.Empty<string>() : ["tick"], .. symbol.Functions.Where(f => f.Exported).Select(f => f.Name)];

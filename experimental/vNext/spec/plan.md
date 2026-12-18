@@ -45,7 +45,12 @@ give a colour edit a new image, a new `sim_plan` (§2) and new state hashes.
 export ordinals). Its bytes are the compiler's to define (P1); every other piece treats it as a digest. The
 **interface hash** is the SHA-256 of those bytes. What others rely on: an image's export ordinals and signature hashes
 are the interface's (`spec/image.md` §2); a module whose interface hash is unchanged by an edit needs no importer
-rebuilt.
+rebuilt. A **declared interface** (`lang.md` §7) is made from its declaration alone: its own name, its functions'
+signatures, types and effects, and its declared cost ceilings, never an implementer's name or measured costs. Each
+module that implements it is checked against it (the same functions in order, equal signatures, an effect it allows,
+proved costs within the ceilings), records that it implements it, and has it as its interface; so an importer's image
+names one hash and binds, by the seal phase's interface check (`PKM22`), to whichever implementation a plan names. A
+`platform` interface is implemented once per platform by its `os` module, and each platform's node plan names its own.
 
 ## 2. The plan's bytes
 

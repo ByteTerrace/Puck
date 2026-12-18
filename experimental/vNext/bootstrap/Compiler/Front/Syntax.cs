@@ -7,6 +7,7 @@ public enum SyntaxKind : byte {
     Function, Parameters, Parameter, Foreign, ForeignFunction, Cell, Entry,
     Pass, Push, PushMember, Vertex, Fragment, Draw,
     World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem,
+    Interface, InterfaceFunction, Cost,
     Block, Let, Var, Assign, If, For, While, Return, Break, Continue, Call, Value,
     Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Group,
     NamedType, ArrayType,
