@@ -9,6 +9,23 @@ namespace Puck.World.Transpiler.Tests;
 /// the persistent directory where it has them.</summary>
 public sealed class SessionReleaseLawTests {
     [Fact]
+    public void ReleaseAlsoDropsTheLastUnsavedDocument() {
+        using var files = new TemporaryDirectory();
+        var session = new WorldCompileSession();
+        var document = CompileUnsaved(session, files.PathOf("unsaved.puck"));
+        session.ReleaseBetweenLoads();
+        GC.Collect();
+        Assert.False(document.TryGetTarget(out _), "session kept an editor buffer's compiled document");
+    }
+
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private static WeakReference<object> CompileUnsaved(WorldCompileSession session, string path) {
+        var result = session.CompileBuffer(WorldSources.Header + "metadata { description: \"draft\" }", path, cancellationToken: TestContext.Current.CancellationToken);
+        Assert.True(result.Success, result.Diagnostics.FormatReport(filePath: path));
+        return new(result.RequireJson());
+    }
+
+    [Fact]
     public void ASessionReleasedBetweenLoadsHoldsNothingItCompiled() {
         using var files = new TemporaryDirectory();
         _ = files.WriteText("library.puck", """

@@ -11,6 +11,24 @@ namespace Puck.Cli.Source.Tests;
 /// were kept. Every answer names the state it describes, and one that lacks a project never reads as whole.
 /// </summary>
 public sealed class CodeAnalysisLawTests {
+    [Fact]
+    public async Task ARefusedSolutionRunsNoGeneratorsAndKeepsNoProjectsToCompileAhead() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+        Directory.Delete(scratch.PathOf("src/Side/obj"), recursive: true);
+        using var analysis = new CodeAnalysis(scratch.Target);
+        var token = TestContext.Current.CancellationToken;
+        var refused = await analysis.AnswerAsync(scratch.References("Made"), true, token);
+        Assert.Equal(2, refused.ExitCode);
+        Assert.Contains("dotnet restore", refused.Messages[0]);
+        var projects = 0;
+        await analysis.WarmAsync(1, token, () => { projects++; return false; });
+        var outputs = Directory.EnumerateFiles(CodeWorkspace.StoreOf(scratch.Root), "names", SearchOption.AllDirectories).Count();
+        Assert.Equal((0, 0), (projects, outputs));
+        var partial = await analysis.AnswerAsync(scratch.References("Made", partial: true), true, token);
+        Assert.Equal(0, partial.ExitCode);
+        Assert.NotEmpty(partial.Output);
+    }
+
     private static IEnumerable<CodeQuery> Questions(CodeScratchSolution scratch) {
         foreach (var name in new[] { "Counter", "Next", "Area", "Common", "One", "Made", "Added", "Renamed", "Peek", "Extra" }) { yield return scratch.References(name: name); }
         yield return scratch.References(name: "IShape", relation: ReferencesRelation.Impl);
