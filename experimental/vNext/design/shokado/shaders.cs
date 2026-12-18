@@ -10,7 +10,7 @@ unsafe static class Shaders {
     [StructLayout(LayoutKind.Sequential)]
     struct Api {
         public nint Module, Ctx, I, F, U, B, V2, V4, U3, Result, Buffer, Element;
-        public uint Input, Vertex, Dispatch, Sub, Eq, Select, Mul, Add, Extract, Construct, Access, Store;
+        public uint Input, Vertex, Dispatch, Sub, Eq, Select, Mul, Add, Extract, Construct, Access, Store, IAdd;
     }
     const string Lib = "probe";
     [DllImport(Lib)] static extern nint open_session();
@@ -19,13 +19,14 @@ unsafe static class Shaders {
     [DllImport(Lib)] static extern Op push_load(nint s, uint member, nint type);
     [DllImport(Lib)] static extern Op storage(nint s, nint type);
     [DllImport(Lib)] static extern int finish_shader(nint s, Op* result);
-    [DllImport(Lib)] static extern int emit_shader(nint s, uint opt, out byte* data, out int length);
+    [DllImport(Lib)] static extern int emit_shader(nint s, uint opt, uint target, out byte* data, out int length);
     [DllImport(Lib)] static extern void release_shader(nint s);
     [DllImport(Lib)] static extern int round_trip(nint s, int variant);
     [DllImport(Lib)] static extern int skd_ir_verify(nint module, nint ctx);
     [DllImport(Lib)] static extern int skd_opt(nint options, nint module, nint stats, nint ctx);
     [DllImport(Lib)] static extern Op skd_ir_build_f32(nint b, float n);
     [DllImport(Lib)] static extern Op skd_ir_build_i32(nint b, int n);
+    [DllImport(Lib)] static extern Op skd_ir_build_u32(nint b, uint n);
     [DllImport(Lib)] static extern Op skd_ir_build_convert(nint b, Op value, nint from, nint to);
     [DllImport(Lib)] static extern Op skd_ir_build_unary(nint b, uint op, nint t, Op x);
     [DllImport(Lib)] static extern Op skd_ir_build_binary(nint b, uint op, nint t, Op x, Op y);
@@ -38,7 +39,7 @@ unsafe static class Shaders {
         if (status != 0) throw new Exception($"{phase} status {status}");
     }
 
-    static Api Build(nint b, uint stage) {
+    static Api Build(nint b, uint stage, string? control = null) {
         Check(begin_shader(b, stage, out var a), "begin");
         Op F(float x) => skd_ir_build_f32(b, x);
         Op Mul(Op x, Op y) => skd_ir_build_binary(b, a.Mul, a.F, x, y);
@@ -47,7 +48,12 @@ unsafe static class Shaders {
         if (stage == 3) {
             var gid = skd_ir_build_unary(b, a.Input, a.U3, Op.Index(a.Dispatch));
             var index = Part(a.U, gid, 0);
-            var dst = skd_ir_build_binary(b, a.Access, a.Element, storage(b, a.Buffer), index);
+            var address = control switch {
+                "alias" => skd_ir_build_u32(b, 0),
+                "range" => skd_ir_build_binary(b, a.IAdd, a.U, index, index),
+                _ => index
+            };
+            var dst = skd_ir_build_binary(b, a.Access, a.Element, storage(b, a.Buffer), address);
             Op* store = stackalloc Op[] { dst, index };
             skd_ir_build(b, a.Store, store, 2, 0, 0);
             Check(finish_shader(b, null), "compute");
@@ -77,9 +83,10 @@ unsafe static class Shaders {
         double Us(int i) => samples[i] * 1e6 / Stopwatch.Frequency;
         return $"{Us(0):F2}/{Us(100):F2}/{Us(180):F2}/{Us(199):F2}";
     }
-    static long[] Measure(nint s, uint stage, bool optimize) {
+    static long[] Measure(nint s, uint stage, bool optimize, uint target = 0) {
         string name = new[] { "", "vert", "frag", "comp" }[stage];
-        string folder = optimize ? "out/opt" : "out/raw";
+        string suffix = new[] { "spv", "dxil", "air" }[target];
+        string folder = target != 0 ? $"out/{suffix}" : optimize ? "out/opt" : "out/raw";
         Directory.CreateDirectory(folder);
         long[][] times = Enumerable.Range(0, 5).Select(_ => new long[200]).ToArray();
         byte[]? expected = null;
@@ -91,7 +98,7 @@ unsafe static class Shaders {
             long verified = Now();
             if (optimize) Check(skd_opt(0, a.Module, 0, a.Ctx), "opt");
             long opt = Now();
-            Check(emit_shader(s, optimize ? 1u : 0u, out var data, out var size), "gen");
+            Check(emit_shader(s, optimize ? 1u : 0u, target, out var data, out var size), "gen");
             var bytes = new ReadOnlySpan<byte>(data, size).ToArray();
             release_shader(s);
             long end = Now();
@@ -104,7 +111,7 @@ unsafe static class Shaders {
             times[3][i] = end - opt;
             times[4][i] = end - start;
         }
-        File.WriteAllBytes($"{folder}/shape.{name}.spv", expected!);
+        File.WriteAllBytes($"{folder}/shape.{name}.{suffix}", expected!);
         var totals = times[4].ToArray();
         Console.WriteLine($"{folder}/{name} {expected!.Length} B  {string.Join("  ", times.Select(Spread))}");
         return totals;
@@ -131,6 +138,17 @@ unsafe static class Shaders {
                 Console.WriteLine($"pair (sum by sample) {Spread(vertex.Zip(fragment, (x,y) => x+y).ToArray())}");
                 Measure(s, 3, opt);
             }
+            foreach (var control in new[] { "alias", "range" }) {
+                a = Build(s, 3, control);
+                Check(skd_ir_verify(a.Module, a.Ctx), control);
+                Check(emit_shader(s, 0, 0, out var data, out var size), control);
+                File.WriteAllBytes($"out/{control}.spv", new ReadOnlySpan<byte>(data, size));
+                Console.WriteLine($"offline only {control} accepted");
+                release_shader(s);
+            }
+            for (uint target = 1; target <= 2; target++)
+                for (uint stage = 1; stage <= 3; stage++)
+                    Measure(s, stage, true, target);
         } finally { close_session(s); }
     }
     static void Main() {

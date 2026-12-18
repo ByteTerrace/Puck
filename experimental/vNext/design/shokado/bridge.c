@@ -19,7 +19,7 @@ typedef struct {
     SKDIRModule *module;
     SKDContext *ctx;
     Type i, f, u, b, v2, v4, u3, result, buffer, element;
-    unsigned input, vertex, dispatch, sub, eq, select, mul, add, extract, construct, access, store;
+    unsigned input, vertex, dispatch, sub, eq, select, mul, add, extract, construct, access, store, iadd;
 } Api;
 
 SKD_API Session *open_session(void) {
@@ -51,7 +51,7 @@ SKD_API int begin_shader(Session *s, unsigned stage, Api *api) {
         NULL, NULL, NULL, &SKD_TYPE_VOID, NULL, NULL,
         SKD_IR_INPUT, SKD_IR_CONTEXT_VERTEXID, SKD_IR_CONTEXT_DISPATCHTHREADID,
         SKD_IR_ISUB, SKD_IR_IEQ, SKD_IR_SELECT, SKD_IR_FMUL, SKD_IR_FADD, SKD_IR_EXTRACT,
-        SKD_IR_CONSTRUCT, SKD_IR_ACCESS, SKD_IR_STORE };
+        SKD_IR_CONSTRUCT, SKD_IR_ACCESS, SKD_IR_STORE, SKD_IR_IADD };
     const int graphics = stage != SKD_IR_STAGE_COMPUTE;
     if (graphics) {
         if (!skd_type_intern_vector(t,c,skd_type_scalar_of(a.f),4,&a.v4) ||
@@ -114,10 +114,18 @@ SKD_API int finish_shader(Session *s, Op *result) {
     return status;
 }
 
-SKD_API int emit_shader(Session *s, unsigned opt, unsigned char **data, int *length) {
+SKD_API int emit_shader(Session *s, unsigned opt, unsigned target, unsigned char **data, int *length) {
     SKDGenOptions gen = skd_gen_default_options();
-    gen.target = SKD_STRING("SPIRV");
-    gen.environment = SKD_STRING("vulkan1.3");
+    if (target == 1) {
+        gen.target = SKD_STRING("DXIL");
+        gen.environment = SKD_STRING("sm6.9");
+    } else if (target == 2) {
+        gen.target = SKD_STRING("AIR");
+        gen.environment = SKD_STRING("macos14");
+    } else {
+        gen.target = SKD_STRING("SPIRV");
+        gen.environment = SKD_STRING("vulkan1.3");
+    }
     gen.entry = SKD_STRING("main");
     gen.opt = opt ? SKD_OPT_ALL : 0;
     SKDStatus status = skd_gen(&gen,&s->module,&s->buffer.stream,&s->host.context);
