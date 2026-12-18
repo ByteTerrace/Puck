@@ -12,6 +12,19 @@ public sealed class StackLaneLawTests {
     private static readonly WaitReason Reason = new(Subsystem: "law", WaitsFor: "a stack lane's call");
 
     [Fact]
+    public void ACallWithFlowSuppressedDoesNotLeaveValuesOnTheWorker() {
+        using var lane = new StackLane(name: "isolated lane", stackBytes: (1 << 20));
+        var local = new AsyncLocal<byte[]?>();
+        using (ExecutionContext.SuppressFlow()) {
+            _ = lane.Run(local, static slot => {
+                slot.Value = new byte[1024];
+                return true;
+            }, in Reason);
+            Assert.Null(lane.Run(local, static slot => slot.Value, in Reason));
+        }
+    }
+
+    [Fact]
     public void TheFirstCallDoesNotSetTheThreadsAmbientContext() {
         using var lane = new StackLane(name: "context lane", stackBytes: (1 << 20));
         var local = new AsyncLocal<byte[]?>();

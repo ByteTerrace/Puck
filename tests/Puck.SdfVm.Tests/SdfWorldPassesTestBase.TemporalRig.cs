@@ -126,6 +126,7 @@ public abstract partial class SdfWorldPassesTestBase {
         }
 
         public IReadOnlyList<UploadModelBufferBarrier> BufferBarriers => m_gpu.BufferBarriers;
+        public ulong BufferBytes => m_gpu.BufferBytes;
         public bool Filling {
             set => m_feed!.Filling = value;
         }
