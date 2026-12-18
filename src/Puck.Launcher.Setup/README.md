@@ -95,7 +95,11 @@ Steam entries are created. Interrupt with Ctrl+C to request teardown.
   host iterations at rest, compares their intervals with the profile period, and reports missed
   slots, stalls and tails. A frames pass means the sample was collected at the bar. Delivery
   remains unknown and qualification is withheld until presentation feedback is validated.
-  Memory checks compare the player's peak and settled pool charges with the selected profile.
+  The full frame summary preserves outstanding work, including lighting debt. Render grid readings
+  are snapshots. Memory checks compare peak and settled pool charges with the selected profile.
+  A partial sample retains the current and peak values and fails the settled-memory check.
+  Tick response, an active first seat and a drawn world are a playability proxy. Background
+  refinement may still be visible in both images.
 * The embedded `input.json` world has its own identity, movement and look bindings. It opens
   physical input to enumerate controllers. Linux adds a named virtual pad through `/dev/uinput`.
   Windows drives the sticks with `player.signal`. Both measure horizontal movement and camera yaw.

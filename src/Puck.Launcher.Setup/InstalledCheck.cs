@@ -3,6 +3,7 @@ using Puck.Confinement;
 namespace Puck.Launcher.Setup;
 
 internal sealed class InstalledCheck(string output, CancellationToken stop) {
+    private readonly string m_capturePrefix = $"check-{Guid.NewGuid():N}";
     private readonly CheckReport m_report = new();
     private readonly List<string> m_images = [];
 
@@ -99,19 +100,21 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
         return evidence;
     }
     private async Task CaptureAsync(CheckPlayer player, string moment) {
-        var name = $"check-{moment}.png";
+        var name = $"{m_capturePrefix}-{moment}.png";
 
         await player.AskAsync(prefix: "[world.window:", script: $"world.screenshot {name} presented\nworld.wait captures 90\nworld.window");
     }
     // A presented readback can land after the wait releases. Check the files once all writers have exited.
     private void Collect(CheckPlayer player, string moment) {
-        var path = Path.Combine(path1: player.Folder, path2: $"check-{moment}.png");
+        var path = Path.Combine(path1: player.Folder, path2: $"{m_capturePrefix}-{moment}.png");
 
         if (!File.Exists(path: path)) { return; }
         using var image = File.OpenRead(path: path);
         var header = new byte[8];
 
         if ((image.Length < 68) || (image.Read(buffer: header) != 8) || !header.AsSpan().SequenceEqual(other: ((ReadOnlySpan<byte>)[137, 80, 78, 71, 13, 10, 26, 10]))) { return; }
+        image.Position = (image.Length - 8);
+        if ((image.Read(buffer: header) != 8) || !header.AsSpan().SequenceEqual(other: ((ReadOnlySpan<byte>)[73, 69, 78, 68, 174, 66, 96, 130]))) { return; }
         var target = Path.ChangeExtension(extension: $"{moment}.png", path: output);
 
         File.Copy(destFileName: target, sourceFileName: path);

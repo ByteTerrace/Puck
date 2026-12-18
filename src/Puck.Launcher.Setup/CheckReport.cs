@@ -71,6 +71,12 @@ public sealed class CheckReport {
     /// <summary>Evaluates a Gallery or input launch.</summary>
     public void Measure(StartEvidence evidence) {
         if (evidence.Name == "input") {
+            var controllers = evidence.Controllers;
+            var inventory = controllers.FirstOrDefault(predicate: line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.devices:"));
+            var error = controllers.FirstOrDefault(predicate: line => line.Contains(comparisonType: StringComparison.Ordinal, value: "enumeration failed"));
+
+            Record("controllers", ((inventory is not null) && (error is null)), (error ?? (inventory ?? "Missing device inventory.")),
+                new { connected = Regex.Count(input: (inventory ?? ""), pattern: @"gamepad\d+ '"), decisions = controllers.ToArray() });
             var complete = ((evidence.Failure is null) && (evidence.ExitCode == 0) && (evidence.Summaries.Count == 2) &&
                 (Checks["controllers"].Status == "pass") && (Checks["mouse"].Status == "pass") && (Checks["touch"].Status == "pass"));
 
@@ -80,7 +86,7 @@ public sealed class CheckReport {
         }
         var first = (evidence.Name == "first");
         var limit = (first ? 30 : 15);
-        var active = evidence.Settings.Any(predicate: line => (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.players: p1 ") && line.Contains(comparisonType: StringComparison.Ordinal, value: " active(")));
+        var active = evidence.Settings.Any(predicate: line => Regex.IsMatch(input: line, pattern: @"^\[world.players: p1 [^|]* active\("));
         var booted = (active && !evidence.Compiled && (evidence.Failure is null) && (evidence.ExitCode == 0) && (evidence.Version is not null) && (evidence.Summaries.Count == 2));
         var valid = ((evidence.WaitSeconds is >= 0 and <= 2) && (evidence.ResponsiveSeconds <= limit) && (evidence.DrawnSeconds <= limit));
         var cache = (first ? ((evidence.PipelineFiles == 0) && (evidence.MesaFiles == 0)) : (evidence.PipelineFiles > 0));
@@ -108,8 +114,10 @@ public sealed class CheckReport {
         }
         if (first) {
             Deck["vulkan"] = new CheckRow((vulkan ? "pass" : "fail"), (evidence.Graphics ?? "No GPU reported."));
-            Deck["display"] = new CheckRow((Regex.IsMatch(input: (evidence.Window ?? ""), pattern: @"size=1280x(800|720) ") ? "pass" : "fail"),
-                (evidence.Window ?? "No default window measurement."));
+            Deck["display"] = ((evidence.Profile?.Contains(comparisonType: StringComparison.Ordinal, value: "profile=steamdeck ") == true)
+                ? new CheckRow((Regex.IsMatch(input: (evidence.Window ?? ""), pattern: @"size=1280x(800|720) ") ? "pass" : "fail"),
+                (evidence.Window ?? "No default window measurement."))
+                : new CheckRow("unverified", "Run the default window on the Deck to check for 1280x800 or 1280x720."));
         }
         if (!first) { MemoryBars(evidence: evidence); FrameBar(evidence: evidence); }
     }
@@ -130,13 +138,15 @@ public sealed class CheckReport {
             var row = Regex.Match(input: (evidence.Memory ?? ""), pattern: ((("pool " + pool) + @" [^|]*?complete=yes [^|]*?") + pattern));
 
             if (!row.Success) { ok = false; continue; }
-            var settled = long.Parse(row.Groups[1].Value, CultureInfo.InvariantCulture);
+            var held = long.Parse(row.Groups[1].Value, CultureInfo.InvariantCulture);
             var peak = long.Parse(row.Groups[2].Value, CultureInfo.InvariantCulture);
 
-            pools.Add(item: new { pool, settledBytes = settled, peakBytes = peak, barBytes = bar, evidence.Name });
-            ok &= ((settled > 0) && (peak >= settled) && (peak <= bar));
+            pools.Add(item: new { pool, heldBytes = held, settledBytes = (evidence.Settled ? held : (long?)null), peakBytes = peak, barBytes = bar, evidence.Name });
+            ok &= ((held > 0) && (peak >= held) && (peak <= bar));
         }
-        Record("memory", (ok && (pools.Count > 0)), "Player memory pools at rest and their peaks against all authored caps. Unified memory uses the host bar.", pools);
+        Record("memory", (ok && evidence.Settled && (pools.Count > 0)), (evidence.Settled
+            ? "Compare the settled and peak charges with all authored caps. Unified memory uses the host bar."
+            : "No settled reading. Current charges and peak values are retained."), pools);
     }
 
     internal static int Rate(string? bar) => (int.TryParse(Regex.Match(input: (bar ?? ""), pattern: @", (\d+) Hz").Groups[1].Value, CultureInfo.InvariantCulture, out var hz) ? hz : 0);
@@ -164,7 +174,7 @@ public sealed class CheckReport {
             longest = Math.Max(val1: longest, val2: streak);
         }
         Array.Sort(array: samples);
-        var settled = (evidence.FrameSummary?.StartsWith(comparisonType: StringComparison.Ordinal, value: "[host.frames: 600 iterations, settled,") == true);
+        var settled = evidence.Settled;
 
         Record("frames", settled, ((settled ? "Sample complete." : "Player did not report settled iterations.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict."), new {
             size,
@@ -177,7 +187,8 @@ public sealed class CheckReport {
             stallsOver250Ms = samples.Count(predicate: ms => (ms > 250)),
             estimatedMissedSlots = missed,
             longestMissedRun = longest,
-            raw = evidence.FrameSummary?[..Math.Min(val1: 800, val2: evidence.FrameSummary.Length)]
+            grids = evidence.Settings.Where(predicate: line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.render-scale:")).ToArray(),
+            raw = evidence.FrameSummary
         });
     }
 
@@ -230,6 +241,9 @@ public sealed class StartEvidence(string name) {
     public int? ExitCode { get; set; }
     /// <summary>Gets or sets the cause of interruption.</summary>
     public string? Failure { get; set; }
+
+    internal bool Settled => (FrameSummary?.StartsWith(comparisonType: StringComparison.Ordinal, value: "[host.frames: 600 iterations, settled,") == true);
+
     /// <summary>Gets or sets the original host iteration summary.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? FrameSummary { get; set; }

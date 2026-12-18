@@ -5,12 +5,7 @@ namespace Puck.Launcher.Setup;
 
 internal static class CheckInput {
     public static async Task ExerciseAsync(CheckPlayer player, CheckReport report, CancellationToken token) {
-        var inventory = await player.AskAsync(prefix: "[world.devices:", script: "world.devices");
-        var controllers = player.Evidence.Controllers;
-
-        report.Record("controllers", !controllers.Any(predicate: line => line.Contains(comparisonType: StringComparison.Ordinal, value: "enumeration failed")),
-            inventory, new { connected = Regex.Count(input: inventory, pattern: @"gamepad\d+ '"), decisions = controllers.ToArray() });
-
+        await player.AskAsync(prefix: "[world.devices:", script: "world.devices");
         await player.AskAsync(prefix: "[world.players:", script: "player.signal gamepad.leftStick 0 0\nworld.wait 10\nplayer.identity check 1\nworld.wait 10\nworld.players");
         await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch 1 down 37 39");
         var touch = await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch");
@@ -27,6 +22,7 @@ internal static class CheckInput {
             report.Block(name: "resume", reason: "No virtual pad for the post-wake probe.");
             return;
         }
+        report.Record("pad", false, "No completed movement and turn trial.");
         using var pad = (OperatingSystem.IsLinux() ? UinputPad.CreateCheckPad() : null);
         var transport = ((pad is null) ? "player.signal on Windows, no kernel pad" : "/dev/uinput");
 
@@ -56,6 +52,7 @@ internal static class CheckInput {
         }
 
         await DriveAsync(player, pad, report, transport);
+        report.Record("resume", false, "The player did not complete the wake probe.");
         var (slept, reason) = await WakeAlarm.TrySleepAsync(token: token);
         if (slept is null) { report.Block(name: "resume", reason: reason); return; }
         if (slept <= 0) { report.Record("resume", false, reason); return; }
