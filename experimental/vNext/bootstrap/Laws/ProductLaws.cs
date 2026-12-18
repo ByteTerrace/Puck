@@ -587,6 +587,25 @@ public static unsafe class ProductLaws {
         Assert.Equal("ExitProcess GetCurrentProcessId GetCurrentThreadId", string.Join(' ', symbols.Order(StringComparer.Ordinal)), "each module's local name resolves to its own symbol");
     }
 
+    [Law("products/shared-import")]
+    public static void SharedImport() {
+        var c = FrontLaws.Compile("""
+            module Main
+            import Query
+            foreign win64 "kernel32.dll" { fn get() -> u32 as "GetCurrentProcessId" }
+            entry(peb: ptr) -> u32 { return get() ^ Query.process() }
+
+            module Query
+            foreign win64 "KERNEL32.dll" { fn pid() -> u32 as "GetCurrentProcessId" }
+            export fn process() -> u32 { return pid() }
+            """);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var image = Builder.Executable(c.Modules["Main"], c.Modules, ExecutablePlatform.Windows);
+        PeWriter.Write(image);
+        var slot = image.Imports.ToList().FindIndex(i => i.Symbol == "GetCurrentProcessId");
+        Assert.Equal(2, image.Fixups.Count(f => f.Target == FixupTarget.Import && f.TargetOffset == 8 * slot), "both calls use the same slot");
+    }
+
     /// <summary>The stub calls the node's mapped run by address and supplies a Puck function in the HostTable.</summary>
     [Law("products/dispatch")]
     public static void Dispatch() {

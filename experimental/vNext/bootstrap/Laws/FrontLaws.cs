@@ -248,6 +248,24 @@ public static partial class FrontLaws {
         Assert.Equal(Diagnostics.Most, Compile(text).Diagnostics.Count, "the bound covers the entire compilation");
     }
 
+    [Law("front/fix-stick-direction")]
+    public static void StickDirection() {
+        var clean = Fixture("slice");
+        var typo = Compile(clean.Replace("steer.dir", "steer.dri", StringComparison.Ordinal));
+        Assert.Equal("N010", typo.Diagnostics.Single().Code, Told(typo));
+        Assert.Equal(clean, Diagnostics.Apply(typo.Diagnostics[0].Source, typo.Diagnostics, false), "both stick axes survive a transposition");
+    }
+
+    [Law("front/fix-vector-divisor")]
+    public static void VectorDivisor() {
+        var source = Fixture("slice").Replace("drag + steer.dir", "drag / steer.dir", StringComparison.Ordinal);
+        var c = Compile(source);
+        var error = c.Diagnostics.Single();
+        Assert.Equal("R002", error.Code, Told(c));
+        Assert.Equal(source, Diagnostics.Apply(error.Source, c.Diagnostics, false), "automatic repair must not discard the divisor");
+        Clean(Diagnostics.Apply(error.Source, c.Diagnostics), "the stand-in for the divisor");
+    }
+
     [Law("front/missing-name-after-main")]
     public static void MissingModuleName() {
         var text = "module Main\nmodule\n";

@@ -6,6 +6,30 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static partial class ServeLaws {
+    [Law("serve/bad-first-save")]
+    public static void BadFirstSave() {
+        var dir = Directory.CreateTempSubdirectory("puckc-draft-");
+        try {
+            var file = Path.Combine(dir.FullName, "draft.puck");
+            File.WriteAllText(file, new string(' ', Source.MostCharacters + 1));
+            using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            var lines = new List<string>();
+            new Serve([file], Path.Combine(dir.FullName, "out"), line => {
+                lines.Add(line);
+                if (line.StartsWith("watching", StringComparison.Ordinal)) {
+                    File.WriteAllText(file, FrontLaws.Fixture("slice"));
+                }
+                if (line.Contains("world slice plan", StringComparison.Ordinal)) {
+                    stop.Cancel();
+                }
+            }).Run(stop.Token);
+            Assert.True(lines.Any(l => l.Contains("S009", StringComparison.Ordinal))
+                && lines.Any(l => l.Contains("world slice plan", StringComparison.Ordinal)), string.Join("\n", lines));
+        } finally {
+            dir.Delete(true);
+        }
+    }
+
     /// <summary>The first build after a restart is an edit to the plan on disk, just as a later save is.</summary>
     [Law("serve/restart")]
     public static void Restart() {
