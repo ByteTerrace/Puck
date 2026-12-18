@@ -39,10 +39,20 @@ public sealed class AgentPermissionLawTests {
         using var checkout = new GitScratchCheckout();
 
         Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
+        // SteamOS has a system sh, but no /usr/bin/node. Exercise the same relative hooks directory
+        // setup installs, including the script the kernel passes to sh as the interpreter argument.
+        var hook = File.ReadAllText(path: Path.Combine(path1: root!, path2: ".githooks/commit-msg"));
+
+        Assert.StartsWith(actualString: hook, expectedStartString: "#!/bin/sh .githooks/node\n");
+        checkout.Write(name: ".githooks/commit-msg", text: hook);
+        checkout.Write(name: ".githooks/node", text: File.ReadAllText(path: Path.Combine(path1: root!, path2: ".githooks/node")));
+        if (!OperatingSystem.IsWindows()) {
+            File.SetUnixFileMode(mode: (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), path: Path.Combine(path1: checkout.Root, path2: ".githooks/commit-msg"));
+        }
         checkout.Write(name: "file", text: "base");
         var initial = checkout.Commit(message: "base");
 
-        checkout.Git("config", "core.hooksPath", Path.Combine(path1: root!, path2: ".githooks"));
+        checkout.Git("config", "core.hooksPath", SetupCommand.HooksPath);
         checkout.Git("config", "user.name", "law");
         checkout.Git("config", "user.email", "law@example.invalid");
         checkout.Git("config", "commit.gpgsign", "false");
