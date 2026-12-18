@@ -1,5 +1,5 @@
 meaning: a refusal at prepare with its reason (signing input)
 expect: accept
-sha256: 35f418855d26db57386addc91984eeaa6c4e02aadf00158b77020a341269fd73
+sha256: b4d0dc9b7a5116e23ab3547af64c80ee455c98805986cf33f7a3fbd382a4814a
 status: 2
 reason: pipeline draw on RADV reports Scratch Memory Size = 1024

@@ -1,7 +1,7 @@
-meaning: the genesis lease signed by the owner's root composite (SLH-DSA-SHA2-256s with ECDSA P-384), named by transfer-body
+meaning: the genesis lease signed by the owner's root (P-384), named by transfer-body
 expect: accept
-sha256: b43b1093af44a962bacf0e711c913261c8afe0b3498381efd50627b3141b7bf2
+sha256: 860f40960bbbb4e5c32a564e0bd973bea4a1aa28788c52855d1b0eeff5210a78
 in.record: signed
 epoch: 0
 from-tick: 1
-signer: 60120a2386d395ed11924a67ab7915aac1234ffc1b77da428e971b2b20f9b225
+signer: af7238610eca8cc90079f65e766a2e8d59765b6db3630e71221553cfbbee096c

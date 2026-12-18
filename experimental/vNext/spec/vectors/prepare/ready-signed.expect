@@ -1,6 +1,6 @@
-meaning: the ready acknowledgement signed by the test node with ML-DSA-87
+meaning: the ready acknowledgement signed by the test node with P-384
 expect: accept
-sha256: bfba238dbde5d180ad3833d054784ed61c22eba764d83baa00368224d56e702b
+sha256: 696071ac008dc6ce714cf3fe7874a816494d9970cbf6bdc6befd447fec6f11cb
 in.record: signed
 status: 1
 reason: none

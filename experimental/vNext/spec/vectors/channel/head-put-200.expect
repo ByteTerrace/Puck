@@ -1,6 +1,6 @@
 meaning: the swap succeeded: manifest-2 is the head
 expect: accept
-sha256: b52ca691d58b4ff490bf4eef83e51e1227d31da77e7491c7e34eb5973837f1df
+sha256: 3de39d3237925a4754757849da912c33a8c0adf255e6733ec9aa66fd538a913c
 start: HTTP/1.1 200 OK
-etag: "36e437bdf18b4dac7ef388bc6d89787164d0983a52c7a58be63fe8acf263467a"
+etag: "ba3089800772cd00efa4641dad313eccf8be24aa5d30b0bc8fc22f70dc710882"
 body-length: 0

@@ -1,4 +1,4 @@
 meaning: a switch refused at tick 4120 with the migration's reason
 expect: accept
-sha256: 8e2cd7f2539cf9fb7c9e1d1bbdc2d8c41d383ef4581c6314d28ac551f14cf558
+sha256: 3a443338011f1bd10dd3370cf49184525fc2c60a930bfbf7ca4308325e2526af
 outcome: refused 4120

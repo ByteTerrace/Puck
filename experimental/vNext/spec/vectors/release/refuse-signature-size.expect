@@ -1,4 +1,4 @@
-meaning: an ML-DSA-87 signature one byte short
-defect: an ML-DSA-87 signature one byte short
+meaning: a P1363 signature one byte short
+defect: a P1363 signature one byte short
 expect: refuse REL03
 in.kind: manifest

@@ -1,7 +1,7 @@
-meaning: a signer certificate for channels main and test until 2028-01-01: the test signer's composite key (ML-DSA-87 with ECDSA P-384), signed by the test root (SLH-DSA-SHA2-256s with ECDSA P-384)
+meaning: a signer certificate for channels main and test until 2028-01-01: the test signer's key (P-384), signed by the test root (P-384)
 expect: accept
-sha256: 7fab5b56a57c2ff4da41a8a42201ecb4e8b21866072a59142eb640c4354a8cb8
+sha256: cb4ac0de55fac7cc3d0d5256a87d4a40bccb29b50ea92fbc186af9bcb63b034e
 in.kind: certificate
 channels: main,test
-signing-input-length: 5818
-signing-input-sha256: f6157fc249c5860f3e4e99fff50f732a86bc90b790994ff4f1cd03708e3fea59
+signing-input-length: 487
+signing-input-sha256: 12390560f3f034a378167ea5e6151863e6743756082acb964b317f5735c4f9f9
