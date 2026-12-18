@@ -3861,8 +3861,8 @@ puck bench compare artifacts/route/<earlier run id> artifacts/route/<later run i
   the tick and the place: a stick held while the body goes nowhere, a step out of the places its path crosses, a lost path, a pose that did
   not land, its time limit).
 - **Profile and console settings.** `--profile <name|auto|none>` (default `auto`) applies a device profile before the first chapter, by
-  sending the World `world.device-profile`: a name of the world's `render.devices` rows, the row whose `match` the
-  adapter's name contains, or none. Applying writes the profile's quality table through the `world.quality` levers
+  sending the World `world.device-profile`: a name of the world's `render.devices` rows, the first row with a `match` entry in
+  the adapter's name, or none. The list covers both the name available before a device opens and the driver's name. Applying writes the profile's quality table through the `world.quality` levers
   (windowed or offscreen) and caps the device and host memory pools at the profile's bars. Repeatable
   `--setting <console-line>` applies single-line console commands right after `world.device-profile` and before
   settling (for example `--setting 'world.shadows low'`), recording them under `conditions.settings` so comparisons

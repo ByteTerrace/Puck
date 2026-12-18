@@ -12,8 +12,8 @@ namespace Puck.World;
 /// </summary>
 /// <param name="Name">The profile's name, unique within the world, which <c>world.device-profile</c> and a benchmark
 /// run select by.</param>
-/// <param name="Match">The text the driver's adapter name must contain, ignoring case, for the engine to select the
-/// profile on that adapter.</param>
+/// <param name="Match">Substrings identifying the adapter in telemetry and driver names. Any one matches,
+/// ignoring case.</param>
 /// <param name="Quality">The quality tier the profile runs as (<see cref="QualityTiers.Names"/>): the world's
 /// <c>render</c> preset of that tier is its table unless <paramref name="Table"/> authors the device's own, and the tier's
 /// indirect default applies where the table names none.</param>
@@ -36,7 +36,7 @@ namespace Puck.World;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldDeviceProfile(
     [property: DocumentText("a device profile's name, which a host selects the profile by (WorldDeviceProfiles.Find)")] string Name,
-    [property: DocumentText("a device match pattern")] string Match,
+    [property: DocumentText("a device match pattern")] IReadOnlyList<string> Match,
     QualityTier Quality,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DeviceMemoryMiB = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? HostMemoryMiB = null,
@@ -76,7 +76,7 @@ public sealed record WorldFrameBar(int Width, int Height, int Hertz) {
 }
 /// <summary>Selects a <see cref="WorldDeviceProfile"/> from a world's <c>render.devices</c>.</summary>
 public static class WorldDeviceProfiles {
-    /// <summary>Returns the first profile whose <see cref="WorldDeviceProfile.Match"/> the adapter's name contains,
+    /// <summary>Returns the first profile with any <see cref="WorldDeviceProfile.Match"/> string in the adapter name,
     /// ignoring case.</summary>
     /// <param name="render">The world's render defaults.</param>
     /// <param name="adapterName">The adapter's name as the driver reports it; <see langword="null"/> where no device is
@@ -86,7 +86,9 @@ public static class WorldDeviceProfiles {
         ArgumentNullException.ThrowIfNull(argument: render);
         if (string.IsNullOrEmpty(value: adapterName)) { return null; }
         foreach (var profile in render.Devices ?? []) {
-            if (adapterName.Contains(value: profile.Match, comparisonType: StringComparison.OrdinalIgnoreCase)) { return profile; }
+            foreach (var pattern in profile.Match) {
+                if (adapterName.Contains(value: pattern, comparisonType: StringComparison.OrdinalIgnoreCase)) { return profile; }
+            }
         }
 
         return null;

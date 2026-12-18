@@ -275,7 +275,7 @@ render {
   devices [
     {
       name: "rtx4070"
-      match: "RTX 4070"
+      match [ "RTX 4070" ]
       quality: high
       deviceMemoryMiB: 8192
       hostMemoryMiB: 8192
@@ -295,7 +295,7 @@ render {
     }
     {
       name: "rtx2060"
-      match: "RTX 2060"
+      match [ "RTX 2060" ]
       quality: high
       deviceMemoryMiB: 4608
       hostMemoryMiB: 6144
@@ -341,7 +341,8 @@ render {
     }
     {
       name: "steamdeck"
-      match: "VANGOGH"
+      // RADV names the chip. Before a device opens, amdgpu reports its product name.
+      match [ "VANGOGH", "AMD Custom GPU 0932" ]
       quality: high
       hostMemoryMiB: 10240
       frameBar { width: 1280, height: 800, hertz: 45 }
@@ -364,7 +365,7 @@ render {
     // would read 24 of each. Everything else is the high tier's.
     {
       name: "steam-machine"
-      match: "Steam Machine"
+      match [ "Steam Machine" ]
       quality: high
       deviceMemoryMiB: 6144
       hostMemoryMiB: 8192

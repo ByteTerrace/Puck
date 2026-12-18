@@ -21,6 +21,9 @@ public sealed class GalleryDisplayLawTests {
         Assert.False(condition: host.Fullscreen);
         Assert.NotNull(@object: profile);
         Assert.Equal(expected: "steamdeck", actual: profile.Name);
+        Assert.Same(expected: profile, actual: WorldDeviceProfiles.FrameBarOf(render: definition.Render, request: "auto", adapterName: "AMD Custom GPU 0932", refusal: out var reason));
+        Assert.Null(@object: reason);
+        Assert.Null(@object: WorldDeviceProfiles.Select(render: definition.Render, adapterName: "AMD Custom GPU 0000"));
         Assert.Equal(expected: new WorldFrameBar(Width: 1280, Height: 800, Hertz: 45), actual: profile.FrameBar);
         Assert.True(condition: profile.TableIn(render: definition.Render)?.DynamicResolution);
         Assert.False(condition: definition.Render.Preset(tier: profile.Quality)?.DynamicResolution);
