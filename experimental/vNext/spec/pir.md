@@ -157,18 +157,27 @@ recommends direct emission for P2. The comparison below uses [Shokado at 6eceee0
 its source tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h`)
 and the builder probe. It introduces no build or runtime dependency.
 
+Target 1 emits `bool`, `i32`, `u32`, `f32` and their vectors. Only the numeric types cross an entry interface
+or occupy a push block. Lowering refuses `f16` and saturating integer arithmetic (`PIR11`). For integer division,
+remainder and shifts the current proof is a constant in every divisor or count lane, including after a scalar
+broadcast. Divisors must be nonzero, signed divisors must also differ from −1, and counts must be in 0…31.
+
 | PIR | SPIR-V | Shokado IR |
 |---|---|---|
 | region with parameters | a block with `OpPhi`s | a block; parameters become `phi`s at its head |
 | `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block | `if` (condition, then, else blocks), arms end in `yield`, results as `phi` |
-| `loop … bound N … next v while c` | `OpLoopMerge` with a header block: `OpPhi` for the index and carries, `i + 1 < N && c` branches to the continue target or the merge | `loop` with a body block, `phi`s for the index and carries, the `i + 1 < N && c` test choosing `continue` or `break` (Shokado's loops carry no trip count, so the bound is that explicit test) |
-| `add sub mul div rem min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpSDiv`/`OpUDiv`, `OpUMod`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `urem`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
+| `loop … bound N … next v while c` | `OpLoopMerge` and `OpPhi` for the index and carries in the header. The continue block tests `i + 1 < N && c` and branches to the header or the merge. | `loop` with a body block, `phi`s for the index and carries, the `i + 1 < N && c` test choosing `continue` or `break` (Shokado's loops carry no trip count, so the bound is that explicit test) |
+| `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
+| `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). | `urem` |
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
-| `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` | `select`, `fclamp`/`iclamp`/`uclamp` |
+| `select`, `clamp` | `OpSelect`, typed `GLSL.std.450` max then min, as in §3 | `select`, `fclamp`/`iclamp`/`uclamp` |
 | `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` | `convert`, `construct`, `extract`, `insert` |
 | `call` | inlined (no `OpFunctionCall` in the output) | inline in PIR before lowering. Shokado's inliner can decline a call |
 | entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` | a stage entry (`Vertex`, `Fragment`, `Compute`) with bound inputs and outputs; builtins `position` and friends (`ir_builtin.inl`) |
 | push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member | an immediate (`SKDIRImmediate {offset, type}`; Bento's `[[immediate]]`), layout `Std430` |
+
+GPU `clamp` computes `min(max(x, lo), hi)` even when one lane has `lo > hi`. The combined clamp instructions
+43–45 of [GLSL.std.450](https://registry.khronos.org/SPIR-V/specs/unified1/GLSL.std.450.html) give poison in that case.
 
 The [builder probe](../design/shokado/bridge.c) binds vertex index through `SKD_IR_CONTEXT_VERTEXID` and
 global invocation ID through `SKD_IR_CONTEXT_DISPATCHTHREADID`. Its three optimized fixtures have version word
@@ -188,7 +197,10 @@ The fragment entry returns the colour at location 0. See also `design/probes-spe
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
 clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
 push block of `spec/vectors/layout/push-draw`. `control.pir` exercises an `if` with merged results inside a counted loop,
-an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. `fixtures/refuse/*.pir`
+an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. In `stripes.pir`, adjacent
+fragments take different exits from a two-carry loop in a twice-inlined helper. Each arm yields both the amount
+to add and the next step. `gpu/stripes-readback` checks both
+results in the colour attachment after validation with `spirv-val`. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 
 Laws: `pir/shape`, `pir/control` (parse, verify, print, and the printed text equals the fixture with its comment lines
@@ -202,4 +214,4 @@ tick over a stick trace).
 
 ## Vectors
 
-The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir` and `fixtures/refuse/*.pir`, one law each.
+The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/stripes.pir` and `fixtures/refuse/*.pir`, one law each.

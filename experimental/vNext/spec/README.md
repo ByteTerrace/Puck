@@ -12,6 +12,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 |---|---|
 | [abi.md](abi.md) | the Puck ABI per ISA, the calling-convention table and generated thunks, the HostTable v1, gates, safe points, data-import cells |
 | [image.md](image.md) | PKM, mapped bindings, the two-phase map, refusals, unwind, retirement, ahead-of-time linking (a door) |
+| [executables.md](executables.md) | the stub's `ExecutableImage`, what the ELF64 and PE32+ writers make of it (symbols and call frames included), their `EXE` refusals |
 | [pir.md](pir.md) | PIR's meaning; the records and text form in `bootstrap/Pir` are the definition; its lowering to SPIR-V: Shokado was evaluated and our own emitter kept ([report](../design/shokado/report.md)) |
 | [layout.md](layout.md) | sizes and alignment, the layout descriptor, field identity by name with `from` lineage, pools and handles, the state hash, present slots |
 | [plan.md](plan.md) | `build_key`, the interface hash, the plan's bytes, a tick's steps, migration programs, what compose refuses |
@@ -38,7 +39,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
   byte: `PUCKPKM 01`, `PUCKPLN 01`, `PUCKLAY 01`, `PUCKFRM 01`.
 - **Refusals** have a code (three letters for the file, two digits) and a text that states the problem and its fix.
   Prefixes: `ABI` abi, `PKM` image, `PIR` pir, `LAY` layout, `PLN` plan, `INP` input, `FIX` arithmetic, `FRM` frame,
-  `BUD` budget, `REL` release, `CHN` channel. The language's own diagnostics (one letter, three digits) are `lang.md`'s.
+  `BUD` budget, `REL` release, `CHN` channel, `EXE` executables. The language's own diagnostics (one letter, three digits) are `lang.md`'s.
 - **Standards reused**, cited where used: SHA-256 (FIPS 180-4), signatures (`release.md`), HTTP/1.1 (RFC 9110, 9112), `Prefer`
   (RFC 7240), `immutable` (RFC 8246), the System V AMD64 psABI, Microsoft's x64 calling convention and unwind data, PE/COFF,
   ELF, std430 (Vulkan's layout rules), Vulkan 1.3 with synchronization2, SPIR-V 1.6, IEEE 754 roundTiesToEven, PCG32

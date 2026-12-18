@@ -1,0 +1,164 @@
+using Puck.Pir;
+
+namespace Puck.SpirV;
+
+/// <summary>
+/// Writes a checked <see cref="Cfg"/> as a SPIR-V 1.6 module for Vulkan 1.3 (spec/frame.md §2): <c>Shader</c>,
+/// <c>Logical</c> addressing, <c>GLSL450</c> memory model, one entry point <c>main</c> whose interface lists every global
+/// variable it references, push constants included; the push block a <c>Block</c>-decorated struct with the
+/// descriptor's <c>Offset</c> per member in a <c>PushConstant</c> variable (§3).
+/// </summary>
+sealed class Emitter {
+    // SPIR-V enumerants (SPIR-V 1.6 §3): storage classes, decorations, built-ins, execution models and modes.
+    const uint Input = 1, Output = 3, PushConstant = 9, BlockDecoration = 2, BuiltIn = 11, Location = 30, Offset = 35, Flat = 14;
+
+    readonly Assembler asm = new();
+    readonly Dictionary<Val, uint> ids = [];
+    readonly Dictionary<Block, uint> labels = [];
+    uint glsl;
+
+    public static byte[] Emit(Cfg cfg, EntryInterface iface) => new Emitter().Write(cfg, iface);
+
+    uint Type(PType t) {
+        var scalar = t.Kind switch {
+            Kind.Bool => asm.TypeBool(),
+            Kind.I32 => asm.TypeInt(32, true),
+            Kind.U32 => asm.TypeInt(32, false),
+            Kind.F32 => asm.TypeFloat(32),
+            _ => throw new BackEndDefect($"{t} reached emission; lowering refuses types outside the subset"),
+        };
+        return t.IsVector ? asm.TypeVector(scalar, (uint)t.Lanes) : scalar;
+    }
+
+    uint Ref(Val v) {
+        if (v.IsConstant) {
+            var scalar = v.Type.Element;
+            uint Lane(ulong bits) => scalar.Kind == Kind.Bool ? asm.ConstantBool(Type(scalar), bits != 0) : asm.Constant(Type(scalar), (uint)bits);
+            return v.Type.IsVector ? asm.ConstantComposite(Type(v.Type), [.. v.Lanes!.Select(Lane)]) : Lane(v.Lanes![0]);
+        }
+        if (!ids.TryGetValue(v, out var id)) {
+            id = asm.Id();
+            ids[v] = id;
+        }
+        return id;
+    }
+
+    uint Label(Block b) {
+        if (!labels.TryGetValue(b, out var id)) {
+            id = asm.Id();
+            labels[b] = id;
+        }
+        return id;
+    }
+
+    static (uint Model, string Name) Model(Stage s) => s switch {
+        Stage.Vertex => (0, "vertex"),
+        Stage.Fragment => (4, "fragment"),
+        Stage.Compute => (5, "compute"),
+        _ => throw new BackEndDefect("only stage entries are emitted"),
+    };
+
+    static uint BuiltInOf(string name) => name switch {
+        "position" => 0,
+        "frag_coord" => 15,
+        "vertex_index" => 42,
+        "instance_index" => 43,
+        "global_id" => 28,
+        "local_id" => 27,
+        "group_id" => 26,
+        _ => throw new BackEndDefect($"no SPIR-V built-in for @{name}"),
+    };
+
+    uint Interface(Binding b, PType t, uint storage, bool flat) {
+        var v = asm.Variable(asm.TypePointer(storage, Type(t)), storage);
+        if (b.Location >= 0) {
+            asm.Decorate(v, Location, (uint)b.Location);
+            if (flat) {
+                asm.Decorate(v, Flat);
+            }
+        } else {
+            asm.Decorate(v, BuiltIn, BuiltInOf(b.Builtin));
+        }
+        return v;
+    }
+
+    byte[] Write(Cfg cfg, EntryInterface iface) {
+        asm.Capability(1);                      // Shader
+        asm.MemoryModel(0, 1);                  // Logical GLSL450
+        var inputs = iface.Inputs.Select(x => Interface(x.Binding, x.Type, Input, iface.Stage == Stage.Fragment && !x.Type.IsFloat)).ToList();
+        var outputs = iface.Outputs.Select(x => Interface(x.Binding, x.Type, Output, false)).ToList();
+        uint pushVar = 0, pushStruct = 0;
+        if (iface.Push is { } p) {
+            pushStruct = asm.TypeStruct([.. p.Members.Select(m => Type(m.Type))]);
+            asm.Decorate(pushStruct, BlockDecoration);
+            for (var i = 0; i < p.Members.Count; i++) {
+                asm.MemberDecorate(pushStruct, (uint)i, Offset, (uint)p.Members[i].Offset);
+            }
+            pushVar = asm.Variable(asm.TypePointer(PushConstant, pushStruct), PushConstant);
+        }
+        var main = asm.Id();
+        var (model, _) = Model(iface.Stage);
+        asm.EntryPoint(model, main, "main", [.. inputs, .. outputs, .. pushVar == 0 ? [] : new[] { pushVar }]);
+        if (iface.Stage == Stage.Fragment) {
+            asm.ExecutionMode(main, 7);         // OriginUpperLeft
+        } else if (iface.Stage == Stage.Compute) {
+            asm.ExecutionMode(main, 17, [.. iface.LocalSize.Select(n => (uint)n)]);   // LocalSize
+        }
+        var voidType = asm.TypeVoid();
+        asm.Code(Ops.Function, voidType, main, 0, asm.TypeFunction(voidType));
+        foreach (var b in cfg.ReversePostorder()) {
+            asm.Code(Ops.Label, Label(b));
+            foreach (var phi in b.Phis) {
+                asm.Code(Ops.Phi, [Type(phi.Result.Type), Ref(phi.Result), .. phi.Incoming.SelectMany(x => new[] { Ref(x.Value), Label(x.From) })]);
+            }
+            foreach (var n in b.Body) {
+                switch (n) {
+                    case Compute c:
+                        asm.Code(c.Op, [Type(c.Out.Type), Ref(c.Out), .. c.Args.Select(Ref), .. c.Literals]);
+                        break;
+                    case Glsl g:
+                        if (glsl == 0) {
+                            glsl = asm.Import("GLSL.std.450");
+                        }
+                        asm.Code(Ops.ExtInst, [Type(g.Out.Type), Ref(g.Out), glsl, g.Instruction, .. g.Args.Select(Ref)]);
+                        break;
+                    case LoadInput l:
+                        asm.Code(Ops.Load, Type(l.Out.Type), Ref(l.Out), inputs[l.Input]);
+                        break;
+                    case LoadPush l: {
+                        var member = asm.Constant(asm.TypeInt(32, true), (uint)l.Member);
+                        var at = asm.Result(Ops.AccessChain, asm.TypePointer(PushConstant, Type(l.Out.Type)), pushVar, member);
+                        asm.Code(Ops.Load, Type(l.Out.Type), Ref(l.Out), at);
+                        break;
+                    }
+                    case StoreOutput s:
+                        asm.Code(Ops.Store, outputs[s.Output], Ref(s.Value));
+                        break;
+                    default:
+                        throw new BackEndDefect($"no emission for {n.GetType().Name}");
+                }
+            }
+            switch (b.Merge) {
+                case SelectionMerge s:
+                    asm.Code(Ops.SelectionMerge, Label(s.Block), 0);
+                    break;
+                case LoopMerge l:
+                    asm.Code(Ops.LoopMerge, Label(l.Block), Label(l.Continue), 0);
+                    break;
+            }
+            switch (b.Exit) {
+                case Jump j:
+                    asm.Code(Ops.Branch, Label(j.To));
+                    break;
+                case Branch br:
+                    asm.Code(Ops.BranchConditional, Ref(br.Condition), Label(br.True), Label(br.False));
+                    break;
+                case Ret:
+                    asm.Code(Ops.Return);
+                    break;
+            }
+        }
+        asm.Code(Ops.FunctionEnd);
+        return asm.Bytes();
+    }
+}
