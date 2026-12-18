@@ -47,8 +47,8 @@ Every SPIR-V module the compiler emits is:
   `docs/upstream/nvidia-vulkan-spirv-defects.md`).
 - Free of `OpSRem` and `OpSMod` (signed remainder is wrong on NVIDIA for negative operands); an unsigned remainder is
   used where the operands are proved non-negative, and the language refuses the rest.
-- Free of dynamically indexed `Function`-storage arrays (they spill to local memory); a local table is indexed by
-  constants only.
+- Free of dynamically indexed `Function`-storage arrays (they spill to local memory). Each array index must be an
+  in-range constant, including for an array inside a struct or reached through successive access chains.
 - Free of undefined behaviour the compiler can see: division by a value not proved non-zero, `OpSDiv` of `MIN / -1`,
   shifts by a count not proved in `[0, 31]`, an index not proved in range (the compiler emits a guard where it cannot
   prove one), reads of undefined values.

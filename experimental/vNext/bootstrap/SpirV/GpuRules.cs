@@ -24,7 +24,7 @@ public static class GpuRules {
         new("no-signed-remainder", "spec/frame.md §2 and choice 17", "prove the operands non-negative and use unsigned remainder"),
         new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "use a non-zero constant divisor, excluding signed -1"),
         new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "use a constant shift count from 0 to 31"),
-        new("no-dynamic-local-array", "spec/frame.md §2", "index Function-storage arrays with constants"),
+        new("no-dynamic-local-array", "spec/frame.md §2", "index Function-storage arrays with in-range constants"),
         new("interface-complete", "SPIR-V 1.4+ OpEntryPoint and spec/frame.md §2", "list every referenced global in the entry interface"),
         new("stage-legal", "Ops.Table execution models", "emit instructions legal for this stage"),
     ];
@@ -170,6 +170,9 @@ public static class GpuRules {
                             break;
                         }
                         if (insts[decl].Info.Code == Ops.TypeArray) {
+                            if (!constants.TryGetValue(aggregate[2], out var length) || length.Length != 1 || value[0] >= length[0]) {
+                                Fail("no-dynamic-local-array", $"{info.Name} at word {at} cannot prove index {value[0]} below the length of local array %{type}");
+                            }
                             type = aggregate[1];
                         } else if (value[0] < aggregate.Length - 1) {
                             type = aggregate[1 + (int)value[0]];
