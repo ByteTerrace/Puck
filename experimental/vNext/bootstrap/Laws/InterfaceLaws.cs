@@ -74,67 +74,43 @@ public static unsafe class InterfaceLaws {
         Assert.True(linux.Interface.Exports.All(e => e.Operations == 12 && e.Stack == 17), "the hash holds the declared ceilings (2^12 operations, 2^17 bytes of stack), never a measured cost");
     }
 
-    /// <summary>The importer's image bound to each implementation by the seal phase's checks, then run.</summary>
+    /// <summary>
+    /// The importer's image bound to each implementation as the stub binds a plan (spec/image.md §5: the binding check,
+    /// PKM22 and PKM23 among it, then two phases), and run through it with a HostTable whose now_ns is a Puck function.
+    /// </summary>
     [Law("interfaces/binds")]
     public static void Binds() {
-        foreach (var impl in new[] { Linux, Other }) {
+        var table = stackalloc byte[HostTable.Size];
+        foreach (var (impl, name, expected) in new[] { (Linux, "LinuxClock", 2000UL), (Other, "OtherClock", 16001UL) }) {
             var c = Good(Declared, impl, Importer);
-            var clock = c.Modules.Values.Single(m => m.Implements == "Clock").Code!;
-            var timer = c.Modules["Timer"].Code!;
-            var bases = new List<(nint, nuint)>();
-            nint Map(Pkm image, Func<int, nint> slot) {
-                var size = (nuint)image.Extent;
-                var at = Native.Memory.Allocate(size);
-                image.Text.CopyTo(new Span<byte>((void*)at, image.Text.Length));
-                image.Const.CopyTo(new Span<byte>((void*)(at + (nint)image.ConstRva), image.Const.Length));
-                for (var s = 0; s < image.Imports.Count; s++) {
-                    *(nint*)(at + (nint)image.BindingRva + (8 * s)) = slot(s);
-                }
-                Native.Memory.Protect(at, image.ConstRva, true);
-                if (size > image.ConstRva) {
-                    Native.Memory.Protect(at + (nint)image.ConstRva, size - image.ConstRva, false);
-                }
-                bases.Add((at, size));
-                return at;
-            }
-            try {
-                var clockBase = Map(clock, _ => 0);
-                var timerBase = Map(timer, s => {
-                    var i = timer.Imports[s];
-                    Assert.Equal(clock.Interface, i.Interface, $"import {s}'s interface against its target's (PKM22)");
-                    Assert.Equal(clock.Exports[(int)i.Ordinal].Signature, i.Signature, $"import {s}'s signature against export {i.Ordinal}'s (PKM23)");
-                    return clockBase + (nint)clock.Exports[(int)i.Ordinal].Offset;
-                });
-                using var host = new HostTableBlock();
-                var r = (ulong)Native.Call(Enter.Value.Entry("one"), [timerBase + (nint)timer.Exports[0].Offset, host.Base]);
-                Assert.True(r > 0 && r % 2 == (impl == Other ? 1UL : 0UL), $"twice() through {(impl == Linux ? "LinuxClock" : "OtherClock")} gave {r}");
-            } finally {
-                foreach (var (b, s) in bases) {
-                    Native.Memory.Free(b, s);
-                }
-            }
+            var clock = c.Modules[name];
+            var timer = c.Modules["Timer"];
+            var plan = Plans.Slice with { Code = new CodeEntry[] {
+                new(clock.Image, Seq<CodeSlot>.Empty),
+                new(timer.Image, timer.Code!.Imports.Select(i => new CodeSlot(0, i.Ordinal)).ToArray()),
+            } };
+            using var code = new ProductLaws.Mapping(plan, ProductLaws.Objects(c));
+            new Span<byte>(table, HostTable.Size).Clear();
+            HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>(table, 32));
+            *(nint*)(table + HostTable.Offset(1)) = Host.Value.Body("now");
+            Assert.Equal((long)expected, Host.Value.Call("enter", code.Export(1, 0), (nint)table), $"twice() through {name}");
         }
     }
 
-    static readonly Lazy<Native> Enter = new(() => Native.Load("""
-        module t
+    /// <summary>now_ns as the stub gives it, a Puck function (spec/abi.md §5), and a Puck caller to enter the export.</summary>
+    static readonly Lazy<Native> Host = new(() => Native.Load("""
+        module h
 
-        fn @one(%e: ptr, %h: ptr) -> (u64) effect node {
-          %r = callptr puck %e(%h) -> (u64)
+        fn @now() -> (u64) effect node {
+          %t = const u64 1000
+          return %t
+        }
+
+        fn @enter(%f: ptr, %h: ptr) -> (u64) effect node {
+          %r = callptr puck %f(%h) -> (u64)
           return %r
         }
-        """, ["one"]));
-
-    /// <summary>A HostTable with one entry, now_ns, as the node's would be.</summary>
-    sealed class HostTableBlock : IDisposable {
-        public nint Base { get; } = Native.Memory.Allocate(4096);
-        public HostTableBlock() {
-            HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>((void*)Base, 32));
-            *(nint*)(Base + HostTable.Offset(1)) = (nint)(delegate* unmanaged<ulong>)&Now;
-        }
-        [System.Runtime.InteropServices.UnmanagedCallersOnly] static ulong Now() => (ulong)System.Diagnostics.Stopwatch.GetTimestamp() | 1;
-        public void Dispose() => Native.Memory.Free(Base, 4096);
-    }
+        """, ["now", "enter"]));
 
     [Law("interfaces/refuse-missing")]
     public static void RefuseMissing() => Refused("N014", "an implementation without one of the interface's functions", Declared, Linux.Replace("export fn scaled(x: u64, by: u32) -> u64 { return wrap(x * u64(by)) }", "", StringComparison.Ordinal));
