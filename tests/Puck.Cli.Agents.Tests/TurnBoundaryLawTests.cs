@@ -106,6 +106,27 @@ public sealed class TurnBoundaryLawTests {
     }
 
     [Fact]
+    public async Task Later_legs_take_the_corrected_goal_and_reread_the_checkout_guidance() {
+        using var scratch = new ScratchStore();
+        var runs = Open(scratch: scratch);
+        var guidance = Path.Combine(path1: Directory.CreateDirectory(path: Path.Combine(path1: scratch.Worktree, path2: ".agents")).FullName, path2: "working-terms.md");
+        File.WriteAllText(path: guidance, contents: "earlier guidance");
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Worktree: scratch.Worktree, Id: "one", Prompt: "obsolete goal", Constraints: "old rule"), cancellationToken: Token));
+        StandInLauncher.End(store: scratch.Store, id: "one");
+        StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "continue", goal: "fixed goal", constraints: "new rule", cancellationToken: Token));
+        File.WriteAllText(path: guidance, contents: "latest guidance");
+        StandInLauncher.End(store: scratch.Store, id: "one");
+        StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        var input = AgentCli.Codex.TurnInput(prompt: File.ReadAllText(path: scratch.Store.PromptOf(id: "two", turn: 1)));
+        Assert.Contains("fixed goal", input);
+        Assert.Contains("latest guidance", input);
+        Assert.Contains("new rule", input);
+        Assert.DoesNotContain("obsolete goal", input);
+        Assert.DoesNotContain("earlier guidance", input);
+        Assert.DoesNotContain("old rule", input);
+    }
+
+    [Fact]
     public void Outcomes_have_distinct_exit_codes() {
         string[] reasons = ["ended", "converged", "max-legs", "stopped", "checks-failed", "failed"];
         var exits = reasons.Select(selector: reason => new AgentRelayResult(Id: "one", Reason: reason, Legs: ["one"], State: AgentRunState.Succeeded).ExitCode);

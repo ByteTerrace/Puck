@@ -67,10 +67,12 @@ public static class AgentSupervisor {
     /// <param name="turn">The turn.</param>
     /// <param name="clock">The clock the time limit, the summary and the end run on.</param>
     /// <returns>The CLI's exit code, or <see cref="CliExit.Failed"/> when it never ran.</returns>
-    public static async Task<int> RunAsync(AgentRunStore store, string id, int turn, TimeProvider clock) {
+    /// <param name="memory">The machine's commit reading, or the host observer by default.</param>
+    /// <param name="launcher">Launcher for any continuation or successor.</param>
+    public static async Task<int> RunAsync(AgentRunStore store, string id, int turn, TimeProvider clock, Func<(long Charge, long Limit)?>? memory = null, IAgentLauncher? launcher = null) {
         using var log = new StreamWriter(append: true, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), path: store.SupervisorLogOf(id: id, turn: turn)) { AutoFlush = true };
         if (!store.TryOwnLaunch(id: id, turn: turn, supervisor: true)) { return CliExit.Failed; }
-        var supervisor = new Supervision(clock: clock, id: id, log: log, store: store, turn: turn);
+        var supervisor = new Supervision(commit: (memory ?? HostMemory.CommitBytes), clock: clock, id: id, log: log, store: store, turn: turn);
         var end = await supervisor.RunAsync().ConfigureAwait(continueOnCapturedContext: false);
 
         if (end is null) { return CliExit.Failed; }
@@ -82,7 +84,7 @@ public static class AgentSupervisor {
         // Once the turn's job has ended what it left running, the run is settled: its changes are kept, and the next leg of
         // a relay asked of it takes the worktree over, or the request is held with why.
         try {
-            if (await new AgentRuns(clock: clock, store: store).CompleteAsync(id: id, turn: turn, end: end).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
+            if (await new AgentRuns(clock: clock, store: store, launcher: launcher).CompleteAsync(id: id, turn: turn, end: end).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
                 supervisor.Note(text: (relayed.Refused ? $"the relay could not start: {relayed.Refusal}" : $"relayed to {relayed.Status.Id}."));
             }
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)) {
@@ -93,7 +95,7 @@ public static class AgentSupervisor {
     }
 
     // One turn under supervision: its CLI, its streams, its summary and its end.
-    private sealed class Supervision(AgentRunStore store, string id, int turn, TimeProvider clock, StreamWriter log) {
+    private sealed class Supervision(AgentRunStore store, string id, int turn, TimeProvider clock, StreamWriter log, Func<(long Charge, long Limit)?> commit) {
         private readonly Lock m_lock = new();
         private readonly TaskCompletionSource<AgentEndRecord> m_stopped = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         private AgentTurnReading m_reading = AgentTurnReading.Empty;
@@ -136,7 +138,7 @@ public static class AgentSupervisor {
                 var publisher = PublishAsync(cancellationToken: publishing.Token);
 
                 try {
-                    while (HostMemory.CommitBytes() is { Limit: > 0 } memory && (memory.Charge >= (memory.Limit * 0.9))) {
+                    while (commit() is { Limit: > 0 } memory && (memory.Charge >= (memory.Limit * 0.9))) {
                         Activity(text: $"queued: {memory.Charge >> 20}/{memory.Limit >> 20} MiB committed");
                         await Task.Delay(delay: Publish, timeProvider: clock, cancellationToken: m_stop.Token).ConfigureAwait(continueOnCapturedContext: false);
                     }

@@ -192,6 +192,106 @@ public sealed class AgentSupervisorLawTests {
         Assert.Equal("parent", status.Owner);
     }
 
+    [Fact]
+    public async Task Pressure_queues_the_child_before_spawn_then_admits_on_a_fresh_reading() {
+        using var scratch = new ScratchStore();
+        var clock = new VirtualClock();
+        var store = scratch.Store;
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var run = scratch.Run(id: "child", created: clock.GetUtcNow()) with { Owner = "catalog", Extra = ["normal"] };
+        Assert.True(condition: store.TryCreate(run: run));
+        scratch.Claim(id: run.Id, turn: 1, at: clock.GetUtcNow());
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        var charge = 37L;
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
+            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            var task = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1, memory: () => (charge << 30, 38L << 30));
+            await clock.WhenArmedAsync(count: 2, dueTime: AgentSupervisor.Publish, ct: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            Assert.Null(@object: store.Process(id: run.Id, turn: 1));
+            Assert.Contains("queued", store.Summary(id: run.Id, turn: 1)!.Reading.Activity);
+            charge = 20;
+            clock.Advance(by: AgentSupervisor.Publish);
+            Assert.Equal(0, await task.WaitAsync(timeout: HangGuard, cancellationToken: Token));
+            Assert.NotNull(@object: store.Process(id: run.Id, turn: 1));
+        } finally {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+        }
+    }
+
+    private sealed class RetryLauncher : IAgentLauncher {
+        public bool Installed(AgentCli cli) => true;
+        public Task LaunchAsync(AgentRunRecord run, int turn) => Task.CompletedTask;
+    }
+
+    [Fact]
+    public async Task Three_failed_hand_off_checks_feed_back_twice_before_holding_the_plan() {
+        using var scratch = new ScratchStore();
+        using var checkout = new GitScratchCheckout();
+        checkout.Write(name: "file", text: "base");
+        var head = checkout.Commit(message: "base");
+        checkout.Write(name: "dirty", text: "forgotten");
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var store = scratch.Store;
+        var run = scratch.Run(id: "retry") with { Worktree = checkout.Root, BaseCommit = head, Extra = ["normal"] };
+        Assert.True(condition: store.TryCreate(run: run));
+        scratch.Claim(id: run.Id, turn: 1, session: "session");
+        var launcher = new RetryLauncher();
+        var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: launcher);
+        StandInLauncher.Status(answer: await runs.RelayAsync(id: run.Id, request: new AgentRelayRequest(Cli: "codex", Id: "next"), cancellationToken: Token));
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
+            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            for (var attempt = 1; attempt <= 3; attempt++) {
+                Assert.Equal(attempt, store.LastTurn(id: run.Id));
+                if (attempt > 1) { Assert.Contains("Uncommitted paths", File.ReadAllText(path: store.PromptOf(id: run.Id, turn: attempt))); }
+                await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: attempt, launcher: launcher).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            }
+            Assert.Equal(3, store.LastTurn(id: run.Id));
+            Assert.Equal(AgentHoldReason.ChecksFailed, store.RelayHold(id: run.Id)?.Reason);
+            Assert.Null(@object: store.Run(id: "next"));
+            Assert.Contains("Gave up", (await runs.StatusAsync(id: run.Id, cancellationToken: Token))!.Error);
+        } finally {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: path);
+        }
+    }
+
+    [Fact]
+    public async Task Stop_reaps_a_grandchild_after_its_launcher_exits_and_spares_an_unrelated_worker() {
+        if (!OperatingSystem.IsWindows() && !File.Exists(path: "/usr/bin/setsid")) { Assert.Skip(reason: "Requires Windows jobs or setsid."); }
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var run = scratch.Run(id: "orphan") with { Extra = ["orphan"] };
+        Assert.True(condition: store.TryCreate(run: run));
+        scratch.Claim(id: run.Id, turn: 1);
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        using var unrelated = Puck.Abstractions.ChildProcess.StartRedirected(fileName: fixture, arguments: ["stall"], workingDirectory: scratch.Worktree);
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+        bound.CancelAfter(delay: HangGuard);
+        Task<int>? task = null;
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
+            Assert.Equal(fixture, Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            task = AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: 1);
+            var ready = Path.Combine(path1: scratch.Worktree, path2: "ready");
+            while (!File.Exists(path: ready)) { await Task.Delay(millisecondsDelay: 25, cancellationToken: bound.Token); }
+            var pid = int.Parse(s: File.ReadAllText(path: Path.Combine(path1: scratch.Worktree, path2: "pid")), provider: System.Globalization.CultureInfo.InvariantCulture);
+            using var worker = System.Diagnostics.Process.GetProcessById(processId: pid);
+            Assert.False(condition: worker.HasExited);
+            var runs = new AgentRuns(store: store, clock: TimeProvider.System);
+            await runs.StopAsync(id: run.Id, cancellationToken: bound.Token);
+            await task.WaitAsync(cancellationToken: bound.Token);
+            await worker.WaitForExitAsync(cancellationToken: bound.Token);
+            Assert.False(condition: unrelated.HasExited);
+        } finally {
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
+            Kill(store: store, id: run.Id, turn: task);
+            if (!unrelated.HasExited) { unrelated.Kill(entireProcessTree: true); }
+        }
+    }
+
     private static void Kill(AgentRunStore store, string id, Task<int>? turn) {
         if ((turn is { IsCompleted: false }) && (store.Process(id: id, turn: 1) is { } started)) {
             try {
@@ -210,6 +310,11 @@ public sealed class AgentSupervisorLawTests {
             File.WriteAllText(contents: """
                 #!/bin/sh
                 for arg do
+                    if [ "$arg" = orphan ]; then
+                        read line
+                        sh -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > pid'
+                        touch ready
+                    fi
                     if [ "$arg" = finish ]; then echo '{"type":"result","subtype":"success","is_error":false}'; fi
                     if [ "$arg" = echo ]; then echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$(head -n 1 | od -An -v -tx1 | tr -d ' \n' | tr a-f A-F)\"}"; fi
                     if [ "$arg" = normal ]; then echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'; echo 'warning on stderr' >&2; exit 0; fi
@@ -226,11 +331,23 @@ public sealed class AgentSupervisorLawTests {
         var compilation = CSharpCompilation.Create(
             assemblyName: "fixture",
             options: new CSharpCompilationOptions(outputKind: OutputKind.ConsoleApplication),
-            references: [MetadataReference.CreateFromFile(path: runtime)],
+            references: [MetadataReference.CreateFromFile(path: runtime), MetadataReference.CreateFromFile(path: Path.Combine(path1: Path.GetDirectoryName(path: runtime)!, path2: "System.dll"))],
             syntaxTrees: [CSharpSyntaxTree.ParseText(text: """
                 class Program {
                     static void Main(string[] args) {
-                        if (args[args.Length - 1] == "normal") {
+                        var mode = args[args.Length - 1];
+                        if (mode == "orphan" || mode == "middle") {
+                            if (mode == "orphan") { System.Console.ReadLine(); }
+                            var start = new System.Diagnostics.ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, mode == "orphan" ? "middle" : "stall");
+                            start.UseShellExecute = false;
+                            start.CreateNoWindow = true;
+                            using (var child = System.Diagnostics.Process.Start(start)) {
+                                if (mode == "middle") { System.IO.File.WriteAllText("pid", child.Id.ToString()); return; }
+                                child.WaitForExit();
+                                System.IO.File.WriteAllText("ready", "ready");
+                            }
+                        }
+                        if (mode == "normal") {
                             System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"done\"}");
                             System.Console.Error.WriteLine("warning on stderr");
                             return;
