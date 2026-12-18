@@ -16,7 +16,7 @@ var file = Path.Combine(folder.FullName, "slice.puck");
 var source = File.Exists(file) ? File.ReadAllText(file) : "";
 var errors = new Parser(args[0][0], name[1] - '0', source).Check();
 if (args.Length == 3) {
-    // The runner supplies a separate path per trial, outside the author's folder.
+    // Append inside the writable trial folder so sandboxed authors get the same transcript.
     var attempt = new { form = args[0], task = name, folder = folder.FullName, source, errors };
     File.AppendAllText(args[2], JsonSerializer.Serialize(attempt) + "\n");
 }

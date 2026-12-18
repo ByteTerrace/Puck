@@ -61,6 +61,28 @@ foreach ($form in 'a','b','c') {
     $sample = $lift.Replace('Lift','Mover').Replace('lever','stick').Replace('stride','step').
         Replace('Hall','Zone').Replace('height','x').Replace('offset','y')
     Test-Snapshot $form 1 $sample 'page with other names, state can be left unchanged'
+    if ($IsWindows) {
+        # A fixture made from the page exercises exactly the command the author will see.
+        $work = & "$PSScriptRoot/stage.ps1" $form (Join-Path $temp "fixture $form")
+        if ((Get-ChildItem -Force -LiteralPath $work).Count -ne 3) { throw "unexpected fixture files" }
+        Push-Location -LiteralPath $work
+        try {
+            [void][IO.Directory]::CreateDirectory("$work/T1")
+            [IO.File]::WriteAllText("$work/T1/slice.puck", $sample.Replace('Mover','Unknown'))
+            $bad = @(.\check.cmd T1)
+            if ($LASTEXITCODE -ne 1 -or !$bad.Count) { throw "$form wrapper accepted typo" }
+            [IO.File]::WriteAllText("$work/T1/slice.puck", $sample)
+            $good = .\check.cmd T1
+            $log = @(Get-Content attempts.jsonl | ForEach-Object { ConvertFrom-Json -InputObject $_ })
+            if ($LASTEXITCODE -ne 0 -or $good -cne 'ok' -or $log.Count -ne 2 -or
+                $log[0].errors.Count -ne $bad.Count -or $log[1].errors.Count -ne 0 -or
+                $log[1].source -cne $sample -or $log[1].task -cne 'T1' -or $log[1].form -cne $form) {
+                throw "bad command or transcript for $form"
+            }
+        } finally {
+            Pop-Location
+        }
+    }
     $worlds = $blocks[2].Groups[1].Value.Replace('Lift','Mover').Replace('lever','stick').
         Replace('Pilot','Player').Replace('Hall','Zone').Replace('drive','intent').Replace('link','visitor')
     $peer = $examples[6].Substring(0, $examples[6].IndexOf('world Player')) + $worlds
