@@ -1,0 +1,4 @@
+meaning: a stub for platform xbox, which v1 does not have (and which sorts after linux)
+defect: a stub for platform xbox, which v1 does not have (and which sorts after linux)
+expect: refuse REL07
+in.kind: manifest

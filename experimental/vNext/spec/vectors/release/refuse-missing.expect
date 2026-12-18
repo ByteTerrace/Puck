@@ -1,0 +1,4 @@
+meaning: the signature line is missing
+defect: the signature line is missing
+expect: refuse REL02
+in.kind: manifest
