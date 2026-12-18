@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.RegularExpressions;
 using System.Xml.Linq;
+using NuGet.Versioning;
 using Puck.Cli.Locks;
 
 namespace Puck.Cli.Deps;
@@ -30,7 +31,7 @@ public static partial class NuGetDependencies {
         var resolved = new SortedDictionary<string, SortedSet<string>>(comparer: StringComparer.OrdinalIgnoreCase);
 
         foreach (var (id, _, version) in lockTexts.SelectMany(selector: LockPins.Resolved)) {
-            if (!resolved.TryGetValue(key: id, value: out var versions)) { resolved[id] = (versions = DependencyVersion.NewSet()); }
+            if (!resolved.TryGetValue(key: id, value: out var versions)) { resolved[id] = (versions = DependencyVersions.NewSet()); }
             versions.Add(item: version);
         }
 
@@ -39,7 +40,7 @@ public static partial class NuGetDependencies {
     private static string[] LockPaths(string repositoryRoot) => [.. LockFiles.Projects(repositoryRoot: repositoryRoot).Select(selector: static project => Path.Combine(path1: Path.GetDirectoryName(path: project)!, path2: LockFiles.FileName))];
     // The version a floor or file-app pin moves to: the newest stable one of its major, or of any major under --major, and
     // only when it is newer. A newer stable version of another major is a hold, reported beside the move.
-    internal static async Task<DependencyVersion?> FloorTargetAsync(DependencyContext context, string ecosystem, string id, DependencyVersion current, string holdReason) {
+    internal static async Task<NuGetVersion?> FloorTargetAsync(DependencyContext context, string ecosystem, string id, NuGetVersion current, string holdReason) {
         var target = await context.Feed.LatestStableAsync(
             admits: candidate => (context.Major || (candidate.Major == current.Major)),
             cancellationToken: context.CancellationToken,
@@ -50,11 +51,11 @@ public static partial class NuGetDependencies {
         await HoldNewerMajorAsync(context: context, current: (moved ?? current), ecosystem: ecosystem, id: id, reason: holdReason).ConfigureAwait(continueOnCapturedContext: false);
         return moved;
     }
-    private static async Task HoldNewerMajorAsync(DependencyContext context, string ecosystem, string id, DependencyVersion current, string reason) {
+    private static async Task HoldNewerMajorAsync(DependencyContext context, string ecosystem, string id, NuGetVersion current, string reason) {
         var latest = await context.Feed.LatestStableAsync(admits: null, cancellationToken: context.CancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
         if ((latest is not null) && (latest.CompareTo(other: current) > 0)) {
-            context.Report.Add(hold: new DependencyHold(Available: latest.Text, Current: current.Text, Ecosystem: ecosystem, Name: id, Reason: reason));
+            context.Report.Add(hold: new DependencyHold(Available: latest.ToString(), Current: current.ToString(), Ecosystem: ecosystem, Name: id, Reason: reason));
         }
     }
     private static async Task UpdateProjectDeclarationsAsync(DependencyContext context, IReadOnlyList<string> projects) {
@@ -90,23 +91,23 @@ public static partial class NuGetDependencies {
     private static async Task<string?> DecideAsync(DependencyContext context, string id, string spec) {
         if (FloatingRange().Match(input: spec) is { Success: true } floating) {
             // An open range already floats to the newest package; only a bounded one can sit below it.
-            if (!floating.Groups["upper"].Success || !DependencyVersion.TryParse(text: floating.Groups["upper"].Value, version: out var upper)) { return null; }
+            if (!floating.Groups["upper"].Success || !DependencyVersions.TryParse(text: floating.Groups["upper"].Value, version: out var upper)) { return null; }
             var latest = await context.Feed.LatestStableAsync(admits: null, cancellationToken: context.CancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
 
             if ((latest is null) || (latest.CompareTo(other: upper) < 0)) { return null; }
             if (context.Major && !floating.Groups["prefix"].Value.Contains(value: '.')) { return string.Create(provider: CultureInfo.InvariantCulture, handler: $"[{latest.Major}.*,{latest.Major + 1}.0)"); }
-            context.Report.Add(hold: new DependencyHold(Available: latest.Text, Current: spec, Ecosystem: Ecosystem, Name: id, Reason: $"the range excludes {upper.Text} and above"));
+            context.Report.Add(hold: new DependencyHold(Available: latest.ToString(), Current: spec, Ecosystem: Ecosystem, Name: id, Reason: $"the range excludes {upper.ToString()} and above"));
             return null;
         }
         if (ExactPin().Match(input: spec) is { Success: true } pin) {
-            if (DependencyVersion.TryParse(text: pin.Groups["version"].Value, version: out var pinned)) {
+            if (DependencyVersions.TryParse(text: pin.Groups["version"].Value, version: out var pinned)) {
                 await HoldNewerMajorAsync(context: context, current: pinned, ecosystem: Ecosystem, id: id, reason: "an exact pin is a deliberate hold; its project moves it").ConfigureAwait(continueOnCapturedContext: false);
             }
             return null;
         }
-        if (!DependencyVersion.TryParse(text: spec, version: out var floor) || spec.Contains(value: '*')) { return null; }
+        if (!DependencyVersions.TryParse(text: spec, version: out var floor) || spec.Contains(value: '*')) { return null; }
 
-        return (await FloorTargetAsync(context: context, current: floor, ecosystem: Ecosystem, holdReason: "a plain version stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false))?.Text;
+        return (await FloorTargetAsync(context: context, current: floor, ecosystem: Ecosystem, holdReason: "a plain version stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false))?.ToString();
     }
     private static async Task UpdateFileAppDirectivesAsync(DependencyContext context) {
         if (!CliGit.TryListFiles(paths: out var paths, reason: out var reason, repository: context.RepositoryRoot)) { throw new InvalidOperationException(message: $"git could not list the repository's files: {reason}"); }
@@ -124,11 +125,11 @@ public static partial class NuGetDependencies {
 
             foreach (Match match in PackageDirective().Matches(input: text)) {
                 var version = match.Groups["version"];
-                if (!DependencyVersion.TryParse(text: version.Value, version: out var current)) { continue; }
+                if (!DependencyVersions.TryParse(text: version.Value, version: out var current)) { continue; }
                 var id = match.Groups["id"].Value;
 
                 if (await FloorTargetAsync(context: context, current: current, ecosystem: Ecosystem, holdReason: "a file-based app's pin stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } target) { continue; }
-                moves.Add(item: (version, new DependencyMove(Ecosystem: Ecosystem, From: current.Text, Name: $"{id} ({relative})", To: target.Text)));
+                moves.Add(item: (version, new DependencyMove(Ecosystem: Ecosystem, From: current.ToString(), Name: $"{id} ({relative})", To: target.ToString())));
             }
             if (moves.Count == 0) { continue; }
 

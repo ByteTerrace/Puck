@@ -121,6 +121,22 @@ public sealed partial class SdfWorldPipelines : IDisposable {
 
         return [.. SdfWorldTables.PipelineLayouts.Leased.OrderBy(keySelector: static kernel => !IsTableKernel(kernel: kernel)).ThenByDescending(keySelector: kernel => kernels[kernel].Length)];
     }
+    /// <summary>Gets how many of the set's pipelines are built, of how many it leases: how far a cold driver's
+    /// translation has come. Reads each lease without waiting and allocates nothing.</summary>
+    public (int Built, int Total) Progress {
+        get {
+            var built = 0;
+            var total = 0;
+
+            foreach (var slot in m_slots) {
+                if (slot is null) { continue; }
+                total++;
+                if (slot.Lease.Current is not null) { built++; }
+            }
+
+            return (built, total);
+        }
+    }
     /// <summary>Describes how far the set's builds have come as a clause: <c>building (8 of 10 pipelines
     /// created; waiting on sdf-mesh-bake, sdf-world-views)</c>, naming the pipelines not yet built in
     /// <see cref="SdfKernel"/> order, and then any refused (<see cref="IsBuilt"/>): <c>refused sdf-world-views</c>.</summary>

@@ -455,7 +455,10 @@ public sealed partial class SdfMeshPathBake {
         if (!group.Follows(leader: leader)) { return; }
         group.Leader = null;
         if (leader.CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
+            // A leader the host refused room for leaves its followers waiting for the same room, each for its own rung.
+            group.Room = leader.Room;
             CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);
+            if (group.Room.Refused) { AwaitRefusedRoom(group); }
             return;
         }
         // Renumbering the mesh for the follower's materials copies arrays as large as the mesh, so it runs on the
@@ -502,7 +505,10 @@ public sealed partial class SdfMeshPathBake {
         group.Joined = null;
         group.Waiter = null;
         if (!taken && share?.Outcome is SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
+            // A share whose leader the host refused room for leaves each waiter waiting for the same room.
+            group.Room = share.Room;
             CompleteDraw(group, share.Outcome, reason: $"shared bake: {share.Outcome}");
+            if (group.Room.Refused) { AwaitRefusedRoom(group); }
             return;
         }
         var empty = (!taken && Library.HoldsEmpty(geometry: group.Sealed, identity: group.Identity));
@@ -639,6 +645,8 @@ public sealed partial class SdfMeshPathBake {
             m_parked.Clear();
             DropWaitingStages();
             m_drawRetries.Clear();
+            m_roomWaits.Clear();
+            m_roomArrivals = 0;
             m_reloads.Clear();
             if (m_detail is { } grant) { Volatile.Write(ref grant.HostCopyRequest, 0L); }
             // Pool work still reading the program holds a claim of its own (ClaimProgram).
@@ -909,6 +917,7 @@ public sealed partial class SdfMeshPathBake {
         if (!LandsAhead) { return; }
         request = Math.Max(request, ResumeStages());
         if (m_detail is { } grant) { ObserveCopies(grant, request); }
+        ResumeRoomWaits();
         var started = 0;
         for (var at = m_drawRetries.Count - 1; at >= 0 && started < SdfMeshTier.FirstsPerFrame; at--) {
             var (group, due, tier) = m_drawRetries[at];
@@ -919,6 +928,8 @@ public sealed partial class SdfMeshPathBake {
             if (!listed) { continue; }
             if (Retier(frame, group.Index, group, tier, delta: 0L, retry: true) != TierStart.None) {
                 started++;
+            } else if (group.Room.Refused) {
+                // A slot no instance rides any more plans nothing (TierDecline.NoPlan): the next program drops the group.
             } else if (!group.Failed) {
                 group.SetDraw(DrawChange.RefusePlacement);
             } else if (group.Replaces is not { DrawsOwn: true, Shown: not null }) {
@@ -959,6 +970,20 @@ public sealed partial class SdfMeshPathBake {
         if (group.PlacementRefused || group.RetryPending || !group.Done) { return; }
         group.RefusedFrames = state == AheadState.Refused ? group.RefusedFrames + 1 : 0;
         if (group.RefusedFrames < MostAheadFrames) { return; }
+        // Even a coarser product needs the same minimum staging word. Keep an arrival
+        // named for the region to land in place. A standing predecessor can take the
+        // draws back, but its replacement must be requested again when staging fits.
+        var staging = tables.MeshStore.HostLandingRequest;
+        if (LandsAhead && staging > 0 && group.Mesh is { } mesh &&
+            AnyPiece(mesh, tables, static (region, piece) => region.MeshStore.WaitsForStaging(piece))) {
+            group.Room = new(staging, group.Tier, SdfHostRequest.Landing);
+            NoteRoomRefusal(group, "host refused mesh staging");
+            group.SetDraw(DrawChange.RefusePlacement);
+            if (group.Replaces is not { DrawsOwn: true, Shown: { } prior } || PlacementOf(tables, prior) != AheadState.Stands) {
+                AwaitRoom(group, group.Room, RoomResume.Landing);
+            }
+            return;
+        }
         if (LandsAhead && group.Tier < group.CoarsestTier && !(group.Replaces is { DrawsOwn: true, Shown: { } previous } &&
             PlacementOf(tables, previous) == AheadState.Stands)) {
             QueueDrawRetry(group, m_preparedFrames);
@@ -1276,7 +1301,7 @@ public sealed partial class SdfMeshPathBake {
         using (EnterGate(site: BakeGate.Read)) {
             var start = m_bakeStarted;
             var groups = m_groups.Count;
-            int landed = 0, resident = 0, failed = 0, refused = 0, near = 0, nearLanded = 0, nearResident = 0;
+            int landed = 0, resident = 0, failed = 0, refused = 0, roomRefused = 0, near = 0, nearLanded = 0, nearResident = 0;
             long lastLanded = 0, lastResident = 0, nearLastLanded = 0, nearLastResident = 0;
             var vertexBytes = 0L;
             Span<long> levelBytes = stackalloc long[(1 + SdfMeshCollapse.CellShares.Length)];
@@ -1300,6 +1325,8 @@ public sealed partial class SdfMeshPathBake {
 
                 near += (isNear ? 1 : 0);
                 if (group.Failed) { failed++; continue; }
+                // A product the host refused room for waits for that room (AwaitRoom): it is no refusal of the shape's.
+                if ((group.CpuOutcome == SdfProductOutcome.ShapeRefused) && group.Room.Refused) { roomRefused++; continue; }
                 if (group.CpuOutcome == SdfProductOutcome.ShapeRefused || group.PlacementRefused) { refused++; continue; }
                 if (group.Mesh is { } tiered) { tierTriangles[(group.Replaces ?? group).Tier] += tiered.TriangleCount; }
                 if (group.LandedAt != 0) {
@@ -1348,7 +1375,7 @@ public sealed partial class SdfMeshPathBake {
             var line = new StringBuilder();
             var loadSpan = (((m_loadFirst != 0) && (m_loadLast != 0)) ? Stopwatch.GetElapsedTime(endingTimestamp: m_loadLast, startingTimestamp: m_loadFirst).TotalSeconds : 0d);
 
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} residency-id={ResidencyId} content={content.Value:x16} sketch={string.Join(separator: '.', values: sketch.Values.ToArray().Select(selector: static value => value.ToString(format: "x16", provider: CultureInfo.InvariantCulture)))} demand-points={Demand.Count} groups={groups} landed={landed} resident={resident} failed={failed} refused={refused} shape-refused={m_shapeRefusedProducts} placement-refused={m_placementRefusedProducts} all-landed={Since(complete: (landed == groups), stamp: lastLanded)} all-resident={Since(complete: m_observedTables is not null && resident == groups, stamp: lastResident)}");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $"residency={Residency} residency-id={ResidencyId} content={content.Value:x16} sketch={string.Join(separator: '.', values: sketch.Values.ToArray().Select(selector: static value => value.ToString(format: "x16", provider: CultureInfo.InvariantCulture)))} demand-points={Demand.Count} groups={groups} landed={landed} resident={resident} failed={failed} refused={refused} room-refused={roomRefused} shape-refused={m_shapeRefusedProducts} placement-refused={m_placementRefusedProducts} all-landed={Since(complete: (landed == groups), stamp: lastLanded)} all-resident={Since(complete: m_observedTables is not null && resident == groups, stamp: lastResident)}");
             // When half and nine tenths of the near groups had landed, and which landed last: read from the residency's
             // first bake, since a restart since then began the latest bake after groups it kept had landed.
             nearStamps.Sort();
@@ -1373,8 +1400,9 @@ public sealed partial class SdfMeshPathBake {
             // such group's cell in display pixels and the longest wait, now and since the bake started, the finer tiers
             // landed, and the resident triangles by the tier they were baked at.
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" copy-refusals={m_copyRefusals} parked-copies={m_parked.Count} workspace-refusals={m_workspaceRefusals} parked-stages={m_waitingStages.Count}");
+            _ = line.Append(' ').Append(DescribeRoom(residency: true));
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]}]");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]},room:{m_tiersDropped[(int)TierDecline.Room]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name
             // against it, the meshes the region refuses, the groups drawing a finer tier than their demand asks, the
             // finer tiers the budget holds back, coarser tiers landed, unobserved detail returned to kept floors,

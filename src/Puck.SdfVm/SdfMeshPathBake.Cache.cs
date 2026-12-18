@@ -102,6 +102,12 @@ public sealed partial class SdfMeshPathBake {
         public string? Failure { get; private set; }
         private int m_failures;
 
+        // Whether the rung in hand waits for the host room its fill was refused (AwaitRoom): no attempt is spent on it, and
+        // the ladder is asked again once the room returns.
+        public bool WaitsForRoom { get; private set; }
+        public void AwaitRoom() => WaitsForRoom = true;
+        public void RoomReturned() => WaitsForRoom = false;
+
         // Each rung has exactly one initial attempt and one retry. A gap stays visible and owed.
         public void Miss(Group group, string reason) {
             if (++m_failures != 2) { return; }
@@ -190,7 +196,7 @@ public sealed partial class SdfMeshPathBake {
         var account = Library.Account;
         var room = account.RoomEpoch;
         var least = (LeastReloadSeconds * System.Diagnostics.Stopwatch.Frequency);
-        var interactive = LandsAhead && m_detail is not null && Library.Policy != SdfMeshCachePolicy.Ladder;
+        var host = account.ReadHostRoom();
         var request = 0L;
         var started = 0;
 
@@ -202,7 +208,7 @@ public sealed partial class SdfMeshPathBake {
                 continue;
             }
             var (workspace, destination) = load.Shortfall;
-            if (interactive && !account.CanReserveHostWorkspace(workspace, destination)) {
+            if (LandsAhead && !host.CanRead(workspace, destination)) {
                 if (++group.RefusedFrames < MostAheadFrames) {
                     request = Math.Max(request, workspace + destination);
                     if (!load.Blocked) { m_reloads[at] = load with { Blocked = true }; }
@@ -213,12 +219,12 @@ public sealed partial class SdfMeshPathBake {
                 m_loadLast = now;
                 group.LoadsRung = null;
                 group.LoadsForm = false;
-                RefuseHostProduct(group, stored: true);
+                RefuseHostProduct(group, new(workspace, group.Tier, SdfHostRequest.StoredRead, Destination: destination));
                 continue;
             }
 
             if (!load.Blocked && now < load.Due && (room == load.Room || now - load.At < least)) { continue; }
-            if (interactive && started >= SdfMeshTier.FirstsPerFrame) { continue; }
+            if (LandsAhead && started >= SdfMeshTier.FirstsPerFrame) { continue; }
             m_reloads.RemoveAt(at);
             ScheduleLoad(group);
             started++;
@@ -445,7 +451,7 @@ public sealed partial class SdfMeshPathBake {
             // A rung being filled stands in its group's place and is counted among the fills.
             if (group.Retired || group.Live || group.Fill || Selection is not null) { continue; }
             // A group still landing, or one a replacement stands in for, is walked once it draws its own tier.
-            if (!group.Done || (group.Replaces is not null) || group.Ahead || group.FirstDetailOwed) {
+            if (!group.Done || group.RetryPending || (group.Replaces is not null) || group.Ahead || group.FirstDetailOwed) {
                 waiting++;
                 first ??= group.State();
                 continue;
@@ -454,6 +460,11 @@ public sealed partial class SdfMeshPathBake {
             var key = group.LadderKey ?? group.Sealed;
             if (!ladders.TryGetValue(key, out var ladder)) { ladders.Add(key, ladder = new Ladder(group.CoarsestTier)); }
             if (ladder.Next < group.FinestTier || ladder.Filling is not null) { continue; }
+            if (ladder.WaitsForRoom) {
+                owed++;
+                first ??= $"group={group.Selector} tier={ladder.Next} waits for host room";
+                continue;
+            }
             if (fills >= SdfMeshTier.MaxInFlight) {
                 owed++;
                 first ??= group.State();
@@ -530,6 +541,10 @@ public sealed partial class SdfMeshPathBake {
         if (fill.Generation == m_generation && fill.Tier == ladder.Next) {
             if (ladder.Advance(this, fill, fill.CpuOutcome)) {
                 Library.Cache.Count(kind: SdfMeshCache.RungsFilled);
+            } else if (fill.Room.Refused) {
+                // A rung the host refused room for is no attempt: the ladder holds it until the room returns.
+                ladder.AwaitRoom();
+                AwaitRoom(holder: replaced, ladder: ladder, room: fill.Room, resume: RoomResume.Ladder);
             } else {
                 ladder.Miss(fill, fill.Outcome ?? $"{fill.CpuOutcome} without a stored result");
             }

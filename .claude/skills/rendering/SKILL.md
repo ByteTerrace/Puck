@@ -43,7 +43,7 @@ Measure the **entire frame** on an unbounded, steady view before optimizing one 
 - Keep `views` off the interpreted shade fallback: `world.counters sdf.residency.shade` should show `interpreted.held == 0` in steady play while `SdfShadeKernels` builds replacements in the background.
 - Keep compute kernels under **16 KB** of `groupshared` memory to avoid NVIDIA occupancy cliffs, and check `registers` / `waves` / `spilled` via `puck shaders statistics` for RADV VGPR pressure.
 - Never allocate GPU heap memory on the frame thread; retryable paths enter `GpuMemoryProvisioning.Defer()` and handle `GpuMemoryRefusedException.Deferred`.
-- Pass `held-spike` and 10 ms+ stderr lines (`[sdf.pack] long`, `[sdf.bake] long`, `[sdf.dress] long`, `[sdf.capture] long`, `[sdf.gpu-work] long`, `host.frames`) pinpoint long host ticks without guessing.
+- Pass `held-spike` and 10 ms+ stderr lines (`[sdf.pack] long`, `[sdf.bake] long`, `[sdf.dress] long`, `[sdf.capture] long`, `[sdf.gpu-work] long`, `host.frames`) pinpoint long host ticks without guessing. Each routine names only its longest run of the minute so far and then counts the minute (`LongSteps`), so a stream of alike runs is one count.
 
 ## Deep-dive references
 

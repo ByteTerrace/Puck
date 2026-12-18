@@ -14,6 +14,11 @@ public enum PresentPacingBasis {
     /// <summary>An explicit application target, capped only by the fastest rate the display can show.</summary>
     ExplicitTarget,
 
+    /// <summary>The frame bar of the device profile the process runs under, where no explicit target is set: the slowest
+    /// rate a whole number of a fixed signal's refreshes presents at that still meets the bar, the bar inside a verified
+    /// variable-refresh range, and the bar by the timer where the signal is unknown.</summary>
+    DeviceFrameBar,
+
     /// <summary>An explicitly advertised variable-refresh interval.</summary>
     VariableRefreshRange,
 
@@ -103,6 +108,28 @@ public static class PresentPacingPolicy {
         return ((uint)refreshes);
     }
 
+    // A device's frame bar on the display: on a fixed signal, the most refreshes a present can wait for while it still
+    // presents at the bar's rate within the swap chain's tolerance, so the device holds its bar on the display's own
+    // cadence (45 Hz on a 90 Hz panel, 72 on a 144 Hz desktop for a 60 Hz bar, the signal itself below the bar) and
+    // spends every refresh it can spare on the frame; inside a verified variable-refresh range the bar itself, below the
+    // range's ceiling; and the bar by the timer where the signal is unknown.
+    private static PresentPacingDecision ResolveDeviceBar(DisplayTimingSnapshot timing, double barHertz, double? variableRefreshCeiling) {
+        if (variableRefreshCeiling is { } ceiling) {
+            return new PresentPacingDecision(Basis: PresentPacingBasis.DeviceFrameBar, RefreshesPerPresent: 1U, TargetHertz: Math.Min(val1: barHertz, val2: ceiling), TimerBoundsSwapChain: true);
+        }
+        if (!timing.Signal.IsKnown) {
+            return new PresentPacingDecision(Basis: PresentPacingBasis.DeviceFrameBar, RefreshesPerPresent: 0U, TargetHertz: barHertz, TimerBoundsSwapChain: false);
+        }
+
+        var refreshes = ((uint)Math.Clamp(
+            max: ISwapChainPacing.MaxRefreshesPerPresent,
+            min: 1d,
+            value: Math.Floor(d: (timing.Signal.Hertz / (barHertz * (1d - SwapChainRateTolerance))))
+        ));
+
+        return new PresentPacingDecision(Basis: PresentPacingBasis.DeviceFrameBar, RefreshesPerPresent: refreshes, TargetHertz: (timing.Signal.Hertz / refreshes), TimerBoundsSwapChain: false);
+    }
+
     // The fastest rate a verified variable-refresh display shows frames at while its range is engaged: the advertised
     // maximum, which can exceed the desktop signal, or the signal when the protocol leaves the maximum to the video mode.
     // Null without a known signal or a positively identified range.
@@ -126,11 +153,15 @@ public static class PresentPacingPolicy {
         : 0d);
     /// <summary>Resolves an effective present-rate target.</summary>
     /// <param name="timing">The current display timing snapshot.</param>
-    /// <param name="requestedHertz">A positive explicit target, or zero for display-aware automatic pacing.</param>
+    /// <param name="requestedHertz">A positive explicit target, or zero for automatic pacing.</param>
     /// <param name="unbounded">Whether the benchmark asks for neither a timer nor a refresh wait.</param>
+    /// <param name="deviceHertz">The rate of the frame bar of the device profile the process runs under, which automatic
+    /// pacing holds (<see cref="PresentPacingBasis.DeviceFrameBar"/>), or zero where no profile authors one and automatic
+    /// pacing follows the display.</param>
     /// <returns>The effective target and the fact that selected it.</returns>
-    /// <exception cref="ArgumentOutOfRangeException"><paramref name="requestedHertz"/> is negative or not finite.</exception>
-    public static PresentPacingDecision Resolve(DisplayTimingSnapshot timing, double requestedHertz, bool unbounded = false) {
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="requestedHertz"/> or <paramref name="deviceHertz"/>
+    /// is negative or not finite.</exception>
+    public static PresentPacingDecision Resolve(DisplayTimingSnapshot timing, double requestedHertz, bool unbounded = false, double deviceHertz = 0d) {
         if (
             !double.IsFinite(d: requestedHertz) ||
             (requestedHertz < 0.0)
@@ -139,6 +170,13 @@ public static class PresentPacingPolicy {
                 paramName: nameof(requestedHertz),
                 actualValue: requestedHertz,
                 message: "A present-rate request must be finite and non-negative."
+            );
+        }
+        if (!double.IsFinite(d: deviceHertz) || (deviceHertz < 0.0)) {
+            throw new ArgumentOutOfRangeException(
+                paramName: nameof(deviceHertz),
+                actualValue: deviceHertz,
+                message: "A device frame bar's rate must be finite and non-negative."
             );
         }
 
@@ -184,6 +222,10 @@ public static class PresentPacingPolicy {
                 ),
                 TimerBoundsSwapChain: (variableRefreshCeiling is not null)
             );
+        }
+
+        if (deviceHertz > 0.0) {
+            return ResolveDeviceBar(barHertz: deviceHertz, timing: timing, variableRefreshCeiling: variableRefreshCeiling);
         }
 
         if (

@@ -31,9 +31,9 @@ internal sealed partial class XcbNativeWindow {
     private void SelectTouch() {
         try {
             var name = "XInputExtension"u8.ToArray();
-            var extension = XcbInput.xcb_query_extension_reply(
+            var extension = Xcb.xcb_query_extension_reply(
                 connection: m_connection,
-                cookie: XcbInput.xcb_query_extension(connection: m_connection, name: name, nameLength: ((ushort)name.Length)),
+                cookie: Xcb.xcb_query_extension(connection: m_connection, name: name, nameLength: ((ushort)name.Length)),
                 error: 0
             );
 

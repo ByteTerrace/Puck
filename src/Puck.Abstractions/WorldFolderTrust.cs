@@ -82,6 +82,72 @@ public sealed class WorldFolderTrust {
     /// Set this before creating a builder, which otherwise loads appsettings.json from the working directory.</summary>
     public string HostContentRoot => m_engineDirectory;
 
+    /// <summary>Opens the committed payload of the engine's own installed version. A package path,
+    /// a checkout enrolment and the contents of a world folder never select that version.</summary>
+    /// <returns>The release file checks, or null outside an admitted installation or during an update.</returns>
+    public ReleaseFiles? OpenRelease() {
+        var parent = Path.GetDirectoryName(m_engineDirectory);
+        if (parent is null || !string.Equals(Path.GetFileName(parent), InstallLayout.VersionsDirectoryName, InstallLayout.NameComparison) ||
+            Path.GetDirectoryName(parent) is not { } root || !File.Exists(Path.Combine(m_engineDirectory, InstallRecord.FileName))) {
+            return null;
+        }
+        var version = Path.GetFileName(m_engineDirectory);
+        var registration = InstallRegistration.Process;
+        if (ReferenceEquals(this, Process) && registration?.Version != version) { return null; }
+        using var install = InstallTransaction.TryBegin(root);
+        if (install?.ReadRecord(version) is not { } record ||
+            (ReferenceEquals(this, Process) && registration?.Root != install.Root.Identity) ||
+            (!string.Equals(install.Policy.Current, version, InstallLayout.NameComparison) && !install.IsProven(version, record)) ||
+            install.Policy.Refusal(version, record.StateGeneration, [record.PayloadPin]) is not null) {
+            return null;
+        }
+        using var versions = install.Root.Child(InstallLayout.VersionsDirectoryName);
+        return versions?.Child(version) is { } held ? new ReleaseFiles(held, record) : null;
+    }
+
+    /// <summary>Checks the bytes actually read against the installer's payload pins under the held version.
+    /// A link cannot substitute another folder, even one holding a copy of the release.</summary>
+    public sealed class ReleaseFiles : IDisposable {
+        private readonly ConfinedDirectory m_version;
+        private readonly HashSet<string> m_files;
+
+        internal ReleaseFiles(ConfinedDirectory version, InstallRecord record) {
+            m_version = version;
+            m_files = new(record.Files, StringComparer.Ordinal);
+        }
+
+        private FileStream? Open(string path) {
+            var relative = PuckPaths.Relative(m_version.Path, path);
+            if (!relative.StartsWith("worlds/", StringComparison.Ordinal)) { return null; }
+            using var directory = m_version.Descend(Path.GetDirectoryName(relative)!, create: false);
+            return directory?.OpenRead(Path.GetFileName(relative));
+        }
+
+        /// <summary>Reads a shipped product once, retaining exactly the bytes checked.</summary>
+        /// <param name="path">The product beside the document.</param>
+        /// <returns>The verified product or empty memory on a miss.</returns>
+        public ReadOnlyMemory<byte> Read(string path) {
+            using var file = Open(path);
+            if (file is null || file.Length > Array.MaxLength) { return default; }
+            var bytes = Memory.OwnedBuffer<byte>.Detached((int)file.Length);
+            file.ReadExactly(bytes.Span);
+            return m_files.Contains("sha256/" + ContentDigest.HexOf(bytes.Span)) ? bytes : default;
+        }
+
+        /// <summary>Checks a document without retaining its bytes.</summary>
+        /// <param name="path">The document path.</param>
+        /// <param name="digest">The expected lowercase SHA-256 digest.</param>
+        /// <returns>Whether the installer and the current bytes both agree with the digest.</returns>
+        public bool Matches(string path, string digest) {
+            if (!m_files.Contains("sha256/" + digest)) { return false; }
+            using var file = Open(path);
+            return file is not null && ContentDigest.HexOf(file) == digest;
+        }
+
+        /// <inheritdoc/>
+        public void Dispose() => m_version.Dispose();
+    }
+
     /// <summary>Returns the directories native extensions load from. Those a person named are searched alone. Otherwise they
     /// are <see cref="ExtensionsDirectoryName"/> beside the engine, in the checkout the engine was built in, and in the
     /// checkout holding <paramref name="workingIn"/> when that checkout is enrolled. The current directory is never one of

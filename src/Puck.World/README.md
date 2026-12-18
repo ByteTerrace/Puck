@@ -411,7 +411,7 @@ the [player channel](../../docs/contributing.md) carries the
 deployment's sign-in and its provider, so from the install:
 
 ```text
-Puck.Launcher.Stub.exe --world worlds/debug --cache-dir cache --connect play.puck.byteterrace.com:7825 --authentication-config-file world-authentication.json
+Puck.Launcher.Stub.exe --connect play.puck.byteterrace.com:7825 --authentication-config-file world-authentication.json
 ```
 
 A source build uses the generated authentication configuration from the deployed
@@ -549,9 +549,13 @@ The display follows the extent its host asks each frame to fill
 (`WorldDisplayExtent`): a windowed display follows the window's client area, so
 a resize or a maximize renders at the window's own pixels, and the document's
 `host.width` and `host.height` are only the window's first client size. The
-engine has no window size of its own, so a windowed boot of a document that
-authors neither (and passes no `--width` and `--height`) is refused. A
-minimized window keeps the display as it was. On the frame that reports a new
+window starts maximized when both are omitted, unless an explicit size or
+`--frame-bar` is supplied. `--frame-bar <profile>` opens at that profile's
+bar; `--frame-bar auto` opens restored and takes the bar of the profile the
+opened device selects (`world.device-profile`) once that selection applies,
+the selection whose table, memory bars and pacing the process runs by. Gamescope gets a fullscreen request. The restored
+and offscreen size defaults to 800×600. A minimized window keeps the last
+extent and composes at most twice a second. On the frame that reports a new
 extent, the render root (`RenderGraphRuntimeNode.Resize`) schedules every
 instance against it, every camera and session view fits its declared extent to
 it (`WorldScreenBinder.ResizeDisplay`), and the panes are placed and published

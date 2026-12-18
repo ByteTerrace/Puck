@@ -21,13 +21,12 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
     /// control's cases for the same <paramref name="methods"/> and no others, so any other run is refused.</summary>
     /// <exception cref="InvalidDataException">No case the control passed failed, and the cases differ.</exception>
     public string[] Detections(MutationRun control, IReadOnlySet<string>? methods = null) {
-        string[] detected = [.. Failed.Intersect(second: control.Executed, comparer: StringComparer.Ordinal).Select(selector: name => Methods.GetValueOrDefault(key: name, defaultValue: name))
+        string[] detected = [.. Failed.Intersect(second: control.Executed, comparer: StringComparer.Ordinal).Select(selector: name => Methods.GetValueOrDefault(defaultValue: name, key: name))
             .Distinct(comparer: StringComparer.Ordinal).Order(comparer: StringComparer.Ordinal)];
 
         if (detected.Length == 0) { RequireSameTests(control: control, methods: methods); }
         return detected;
     }
-
     /// <summary>Runs one test host and reads its TRX report under optional timeout and job memory bounds.</summary>
     public static async Task<MutationRun> ReadAsync(string directory, string suite, TimeSpan timeout, IReadOnlyCollection<string>? methods,
         IReadOnlyDictionary<string, string?> environment, bool control, CancellationToken cancellationToken, long? memoryLimitBytes = null, bool explicitOnly = false) {
@@ -36,13 +35,13 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         var temporary = Directory.CreateTempSubdirectory(prefix: "pm-").FullName;
 
         try {
-            return await RunHostAsync(directory: directory, suite: suite, timeout: timeout, methods: methods,
-                environment: environment, control: control, cancellationToken: cancellationToken, memoryLimitBytes: memoryLimitBytes,
-                explicitOnly: explicitOnly, temporary: temporary);
+            return await RunHostAsync(cancellationToken: cancellationToken, control: control, directory: directory, environment: environment,
+                explicitOnly: explicitOnly, memoryLimitBytes: memoryLimitBytes, methods: methods, suite: suite,
+                temporary: temporary, timeout: timeout);
         } finally {
             try {
                 ConfinedDirectory.RemoveTree(path: temporary, removeLinks: true);
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 Console.Error.WriteLine(value: $"mutate: {temporary} was not removed: {exception.Message}");
             }
         }
@@ -56,7 +55,7 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
 
         // Repository selection, index, object store, config injections and trace destinations can all be inherited.
         foreach (var (name, value) in environment) {
-            if (!name.StartsWith(value: "GIT_", comparisonType: StringComparison.OrdinalIgnoreCase)) { settings[name] = value; }
+            if (!name.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "GIT_")) { settings[name] = value; }
         }
         // xUnit changes to the assembly directory before running tests. Fence both working directories.
         var parent = Directory.GetParent(path: Path.TrimEndingDirectorySeparator(path: directory))!.FullName;
@@ -71,7 +70,7 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         arguments.AddRange(collection: CliTestRun.SomeTestExecutes());
         if (!control) {
             // A host that hangs names the tests still running, so a hang can be laid at the tests it stopped.
-            arguments.AddRange(collection: ["--long-running", Math.Max(val1: 5, val2: (int)(timeout.TotalSeconds / 3)).ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--xunit-diagnostics", "on"]);
+            arguments.AddRange(collection: ["--long-running", Math.Max(val1: 5, val2: ((int)(timeout.TotalSeconds / 3))).ToString(provider: System.Globalization.CultureInfo.InvariantCulture), "--xunit-diagnostics", "on"]);
         }
         arguments.AddRange(collection: CliTestRun.Report(directory: temporary, fileName: Report));
         if (methods is not null) {
@@ -82,6 +81,7 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             arguments.Add(item: $"@{selection}");
         }
 
+        var watched = 0L;
         using var job = ((memoryLimitBytes is { } limit) ? ChildProcessJob.Measured(memoryLimitBytes: limit) : ChildProcessJob.Measured());
         var watch = Stopwatch.StartNew();
         var run = await ChildProcess.RunAsync(
@@ -90,12 +90,16 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             environment: settings,
             fileName: "dotnet",
             removeEnvironmentPrefix: "GIT_",
-            started: ((job is null) ? null : process => job.Assign(process: process)),
+            started: process => {
+                job?.Assign(process: process);
+                if (job is null) { _ = WatchAsync(process: process); }
+            },
             timeout: timeout,
             workingDirectory: working
         );
+
         watch.Stop();
-        var peakMb = ((job?.PeakCommitGb is { } gb) ? Math.Round(digits: 1, value: (gb * 1024.0)) : (double?)null);
+        var peakMb = ((job?.PeakCommitGb is { } gb) ? Math.Round(digits: 1, value: (gb * 1024.0)) : ((Volatile.Read(location: ref watched) is var bytes and > 0) ? Math.Round(digits: 1, value: (bytes / (1024.0 * 1024.0))) : (double?)null));
         var path = Path.Combine(path1: temporary, path2: Report);
 
         if (job?.MemoryLimitExceeded == true) {
@@ -113,12 +117,15 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
                 message: $"{suite} exceeded {timeout}."
             );
         }
-        var hasReport = File.Exists(path: path) && (run.ExitCode is 0 or CliTestRun.TestsFailed or CliTestRun.ZeroTests);
+        // A host that ran out of memory while it wrote its report leaves part of one, which says no more than none.
+        var reportXml = ((run.ExitCode is 0 or CliTestRun.TestsFailed or CliTestRun.ZeroTests) ? ReadReport(path: path) : null);
+        var hasReport = (reportXml is not null);
+
         if (!hasReport &&
             ((run.ExitCode is unchecked((int)0x8007000E) or unchecked((int)0xC0000017)) ||
              (!OperatingSystem.IsWindows() && (run.ExitCode == 137)) ||
-             run.Stderr.Contains(value: "OutOfMemoryException", comparisonType: StringComparison.Ordinal) ||
-             run.Stdout.Contains(value: "OutOfMemoryException", comparisonType: StringComparison.Ordinal))) {
+             run.Stderr.Contains(comparisonType: StringComparison.Ordinal, value: "OutOfMemoryException") ||
+             run.Stdout.Contains(comparisonType: StringComparison.Ordinal, value: "OutOfMemoryException"))) {
             throw new MutationMemoryLimitException(
                 failed: ExtractLongRunning(stdout: run.Stdout),
                 message: $"{suite} ran out of memory (exit {run.ExitCode}). {Clip(text: run.Stderr)} {Clip(text: run.Stdout)}"
@@ -133,14 +140,42 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             throw new InvalidOperationException(message: $"{suite} did not finish with a report (exit {run.ExitCode}). {run.Stderr} {run.Stdout}");
         }
 
-        var reportXml = XDocument.Load(uri: path);
-        var result = Read(exit: run.ExitCode, milliseconds: watch.ElapsedMilliseconds, report: reportXml) with { PeakCommitMb = peakMb };
+        var result = Read(exit: run.ExitCode, milliseconds: watch.ElapsedMilliseconds, report: reportXml!) with { PeakCommitMb = peakMb };
 
         if (control && (result.Failed.Length > 0)) {
             // The private directory is removed on exit. Keep the first assertion diagnostic for a failed control.
-            Console.Error.WriteLine(value: reportXml.Descendants().FirstOrDefault(predicate: static element => (element.Name.LocalName == "Message"))?.Value);
+            Console.Error.WriteLine(value: reportXml!.Descendants().FirstOrDefault(predicate: static element => (element.Name.LocalName == "Message"))?.Value);
         }
         return result;
+
+        // Where no job measures the process tree, the host's own high-water mark stands for it: the operating system keeps
+        // the mark, so reading it now and then misses only what the last moments added.
+        async Task WatchAsync(Process process) {
+            var id = process.Id;
+
+            try {
+                using var host = Process.GetProcessById(processId: id);
+
+                while (!host.HasExited) {
+                    Volatile.Write(location: ref watched, value: Math.Max(val1: Volatile.Read(location: ref watched), val2: host.PeakWorkingSet64));
+                    await Task.Delay(cancellationToken: CancellationToken.None, delay: TimeSpan.FromMilliseconds(milliseconds: 100));
+                    host.Refresh();
+                }
+            } catch (Exception exception) when ((exception is ArgumentException or InvalidOperationException or System.ComponentModel.Win32Exception)) {
+                // It ended between two readings.
+            }
+        }
+    }
+
+    /// <summary>Reads a test host's report.</summary>
+    /// <param name="path">The report's path.</param>
+    /// <returns>The report, or <see langword="null"/> when there is none or the host ended while writing it.</returns>
+    public static XDocument? ReadReport(string path) {
+        try {
+            return (File.Exists(path: path) ? XDocument.Load(uri: path) : null);
+        } catch (System.Xml.XmlException) {
+            return null;
+        }
     }
 
     private static string[] ExtractLongRunning(string stdout) => [.. System.Text.RegularExpressions.Regex.Matches(input: stdout, pattern: @"\[Long Running Test\] '([^'(]+)")
@@ -150,9 +185,9 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
     /// <summary>Reads the completed cases of a Puck xUnit TRX report and reconciles them with the host exit.</summary>
     public static MutationRun Read(int exit, long milliseconds, XDocument report) {
         XNamespace ns = "http://microsoft.com/schemas/VisualStudio/TeamTest/2010";
-        var rows = report.Root?.Element(name: ns + "Results")?.Elements(name: ns + "UnitTestResult").ToArray() ?? [];
-        var definitions = (report.Root?.Element(name: ns + "TestDefinitions")?.Elements(name: ns + "UnitTest") ?? [])
-            .Select(selector: static test => (Id: test.Attribute(name: "id")?.Value, Method: test.Element(name: test.Name.Namespace + "TestMethod")))
+        var rows = (report.Root?.Element(name: (ns + "Results"))?.Elements(name: (ns + "UnitTestResult")).ToArray() ?? []);
+        var definitions = (report.Root?.Element(name: (ns + "TestDefinitions"))?.Elements(name: (ns + "UnitTest")) ?? [])
+            .Select(selector: static test => (Id: test.Attribute(name: "id")?.Value, Method: test.Element(name: (test.Name.Namespace + "TestMethod"))))
             .Where(predicate: static test => ((test.Id is not null) && (test.Method is not null)))
             .ToDictionary(
                 comparer: StringComparer.Ordinal,
@@ -165,16 +200,16 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         var methods = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
 
         foreach (var row in rows) {
-            var name = row.Attribute(name: "testName")?.Value ?? throw new InvalidDataException(message: "Unnamed test in TRX.");
+            var name = (row.Attribute(name: "testName")?.Value ?? throw new InvalidDataException(message: "Unnamed test in TRX."));
 
             switch (row.Attribute(name: "outcome")?.Value) {
                 case "NotRunnable":
                 case "NotExecuted": continue;
                 case "Failed":
                     failed.Add(item: name);
-                    var errorInfo = row.Element(name: ns + "Output")?.Element(name: ns + "ErrorInfo");
-                    var errorMessage = errorInfo?.Element(name: ns + "Message")?.Value;
-                    if (errorMessage?.StartsWith(value: "System.OutOfMemoryException", comparisonType: StringComparison.Ordinal) == true) {
+                    var errorInfo = row.Element(name: (ns + "Output"))?.Element(name: (ns + "ErrorInfo"));
+                    var errorMessage = errorInfo?.Element(name: (ns + "Message"))?.Value;
+                    if (errorMessage?.StartsWith(comparisonType: StringComparison.Ordinal, value: "System.OutOfMemoryException") == true) {
                         oom.Add(item: name);
                     }
                     break;
@@ -182,14 +217,15 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
                 default: throw new InvalidDataException(message: $"Incomplete result for {name}.");
             }
             executed.Add(item: name);
-            methods[name] = ((row.Attribute(name: "testId")?.Value is { } id) && definitions.TryGetValue(key: id, value: out var method))
+            methods[name] = (((row.Attribute(name: "testId")?.Value is { } id) && definitions.TryGetValue(key: id, value: out var method))
                 ? method
-                : name;
+                : name);
         }
-        var counts = report.Root?.Element(name: ns + "ResultSummary")?.Element(name: ns + "Counters");
-        if (((int?)counts?.Attribute(name: "total") != rows.Length) ||
-            ((int?)counts?.Attribute(name: "executed") != executed.Count) ||
-            ((int?)counts?.Attribute(name: "failed") != failed.Count) ||
+        var counts = report.Root?.Element(name: (ns + "ResultSummary"))?.Element(name: (ns + "Counters"));
+
+        if ((((int?)counts?.Attribute(name: "total")) != rows.Length) ||
+            (((int?)counts?.Attribute(name: "executed")) != executed.Count) ||
+            (((int?)counts?.Attribute(name: "failed")) != failed.Count) ||
             (executed.Count == 0) || ((exit != ((failed.Count > 0) ? CliTestRun.TestsFailed : 0)) &&
                 !((exit == CliTestRun.ZeroTests) && (oom.Count > 0)))) {
             throw new InvalidDataException(message: $"TRX records {executed.Count} executed and {failed.Count} failed with exit {exit}.");
@@ -205,13 +241,12 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
             Methods = methods,
         };
     }
-
     /// <summary>Refuses results that cannot be compared: a run that silently skipped or added a case the control ran for
     /// the same <paramref name="methods"/> (every method when <see langword="null"/>).</summary>
     public void RequireSameTests(MutationRun control, IReadOnlySet<string>? methods = null) {
         var expected = ((methods is null)
             ? control.Executed
-            : [.. control.Executed.Where(predicate: name => methods.Contains(item: control.Methods.GetValueOrDefault(key: name, defaultValue: name)))]);
+            : [.. control.Executed.Where(predicate: name => methods.Contains(item: control.Methods.GetValueOrDefault(defaultValue: name, key: name)))]);
 
         if (!expected.SequenceEqual(second: Executed)) {
             var missing = expected.Except(second: Executed).FirstOrDefault();
@@ -221,16 +256,13 @@ public sealed record MutationRun(string[] Executed, string[] Failed, long Millis
         }
     }
 }
-
 /// <summary>A test host that ended without finishing its run: the operating system ended it or its session aborted.</summary>
 public sealed class MutationCrashException(string message) : Exception(message: message);
-
 /// <summary>A test host that exceeded its configured memory limit or failed with an <see cref="OutOfMemoryException"/>.</summary>
 public sealed class MutationMemoryLimitException(string message, string[] failed) : Exception(message: message) {
     /// <summary>The test methods active or named when the limit was reached.</summary>
     public string[] Failed { get; } = failed;
 }
-
 /// <summary>A test host that ran past its deadline, and the test methods it named as still running.</summary>
 public sealed class MutationTimeoutException(string message, string[] hung) : TimeoutException(message: message) {
     /// <summary>The test methods still running when the host was ended.</summary>

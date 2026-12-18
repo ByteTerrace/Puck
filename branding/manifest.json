@@ -92,6 +92,30 @@
       "source": "branding/assets/puck-app-icon-512.png",
       "variant": "Dark application icon at 512x512 for manifests.",
       "consumers": ["docs/site/icons/puck-dark-512.png", "src/Puck.Dashboard/src/host/public/puck-dark-512.png"]
+    },
+    {
+      "id": "puck-steam-portrait",
+      "source": "branding/assets/puck-steam-portrait.png",
+      "variant": "Library cover (600x900) of the installed game in Steam: the 512px application icon on its own ground.",
+      "consumers": ["launcher/puck-steam-portrait.png in a player release"]
+    },
+    {
+      "id": "puck-steam-wide",
+      "source": "branding/assets/puck-steam-wide.png",
+      "variant": "Library banner (920x430) of the installed game in Steam: the 256px mark on the same ground.",
+      "consumers": ["launcher/puck-steam-wide.png in a player release"]
+    },
+    {
+      "id": "puck-steam-hero",
+      "source": "branding/assets/puck-steam-hero.png",
+      "variant": "Library background (1920x620) of the installed game in Steam: the 512px application icon on its own ground.",
+      "consumers": ["launcher/puck-steam-hero.png in a player release"]
+    },
+    {
+      "id": "puck-steam-logo",
+      "source": "branding/assets/puck-steam-logo.png",
+      "variant": "The 256px mark Steam lays over the library background.",
+      "consumers": ["launcher/puck-steam-logo.png in a player release"]
     }
   ],
   "copies": [

@@ -64,6 +64,25 @@ public static class WorldRenderScaleTiers {
         unordered: WorldRenderScaleTier.Native,
         value: scale
     );
+    /// <summary>Returns a continuous render scale on the tiers' own lattice: the nearest whole numerator over 255, a half
+    /// rounded away from zero, so a scale typed as a fraction or a percentage compares exactly with the tier it names
+    /// (<c>0.5</c> and <c>50%</c> are <see cref="WorldRenderScaleTier.Quarter"/>'s 128/255).</summary>
+    /// <param name="scale">The continuous render scale, where 1 is native.</param>
+    /// <returns>The scale on the lattice.</returns>
+    public static float Snap(float scale) => (MathF.Round(x: (scale * 255f), mode: MidpointRounding.AwayFromZero) / 255f);
+    /// <summary>Spells a render scale as the console reads and writes it: the name of the tier it snaps to
+    /// (<see cref="Snap"/>), else a percentage.</summary>
+    /// <param name="scale">The continuous render scale, where 1 is native.</param>
+    /// <returns>The tier's name, or the scale as a percentage.</returns>
+    public static string Spell(float scale) {
+        var snapped = Snap(scale: scale);
+
+        foreach (var tier in Enum.GetValues<WorldRenderScaleTier>()) {
+            if (Scale(tier: tier) == snapped) { return Name(tier: tier); }
+        }
+
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{(scale * 100f):0.#}%");
+    }
     /// <summary>The canonical (lower-case) name of a tier.</summary>
     /// <param name="tier">The tier.</param>
     /// <returns>The canonical name.</returns>

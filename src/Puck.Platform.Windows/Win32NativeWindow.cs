@@ -20,6 +20,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     private const int GwlpUserData = -21;
     private const int MonitorDefaultToNearest = 2;
     private const int PmRemove = 0x0001;
+    private const int SwShowMaximized = 3;
     private const int SwShow = 5;
     private const int SwpFrameChanged = 0x0020;
     private const int SwpNoActivate = 0x0010;
@@ -59,7 +60,6 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     private const uint WmRButtonUp = 0x0205;
     private const uint WmSetCursor = 0x0020;
     private const uint WmSetIcon = 0x0080;
-    private const uint WmShowWindow = 0x0018;
     private const uint WmSize = 0x0005;
     private const uint WmSysKeyDown = 0x0104;
     private const uint WmSysKeyUp = 0x0105;
@@ -131,7 +131,6 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
 
     private bool m_isOpen = true;
 
-    private bool m_isVisible;
     private bool m_locksPointer;
     // Where a pointer lock holds the cursor and where it returns the cursor to, in screen pixels.
     private Point m_lockCentre;
@@ -185,7 +184,9 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     public bool HasPainted => m_hasPainted;
     public uint Height { get; private set; }
     public bool IsOpen => (!m_disposed && m_isOpen);
-    public bool IsVisible => m_isVisible;
+    // SW_SHOWMAXIMIZED can expose a window without WM_SHOWWINDOW, and minimized clients may keep
+    // their extent. Read both native facts on the pump thread.
+    public bool IsVisible => IsOpen && User32.IsWindowVisible(windowHandle: m_windowHandle) && !User32.IsIconic(windowHandle: m_windowHandle);
     public ulong ResizeCount => m_resizeCount;
     public string Title => m_options.Title;
     public uint Width { get; private set; }
@@ -257,7 +258,9 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
         ? 0
         : ArrowCursorHandle;
 
-    public void Show() {
+    private Puck.Abstractions.Presentation.Surface m_opening;
+
+    public void Show(Puck.Abstractions.Presentation.Surface opening = default) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
@@ -267,8 +270,9 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
             throw new InvalidOperationException(message: "The Win32 window handle is not available.");
         }
 
+        m_opening = opening;
         if (!User32.ShowWindow(
-            command: SwShow,
+            command: ((m_options.StartMaximized && !m_options.StartFullscreen) ? SwShowMaximized : SwShow),
             windowHandle: m_windowHandle
         )) {
             _ = Marshal.GetLastWin32Error();
@@ -288,7 +292,22 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
         if (!User32.UpdateWindow(windowHandle: m_windowHandle)) {
             throw new InvalidOperationException(message: $"UpdateWindow failed with Win32 error {Marshal.GetLastWin32Error()}.");
         }
+        m_opening = default;
     }
+    // A top-down 32-bit BITMAPINFO with BI_BITFIELDS accepts the presenter's RGBA bytes directly.
+    private unsafe void PaintOpening(nint device) {
+        var width = (int)m_opening.Width;
+        var height = (int)m_opening.Height;
+        var info = stackalloc int[] { 40, width, -height, (32 << 16) | 1, 3, 0, 0, 0, 0, 0, 0xff, 0xff00, 0xff0000 };
+
+        fixed (byte* pixels = m_opening.Pixels.Span) {
+            _ = StretchDIBits(device, 0, 0, (int)Width, (int)Height, 0, 0, width, height, pixels, info, 0, 0x00cc0020);
+        }
+    }
+    [LibraryImport("gdi32.dll")]
+    private static unsafe partial int StretchDIBits(nint device, int x, int y, int width, int height, int sourceX, int sourceY,
+        int sourceWidth, int sourceHeight, byte* pixels, int* info, uint usage, uint operation);
+
     public void PollEvents() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
@@ -405,7 +424,6 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
         }
 
         m_isOpen = false;
-        m_isVisible = false;
         m_disposed = true;
     }
 
@@ -680,9 +698,6 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                 // mid-drag was held back, so re-arm unconditionally: a cursor now outside the client posts it again.
                 ArmPointerLeave(windowHandle: windowHandle);
                 return 0;
-            case WmShowWindow:
-                m_isVisible = (wParam != 0);
-                return 0;
             case WmGetMinMaxInfo:
                 RaiseTrackingLimit(lParam: lParam);
                 return 0;
@@ -720,10 +735,13 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                     windowHandle: windowHandle
                 );
             case WmPaint:
-                _ = User32.BeginPaint(
+                var paint = User32.BeginPaint(
                     paintStruct: out var paintStruct,
                     windowHandle: windowHandle
                 );
+                if (m_opening.IsCpuPixels && (m_opening.Format == Puck.Abstractions.Gpu.GpuPixelFormat.R8G8B8A8Unorm)) {
+                    PaintOpening(device: paint);
+                }
                 m_hasPainted = true;
 
                 if (!User32.EndPaint(
@@ -795,12 +813,10 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                 return 0;
             case WmDestroy:
                 m_isOpen = false;
-                m_isVisible = false;
                 return 0;
             case WmNcDestroy:
                 m_windowHandle = 0;
                 m_isOpen = false;
-                m_isVisible = false;
                 return User32.DefWindowProc(
                     lParam: lParam,
                     message: message,

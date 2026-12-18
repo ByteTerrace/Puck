@@ -314,6 +314,7 @@ public static class LauncherServiceRegistration {
         services.TryAddSingleton(implementationFactory: static sp => new HostFrameTimeline(time: sp.GetRequiredService<TimeProvider>(), measurement: () => sp.GetService<IMeasurementState>()));
         services.AddSingleton<ICommandModule, HostFrameCommandModule>();
         services.TryAddSingleton<HostLoop>();
+        services.TryAddSingleton(implementationFactory: static sp => new HostWaitScreen(processStart: Puck.Abstractions.ProcessClock.StartTimestamp, time: sp.GetRequiredService<TimeProvider>()));
         services.TryAddSingleton<WindowHostPresentation>();
         services.AddHostedService<LauncherWindowHostedService>();
         AddStandardInputReader(services: services);
@@ -369,6 +370,7 @@ public static class LauncherServiceRegistration {
         services.TryAddSingleton<IUpdateStager>(implementationFactory: sp => new ContentAddressedUpdateStager(
             cache: sp.GetRequiredService<ContentAddressedStore>(),
             cacheRoot: options.CacheRoot,
+            progress: options.Progress,
             source: sp.GetRequiredService<IReleaseSource>()
         ));
         services.TryAddSingleton<IUpdateApplier, FileUpdateApplier>();
@@ -381,6 +383,7 @@ public static class LauncherServiceRegistration {
         ));
         services.AddSingleton<ICommandModule, UpdateCommandModule>();
         services.AddHostedService<SelfUpdateHealthGateHostedService>();
+        services.AddHostedService<SelfUpdateHostedService>();
 
         return services;
     }

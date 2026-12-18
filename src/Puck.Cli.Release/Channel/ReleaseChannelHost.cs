@@ -9,11 +9,15 @@ namespace Puck.Cli.Channel;
 public abstract class ReleaseChannelHost {
     /// <summary>Gets a short description of where the host writes, for the verb's report.</summary>
     public abstract string Describe { get; }
-    /// <summary>Loads the channel's root signing key from the host's key custody, creating it there on first use, so every
-    /// release the host publishes verifies against the anchor its consumers pinned.</summary>
+    /// <summary>Loads the channel's root signing key from the host's key custody, so every release the host publishes
+    /// verifies against the anchor its consumers pinned.</summary>
+    /// <param name="create">Whether a key that does not exist yet is created there; otherwise its absence is an error and
+    /// nothing is written.</param>
     /// <param name="cancellationToken">Cancels the load.</param>
     /// <returns>The key, owned by the caller.</returns>
-    public abstract Task<ECDsa> LoadSigningKeyAsync(CancellationToken cancellationToken);
+    /// <exception cref="InvalidOperationException">No key exists and <paramref name="create"/> is
+    /// <see langword="false"/>.</exception>
+    public abstract Task<ECDsa> LoadSigningKeyAsync(bool create, CancellationToken cancellationToken);
     /// <summary>Writes a signed release-source tree: first every content-addressed object the host does not already hold,
     /// as immutable content, then each mutable document, in the order given, so a reader that sees a new manifest finds
     /// every object it names.</summary>
@@ -52,8 +56,13 @@ public sealed class DirectoryReleaseChannelHost(string directory, string? keyFil
     public override string Describe => m_directory;
     /// <inheritdoc/>
     /// <exception cref="InvalidOperationException">The host was opened without a key file.</exception>
-    public override Task<ECDsa> LoadSigningKeyAsync(CancellationToken cancellationToken) => Task.FromResult(result: Puck.Launcher.Release.ReleaseSigner.LoadOrCreate(
-        path: (keyFile ?? throw new InvalidOperationException(message: $"{m_directory} was opened without a root key file, so it signs nothing."))));
+    public override Task<ECDsa> LoadSigningKeyAsync(bool create, CancellationToken cancellationToken) {
+        var path = (keyFile ?? throw new InvalidOperationException(message: $"{m_directory} was opened without a root key file, so it signs nothing."));
+
+        return Task.FromResult(result: ((create || File.Exists(path: path))
+            ? Puck.Launcher.Release.ReleaseSigner.LoadOrCreate(path: path)
+            : throw new InvalidOperationException(message: $"there is no key file {path}")));
+    }
     /// <inheritdoc/>
     public override Task UploadAsync(string tree, IReadOnlyList<string> objects, IReadOnlyList<string> documents, CancellationToken cancellationToken) {
         var source = Path.GetFullPath(path: tree);

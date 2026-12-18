@@ -180,17 +180,9 @@ internal sealed class DocsSymbols {
         );
         var records = DeclarationsWalker.Collect(
             corpus: corpus,
-            options: new DeclarationsOptions {
-                Attribute = null,
-                Base = null,
-                Exclude = [],
-                Include = [],
-                Json = false,
+            query: new DeclarationsQuery {
                 Kinds = AnalysisKinds.TypeKinds,
                 Members = true,
-                Name = null,
-                Quiet = true,
-                Roots = [],
             }
         );
         var bySimpleName = new Dictionary<string, List<string>>(comparer: StringComparer.Ordinal);

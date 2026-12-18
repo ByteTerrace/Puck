@@ -12,8 +12,8 @@ namespace Puck.World;
 /// </summary>
 /// <param name="Name">The profile's name, unique within the world, which <c>world.device-profile</c> and a benchmark
 /// run select by.</param>
-/// <param name="Match">The text the driver's adapter name must contain, ignoring case, for the engine to select the
-/// profile on that adapter.</param>
+/// <param name="Match">Substrings identifying the adapter in the name its opened device reports. Any one matches,
+/// ignoring case.</param>
 /// <param name="Quality">The quality tier the profile runs as (<see cref="QualityTiers.Names"/>): the world's
 /// <c>render</c> preset of that tier is its table unless <paramref name="Table"/> authors the device's own, and the tier's
 /// indirect default applies where the table names none.</param>
@@ -36,7 +36,7 @@ namespace Puck.World;
 [JsonUnmappedMemberHandling(JsonUnmappedMemberHandling.Disallow)]
 public sealed record WorldDeviceProfile(
     [property: DocumentText("a device profile's name, which a host selects the profile by (WorldDeviceProfiles.Find)")] string Name,
-    [property: DocumentText("a device match pattern")] string Match,
+    [property: DocumentText("a device match pattern")] IReadOnlyList<string> Match,
     QualityTier Quality,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? DeviceMemoryMiB = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? HostMemoryMiB = null,
@@ -76,7 +76,7 @@ public sealed record WorldFrameBar(int Width, int Height, int Hertz) {
 }
 /// <summary>Selects a <see cref="WorldDeviceProfile"/> from a world's <c>render.devices</c>.</summary>
 public static class WorldDeviceProfiles {
-    /// <summary>Returns the first profile whose <see cref="WorldDeviceProfile.Match"/> the adapter's name contains,
+    /// <summary>Returns the first profile with any <see cref="WorldDeviceProfile.Match"/> string in the adapter name,
     /// ignoring case.</summary>
     /// <param name="render">The world's render defaults.</param>
     /// <param name="adapterName">The adapter's name as the driver reports it; <see langword="null"/> where no device is
@@ -86,32 +86,39 @@ public static class WorldDeviceProfiles {
         ArgumentNullException.ThrowIfNull(argument: render);
         if (string.IsNullOrEmpty(value: adapterName)) { return null; }
         foreach (var profile in render.Devices ?? []) {
-            if (adapterName.Contains(value: profile.Match, comparisonType: StringComparison.OrdinalIgnoreCase)) { return profile; }
+            foreach (var pattern in profile.Match) {
+                if (adapterName.Contains(value: pattern, comparisonType: StringComparison.OrdinalIgnoreCase)) { return profile; }
+            }
         }
 
         return null;
     }
-    /// <summary>Returns the profile whose frame bar a host opens its window at: the named one, or, for <c>auto</c>, the one
-    /// the adapter selects.</summary>
+    /// <summary>Returns the profile whose frame bar a window takes: the named one, or, for <c>auto</c>, the one the process
+    /// runs under, which <see cref="Select"/> chose by the opened device's adapter or a command named
+    /// (<c>world.device-profile</c>), so a frame bar and a profile's table and memory bars never answer two
+    /// selections.</summary>
     /// <param name="render">The world's render defaults.</param>
-    /// <param name="request">A profile's name, or <c>auto</c> for the one <paramref name="adapterName"/> selects.</param>
-    /// <param name="adapterName">The adapter's name, read before any device opens; <see langword="null"/> where it cannot
-    /// be read.</param>
+    /// <param name="request">A profile's name, or <c>auto</c> for <paramref name="selected"/>.</param>
+    /// <param name="selected">The name of the profile the process runs under, or <see langword="null"/> where it runs
+    /// under none.</param>
+    /// <param name="adapterName">The opened device's adapter name, which a refusal of <c>auto</c> names; <see langword="null"/>
+    /// where no device is open.</param>
     /// <param name="refusal">Why no frame bar applies, naming the profiles that author one; <see langword="null"/> when one
     /// does.</param>
     /// <returns>The profile, whose <see cref="WorldDeviceProfile.FrameBar"/> is set, or <see langword="null"/> with
     /// <paramref name="refusal"/> set.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="render"/> or <paramref name="request"/> is <see langword="null"/>.</exception>
-    public static WorldDeviceProfile? FrameBarOf(WorldRenderDefaults render, string request, string? adapterName, out string? refusal) {
+    public static WorldDeviceProfile? FrameBarOf(WorldRenderDefaults render, string request, string? selected, string? adapterName, out string? refusal) {
         ArgumentNullException.ThrowIfNull(argument: render);
         ArgumentNullException.ThrowIfNull(argument: request);
 
-        var named = string.Equals(a: request, b: "auto", comparisonType: StringComparison.Ordinal) ? null : request;
-        var profile = ((named is null) ? Select(adapterName: adapterName, render: render) : Find(name: named, render: render));
+        var auto = string.Equals(a: request, b: "auto", comparisonType: StringComparison.Ordinal);
+        var named = (auto ? selected : request);
+        var profile = ((named is null) ? null : Find(name: named, render: render));
         var authored = string.Join(separator: ", ", values: (render.Devices ?? []).Where(predicate: static candidate => candidate.FrameBar is not null).Select(selector: static candidate => candidate.Name)) is { Length: > 0 } names ? names : "none";
 
-        refusal = (profile, named) switch {
-            (null, null) => $"no device profile matches the adapter '{adapterName ?? "(unread)"}'; name one of the profiles that author a frame bar ({authored})",
+        refusal = (profile, auto) switch {
+            (null, true) when (named is null) => $"the process runs under no device profile ({((adapterName is null) ? "no device has opened" : $"none matches the adapter '{adapterName}'")}); name one of the profiles that author a frame bar ({authored})",
             (null, _) => $"the world authors no device profile '{named}'; the profiles that author a frame bar are {authored}",
             ({ FrameBar: null }, _) => $"the device profile '{profile.Name}' authors no frame bar; the profiles that do are {authored}",
             _ => null,

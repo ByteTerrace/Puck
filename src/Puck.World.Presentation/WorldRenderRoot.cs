@@ -385,9 +385,7 @@ public static class WorldRenderRoot {
 
         var viewports = sp.GetService<WorldSeatViewports>();
 
-        iterations.Attach(bakes: binder, probe: probe, presented: () => ((viewports is null)
-            ? null
-            : probe.Views?.FindPicker(instance: (viewports.Seat(slot: 0).RenderInstance ?? WorldViewGraphs.WorldInstance))?.View?.Residency));
+        iterations.Attach(bakes: binder, probe: probe, presented: () => WorldSeatResidency(probe: probe, viewports: viewports));
         // Dynamic resolution reads the views' GPU frame time, the presenter's present timing, resolved on the first frame
         // it reads it, and the views' counted march steps.
         frameSource.FrameLoad = new WorldFrameLoadSource(
@@ -409,15 +407,31 @@ public static class WorldRenderRoot {
         );
 
         ProcessClock.Mark(name: "root");
-        return new WorldPresentationRoot(root, client, frameSource, iterations, device, pipelines.RetiredBuilds, allowance);
+        Func<SdfWorldResidency> waitingOn = () => (WorldSeatResidency(probe: probe, viewports: viewports) ?? residency);
+
+        return new WorldPresentationRoot(root, client, frameSource, iterations, device, pipelines.RetiredBuilds, allowance, waitingOn: waitingOn,
+            notice: new WorldBootNotice(iterations: iterations, toasts: sp.GetService<OverlayToastStore>(), waitingOn: waitingOn));
     }
+
+    // The residency the first seat's view renders through now, the world's own or a routed scene's, or null where no seat
+    // views are composed.
+    private static SdfWorldResidency? WorldSeatResidency(WorldRenderProbe probe, WorldSeatViewports? viewports) => ((viewports is null)
+        ? null
+        : probe.Views?.FindPicker(instance: (viewports.Seat(slot: 0).RenderInstance ?? WorldViewGraphs.WorldInstance))?.View?.Residency);
 
     // All graph consumers see the clock of the snapshot the client actually received, including after replay
     // restoration or a paused boot. Host pump elapsed time is only a scheduling coordinate. The tick a capture names is
     // the one the frame shows: a seat presented in another world shows that world's delivered tick, not the boot
     // world's. Each produced frame advances the edit loops the World times, just before the host presents it.
-    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance) : IRenderRoot, ICaptureRequestTarget {
+    // The wait the root describes to the host's wait screen while nothing current shows reads the residency the first
+    // seat's view renders through (waitingOn), in a player's words.
+    private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance, Func<SdfWorldResidency> waitingOn, WorldBootNotice notice) : IRenderRoot, ICaptureRequestTarget {
+        private readonly WorldWaitWords m_words = new();
+        private bool m_needsFirstDraw = true;
+
         public string? PendingCapturePath => root.PendingCapturePath;
+
+        public HostWait DescribeWait() => m_words.Of(wait: waitingOn().Wait);
 
         public void RequestCapture(FrameCaptureRequest request) => root.RequestCapture(request: request);
         public void Dispose() => root.Dispose();
@@ -452,6 +466,15 @@ public static class WorldRenderRoot {
 
             allowance.Passed();
             iterations.ObserveFrame();
+            notice.Observe();
+            // The overlay can render over a cleared scene. Do not mistake that for the world's first
+            // image, or hold a tick behind the arrival of background products.
+            if (!produced.Render.IsRendered || produced.Surface.IsEmpty) {
+                m_needsFirstDraw = true;
+            } else if (m_needsFirstDraw || produced.Surface.ReplacesShown) {
+                m_needsFirstDraw = waitingOn().AwaitingFirstDraw;
+                if (m_needsFirstDraw) { return produced with { IsPlaceholder = true }; }
+            }
             return produced;
         }
     }

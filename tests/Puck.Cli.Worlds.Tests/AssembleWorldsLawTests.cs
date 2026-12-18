@@ -35,6 +35,19 @@ public sealed class AssembleWorldsLawTests {
         Assert.StartsWith(expectedStartString: "puck assemble worlds: ", actualString: error, comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: output));
     }
+    /// <summary>The template a world's characters start from is read when the world runs, not while it composes, so only the
+    /// composition naming it keeps an installed World able to make a character.</summary>
+    [Fact]
+    public void TheCharacterTemplateAWorldNamesShipsWithIt() {
+        using var directory = new TemporaryDirectory(prefix: "puck-assemble-");
+        _ = directory.WriteText(name: "worlds/field/manifest.json", text: Manifest);
+        _ = directory.WriteText(name: "worlds/field/unread.puck", text: World);
+        var template = directory.WriteText(name: "worlds/field/person.puck", text: "identity {\n  id: \"player\"\n  name: \"Player\"\n  color: \"#C9A46A\"\n}\n");
+        var entry = directory.WriteText(name: "worlds/field/field.puck", text: (World + "seatDefaults {\n  identityTemplate: \"person.puck\"\n}\n"));
+        var shipment = Puck.Cli.Automation.WorldShipment.Of(composed: Puck.Cli.Automation.ComposedWorlds.Compose(primary: entry), tree: directory.PathOf(name: "worlds"));
+
+        Assert.Equal(expected: new[] { entry, template }.Select(selector: Path.GetFullPath).Order(comparer: StringComparer.Ordinal), actual: shipment.Sources);
+    }
     [InlineData("--hosted", "two")]
     [InlineData("--tree", "none")]
     [Theory]

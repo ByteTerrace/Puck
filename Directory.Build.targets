@@ -101,6 +101,14 @@
          @(ProjectReference) is already populated when the ItemGroup condition is evaluated. -->
     <Import Project="$(MSBuildThisFileDirectory)src/Puck.Platform.Windows/WindowsCaptureProjection.targets" />
 
+    <!-- The operating system a project's code serves, for a project whose code runs on one alone ($(PuckOperatingSystem),
+         an OperatingSystem.IsOSPlatform name: windows or linux), stamped on its assembly as the metadata
+         Puck.OperatingSystem. A composition root that serves both builds once and ships both systems' assemblies, so
+         what reads the stamp at run time (WorldCodeWarmer) passes over the other system's code. -->
+    <ItemGroup Condition="'$(PuckOperatingSystem)' != ''">
+        <AssemblyMetadata Include="Puck.OperatingSystem" Value="$(PuckOperatingSystem)" />
+    </ItemGroup>
+
     <!-- The repository's one build task, which the gate, the shader build and the World's asset targets below call. -->
     <Import Project="$(MSBuildThisFileDirectory)build/PuckBuildTasks.targets" />
 
@@ -162,6 +170,14 @@
             <GenerateRuntimeConfigurationFilesInputs Include="$(_PuckWorldSchemaIdentityFile)" />
         </ItemGroup>
     </Target>
+
+    <!-- The AOT and trim analysis of one project (build/AotAnalysis.proj, which the gate runs). A local build leaves those
+         analyzers off (Directory.Build.props, PuckAotAnalysis), so a call a trimmed publish refuses would first be seen in
+         CI. Compiling into an intermediate directory of its own leaves the ordinary build's outputs current. -->
+    <Target Name="PuckAnalyzeAot" DependsOnTargets="$(PuckAnalyzeAotDependsOn)" />
+    <PropertyGroup Condition="'$(IsAotCompatible)' == 'true'">
+        <PuckAnalyzeAotDependsOn>Compile</PuckAnalyzeAotDependsOn>
+    </PropertyGroup>
 
     <!-- The artifact producer records evaluated test outputs, including any future test projects or TFMs.
          Consumers run these assemblies directly and do not need to evaluate the solution or install workloads. -->

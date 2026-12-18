@@ -1006,22 +1006,11 @@ public static class HostWaits {
         }
     }
     // The nearest methods on the calling thread's stack outside the door's own assembly (where the waits' wrappers, the
-    // fence and the door itself live), innermost first, joined by " < ".
+    // fence and the door itself live).
     private static string SiteOutsideTheDoor(int limit) {
-        try {
-            var door = typeof(HostWaits).Assembly;
-            var names = new List<string>(capacity: limit);
+        var door = typeof(HostWaits).Assembly.FullName;
 
-            foreach (var frame in new StackTrace(fNeedFileInfo: false).GetFrames()) {
-                if ((frame.GetMethod() is not { DeclaringType: { } type } method) || (type.Assembly == door)) { continue; }
-                names.Add(item: $"{type.Name}.{method.Name}");
-                if (names.Count == limit) { break; }
-            }
-            return string.Join(separator: " < ", values: names);
-        } catch (Exception) {
-            // Missing stack metadata must never interrupt a wait's accounting.
-            return "unavailable";
-        }
+        return CallSites.Nearest(limit: limit, skips: method => string.Equals(a: method.DeclaringAssemblyName, b: door, comparisonType: StringComparison.Ordinal));
     }
 
     private sealed class ThreadSlot(Thread owner) {

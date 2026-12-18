@@ -191,6 +191,12 @@ public sealed class VulkanRenderer(
     /// <summary>Gets what the current swapchain presents, its format and color space, or <see langword="null"/> while no
     /// swapchain exists.</summary>
     public DisplayOutput? Output => m_swapchain?.Output;
+    /// <summary>Gets the display's cadence as the presentation engine shows the current swapchain's frames
+    /// (<see cref="VulkanSwapchain.RefreshCycleNanoseconds"/>), or <see cref="Puck.Abstractions.Pacing.DisplaySignalTiming.Unknown"/>
+    /// while no swapchain exists or the device cannot tell. Never waits.</summary>
+    public Puck.Abstractions.Pacing.DisplaySignalTiming RefreshCycle => ((m_swapchain?.RefreshCycleNanoseconds() is { } nanoseconds and > 0UL)
+        ? new Puck.Abstractions.Pacing.DisplaySignalTiming(hertz: (1e9 / nanoseconds))
+        : Puck.Abstractions.Pacing.DisplaySignalTiming.Unknown);
 
     void IGpuDeviceContext.WaitIdle() => WaitForGpuIdle();
 

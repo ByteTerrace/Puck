@@ -289,8 +289,35 @@ window therefore holds a `PowerRequestDisplayRequired` power request while it
 is open, as a game's window does (pad input does not reset the display's idle
 timer).
 
-The rate follows the display. Automatic pacing (`host.targetHertz: 0`)
-presents on every refresh of the active signal. With unknown timing the
+The rate follows the display. The host reads the active signal from the window
+when it knows one (Windows reads its monitor, an X11 desktop reads the RandR
+output covering the largest part of the window). Under Gamescope the window
+leaves the signal unknown: when Gamescope runs more than one Xwayland server it
+moves only Steam's server's output mode with the panel's refresh, so a game's
+RandR mode can stay at its launch rate, and RandR never carries a frame limit.
+With no window signal the host reads it from the presenter
+(`DisplayTimingSources`): the Vulkan presenter reports the refresh cycle its
+presentation engine shows frames at, `vkGetRefreshCycleDurationGOOGLE`, once the
+engine has answered a cycle of its own, other than the one it answered as the
+swapchain was created. Gamescope's WSI layer offers the extension on every
+device and answers a constant 16,666,666 ns until its compositor sends the
+window's cycle after a present, the panel's or the frame limiter's; it never
+sends one to a swapchain that falls back to Xwayland. Mesa's Wayland WSI answers
+zero until its first presentation feedback. A change to the reported cycle
+re-resolves the pacing within about a second.
+
+Automatic pacing (`host.targetHertz: 0`) holds the frame bar of the device
+profile the process runs under (`world.device-profile`, its `frameBar`'s
+`hertz`) where the profile authors one: on a fixed signal, the most refreshes a
+present can wait for while it still presents at the bar's rate within one
+percent, so a 45 Hz bar paces 45 Hz on a 45 Hz or 90 Hz panel, 60 Hz on a 60 Hz
+panel and 48 Hz on a 144 Hz desktop; inside a verified variable-refresh range
+the bar itself; and the bar by the timer where the signal is unknown. Without a
+device bar automatic pacing presents on every refresh of the active signal. The
+paced rate is the period the render scale's budget and the presentation's rated
+updates read. An explicit target is capped at the signal, so a world authoring
+60 Hz paces at 45 on a 45 Hz panel. `world.target` says what was asked and what
+the window paces now, on which signal. With unknown timing and no device bar the
 host asks the swap chain to wait one refresh and falls back to a 60 Hz
 timer if the swap chain cannot pace. An explicit target
 reaches it within one percent (30 Hz on a 60 Hz display presents every second
@@ -342,20 +369,14 @@ brought forward stays composed at the signal until its swap chain is recreated
 (a resize recreates it). Direct3D 12 engages it whenever the window comes to
 the front.
 
-A World runs the same whether anyone can see its window, because agents' Worlds
-almost always run behind other windows. A window behind others, fully
-occluded, never activated or never shown keeps presenting into its swap chain,
-and the composed refresh paces it. A minimized window has no client area
-(`WM_SIZE` reports 0×0) and nothing to present into, so the windowed host
-composes each frame at the last extent the window had, skips the presenter's
-`BeginFrame` and `Present`, and the timer paces the iteration. The render root
-keeps its own frames in flight, as it does on the offscreen host, so readiness,
-bakes and captures (settled, presented and scheduled) progress while minimized
-exactly as in front: the simulation steps at its full rate in every state,
-a World booted minimized becomes ready, settles its bakes (a cold store
-included) and serves settled and presented captures without ever being
-shown, and `host.frames` reads the same frame time in each state, the
-minimized ones with a present phase of zero.
+A hidden or minimized window skips the swap chain. The host continues polling,
+servicing commands and stepping simulation. It composes at most two offscreen
+frames a second at the last visible extent so bakes, captures and readiness
+can still advance. A tick-locked capture still holds each tick for its frame.
+Restoring the window allows the next pump to present immediately. Windows
+reports hiding and minimization, X11 reports unmapping and the window manager's
+hidden state, and Wayland can report suspension starting with xdg-shell v6.
+Losing focus by itself leaves the window running normally.
 
 The window's size and place change while the World runs. `world.window`
 (`WorldWindowCommandModule`) sizes the client area to a size or to a device

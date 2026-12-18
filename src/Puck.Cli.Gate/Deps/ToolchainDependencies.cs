@@ -1,6 +1,7 @@
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json;
 using System.Text.RegularExpressions;
+using NuGet.Versioning;
 
 namespace Puck.Cli.Deps;
 
@@ -18,30 +19,30 @@ public static partial class ToolchainDependencies {
     private static partial Regex SdkImage();
 
     private static async Task MoveSdkAsync(DependencyContext context, string globalJson, JsonObject root) {
-        if (!DependencyVersion.TryParse(text: (string?)root["sdk"]?["version"], version: out var current)) { return; }
+        if (!DependencyVersions.TryParse(text: (string?)root["sdk"]?["version"], version: out var current)) { return; }
         using var document = JsonDocument.Parse(json: await context.Http.GetStringAsync(cancellationToken: context.CancellationToken, requestUri: ReleaseIndex).ConfigureAwait(continueOnCapturedContext: false));
         var channels = document.RootElement.GetProperty(propertyName: "releases-index").EnumerateArray()
-            .Select(selector: static channel => (Channel: DependencyVersion.Parse(text: channel.GetProperty(propertyName: "channel-version").GetString()!), Sdk: channel.GetProperty(propertyName: "latest-sdk").GetString()!, Phase: channel.GetProperty(propertyName: "support-phase").GetString()))
+            .Select(selector: static channel => (Channel: DependencyVersions.Parse(text: channel.GetProperty(propertyName: "channel-version").GetString()!), Sdk: channel.GetProperty(propertyName: "latest-sdk").GetString()!, Phase: channel.GetProperty(propertyName: "support-phase").GetString()))
             .ToArray();
-        var latestOfMajor = channels.Where(predicate: channel => (channel.Channel.Major == current.Major)).Select(selector: static channel => DependencyVersion.TryParse(text: channel.Sdk, version: out var sdk) ? sdk : null).OfType<DependencyVersion>().Where(predicate: static sdk => sdk.IsStable).Order().LastOrDefault();
+        var latestOfMajor = channels.Where(predicate: channel => (channel.Channel.Major == current.Major)).Select(selector: static channel => DependencyVersions.TryParse(text: channel.Sdk, version: out var sdk) ? sdk : null).OfType<NuGetVersion>().Where(predicate: static sdk => !sdk.IsPrerelease).Order().LastOrDefault();
 
         if ((latestOfMajor is not null) && (latestOfMajor.CompareTo(other: current) > 0)) {
             var text = File.ReadAllText(path: globalJson);
 
-            context.Files.Write(path: globalJson, text: Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{latestOfMajor.Text}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"sdk\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.Text)}(?<tail>\")"));
-            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.Text, Name: ".NET SDK (global.json)", To: latestOfMajor.Text));
+            context.Files.Write(path: globalJson, text: Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{latestOfMajor.ToString()}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"sdk\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.ToString())}(?<tail>\")"));
+            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.ToString(), Name: ".NET SDK (global.json)", To: latestOfMajor.ToString()));
         }
-        foreach (var channel in channels.Where(predicate: channel => ((channel.Channel.Major > current.Major) && (channel.Phase is "active" or "maintenance")) && DependencyVersion.TryParse(text: channel.Sdk, version: out var sdk) && sdk.IsStable)) {
-            context.Report.Add(hold: new DependencyHold(Available: channel.Sdk, Current: current.Text, Ecosystem: Ecosystem, Name: ".NET SDK (global.json)", Reason: $"the .NET {channel.Channel.Text} SDK is a new major; the target framework moves by hand"));
+        foreach (var channel in channels.Where(predicate: channel => ((channel.Channel.Major > current.Major) && (channel.Phase is "active" or "maintenance")) && DependencyVersions.TryParse(text: channel.Sdk, version: out var sdk) && !sdk.IsPrerelease)) {
+            context.Report.Add(hold: new DependencyHold(Available: channel.Sdk, Current: current.ToString(), Ecosystem: Ecosystem, Name: ".NET SDK (global.json)", Reason: $"the .NET {channel.Channel.ToString()} SDK is a new major; the target framework moves by hand"));
         }
     }
     private static async Task MoveMsBuildSdksAsync(DependencyContext context, string globalJson, JsonObject root) {
         if (root["msbuild-sdks"] is not JsonObject sdks) { return; }
         foreach (var (id, node) in sdks.ToArray()) {
-            if (!DependencyVersion.TryParse(text: (string?)node, version: out var current)) { continue; }
+            if (!DependencyVersions.TryParse(text: (string?)node, version: out var current)) { continue; }
             if (await NuGetDependencies.FloorTargetAsync(context: context, current: current, ecosystem: Ecosystem, holdReason: "an MSBuild SDK stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } target) { continue; }
-            context.Files.Write(path: globalJson, text: DependencyFiles.ReplaceJsonPair(name: id, newSpec: target.Text, oldSpec: current.Text, text: File.ReadAllText(path: globalJson)));
-            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.Text, Name: $"{id} (global.json)", To: target.Text));
+            context.Files.Write(path: globalJson, text: DependencyFiles.ReplaceJsonPair(name: id, newSpec: target.ToString(), oldSpec: current.ToString(), text: File.ReadAllText(path: globalJson)));
+            context.Report.Add(move: new DependencyMove(Ecosystem: Ecosystem, From: current.ToString(), Name: $"{id} (global.json)", To: target.ToString()));
         }
     }
     // Every SDK image tag follows global.json's pin.
@@ -64,13 +65,13 @@ public static partial class ToolchainDependencies {
 
         if (!File.Exists(path: manifest) || (JsonNode.Parse(json: File.ReadAllText(path: manifest)) is not JsonObject { } root) || (root["tools"] is not JsonObject tools)) { return; }
         foreach (var (id, node) in tools) {
-            if (!DependencyVersion.TryParse(text: (string?)node?["version"], version: out var current)) { continue; }
+            if (!DependencyVersions.TryParse(text: (string?)node?["version"], version: out var current)) { continue; }
             if (await NuGetDependencies.FloorTargetAsync(context: context, current: current, ecosystem: DependencyEcosystems.Tools, holdReason: "a tool stays within its major", id: id).ConfigureAwait(continueOnCapturedContext: false) is not { } target) { continue; }
             var text = File.ReadAllText(path: manifest);
-            var edited = Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{target.Text}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"{Regex.Escape(str: id)}\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.Text)}(?<tail>\")");
+            var edited = Regex.Replace(evaluator: match => $"{match.Groups["head"].Value}{target.ToString()}{match.Groups["tail"].Value}", input: text, options: RegexOptions.CultureInvariant, pattern: $"(?<head>\"{Regex.Escape(str: id)}\"\\s*:\\s*\\{{[^}}]*?\"version\"\\s*:\\s*\"){Regex.Escape(str: current.ToString())}(?<tail>\")");
 
             context.Files.Write(path: manifest, text: edited);
-            context.Report.Add(move: new DependencyMove(Ecosystem: DependencyEcosystems.Tools, From: current.Text, Name: id, To: target.Text));
+            context.Report.Add(move: new DependencyMove(Ecosystem: DependencyEcosystems.Tools, From: current.ToString(), Name: id, To: target.ToString()));
         }
     }
 

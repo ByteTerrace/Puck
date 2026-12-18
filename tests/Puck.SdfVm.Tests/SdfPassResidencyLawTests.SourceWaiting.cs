@@ -5,34 +5,45 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
+    [InlineData(SdfProductOutcome.Pending, SdfProductOutcome.Refused)]
+    [InlineData(SdfProductOutcome.ShapeRefused, SdfProductOutcome.Pending)]
+    [InlineData(SdfProductOutcome.Failed, SdfProductOutcome.Pending)]
+    [InlineData(SdfProductOutcome.Ready, SdfProductOutcome.Failed)]
+    [Theory]
+    public void AnUnavailableShapeCannotReadAsACompletedBake(SdfProductOutcome geometry, SdfProductOutcome placement) {
+        var wait = SdfResidencyWait.ForShapes(geometry: geometry, owed: 0, placement: placement);
+
+        Assert.Equal(expected: SdfResidencyWaitKind.ShapesUnavailable, actual: wait.Kind);
+        Assert.Equal(expected: SdfResidencyWaitKind.Shapes, actual: SdfResidencyWait.ForShapes(geometry: SdfProductOutcome.Ready, owed: 0, placement: SdfProductOutcome.Pending).Kind);
+    }
     [Fact]
     public void APredictedArrivalStagesWithoutRenderingAndAnUnreadNeighbourCostsNoCapture() {
-        var source = new WaitingFrameSource(Frame());
-        var idle = new WaitingFrameSource(Frame());
+        var source = new WaitingFrameSource(frame: Frame());
+        var idle = new WaitingFrameSource(frame: Frame());
         var gpu = new FakeGpuDevice();
-        using var retirement = new SdfTestRetirement(gpu);
+        using var retirement = new SdfTestRetirement(device: gpu);
         using var approaching = new SdfWorldResidency(frameSource: source, height: Extent, width: Extent,
             name: "approaching", kernels: SdfTestPipelines.Kernels(), pipelines: SdfTestPipelines.Cache());
         using var unread = new SdfWorldResidency(frameSource: idle, height: Extent, width: Extent,
             name: "unread", kernels: SdfTestPipelines.Kernels(), pipelines: SdfTestPipelines.Cache());
-        var passes = new SdfWorldPasses(resolve: name => new SdfWorldView(name == "lead" ? approaching : unread, 0));
+        var passes = new SdfWorldPasses(resolve: name => new SdfWorldView(Residency: ((name == "lead") ? approaching : unread), View: 0));
         var context = SdfTestFrames.Context(device: gpu, extent: Extent);
-        _ = passes.CounterOf("lead");
-        _ = passes.CounterOf("other");
+
+        _ = passes.CounterOf(instance: "lead");
+        _ = passes.CounterOf(instance: "other");
         approaching.Want("root", "lead", 4f);
         approaching.Until(step: () => {
             passes.BeginFrame(in context);
             passes.ReadsPrepared(in context, jobs: null);
-            return approaching.IsReady && approaching.MeshResidencyPending is null;
-        }, reason: () => approaching.MeshResidencyPending ?? approaching.NotReadyReason);
-        Assert.True(source.Captures > 0);
+            return (approaching.IsReady && (approaching.MeshResidencyPending is null));
+        }, reason: () => (approaching.MeshResidencyPending ?? approaching.NotReadyReason));
+        Assert.True(condition: (source.Captures > 0));
         Assert.Equal(0, idle.Captures);
         Assert.Equal(["unread"], passes.UnloadedWorlds());
-        Assert.False(passes.HasRenderedResolvedView("lead"));
-        Assert.False(passes.HasRenderedResolvedView("other"));
+        Assert.False(condition: passes.HasRenderedResolvedView(instance: "lead"));
+        Assert.False(condition: passes.HasRenderedResolvedView(instance: "other"));
         Assert.Equal(0, approaching.LateStagings);
     }
-
     // THE LAW (C0.4): a frame source that waits on a build answers through the residency, never by blocking. Before its
     // first frame the residency's not-ready reason names the build; once it renders, a capture that films nothing keeps
     // the frame standing, the view is withheld, and the graph answers waiting with the build's reason, which is what a
@@ -65,7 +76,7 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
 
         source.Building = null;
         view.Residency.Until(
-            step: () => view.Produce(context: in context) && view.Runtime.Render.IsRendered,
+            step: () => (view.Produce(context: in context) && view.Runtime.Render.IsRendered),
             reason: () => (view.NotReadyReason ?? view.Runtime.Render.Reason)
         );
 
@@ -78,12 +89,12 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
         Assert.Equal(expected: FrameCompletion.NotYetRenderable, actual: view.Runtime.Render.Completion);
         Assert.Contains(expectedSubstring: BuildReason, actualString: view.Runtime.Render.Reason);
         Assert.Contains(expectedSubstring: BuildReason, actualString: view.Passes.WithheldOf(instance: SdfTestView.Instance, published: true));
-        Assert.Null(view.Passes.WithheldOf(SdfTestView.Instance, published: false));
+        Assert.Null(@object: view.Passes.WithheldOf(SdfTestView.Instance, published: false));
         Assert.True(condition: view.Residency.IsReady);
 
         source.Building = null;
         TestLiveness.Until(
-            step: () => view.Produce(context: in context) && view.Runtime.Render.IsRendered,
+            step: () => (view.Produce(context: in context) && view.Runtime.Render.IsRendered),
             reason: () => view.Runtime.Render.Reason
         );
         Assert.Null(@object: view.Residency.SourceWaiting);

@@ -426,7 +426,17 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
                 });
                 folderBoot = new FolderDefaultBoot(Authored: authored, Configuration: declaration.Configuration);
             } else {
-                NarrateMachine(text: $"[machine: '{instance}' library holds no title {title}; it runs its own content]");
+                // Every machine asking a library for a title it lacks says it alike, whichever title each asks (a
+                // world's televisions each pick their own): the first in full, the rest counted.
+                if (m_narrationHub is { HasNarrationSink: true }) {
+                    m_narrationHub.NarrateFolded(
+                        alike: "machines whose library holds no title they ask for run their own content",
+                        channel: "machine",
+                        kind: "machine:no-title",
+                        subject: $"'{instance}'",
+                        text: $"[machine: '{instance}' library holds no title {title}; it runs its own content]"
+                    );
+                }
             }
         }
         if (TryGetLiveLinkForInstance(instance: instance, linkName: out var linkName)) {
@@ -644,6 +654,8 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
 
     private ulong m_presentedRevision;
     private ulong m_stepBarrier;
+    // The steps begun, which settle the narration hub's folds (WorldOutputHub.SettleFolds).
+    private ulong m_narratedSteps;
     private ulong m_stepWidth;
     private bool m_stepsLinks;
     private bool m_drainsMachines;
@@ -662,6 +674,8 @@ public sealed partial class WorldMachineHost : IWorldMachineHost {
     public WaitReason? TryAdvance(ulong stepTicks, ReadOnlyMemory<ScreenPadSnapshot> pads, WaitDeadline deadline) {
         if (m_disposed || (stepTicks == 0)) { return null; }
         if (m_stepWidth == 0) {
+            // Its hub delivers no snapshots, so the host's own steps settle the lines it folds.
+            m_narrationHub?.SettleFolds(tick: ++m_narratedSteps);
             // With no machine or link there is no segment to stamp. Advancing the presentation
             // clock alone would replace the empty snapshot and its world's table every tick.
             if (m_instances.Count == 0 && m_links.Count == 0) { return null; }

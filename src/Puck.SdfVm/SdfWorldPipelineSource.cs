@@ -106,6 +106,24 @@ internal sealed class SdfWorldPipelineSource(SdfWorldPipelineCatalog catalog) {
         m_occlusion = leases.Occlusion;
     }
 
+    // How many of the pipelines the holder leases are built, of how many: its set's and its passes'. Reads each lease
+    // without waiting; (0, 0) before the leases are taken.
+    public (int Built, int Total) Progress {
+        get {
+            if (m_lease is not { } lease) { return (0, 0); }
+
+            var (built, total) = lease.Progress;
+
+            foreach (var pass in (ReadOnlySpan<GpuBuildLease<GpuPassPipelineKey, GpuPassPipeline>?>)[m_regionCopy, m_meshRaster, m_meshSolidRaster, m_shadowRaster, m_shadowEntryRaster, m_shadowExitRaster, m_shadowGlassRaster, m_glassRaster, m_occlusion]) {
+                if (pass is null) { continue; }
+                total++;
+                if (pass.Current is not null) { built++; }
+            }
+
+            return (built, total);
+        }
+    }
+
     // The latest refused engine build, which only a change to what it was built from retries, or null while none is.
     public Exception? Refusal => m_refusal;
 

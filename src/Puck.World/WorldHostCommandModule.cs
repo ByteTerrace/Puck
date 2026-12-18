@@ -35,7 +35,7 @@ internal sealed class WorldHostCommandModule(WorldServer server, WorldHostSettin
         return ((((((((string)$"[world.host: document {{{{{DescribeRow(host: document)}}}}} resolved {{{{presentation={PresentationToken(presentation: hostSettings.Presentation)} backend={WorldBackendTokens.Token(backend: (hostSettings.HostsOnDirectX
             ? WorldBackendPreference.DirectX
             : WorldBackendPreference.Vulkan))} ") +
-            $"width={hostSettings.Width} height={hostSettings.Height} surfaceFormat={WorldHostTokens.SurfaceFormatToken(format: hostSettings.SurfaceFormat)} ") +
+            $"width={hostSettings.Width} height={hostSettings.Height} maximized={Bool(value: hostSettings.StartMaximized)} surfaceFormat={WorldHostTokens.SurfaceFormatToken(format: hostSettings.SurfaceFormat)} ") +
             $"fullscreen={Bool(value: hostSettings.Fullscreen)} presentMode={PresentModeToken(mode: hostSettings.PresentMode)} ") +
             $"targetHertz={HertzToken(hertz: hostSettings.TargetHertz)} exitAfterSeconds={hostSettings.ExitAfterSeconds} ") +
             $"colorSpace={hostSettings.ColorSpace} paperWhiteNits={HertzToken(hertz: hostSettings.PaperWhiteNits)} ") +

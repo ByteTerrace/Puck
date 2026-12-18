@@ -43,7 +43,7 @@ public static partial class CompileCommand {
             var render = definition.Render;
             var devices = ((render.Devices is { Count: > 0 } authored)
                 ? authored.Select(selector: device => device with { Rules = calibration }).ToArray()
-                : [new WorldDeviceProfile(Match: string.Empty, Name: "calibrated", Quality: Puck.Abstractions.Presentation.QualityTier.High, Rules: calibration)]);
+                : [new WorldDeviceProfile(Match: [], Name: "calibrated", Quality: Puck.Abstractions.Presentation.QualityTier.High, Rules: calibration)]);
 
             definition = definition with { RenderRaw = render with { Devices = devices } };
         }

@@ -20,7 +20,7 @@ records say and its processes show, so any process reads and drives any run.
 | `AgentPruning` | Age and liveness checks for whole relay chains, then deletion under the store's exclusive lock. |
 | `AgentChanges`, `AgentGit` | What Git says of a worktree; a commit range's change is computed once and kept. |
 | `AgentRelayWait` | Follows the chain from any leg with `DirectoryChangeSignal`, the turn liveness clock and a deadline for a missing successor. |
-| `AgentLauncher`, `AgentSupervisor`, `DetachedProcess` | Starting a turn's detached supervisor, and running the turn to its end. |
+| `AgentLauncher`, `AgentSupervisor` | Starting a turn's detached supervisor (through `DetachedProcess` in `Puck.Cli.Core`), and running the turn to its end. |
 | `AgentCli` | Each CLI's arguments, prompt input, event fold, token count, sign-in and model listing. |
 | `AgentDefaults` | `.agents/puck-agents.json` and resolving a family to the newest listed model. |
 | `AgentProbe` | `probe`: the CLIs, the machine, and the runs going and lately ended (`AgentRuns.Overview`). |

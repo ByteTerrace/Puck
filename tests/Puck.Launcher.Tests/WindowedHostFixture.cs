@@ -124,7 +124,7 @@ internal static class WindowedHostFixture {
         public NativeSurfaceBinding CreateSurfaceBinding() => default;
         public void Dispose() { }
         public void PollEvents() { }
-        public void Show() { }
+        public void Show(Puck.Abstractions.Presentation.Surface opening = default) { }
         public bool TryDequeueInput(out WindowInputEvent inputEvent) {
             inputEvent = default;
 

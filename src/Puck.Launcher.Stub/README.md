@@ -11,8 +11,9 @@ which also holds the release record and supplies `AtomicFile` to the updater.
 The installation root is the stub executable's own directory. Configuration
 beside the stub (`InstallLayout.StubConfigFileName`, in the one format
 `StubConfiguration` reads and writes, which whoever installs the stub writes)
-selects the application executable and the startup attempts a payload may use;
-command-line arguments are forwarded to the selected application rather than
+selects the application executable, the startup attempts a payload may use, and
+the folders the person's saves and the run logs are kept in, both outside the
+install root; command-line arguments are forwarded to the selected application rather than
 used to redirect the installation root. A player build carries the stub
 published self-contained as one file (`-p:PuckSelfContained=true`), since a
 consumer machine has no .NET; the installer lays it in the root.
@@ -29,7 +30,21 @@ it current in one durable commit, before the child starts. The policy and its
 failure schedules are in [the install record](../../docs/reference/install-record.md)
 and the [launcher README](../Puck.Launcher/README.md#the-release-record).
 
-Each successful process start writes its selected version, child PID and
+An unproven version of a later state generation starts only once the saves are
+copied, and one that never starts gives them back
+([the person's saves](../../docs/reference/install-record.md#the-persons-saves)).
+Started with no arguments, as an icon does, the stub goes on by itself from a
+version that fails before it ever started healthy to the one that worked.
+
+Each run leaves a log (`RunLog`) in the configured folder: the system, the version
+and commit it chose and why, everything the application wrote to standard error,
+and how it ended, by exit code or signal. A release writes its graphics device,
+its first frame, each minute's frames and each time the machine slept to standard
+error, so the log holds them. Nothing about a log can stop, change or delay a
+start. Started without a console the stub opens none, and neither does the
+application.
+
+Each process start writes its selected version, child PID and
 executable path to stderr. Standard output remains the application's stream,
 including when that stream is an MCP protocol connection.
 Redirected input, output and error are forwarded as bytes; piped console scripts

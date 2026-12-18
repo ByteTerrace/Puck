@@ -73,6 +73,10 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     /// that produces no frame.</summary>
     public Task FirstFrame => m_firstFrame.Task;
 
+    /// <summary>Gets whether the boot's world shows whole: every mesh group its program draws draws its own geometry
+    /// (the boot loop's <c>shown</c> stage), or the boot loop has ended, or there is none. Until then a first start
+    /// shows a world still arriving, which the boot's notice (<see cref="WorldBootNotice"/>) says.</summary>
+    public bool BootShowsWhole => ((m_boot is not { } boot) || (boot.Shown is not null) || !boot.Open);
     /// <inheritdoc/>
     public long Loops =>((Chain.Latest ?? m_boot)?.Number ?? Chain.Count);
 
@@ -198,7 +202,7 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         }
         m_followed = (now, previous);
         Chain.Follow(advance: (m_follow ??= Followed));
-        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, promised: Puck.Hosting.Jobs.MemoryAccount.Shared.Read().Reserved, tick: feed.CompletedTick);
+        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, tick: feed.CompletedTick);
     }
 
     // The World's own readiness lines, read over the same produced frames.

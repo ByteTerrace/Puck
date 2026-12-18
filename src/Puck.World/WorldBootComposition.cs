@@ -1180,7 +1180,7 @@ public static class WorldBootComposition {
         ));
         // world.device-profile: the device profile selected for the process (core, so a headless boot reads and caps by
         // name); the render probe and the quality presets exist only where a renderer is composed.
-        services.AddSingleton<WorldDeviceProfileState>();
+        services.AddSingleton<WorldDeviceProfileState>(implementationFactory: static sp => new WorldDeviceProfileState(pacing: sp.GetService<PresentPacingControl>()));
         services.AddSingleton<ICommandModule>(implementationFactory: static sp => new WorldDeviceProfileCommandModule(
             presets: sp.GetService<IWorldQualityPresets>(),
             renderProbe: sp.GetService<WorldRenderProbe>(),
@@ -1762,6 +1762,7 @@ public static class WorldBootComposition {
             options.Mode = NativeWindowMode.PlatformWindow;
             // A document may draw no toasts. Keep the title visible at launch until the person chooses fullscreen.
             options.StartFullscreen = (hostSettings.Fullscreen && (notices.Account is null));
+            options.StartMaximized = hostSettings.StartMaximized;
             options.Title = notices.TitleOf(title: (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle));
             options.Width = ((uint)hostSettings.Width);
         });

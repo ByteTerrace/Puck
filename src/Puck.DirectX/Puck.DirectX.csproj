@@ -5,6 +5,7 @@
         <PackageId>ByteTerrace.Puck.DirectX</PackageId>
         <PackageTags>com;d3d12;directx;dxgi;gpu</PackageTags>
         <PuckKind>Production</PuckKind>
+        <PuckOperatingSystem>windows</PuckOperatingSystem>
         <PuckLayer>Backends</PuckLayer>
         <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>

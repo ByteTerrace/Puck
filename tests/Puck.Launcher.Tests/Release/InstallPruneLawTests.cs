@@ -288,19 +288,19 @@ public sealed class InstallPruneLawTests : IDisposable {
     [Fact]
     public void RetentionRanksByInstallOrderNotVersionPrecedence() {
         _ = Install(healthy: true, version: "0.0.0-local.1");
-        _ = Install(version: "0.0.0-local.9");
-        // local.9 never proves healthy: the stub rejects its payload and rolls back to local.1, and later builds install
-        // over it. The rejected install takes none of the allowance's places.
-        Assert.Equal(expected: "0.0.0-local.9", actual: InstallSeed.Launch(installRoot: Root, maxAttempts: 1).Version);
+        _ = Install(version: "0.0.0-local.10");
+        // local.10 never proves healthy: the stub rejects its payload and rolls back to local.1, and builds of a lower
+        // precedence install after it. The rejected install takes none of the allowance's places.
+        Assert.Equal(expected: "0.0.0-local.10", actual: InstallSeed.Launch(installRoot: Root, maxAttempts: 1).Version);
         Assert.Equal(expected: "0.0.0-local.1", actual: InstallSeed.Launch(installRoot: Root, maxAttempts: 1).Version);
-        var newest = Install(version: "0.0.0-local.10");
+        var newest = Install(version: "0.0.0-local.2");
 
-        _ = Install(version: "0.0.0-local.2");
+        _ = Install(version: "0.0.0-local.9");
         _ = Prune(keepVersions: 1);
 
-        Assert.Equal(expected: ["0.0.0-local.1", "0.0.0-local.10", "0.0.0-local.2"], actual: VersionNames());
+        Assert.Equal(expected: ["0.0.0-local.1", "0.0.0-local.2", "0.0.0-local.9"], actual: VersionNames());
         Assert.True(condition: Objects.Contains(pin: newest));
-        Assert.False(condition: Objects.Contains(pin: ContentPin.Compute(content: Content(version: "0.0.0-local.9"))));
+        Assert.False(condition: Objects.Contains(pin: ContentPin.Compute(content: Content(version: "0.0.0-local.10"))));
     }
     [Fact]
     public async Task PruningNeverInterleavesWithAPublicationOrAnUpdate() {

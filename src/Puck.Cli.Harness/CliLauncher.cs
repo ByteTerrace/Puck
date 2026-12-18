@@ -1,4 +1,6 @@
 using System.Diagnostics;
+using System.Security.AccessControl;
+using System.Security.Principal;
 using Puck.Abstractions;
 using Puck.Confinement;
 using Puck.Hosting;
@@ -81,7 +83,41 @@ public static class CliLauncher {
             }
         }
         _ = AtomicFile.CopyIfChanged(destination: destination, source: Path.Combine(path1: staging.Path, path2: executable));
+        AdmitReaders(directory: target);
         Console.Out.WriteLine(value: $"setup: installed {destination}. Put {target} first on PATH.");
         return CliExit.Success;
+    }
+    /// <summary>Lets every local user read and run what a directory holds, as they may the .NET host. A directory in a user's
+    /// profile admits that user alone, and a sandboxed agent runs with a token that passes only where a group is admitted, so
+    /// without this it cannot start <c>puck</c> at all. Elsewhere than Windows nothing changes.</summary>
+    /// <param name="directory">The launcher's directory.</param>
+    public static void AdmitReaders(string directory) {
+        if (!OperatingSystem.IsWindows()) { return; }
+        var info = new DirectoryInfo(path: directory);
+        var security = info.GetAccessControl(includeSections: AccessControlSections.Access);
+        var users = new SecurityIdentifier(domainSid: null, sidType: WellKnownSidType.BuiltinUsersSid);
+        // Shares can inherit separate effective and inherit-only rules in an order .NET refuses to edit.
+        // Leave a directory that already admits readers (including on newly installed files) alone.
+        const FileSystemRights GenericReadExecute = unchecked((FileSystemRights)0xA0000000);
+        var here = false;
+        var below = false;
+
+        foreach (FileSystemAccessRule rule in security.GetAccessRules(includeExplicit: true, includeInherited: true, targetType: typeof(SecurityIdentifier))) {
+            if ((rule.IdentityReference != users) || (rule.AccessControlType != AccessControlType.Allow)) { continue; }
+            var readable = (rule.FileSystemRights.HasFlag(flag: FileSystemRights.ReadAndExecute) || rule.FileSystemRights.HasFlag(flag: GenericReadExecute));
+
+            here |= (readable && !rule.PropagationFlags.HasFlag(flag: PropagationFlags.InheritOnly));
+            below |= (readable && rule.InheritanceFlags.HasFlag(flag: InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit) && !rule.PropagationFlags.HasFlag(flag: PropagationFlags.NoPropagateInherit));
+        }
+        if (here && below) { return; }
+
+        security.AddAccessRule(rule: new FileSystemAccessRule(
+            fileSystemRights: FileSystemRights.ReadAndExecute,
+            identity: users,
+            inheritanceFlags: InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit,
+            propagationFlags: PropagationFlags.None,
+            type: AccessControlType.Allow
+        ));
+        info.SetAccessControl(directorySecurity: security);
     }
 }

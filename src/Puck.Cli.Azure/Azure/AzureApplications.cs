@@ -344,7 +344,7 @@ public static partial class AzureCommand {
             return;
         }
         var vault = Text(value: Value(
-            outputs: Outputs(),
+            outputs: await DeployedOutputsAsync(),
             key: "deploymentKeyVaultName"
         ));
         var ip = await RunnerIpAsync();

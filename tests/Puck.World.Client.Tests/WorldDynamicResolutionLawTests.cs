@@ -31,56 +31,115 @@ public sealed class WorldDynamicResolutionLawTests {
     private const int Hertz = 60;
     private const float Rise = ((float)(1d + WorldDynamicResolution.MaximumRise));
 
-    [Theory]
     [InlineData(1f)]
     [InlineData(0.75f)]
+    [Theory]
     public void NativePinPreservesTemporalAndReleasesBackToTheAdaptiveGrid(float scale) {
-        var settings = new WorldRenderSettings(new WorldRenderDefaults()) {
-            Tolerance = Puck.SignedDistance.SdfTolerance.Bound with { Edges = Puck.SignedDistance.SdfTolerance.BoundPixels / scale },
-            DynamicResolution = true, Temporal = true,
+        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults()) {
+            Tolerance = Puck.SignedDistance.SdfTolerance.Bound with { Edges = (Puck.SignedDistance.SdfTolerance.BoundPixels / scale) },
+            DynamicResolution = true,
+            Temporal = true,
         };
         var view = WorldViewGraphs.WorldInstance;
-        var ceiling = settings.Ceiling(view);
-        Assert.True(ceiling < 1f);
-        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Pin, 1f, out var why), why);
-        Assert.Equal(1f, settings.Ceiling(view));
-        Assert.Equal(1f, settings.RenderCeiling);
-        Assert.Equal(1f, settings.Resolution(view).Pin);
-        Assert.Equal(1d, settings.Grid(view));
-        Assert.True(settings.Temporal);
-        Assert.False(settings.CanPin(view, 1.01f, out _));
-        Assert.True(settings.SetResolution("*", WorldRenderScaleOperation.Auto, 0f, out why), why);
-        Assert.Equal(ceiling, settings.Ceiling(view));
-        Assert.Equal(ceiling, settings.RenderCeiling);
-        Assert.Equal(0f, settings.Resolution(view).Pin);
-        Assert.True(settings.Temporal);
-    }
+        var ceiling = settings.Ceiling(view: view);
 
+        Assert.True(condition: (ceiling < 1f));
+        Assert.True(condition: settings.SetResolution(operation: WorldRenderScaleOperation.Pin, refusal: out var why, scale: 1f, view: "*"), userMessage: why);
+        Assert.Equal(1f, settings.Ceiling(view: view));
+        Assert.Equal(1f, settings.RenderCeiling);
+        Assert.Equal(1f, settings.Resolution(view: view).Pin);
+        Assert.Equal(1d, settings.Grid(view: view));
+        Assert.True(condition: settings.Temporal);
+        Assert.False(condition: settings.CanPin(refusal: out _, scale: 1.01f, view: view));
+        Assert.True(condition: settings.SetResolution(operation: WorldRenderScaleOperation.Auto, refusal: out why, scale: 0f, view: "*"), userMessage: why);
+        Assert.Equal(ceiling, settings.Ceiling(view: view));
+        Assert.Equal(ceiling, settings.RenderCeiling);
+        Assert.Equal(0f, settings.Resolution(view: view).Pin);
+        Assert.True(condition: settings.Temporal);
+    }
+    // The Deck's release 2 read "floor=quarter" from the echo, then had "pin 0.5" refused as "outside floor 0.5019608..ceiling
+    // 0.8666667" while the echo said ceiling=native; after a 75% pin the echo read ceiling 86.7%.
+    [Fact]
+    public void APinHoldsExactlyTheRangeTheEchoNamesAndLeavingItRestoresTheCeiling() {
+        var settings = new WorldRenderSettings(defaults: new WorldRenderDefaults());
+        var view = WorldViewGraphs.WorldInstance;
+
+        var (floor, ceiling) = settings.PinRange(view: view);
+
+        Assert.Equal("quarter..three-quarter", $"{WorldRenderScaleTiers.Spell(scale: floor)}..{WorldRenderScaleTiers.Spell(scale: ceiling)}");
+        Assert.Equal("native", WorldRenderScaleTiers.Spell(scale: settings.Ceiling(view: view)));
+        foreach (var typed in new[] { 0.5f, 0.502f, floor, 0.75f, 0.867f, ceiling, 1f }) {
+            Assert.True(condition: settings.CanPin(refusal: out var why, scale: typed, view: view), userMessage: why);
+        }
+        Assert.False(condition: settings.CanPin(refusal: out var below, scale: 0.25f, view: view));
+        Assert.Equal(actual: below, expected: "pin 25% for 'world' is outside its range quarter..three-quarter, or 1 for native");
+        Assert.False(condition: settings.CanPin(refusal: out var above, scale: 0.9f, view: view));
+        Assert.Equal(actual: above, expected: "pin 90% for 'world' is outside its range quarter..three-quarter, or 1 for native");
+
+        Assert.True(condition: settings.SetResolution(operation: WorldRenderScaleOperation.Pin, refusal: out var refusal, scale: 0.5f, view: "*"), userMessage: refusal);
+        Assert.Equal(floor, settings.Resolution(view: view).Pin);
+        Assert.Equal(floor, settings.Floor(view: view));
+        Assert.True(condition: settings.SetResolution(operation: WorldRenderScaleOperation.Pin, refusal: out refusal, scale: 0.75f, view: "*"), userMessage: refusal);
+        Assert.Equal(ceiling, settings.Ceiling(view: view));
+        Assert.Equal((floor, ceiling), settings.PinRange(view: view));
+        // Auto keeps adapting under the same ceiling; off renders native again.
+        Assert.True(condition: settings.SetResolution(operation: WorldRenderScaleOperation.Auto, refusal: out refusal, scale: 0f, view: "*"), userMessage: refusal);
+        Assert.Equal(ceiling, settings.Ceiling(view: view));
+        Assert.True(condition: settings.SetResolution(operation: WorldRenderScaleOperation.Off, refusal: out refusal, scale: 0f, view: "*"), userMessage: refusal);
+        Assert.Equal(1f, settings.Ceiling(view: view));
+        Assert.Equal((floor, ceiling), settings.PinRange(view: view));
+    }
+    // The Deck's release 2 read 56.3% with the views at 20.5 ms against a 13 ms budget: the quarter floor's grid. Held to
+    // its 45 Hz bar, a view over its budget keeps falling on every fresh sample until that floor, and stays there.
+    [Fact]
+    public void AViewOverItsBudgetFallsOnEverySampleToItsFloorAndHoldsIt() {
+        var controller = new WorldDynamicResolution();
+        var load = new ScriptedLoad(controller: controller) { Timed = true };
+        var floor = WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.Quarter);
+        var ceiling = WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter);
+        var budget = WorldDynamicResolution.BudgetOf(outsideSeconds: 0.0014, periodSeconds: (1d / 45d));
+        var previous = ceiling;
+        var samples = 0;
+
+        Assert.Equal(actual: budget, expected: 0.01767, precision: 5);
+        while (previous > floor) {
+            load.TimeFrame(grid: ((controller.Grid > 0d) ? controller.Grid : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ceiling)), periods: 0d, seconds: 0.0205);
+            var scale = controller.Advance(budgetSeconds: budget, ceiling: ceiling, displayHertz: 45, floor: floor, load: load, pin: 0f);
+
+            Assert.True(condition: (scale < previous), userMessage: $"sample {samples} held {scale} over its budget");
+            previous = scale;
+            Assert.True(condition: (++samples < 16), userMessage: "the grid never reached its floor");
+        }
+        load.TimeFrame(grid: controller.Grid, periods: 0d, seconds: 0.0205);
+        Assert.Equal(expected: floor, actual: controller.Advance(budgetSeconds: budget, ceiling: ceiling, displayHertz: 45, floor: floor, load: load, pin: 0f));
+        Assert.Equal(expected: 0.5625d, actual: controller.Grid);
+        Assert.Equal(expected: budget, actual: controller.Budget);
+    }
     [Fact]
     public void ScaledViewsReuseTheirQualityUntilAnInputChanges() {
         var first = new WorldRenderDefaults();
         var other = Puck.SignedDistance.SdfTolerance.Bound with { Edges = 0.75f };
         var second = first with { Tolerance = other };
         var settings = new WorldRenderSettings(defaults: first) { ToleranceScale = 1.25f };
-        Assert.Equal(other.Scaled(1.25f), settings.ToleranceOf(second));
+
+        Assert.Equal(other.Scaled(scale: 1.25f), settings.ToleranceOf(render: second));
         Assert.Equal(0L, Puck.Abstractions.Counting.AllocationWindow.Least(() => {
             _ = settings.RenderCeiling;
-            _ = settings.HeldRate(first);
-            _ = settings.ToleranceOf(second);
-            _ = settings.HeldRate(second);
+            _ = settings.HeldRate(render: first);
+            _ = settings.ToleranceOf(render: second);
+            _ = settings.HeldRate(render: second);
         }));
 
         settings.ToleranceScale = 2f;
-        Assert.Equal(other.Scaled(2f), settings.ToleranceOf(second));
+        Assert.Equal(other.Scaled(scale: 2f), settings.ToleranceOf(render: second));
         settings.Tolerance = other;
-        Assert.Equal(other.Scaled(2f), settings.ToleranceOf(first));
+        Assert.Equal(other.Scaled(scale: 2f), settings.ToleranceOf(render: first));
         settings.ViewsRate = new Puck.SignedDistance.SdfViewsRate(Detail: 0.5f);
-        Assert.Equal(settings.ViewsRate.Under(other.Scaled(2f)), settings.HeldRate(first));
+        Assert.Equal(settings.ViewsRate.Under(tolerance: other.Scaled(scale: 2f)), settings.HeldRate(render: first));
         settings.Reference = true;
-        Assert.Same(Puck.SignedDistance.SdfTolerance.Reference, settings.ToleranceOf(first));
-        Assert.Null(settings.HeldRate(first));
+        Assert.Same(Puck.SignedDistance.SdfTolerance.Reference, settings.ToleranceOf(render: first));
+        Assert.Null(@object: settings.HeldRate(render: first));
     }
-
     [InlineData(1f)]
     [InlineData(0.99f)]
     [InlineData(0.9376f)]

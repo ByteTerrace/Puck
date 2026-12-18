@@ -7,7 +7,9 @@ namespace Puck.Cli;
 
 /// <summary>The bake identity a World build keys its stored meshes by, read from the build's own assemblies and bake
 /// kernels in a collectible context: <c>puck mesh identity</c> prints it, and a player build's mesh cache set is named by it.
-/// Only shared-runtime values cross the boundary; neither a target object nor a reflected member survives unloading.</summary>
+/// Only shared-runtime values cross the boundary; neither a target object nor a reflected member survives unloading. A build
+/// published for another system, whose assemblies this one cannot load, is read with this tool's own code, which is the
+/// build's when both come from one checkout.</summary>
 /// <param name="Value">The identity: the name of the store set the build's meshes land in.</param>
 /// <param name="EntryVersion">The entry format's version tag.</param>
 /// <param name="Code">The hash of the code the bake runs.</param>
@@ -68,14 +70,19 @@ public sealed record MeshBuildIdentity(
     // The target build's bake types, each its own type in the build's load context.
     private readonly record struct TargetTypes(Type Closure, Type Kernels, Type Identity);
 
-    // The one door into a target build: loads its bake code and one backend's kernels in a collectible context, hands them
-    // to the read, and unloads the context whatever the read does. The read returns shared-runtime values only, and a
+    // The one door into a target build: loads its bake code (or this tool's, which then walks the target's files) and one
+    // backend's kernels in a collectible context, hands them to the read, and unloads the context whatever the read does. The read returns shared-runtime values only, and a
     // failure leaves as text, since a target exception or member would keep the context alive.
     private static T Inspect<T>(string buildDirectory, string extension, Func<TargetTypes, object, object, T> read) {
         var directory = Path.GetFullPath(buildDirectory);
         var context = new TargetBuildContext(directory);
         try {
-            var assembly = context.LoadFromAssemblyPath(Path.Combine(directory, "Puck.SdfVm.dll"));
+            Assembly assembly;
+            try { assembly = context.LoadFromAssemblyPath(Path.Combine(directory, "Puck.SdfVm.dll")); } catch (BadImageFormatException) {
+                context.Unload();
+                context = new TargetBuildContext(AppContext.BaseDirectory);
+                assembly = context.LoadFromAssemblyPath(Path.Combine(AppContext.BaseDirectory, "Puck.SdfVm.dll"));
+            }
             var target = new TargetTypes(
                 Closure: RequiredType(assembly, "Puck.SdfVm.SdfMeshBakeClosure"),
                 Kernels: RequiredType(assembly, "Puck.SdfVm.SdfKernelSet"),

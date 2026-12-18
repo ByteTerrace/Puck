@@ -136,6 +136,7 @@ public static class GateRun {
                             result = new GateStepResult(ExitCode: locks.ExitCode, Output: string.Join(separator: '\n', values: [.. locks.Report, string.Empty, locks.RestoreOutput]));
                             break;
                         case GateStepKind.Build:
+                        case GateStepKind.Analysis:
                         case GateStepKind.FileApp:
                         case GateStepKind.DeviceSuite:
                             result = runner.Dotnet(repositoryRoot, step.Arguments);
