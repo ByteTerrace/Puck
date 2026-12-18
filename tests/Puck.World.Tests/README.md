@@ -42,6 +42,10 @@ when the device leaves its seat.
 
 ## Device laws
 
+`SdfMeshIrradianceTraceDeviceLawTests` builds its CPU reference and tie checks
+with a private memory account. The comparison runs on both graphics backends
+even when the shared account has no room for a scene build.
+
 `GpuWorkDetailDeviceLawTests` runs the generated counting functions on Vulkan
 and Direct3D 12, crossing the low-word boundary in both a plain row and a named
 row. It submits two frames before waiting, grows the detail labels between

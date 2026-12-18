@@ -10,7 +10,7 @@ Operational recipes for `puck_operator` MCP sessions and scripted `Puck.World` l
 ## Capturing frames (`puck_capture_frame`)
 
 - **`mode: "settled"` (default):** Holds simulation at the armed tick (`tick` pins an exact future tick via `world.wait until <tick>`), finishes pending bakes/shader specialization/temporal convergence, and returns an inline PNG alongside `settled` vs. `partial(...)`, tick, `hash`, and `pose`.
-- **`mode: "presented"`:** Unheld display readback. `frames: 1` returns one inline PNG; `frames: 2..120` writes frame-by-frame PNGs plus per-frame luma-diff metrics into a temporary directory (`region: { x, y, width, height }` restricts the diff box). Use presented mode for temporal/motion flicker; use settled mode for look/color/geometry inspection.
+- **`mode: "presented"`** reads back the display without holding it. `frames: 1` returns one inline PNG with no file path. `frames: 2..120` keeps the PNGs in a temporary directory and reports their paths and per-frame luma differences (`region: { x, y, width, height }` restricts the diff box). Use presented mode for temporal or motion flicker and settled mode for look, color or geometry inspection.
 
 ## Tick-exact debug capture
 

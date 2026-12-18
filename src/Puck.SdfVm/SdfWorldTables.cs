@@ -105,21 +105,34 @@ public sealed partial class SdfWorldTables : IDisposable {
     // The device's region-copy pipeline, leased from the pass-pipeline cache's GpuRegionCopyPass, which every staged
     // region records its copy with; the tables never own it.
     private readonly IGpuComputePipeline m_regionCopyPipeline;
+
     // The region-copy pipeline, which the probe service's scatters record with too (SdfMeshProbeGpuWork).
     internal IGpuComputePipeline RegionCopyPipeline => m_regionCopyPipeline;
+
     private readonly IGpuBindings m_bindings;
     private readonly IGpuDeviceContext m_deviceContext;
+
     internal long PendingRetiredBytes => m_deviceContext.Services.Retirement.PendingDeviceBytes;
+
     // What a pass binds at a member whose storage it does not touch: a tiny buffer, a 1x1 storage image resting General,
     // and a 1x1 sampled image resting shader-readable, which also stands for an unset glyph atlas.
     private readonly IGpuBuffer m_dummyBuffer;
     // Zeros a view binds in place of a shared lighting publication that does not stand (LightingBuffer): as large as the
     // largest of them, so every slot, texel and coefficient a kernel reads is in range and reads as no light.
     private readonly IGpuBuffer m_neutralLighting;
-    // The pass block the tables' own mesh-interface kernels (the still words, the posed vertices) bind at the interface's
-    // pass group (set 3, binding 0), which they read only for its work counter row: every member zero and that row
-    // disabled (GpuKernelCounters.DisabledRow), so their counting branches out instead of reading an unwritten block.
-    private readonly IGpuBuffer m_tablePassBlock;
+
+    // The pass block each ring slot's own mesh-interface kernels (the still words, the posed vertices) bind at the
+    // interface's pass group (set 3, binding 0): its work counter row disabled (GpuKernelCounters.DisabledRow), so their
+    // counting branches out, and the mesh counts the slot's upload staged (WriteTablePassBlock), which bound every
+    // look-entry and draw word the mesh helpers they share with the views read (sdfMeshEntryWord answers zero past
+    // passGroup.meshEntries). Every other member is zero. A block per slot, so an upload writes only the block of a slot
+    // whose earlier upload has completed.
+    private readonly IGpuStorageBuffer[] m_tablePassBlocks = new IGpuStorageBuffer[FrameRingSize];
+
+    private readonly byte[] m_tablePassBytes;
+
+    private readonly (uint Draws, uint Entries)[] m_tablePassCounts = new (uint Draws, uint Entries)[FrameRingSize];
+
     private readonly IGpuImage m_storageFiller;
     private readonly IGpuImage m_sampledFiller;
 
@@ -187,8 +200,10 @@ public sealed partial class SdfWorldTables : IDisposable {
     private readonly SourceMapping?[] m_screenMappings = new SourceMapping?[MaxScreenSurfaces];
     private readonly SdfScreenFace[] m_screenFaces = new SdfScreenFace[MaxScreenSurfaces];
     private readonly SdfScreenTreatment[] m_screenTreatments = new SdfScreenTreatment[MaxScreenSurfaces];
+
     // The slots whose screen's source is bound (SetScreenBound), a bit a slot (BitWords).
     private UInt128 m_screenBound;
+
     // Each screen's SdfUpdateRateCode as SetScreenRate wrote it, which SetScreenRipple's rewrite of the record keeps.
     private readonly float[] m_screenRates = new float[MaxScreenSurfaces];
     // The screens' glyph-cell pool (ScreenDecalPoolCells) and the run each screen holds in it, in pool cells; a zero
@@ -201,6 +216,7 @@ public sealed partial class SdfWorldTables : IDisposable {
     private readonly (int Start, int Length)[] m_textRuns = new (int Start, int Length)[SdfSurfaceTextLayout.MaxTexts];
     // The bounded-volume table (views and sky), packed here every frame and written into its region.
     private readonly byte[] m_volumeScratch = new byte[(MaxVolumes * VolumeByteLength)];
+
     // The program the tables uploaded, and the one their last published upload bound (BackgroundProgram), each under the
     // tables' claim (SdfProgram.Exchange): the next upload compares its words with them, and background work reads it.
     private SdfProgram? m_liveProgram;
@@ -258,6 +274,7 @@ public sealed partial class SdfWorldTables : IDisposable {
             GlassRaster: BuiltSlot(name: nameof(glassRaster), pipeline: glassRaster, graphics: true),
             Occlusion: BuiltSlot(name: nameof(occlusion), pipeline: occlusion, graphics: false)
         ), pipelines: pipelines) { }
+
     // Wraps a built pass pipeline as a slot, refusing one of the wrong kind before anything is allocated.
     private static SdfPassPipelineSlot BuiltSlot(string name, GpuPassPipeline pipeline, bool graphics) {
         ArgumentNullException.ThrowIfNull(argument: pipeline, paramName: name);
@@ -265,6 +282,7 @@ public sealed partial class SdfWorldTables : IDisposable {
         if (!graphics && (pipeline.Compute is null)) { throw new ArgumentException(message: "The pass pipeline is not a compute pipeline.", paramName: name); }
         return new SdfPassPipelineSlot(built: pipeline, name: name);
     }
+
     // The construction every table is built through: its pass pipelines as slots, which may still be building
     // (SdfPassPipelineSlot), since the tables need none of them until a view records, and a frame waits for each
     // (FrameWaiting). Its region copy and the set's tables' kernels (SdfWorldPipelines.TableKernels) are built.
@@ -362,14 +380,17 @@ public sealed partial class SdfWorldTables : IDisposable {
         ));
 
         // The buffer is bound whole as a constant buffer, so it is created at the block's size in whole views.
-        var tablePass = new byte[IGpuBindings.ConstantBufferBytes(blockBytes: (uint)SdfFrameBlock.SizeBytes)];
+        var tablePass = new byte[IGpuBindings.ConstantBufferBytes(blockBytes: ((uint)SdfFrameBlock.SizeBytes))];
 
         SdfFrameBlock.WriteWorkCounterRow(block: tablePass, row: GpuKernelCounters.DisabledRow);
-        m_tablePassBlock = scope.Own(created: gpu.BufferFactory.CreateHostVisible(
-            data: tablePass,
-            name: NameOf(part: "table-pass-block"),
-            usage: GpuBufferUsage.Uniform
-        ));
+        m_tablePassBytes = tablePass;
+        for (var slot = 0; (slot < FrameRingSize); slot++) {
+            m_tablePassBlocks[slot] = scope.Own(created: gpu.BufferFactory.CreateHostVisible(
+                data: tablePass,
+                name: NameOf(index: slot, part: "table-pass-block"),
+                usage: GpuBufferUsage.Uniform
+            ));
+        }
 
         // The program region holds the live program and the default shade program packed after it, not the options'
         // reserve: a probed worst case can run to hundreds of megabytes, which a ring holds once per slot. A larger program
@@ -442,16 +463,16 @@ public sealed partial class SdfWorldTables : IDisposable {
             buffers: gpu.BufferFactory, bindings: gpu.Bindings, recorder: gpu.Recorder, copyPipeline: m_regionCopyPipeline,
             name: RegionName(region: ShadowHandoffRegionIndex), copySets: m_regionCopyPool.Region(index: ShadowHandoffRegionIndex), hostCopies: m_regionHostCopies));
         void RetireBuffer(IGpuBuffer buffer) => Retire(buffer);
-        m_previousDynamicTransforms = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf("previous-dynamic-transforms"), sizing: GpuBufferSizing.Exact));
-        m_previousDynamicTransforms.Fit((ulong)m_dynamicTransformRegion.ByteCount);
-        m_previousMeshTransforms = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf("previous-mesh-transforms"), retire: RetireBuffer));
+        m_previousDynamicTransforms = scope.Own(created: new GpuFittedBuffer(gpu.BufferFactory, NameOf("previous-dynamic-transforms"), sizing: GpuBufferSizing.Exact));
+        m_previousDynamicTransforms.Fit(((ulong)m_dynamicTransformRegion.ByteCount));
+        m_previousMeshTransforms = scope.Own(created: new GpuFittedBuffer(gpu.BufferFactory, NameOf("previous-mesh-transforms"), retire: RetireBuffer));
         m_previousMeshTransforms.Fit(MeshPoseBytes);
-        m_meshDrawStill = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf("mesh-draw-still"), retire: RetireBuffer, sizing: GpuBufferSizing.Exact));
+        m_meshDrawStill = scope.Own(created: new GpuFittedBuffer(gpu.BufferFactory, NameOf("mesh-draw-still"), retire: RetireBuffer, sizing: GpuBufferSizing.Exact));
         m_meshDrawStill.Fit(sizeof(uint));
         for (var slot = 0; (slot < FrameRingSize); slot++) {
             // The posed vertices run to hundreds of megabytes where displaced meshes stand (the gallery's ground: 11.4 M
             // vertices, 183 MB a set), so they grow by an eighth rather than doubling.
-            m_posed[slot] = scope.Own(new GpuFittedBuffer(gpu.BufferFactory, NameOf(part: "posed-vertices", index: slot), sizing: GpuBufferSizing.Eighth, retire: RetireBuffer));
+            m_posed[slot] = scope.Own(created: new GpuFittedBuffer(gpu.BufferFactory, NameOf(part: "posed-vertices", index: slot), sizing: GpuBufferSizing.Eighth, retire: RetireBuffer));
         }
         // One buffer, which every slot reads, until the posed vertices change (GpuStandingRing).
         _ = m_posed[0].Fit(bytes: PosedBytes(sets: 1, vertices: 0u));
@@ -486,7 +507,7 @@ public sealed partial class SdfWorldTables : IDisposable {
                 part: "commands",
                 index: slot
             )));
-            m_frameFences[slot] = scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence(NameOf(part: "upload", index: slot)));
+            m_frameFences[slot] = scope.Own(created: gpu.QueueSubmitter.CreateSubmissionFence(name: NameOf(part: "upload", index: slot)));
         }
         CreateUploadTimestamps(scope: scope);
         // The background GPU work records and submits through the device's own services: its submissions are no upload
@@ -547,7 +568,7 @@ public sealed partial class SdfWorldTables : IDisposable {
 
         // No idle wait: the views' submissions, which the tables' own fences cannot see, read every table, so the owner
         // disposes the tables only once they have completed (the residency through GpuDeviceRetirement) or after a loss.
-        Grant.Selector.ForgetLighting(Grant);
+        Grant.Selector.ForgetLighting(grant: Grant);
         m_gpuWork.Dispose();
         m_lighting.Dispose();
         SdfProgram.Exchange(held: ref m_backgroundProgram, next: null);
@@ -559,6 +580,7 @@ public sealed partial class SdfWorldTables : IDisposable {
         m_shadows = null;
         DestroyShadowPools();
         DisposeRetired(completed: ulong.MaxValue);
+        DisposePoseAudits();
 
         for (var slot = 0; (slot < FrameRingSize); slot++) {
             m_frameFences[slot].Dispose();
@@ -584,7 +606,7 @@ public sealed partial class SdfWorldTables : IDisposable {
 
         m_dummyBuffer.Dispose();
         m_neutralLighting.Dispose();
-        m_tablePassBlock.Dispose();
+        foreach (var block in m_tablePassBlocks) { block.Dispose(); }
         m_storageFiller.Dispose();
         m_sampledFiller.Dispose();
         m_glyphAtlasUpload?.DisposeCompleted();

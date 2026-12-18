@@ -38,6 +38,7 @@ public sealed partial class SdfWorldTables {
     // The ring slot the upload before the open one wrote, which the open upload's recording copies the previous tables
     // from (OpenUpload, RecordUpload).
     private int m_uploadPreviousSlot = -1;
+
     // Whether the open upload's recording carries copies the mesh region owed (SdfMeshRegionStore.RecordOwed), which
     // its submission reports to the store.
     private bool m_meshStoreCopies;
@@ -58,8 +59,9 @@ public sealed partial class SdfWorldTables {
             instance: this
         );
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Upload);
+
         BindMeshIrradianceLights();
-        Span<long> marks = stackalloc long[OpenUploadSteps.Length + 1];
+        Span<long> marks = stackalloc long[(OpenUploadSteps.Length + 1)];
 
         marks[0] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Publishes the newest upload whose fence has already signaled.
@@ -98,6 +100,8 @@ public sealed partial class SdfWorldTables {
             label: DebugLabel
         );
         StampUploadStart(commandBuffer: commandBuffer, slot: slot);
+        // The pose audit's check of the previous slot after its frame's views, before this upload writes anything.
+        RecordPoseCheckAfterViews(commandBuffer: commandBuffer, previousSlot: m_uploadPreviousSlot);
         m_bufferUploadBytes[slot] = 0;
         // The presentation's mesh region records what it owes that no landing job carries (a compaction's moves, a
         // grown region's carry) ahead of this residency's passes, whichever residency's plan owed it. Invariant: the
@@ -114,6 +118,7 @@ public sealed partial class SdfWorldTables {
         // presentation's upload allowance, as background payload does, so a scene change lands at that rate.
         if (m_meshStore.ProbeScenesIfCreated is { } scenes) {
             var most = m_gpuWork.Budget.BufferUploads.UnitsWithin(m_gpuWork.FrameAllowanceSeconds, m_gpuWork.UploadAllowance);
+
             m_probeSceneCopies = scenes.RecordOwed(commandBuffer: commandBuffer, mostBytes: most, readers: GpuStage.ComputeShader, recorder: recorder, takenBytes: out var taken);
             m_bufferUploadBytes[slot] = taken;
             m_gpuWork.ChargeUpload(bytes: taken);
@@ -123,14 +128,17 @@ public sealed partial class SdfWorldTables {
         marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: OpenUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long open");
     }
+
     // Whether the open upload's recording carries the probe scenes' owed copies (SdfMeshProbeScenes.RecordOwed).
     private bool m_probeSceneCopies;
+
     /// <summary>Gets the probe trace's scene words this residency's lighting shares with every residency attached to its
     /// mesh region, or <see langword="null"/> once that region is gone.</summary>
     internal SdfMeshProbeScenes? ProbeScenes => m_meshStore.ProbeScenes;
     /// <summary>Gets whether the mesh region this residency attaches to owes copies that only an upload's opening records
     /// (<see cref="SdfMeshRegionStore.OwesUploadCopies"/>): any residency's upload carries them.</summary>
     internal bool OwesUploadCopies => m_meshStore.OwesUploadCopies;
+
     /// <summary>Records the open upload into its ring slot's command list: the fillers' first transitions, the regions'
     /// copies, the lighting's and the world's shadow layers. It touches only these tables and the device's recorder, so
     /// it runs on whichever thread holds the tables between <see cref="OpenUpload"/> and <see cref="CloseUpload"/>.</summary>
@@ -160,13 +168,16 @@ public sealed partial class SdfWorldTables {
         marks[1] = System.Diagnostics.Stopwatch.GetTimestamp();
         // Writes the posing's jobs into the pose table, which the copies below carry to the kernel (RecordPosing).
         PlanPreviousLeans(keepsMotion: keepsMotion, stillOwed: stillOwed);
+        // The slot's previous upload has completed (its fence was waited before this one opened): its audit copy reads now.
+        CompletePoseAudit(slot: slot);
         PlanPosing(slot: slot);
+        PlanPoseCheck(slot: slot);
         marks[2] = System.Diagnostics.Stopwatch.GetTimestamp();
         RecordRegionCopies();
         // Device-local mesh moves are unrelated to the host payload and share this timestamp.
         // Exclude the entire mixed interval instead of charging the move to a small table.
         if (m_meshStoreCopies) { m_bufferUploadBytes[slot] = 0; }
-        m_bufferUploadPrices[slot] = m_gpuWork.Budget.BufferUploads.SecondsOf(m_bufferUploadBytes[slot]);
+        m_bufferUploadPrices[slot] = m_gpuWork.Budget.BufferUploads.SecondsOf(units: m_bufferUploadBytes[slot]);
         if (!keepsMotion) {
             CompletePreviousTables(commandBuffer: commandBuffer);
         }
@@ -174,12 +185,15 @@ public sealed partial class SdfWorldTables {
         StampUpload(commandBuffer: commandBuffer, mark: CopiesMark, slot: slot);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // After the region copies and the previous tables' copies and seeds, which the still words compare.
-        RecordStill(commandBuffer: commandBuffer, slot: slot, owed: stillOwed);
+        // The still and pose kernels bound their reads by the slot's table pass block's counts.
+        WriteTablePassBlock(slot: slot);
+        RecordStill(commandBuffer: commandBuffer, owed: stillOwed, slot: slot);
         StampUpload(commandBuffer: commandBuffer, mark: StillMark, slot: slot);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
         // After the region copies, which hand the pose table, the mesh region and the transforms to the pose kernel and the
         // vertex stage the shadows draw with; the shadows read what the kernel posed.
         RecordPosing(commandBuffer: commandBuffer, slot: slot);
+        RecordPoseAudit(commandBuffer: commandBuffer, slot: slot);
         StampUpload(commandBuffer: commandBuffer, mark: PoseMark, slot: slot);
         marks[5] = System.Diagnostics.Stopwatch.GetTimestamp();
         RecordShadows(commandBuffer: commandBuffer, slot: slot);
@@ -189,9 +203,11 @@ public sealed partial class SdfWorldTables {
         marks[6] = System.Diagnostics.Stopwatch.GetTimestamp();
         LongSteps.Note(marks: marks, steps: RecordUploadSteps, source: "Puck.SdfVm", tag: "[sdf.pack] long record");
     }
+
     // The parts of recording an upload its diagnostic line names: the fillers and the previous tables, planning the
     // posing, the regions' copies, the still words, the posing and the shadow layers.
     private static readonly string[] RecordUploadSteps = ["previous", "plan", "copies", "still", "posing", "shadows"];
+
     /// <summary>Submits the recorded upload fenced, hands it to the queue and publishes it to the tables' readers, on the
     /// frame thread: <see cref="QueueUpload"/>, the hand-off, then <see cref="PublishUpload"/>.</summary>
     internal void CloseUpload() {
@@ -216,6 +232,7 @@ public sealed partial class SdfWorldTables {
     /// ahead of the frame's views in one execute.</summary>
     internal void HandOffUpload() {
         using var attribution = GpuQueueWork.Attribute(category: GpuQueueCategory.Upload);
+
         m_frameFences[m_currentSlot].HandOff();
     }
     /// <summary>Publishes the queued upload to the tables' readers once it has reached the queue.</summary>
@@ -233,7 +250,8 @@ public sealed partial class SdfWorldTables {
         m_shadows?.Submitted(slot: slot);
         // The buffer this upload posed now holds the vertices of what its posing read.
         m_posedRing.Commit(slot: slot);
-        m_poseFlowWords.AsSpan(start: 0, length: SdfMeshPosed.FlowInputWords).CopyTo(destination: m_consumedPoseFlow);
+        PublishPoseAudit(slot: slot);
+        m_poseFlowWords.AsSpan(length: SdfMeshPosed.FlowInputWords, start: 0).CopyTo(destination: m_consumedPoseFlow);
         m_uploads = checked((m_uploads + 1UL));
         if (m_meshPublicationOwed) {
             m_meshPublicationUpload = m_uploads;
@@ -274,8 +292,9 @@ public sealed partial class SdfWorldTables {
         var unbinding = new UnboundTable(buffer: buffer);
 
         m_meshIrradianceUnbinding = unbinding;
-        m_retired.Hold(item: item, pendingUse: () => m_uploadedBindingRevision < unbinding.Revision || Grant.Selector.KeepsLight(buffer));
+        m_retired.Hold(item: item, pendingUse: () => ((m_uploadedBindingRevision < unbinding.Revision) || Grant.Selector.KeepsLight(buffer: buffer)));
     }
+
     // A retired background region. Its release is a cause that can give the quiescent background work something to take
     // (a client that waited for the room or the retirement, as the probe service's relayout does), so it wakes the work
     // after its owner hears: the one door every background retirement passes, so none releases without the wake
