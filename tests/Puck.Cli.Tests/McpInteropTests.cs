@@ -25,6 +25,7 @@ public sealed class McpInteropTests {
 
     private static CancellationToken Token => TestContext.Current.CancellationToken;
     private static string Cli => CliPaths.Tool;
+
     // The budget of what every connected agent reads before it calls anything, in characters of JSON.
     private const int ToolListCharacters = 31_000;
     private const int ToolCharacters = 6_000;
@@ -34,7 +35,7 @@ public sealed class McpInteropTests {
     // owner would inherit it and hide a regression, so the second session and every probe are siblings.
     [Fact]
     public async Task ABrokenRendererAndABusyBuilderLeaveTheLauncherAndOperatorAvailable() {
-        var executable = OperatingSystem.IsWindows() ? "puck.exe" : "puck";
+        var executable = (OperatingSystem.IsWindows() ? "puck.exe" : "puck");
         var launcher = (Environment.GetEnvironmentVariable(variable: "PATH") ?? "").Split(separator: Path.PathSeparator)
             .Select(selector: directory => Path.Combine(path1: directory, path2: executable)).FirstOrDefault(predicate: File.Exists);
 
@@ -49,173 +50,176 @@ public sealed class McpInteropTests {
         var head = CliGit.Run(root, "rev-parse", "HEAD").Stdout.Trim();
 
         // Share only immutable Git objects. Build entries, worktree records and admission are all private.
-        tree.Write(".git/objects/info/alternates", Path.Combine(checkout.CommonDirectory, "objects").Replace('\\', '/') + "\n");
+        tree.Write(name: ".git/objects/info/alternates", text: (Path.Combine(path1: checkout.CommonDirectory, path2: "objects").Replace(newChar: '/', oldChar: '\\') + "\n"));
         _ = tree.Git("checkout", "--quiet", "-B", "main", head);
-        var peer = tree.AddWorktree(name: "peer", revision: head, detached: true);
-        var broken = Path.Combine(peer, "src/Puck.SdfVm/Unavailable.cs");
+        var peer = tree.AddWorktree(detached: true, name: "peer", revision: head);
+        var broken = Path.Combine(path1: peer, path2: "src/Puck.SdfVm/Unavailable.cs");
 
-        File.WriteAllText(broken, "#error renderer deliberately unavailable\n");
+        File.WriteAllText(contents: "#error renderer deliberately unavailable\n", path: broken);
 
         async Task<string> Run(string path, TimeSpan timeout, params string[] args) {
             var result = await Puck.Abstractions.ChildProcess.RunAsync(fileName: launcher, arguments: args, workingDirectory: path,
                 input: "", timeout: timeout, cancellationToken: Token);
 
-            Assert.True(result.ExitCode == 0, $"puck {string.Join(' ', args)}: {result.Stderr}\n{result.Stdout}");
-            Assert.DoesNotContain(CliSources.EngineProject, result.Stderr, StringComparison.Ordinal);
-            if (timeout == HangGuard) { Assert.DoesNotContain("puck: building", result.Stderr, StringComparison.Ordinal); }
+            Assert.True(condition: (result.ExitCode == 0), userMessage: $"puck {string.Join(' ', args)}: {result.Stderr}\n{result.Stdout}");
+            Assert.DoesNotContain(expectedSubstring: CliSources.EngineProject, actualString: result.Stderr, comparisonType: StringComparison.Ordinal);
+            if (timeout == HangGuard) { Assert.DoesNotContain(expectedSubstring: "puck: building", actualString: result.Stderr, comparisonType: StringComparison.Ordinal); }
             return result.Stdout;
         }
 
         // The first miss has no usable CLI anywhere in this repository.
-        var version = await Run(peer, TimeSpan.FromMinutes(10), "--version");
+        var version = await Run(peer, TimeSpan.FromMinutes(minutes: 10), "--version");
         var sources = await CliSources.ReadAsync(checkout: peer, cancellationToken: Token);
 
-        Assert.Contains($"source={sources.Key}", version, StringComparison.Ordinal);
-        Assert.Contains($"HEAD={head}", version, StringComparison.Ordinal);
-        Assert.Contains("fallback=no", version, StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: $"source={sources.Key}", actualString: version, comparisonType: StringComparison.Ordinal);
+        Assert.Contains(actualString: version, comparisonType: StringComparison.Ordinal, expectedSubstring: $"HEAD={head}");
+        Assert.Contains(actualString: version, comparisonType: StringComparison.Ordinal, expectedSubstring: "fallback=no");
 
         // The published tools must serve semantic questions even when the engine cannot build.
-        var references = await Run(peer, TimeSpan.FromMinutes(2), "references", "CliLeaseSpeaker", "--project", "src/Puck.Cli.Core/Puck.Cli.Core.csproj");
+        var references = await Run(peer, TimeSpan.FromMinutes(minutes: 2), "references", "CliLeaseSpeaker", "--project", "src/Puck.Cli.Core/Puck.Cli.Core.csproj");
         var service = await Run(peer, HangGuard, "analysis", "status");
 
-        Assert.Contains("CliLease.cs:", references, StringComparison.Ordinal);
-        Assert.Contains($"build {sources.Key}", service, StringComparison.Ordinal);
+        Assert.Contains(actualString: references, comparisonType: StringComparison.Ordinal, expectedSubstring: "CliLease.cs:");
+        Assert.Contains(expectedSubstring: $"build {sources.Key}", actualString: service, comparisonType: StringComparison.Ordinal);
 
         // A warm project.assets.json can satisfy NuGet's no-op check even after a lock-only edit.
         // The publish must check the new lock instead of storing the old packages under its key.
-        var lockFile = Path.Combine(peer, "src/Puck.Cli.Source/packages.lock.json");
-        var original = File.ReadAllText(lockFile);
+        var lockFile = Path.Combine(path1: peer, path2: "src/Puck.Cli.Source/packages.lock.json");
+        var original = File.ReadAllText(path: lockFile);
         var changed = JsonNode.Parse(original)!;
         var framework = changed["dependencies"]!.AsObject().Single().Value!;
 
-        Assert.True(framework.AsObject().Remove("Microsoft.CodeAnalysis.CSharp.Workspaces"));
-        File.WriteAllText(lockFile, changed.ToJsonString());
+        Assert.True(condition: framework.AsObject().Remove(propertyName: "Microsoft.CodeAnalysis.CSharp.Workspaces"));
+        File.WriteAllText(path: lockFile, contents: changed.ToJsonString());
         var drift = await Puck.Abstractions.ChildProcess.RunAsync(fileName: launcher, arguments: ["--version"], workingDirectory: peer,
-            input: "", timeout: TimeSpan.FromMinutes(2), cancellationToken: Token);
+            input: "", timeout: TimeSpan.FromMinutes(minutes: 2), cancellationToken: Token);
 
-        Assert.True((drift.ExitCode == CliExit.Refused) && drift.Stderr.Contains("NU1004", StringComparison.Ordinal), drift.Stderr);
-        File.WriteAllText(lockFile, original);
+        Assert.True(condition: ((drift.ExitCode == CliExit.Refused) && drift.Stderr.Contains(comparisonType: StringComparison.Ordinal, value: "NU1004")), userMessage: drift.Stderr);
+        File.WriteAllText(contents: original, path: lockFile);
 
         // Keep a published stand-in without fallback capability alive and named by the lease record.
         // Executing it would fail. The installed resolver must serve the recorded tool failure instead.
         var store = sources.Store;
-        var budget = TimeSpan.FromMinutes(1);
+        var budget = TimeSpan.FromMinutes(minutes: 1);
         var clock = Stopwatch.StartNew();
-        var old = new string('e', 32);
+        var old = new string(c: 'e', count: 32);
 
         using (var claim = store.AcquireBuild(old, clock, budget, out _, cancellationToken: Token)!) {
-            var staging = store.CreateStaging(claim);
+            var staging = store.CreateStaging(claim: claim);
 
-            File.WriteAllText(Path.Combine(staging, CliSources.Entry), "obsolete helper");
+            File.WriteAllText(path: Path.Combine(path1: staging, path2: CliSources.Entry), contents: "obsolete helper");
             using var obsolete = store.Publish(claim, staging, CliSources.Entry, clock, budget, cancellationToken: Token)!;
-            var record = Path.Combine(sources.LeaseRoot, "protocol");
+            var record = Path.Combine(path1: sources.LeaseRoot, path2: "protocol");
 
-            File.WriteAllText(record, $"{CliLease.Protocol}\nold\n{peer}\n{Path.GetDirectoryName(obsolete.Path)}\n{CliSources.Protocol}\n0\n{CliSources.Entry}\n");
-            var edit = Path.Combine(peer, "src/Puck.Cli.Tools/Incomplete.cs");
+            File.WriteAllText(path: record, contents: $"{CliLease.Protocol}\nold\n{peer}\n{Path.GetDirectoryName(path: obsolete.Path)}\n{CliSources.Protocol}\n0\n{CliSources.Entry}\n");
+            var edit = Path.Combine(path1: peer, path2: "src/Puck.Cli.Tools/Incomplete.cs");
 
-            File.WriteAllText(edit, "#error incomplete\n");
+            File.WriteAllText(contents: "#error incomplete\n", path: edit);
             var incomplete = await CliSources.ReadAsync(checkout: peer, cancellationToken: Token);
+
             using (var failed = store.AcquireBuild(incomplete.Key, clock, budget, out _, cancellationToken: Token)!) {
                 store.RecordFailure(claim: failed, reason: "Incomplete.cs(1,1): error CS1029: incomplete");
             }
             var fallback = await Run(peer, HangGuard, "--version");
 
-            Assert.Contains($"source={sources.Key}", fallback, StringComparison.Ordinal);
-            Assert.Contains("fallback=yes", fallback, StringComparison.Ordinal);
-            File.Delete(edit);
+            Assert.Contains(expectedSubstring: $"source={sources.Key}", actualString: fallback, comparisonType: StringComparison.Ordinal);
+            Assert.Contains(actualString: fallback, comparisonType: StringComparison.Ordinal, expectedSubstring: "fallback=yes");
+            File.Delete(path: edit);
             // A fixed publication commonly runs only search or --version. Its predecessor held the
             // lease during publication. It must not keep serving every subsequent miss.
             _ = await Run(peer, HangGuard, "--version");
-            var offered = CliLeaseSpeaker.Read(File.ReadAllLines(record));
+            var offered = CliLeaseSpeaker.Read(lines: File.ReadAllLines(path: record));
 
-            Assert.Equal(CliSources.ResolverCapability, offered?.ResolverCapability);
-            Assert.Equal(sources.Key, offered?.PublishedKey(store.Root));
+            Assert.Equal(expected: CliSources.ResolverCapability, actual: offered?.ResolverCapability);
+            Assert.Equal(expected: sources.Key, actual: offered?.PublishedKey(store: store.Root));
         }
 
         Task<OperatorAdapter> Session(bool owner, string? checkoutPath = null) => ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: start => {
             start.FileName = launcher;
-            start.WorkingDirectory = checkoutPath ?? peer;
+            start.WorkingDirectory = (checkoutPath ?? peer);
             start.ArgumentList.Clear();
             if (owner) {
-                foreach (var arg in new[] { "lease", "build", "--holder", "other-builder", "--", launcher }) { start.ArgumentList.Add(arg); }
+                foreach (var arg in new[] { "lease", "build", "--holder", "other-builder", "--", launcher }) { start.ArgumentList.Add(item: arg); }
             }
-            start.ArgumentList.Add("mcp");
-            start.ArgumentList.Add("operator");
+            start.ArgumentList.Add(item: "mcp");
+            start.ArgumentList.Add(item: "operator");
         });
 
         await using var holder = await Session(owner: true);
-        Assert.Contains("other-builder", await Run(peer, HangGuard, "lease", "list"), StringComparison.Ordinal);
+
+        Assert.Contains(expectedSubstring: "other-builder", actualString: await Run(peer, HangGuard, "lease", "list"), comparisonType: StringComparison.Ordinal);
         // Only the peer has run puck. With the same recorded failure and no last build, the launcher
         // answers from the published helper. The first tools/list must be able to start its worker too.
-        tree.Write("src/Puck.Cli.Tools/Incomplete.cs", "#error incomplete\n");
+        tree.Write(name: "src/Puck.Cli.Tools/Incomplete.cs", text: "#error incomplete\n");
         await using (var fresh = await Session(owner: false, checkoutPath: tree.Root)) {
-            var listed = await fresh.Client.ListToolsAsync(cancellationToken: Token).AsTask().WaitAsync(HangGuard, Token);
+            var listed = await fresh.Client.ListToolsAsync(cancellationToken: Token).AsTask().WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
-            Assert.Contains(listed, tool => tool.Name == "puck_worlds");
-            Assert.False(File.Exists(Path.Combine(tree.Root, ".git", "puck-tools.last")));
+            Assert.Contains(collection: listed, filter: tool => (tool.Name == "puck_worlds"));
+            Assert.False(condition: File.Exists(path: Path.Combine(path1: tree.Root, path2: ".git", path3: "puck-tools.last")));
         }
-        File.Delete(Path.Combine(tree.Root, "src/Puck.Cli.Tools/Incomplete.cs"));
-        File.AppendAllText(broken, "#error different renderer failure\n");
-        Assert.Contains($"source={sources.Key}", await Run(tree.Root, HangGuard, "--version"), StringComparison.Ordinal);
-        Assert.Contains("fallback=no", await Run(peer, HangGuard, "--version"), StringComparison.Ordinal);
+        File.Delete(path: Path.Combine(path1: tree.Root, path2: "src/Puck.Cli.Tools/Incomplete.cs"));
+        File.AppendAllText(contents: "#error different renderer failure\n", path: broken);
+        Assert.Contains(expectedSubstring: $"source={sources.Key}", actualString: await Run(tree.Root, HangGuard, "--version"), comparisonType: StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "fallback=no", actualString: await Run(peer, HangGuard, "--version"), comparisonType: StringComparison.Ordinal);
         foreach (var args in new string[][] {
             ["search", "-M", "0", "CliResolver", "src/Puck.Cli.Harness"],
             ["declarations", "--name", "CliResolver", "src/Puck.Cli.Harness"],
-            ["agents", "stats", "--json"], ["worktrees", "status"], ["docs", "check"], ["--help"], ["bench", "--help"]
+            ["agents", "stats", "--json"], ["worktrees", "status"], ["docs", "check"], ["--help"], ["bench", "--help"],
         }) { _ = await Run(peer, HangGuard, args); }
 
         // This fixture owns the entire repository, including the published tools under .git.
         // Close the service after the last code question so it releases that publication too.
-        Assert.Contains($"build {sources.Key}", await Run(peer, HangGuard, "analysis", "stop"), StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: $"build {sources.Key}", actualString: await Run(peer, HangGuard, "analysis", "stop"), comparisonType: StringComparison.Ordinal);
 
         await using var session = await Session(owner: false);
-        using var bound = CancellationTokenSource.CreateLinkedTokenSource(Token);
-        bound.CancelAfter(HangGuard);
+        using var bound = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+
+        bound.CancelAfter(delay: HangGuard);
         var client = session.Client;
         var tools = await client.ListToolsAsync(cancellationToken: bound.Token);
 
-        Assert.Contains(tools, tool => tool.Name == "puck_compile");
-        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(bound.Token);
+        Assert.Contains(collection: tools, filter: tool => (tool.Name == "puck_compile"));
+        using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token: bound.Token);
         var compiler = client.CallToolAsync("puck_compile", new Dictionary<string, object?> { ["source"] = "worlds/gallery/gallery.puck" }, cancellationToken: cancel.Token).AsTask();
 
         while (CliLease.Inspect(root: sources.LeaseRoot, name: "build", now: DateTimeOffset.UtcNow).Queue.Count == 0) {
-            Assert.False(compiler.IsCompleted);
-            await Task.Delay(50, bound.Token);
+            Assert.False(condition: compiler.IsCompleted);
+            await Task.Delay(millisecondsDelay: 50, cancellationToken: bound.Token);
         }
         var status = await client.CallToolAsync("puck_agent_status", new Dictionary<string, object?> { ["id"] = "missing-run" }, cancellationToken: bound.Token);
 
-        Assert.Contains("missing-run", status.Content.OfType<TextContentBlock>().Single().Text, StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: "missing-run", actualString: status.Content.OfType<TextContentBlock>().Single().Text, comparisonType: StringComparison.Ordinal);
         var start = await client.CallToolAsync("puck_world_start", new Dictionary<string, object?> { ["waitMs"] = 0 }, cancellationToken: bound.Token);
-        var operation = start.StructuredContent!.Value.GetProperty("operationId").GetString();
+        var operation = start.StructuredContent!.Value.GetProperty(propertyName: "operationId").GetString();
         var worlds = await client.CallToolAsync("puck_worlds", cancellationToken: bound.Token);
 
-        Assert.Contains(operation!, worlds.StructuredContent!.Value.GetProperty("operations").GetRawText(), StringComparison.Ordinal);
+        Assert.Contains(expectedSubstring: operation!, actualString: worlds.StructuredContent!.Value.GetProperty(propertyName: "operations").GetRawText(), comparisonType: StringComparison.Ordinal);
         var wait = await client.CallToolAsync("puck_wait", new Dictionary<string, object?> { ["operationId"] = operation, ["waitMs"] = 0 }, cancellationToken: bound.Token);
 
-        Assert.Equal("pending", wait.StructuredContent!.Value.GetProperty("status").GetString());
+        Assert.Equal(expected: "pending", actual: wait.StructuredContent!.Value.GetProperty(propertyName: "status").GetString());
         var stop = await client.CallToolAsync("puck_world_stop", new Dictionary<string, object?> { ["operationId"] = operation }, cancellationToken: bound.Token);
 
-        Assert.Equal("stopped", stop.StructuredContent!.Value.GetProperty("status").GetString());
-        Assert.False(compiler.IsCompleted);
+        Assert.Equal(expected: "stopped", actual: stop.StructuredContent!.Value.GetProperty(propertyName: "status").GetString());
+        Assert.False(condition: compiler.IsCompleted);
         await cancel.CancelAsync();
-        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => compiler);
-        Assert.Contains("other-builder", await Run(peer, HangGuard, "lease", "list"), StringComparison.Ordinal);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(testCode: () => compiler);
+        Assert.Contains(expectedSubstring: "other-builder", actualString: await Run(peer, HangGuard, "lease", "list"), comparisonType: StringComparison.Ordinal);
     }
-
     // A forced front shutdown kills the worker's entire process tree. Hold a fixture CLI across that kill,
     // then let a different adapter observe both supervisors finish a plan from the same checkout.
     [Fact]
     public async Task AnAgentTurnSurvivesForcedWorkerTreeShutdown() {
         if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "The fixture CLI uses the Windows desktop runtime."); return; }
-        var runtime = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.Windows), "Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll");
+        var runtime = Path.Combine(path1: Environment.GetFolderPath(folder: Environment.SpecialFolder.Windows), path2: "Microsoft.NET/Framework64/v4.0.30319/mscorlib.dll");
 
-        if (!File.Exists(runtime)) { Assert.Skip(reason: "Requires the Windows desktop runtime."); return; }
+        if (!File.Exists(path: runtime)) { Assert.Skip(reason: "Requires the Windows desktop runtime."); return; }
         using var checkout = new GitScratchCheckout();
         using var directory = new TemporaryDirectory();
         var signal = $"puck-agent-{Guid.NewGuid():N}";
         var successorSignal = $"{signal} next";
-        using var release = new EventWaitHandle(false, EventResetMode.ManualReset, signal);
-        using var releaseSuccessor = new EventWaitHandle(false, EventResetMode.ManualReset, successorSignal);
+        using var release = new EventWaitHandle(initialState: false, mode: EventResetMode.ManualReset, name: signal);
+        using var releaseSuccessor = new EventWaitHandle(initialState: false, mode: EventResetMode.ManualReset, name: successorSignal);
+
         checkout.Write(name: "file", text: "base");
         var baseline = checkout.Commit(message: "baseline");
         var compilation = CSharpCompilation.Create(
@@ -241,10 +245,11 @@ public sealed class McpInteropTests {
                 }
                 """, cancellationToken: Token)]
         );
-        using (var file = File.Create(directory.PathOf(name: "claude.exe"))) {
+
+        using (var file = File.Create(path: directory.PathOf(name: "claude.exe"))) {
             var emitted = compilation.Emit(peStream: file, cancellationToken: Token);
 
-            Assert.True(emitted.Success, string.Join('\n', emitted.Diagnostics));
+            Assert.True(condition: emitted.Success, userMessage: string.Join(separator: '\n', values: emitted.Diagnostics));
         }
         using var build = await CliResolver.ResolveAsync(checkout: RepositoryPaths.RequireRoot(), cancellationToken: Token);
 
@@ -252,9 +257,9 @@ public sealed class McpInteropTests {
             // The fixture's scratch checkout has no Puck project. Run the real resolved adapter there, as a worker
             // starting an agent in a different worktree would.
             start.ArgumentList[0] = build.Path;
-            start.ArgumentList.Add("--checkout");
-            start.ArgumentList.Add(checkout.Root);
-            start.Environment["PATH"] = directory.RootPath + Path.PathSeparator + start.Environment["PATH"];
+            start.ArgumentList.Add(item: "--checkout");
+            start.ArgumentList.Add(item: checkout.Root);
+            start.Environment["PATH"] = ((directory.RootPath + Path.PathSeparator) + start.Environment["PATH"]);
         }
         using var process = Start(attach: "latest", directory: directory, configure: Configure);
         await using var client = await McpClient.CreateAsync(new StreamClientTransport(process.StandardInput.BaseStream, process.StandardOutput.BaseStream),
@@ -263,91 +268,102 @@ public sealed class McpInteropTests {
 
         try {
             var started = await client.CallToolAsync("puck_agent_start", new Dictionary<string, object?> {
-                ["cli"] = "claude", ["name"] = "fixture", ["prompt"] = "Finish the work.", ["worktree"] = ".",
+                ["cli"] = "claude",
+                ["name"] = "fixture",
+                ["prompt"] = "Finish the work.",
+                ["worktree"] = ".",
                 ["args"] = new[] { "--release", signal },
             }, cancellationToken: Token);
 
-            Assert.NotEqual(true, started.IsError);
-            Assert.False(Directory.Exists(Path.Combine(store.Root, ".cli")));
-            Assert.Equal(build.Key, store.Supervisor(id: "fixture", turn: 1)?.Build);
-            Assert.True(File.Exists(store.SupervisorLogOf(id: "fixture", turn: 1)));
-            Assert.Equal("running", started.StructuredContent!.Value.GetProperty("state").GetString());
-            using var supervisor = Process.GetProcessById(store.Supervisor(id: "fixture", turn: 1)!.ProcessId);
+            Assert.NotEqual(expected: true, actual: started.IsError);
+            Assert.False(condition: Directory.Exists(path: Path.Combine(path1: store.Root, path2: ".cli")));
+            Assert.Equal(expected: build.Key, actual: store.Supervisor(id: "fixture", turn: 1)?.Build);
+            Assert.True(condition: File.Exists(path: store.SupervisorLogOf(id: "fixture", turn: 1)));
+            Assert.Equal(expected: "running", actual: started.StructuredContent!.Value.GetProperty(propertyName: "state").GetString());
+            using var supervisor = Process.GetProcessById(processId: store.Supervisor(id: "fixture", turn: 1)!.ProcessId);
             var queued = await client.CallToolAsync("puck_agent_relay", new Dictionary<string, object?> {
-                ["id"] = "fixture", ["cli"] = "claude", ["name"] = "successor", ["then"] = new[] { "claude" },
+                ["id"] = "fixture",
+                ["cli"] = "claude",
+                ["name"] = "successor",
+                ["then"] = new[] { "claude" },
                 ["args"] = new[] { "--release", successorSignal },
             }, cancellationToken: Token);
 
-            Assert.NotEqual(true, queued.IsError);
-            Assert.Equal("fixture", queued.StructuredContent!.Value.GetProperty("id").GetString());
-            var handOff = queued.StructuredContent.Value.GetProperty("relay");
+            Assert.NotEqual(expected: true, actual: queued.IsError);
+            Assert.Equal(expected: "fixture", actual: queued.StructuredContent!.Value.GetProperty(propertyName: "id").GetString());
+            var handOff = queued.StructuredContent.Value.GetProperty(propertyName: "relay");
 
-            Assert.Equal("successor", handOff.GetProperty("next").GetString());
-            Assert.True(handOff.GetProperty("waiting").GetBoolean());
-            Assert.Equal("puck_wait with relay fixture", queued.StructuredContent.Value.GetProperty("next").GetString());
-            Assert.Null(store.Run(id: "successor"));
+            Assert.Equal(expected: "successor", actual: handOff.GetProperty(propertyName: "next").GetString());
+            Assert.True(condition: handOff.GetProperty(propertyName: "waiting").GetBoolean());
+            Assert.Equal(expected: "puck_wait with relay fixture", actual: queued.StructuredContent.Value.GetProperty(propertyName: "next").GetString());
+            Assert.Null(@object: store.Run(id: "successor"));
             process.Kill(entireProcessTree: true);
-            await process.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
+            await process.WaitForExitAsync(cancellationToken: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             release.Set();
             await using var next = await ConnectAsync(attach: "latest", directory: directory, revision: "2025-11-25", configure: Configure);
             var waited = await next.Client.CallToolAsync("puck_agent_wait", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
 
             // A complete reading must already be published when wait sees the end, even for a turn much shorter
             // than the periodic publication interval. Wait can otherwise mask a missing summary by folding the log.
-            var summary = Assert.IsType<AgentTurnSummary>(store.Summary(id: "fixture", turn: 1));
-            Assert.NotNull(summary.LastEventUtc);
-            Assert.Equal(new FileInfo(store.EventsOf(id: "fixture", turn: 1)).Length, summary.Through);
-            Assert.True(summary.Reading.Succeeded);
-            Assert.Equal("finished", summary.Reading.Message);
-            await supervisor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
-            Assert.Equal("succeeded", waited.StructuredContent!.Value.GetProperty("state").GetString());
-            Assert.Equal("finished", waited.StructuredContent.Value.GetProperty("message").GetString());
+            var summary = Assert.IsType<AgentTurnSummary>(@object: store.Summary(id: "fixture", turn: 1));
 
-            Assert.Equal(build.Key, store.Supervisor(id: "successor", turn: 1)?.Build);
-            using var successor = Process.GetProcessById(store.Supervisor(id: "successor", turn: 1)!.ProcessId);
+            Assert.NotNull(value: summary.LastEventUtc);
+            Assert.Equal(expected: new FileInfo(fileName: store.EventsOf(id: "fixture", turn: 1)).Length, actual: summary.Through);
+            Assert.True(condition: summary.Reading.Succeeded);
+            Assert.Equal(expected: "finished", actual: summary.Reading.Message);
+            await supervisor.WaitForExitAsync(cancellationToken: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            Assert.Equal(expected: "succeeded", actual: waited.StructuredContent!.Value.GetProperty(propertyName: "state").GetString());
+            Assert.Equal(expected: "finished", actual: waited.StructuredContent.Value.GetProperty(propertyName: "message").GetString());
+
+            Assert.Equal(expected: build.Key, actual: store.Supervisor(id: "successor", turn: 1)?.Build);
+            using var successor = Process.GetProcessById(processId: store.Supervisor(id: "successor", turn: 1)!.ProcessId);
             var following = await next.Client.CallToolAsync("puck_wait", new Dictionary<string, object?> {
-                ["relay"] = "fixture", ["waitMs"] = 0,
+                ["relay"] = "fixture",
+                ["waitMs"] = 0,
             }, cancellationToken: Token);
-            Assert.Equal("pending", following.StructuredContent!.Value.GetProperty("status").GetString());
-            var operationId = following.StructuredContent.Value.GetProperty("operationId").GetString();
+
+            Assert.Equal(expected: "pending", actual: following.StructuredContent!.Value.GetProperty(propertyName: "status").GetString());
+            var operationId = following.StructuredContent.Value.GetProperty(propertyName: "operationId").GetString();
 
             releaseSuccessor.Set();
             var result = await next.Client.CallToolAsync("puck_wait", new Dictionary<string, object?> { ["operationId"] = operationId }, cancellationToken: Token);
-            var followed = result.StructuredContent!.Value.GetProperty("relay");
-            Assert.Equal("converged", followed.GetProperty("reason").GetString());
-            Assert.Equal(4, followed.GetProperty("exitCode").GetInt32());
-            Assert.Equal(["fixture", "successor"], followed.GetProperty("legs").EnumerateArray().Select(leg => leg.GetString()));
-            await successor.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
-            Assert.Equal(baseline, store.End(id: "successor", turn: 1)!.EndCommit);
-            var status = await next.Client.CallToolAsync("puck_agent_status", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
-            var relay = status.StructuredContent!.Value.GetProperty("relay");
+            var followed = result.StructuredContent!.Value.GetProperty(propertyName: "relay");
 
-            Assert.Equal(2, relay.GetProperty("legs").GetArrayLength());
-            Assert.Equal("converged", relay.GetProperty("held").GetString());
-            Assert.True(relay.GetProperty("converged").GetBoolean());
+            Assert.Equal(expected: "converged", actual: followed.GetProperty(propertyName: "reason").GetString());
+            Assert.Equal(expected: 4, actual: followed.GetProperty(propertyName: "exitCode").GetInt32());
+            Assert.Equal(expected: ["fixture", "successor"], actual: followed.GetProperty(propertyName: "legs").EnumerateArray().Select(selector: leg => leg.GetString()));
+            await successor.WaitForExitAsync(cancellationToken: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            Assert.Equal(expected: baseline, actual: store.End(id: "successor", turn: 1)!.EndCommit);
+            var status = await next.Client.CallToolAsync("puck_agent_status", new Dictionary<string, object?> { ["id"] = "fixture" }, cancellationToken: Token);
+            var relay = status.StructuredContent!.Value.GetProperty(propertyName: "relay");
+
+            Assert.Equal(expected: 2, actual: relay.GetProperty(propertyName: "legs").GetArrayLength());
+            Assert.Equal(expected: "converged", actual: relay.GetProperty(propertyName: "held").GetString());
+            Assert.True(condition: relay.GetProperty(propertyName: "converged").GetBoolean());
             var stats = await next.Client.CallToolAsync("puck_agent_stats", new Dictionary<string, object?>(), cancellationToken: Token);
 
-            Assert.Equal(1, stats.StructuredContent!.Value.GetProperty("groups")[0].GetProperty("convergedLegs").GetInt32());
+            Assert.Equal(expected: 1, actual: stats.StructuredContent!.Value.GetProperty(propertyName: "groups")[0].GetProperty(propertyName: "convergedLegs").GetInt32());
             releaseSuccessor.Reset();
             var sent = await next.Client.CallToolAsync("puck_agent_send", new Dictionary<string, object?> {
-                ["id"] = "successor", ["prompt"] = "Continue.", ["timeoutMinutes"] = 1,
+                ["id"] = "successor",
+                ["prompt"] = "Continue.",
+                ["timeoutMinutes"] = 1,
             }, cancellationToken: Token);
 
-            Assert.Equal(2, sent.StructuredContent!.Value.GetProperty("turn").GetInt32());
-            Assert.Equal("running", sent.StructuredContent.Value.GetProperty("state").GetString());
-            Assert.Equal("fixture-session", store.Turn(id: "successor", turn: 2)?.Session);
-            using var continuation = Process.GetProcessById(store.Supervisor(id: "successor", turn: 2)!.ProcessId);
+            Assert.Equal(expected: 2, actual: sent.StructuredContent!.Value.GetProperty(propertyName: "turn").GetInt32());
+            Assert.Equal(expected: "running", actual: sent.StructuredContent.Value.GetProperty(propertyName: "state").GetString());
+            Assert.Equal(expected: "fixture-session", actual: store.Turn(id: "successor", turn: 2)?.Session);
+            using var continuation = Process.GetProcessById(processId: store.Supervisor(id: "successor", turn: 2)!.ProcessId);
             var stopped = await next.Client.CallToolAsync("puck_agent_stop", new Dictionary<string, object?> { ["id"] = "successor" }, cancellationToken: Token);
 
-            await continuation.WaitForExitAsync(Token).WaitAsync(HangGuard, Token);
-            Assert.Equal("stopped", stopped.StructuredContent!.Value.GetProperty("state").GetString());
+            await continuation.WaitForExitAsync(cancellationToken: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            Assert.Equal(expected: "stopped", actual: stopped.StructuredContent!.Value.GetProperty(propertyName: "state").GetString());
         } finally {
             release.Set();
             releaseSuccessor.Set();
             if (!process.HasExited) { process.Kill(entireProcessTree: true); }
         }
     }
-
     // The harness launcher leaves the adapter reading a real, open MCP stdin pipe. A different checkout forces the
     // Git query even on CI with no linked worktrees; a foreign-checkout refusal proves Git finished without booting.
     [Fact]
@@ -417,13 +433,13 @@ public sealed class McpInteropTests {
         var tools = await client.ListToolsAsync(cancellationToken: Token);
 
         Assert.Equal(
-            ["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_stats", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
+            expected: ["puck_agent_relay", "puck_agent_send", "puck_agent_start", "puck_agent_stats", "puck_agent_status", "puck_agent_stop", "puck_agent_wait", "puck_agents",
              "puck_capture_frame", "puck_compile", "puck_exec", "puck_library", "puck_test", "puck_wait", "puck_world_start", "puck_world_stop", "puck_worlds"],
-            tools.Select(selector: tool => tool.Name).Order()
+            actual: tools.Select(selector: tool => tool.Name).Order()
         );
         Assert.All(
-            tools,
-            tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
+            collection: tools,
+            action: tool => Assert.NotNull(value: tool.ProtocolTool.OutputSchema)
         );
         // The agent tools advertise the members of the records they answer with, exported from those records.
         foreach (var (tool, schema) in new[] {
@@ -431,7 +447,7 @@ public sealed class McpInteropTests {
             ("puck_agent_stop", AgentJson.ReceiptSchema), ("puck_agent_wait", AgentJson.ReceiptSchema), ("puck_agent_status", AgentJson.StatusSchema),
             ("puck_agents", AgentJson.ProbeSchema), ("puck_agent_stats", AgentJson.StatsSchema),
         }) {
-            Assert.Equal(Members(schema: schema), Members(schema: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value));
+            Assert.Equal(expected: Members(schema: schema), actual: Members(schema: tools.Single(predicate: listed => (listed.Name == tool)).ProtocolTool.OutputSchema!.Value));
         }
         // Every definition is in an agent's context whether it calls the tool or not, and some clients repeat the
         // instructions beside each tool. The seventeen tools take 28,500 and puck_world_start, with the most arguments,
@@ -442,8 +458,8 @@ public sealed class McpInteropTests {
         Assert.All(collection: definitions, action: static tool => Assert.InRange(actual: tool.Value, high: ToolCharacters, low: 1));
         Assert.InRange(actual: client.ServerInstructions!.Length, high: InstructionCharacters, low: 1);
         Assert.All(
-            tools,
-            tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
+            collection: tools,
+            action: tool => Assert.Equal(expected: (tool.Name is "puck_exec" or "puck_capture_frame" or "puck_world_stop"), actual: tool.ProtocolTool.InputSchema.GetProperty(propertyName: "properties").TryGetProperty(propertyName: "world", value: out _))
         );
         foreach (var tool in new[] { "puck_agent_status", "puck_agent_relay" }) {
             var arguments = new Dictionary<string, object?> { ["id"] = "invalid/id" };
@@ -452,14 +468,14 @@ public sealed class McpInteropTests {
             var missing = await client.CallToolAsync(tool, arguments, cancellationToken: Token);
 
             Assert.True(condition: missing.IsError);
-            Assert.Null(missing.StructuredContent);
-            Assert.Contains("Refused: no run is named invalid/id", Assert.IsType<TextContentBlock>(Assert.Single(missing.Content)).Text);
+            Assert.Null(value: missing.StructuredContent);
+            Assert.Contains(expectedSubstring: "Refused: no run is named invalid/id", actualString: Assert.IsType<TextContentBlock>(@object: Assert.Single(collection: missing.Content)).Text);
         }
         // A source with a parse error answers located, structured findings and the warm session's held bytes; its open
         // output schema admits members a later build adds.
         var broken = Path.Combine(path1: directory.RootPath, path2: "broken.puck");
 
-        File.WriteAllText(path: broken, contents: "rule broken {\n  when 1 > 0\n  ) \n}\n");
+        File.WriteAllText(contents: "rule broken {\n  when 1 > 0\n  ) \n}\n", path: broken);
         var checkedSource = (await client.CallToolAsync(
             "puck_compile",
             new Dictionary<string, object?> { ["source"] = broken, ["validate"] = false },
@@ -492,17 +508,17 @@ public sealed class McpInteropTests {
         );
 
         Assert.NotEqual(
-            true,
-            echo.IsError
+            expected: true,
+            actual: echo.IsError
         );
         Assert.Empty(collection: echo.Content.OfType<ImageContentBlock>());
         Assert.Equal(
-            "echo \tç",
-            echo.StructuredContent!.Value.GetProperty(propertyName: "output").GetString()
+            expected: "echo \tç",
+            actual: echo.StructuredContent!.Value.GetProperty(propertyName: "output").GetString()
         );
         Assert.Equal(
-            host.Info.Id,
-            echo.StructuredContent.Value.GetProperty(propertyName: "world").GetProperty(propertyName: "attachmentId").GetString()
+            expected: host.Info.Id,
+            actual: echo.StructuredContent.Value.GetProperty(propertyName: "world").GetProperty(propertyName: "attachmentId").GetString()
         );
         var named = await client.CallToolAsync(
             "puck_exec",
@@ -511,8 +527,8 @@ public sealed class McpInteropTests {
         );
 
         Assert.Equal(
-            "echo named",
-            named.StructuredContent!.Value.GetProperty(propertyName: "output").GetString()
+            expected: "echo named",
+            actual: named.StructuredContent!.Value.GetProperty(propertyName: "output").GetString()
         );
         var absent = await client.CallToolAsync(
             "puck_exec",
@@ -522,10 +538,10 @@ public sealed class McpInteropTests {
 
         Assert.True(condition: absent.IsError);
         Assert.Equal(
-            "refused",
-            absent.StructuredContent!.Value.GetProperty(propertyName: "status").GetString()
+            expected: "refused",
+            actual: absent.StructuredContent!.Value.GetProperty(propertyName: "status").GetString()
         );
-        Assert.Equal($"completed\n{echo.StructuredContent.Value.GetRawText()}", echo.Content.OfType<TextContentBlock>().Single().Text);
+        Assert.Equal(expected: $"completed\n{echo.StructuredContent.Value.GetRawText()}", actual: echo.Content.OfType<TextContentBlock>().Single().Text);
         var image = await client.CallToolAsync(
             "puck_capture_frame",
             cancellationToken: Token
@@ -533,12 +549,12 @@ public sealed class McpInteropTests {
 
         Assert.Single(collection: image.Content.OfType<ImageContentBlock>());
         Assert.Equal(
-            "image/png",
-            image.Content.OfType<ImageContentBlock>().Single().MimeType
+            expected: "image/png",
+            actual: image.Content.OfType<ImageContentBlock>().Single().MimeType
         );
         Assert.Equal(
-            FixtureSession.Png,
-            image.Content.OfType<ImageContentBlock>().Single().DecodedData.ToArray()
+            expected: FixtureSession.Png,
+            actual: image.Content.OfType<ImageContentBlock>().Single().DecodedData.ToArray()
         );
         var invalid = await client.CallToolAsync(
             "puck_exec",
@@ -548,8 +564,8 @@ public sealed class McpInteropTests {
 
         Assert.True(condition: invalid.IsError);
         Assert.Equal(
-            "refused",
-            invalid.StructuredContent!.Value.GetProperty(propertyName: "status").GetString()
+            expected: "refused",
+            actual: invalid.StructuredContent!.Value.GetProperty(propertyName: "status").GetString()
         );
         Assert.False(
             condition: invalid.StructuredContent.Value.TryGetProperty(propertyName: "requestId", value: out _)
@@ -619,18 +635,18 @@ public sealed class McpInteropTests {
                 } catch (IOException) { }
             }
             process.StandardInput.Close();
-            try { await process.WaitForExitAsync(cancellationToken: Token).WaitAsync(HangGuard, Token); } finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); } }
+            try { await process.WaitForExitAsync(cancellationToken: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token); } finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); } }
             Assert.Empty(value: await output);
             Assert.Equal(
-                (oversized
+                expected: (oversized
                 ? CliExit.Refused
                 : CliExit.Success),
-                process.ExitCode
+                actual: process.ExitCode
             );
             if (oversized) {
                 Assert.Contains(
-                "64 KiB",
-                await errors
+                expectedSubstring: "64 KiB",
+                actualString: await errors
             );
             } else { Assert.Empty(value: await errors); }
         }
@@ -641,14 +657,15 @@ public sealed class McpInteropTests {
         );
 
         Assert.Equal(
-            "alive",
-            (await attach.ExecuteAsync(
+            expected: "alive",
+            actual: (await attach.ExecuteAsync(
                 "exec",
                 "alive",
                 cancellationToken: Token
             )).Output
         );
     }
+
     // A schema without the prose and value lists, which the adapter merges when it opens a schema to later builds.
     private static string[] Members(System.Text.Json.JsonElement schema) => [.. schema.GetProperty(propertyName: "properties").EnumerateObject().Select(selector: static member => member.Name)];
     private static Process Start(string attach, TemporaryDirectory directory, bool front = false, Action<ProcessStartInfo>? configure = null) {
@@ -717,7 +734,7 @@ public sealed class McpInteropTests {
         public async ValueTask DisposeAsync() {
             try {
                 process.StandardInput.Close();
-                try { await process.WaitForExitAsync(cancellationToken: Token).WaitAsync(HangGuard, Token); } finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); } }
+                try { await process.WaitForExitAsync(cancellationToken: Token).WaitAsync(timeout: HangGuard, cancellationToken: Token); } finally { if (!process.HasExited) { process.Kill(entireProcessTree: true); } }
                 await Client.DisposeAsync();
                 var stderr = await errors;
 
