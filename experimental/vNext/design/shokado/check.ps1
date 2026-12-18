@@ -5,7 +5,7 @@ foreach ($stage in 'vert','frag','comp') {
     $path = "$Folder/shape.$stage.spv"
     spirv-val --target-env vulkan1.3 $path
     $asm = spirv-dis --no-header $path
-    if ($asm -match 'OpFunctionCall|OpSRem|OpSMod|OpTypeArray.*Function|OpVariable .* Function') {
+    if ($asm -match 'OpFunctionCall|OpSRem|OpSMod|OpVariable .* (Function|Private)') {
         throw "$path has calls, signed remainder or local variables"
     }
     $expect = switch ($stage) {
@@ -16,6 +16,9 @@ foreach ($stage in 'vert','frag','comp') {
     foreach ($pattern in $expect + @('OpStore','OpEntryPoint .* "main"')) {
         if (!($asm -match $pattern)) { throw "$path missing $pattern" }
     }
-    "$path $((Get-Item $path).Length) B, $($asm.Count) instructions"
+    $variant = if ((Split-Path -Leaf $Folder) -eq 'ours') { 'ours' } else { 'opt' }
+    $hash = (Get-FileHash $path).Hash
+    if ($hash -ne (Get-FileHash "fixtures/$variant/shape.$stage.spv").Hash) { throw "$path differs from fixture" }
+    "$path $((Get-Item $path).Length) B, $($asm.Count) instructions $hash"
     $asm | Set-Content "$path.txt"
 }
