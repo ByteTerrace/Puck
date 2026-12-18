@@ -138,74 +138,27 @@ internal sealed class WorldDocumentView(JsonObject root) {
     // name. A layer's row arrays are few (the state section's world rows and spaces, the timeline's clocks), so they
     // are found by their section and member names rather than by the array's identity.
     private sealed class LayerIndex {
-        private readonly List<(string Section, string Array, RowIndex Index)> m_arrays = [];
+        private readonly List<(string Section, string Array, WorldRowIndex Index)> m_arrays = [];
 
-        public RowIndex Rows(string section, string array, JsonArray rows) {
+        public WorldRowIndex Rows(string section, string array, JsonArray rows) {
             for (var index = 0; (index < m_arrays.Count); index++) {
                 var entry = m_arrays[index];
 
                 if (string.Equals(a: entry.Section, b: section, comparisonType: StringComparison.Ordinal) &&
                     string.Equals(a: entry.Array, b: array, comparisonType: StringComparison.Ordinal)) {
                     // A member written again holds another array, whose rows are indexed afresh.
-                    if (!ReferenceEquals(objA: entry.Index.Array, objB: rows)) {
-                        entry.Index = new RowIndex(array: rows);
+                    if (!ReferenceEquals(objA: entry.Index.Rows, objB: rows)) {
+                        entry.Index = new WorldRowIndex(rows: rows);
                         m_arrays[index] = entry;
                     }
                     return entry.Index;
                 }
             }
 
-            var created = new RowIndex(array: rows);
+            var created = new WorldRowIndex(rows: rows);
 
             m_arrays.Add(item: (section, array, created));
             return created;
-        }
-    }
-    // The first position of each row name in one row array. A lowering only appends rows, each named before it is
-    // appended, or clears an array it moves elsewhere, so the index follows the array by reading the rows appended
-    // since it last looked. An array that lost rows, or whose last indexed row moved, is indexed again; a row found at
-    // its indexed position is checked to stand there under that name before it is answered.
-    private sealed class RowIndex(JsonArray array) {
-        private readonly Dictionary<string, int> m_first = new(comparer: StringComparer.Ordinal);
-
-        private int m_indexed;
-        private JsonNode? m_last;
-
-        public JsonArray Array { get; } = array;
-
-        // The first row named `name`, as a scan of the array in order finds it.
-        public JsonObject? First(string name) {
-            Follow();
-            if (!m_first.TryGetValue(key: name, value: out var position)) { return null; }
-            if ((Array[position] is JsonObject row) && string.Equals(a: NameOf(row: row), b: name, comparisonType: StringComparison.Ordinal)) {
-                return row;
-            }
-            Reindex();
-            return (m_first.TryGetValue(key: name, value: out position) ? (Array[position] as JsonObject) : null);
-        }
-
-        private void Follow() {
-            if ((Array.Count < m_indexed) || ((m_indexed > 0) && !ReferenceEquals(objA: Array[(m_indexed - 1)], objB: m_last))) {
-                Reindex();
-                return;
-            }
-            Extend();
-        }
-        private void Reindex() {
-            m_first.Clear();
-            m_indexed = 0;
-            m_last = null;
-            Extend();
-        }
-        private void Extend() {
-            for (; (m_indexed < Array.Count); m_indexed++) {
-                var node = Array[m_indexed];
-
-                if ((node is JsonObject row) && (NameOf(row: row) is { } name)) {
-                    _ = m_first.TryAdd(key: name, value: m_indexed);
-                }
-                m_last = node;
-            }
         }
     }
 
