@@ -1,136 +1,119 @@
-// Independent of bootstrap, including the readers. Pure signatures with an empty context.
+// Independent wire reader and verifier. No output from the bootstrap is used to locate a signing boundary.
 import assert from 'node:assert/strict';
-import { createHash, createPrivateKey, createPublicKey, verify } from 'node:crypto';
+import { createECDH, createHash, createPublicKey, verify } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 
 export const hash = bytes => createHash('sha256').update(bytes).digest('hex');
 const hex = s => Buffer.from(s, 'hex');
-const ml = 'ml-dsa-87', slh = 'slh-dsa-sha2-128s';
+const scheme = 'ecdsa-p384-sha384';
+// RFC 5903 §3.2, order of the base point.
+const n = 0xffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973n;
+const field = (b, name) => b.toString('latin1').split('\n').find(l => l.startsWith(name + ' ')).split(' ').at(-1);
 
-// DER SubjectPublicKeyInfo for NIST sigAlgs 19 and 20. Raw key in a BIT STRING.
-function key(scheme, raw) {
-    const header = scheme === ml ? '30820a32300b060960864801650304031303820a2100' : '3030300b0609608648016503040314032100';
-    const pk = createPublicKey({ format: 'der', type: 'spki', key: hex(header + raw) });
-    assert.equal(pk.asymmetricKeyType, scheme);
-    return pk;
-}
-
-function check(pk, input, signature) {
-    assert(verify(null, input, pk, signature), 'invalid ' + pk.asymmetricKeyType + ' signature');
+function check(point, input, signature) {
+    assert.match(point, /^04[0-9a-f]{192}$/);
+    const raw = hex(point);
+    const key = createPublicKey({ format: 'jwk', key: {
+        kty: 'EC', crv: 'P-384', x: raw.subarray(1, 49).toString('base64url'), y: raw.subarray(49).toString('base64url')
+    } });
+    assert.equal(signature.length, 96);
+    const r = BigInt('0x' + signature.toString('hex', 0, 48));
+    const s = BigInt('0x' + signature.toString('hex', 48));
+    assert(r > 0n && r < n && s > 0n && s <= n / 2n, 'P1363 scalar range or high S');
+    const options = { key, dsaEncoding: 'ieee-p1363' };
+    assert(verify('sha384', input, options, signature), 'P-384 signature did not verify');
     const changed = Buffer.from(input);
     changed[changed.length - 1] ^= 1;
-    assert(!verify(null, changed, pk, signature), 'accepted altered input');
+    assert(!verify('sha384', changed, options, signature), 'accepted changed final byte');
 }
 
-const field = (bytes, name) => bytes.toString('latin1').split('\n').find(l => l.startsWith(name + ' ')).split(' ').at(-1);
-
-export function checkText(bytes, pk) {
-    const at = bytes.lastIndexOf('\nsignature ') + 1;
-    assert(at > 0);
-    const line = bytes.toString('latin1', at).match(/^signature ([a-z0-9-]+) ([0-9a-f]+)\n$/);
-    assert.equal(line[1], pk.asymmetricKeyType);
-    check(pk, bytes.subarray(0, at), hex(line[2]));
+// Rebuild the LF-terminated lines preceding the signature, including the last LF.
+export function checkText(bytes, point) {
+    const lines = bytes.toString('latin1').split('\n');
+    assert.equal(lines.pop(), '');
+    const [name, algorithm, value, extra] = lines.pop().split(' ');
+    assert.deepEqual([name, algorithm, extra], ['signature', scheme, undefined]);
+    assert.match(value, /^[0-9a-f]{192}$/);
+    assert(lines.every(l => /^[ -~]+$/.test(l) && !l.startsWith('signature ')));
+    const input = Buffer.from(lines.join('\n') + '\n');
+    check(point, input, hex(value));
+    return input;
 }
 
 export function certificate(bytes, root) {
-    assert.equal(field(bytes, 'root'), root);
-    checkText(bytes, key(slh, root));
-    return key(ml, field(bytes, 'key'));
+    const signer = field(bytes, 'key');
+    assert.match(signer, /^04[0-9a-f]{192}$/);
+    assert(bytes.includes('\nkey ' + scheme + ' ' + signer + '\n'));
+    assert(bytes.includes('\nroot ' + scheme + ' ' + root + '\n'));
+    checkText(bytes, root);
+    return signer;
 }
 
-function checkRecord(bytes, body, signer, pk) {
-    assert.deepEqual(bytes.subarray(0, body.length), body);
-    let i = body.length;
-    if (signer) {
-        assert.equal(bytes.toString('hex', i, i + 32), signer);
+// input.md §4 and §6. The signer id, scheme and signature length follow the signed body.
+export function checkRecord(kind, bytes, point) {
+    const tag = Buffer.from('puck.' + kind + '.v1\0');
+    assert(bytes.subarray(0, tag.length).equals(tag));
+    let i = tag.length + 32 + 4; // world and epoch
+    const id = hash(hex(point));
+    if (kind === 'lease') {
+        i += 32 + 8 + 32 + 32;
+    } else {
+        assert.equal(kind, 'prepare');
+        assert.equal(bytes.toString('hex', i, i + 32), id);
+        i += 32 * 3 + 4;
+        i += 2 + bytes.readUInt16LE(i);
+    }
+    const body = bytes.subarray(0, i);
+    if (kind === 'lease') {
+        assert.equal(bytes.toString('hex', i, i + 32), id);
         i += 32;
     }
     const end = i + 2 + bytes.readUInt16LE(i);
-    assert.equal(bytes.toString('latin1', i + 2, end), pk.asymmetricKeyType);
-    assert.equal(bytes.readUInt32LE(end), bytes.length - end - 4);
-    check(pk, body, bytes.subarray(end + 4));
+    assert.equal(bytes.toString('latin1', i + 2, end), scheme);
+    assert.equal(bytes.readUInt32LE(end), 96);
+    check(point, body, bytes.subarray(end + 4));
+    return body;
 }
 
-// RFC 9881 §6, seed-only PKCS#8. The fixtures publish the seeds in release.md and input.md.
-function fixtureKey(role) {
-    const seed = hash('puck.test.' + role + '\0');
-    return createPublicKey(createPrivateKey({ format: 'der', type: 'pkcs8',
-        key: hex('3034020100300b060960864801650304031304228020' + seed) }));
-}
-
-// External pure cases only. Node's API adds the context prefix, so raw internal cases belong
-// to SignatureLaws. The SLH-DSA test secret ends with its public key (FIPS 205, Algorithm 18).
-function table(scheme, text) {
-    let count = 0;
-    for (const line of text.split('\n')) {
-        const [op, a, message, context, arg, eq, expected] = line.trim().split(/\s+/);
-        if (op !== 'verify' && !(op === 'sign' && scheme === slh)) continue;
-        assert.equal(eq, '=');
-        const pk = key(scheme, op === 'sign' ? a.slice(-64) : a);
-        const sig = hex(op === 'sign' ? expected : arg);
-        const bytes = s => s === '-' ? Buffer.alloc(0) : hex(s);
-        const ok = verify(null, bytes(message), { key: pk, context: bytes(context) }, sig);
-        assert.equal(ok, op === 'sign' || expected === 'ok', scheme + ' external case ' + ++count);
-    }
-    assert(count > 0);
-    return count;
+// The scalars are public test data, release.md and input.md, Vectors.
+function fixturePoint(role) {
+    const ec = createECDH('secp384r1');
+    ec.setPrivateKey(createHash('sha384').update('puck.test.' + role + '.ecdsa\0').digest());
+    return ec.getPublicKey('hex', 'uncompressed');
 }
 
 if (import.meta.main) {
     console.log(process.version, 'OpenSSL', process.versions.openssl);
     const read = path => readFileSync(new URL('../../spec/vectors/' + path, import.meta.url));
     const binary = path => hex(read(path + '.hex').toString().replace(/#.*/g, '').replace(/\s/g, ''));
+    const root = fixturePoint('root'), node = fixturePoint('node');
     const cert = read('release/certificate.txt');
-    const root = field(cert, 'root');
-    const seeds = createHash('sha512').update('puck.test.root\0').digest('hex');
-    assert.equal(root.slice(0, 32), seeds.slice(64, 96)); // PK.seed
     const signer = certificate(cert, root);
-    assert(signer.equals(fixtureKey('signer')));
-    console.log('pass certificate', slh);
-    const node = fixtureKey('node');
-    const id = hash(node.export({ format: 'der', type: 'spki' }).subarray(-2592));
-    function test(name, run) {
-        try {
-            run();
-            console.log('pass', name);
-        } catch (e) {
-            console.error('FAIL', name, e.message.slice(0, 160));
-            process.exitCode = 1;
-        }
-    }
+    assert.equal(signer, fixturePoint('signer'));
+    const first = read('release/manifest-1.txt'), next = read('release/manifest-2.txt');
+    assert.equal(field(next, 'parent'), hash(first));
     function release(bytes) {
         assert.equal(field(bytes, 'signer'), hash(cert));
         checkText(bytes, signer);
     }
     function report(bytes) {
+        assert.equal(field(bytes, 'node'), hash(hex(node)));
+        assert.equal(field(bytes, 'release'), hash(next));
         checkText(bytes, node);
-        assert.equal(field(bytes, 'node'), id);
     }
-    for (const name of ['manifest-1', 'manifest-2', 'build'])
-        test(name, () => release(read('release/' + name + '.txt')));
-    test('lease/genesis', () => {
-        const genesis = binary('lease/genesis');
-        checkRecord(genesis, binary('lease/genesis-body'), hash(hex(root)), key(slh, root));
-        assert.equal(binary('lease/transfer-body').subarray(-32).toString('hex'), hash(genesis));
-    });
-    test('prepare/ready-signed', () => {
-        const body = binary('prepare/ready');
-        assert.equal(body.toString('hex', 52, 84), id);
-        checkRecord(binary('prepare/ready-signed'), body, null, node);
-    });
-    for (const name of ['accepted', 'refused'])
-        test('report/' + name, () => report(read('report/' + name + '.txt')));
+    for (const bytes of [first, next, read('release/build.txt')]) release(bytes);
+    const genesis = binary('lease/genesis');
+    assert.deepEqual(checkRecord('lease', genesis, root), binary('lease/genesis-body'));
+    assert.equal(binary('lease/transfer-body').subarray(-32).toString('hex'), hash(genesis));
+    assert.deepEqual(checkRecord('prepare', binary('prepare/ready-signed'), node), binary('prepare/ready'));
+    for (const name of ['accepted', 'refused']) report(read('report/' + name + '.txt'));
+    console.log('pass certificate, two heads, build, lease, prepare and two reports');
     for (const name of ['head-put-first', 'head-put', 'head-200', 'head-200-new', 'build-200', 'report-post', 'report-200']) {
-        test('channel/' + name, () => {
-            const message = binary('channel/' + name);
-            const body = message.subarray(message.indexOf('\r\n\r\n') + 4);
-            if (name === 'report-200') report(body.subarray(body.indexOf('\n') + 1));
-            else if (name === 'report-post') report(body);
-            else release(body);
-        });
-    }
-    for (const [scheme, name] of [[ml, 'fips204'], [slh, 'fips205'], [slh, 'openssl']]) {
-        const count = table(scheme, read(scheme + '/' + name + '.txt').toString());
-        console.log('pass', scheme, name, count, 'external cases');
+        const message = binary('channel/' + name);
+        const body = message.subarray(message.indexOf('\r\n\r\n') + 4);
+        if (name === 'report-200') report(body.subarray(body.indexOf('\n') + 1));
+        else if (name === 'report-post') report(body);
+        else release(body);
+        console.log('pass channel/' + name);
     }
 }
