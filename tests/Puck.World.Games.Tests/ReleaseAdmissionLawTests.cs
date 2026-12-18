@@ -44,11 +44,25 @@ public sealed class ReleaseAdmissionLawTests {
             Assert.Null(install.CommitApply(Version, "test", 1, pins[0], pins, static (_, _) => 1, false, out _));
             if (replace is "root" or "import") { File.AppendAllText(replace == "root" ? Path : Basis, " "); }
             if (replace == "product") { File.AppendAllText(file, " "); }
+            if (replace == "downloaded") {
+                // A byte-identical copy matches every installer pin. Only where it lies keeps it from the evidence.
+                var copy = m_files.PathOf("downloads/example");
+                CopyTree(System.IO.Path.GetDirectoryName(Path)!, copy);
+                Path = System.IO.Path.Combine(copy, System.IO.Path.GetFileName(Path));
+            }
             var trust = new WorldFolderTrust(engine, m_files.PathOf("checkouts"), m_files.PathOf("own"));
             Cache = new CompiledWorldCache(m_files.PathOf("cache"), trust: replace == "unverified" ? WorldFolderTrust.Process : trust);
         }
 
         public void Dispose() => m_files.Dispose();
+
+        private static void CopyTree(string from, string to) {
+            foreach (var source in Directory.EnumerateFiles(from, "*", SearchOption.AllDirectories)) {
+                var target = System.IO.Path.Combine(to, System.IO.Path.GetRelativePath(from, source));
+                Directory.CreateDirectory(System.IO.Path.GetDirectoryName(target)!);
+                File.Copy(source, target);
+            }
+        }
     }
 
     [Fact]
@@ -99,6 +113,7 @@ public sealed class ReleaseAdmissionLawTests {
     [InlineData("catalog")]
     [InlineData("source")]
     [InlineData("unverified")]
+    [InlineData("downloaded")]
     public void OnlyTheInstalledInputsCanReuseEvidence(string changed) {
         using var install = new Installation(changed);
         var boot = Boot(install.Path, install.Cache);
