@@ -89,6 +89,9 @@ sealed class Lowering {
         return v;
     }
 
+    Val Min(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMin : x.Type.IsSigned ? Glsl450.SMin : Glsl450.UMin, x, y);
+    Val Max(Val x, Val y) => Ext(x.Type, x.Type.IsFloat ? Glsl450.FMax : x.Type.IsSigned ? Glsl450.SMax : Glsl450.UMax, x, y);
+
     /// <summary>A vector of <paramref name="lanes"/> copies of a scalar: a constant composite when it is constant.</summary>
     Val Splat(Val s, int lanes) {
         var t = PType.Vec(s.Type.Kind, lanes);
@@ -132,8 +135,8 @@ sealed class Lowering {
                     Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
                     Arith.Div => Emit(t, e.IsFloat ? Ops.FDiv : e.IsSigned ? Ops.SDiv : Ops.UDiv, x, y),
                     Arith.Rem when e.Kind == Kind.U32 => Emit(t, Ops.UMod, x, y),
-                    Arith.Min => Ext(t, e.IsFloat ? Glsl450.FMin : e.IsSigned ? Glsl450.SMin : Glsl450.UMin, x, y),
-                    Arith.Max => Ext(t, e.IsFloat ? Glsl450.FMax : e.IsSigned ? Glsl450.SMax : Glsl450.UMax, x, y),
+                    Arith.Min => Min(x, y),
+                    Arith.Max => Max(x, y),
                     Arith.And => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalAnd : Ops.BitwiseAnd, x, y),
                     Arith.Or => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalOr : Ops.BitwiseOr, x, y),
                     Arith.Xor => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalNotEqual : Ops.BitwiseXor, x, y),
@@ -170,11 +173,10 @@ sealed class Lowering {
             case Pir.Select s:
                 env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
                 break;
-            case Clamp c: {
-                var e = c.X.Type.Element;
-                env[c.Result.Name] = Ext(c.Result.Type, e.IsFloat ? Glsl450.FClamp : e.IsSigned ? Glsl450.SClamp : Glsl450.UClamp, Get(c.X), Get(c.Lo), Get(c.Hi));
+            case Clamp c:
+                // GLSL.std.450 instructions 43–45 give poison when lo > hi. PIR returns hi in that lane.
+                env[c.Result.Name] = Min(Max(Get(c.X), Get(c.Lo)), Get(c.Hi));
                 break;
-            }
             case Conversion c:
                 env[c.Result.Name] = Convert(c, Get(c.A), where);
                 break;
@@ -330,5 +332,5 @@ sealed class Lowering {
 
 /// <summary>GLSL.std.450's instruction numbers (Khronos, GLSL.std.450 rev. 9, table 1).</summary>
 public static class Glsl450 {
-    public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FClamp = 43, UClamp = 44, SClamp = 45;
+    public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42;
 }

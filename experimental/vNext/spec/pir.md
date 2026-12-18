@@ -165,11 +165,14 @@ and the builder probe. It introduces no build or runtime dependency.
 | `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
 | `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). | `urem` |
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
-| `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` | `select`, `fclamp`/`iclamp`/`uclamp` |
+| `select`, `clamp` | `OpSelect`, typed `GLSL.std.450` max then min, as in §3 | `select`, `fclamp`/`iclamp`/`uclamp` |
 | `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` | `convert`, `construct`, `extract`, `insert` |
 | `call` | inlined (no `OpFunctionCall` in the output) | inline in PIR before lowering. Shokado's inliner can decline a call |
 | entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` | a stage entry (`Vertex`, `Fragment`, `Compute`) with bound inputs and outputs; builtins `position` and friends (`ir_builtin.inl`) |
 | push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member | an immediate (`SKDIRImmediate {offset, type}`; Bento's `[[immediate]]`), layout `Std430` |
+
+GPU `clamp` computes `min(max(x, lo), hi)` even when one lane has `lo > hi`. The combined clamp instructions
+43–45 of [GLSL.std.450](https://registry.khronos.org/SPIR-V/specs/unified1/GLSL.std.450.html) give poison in that case.
 
 The [builder probe](../design/shokado/bridge.c) binds vertex index through `SKD_IR_CONTEXT_VERTEXID` and
 global invocation ID through `SKD_IR_CONTEXT_DISPATCHTHREADID`. Its three optimized fixtures have version word
