@@ -125,11 +125,12 @@ public sealed class CodeWorkspace : IDisposable {
     /// <param name="cancellationToken">Cancels the move; the workspace then stays where it was.</param>
     /// <param name="neededProjects">When non-null, generator misses are only run for these projects and their transitive
     /// dependencies; <see langword="null"/> covers every project in the target.</param>
+    /// <param name="requireWhole">Skip generation when the caller will refuse a known gap in the whole target.</param>
     /// <returns>The state's snapshot, which later moves leave as it is.</returns>
     /// <exception cref="CodeTreeChangingException">The tree kept changing.</exception>
     /// <exception cref="ProjectLoadException">No project could be read.</exception>
     /// <exception cref="CodeBuildNeededException">The state needs a build and <paramref name="mayBuild"/> is off.</exception>
-    public async Task<CodeSnapshot> MoveAsync(bool mayBuild, CancellationToken cancellationToken, IReadOnlySet<string>? neededProjects = null) {
+    public async Task<CodeSnapshot> MoveAsync(bool mayBuild, CancellationToken cancellationToken, IReadOnlySet<string>? neededProjects = null, bool requireWhole = false) {
         await m_gate.WaitAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         try {
             var kept = (m_current?.Facts ?? (m_keeps ? ProjectFactsSet.Open(path: m_factsPath, target: Target) : null));
@@ -152,7 +153,7 @@ public sealed class CodeWorkspace : IDisposable {
             }
             if (!ReferenceEquals(objA: facts, objB: kept) && m_keeps) { Keep(facts: facts!); }
             if ((m_current is null) || !ReferenceEquals(objA: facts, objB: m_current.Facts) || (tree.State != m_current.Tree.State) || (m_current.Gaps.Count > 0)) {
-                m_current = await BuildAsync(cancellationToken: cancellationToken, facts: facts!, mayBuild: mayBuild, neededProjects: neededProjects, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+                m_current = await BuildAsync(cancellationToken: cancellationToken, facts: facts!, mayBuild: mayBuild, neededProjects: neededProjects, requireWhole: requireWhole, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
                 // Finish writes under the same gate as the move. Once the caller has an answer
                 // it can remove the checkout immediately, including the generator store.
                 if (m_keeps) { Generation.Save(); }
@@ -176,7 +177,7 @@ public sealed class CodeWorkspace : IDisposable {
     /// <param name="cancellationToken">Stops it; what is compiled stays.</param>
     /// <param name="mayContinue">Optional predicate polled before compiling each project; returning <see langword="false"/> stops early.</param>
     public async Task WarmAsync(int jobs, CancellationToken cancellationToken, Func<bool>? mayContinue = null) {
-        if (m_current is not { } current) { return; }
+        if ((m_current is not { } current) || (current.Gaps.Count != 0)) { return; }
         var production = Path.Combine(path1: Target.Root, path2: "src");
         var projects = current.Solution.GetProjectDependencyGraph().GetTopologicallySortedProjects(cancellationToken: cancellationToken);
         // Do not parse and bind every test just in case. A query still searches every project.
@@ -205,7 +206,7 @@ public sealed class CodeWorkspace : IDisposable {
             // A session that cannot write the git directory answers all the same; the next one reads the projects again.
         }
     }
-    private async Task<CodeSnapshot> BuildAsync(CodeTree tree, ProjectFactsSet facts, bool mayBuild, IReadOnlySet<string>? neededProjects, CancellationToken cancellationToken) {
+    private async Task<CodeSnapshot> BuildAsync(CodeTree tree, ProjectFactsSet facts, bool mayBuild, IReadOnlySet<string>? neededProjects, bool requireWhole, CancellationToken cancellationToken) {
         var gaps = new List<(string Project, string Gap)>();
         var missing = new List<(string Analyzer, string Project)>();
         var solution = (m_current?.Solution ?? m_host.CurrentSolution);
@@ -243,7 +244,11 @@ public sealed class CodeWorkspace : IDisposable {
         foreach (var key in built.Keys) { gaps.AddRange(collection: m_gaps[key].Select(selector: gap => (key.Path, gap))); }
         var texts = new Dictionary<string, CodeFile>(collection: tree.Files, comparer: PuckPaths.Comparer);
 
-        solution = await WithGeneratedAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, neededProjects: neededProjects, outputs: outputs, solution: solution, texts: texts, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+        // A scoped question may still have complete coverage. A snapshot with gaps always comes back
+        // through BuildAsync, including when the next question explicitly accepts partial results.
+        if (!requireWhole || (neededProjects is not null) || (gaps.Count == 0)) {
+            solution = await WithGeneratedAsync(cancellationToken: cancellationToken, facts: facts, gaps: gaps, mayBuild: mayBuild, missing: missing, neededProjects: neededProjects, outputs: outputs, solution: solution, texts: texts, tree: tree).ConfigureAwait(continueOnCapturedContext: false);
+        }
         m_built = built;
         return new CodeSnapshot(
             Facts: facts,
