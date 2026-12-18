@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <!-- Probe: the cost of starting a .NET process (JIT, no ReadyToRun) against an emitted native image, to decide
+         whether the bootstrap compiler can be started per edit or must stay resident. -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <TargetFramework>net11.0</TargetFramework>
+        <TieredPGO>true</TieredPGO>
+    </PropertyGroup>
+</Project>
