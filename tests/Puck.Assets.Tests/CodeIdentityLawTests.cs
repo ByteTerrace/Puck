@@ -5,6 +5,31 @@ namespace Puck.Assets.Tests;
 
 public sealed class CodeIdentityLawTests {
     [Fact]
+    public void APlayerReadsPackagedProductsWithoutStampingThemAndKeepsNewProductsLocally() {
+        using var files = new TemporaryDirectory(prefix: "puck-player-products-");
+        var package = files.PathOf(name: "cache/derived");
+        var writable = files.PathOf(name: "person/derived");
+        var previous = (DerivedBytes.DefaultDirectory, CodeIdentity.MemoDirectory);
+        var product = new DerivedBytes(name: "cartridge", roots: [("Puck.Assets", typeof(ContentPin).FullName!, nameof(ContentPin.Compute))]);
+
+        try {
+            DerivedBytes.DefaultDirectory = package;
+            CodeIdentity.MemoDirectory = Path.Join(path1: writable, path2: "code");
+            product.Ship(bytes: [7], inputs: "one", packageDirectory: package);
+            var entries = Directory.GetFiles(path: package, searchOption: SearchOption.AllDirectories, searchPattern: "*");
+
+            foreach (var entry in entries) { File.SetLastWriteTimeUtc(lastWriteTimeUtc: DateTime.UnixEpoch, path: entry); }
+            Assert.Equal(expected: (byte)7, actual: Assert.Single(collection: product.Get(derive: static () => throw new InvalidOperationException(), inputs: "one")));
+            Assert.All(collection: entries, action: entry => Assert.Equal(expected: DateTime.UnixEpoch, actual: File.GetLastWriteTimeUtc(path: entry)));
+            Assert.Equal(expected: (byte)8, actual: Assert.Single(collection: product.Get(derive: static () => [8], inputs: "two")));
+            Assert.Equal(expected: entries.Length, actual: Directory.GetFiles(path: package, searchOption: SearchOption.AllDirectories, searchPattern: "*").Length);
+            Assert.True(condition: product.TryRead(bytes: out _, directory: writable, inputs: "two"));
+        } finally {
+            (DerivedBytes.DefaultDirectory, CodeIdentity.MemoDirectory) = previous;
+        }
+    }
+
+    [Fact]
     public void AColdPlayerUsesTheWalkItShipsWithoutStampingItAndKeepsMissingWalksLocally() {
         using var files = new TemporaryDirectory(prefix: "puck-memo-");
         var package = files.PathOf(name: "cache/derived");
