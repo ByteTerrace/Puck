@@ -108,7 +108,7 @@ public sealed class StackLane : IDisposable {
         Post(call: call);
         call.Await(lane: m_name, reason: in reason);
 
-        return call.Take();
+        return call.Result;
     }
     /// <summary>Stops the lane: it accepts no further call, a call still queued is answered with
     /// <see cref="ObjectDisposedException"/>, each thread finishes the call it runs and ends, and the method waits for
@@ -164,7 +164,9 @@ public sealed class StackLane : IDisposable {
                     threadClass: m_threadClass
                 );
 
-                thread.Start();
+                // A call brings its own ExecutionContext. Inheriting the first caller's here would root its
+                // AsyncLocals for the worker's lifetime and expose them to callers that suppress flow.
+                thread.UnsafeStart();
                 m_threads.Add(item: thread);
             }
 
@@ -177,42 +179,47 @@ public sealed class StackLane : IDisposable {
 
         var consumer = HostWaits.ClaimConsumer(reason: in IdleWait);
 
-        while (true) {
-            Call call;
+        while (WorkOne(consumer)) { }
+    }
 
-            lock (m_gate) {
-                while (m_queued.Count == 0) {
-                    if (m_stopping) {
-                        return;
-                    }
+    // End the entire frame that holds the call, its inputs and its outcome (including a thrown exception)
+    // before the thread waits again. Otherwise the JIT can keep any of them live across the idle wait.
+    [System.Runtime.CompilerServices.MethodImpl(System.Runtime.CompilerServices.MethodImplOptions.NoInlining)]
+    private bool WorkOne(WaitConsumer consumer) {
+        Call call;
 
-                    HostWaits.IdleOnCondition(consumer: consumer, monitor: m_gate);
+        lock (m_gate) {
+            while (m_queued.Count == 0) {
+                if (m_stopping) {
+                    return false;
                 }
 
-                call = m_queued.Dequeue();
-                m_running++;
+                HostWaits.IdleOnCondition(consumer: consumer, monitor: m_gate);
             }
 
-            var fault = call.Execute(worker: consumer);
-
-            // The thread counts as free before its caller can go on, so a call the caller posts next finds it.
-            lock (m_gate) {
-                m_running--;
-            }
-
-            call.Finish(fault: fault);
+            call = m_queued.Dequeue();
+            m_running++;
         }
+
+        var fault = call.Execute(worker: consumer);
+
+        // The thread counts as free before its caller can go on, so a call the caller posts next finds it.
+        lock (m_gate) {
+            m_running--;
+        }
+
+        call.Finish(fault: fault);
+        return true;
     }
 
     // One call: the work, the thread that took it, and its outcome, behind the call's own monitor, which only its caller
-    // waits on. A lane's thread can still hold the call while it waits for its next one, so the call lets go of what it
-    // read (its state, its work and the caller's context) once it has run, and of its result once the caller takes it.
+    // waits on.
     private abstract class Call {
         private ExceptionDispatchInfo? m_fault;
         private bool m_finished;
         private WaitConsumer? m_worker;
 
-        public ExecutionContext? Context { get; set; }
+        public ExecutionContext? Context { get; init; }
 
         protected abstract void Invoke();
 
@@ -226,14 +233,11 @@ public sealed class StackLane : IDisposable {
 
             ExceptionDispatchInfo? fault = null;
 
-            var context = Context;
-
-            Context = null;
             try {
-                if (context is null) {
+                if (Context is null) {
                     Invoke();
                 } else {
-                    ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(), executionContext: context, state: this);
+                    ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(), executionContext: Context, state: this);
                 }
             } catch (Exception exception) {
                 fault = ExceptionDispatchInfo.Capture(source: exception);
@@ -272,22 +276,8 @@ public sealed class StackLane : IDisposable {
         }
     }
     private sealed class Call<TState, TResult>(TState state, Func<TState, TResult> work) : Call {
-        private TState m_state = state;
-        private Func<TState, TResult>? m_work = work;
-        private TResult m_result = default!;
+        public TResult Result { get; private set; } = default!;
 
-        // Hands the caller the result, which the call holds no longer.
-        public TResult Take() {
-            var result = m_result;
-
-            m_result = default!;
-            return result;
-        }
-        protected override void Invoke() {
-            var (state, work) = (m_state, m_work!);
-
-            (m_state, m_work) = (default!, null);
-            m_result = work(arg: state);
-        }
+        protected override void Invoke() => Result = work(arg: state);
     }
 }
