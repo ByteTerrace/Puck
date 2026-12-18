@@ -14,9 +14,9 @@
     "@codemirror/lang-sql": "^6.10.0",
     "@codemirror/language": "^6.13.1",
     "@codemirror/lint": "^6.9.8",
-    "@codemirror/lsp-client": "^6.3.1",
+    "@codemirror/lsp-client": "^6.3.2",
     "@codemirror/state": "^6.7.6",
-    "@codemirror/view": "^6.44.2",
+    "@codemirror/view": "^6.44.3",
     "@duckdb/duckdb-wasm": "https://github.com/Kittoes0124/duckdb-wasm/releases/download/v1.33.1-dev64.0.puck.1/duckdb-duckdb-wasm-1.33.1-dev64.0.puck.1.tgz",
     "@lezer/highlight": "^1.2.5",
     "@mantine/core": "^9.9.1",
@@ -33,12 +33,12 @@
   },
   "devDependencies": {
     "@azure/identity": "^4.14.1",
-    "@azure/msal-browser": "^5.31.1",
-    "@babel/core": "^8.1.5",
-    "@module-federation/vite": "^1.26.0",
+    "@azure/msal-browser": "^5.31.2",
+    "@babel/core": "^8.1.8",
+    "@module-federation/vite": "^1.26.1",
     "@rolldown/plugin-babel": "^0.3.2",
     "@types/node": "^26.6.12",
-    "@types/react": "^19.3.3",
+    "@types/react": "^19.3.4",
     "@types/react-dom": "^19.3.0",
     "@types/three": "^0.187.0",
     "@vitejs/plugin-react": "^6.3.1",
@@ -49,6 +49,6 @@
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "typescript": "^7.0.2",
-    "vite": "^8.4.2"
+    "vite": "^8.4.4"
   }
 }

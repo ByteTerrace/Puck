@@ -34,7 +34,6 @@ public static class AgentSupervisor {
     /// <summary>The arguments of <c>puck agents supervise</c> for one turn; the turn's claim holds its session and limit.</summary>
     internal static string[] Arguments(AgentRunStore store, string id, int turn) =>
         ["agents", "supervise", id, "--turn", turn.ToString(provider: CultureInfo.InvariantCulture), "--store", store.Root];
-
     /// <summary>Starts a turn's supervisor detached and records it: run in a short-lived process from the caller's pinned build,
     /// so only the supervisor outlives the call.</summary>
     internal static int Launch(AgentRunStore store, string id, int turn) {
@@ -43,12 +42,12 @@ public static class AgentSupervisor {
             fileName: (Environment.ProcessPath ?? throw new InvalidOperationException(message: "this process has no executable path to start the supervisor from.")),
             workingDirectory: Environment.CurrentDirectory
         );
-        var build = CliRevision.ResolvedKey ?? CliRevision.Built ?? "unknown";
+        var build = (CliRevision.ResolvedKey ?? (CliRevision.Built ?? "unknown"));
 
         var supervisor = new AgentSupervisorRecord(Build: build, Detached: started.Detached, ProcessId: started.ProcessId, StartTicks: started.StartTicks);
 
         if (store.TryWriteSupervisor(id: id, supervisor: supervisor, turn: turn)) { return CliExit.Success; }
-        AgentProcesses.Kill(processId: started.ProcessId, startTicks: started.StartTicks);
+        RecordedProcess.Kill(processId: started.ProcessId, startTicks: started.StartTicks);
         throw new IOException(message: $"turn {turn} of {id} already has a supervisor.");
     }
 
@@ -76,7 +75,7 @@ public static class AgentSupervisor {
             if (await new AgentRuns(clock: clock, store: store).SettleAsync(id: id).ConfigureAwait(continueOnCapturedContext: false) is { } relayed) {
                 supervisor.Note(text: (relayed.Refused ? $"the relay could not start: {relayed.Refusal}" : $"relayed to {relayed.Status.Id}."));
             }
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidOperationException or Win32Exception)) {
             supervisor.Note(text: $"the turn could not be settled: {exception.Message}");
         }
         return (end.ExitCode ?? CliExit.Failed);
@@ -87,16 +86,18 @@ public static class AgentSupervisor {
         private readonly Lock m_lock = new();
         private readonly TaskCompletionSource<AgentEndRecord> m_stopped = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
         private AgentTurnReading m_reading = AgentTurnReading.Empty;
+
         private long m_through;
         private DateTimeOffset? m_lastEvent;
+
         private bool m_changed = true;
         private DateTimeOffset m_published = DateTimeOffset.MinValue;
+
         private bool m_publishFailed;
 
         public void Note(string text) {
             lock (m_lock) { log.WriteLine(value: $"{clock.GetUtcNow():O} {text}"); }
         }
-
         public async Task<AgentEndRecord?> RunAsync() {
             // `stop` may end a turn while it is still being launched, before there is a process to end: a turn already ended
             // is not started and publishes no summary.
@@ -136,7 +137,7 @@ public static class AgentSupervisor {
             try {
                 prompt = await File.ReadAllTextAsync(path: store.PromptOf(id: id, turn: turn)).ConfigureAwait(continueOnCapturedContext: false);
                 executable = ChildProcess.FindExecutable(name: cli.Name);
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 return NotStarted(detail: exception.Message);
             }
             var arguments = cli.TurnArguments(launch: new AgentTurnLaunch(Effort: run.Effort, Extra: run.Extra, Model: run.Model, Session: launch.Session, Worktree: run.Worktree));
@@ -144,7 +145,7 @@ public static class AgentSupervisor {
 
             try {
                 process = ChildProcess.StartRedirected(arguments: arguments, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), fileName: executable, workingDirectory: run.Worktree);
-            } catch (Exception exception) when (exception is Win32Exception or InvalidOperationException) {
+            } catch (Exception exception) when ((exception is Win32Exception or InvalidOperationException)) {
                 return NotStarted(detail: exception.Message);
             }
             using (process) {
@@ -154,7 +155,7 @@ public static class AgentSupervisor {
                 using var job = ChildProcessJob.Measured(allowBreakaway: true);
 
                 try { job?.Assign(process: process); } catch (InvalidOperationException exception) { Note(text: $"the agent runs outside the turn's job: {exception.Message}"); }
-                store.TryWriteProcess(id: id, process: new AgentProcessRecord(Executable: executable, ProcessId: process.Id, StartTicks: AgentProcesses.StartTicksOf(process: process)), turn: turn);
+                store.TryWriteProcess(id: id, process: new AgentProcessRecord(Executable: executable, ProcessId: process.Id, StartTicks: RecordedProcess.StartTicksOf(process: process)), turn: turn);
                 Note(text: $"started {executable} as {process.Id}: {string.Join(separator: ' ', values: arguments.Select(selector: DetachedProcess.Quote))}");
                 // `stop` records the end before it reads the process record, and this reads the end after writing the process
                 // record, so a stop racing the start is seen by one of the two: here, the agent is ended at once.
@@ -180,6 +181,7 @@ public static class AgentSupervisor {
             // A CLI can stall before it reads stdin. Supervise it independently of the write so that even a
             // full pipe cannot keep it alive past the turn limit or the grace after its terminal event.
             var watching = WatchAsync(cli: cli, finished: finished.Task, launch: launch, process: process);
+
             try {
                 await process.StandardInput.WriteAsync(value: cli.TurnInput(prompt: prompt)).ConfigureAwait(continueOnCapturedContext: false);
                 await process.StandardInput.FlushAsync().ConfigureAwait(continueOnCapturedContext: false);
@@ -188,6 +190,7 @@ public static class AgentSupervisor {
             }
             ChildProcess.CloseInput(input: process.StandardInput);
             var end = await watching.ConfigureAwait(continueOnCapturedContext: false);
+
             await ChildProcess.DrainAfterExitAsync(clock: clock, pumps: [events, errors], release: release).ConfigureAwait(continueOnCapturedContext: false);
             Note(text: $"exited {process.ExitCode}");
             return end;
@@ -202,6 +205,7 @@ public static class AgentSupervisor {
 
             await waits.CancelAsync().ConfigureAwait(continueOnCapturedContext: false);
             string? detail = null;
+
             if (first != exit) {
                 detail = first switch {
                     _ when (first == expiry) => $"timed out after {launch.TimeoutMinutes} minutes",
@@ -273,7 +277,7 @@ public static class AgentSupervisor {
             try {
                 store.WriteSummary(id: id, summary: summary, turn: turn);
                 m_publishFailed = false;
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 // A missed summary only shortens how long a sandboxed reader trusts the turn, and lengthens the tail the next
                 // reader folds; the next one restores both. A run of failures is noted once.
                 if (!m_publishFailed) { Note(text: $"the summary was not published: {exception.Message}"); }
@@ -285,7 +289,7 @@ public static class AgentSupervisor {
         // each line to an observer once it is in the file.
         private static async Task PumpAsync(StreamReader reader, string path, Action<string>? seen) {
             using var owned = reader;
-            await using var file = new FileStream(access: FileAccess.Write, bufferSize: 4096, mode: FileMode.Append, path: path, share: (FileShare.Read | FileShare.Delete));
+            await using var file = new FileStream(access: FileAccess.Write, bufferSize: 4096, mode: FileMode.Append, path: path, share: FileShare.Read | FileShare.Delete);
             await using var writer = new StreamWriter(encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), stream: file);
 
             while (await reader.ReadLineAsync().ConfigureAwait(continueOnCapturedContext: false) is { } line) {
@@ -296,7 +300,7 @@ public static class AgentSupervisor {
             }
         }
         private void Kill(Process process) {
-            if (AgentProcesses.KillTree(process: process) is { } failure) {
+            if (RecordedProcess.KillTree(process: process) is { } failure) {
                 Note(text: $"could not end the full process tree: {failure}");
             }
         }

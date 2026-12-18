@@ -1,4 +1,5 @@
 using System.CommandLine;
+using Puck.Cli.Analysis;
 using Xunit;
 
 namespace Puck.Cli.Tests;
@@ -193,7 +194,7 @@ public sealed class FirstGuessLawTests {
         Walk(command: root);
     }
     [Fact]
-    public void FirstQueryExamplesFindResultsInThisCheckout() {
+    public async Task FirstQueryExamplesFindResultsInThisCheckout() {
         var root = PuckRootCommand.Create(clock: TimeProvider.System);
 
         foreach (var verb in new[] { "search", "declarations", "test" }) {
@@ -214,6 +215,13 @@ public sealed class FirstGuessLawTests {
 
             Assert.True(condition: (exit == CliExit.Success), userMessage: $"{example} failed: {error}");
         }
+
+        // Invoking an example from a library must never leave a service running out of the
+        // build's own output directory. The published launcher is exercised in McpInteropTests.
+        var target = new CodeTarget(Configuration: "Release", Path: RepositoryPaths.Resolve(relativePath: "Puck.slnx"));
+        var client = new CodeServiceClient(target: target);
+
+        Assert.Null(@object: await client.StatusAsync(stop: false, cancellationToken: TestContext.Current.CancellationToken));
     }
     [Fact]
     public void TheTopHelpVerbsLeadWithExamples() {

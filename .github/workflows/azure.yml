@@ -86,7 +86,7 @@ jobs:
       - name: Check out source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install pinned Bicep
-        run: az bicep install --version v0.48.1
+        run: az bicep install --version v0.50.24
       - name: Every Bicep source is formatted
         run: |
           set -euo pipefail
@@ -95,7 +95,7 @@ jobs:
             # Formatting a source that imports types from a Template Spec restores it from Azure, which needs the sign-in
             # only main's infrastructure job has; that job checks those sources.
             if grep -qE "from 'ts[:/]" "$file"; then continue; fi
-            # --stdout appends a newline of its own (Bicep 0.48), so format to a file and compare that.
+            # Format to a file so the comparison uses the formatter's file output.
             az bicep format --file "$file" --outfile "${RUNNER_TEMP}/formatted.bicep"
             if ! diff -q "$file" "${RUNNER_TEMP}/formatted.bicep" >/dev/null; then
               echo "::error file=$file::not formatted; run az bicep format --file $file"; status=1
@@ -130,7 +130,7 @@ jobs:
           subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
       - name: Install pinned Bicep
-        run: az bicep install --version v0.48.1
+        run: az bicep install --version v0.50.24
       - name: Check the published Template Specs match their sources
         run: puck azure check-template-specs
       - name: Compile infrastructure from the repository's modules
@@ -194,7 +194,7 @@ jobs:
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
       - if: steps.current.outputs.deploy == 'true'
         name: Install pinned Bicep
-        run: az bicep install --version v0.48.1
+        run: az bicep install --version v0.50.24
       - if: steps.current.outputs.deploy == 'true'
         name: Reconcile the production platform
         env:

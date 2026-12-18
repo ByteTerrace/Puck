@@ -4,6 +4,13 @@ These laws hold the source and repository verbs: derivation keys, `docs check` a
 and `references` over a project with an unresolved analyzer. The suite references
 `Puck.Cli.Source` alone.
 
+`CodeScratchSolution` is a restored solution of four projects in a git checkout
+of its own. `CodeAnalysisLawTests` edits it every way a tree changes and holds an
+analysis that followed each edit to the answers of one that never saw the tree.
+`CodeServiceLawTests` runs the service in the test's process: its answers, its
+end, and a client at low integrity. `CodeQuestionLawTests` holds what a question
+that cannot be answered says, and `AnatomyIndexLawTests` what anatomy counts.
+
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification
