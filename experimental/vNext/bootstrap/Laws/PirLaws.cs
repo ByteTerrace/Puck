@@ -75,3 +75,45 @@ public static class PirLaws {
         Assert.Equal(Slice.Push.Hash, d.Hash, "shape.pir's push block's descriptor is layout/push-draw");
     }
 }
+
+/// <summary>shape.pir's @tick, run by the reference interpreter, equals the slice's reference tick.</summary>
+public static class PirRunLaws {
+    /// <summary>A stick trace: x cycles full right, centre, full left, centre every 60 ticks; y one phase behind.</summary>
+    public static (short X, short Y) Stick(int tick) {
+        static short Phase(int p) => (p % 4) switch { 0 => 32767, 2 => -32767, _ => 0 };
+        return (Phase(tick / 60), Phase((tick / 60) + 3));
+    }
+
+    [Law("pir/tick-runs")]
+    public static void TickRuns() {
+        var module = Parser.Parse(File.ReadAllText(Path.Combine(Paths.PirFixtures, "shape.pir")));
+        Verifier.Verify(module);
+        // memory: TickEnv at 0 (tick, world, reads = 1, writes = 0, read[0] = 64), the Stick at 64, shape's block at 128.
+        var memory = new byte[256];
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(memory.AsSpan(16), 1);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt64LittleEndian(memory.AsSpan(24), 64);
+        var run = new Interpreter(module, memory);
+        long[] pos = [0, 0], vel = [0, 0];
+        for (var t = 1; t <= 600; t++) {
+            var (x, y) = Stick(t);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(memory.AsSpan(64), x);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(memory.AsSpan(66), y);
+            run.Call("tick", [128], [0]);
+            Slice.Tick(pos, vel, x, y);
+            for (var k = 0; k < 2; k++) {
+                Assert.Equal(pos[k], System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(memory.AsSpan(128 + 8 * k)), $"pos[{k}] after tick {t}");
+                Assert.Equal(vel[k], System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(memory.AsSpan(144 + 8 * k)), $"vel[{k}] after tick {t}");
+            }
+        }
+        Assert.True(pos[0] != 0 && pos[1] != 0, "the trace moved the shape");
+    }
+
+    [Law("pir/control-runs")]
+    public static void ControlRuns() {
+        var module = Parser.Parse(File.ReadAllText(Path.Combine(Paths.PirFixtures, "control.pir")));
+        var run = new Interpreter(module, new byte[64]);
+        run.Call("count", [0], [0]);
+        // sum 0..7 = 28, evens 4 (0, 2, 4, 6): lerp(28, 4, 1) = 4; 100 → 25 → 6 → 1 (stops below 4): 1; total 5
+        Assert.Equal(5, System.Buffers.Binary.BinaryPrimitives.ReadInt32LittleEndian(run.Memory.AsSpan(0)), "@count's total");
+    }
+}
