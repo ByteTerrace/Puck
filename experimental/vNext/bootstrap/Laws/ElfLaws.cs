@@ -427,9 +427,9 @@ public static class ElfLaws {
             var (rexit, raw, rerr) = Run(perf, "report", "-i", data, "--stdio", "--no-children", "-q", "--sort", "dso,sym", "-g", "none");
             Assert.Equal(0, rexit, $"perf report's exit status ({rerr.Trim()})");
             var report = Text(raw);
-            foreach (var f in new[] { "compare", "inner" }) {
-                Assert.True(System.Text.RegularExpressions.Regex.IsMatch(report, $@"%\s+{System.Text.RegularExpressions.Regex.Escape(Path.GetFileName(path))}\s+\[\.\]\s+{f}\s*$", System.Text.RegularExpressions.RegexOptions.Multiline), $"perf report attributes samples to {f} in the image:\n{report}");
-            }
+            // compare holds about a fifth of the samples; inner's own share is a few percent of ~100, so it is checked
+            // in the call chains below rather than in the histogram
+            Assert.True(System.Text.RegularExpressions.Regex.IsMatch(report, $@"%\s+{System.Text.RegularExpressions.Regex.Escape(Path.GetFileName(path))}\s+\[\.\]\s+compare\s*$", System.Text.RegularExpressions.RegexOptions.Multiline), $"perf report attributes samples to compare in the image:\n{report}");
             // each sample's call chain, as perf unwound it from the copied stack with the images' .eh_frame
             var (sexit, sraw, serr) = Run(perf, "script", "-i", data, "-F", "ip,sym,dso");
             Assert.Equal(0, sexit, $"perf script's exit status ({serr.Trim()})");

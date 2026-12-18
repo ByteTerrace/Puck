@@ -264,6 +264,14 @@ public static class SpirVLaws {
                 Assert.Equal(!p.SpirvValRefusesToo, valid, $"spirv-val accepts the {p.Rule} plant (true: only our rule catches it)");
             });
         }
+        yield return new Law("spirv/refuse-spirv-val", () => {
+            if (SpirvVal.Tool is null) {
+                throw new LawFailure("not run: spirv-val not found (SPIRV-Tools: the Vulkan SDK, or spirv-tools on Arch and SteamOS)");
+            }
+            var invalid = Build(Plants.Single(p => p.Rule == "interface-complete"));
+            var r = Assert.Refuses("FRM08", () => SpirvVal.Check(invalid), "a module whose entry point omits a global it reads, sent to spirv-val");
+            Assert.True(r.Text.Contains("fails spirv-val: ", StringComparison.Ordinal), $"FRM08 carries the validator's message: {r.Text}");
+        });
         yield return new Law("spirv/rules-planted", () => Assert.True(
             GpuRules.Rules.Select(r => r.Name).Order().SequenceEqual(Plants.Select(p => p.Rule).Order()),
             "every GPU rule has a planted violation"));
