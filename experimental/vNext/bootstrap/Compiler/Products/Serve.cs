@@ -52,6 +52,20 @@ public static class Files {
         File.Move(path + ".part", path, true);
     }
 
+    /// <summary>Every process starts from the same accepted plans, including the watcher's first rebuild.</summary>
+    internal static Session Resume(string directory) {
+        var session = new Session();
+        var heads = Path.Combine(directory, "w");
+        if (Directory.Exists(heads)) {
+            foreach (var path in Directory.EnumerateFiles(heads)) {
+                if (!path.EndsWith(".part", StringComparison.Ordinal) && Load(directory, Path.GetFileName(path)) is { } running) {
+                    session.Accept(running);
+                }
+            }
+        }
+        return session;
+    }
+
     /// <summary>The plan a world last wrote to a directory, with the layouts it names: what the next one migrates from.</summary>
     public static WorldProduct? Load(string directory, string world) {
         var head = Path.Combine(directory, "w", world);
@@ -74,7 +88,7 @@ public static class Files {
 /// plans, with every stage's time in the log. A save that does not compile leaves what ran running.
 /// </summary>
 public sealed class Serve(IReadOnlyList<string> paths, string output, Action<string> log) {
-    readonly Session session = new();
+    readonly Session session = Files.Resume(output);
     readonly BlockingCollection<long> changes = [];
     readonly Dictionary<string, Source> sources = new(StringComparer.Ordinal);
     string root = "";

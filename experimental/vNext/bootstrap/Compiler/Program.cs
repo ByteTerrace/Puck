@@ -39,18 +39,18 @@ public static class Program {
             Console.Error.WriteLine($"puckc: there is no '{missing}'");
             return 2;
         }
-        if (args[0] == "serve") {
-            using var stop = new CancellationTokenSource();
-            Console.CancelKeyPress += (_, e) => {
-                e.Cancel = true;
-                stop.Cancel();
-            };
-            new Serve(paths, output, Console.WriteLine).Run(stop.Token);
-            return 0;
-        }
         try {
+            if (args[0] == "serve") {
+                using var stop = new CancellationTokenSource();
+                Console.CancelKeyPress += (_, e) => {
+                    e.Cancel = true;
+                    stop.Cancel();
+                };
+                new Serve(paths, output, Console.WriteLine).Run(stop.Token);
+                return 0;
+            }
             return Compile(args[0], paths, output, platform, fix, json);
-        } catch (Formats.Refusal r) {
+        } catch (Exception r) when (r is Formats.Refusal or IOException) {
             Console.Error.WriteLine($"puckc: {r.Message}");
             return 1;
         }
@@ -66,12 +66,7 @@ public static class Program {
         if (verb == "link") {
             return Link(sources, platform == "windows" ? ExecutablePlatform.Windows : ExecutablePlatform.Linux, output == "out" ? null : output);
         }
-        var session = new Session();
-        foreach (var world in Directory.Exists(Path.Combine(output, "w")) ? Directory.GetFiles(Path.Combine(output, "w")) : []) {
-            if (Files.Load(output, Path.GetFileName(world)) is { } running) {
-                session.Accept(running);
-            }
-        }
+        var session = Files.Resume(output);
         var result = session.Compile(sources, verb == "compose");
         if (!result.Succeeded) {
             return Report(result.Diagnostics, json);

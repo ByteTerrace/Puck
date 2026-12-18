@@ -12,6 +12,9 @@ puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|
 `link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
 or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
 
+`compose` and `serve` read the last accepted plans from `<dir>/w` and their layouts from `<dir>/o` before
+the first rebuild. A refused edit leaves those plans in place, including across restarts.
+
 | Stage | Where | Method |
 |---|---|---|
 | lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
