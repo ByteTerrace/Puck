@@ -12,7 +12,7 @@ namespace Puck.Testing;
 /// buffer each binding names; and a dispatch recorded while the pipeline built from <see cref="RegionCopyBytecode"/> is
 /// bound runs that kernel's copy at record time: binding 0 holds requests, binding 2 source data, and binding 1 the
 /// destination. The seven-word header states count, runs, source/destination bases, row width and source/destination
-/// strides. The run table maps thread ordinal to logical word (a linear search here; the kernel uses binary search).
+/// strides. The run table maps thread ordinal to logical word (one ordered walk here, binary search in the kernel).
 /// A zero row width reads packed source data by ordinal; a nonzero width maps the logical row and column through each
 /// buffer's stride. Both modes copy uints bit-exactly; packed regions alias their request and source-data bindings. The
 /// dispatch must carry exactly the groups the count needs, and nothing pushes constants to the copy. The copy runs when it
@@ -411,13 +411,15 @@ internal sealed class UploadModelGpu :
 
         // The kernel's thread t is its row times CopyRowThreads plus its column, and copies every word from t in steps of
         // the dispatch's threads, so together they copy each word below the count once.
+        // Unlike simultaneous shader threads the model visits ordinals in order. Each run boundary
+        // needs one lookup, even when a probe upload scatters millions of words across many pages.
+        var run = 0u;
+        var next = runCount > 1 ? request[(int)Header + 3] : count;
         for (var thread = 0u; (thread < count); thread++) {
-            var run = (runCount - 1u);
-
-            while (request[((int)((Header + (run * 2u)) + 1u))] > thread) {
-                run--;
+            while (thread >= next) {
+                run++;
+                next = run + 1 < runCount ? request[(int)(Header + run * 2 + 3)] : count;
             }
-
             var word = (request[((int)(Header + (run * 2u)))] + (thread - request[((int)((Header + (run * 2u)) + 1u))]));
             var sourceWord = (blockBase + thread);
             var destinationWord = (destinationBase + word);
