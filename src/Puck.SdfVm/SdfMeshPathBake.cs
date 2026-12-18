@@ -3993,6 +3993,9 @@ public sealed partial class SdfMeshPathBake {
         if (LandsAhead && HostAccount.BoundsAuthoring) {
             peak = checked((peak + Math.Max(val1: 0L, val2: (ExtractionBytes(lattice: final.Sampled!) - surface.ReleasedBytes))));
         }
+        SdfMeshBakeReport.Workspace(contour: final.Sampled!.ContourWorkspaceBytes, held: group.Memory.Bytes, lattice: final.Sampled!,
+            packet: ((final.Sampled!.Geometry is null) ? 0L : SdfGeometryPackets.Bytes(kind: SdfGeometryKind.Contour, rows: SdfGeometryPackets.MaxContourRows)),
+            peak: peak, released: surface.ReleasedBytes, residency: Residency, selector: group.Selector, surface: surface.Bytes, tier: group.Tier);
         Refinement.Enqueue(bake: this, group: group, final: final, peak: peak,
             run: static (bake, group, final) => bake.PublishSurface(final: final, group: group));
     }
