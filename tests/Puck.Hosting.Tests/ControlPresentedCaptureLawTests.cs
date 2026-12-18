@@ -73,6 +73,7 @@ public sealed class ControlPresentedCaptureLawTests {
         await Assert.ThrowsAnyAsync<OperationCanceledException>(testCode: () => abandoned);
         Assert.IsType<OperationCanceledException>(@object: (await armed.Completion).Error);
     }
+
     // Stands in for the World's world.wait until: tick 999 is refused, any other holds the session until released.
     private sealed class WaitUntil(Func<bool> released) : ICommandModule {
         public IEnumerable<CommandDefinition> GetCommands() {
