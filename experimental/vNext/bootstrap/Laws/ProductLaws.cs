@@ -163,6 +163,68 @@ public static unsafe class ProductLaws {
         }
     }
 
+    /// <summary>The same motion written as immediate component assignments. Compare the mapped code directly with
+    /// the evaluator, using the actual plan's offsets and input bindings.</summary>
+    [Law("x86/component-tick")]
+    public static void ComponentTick() {
+        const string source = """
+            module Glider
+            input steer: Stick
+            state {
+              pos: vec2 = (0, 0)
+              velocity: vec2 = (0, 0)
+            }
+            const thrust: fixed = 0.004
+            tick {
+              velocity = velocity * 0.9 + steer.dir * thrust
+              pos = pos + velocity
+              pos.x = clamp(pos.x, -1, 1)
+              pos.y = clamp(pos.y, -1, 1)
+            }
+            pass show: graphics(screen, clear = (0, 0, 0, 1)) {
+              push { center: f32x2 = (shown(pos.x), shown(pos.y)),
+                     tint: f32x4 = (0.25, 1, 0, 1) }
+              vertex(index: vertex_index) -> position {
+                (corner(index) + center, 0, 1)
+              }
+              fragment -> color0 { tint }
+              draw 3
+            }
+
+            world Field {
+              rate 60
+              seat pilot: Stick
+              Glider(steer = pilot)
+              budget { cpu 64 KiB, gpu 1 MiB }
+            }
+            """;
+        var session = new Session();
+        Compiled Build(string text) {
+            var c = session.Compile([new Source("glider.puck", text)], true);
+            Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+            session.Accept(c.Worlds.Single());
+            return c;
+        }
+        var first = Build(source);
+        var second = Build(source.Replace("0.004", "0.006", StringComparison.Ordinal));
+        var world = first.Worlds.Single();
+        var arena = Arena.Genesis(world.Plan, world.Layout, Slice.World);
+        long[] pos = [0, 0], vel = [0, 0];
+        foreach (var (result, changed) in new[] { (first, false), (second, true) }) {
+            var w = result.Worlds.Single();
+            using var code = new Mapping(w.Plan, Objects(result));
+            var block = w.Plan.Blocks[(int)w.Plan.Schedule.Single()];
+            foreach (var t in Golden.Where(t => (t.Number >= Trace.SwitchAt) == changed)) {
+                t.Stick.CopyTo(arena, (int)w.Plan.Seats[0].Offset);
+                fixed (byte* at = arena) {
+                    RunSchedule(code, w.Plan, at, (ulong)t.Number);
+                }
+                Slice.Tick(pos, vel, BinaryPrimitives.ReadInt16LittleEndian(t.Stick), BinaryPrimitives.ReadInt16LittleEndian(t.Stick.AsSpan(2)), changed ? "0.006" : "0.004");
+                Assert.Equal((pos[0], pos[1], vel[0], vel[1]), State(arena.AsSpan((int)block.Offset)), $"component tick {t.Number}");
+            }
+        }
+    }
+
     [Law("products/image")]
     public static void Image() {
         var c = Compiled(new Session(), "slice");

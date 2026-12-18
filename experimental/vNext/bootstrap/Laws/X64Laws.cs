@@ -83,19 +83,31 @@ public static class X64Laws {
     public static IEnumerable<Law> Vectors() {
         foreach (var file in Directory.GetFiles(Path.Combine(Paths.Vectors, "fixed"), "*.txt").Order(StringComparer.Ordinal)) {
             var name = Path.GetFileNameWithoutExtension(file);
-            if (name is "stream" or "refuse") {
-                continue;  // streams are not in the language yet; a refusal is the front end's, and never reaches code
+            if (name == "refuse") {
+                continue;  // rejected inputs have no emitted result
+            }
+            if (name == "stream") {
+                yield return new Law("x86/vectors-stream", () => Streams(file));
+                continue;
             }
             yield return new Law($"x86/vectors-{name}", () => {
                 var cases = 0;
                 foreach (var raw in File.ReadAllLines(file)) {
                     var line = raw.Split('#')[0].Trim();
                     var eq = line.LastIndexOf(" = ", StringComparison.Ordinal);
-                    if (eq < 0 || line.StartsWith("literal", StringComparison.Ordinal)) {
+                    if (eq < 0) {
                         continue;
                     }
                     var a = line[..eq].Split(' ', StringSplitOptions.RemoveEmptyEntries);
                     var want = I(line[(eq + 3)..].Trim());
+                    if (a[0] == "literal") {
+                        var c = FrontLaws.Compile($"module Lit\nfn value() -> {a[1]} {{ return {a[2]} }}");
+                        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+                        using var code = Native.Load(c.Modules["Lit"].Pir!, ["value"]);
+                        Assert.Equal(want, Value(a[1], code.Call("value")), line);
+                        cases++;
+                        continue;
+                    }
                     var (function, type, operands) = a[0] switch {
                         "to-fixed32" => ("narrow", "fixed32", a[1..]),
                         "to-fixed" => ("widen", "fixed", a[1..]),
@@ -110,6 +122,64 @@ public static class X64Laws {
                 Assert.True(cases > 5, $"{name}.txt gave {cases} cases");
             });
         }
+    }
+
+    /// <summary>O'Neill's PCG32-XSH-RR from spec/arithmetic.md §4, expressed using the stub's integer operations.
+    /// Formats supplies the field digest. The seed arithmetic, state transition and rotation all run as emitted code.</summary>
+    static void Streams(string file) {
+        var c = FrontLaws.Compile("""
+            module Random
+            fn inc(seq: u64) -> u64 { return (seq << 1) | 1 }
+            fn step(s: u64, delta: u64) -> u64 {
+              return wrap(s * 6364136223846793005 + delta)
+            }
+            fn seed(initial: u64, delta: u64) -> u64 {
+              return step(wrap(initial + delta), delta)
+            }
+            fn draw(s: u64) -> u32 {
+              let x = wrap(u32(((s >> 18) ^ s) >> 27))
+              let r = u32(s >> 59)
+              return (x >> r) | (x << ((32 - r) & 31))
+            }
+            """);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        using var code = Native.Load(c.Modules["Random"].Pir!, ["inc", "step", "seed", "draw"]);
+        var cases = 0;
+        foreach (var raw in File.ReadLines(file)) {
+            var line = raw.Split('#')[0].Trim();
+            if (line.Length == 0) {
+                continue;
+            }
+            var parts = line.Split(" = ");
+            var a = parts[0].Split(' ', StringSplitOptions.RemoveEmptyEntries);
+            long initial, sequence;
+            if (a[0] == "field") {
+                var data = new ByteWriter().D(Digest.Parse(a[1], "LAW", "world")).Str(a[2]).Str(a[3]);
+                var bytes = Hash.Tagged("puck.stream.v1", data.ToArray()).Bytes;
+                initial = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes);
+                sequence = System.Buffers.Binary.BinaryPrimitives.ReadInt64LittleEndian(bytes[8..]);
+            } else {
+                initial = (long)(ulong)I(a[1]);
+                sequence = (long)(ulong)I(a[2]);
+            }
+            var delta = code.Call("inc", sequence);
+            var s = code.Call("seed", initial, delta);
+            var oracle = Pcg32.Seed((ulong)initial, (ulong)sequence);
+            Assert.Equal((oracle.State, oracle.Inc), ((ulong)s, (ulong)delta), "seed");
+            if (a[0] is "field" or "seed") {
+                Assert.Equal(parts[1], $"{s:x16} {delta:x16}", line);
+            } else {
+                Assert.Equal("draws", a[0], line);
+                foreach (var draw in parts[1].Split(' ', StringSplitOptions.RemoveEmptyEntries)) {
+                    var value = code.Call("draw", s);
+                    s = code.Call("step", s, delta);
+                    Assert.Equal((oracle.Next(), oracle.State), ((uint)value, (ulong)s), line);
+                    Assert.Equal(draw, value.ToString("x8", CultureInfo.InvariantCulture), line);
+                }
+            }
+            cases++;
+        }
+        Assert.True(cases >= 2, "both the reference sequence and the field seed ran");
     }
 
     static long Pick(Random rng, long max) => rng.Next(6) switch {
