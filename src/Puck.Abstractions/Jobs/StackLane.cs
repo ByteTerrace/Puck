@@ -234,11 +234,10 @@ public sealed class StackLane : IDisposable {
             ExceptionDispatchInfo? fault = null;
 
             try {
-                if (Context is null) {
-                    Invoke();
-                } else {
-                    ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(), executionContext: Context, state: this);
-                }
+                // Suppressing flow gives us no caller context. Run under the clean worker context
+                // in that case, still restoring it if the work sets an AsyncLocal or throws.
+                ExecutionContext.Run(callback: static call => ((Call)call!).Invoke(),
+                    executionContext: Context ?? ExecutionContext.Capture()!, state: this);
             } catch (Exception exception) {
                 fault = ExceptionDispatchInfo.Capture(source: exception);
             }
