@@ -30,7 +30,7 @@ public static class Releases {
             new[] { new Role("linux", Digest.Of(linux), (ulong)linux.Length), new Role("win", Digest.Of(win), (ulong)win.Length) },
             new[] { new Role("linux", Digest.Of(nodeLinux), (ulong)nodeLinux.Length), new Role("win", Digest.Of(nodeWin), (ulong)nodeWin.Length) },
             new[] { new Role("slice", Digest.Of(plan), (ulong)plan.Length) },
-            closure.ToArray(), Cert.Name, Zero);
+            closure.ToArray(), "ed25519", Cert.Name, Zero);
     }
 
     public static BuildAssociation Build { get; } = new("test",
