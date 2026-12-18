@@ -102,7 +102,8 @@ A type record is `u8 kind`, three zero bytes, then by kind:
 
 A default run is `u32 offset, u32 length, bytes[length]`. The runs are the block's **default image**: the bytes a new
 block holds before anything runs. Bytes outside every run are zero; each run is a maximal stretch of non-zero bytes, and
-the runs are sorted by offset. Streams default to zero and are seeded (`spec/arithmetic.md` §4) when they first exist.
+the runs are sorted by offset. A state default image must itself pass §8's restore checks (`LAY10`).
+Streams must default to zero and are seeded (`spec/arithmetic.md` §4) when they first exist.
 
 **Canonical form**, which the reader enforces (decode, re-encode, compare: `LAY99`): types are listed children first in
 post-order from the root, fields in declaration order, each structurally distinct type once, at its first visit; every
