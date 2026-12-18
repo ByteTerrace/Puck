@@ -1,0 +1,36 @@
+namespace Puck.Executables;
+
+/// <summary>The operating system an executable is written for. EFI applications are PE32+ with
+/// <see cref="PeSubsystem.EfiApplication"/>; they come later (spec/release.md §5).</summary>
+public enum ExecutablePlatform { Windows, Linux }
+/// <summary>The PE optional header's subsystem (PE/COFF): a parameter, never a constant of the writer.</summary>
+public enum PeSubsystem : ushort { WindowsGui = 2, WindowsConsole = 3, EfiApplication = 10 }
+/// <summary>Where a fixup's target lives. <see cref="Import"/> targets the import slot of
+/// <see cref="ExecutableImage.Imports"/>[TargetOffset / 8], which the writer places (the IAT on PE, the GOT on ELF).</summary>
+public enum FixupTarget { Text, ReadOnly, Data, Import }
+/// <summary>A function the stub calls in a system library. On ELF, <paramref name="Version"/> names the symbol
+/// version (for example <c>GLIBC_2.34</c>), so the writer emits its version need; PE ignores it.</summary>
+public sealed record ExecutableImport(string Library, string Symbol, string? Version = null);
+/// <summary>A RIP-relative reference in the code: the 32-bit displacement at <paramref name="At"/> becomes
+/// <c>rva(target) + TargetOffset - rva(text + NextInstruction)</c> once the writer has placed the sections. The code
+/// holds no absolute addresses, so these are the only patches the writer makes to it (spec/image.md: code is
+/// RIP-relative only).</summary>
+public sealed record Rel32Fixup(uint At, uint NextInstruction, FixupTarget Target, uint TargetOffset);
+/// <summary>One Windows x64 function-table entry for <c>[Begin, End)</c> of the code, with its UNWIND_INFO bytes
+/// (Microsoft's x64 exception handling); the PE writer emits <c>.pdata</c> and <c>.xdata</c> from these, the ELF writer
+/// ignores them.</summary>
+public sealed record UnwindEntry(uint Begin, uint End, ReadOnlyMemory<byte> UnwindInfo);
+/// <summary>Everything an executable writer needs, produced by the compiler for the stub. Code is read and executed,
+/// read-only data read, data read and written; no section is ever writable and executable at once. The writer owns
+/// headers, section placement, import tables and their relocations, and every security flag (ASLR, NX, RELRO, bind
+/// now); the compiler owns the bytes inside the three sections.</summary>
+public sealed record ExecutableImage(
+    ExecutablePlatform Platform,
+    ReadOnlyMemory<byte> Text,
+    ReadOnlyMemory<byte> ReadOnly,
+    ReadOnlyMemory<byte> Data,
+    IReadOnlyList<ExecutableImport> Imports,
+    IReadOnlyList<Rel32Fixup> Fixups,
+    uint EntryOffset,
+    IReadOnlyList<UnwindEntry> Unwind,
+    PeSubsystem Subsystem = PeSubsystem.WindowsConsole);

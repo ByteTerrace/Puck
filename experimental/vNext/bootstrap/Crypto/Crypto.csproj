@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- SHA-256 and Ed25519 (RFC 8032) in C# (P3), for the publisher and the laws. -->
+    <PropertyGroup>
+        <RootNamespace>Puck.Crypto</RootNamespace>
+        <AssemblyName>Puck.Crypto</AssemblyName>
+    </PropertyGroup>
+
+</Project>
