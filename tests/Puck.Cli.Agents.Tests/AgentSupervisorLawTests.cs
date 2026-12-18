@@ -274,6 +274,56 @@ public sealed class AgentSupervisorLawTests {
             Environment.SetEnvironmentVariable(value: path, variable: "PATH");
         }
     }
+    // l2-late-claude: a correction sent while Claude wrote its final answer was taken after that answer's result. Claude
+    // started on it, and the supervisor ended the turn 60 s after the first result, as failed, with the correction's work.
+    [Fact]
+    public async Task A_correction_taken_after_a_result_runs_to_its_own_result() {
+        using var scratch = new ScratchStore();
+        var store = scratch.Store;
+        var clock = new VirtualClock();
+        var fixture = CreateFixture(directory: scratch.Worktree);
+        var run = scratch.Run(created: clock.GetUtcNow(), id: "late") with { Extra = ["steer"] };
+
+        Assert.True(condition: store.TryCreate(run: run));
+        scratch.Claim(id: run.Id, turn: 1, at: clock.GetUtcNow(), session: "session");
+        var runs = new AgentRuns(store: store, clock: clock, launcher: new StandInLauncher(store: store, clock: clock));
+
+        Assert.Contains(expectedSubstring: "queued", actualString: StandInLauncher.Status(answer: await runs.SendAsync(id: run.Id, prompt: "correction", cancellationToken: Token)).Activity);
+        var path = Environment.GetEnvironmentVariable(variable: "PATH");
+        Task<int>? turn = null;
+
+        try {
+            Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
+            Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
+            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, memory: Room, available: Free, store: store, turn: 1);
+            using var bound = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
+
+            bound.CancelAfter(delay: HangGuard);
+            while (!(File.Exists(path: store.EventsOf(id: run.Id, turn: 1)) && ReadShared(path: store.EventsOf(id: run.Id, turn: 1)).Contains(value: "isReplay", comparisonType: StringComparison.Ordinal))) {
+                await Task.Delay(millisecondsDelay: 20, cancellationToken: bound.Token);
+            }
+            // The correction's own work outlasts the grace after the first result.
+            await Task.WhenAny(clock.WhenArmedAsync(count: 1, ct: bound.Token, dueTime: AgentSupervisor.EndGrace), Task.Delay(millisecondsDelay: 500, cancellationToken: bound.Token));
+            clock.Advance(by: AgentSupervisor.EndGrace);
+            File.WriteAllText(contents: "go", path: Path.Combine(path1: scratch.Worktree, path2: "go"));
+            await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            var end = Assert.IsType<AgentEndRecord>(@object: store.End(id: run.Id, turn: 1));
+
+            Assert.Equal(expected: (AgentEndReason.Exited, 0), actual: (end.Reason, end.ExitCode));
+            Assert.Equal(expected: "second", actual: store.Summary(id: run.Id, turn: 1)?.Reading.Message);
+            Assert.True(condition: File.Exists(path: (store.FileOf(id: run.Id, name: "turn-1.message-1.md") + ".sent")));
+        } finally {
+            Environment.SetEnvironmentVariable(value: path, variable: "PATH");
+            Kill(store: store, id: run.Id, turn: turn);
+        }
+
+        static string ReadShared(string path) {
+            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: (FileShare.ReadWrite | FileShare.Delete));
+            using var reader = new StreamReader(stream: stream);
+
+            return reader.ReadToEnd();
+        }
+    }
     // l2-gate-claude's second and third attempts changed nothing, yet each ran the gate again on the commit it had failed.
     [Fact]
     public async Task A_retry_that_changes_nothing_keeps_the_gates_verdict_without_running_it_again() {
@@ -370,6 +420,17 @@ public sealed class AgentSupervisorLawTests {
                 #!/bin/sh
                 if [ "$1" = gate ]; then echo run >> "$(dirname "$0")/gate-runs"; echo 'gate: FAILED: fixture'; exit 1; fi
                 for arg do
+                    if [ "$arg" = steer ]; then
+                        read line
+                        echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"first"}'
+                        read line
+                        uuid=$(printf '%s' "$line" | sed 's/.*"uuid":"\([^"]*\)".*/\1/')
+                        echo "{\"type\":\"user\",\"isReplay\":true,\"uuid\":\"$uuid\"}"
+                        while [ ! -f go ]; do sleep 0.02; done
+                        echo '{"type":"result","subtype":"success","is_error":false,"num_turns":1,"result":"second"}'
+                        cat >/dev/null
+                        exit 0
+                    fi
                     if [ "$arg" = orphan ]; then
                         read line
                         sh -c 'sleep 60 </dev/null >/dev/null 2>&1 & echo $! > pid'
@@ -401,6 +462,17 @@ public sealed class AgentSupervisorLawTests {
                             System.Environment.Exit(1);
                         }
                         var mode = args[args.Length - 1];
+                        if (mode == "steer") {
+                            System.Console.ReadLine();
+                            System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"first\"}");
+                            var line = System.Console.ReadLine();
+                            var at = line.IndexOf("\"uuid\":\"") + 8;
+                            System.Console.WriteLine("{\"type\":\"user\",\"isReplay\":true,\"uuid\":\"" + line.Substring(at, line.IndexOf('"', at) - at) + "\"}");
+                            while (!System.IO.File.Exists("go")) { System.Threading.Thread.Sleep(20); }
+                            System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"num_turns\":1,\"result\":\"second\"}");
+                            while (System.Console.ReadLine() != null) { }
+                            return;
+                        }
                         if (mode == "orphan" || mode == "middle") {
                             if (mode == "orphan") { System.Console.ReadLine(); }
                             var start = new System.Diagnostics.ProcessStartInfo(System.Reflection.Assembly.GetExecutingAssembly().Location, mode == "orphan" ? "middle" : "stall");
