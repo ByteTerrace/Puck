@@ -19,6 +19,11 @@ public abstract record Ty {
     public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
     public sealed record Table(PType Element, int Count) : Ty { public override string ToString() => $"[{Spell(Element)}; {Count}]"; }
 
+    /// <summary>An array that state or a struct in memory holds (spec/lang.md §6): reached in place, never a value.</summary>
+    public sealed record Array(Ty Element, int Count) : Ty { public override string ToString() => $"[{Element}; {Count}]"; }
+    /// <summary>A parameter that names a struct in memory: its address, in an ABI and in PIR.</summary>
+    public sealed record Ref(Record Target) : Ty { public override string ToString() => $"&{Target}"; }
+
     public sealed record Record(string Name, Seq<(string Name, Ty Type)> Members) : Ty {
         public override string ToString() => Name;
         public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
@@ -30,15 +35,28 @@ public abstract record Ty {
     });
 
     public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
-    public PType? Pir => this is Plain p ? p.Type : this == Host ? PType.Ptr : null;
+    public PType? Pir => this is Plain p ? p.Type : this == Host || this is Ref ? PType.Ptr : null;
     public bool IsUnknown => this == Unknown;
 
     /// <summary>The scalar leaves and vectors a value is made of, in order: one PIR value each.</summary>
     public IEnumerable<PType> Leaves => this switch {
         Plain p => [p.Type],
         Record r => r.Members.SelectMany(m => m.Type.Leaves),
-        _ when this == Host => [PType.Ptr],
+        _ when this == Host || this is Ref => [PType.Ptr],
         _ => [],
+    };
+
+    /// <summary>Whether it is or holds an array, so it is no value: PIR's values are scalars and vectors.</summary>
+    public bool HoldsArray => this is Array || (this is Record r && r.Members.Any(m => m.Type.HoldsArray));
+
+    /// <summary>Whether some part of it was already refused, so it has no layout.</summary>
+    public bool IsBroken => IsUnknown || (this is Array a && a.Element.IsBroken) || (this is Record r && r.Members.Any(m => m.Type.IsBroken));
+
+    /// <summary>Every scalar and vector type in it, through its arrays: what it may hold, not its values.</summary>
+    public IEnumerable<PType> Parts => this switch {
+        Array a => a.Element.Parts,
+        Record r => r.Members.SelectMany(m => m.Type.Parts),
+        _ => Leaves,
     };
 
     /// <summary>A type as the source spells it.</summary>
@@ -49,7 +67,16 @@ public abstract record Ty {
     public LType ToLayout() => this switch {
         Plain p => Verifier.ToLayout(p.Type),
         Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.ToLayout())).ToArray()),
+        Array a => new ArrayType(a.Element.ToLayout(), a.Count),
         _ => throw new InvalidOperationException($"{this} has no layout"),
+    };
+
+    /// <summary>The same for any memory of node code's, where a struct may also hold addresses, as the u64 each is.</summary>
+    public LType InMemory() => this switch {
+        Plain { Type.Kind: Kind.Ptr } => LType.Of(Formats.Scalar.U64),
+        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.InMemory())).ToArray()),
+        Array a => new ArrayType(a.Element.InMemory(), a.Count),
+        _ => ToLayout(),
     };
 
     /// <summary>A predecessor's field type, from its descriptor: what <c>old.name</c> is.</summary>

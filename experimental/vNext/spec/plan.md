@@ -74,6 +74,11 @@ Three hashes come from one plan:
 
 The `os` field of the header is the platform; `PlanOs` in the code.
 
+`puckc compose` writes a world plan from each `world` and a node plan from each `node` (`lang.md` §7). In a node plan the
+blocks are the node's instances, its arena holds their state and migrates as a world's does (§6), and its `seats`, `ports`,
+`exports` and present section are empty. The first instance lies at offset 64 or later in every plan, even where the
+world block is empty.
+
 So an edit that changes only presentation (a colour, a shader) changes the plan hash, and with it the chain, but not
 `sim_plan`: state hashes run on unchanged across it.
 

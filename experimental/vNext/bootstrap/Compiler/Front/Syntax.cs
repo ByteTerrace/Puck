@@ -6,10 +6,10 @@ public enum SyntaxKind : byte {
     File, Module, Import, Input, State, Field, Lineage, Retired, Constant, Struct, Member, Tick, Migrate,
     Function, Parameters, Parameter, Foreign, ForeignFunction, Cell, Entry,
     Pass, Push, PushMember, Vertex, Fragment, Draw,
-    World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem,
+    World, Rate, Seat, Port, Export, Instance, Budget, BudgetItem, Node, Platform, Limit, NodeEntry,
     Block, Let, Var, Assign, If, For, While, Return, Break, Continue, Call, Value,
     Name, Number, Text, Unary, Binary, Conditional, Invoke, Arguments, Argument, Select, Element, Group,
-    NamedType, ArrayType,
+    NamedType, ArrayType, ReferenceType,
     Missing, Error,
 }
 

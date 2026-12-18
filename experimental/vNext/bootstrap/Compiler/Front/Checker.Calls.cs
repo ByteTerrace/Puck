@@ -17,7 +17,7 @@ public sealed partial class Checker {
     static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "fixed", "fixed32", "f32", "ptr"];
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
-        ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1,
+        ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1, ["size"] = 1,
         ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4,
     };
 
@@ -34,7 +34,8 @@ public sealed partial class Checker {
             return ForeignCall(s, e);
         }
         if (records.TryGetValue(name, out var r)) {
-            return RecordValue(s, r);
+            return ArgumentsOf(s) is [{ Name: null } only] && Unwrapped(() => Bind(only.Value, Ty.Ptr)) is var at && (at.Type == Ty.Ptr || at.Type.IsUnknown)
+                ? at.Type.IsUnknown || r.IsBroken ? UnknownValue : Remembered(r, at, s.Span) : RecordValue(s, r);
         }
         if (Conversions.Contains(name) || BuiltIns.ContainsKey(name)) {
             return BuiltIn(s, name, want);
@@ -162,6 +163,9 @@ public sealed partial class Checker {
 
     Expr RecordValue(Syntax s, Ty.Record r) {
         var args = ArgumentsOf(s);
+        if (r.HoldsArray) {
+            return Bad("T011", s.Span, $"{r.Name} holds an array, so it is no value; name one in memory, {r.Name}(p), and assign its members", Stand(s.Span, $"{r.Name}(null)"));
+        }
         var parts = new Expr?[r.Members.Count];
         var bad = false;
         foreach (var a in args) {
@@ -254,7 +258,16 @@ public sealed partial class Checker {
                 }
                 return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
             }
+            case "size": {
+                var type = first.Kind == SyntaxKind.Name && records.TryGetValue(first.Text, out var record) ? record
+                    : first.Kind == SyntaxKind.Name && Plains.TryGetValue(first.Text, out var plain) && plain != Ty.Host ? plain : PlaceOf(first)?.Type;
+                return type is null || type.IsBroken ? diagnostics.Any ? UnknownValue : Bad("T025", first.Span, "size counts the bytes of a type, or of a place in memory", Stand(first.Span, "u32"))
+                    : Constant(Ty.U64, Measure.Of(type.InMemory(), LayoutRule.State).Size);
+            }
             case "address": {
+                if (PlaceOf(first) is { } place) {
+                    return new Retyped(Ty.Ptr, place.At);
+                }
                 var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
                 if (constants.ContainsKey(symbol)) {
                     Constant(symbol, first.Span);

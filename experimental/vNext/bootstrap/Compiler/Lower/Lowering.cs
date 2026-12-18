@@ -363,7 +363,10 @@ public sealed class Lowering {
                     break;
                 case MemoryWrite w: {
                     var at = One(w.At);
-                    Add(new Pir.Store(One(w.Value), at, 0));
+                    var values = Eval(w.Value);
+                    for (var i = 0; i < values.Length; i++) {
+                        Add(new Pir.Store(values[i], at, OffsetIn(w.Type, i)));
+                    }
                     break;
                 }
             }
@@ -565,8 +568,10 @@ public sealed class Lowering {
                 }
                 case MemoryRead m: {
                     var at = One(m.At);
-                    return [Emit(v => new Load(v, at, 0), "t", m.Type.Pir!)];
+                    return [.. m.Type.Leaves.Select((t, i) => Emit(v => new Load(v, at, OffsetIn(m.Type, i)), "t", t))];
                 }
+                case Retyped r:
+                    return Eval(r.A);
                 case AtomicUpdate x: {
                     var at = One(x.At);
                     var expected = x.Expected is { } e2 ? One(e2) : null;
@@ -575,11 +580,11 @@ public sealed class Lowering {
                 }
                 case Advance a: {
                     var from = One(a.From);
-                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low <= int.MaxValue) {
-                        return [Emit(v => new Offset(v, from, (int)n.Range.Low), "p", PType.Ptr)];
+                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low * a.Stride <= int.MaxValue) {
+                        return n.Range.Low == 0 ? [from] : [Emit(v => new Offset(v, from, (int)(n.Range.Low * a.Stride)), "p", PType.Ptr)];
                     }
                     var by = One(a.By);
-                    return [Emit(v => new Indexed(v, from, by, 1), "p", PType.Ptr)];
+                    return [Emit(v => new Indexed(v, from, by, a.Stride), "p", PType.Ptr)];
                 }
                 case SymbolAddress s:
                     return [Emit(v => new AddressOf(v, s.Symbol), "p", PType.Ptr)];
@@ -611,6 +616,8 @@ public sealed class Lowering {
         }
 
         static ulong Bits(float f) => (uint)BitConverter.SingleToInt32Bits(f);
+        /// <summary>Where the n-th scalar or vector of a type lies in memory (spec/layout.md §2).</summary>
+        static int OffsetIn(Ty type, int leaf) => leaf == 0 ? 0 : ModuleSymbol.LeafOffset(type.InMemory(), leaf, LayoutRule.State, out _);
         Value Lane(Value v, int lane) => Emit(x => new Extract(x, v, lane), "t", v.Type.Element);
 
         Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b) {

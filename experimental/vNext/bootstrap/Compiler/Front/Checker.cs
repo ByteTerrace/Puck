@@ -158,11 +158,7 @@ public sealed partial class Checker {
             if (m.Token(TokenKind.Name) is not { } mn || m.Nodes.Count == 0) {
                 continue;
             }
-            var type = Type(m.Nodes[^1]);
-            if (type is Ty.Table) {
-                Error("T011", m.Nodes[^1].Span, "a table is a constant and cannot be a struct's member", Replace(m.Nodes[^1].Span, "u32"));
-                type = Ty.Unknown;
-            }
+            var type = Stored(m.Nodes[^1]);
             if (members.Any(x => x.Item1 == m.TextOf(mn))) {
                 Error("N002", mn.Span, $"'{m.TextOf(mn)}' already names a member of '{s.TextOf(n)}'; names are distinct", Replace(mn.Span, m.TextOf(mn) + "2"));
             } else {
@@ -179,9 +175,12 @@ public sealed partial class Checker {
     void Header(FunctionSymbol f) {
         foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
             if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
-                var type = Type(p.Nodes[^1]);
+                var type = p.Nodes[^1].Kind == SyntaxKind.ReferenceType ? Reference(p.Nodes[^1]) : Type(p.Nodes[^1]);
                 if (type is Ty.Table) {
                     Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Replace(p.Nodes[^1].Span, "u32"));
+                    type = Ty.Unknown;
+                } else if (type.HoldsArray) {
+                    Error("T011", p.Nodes[^1].Span, $"{type} holds an array, so it is reached in place; take a reference to it", Replace(p.Nodes[^1].Span, $"&{type}"));
                     type = Ty.Unknown;
                 }
                 f.Parameters.Add(new Variable(p.TextOf(n), type, VariableKind.Parameter, n.Span, f.Parameters.Count));
@@ -189,6 +188,10 @@ public sealed partial class Checker {
         }
         if (ResultNode(f.Syntax) is { } r) {
             f.Result = Type(r);
+            if (f.Result.HoldsArray) {
+                Error("T011", r.Span, $"{f.Result} holds an array, so it is reached in place and not returned; take a reference to where it goes", Replace(r.Span, "u32"));
+                f.Result = Ty.Unknown;
+            }
             if (f.Result is Ty.Table) {
                 Error("T011", r.Span, "a table is a constant and cannot be returned", Replace(r.Span, "u32"));
                 f.Result = Ty.Unknown;
@@ -204,7 +207,7 @@ public sealed partial class Checker {
 
     static Syntax? ResultNode(Syntax s) {
         foreach (var n in s.Nodes) {
-            if (n.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType) {
+            if (n.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.ReferenceType) {
                 return n;
             }
         }
@@ -321,7 +324,58 @@ public sealed partial class Checker {
         return map;
     }
 
+    /// <summary>A type that a state field or a struct's member may have: any other, or an array of one.</summary>
+    Ty Stored(Syntax s) {
+        if (s.Kind != SyntaxKind.ArrayType || s.Nodes.Count != 2) {
+            return Type(s);
+        }
+        var element = Stored(s.Nodes[0]);
+        var count = Whole(s.Nodes[1], "an array's length");
+        return element.IsUnknown || count is null ? Ty.Unknown : new Ty.Array(element, (int)Math.Min(count.Value, 1 << 24));
+    }
+
+    /// <summary><c>&amp;World</c>: a parameter that names a struct in memory; <c>&amp;State</c> is this module's own state.</summary>
+    Ty Reference(Syntax s) {
+        if (s.Nodes.Count == 0) {
+            return Ty.Unknown;
+        }
+        if (s.Nodes[0].Text == "State" && !records.ContainsKey("State") && OwnState() is { } state) {
+            return state.IsBroken ? Ty.Unknown : new Ty.Ref(state);
+        }
+        var target = Type(s.Nodes[0]);
+        if (target is Ty.Record r) {
+            return r.IsBroken ? Ty.Unknown : new Ty.Ref(r);
+        }
+        if (!target.IsUnknown) {
+            Error("T025", s.Span, $"a reference names a struct in memory, and {target} is none; pass the value, or a ptr to it", Replace(s.Span, target.Pir is null ? "ptr" : s.Nodes[0].Text));
+        }
+        return Ty.Unknown;
+    }
+
+    Ty.Record? ownState;
+
+    /// <summary>The state block as a struct, before its fields are checked: a function's header may name it first.</summary>
+    Ty.Record? OwnState() {
+        if (ownState is not null || module.Syntax.Child(SyntaxKind.State) is not { } block) {
+            return ownState;
+        }
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous);
+        foreach (var (k, v) in records) { quiet.records[k] = v; }
+        foreach (var c in module.Syntax.All(SyntaxKind.Constant)) {
+            if (NameOf(c, 1) is { } name) {
+                quiet.constants.TryAdd(name, c);
+            }
+        }
+        var members = block.All(SyntaxKind.Field).Where(f => f.Token(TokenKind.Name) is not null && f.Nodes.Count > 0).Select(f => (NameOf(f, 0)!, quiet.Stored(f.Nodes[0]))).DistinctBy(m => m.Item1).ToArray();
+        return ownState = new Ty.Record("State", members);
+    }
+
     Ty Type(Syntax s) {
+        if (s.Kind == SyntaxKind.ReferenceType) {
+            var named = s.Nodes.Count > 0 ? s.Nodes[0].Text : "ptr";
+            Error("T025", s.Span, "a reference is a function's parameter, and nothing else keeps one: what it names stays where it is", Stand(s.Span, named == "State" ? "ptr" : named));
+            return Ty.Unknown;
+        }
         if (s.Kind == SyntaxKind.ArrayType && s.Nodes.Count == 2) {
             var element = Type(s.Nodes[0]);
             var count = Whole(s.Nodes[1], "a table's length");
@@ -441,6 +495,8 @@ public sealed partial class Checker {
         Ty.Plain { Type: { IsVector: true } v } => "(" + string.Join(", ", Enumerable.Repeat(v.Kind == Kind.Bool ? "false" : "0", v.Lanes)) + ")",
         Ty.Plain { Type.Kind: Kind.Bool } => "false",
         Ty.Plain { Type.Kind: Kind.Ptr } => "null",
+        _ when type.HoldsArray => "0",
+        Ty.Ref r => $"&{r.Target}(null)",
         Ty.Record r => $"{r.Name}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
         _ => "0",
     };
@@ -482,7 +538,7 @@ public sealed partial class Checker {
                 }
             }
         }
-        if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsUnknown)) {
+        if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsBroken)) {
             module.State = Layout();
         }
     }
@@ -492,15 +548,17 @@ public sealed partial class Checker {
             return;
         }
         var (name, typeNode) = (s.TextOf(n), s.Nodes[0]);
-        var type = Type(typeNode);
-        if (type.Leaves.Any(l => l.IsFloat)) {
+        var type = Stored(typeNode);
+        // A tick's state is values it holds while it runs, and an array is none; node code reaches its state in place.
+        var simulated = module.Syntax.Nodes.Any(n => n.Kind is SyntaxKind.Tick or SyntaxKind.Migrate or SyntaxKind.Pass);
+        if (type.Parts.Any(l => l.IsFloat)) {
             Error("E001", typeNode.Span, $"state field '{name}' is {type}, and state holds no floats: simulation gives the same bits on every machine", Replace(typeNode.Span, FixedFor(type)));
             type = Ty.Unknown;
-        } else if (type.Leaves.Any(l => l.Kind == Kind.Ptr)) {
-            Error("T008", typeNode.Span, $"state field '{name}' holds an address, and state holds values only; store a number that names the thing", Replace(typeNode.Span, "u64"));
+        } else if (type.Parts.Any(l => l.Kind == Kind.Ptr)) {
+            Error("T008", typeNode.Span, $"state field '{name}' holds an address, and state holds values only; store a number that names the thing", Replace(typeNode.Span, type is Ty.Array a ? $"[u64; {a.Count}]" : "u64"));
             type = Ty.Unknown;
-        } else if (type is Ty.Table) {
-            Error("T014", typeNode.Span, "state holds no arrays yet; the slice's state holds numbers, bools, vectors and structs", Replace(typeNode.Span, "fixed"));
+        } else if (type.HoldsArray && simulated) {
+            Error("T014", typeNode.Span, "a tick reaches no array yet; the slice's state holds numbers, bools, vectors and structs without one", Stand(typeNode.Span, "fixed"));
             type = Ty.Unknown;
         }
         if (name.Length > 64) {
@@ -511,6 +569,11 @@ public sealed partial class Checker {
         if (value is not { } v) {
             if (!type.IsUnknown) {
                 Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));
+            }
+            defaults = Constants(UnknownValue, type);
+        } else if (type.HoldsArray) {
+            if (v.Text != "0") {
+                Error("A004", v.Span, $"{type} holds an array, whose default is 0: every byte of it zero", Stand(v.Span, "0"));
             }
             defaults = Constants(UnknownValue, type);
         } else {
@@ -536,7 +599,7 @@ public sealed partial class Checker {
         var bare = new LayoutDescriptor(LayoutRule.State, root);
         var image = new byte[bare.Size];
         for (var i = 0; i < module.Fields.Count; i++) {
-            var leaves = module.Fields[i].Variable.Type.Leaves.ToList();
+            var leaves = module.Fields[i].Variable.Type is { HoldsArray: false } type ? type.Leaves.ToList() : [];
             for (var k = 0; k < leaves.Count; k++) {
                 var at = ModuleSymbol.OffsetOf(bare, i, k);
                 var size = Measure.ScalarSize(((ScalarType)Verifier.ToLayout(leaves[k].Element)).Kind);

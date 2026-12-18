@@ -33,8 +33,12 @@ u64  bake declared
 u32  n, targets[n]       {str profile, u64 tick ns, u64 frame ns}: declared time targets, sorted by profile
 u32  max worlds          node plans: the most worlds the node admits; world plans 0
 u32  max retiring        node plans: the most plan generations retiring at once; world plans 0
-u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name: code, gpu, scratch, staging, worlds; world plans none
+u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name: code, gpu, scratch, staging, worlds, and any
+                         other the node declares; world plans none
 ```
+
+A node plan declares no `cpu`, `gpu`, `bake` or time target, so those are zero, its needs with them: its memory is its arena
+and its pools. Where the entry's state holds the world table (`worlds: [T; N]`), `N` is `max worlds` (`W011`).
 
 **An operation** (`tick ops`) is one lane of one PIR instruction's result on the longest path, or of what a store
 writes. Constants, proved facts, moves between lanes and a region's end are free. An `if` costs 1 and its dearer arm, a
@@ -84,7 +88,7 @@ driver prefers a dedicated allocation is counted at its full size.
 
 ## 5. Node pools and admission
 
-The node plan declares its pools (§2). At start, the stub reserves each whole (`host.reserve`), the node commits what it
+The node plan declares its pools (§2), and the node finds each by its name. At start, the stub reserves each whole (`host.reserve`), the node commits what it
 needs, then calls `host.seal`: from then on `reserve` returns 0, the language has no allocation primitive, and every
 admission sub-allocates from a pool or is refused. There is no other path to `VirtualAlloc`, `mmap` or
 `vkAllocateMemory`.

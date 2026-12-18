@@ -45,7 +45,7 @@ public sealed class Session {
         stages ??= new Stages();
         var errors = new Diagnostics();
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
-        var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);
+        var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);  // and nodes: each has a plan and a head by its name
         var live = sources.Select(s => (s.Path, s.Text)).ToHashSet();
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
@@ -56,14 +56,14 @@ public sealed class Session {
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
             errors.AddRange(found);
-            foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World)) {
+            foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Node)) {
                 // Missing names already have S001 and an insertion. They declare no symbol until repaired.
                 if (n.Token(TokenKind.Name, 1) is not { } token) {
                     continue;
                 }
                 var name = n.TextOf(token);
                 if (!(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
-                    errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
+                    errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : worlds[name].Kind == SyntaxKind.Node ? "node" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
                 }
             }
         }
@@ -204,7 +204,7 @@ public sealed class Session {
             if (!running.TryGetValue(name, out var old)) {
                 continue;
             }
-            foreach (var i in world.All(SyntaxKind.Instance)) {
+            foreach (var i in WorldSymbol.Placed(world)) {
                 var aliased = i.Token(TokenKind.Colon) is not null;
                 if (Checker.NameOf(i, aliased ? 1 : 0) != module) {
                     continue;
