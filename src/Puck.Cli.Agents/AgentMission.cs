@@ -34,17 +34,20 @@ internal sealed record AgentMission(string Goal, IReadOnlyList<string> Obligatio
         var text = new StringBuilder();
 
         if (!string.IsNullOrWhiteSpace(value: message)) { text.Append(value: message.Trim()).Append(value: "\n\n"); }
-        foreach (var part in (ReadOnlySpan<string?>)[
+        foreach (var part in ((ReadOnlySpan<string?>)[
             $"## Goal for run {run.Id}\n{Goal.Trim()}\n",
             (string.IsNullOrWhiteSpace(value: Constraints) ? null : $"## Current constraints\n{Constraints.Trim()}\n"),
             $"## Your environment\n{run.Cli.BatonHint}\n{(File.Exists(path: guidance) ? File.ReadAllText(path: guidance).Trim() : string.Empty)}\n",
-            "## Hand-off\n" +
-            $"Report these obligation ids: {string.Join(separator: ", ", values: Obligations)}.\n" +
-            "Begin the hand-off with one plain line per id. Use PUCK <id> passed <full HEAD hash> <evidence> or PUCK <id> failed|blocked|unverified <why>.\n" +
-            "Name demonstrated defects and fixing commits. Close with outstanding work, unverified claims and up to three tooling surprises.\n" +
-            "If the work meets the goal and all obligations pass, put PUCK converged on its own line. The lead decides acceptance.\n",
-        ]) {
-            if ((part is not null) && !(seen?.Contains(value: part, comparisonType: StringComparison.Ordinal) ?? false)) { text.Append(value: part); }
+            $"""
+            ## Hand-off
+            Report these obligation ids: {string.Join(separator: ", ", values: Obligations)}.
+            Begin the hand-off with one plain line per id. Use PUCK <id> passed <full HEAD hash> <evidence> or PUCK <id> failed|blocked|unverified <why>.
+            Name demonstrated defects and fixing commits. Close with outstanding work, unverified claims and up to three tooling surprises.
+            If the work meets the goal and all obligations pass, put PUCK converged on its own line. The lead decides acceptance.
+
+            """,
+        ])) {
+            if ((part is not null) && !(seen?.Contains(comparisonType: StringComparison.Ordinal, value: part) ?? false)) { text.Append(value: part); }
         }
         return text.ToString();
     }

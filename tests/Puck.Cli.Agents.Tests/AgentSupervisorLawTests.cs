@@ -286,7 +286,7 @@ public sealed class AgentSupervisorLawTests {
 
         Assert.True(condition: store.TryCreate(run: run));
         scratch.Claim(id: run.Id, turn: 1, at: clock.GetUtcNow(), session: "session");
-        var runs = new AgentRuns(store: store, clock: clock, launcher: new StandInLauncher(store: store, clock: clock));
+        var runs = new AgentRuns(store: store, clock: clock, launcher: new StandInLauncher(clock: clock, store: store));
 
         Assert.Contains(expectedSubstring: "queued", actualString: StandInLauncher.Status(answer: await runs.SendAsync(id: run.Id, prompt: "correction", cancellationToken: Token)).Activity);
         var path = Environment.GetEnvironmentVariable(variable: "PATH");
@@ -299,11 +299,11 @@ public sealed class AgentSupervisorLawTests {
             using var bound = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
 
             bound.CancelAfter(delay: HangGuard);
-            while (!(File.Exists(path: store.EventsOf(id: run.Id, turn: 1)) && ReadShared(path: store.EventsOf(id: run.Id, turn: 1)).Contains(value: "isReplay", comparisonType: StringComparison.Ordinal))) {
+            while (!(File.Exists(path: store.EventsOf(id: run.Id, turn: 1)) && ReadShared(path: store.EventsOf(id: run.Id, turn: 1)).Contains(comparisonType: StringComparison.Ordinal, value: "isReplay"))) {
                 await Task.Delay(millisecondsDelay: 20, cancellationToken: bound.Token);
             }
             // The correction's own work outlasts the grace after the first result.
-            await Task.WhenAny(clock.WhenArmedAsync(count: 1, ct: bound.Token, dueTime: AgentSupervisor.EndGrace), Task.Delay(millisecondsDelay: 500, cancellationToken: bound.Token));
+            await Task.WhenAny(task1: clock.WhenArmedAsync(count: 1, ct: bound.Token, dueTime: AgentSupervisor.EndGrace), task2: Task.Delay(millisecondsDelay: 500, cancellationToken: bound.Token));
             clock.Advance(by: AgentSupervisor.EndGrace);
             File.WriteAllText(contents: "go", path: Path.Combine(path1: scratch.Worktree, path2: "go"));
             await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
@@ -318,7 +318,7 @@ public sealed class AgentSupervisorLawTests {
         }
 
         static string ReadShared(string path) {
-            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: (FileShare.ReadWrite | FileShare.Delete));
+            using var stream = new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete);
             using var reader = new StreamReader(stream: stream);
 
             return reader.ReadToEnd();

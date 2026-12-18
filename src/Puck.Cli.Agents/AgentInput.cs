@@ -14,8 +14,11 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
     private string? m_thread;
     private string? m_turn;
     private volatile string? m_pending;
+
     private bool m_steerable = true;
+
     private int m_number;
+
     private string m_text = string.Empty;
 
     public bool InFlight => (m_pending is not null);

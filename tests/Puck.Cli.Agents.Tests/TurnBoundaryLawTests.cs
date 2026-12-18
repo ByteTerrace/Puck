@@ -146,7 +146,7 @@ public sealed class TurnBoundaryLawTests {
         StandInLauncher.Status(answer: await runs.SendAsync(id: "one", prompt: "continue", cancellationToken: Token));
         var continued = File.ReadAllText(path: scratch.Store.PromptOf(id: "one", turn: 2));
 
-        Assert.StartsWith(expectedStartString: "continue", actualString: continued);
+        Assert.StartsWith(actualString: continued, expectedStartString: "continue");
         Assert.DoesNotContain(actualString: continued, expectedSubstring: "original goal");
         Assert.DoesNotContain(actualString: continued, expectedSubstring: "first rule");
         Assert.DoesNotContain(actualString: continued, expectedSubstring: "Your environment");

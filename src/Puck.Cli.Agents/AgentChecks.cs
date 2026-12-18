@@ -23,7 +23,7 @@ internal static class AgentChecks {
         if (changed && File.Exists(path: Path.Combine(path1: run.Worktree, path2: "Puck.slnx"))) {
             if ((previous is { Reason: AgentEndReason.ChecksFailed, Check: { } failed, Detail: { } output }) && (failed == GateFailed(head: head))) {
                 activity(obj: $"gate not run again: nothing changed since it failed at {head}");
-                return Failed(check: failed, end: end, detail: $"{Unchanged}{head}; it was not run again.\n{(output.StartsWith(value: Unchanged, comparisonType: StringComparison.Ordinal) ? output[(output.IndexOf(value: '\n') + 1)..] : output)}");
+                return Failed(check: failed, end: end, detail: $"{Unchanged}{head}; it was not run again.\n{(output.StartsWith(comparisonType: StringComparison.Ordinal, value: Unchanged) ? output[(output.IndexOf(value: '\n') + 1)..] : output)}");
             }
             while (available() is < (10L << 30)) {
                 activity(obj: "queued for gate: waiting for 10 GiB free");
