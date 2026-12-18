@@ -31,6 +31,7 @@ at the top of the file.
 |---|---|---|---|
 | `fixed/` | table | `arithmetic.md` | `fixed/<file>`, `fixed/rational-agrees`, `fixed/shortest-round-trips` |
 | `abi/` | table | `abi.md` | `abi/locate`, `abi/signatures`, `abi/host` |
+| `boot/` | bytes | `abi.md` §1 | `boot/<case>` |
 | `layout/` | bytes | `layout.md` §4 | `layout/<case>` |
 | `restore/` | bytes | `layout.md` §8 | `restore/<case>` |
 | `present/` | bytes | `layout.md` §10 | `present/<case>` |

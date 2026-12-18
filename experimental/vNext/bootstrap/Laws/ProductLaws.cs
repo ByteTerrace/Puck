@@ -753,7 +753,7 @@ public static unsafe class ProductLaws {
         var c = new Session().Compile([new Source("hello.puck", """
             module Hello
             cell calls
-            export fn run(host: Host, arena: ptr) -> u32 {
+            export fn run(host: Host, arena: ptr, boot: ptr) -> u32 {
               host.log("hello, puck", length("hello, puck"))
               store(u32, address(calls), wrap(load(u32, address(calls)) + 1))
               return load(u32, address(calls))
@@ -761,10 +761,10 @@ public static unsafe class ProductLaws {
             """)], false);
         Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
         var m = c.Modules["Hello"];
-        Assert.Equal(Signature.Parse("fn(ptr,ptr)->u32").Hash, m.Code!.Exports[0].Signature, "run's signature is the one the stub calls (spec/abi.md §1)");
+        Assert.Equal(Signature.Parse("fn(ptr,ptr,ptr)->u32").Hash, m.Code!.Exports[0].Signature, "run's signature is the one the stub calls (spec/abi.md §1)");
         var plan = Plans.Slice with { Code = new[] { new CodeEntry(m.Image, new[] { CodeSlot.DataCell }) } };
         using var code = new Mapping(plan, Objects(c));
-        using var host = Native.Load("module h\n\nfn @log(%p: ptr, %n: u64) -> () effect node {\n  %t = address @said\n  store %p, %t + 0\n  store %n, %t + 8\n  return\n}\n\ncell @said\n\nfn @said_at(%i: u32) -> (u64) effect node {\n  %t = address @said\n  %q = index %t, %i, 8\n  %x = load u64, %q + 0\n  return %x\n}\n\nfn @enter(%f: ptr, %host: ptr) -> (u32) effect node {\n  %r = callptr puck %f(%host, %host) -> (u32)\n  return %r\n}\n", ["log", "said_at", "enter"]);
+        using var host = Native.Load("module h\n\nfn @log(%p: ptr, %n: u64) -> () effect node {\n  %t = address @said\n  store %p, %t + 0\n  store %n, %t + 8\n  return\n}\n\ncell @said\n\nfn @said_at(%i: u32) -> (u64) effect node {\n  %t = address @said\n  %q = index %t, %i, 8\n  %x = load u64, %q + 0\n  return %x\n}\n\nfn @enter(%f: ptr, %host: ptr) -> (u32) effect node {\n  %r = callptr puck %f(%host, %host, %host) -> (u32)\n  return %r\n}\n", ["log", "said_at", "enter"]);
         var table = stackalloc byte[HostTable.Size];
         new Span<byte>(table, HostTable.Size).Clear();
         HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>(table, 32));
