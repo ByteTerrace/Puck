@@ -20,9 +20,12 @@ namespace Puck.Cli.Channel;
 internal sealed class ChannelServer : IAsyncDisposable {
     private readonly Dictionary<string, string> m_contentTypes = new(comparer: StringComparer.Ordinal);
     private readonly Lock m_gate = new();
+
     private readonly string[] m_roots;
+
     private long m_free = System.Diagnostics.Stopwatch.GetTimestamp();
     private CancellationTokenSource m_connected = new();
+
     private bool m_isDown;
     private long m_served;
     private long m_objectBytes;
@@ -76,7 +79,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
         server.Run(handler: channel.HandleAsync);
         try {
             await server.StartAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is IOException or SocketException) {
+        } catch (Exception exception) when ((exception is IOException or SocketException)) {
             await server.DisposeAsync().ConfigureAwait(continueOnCapturedContext: false);
             throw new IOException(innerException: exception, message: exception.Message);
         }
@@ -93,7 +96,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
             var anchor = ChannelSubscription.ParseAnchor(bytes: File.ReadAllBytes(path: Path.Combine(path1: root, path2: channel, path3: ChannelSubscription.TrustFileName)));
 
             return (((anchor is not null) && (manifest?.Schema == ReleaseManifest.CurrentSchema) && (manifest.Signature is not null)) ? (manifest, anchor) : null);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException)) {
             return null;
         }
     }
@@ -167,7 +170,7 @@ internal sealed class ChannelServer : IAsyncDisposable {
                 enableRangeProcessing: true,
                 path: path
             ).ExecuteAsync(httpContext: context).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception exception) when (exception is OperationCanceledException or ConnectionAbortedException or IOException) {
+        } catch (Exception exception) when ((exception is OperationCanceledException or ConnectionAbortedException or IOException)) {
             // The reader went away.
         }
     }
