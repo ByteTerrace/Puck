@@ -128,6 +128,9 @@ presentation-only edit needs no migration at all.
 
 Blocks do not overlap, lie inside the arena, and each starts at a multiple of 64 (PLN05). Every port's complete state
 including its entries and padding (input.md §5) fits the world block. Every export fits the arena (`PLN08`).
+At compose and admission, resolve the descriptors (`Plan.CheckLayouts`). Each sampled export size and sampled
+port maximum equals its record descriptor's size. Each seat fits both the world block and a u16 command length.
+In `plan/ports` the `pos` record is `layout/position` (16 bytes), a prefix of the 32-byte instance.
 An instance's `read` offsets
 point at the seats, ports and exported fields it is bound to, in its interface's input order; its `write` offsets at
 the outbound event ports it emits into. A sampled read points to the record (`port.offset + 40`), so the same tick

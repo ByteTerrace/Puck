@@ -73,6 +73,7 @@ public abstract record MigrationOp {
 public static class Arena {
     /// <summary>The plan's default arena: every block's default image at its offset, gaps zero.</summary>
     public static byte[] Defaults(Plan plan, Func<Digest, LayoutDescriptor> layouts) {
+        plan.CheckLayouts(layouts);
         var arena = new byte[plan.ArenaSize];
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
@@ -84,6 +85,7 @@ public static class Arena {
 
     /// <summary>Checks a whole restored arena (spec/layout.md §6, §8): its size, every block, and zero gaps (LAY10).</summary>
     public static void CheckRestore(Plan plan, Func<Digest, LayoutDescriptor> layouts, ReadOnlySpan<byte> arena) {
+        plan.CheckLayouts(layouts);
         Require.That(arena.Length == plan.ArenaSize, "LAY10", $"restored bytes break the layout at offset 0: the arena is {arena.Length} bytes, the plan's {plan.ArenaSize}; the snapshot is corrupt or from another layout, so fetch it again by hash");
         var covered = new bool[arena.Length];
         foreach (var b in plan.Blocks) {

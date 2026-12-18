@@ -63,6 +63,8 @@ public static class Plans {
     }
 
     /// <summary>A plan with every port kind and an export: the zone of design/claude/core.md §1.</summary>
+    public static LayoutDescriptor Position { get; } = new(LayoutRule.State,
+        new StructType(new Field("pos", Puck.Laws.Slice.Shape.Locate("pos").Type)));
     public static Plan Ports { get; } = MakePorts();
 
     static Plan MakePorts() {
@@ -81,7 +83,7 @@ public static class Plans {
                 new("departures", PortKind.EventOut, stick, (uint)Off("port_departures"), 4, 32, ""),
                 new("visitor", PortKind.SampledIn, stick, (uint)Off("port_visitor"), 1, 6, "player.intent"),
             },
-            Exports = new PlanExport[] { new("pos", ExportKind.Sampled, Puck.Laws.Slice.Shape.Hash, 576, 16) },
+            Exports = new PlanExport[] { new("pos", ExportKind.Sampled, Position.Hash, 576, (uint)Position.Size) },
             PresentFields = new[] { new Copy(576, 0, 16) },
         };
         return plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, [], Puck.Laws.Slice.Layout) } };
@@ -118,7 +120,7 @@ public static class Plans {
     };
 
     public static LayoutDescriptor Layouts(Digest hash) =>
-        hash == PortsWorldBlock.Hash ? PortsWorldBlock : hash == NodeBlock.Hash ? NodeBlock
+        hash == Position.Hash ? Position : hash == PortsWorldBlock.Hash ? PortsWorldBlock : hash == NodeBlock.Hash ? NodeBlock
         : hash == new LayoutDescriptor(LayoutRule.State, new StructType()).Hash ? new LayoutDescriptor(LayoutRule.State, new StructType())
         : Puck.Laws.Slice.Layout(hash);
 }

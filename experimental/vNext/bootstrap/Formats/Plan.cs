@@ -452,6 +452,21 @@ public sealed record Plan(
         }
     }
 
+    /// <summary>Validate the record lengths once their descriptors are available at compose or admission.</summary>
+    public void CheckLayouts(Func<Digest, LayoutDescriptor> layouts) {
+        foreach (var s in Seats) {
+            var length = layouts(s.Layout).Size;
+            Require.That(length <= ushort.MaxValue && (ulong)s.Offset + (uint)length <= Blocks[0].Size, "PLN08",
+                $"seat '{s.Key}' at {s.Offset} (length {length}) exceeds the command or world block; recompose the plan");
+        }
+        foreach (var p in Ports.Where(p => p.Kind == PortKind.SampledIn))
+            Require.That(p.MaxBytes == layouts(p.Layout).Size, "PLN16",
+                $"sampled port '{p.Key}' has max bytes {p.MaxBytes}; use its record's size");
+        foreach (var e in Exports.Where(e => e.Kind == ExportKind.Sampled))
+            Require.That(e.Size == layouts(e.Layout).Size, "PLN08",
+                $"sampled export '{e.Key}' has length {e.Size}; use its record's size");
+    }
+
     void Acyclic() {
         var state = new int[Code.Count];
         void Visit(int i) {
