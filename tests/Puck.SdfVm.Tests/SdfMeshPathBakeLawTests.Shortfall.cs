@@ -307,6 +307,56 @@ public sealed partial class SdfMeshPathBakeLawTests {
         Assert.Equal(0L, account.ReadAdmission(PhysicalMemory.Host).AuthoringPromised);
     }
 
+    // A host room refusal is a wait for room, never an outcome: an arrival refused room at its coarsest rung, with no
+    // cheaper rung to draw meanwhile, says it waits for room while the room is short, and lands once the room returns.
+    [Fact]
+    public void AnArrivalRefusedRoomAtItsCoarsestRungLandsOnceTheRoomReturns() {
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
+        using var rig = new Rig(slots: 1, selector: selector, clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account, Identity = new(7), Residency = "room-wait", PlannedTier = static group => group.CoarsestTier,
+        });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        Shape[] shapes = [Shapes[2] with { Half = new Vector3(0.125f) }];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, 2f))]) { FarDistance = 100f };
+        bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        // A profile's bar with no room: the bake owns its admission and gives the arrival's workspace up.
+        account.SetHostBar(1, includeAuthoring: true);
+        TestLiveness.Until(reason: () => bake.DescribeResidency(100f), step: () => {
+            Step();
+            return bake.DescribeResidency(100f).Contains("workspace-refusals=1 ", StringComparison.Ordinal);
+        });
+        for (var at = 0; at < MostAhead; at++) { Step(); }
+        Assert.False(bake.DrawsOwn);
+        var waiting = bake.DescribeUnsettled();
+
+        // The room returns. Nothing else changes: no demand, program or camera moves.
+        account.SetHostBar(null);
+        TestLiveness.Within(frames: 8 * MostAhead, building: () => bake.WorkingGroups > 0,
+            reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
+                Step();
+                return bake.DrawsOwn && !bake.Pending;
+            });
+        Assert.True(rig.Engine.MeshStands(run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh));
+        Assert.Contains("wait for host room", waiting);
+        Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
+
+        void Step() {
+            var dressed = run.Dresser.Dress(frame);
+            if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            RenderRootCut(rig, dressed);
+            bake.ObserveResidency(rig.Engine);
+        }
+    }
+    // The frames a refused product waits in its exchange window before it gives its work up (SdfMeshPathBake.MostAheadFrames).
+    private const int MostAhead = 4 * SdfMeshTier.HandFrames;
+
     [Fact]
     public void AOneBufferHostCapLandsEverySliceAndReturnsTheReservation() {
         var clock = VirtualClock.ForDevice();
