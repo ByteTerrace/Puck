@@ -6,7 +6,9 @@ namespace Puck.Laws;
 
 /// <summary>
 /// Random programs, run by the reference interpreter and as emitted code over the same memory (differential testing,
-/// McKeeman 1998): structured control, calls, vectors, more values alive than there are registers.
+/// McKeeman 1998): structured control, calls, vectors, more values alive than there are registers; and, in the half that is
+/// node code, buffers of 1 to 256 bytes, read and written in place and by the functions they are given to. Each program runs
+/// once as it is and once with every call watched for a register it loses.
 /// </summary>
 public static class X64Programs {
     sealed class Generator(Random rng) {
@@ -15,6 +17,9 @@ public static class X64Programs {
         readonly List<(string Name, string Type)> scope = [];
         readonly List<(string Name, string[] Params, string[] Results)> helpers = [];
         int next, depth, budget;
+        /// <summary>Whether the program is node code, and whether the function being written has <c>%self</c>.</summary>
+        readonly bool node = rng.Next(2) == 0;
+        bool memory;
 
         string Fresh() => $"v{next++}";
         void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
@@ -40,7 +45,17 @@ public static class X64Programs {
             };
         }
 
+        /// <summary>A buffer's type here is its size, "stack72"; PIR sees an address.</summary>
+        static int Buffer(string type) => type.StartsWith("stack", StringComparison.Ordinal) ? int.Parse(type[5..]) : 0;
+        static string Spelled(string type) => Buffer(type) > 0 ? "ptr" : type;
+
+        static int Bytes(string type) => Element(type) switch { "bool" or "i8" or "u8" => 1, "i16" or "u16" => 2, "i32" or "u32" or "fixed32" => 4, _ => 8 } * (type == Element(type) ? 1 : type[3] - '0');
+
         string Value(string type) {
+            if (Buffer(type) is > 0 and var least) {
+                var large = scope.Where(v => Buffer(v.Type) >= least).ToList();
+                return large.Count > 0 ? large[rng.Next(large.Count)].Name : Def(type, $"stack {least}");
+            }
             var have = scope.Where(v => v.Type == type).ToList();
             return have.Count > 0 && rng.Next(8) != 0 ? have[rng.Next(have.Count)].Name : Def(type, $"const {type} {Literal(type)}");
         }
@@ -52,7 +67,7 @@ public static class X64Programs {
         void Instruction() {
             budget--;
             var t = Scalar();
-            switch (rng.Next(14)) {
+            switch (rng.Next(node ? 17 : 14)) {
                 case < 5 when IsFixed(t):
                     Def(t, $"{Pick("add", "sub", "mul", "min", "max")} %{Value(t)}, %{Value(rng.Next(4) == 0 ? Element(t) : t)}");
                     break;
@@ -108,21 +123,30 @@ public static class X64Programs {
                     Def("vec2<fixed>", $"insert %{Value("vec2<fixed>")}, {rng.Next(2)}, %{Value("fixed")}");
                     break;
                 }
-                case 12:
-                    if (rng.Next(2) == 0) {
+                // Only integers are read back: other bytes need not be a bool or a fixed value.
+                case 12 when memory:
+                    if (rng.Next(2) == 0 && IsInt(t)) {
                         Def(t, $"load {t}, %self + {8 * rng.Next(32)}");
-                        if (t == "bool") {
-                            sb.Length -= sb.ToString().Split('\n')[^2].Length + 1;  // memory holds any byte; a bool is 0 or 1
-                            scope.RemoveAt(scope.Count - 1);
-                        } else if (IsFixed(t)) {
-                            // Memory may hold MIN, which is no fixed value: bring it into range first.
-                            sb.Length -= sb.ToString().Split('\n')[^2].Length + 1;
-                            scope.RemoveAt(scope.Count - 1);
-                        }
                     } else {
                         Line($"store %{Value(t)}, %self + {8 * rng.Next(32)}");
                     }
                     break;
+                case 14 or 15 or 16: {
+                    var have = scope.Where(v => Buffer(v.Type) >= Bytes(t)).ToList();
+                    if (have.Count == 0 || rng.Next(4) == 0) {
+                        var size = rng.Next(1, 257);
+                        Def($"stack{size}", $"stack {size}");
+                        break;
+                    }
+                    var (name, type) = have[rng.Next(have.Count)];
+                    var at = rng.Next(Buffer(type) - Bytes(t) + 1);
+                    if (rng.Next(2) == 0 && IsInt(t)) {
+                        Def(t, $"load {t}, %{name} + {at}");
+                    } else {
+                        Line($"store %{Value(t)}, %{name} + {at}");
+                    }
+                    break;
+                }
                 case 13 when helpers.Count > 0: {
                     var h = helpers[rng.Next(helpers.Count)];
                     var args = string.Join(", ", h.Params.Select(p => "%" + Value(p)));
@@ -204,31 +228,22 @@ public static class X64Programs {
         public string Program() {
             sb.Append("module fuzz\n");
             for (var h = 0; h < 3; h++) {
-                var (ps, rs) = (Types(9).Append("i64").ToArray(), Types(4).Append("fixed").ToArray());
-                Function($"h{h}", ps, rs, "pure", false);
+                string[] given = node ? [$"stack{rng.Next(1, 65)}"] : [];
+                var (ps, rs) = (Types(9).Concat(given).Append("i64").ToArray(), Types(4).Append("fixed").ToArray());
+                Function($"h{h}", ps, rs, node ? "node" : "pure", false);
                 helpers.Add(($"h{h}", ps, rs));
             }
-            Function("main", ["i64", "u32", "fixed"], ["i64"], "sim", true);
+            Function("main", ["i64", "u32", "fixed"], ["i64"], node ? "node" : "sim", true);
             return sb.ToString();
         }
 
-        void Function(string name, string[] ps, string[] rs, string effect, bool memory) {
-            (next, budget) = (0, 60);
+        void Function(string name, string[] ps, string[] rs, string effect, bool self) {
+            (next, budget, memory) = (0, 60, self);
             scope.Clear();
             var names = ps.Select(_ => Fresh()).ToArray();
-            sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {ps[i]}"))}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
+            sb.Append($"\nfn @{name}({(memory ? "%self: ptr, " : "")}{string.Join(", ", names.Select((n, i) => $"%{n}: {Spelled(ps[i])}"))}) -> ({string.Join(", ", rs)}) effect {effect} {{\n");
             scope.AddRange(names.Zip(ps));
-            var start = sb.Length;
             Block(40);
-            if (!memory) {
-                // Pure code has no memory: drop the stores the block made.
-                var kept = string.Join('\n', sb.ToString()[start..].Split('\n').Where(l => !l.Contains("%self", StringComparison.Ordinal)));
-                if (kept.Contains("%self", StringComparison.Ordinal)) {
-                    throw new InvalidOperationException();
-                }
-                sb.Length = start;
-                sb.Append(kept);
-            }
             Line(End("return", rs));
             sb.Append("}\n");
         }
@@ -241,37 +256,52 @@ public static class X64Programs {
     public static void Differ(int programs, int seed) {
         for (var p = 0; p < programs; p++) {
             var text = new Generator(new Random(seed * 100_003 + p)).Program();
-            if (Differs(text, p) is { } how) {
-                var least = Reduce(text, t => Differs(t, p) is not null);
-                throw new LawFailure($"program {p} of seed {seed}: {how}\n{least}\n{Differs(least, p)}");
+            if (Differs(text, p, true) is { } how) {
+                var least = Reduce(text, t => Differs(t, p, false) is not null);
+                throw new LawFailure($"program {p} of seed {seed}: {how}\n{least}\n{Differs(least, p, false)}");
             }
         }
     }
 
-    /// <summary>How the machine's run differs from the interpreter's, or null; a text that is no program does not differ.</summary>
-    static unsafe string? Differs(string text, int seed) {
+    /// <summary>
+    /// How the machine's run differs from the interpreter's, or null. A <paramref name="whole"/> program must run; one cut
+    /// down may be refused, and then does not differ.
+    /// </summary>
+    static unsafe string? Differs(string text, int seed, bool whole) {
         Module module;
         try {
             module = Parser.Parse(text);
             Verifier.Verify(module);
-        } catch (Refusal) {
-            return null;
+        } catch (Refusal r) {
+            return whole ? $"it is no program, so it proves nothing: {r.Message}" : null;
         }
         if (module.Functions.All(f => f.Name != "main" || f.Params.Count != 4)) {
             return null;
         }
         using var native = Native.Load(module, ["main"]);
+        using var watched = Native.Watched(module, "main");
         var rng = new Random(seed);
         for (var run = 0; run < 4; run++) {
             var memory = new byte[512];
             rng.NextBytes(memory);
-            var machine = (byte[])memory.Clone();
+            var (before, machine) = ((byte[])memory.Clone(), (byte[])memory.Clone());
             var args = new[] { rng.NextInt64(-5, 5), rng.Next(), rng.NextInt64(-(1L << 40), 1L << 40) };
             long want, got;
             try {
                 want = (long)new Interpreter(module, memory).Call("main", [0], [args[0]], [args[1]], [args[2]])[0][0];
-            } catch (Refusal) {
-                return null;  // a program cut down past its proofs
+            } catch (Refusal r) {
+                return whole ? $"the interpreter refuses it, so it proves nothing: {r.Message}" : null;
+            }
+            // First, since it survives a lost register, and says whose.
+            var second = (byte[])before.Clone();
+            try {
+                fixed (byte* m = second) {
+                    if (watched.CallWatched((long)m, args[0], args[1], args[2]) is var again && again != want) {
+                        return $"main({string.Join(", ", args)}) is {want}, and the watched code gives {again}";
+                    }
+                }
+            } catch (LawFailure lost) {
+                return lost.Message;
             }
             fixed (byte* m = machine) {
                 got = native.Call("main", (long)m, args[0], args[1], args[2]);
