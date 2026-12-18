@@ -14,7 +14,7 @@ namespace Puck.Platform.Linux.Interop;
 /// Requests are issued through <c>wl_proxy_marshal_array_flags</c>; the parent proxy's own interface drives argument
 /// serialization. This code only runs on Linux; the declarations compile everywhere.</remarks>
 internal static unsafe partial class WaylandClient {
-    public const uint XdgVersion = 6;
+    public const int XdgVersion = 6;
     public const uint WlMarshalFlagDestroy = 1;
 
     // wl_display / wl_registry core opcodes.
