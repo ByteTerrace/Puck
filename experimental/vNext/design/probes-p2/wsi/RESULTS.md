@@ -156,6 +156,57 @@ KDE session through its Wayland backend; same probe, same build, under the GPU l
 - `vulkaninfo` itself crashes with SIGSEGV under this nested gamescope after "[Gamescope WSI] Failed to get Wayland
   objects", so the surface facts above come from the probe's own `vkGetPhysicalDeviceSurfaceCapabilities2KHR` query.
 
+## Gaming Mode
+
+The Steam Machine and the Deck are played in Gaming Mode, where gamescope is the session compositor. Desktop Mode is
+only for the Claude CLI. So gamescope is the players' environment, and the nested runs above and below are the closest
+stand-in this machine offers without changing its session. All three runs use `-w 1280 -h 800 -W 1280 -H 800 -r 60`.
+
+**The surface goes through `VK_LAYER_FROG_gamescope_wsi` (the XWayland bypass).** In both windowed and fullscreen
+runs, the implicit layer is loaded and turns the client's xcb window into a gamescope Wayland surface: "Made gamescope
+surface for xid ... wayland surface res id". `ENABLE_GAMESCOPE_WSI=1` is set by gamescope for its children. What the
+layer reports, compared with the same client with the layer turned off (`ENABLE_GAMESCOPE_WSI=0`, plain XWayland inside
+gamescope):
+
+| | through the layer, windowed | through the layer, fullscreen | without the layer |
+|---|---|---|---|
+| presentId2Supported / presentWait2Supported | 1 / 1 | 1 / 1 | 1 / 1 |
+| presentTimingSupported (stage queries) | **1** (QUEUE_OPERATIONS_END, IMAGE_FIRST_PIXEL_OUT) | **1** (same) | 0 |
+| formats | 9, in SRGB_NONLINEAR and PASS_THROUGH | same | B8G8R8A8_SRGB, B8G8R8A8_UNORM |
+| present modes | MAILBOX, FIFO | MAILBOX, FIFO | IMMEDIATE, MAILBOX, FIFO, FIFO_RELAXED |
+| where the frame thread blocks | acquire, 16.0 ms | acquire, 16.0 ms | present_wait, 16.25 ms |
+| present call → its wait returns, median | 33.6 ms | 33.5 ms | 49.6 ms |
+| present_wait completion → completion, max over 598 | 17.5 ms | 17.2 ms | 22.2 ms (one late frame at a resize) |
+| frames shown twice | none | none | none |
+| on a resize | OUT_OF_DATE once, one build | see below | SUBOPTIMAL twice, two builds (one `vkCreateSwapchainKHR` took 21.1 ms) |
+| initial `vkCreateSwapchainKHR` | 12.1–12.8 ms | 6.8 ms | 8.2 ms |
+
+**Fullscreen at the output size, as Gaming Mode runs games** (`--force-windows-fullscreen`):
+- gamescope sizes the client's window to the nested display: 1280×800 from the first ConfigureNotify, and the
+  surface's current extent is 1280×800.
+- Each scripted `xcb_configure_window` brings back a ConfigureNotify of the requested size, then at once one of
+  1280×800. The window never changes size.
+- The probe rebuilds on each size change it sees, so it built 7 swapchains, all 1280×800 (handover 0.77 ms median),
+  plus four OUT_OF_DATE results.
+- A real `os.linux` should rebuild only when the surface's current extent differs from the swapchain's: in Gaming Mode
+  a game never gets a size of its own choosing.
+- Presentation is unaffected: no frame shown twice, completion-to-completion max 17.2 ms, 600 frames in 9.50 s.
+
+**What a nested gamescope cannot show about a real Gaming Mode session:**
+- **DRM master and the embedded backend.** Nested, gamescope presents into a window of KDE's compositor, through its
+  Wayland backend ("xdg_backend: Changed refresh to: 59.951hz"). In Gaming Mode it owns the display through DRM/KMS:
+  direct scan-out of a fullscreen client's buffers, hardware planes and its own vblank timing. Our present-to-wait
+  times and IMAGE_FIRST_PIXEL_OUT stamps here include KDE's compositing; there they would not.
+- **The Steam overlay and Steam integration.** No `-e`/`--steam`, no Steam client, no overlay planes, no app id: the
+  layer reports "steam app id: 0" and "Atom of T was wrong type". Focus and app switching are not exercised.
+- **Refresh changes.** The Steam refresh slider (the Deck's 40–60 Hz, or the Steam Machine's display modes), VRR
+  (`--adaptive-sync`) and mode changes mid-session were not tried. Only a fixed 60 Hz nested refresh ran.
+- **The frame limiter.** Steam's per-game frame limit (gamescope's `--framerate-limit`) and its interaction with FIFO and
+  present_wait pacing were not tried.
+- **HDR output** (`--hdr-enabled`, which the layer reports off), mangoapp, display rotation on the Deck, suspend and
+  resume, and controller input routed by Steam.
+- **The Deck's hardware** (Van Gogh, 1280×800 panel): everything here ran on the Steam Machine's NAVI33.
+
 ## Not tested
 
 - A user clicking close: the `WM_DELETE_WINDOW` path is wired but was not triggered.
