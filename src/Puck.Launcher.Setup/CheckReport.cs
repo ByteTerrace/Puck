@@ -1,3 +1,5 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using System.Text.Json;
 using System.Text.Encodings.Web;
 
@@ -54,7 +56,80 @@ public sealed class CheckReport {
 
     /// <summary>Evaluates a Gallery launch.</summary>
     public void Measure(StartEvidence evidence) {
-        // Missing observations cannot pass.
+        var first = evidence.Name == "first";
+        var limit = first ? 30 : 15;
+        var booted = evidence.ExitCode == 0 && evidence.Version is not null && evidence.Summaries.Count == 2;
+        var valid = evidence.WaitSeconds is >= 0 and <= 2 && evidence.ResponsiveSeconds <= limit && evidence.DrawnSeconds <= limit;
+        var cache = first ? evidence.PipelineFiles == 0 && evidence.MesaFiles == 0 : evidence.PipelineFiles > 0;
+        Record(evidence.Name, booted && valid && cache, evidence.Failure ?? (cache
+            ? "Wait image within 2 s of window open and responsive drawn world from stub launch. Two full minute summaries required."
+            : "Cache state does not demonstrate the requested start."), new {
+                evidence.WaitSeconds, evidence.ResponsiveSeconds, evidence.DrawnSeconds, limitSeconds = limit,
+                evidence.FirstFrameSeconds, evidence.PipelineFiles, evidence.MesaFiles, evidence.ExitCode
+            });
+        var vulkan = evidence.Graphics?.StartsWith("[run: graphics vulkan ", StringComparison.OrdinalIgnoreCase) == true;
+        var windowed = evidence.Window?.Contains("fullscreen=off", StringComparison.Ordinal) == true;
+        var opened = windowed && vulkan && evidence.FirstFrameSeconds >= 0;
+        if (first || Checks["window"].Status != "fail") {
+            Record("window", opened, $"{evidence.Graphics} {evidence.Window}", new { evidence.FirstFrameSeconds });
+        }
+        if (first) {
+            Deck["vulkan"] = new CheckRow(vulkan ? "pass" : "fail", evidence.Graphics ?? "No GPU reported.");
+            Deck["display"] = new CheckRow(Regex.IsMatch(evidence.Window ?? "", @"size=1280x(800|720) ") ? "pass" : "fail",
+                evidence.Window ?? "No default window measurement.");
+        }
+        if (!first || Checks["memory"].Status == "blocked") { MemoryBars(evidence); }
+        if (!first) { FrameBar(evidence); }
+    }
+
+    private void MemoryBars(StartEvidence evidence) {
+        var pools = new List<object>();
+        var ok = true;
+        foreach (var pool in new[] { "host", "device" }) {
+            var cap = Regex.Match(evidence.Profile ?? "", pool + @"-memory-cap=(\d+)MiB");
+            if (!cap.Success) {
+                ok &= pool == "device" && evidence.Profile?.Contains("device-memory-cap=none", StringComparison.Ordinal) == true;
+                continue;
+            }
+            var bar = long.Parse(cap.Groups[1].Value, CultureInfo.InvariantCulture) << 20;
+            var pattern = pool == "host" ? @"bar-held=(\d+) bar-peak=(\d+)" : @"held=(\d+) peak=(\d+)";
+            var row = Regex.Match(evidence.Memory ?? "", "pool " + pool + @" [^|]*?complete=yes [^|]*?" + pattern);
+            if (!row.Success) { ok = false; continue; }
+            var settled = long.Parse(row.Groups[1].Value, CultureInfo.InvariantCulture);
+            var peak = long.Parse(row.Groups[2].Value, CultureInfo.InvariantCulture);
+            pools.Add(new { pool, settledBytes = settled, peakBytes = peak, barBytes = bar, evidence.Name });
+            ok &= settled > 0 && peak >= settled && peak <= bar;
+        }
+        Record("memory", ok && pools.Count > 0, "Player memory pools at rest and their peaks against all authored caps. Unified memory uses the host bar.", pools);
+    }
+
+    internal static int Rate(string? bar) => int.TryParse(Regex.Match(bar ?? "", @", (\d+) Hz").Groups[1].Value, CultureInfo.InvariantCulture, out var hz) ? hz : 0;
+
+    private void FrameBar(StartEvidence evidence) {
+        var hz = Rate(evidence.Bar);
+        var size = Regex.Match(evidence.Bar ?? "", @"(?:asked |window )(\d+x\d+)").Groups[1].Value;
+        var samples = evidence.Intervals.Values.ToArray();
+        if (hz <= 0 || size.Length == 0 || samples.Length != 600 || samples.Any(value => value <= 0) ||
+            evidence.Intervals.Keys.Last() - evidence.Intervals.Keys.First() != 599 ||
+            evidence.Window?.Contains($"size={size} ", StringComparison.Ordinal) != true) {
+            Record("frames", false, "Need 600 consecutive host intervals at the profile's actual size.", new { hz, size, count = samples.Length, evidence.FrameSummary });
+            return;
+        }
+        var missed = 0;
+        var longest = 0;
+        var streak = 0;
+        foreach (var ms in samples) {
+            var lost = Math.Max(0, (int)Math.Round(ms * hz / 1000) - 1);
+            missed += lost;
+            streak = lost > 0 ? streak + lost : 0;
+            longest = Math.Max(longest, streak);
+        }
+        Array.Sort(samples);
+        Record("frames", true, "Sample complete. Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict.", new {
+            size, hz, count = samples.Length, hostHz = 1000 / samples.Average(), p50Ms = samples[299], p99Ms = samples[593],
+            maximumMs = samples[^1], stallsOver250Ms = samples.Count(ms => ms > 250), estimatedMissedSlots = missed, longestMissedRun = longest,
+            evidence.FrameSummary
+        });
     }
 
     /// <summary>Writes one JSON report and returns its exit code.</summary>
