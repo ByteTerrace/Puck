@@ -14,11 +14,11 @@ internal sealed class StandInLauncher(AgentRunStore store, TimeProvider? clock =
         return Task.CompletedTask;
     }
     /// <summary>Ends a run's latest turn as its supervisor would: the CLI's recorded stream, then an exit.</summary>
-    public static void End(AgentRunStore store, string id, string stream = "first", string? endCommit = null, TimeProvider? clock = null) {
+    public static void End(AgentRunStore store, string id, string stream = "first", string? endCommit = null, TimeProvider? clock = null, bool converged = false) {
         var turn = store.LastTurn(id: id);
 
         File.WriteAllText(path: store.EventsOf(id: id, turn: turn), contents: AgentStreams.Text(cli: store.Run(id: id)!.Cli.Name, name: stream));
-        Assert.True(condition: store.TryWriteEnd(id: id, turn: turn, end: new AgentEndRecord(EndedUtc: (clock ?? TimeProvider.System).GetUtcNow(), Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: endCommit)));
+        Assert.True(condition: store.TryWriteEnd(id: id, turn: turn, end: new AgentEndRecord(Converged: converged, EndedUtc: (clock ?? TimeProvider.System).GetUtcNow(), Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: endCommit)));
     }
     /// <summary>The status an answer holds, which must not be a refusal.</summary>
     public static AgentStatus Status(AgentAnswer answer) {

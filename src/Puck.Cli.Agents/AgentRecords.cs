@@ -21,7 +21,7 @@ public enum AgentEndReason {
 /// <summary>Why a run's relay did not fire.</summary>
 [JsonConverter(typeof(StrictEnumConverter<AgentHoldReason>))]
 public enum AgentHoldReason {
-    /// <summary>A plan leg succeeded without a commit of its own.</summary>
+    /// <summary>A successful leg explicitly reported fresh evidence for the goal.</summary>
     [JsonStringEnumMemberName(name: "converged")] Converged,
     /// <summary>The leg failed.</summary>
     [JsonStringEnumMemberName(name: "failed")] Failed,
@@ -33,7 +33,7 @@ public enum AgentHoldReason {
     [JsonStringEnumMemberName(name: "stopped")] Stopped,
     /// <summary>The leg's supervisor is gone and recorded no end.</summary>
     [JsonStringEnumMemberName(name: "lost")] Lost,
-    /// <summary>Git could not establish whether the leg made a commit.</summary>
+    /// <summary>The leg gave up on its checks.</summary>
     [JsonStringEnumMemberName(name: "checks-failed")] ChecksFailed,
     /// <summary>The relay reached its most legs.</summary>
     [JsonStringEnumMemberName(name: "max-legs")] MaxLegs,
@@ -78,6 +78,7 @@ public sealed record AgentStoreFormatRecord(int Format, string? Revision = null,
 /// <param name="Defaulted">Whether the model or effort came from the repository's defaults rather than the request.</param>
 /// <param name="Format">The store format version that wrote this run, or <see langword="null"/> for unversioned runs.</param>
 /// <param name="Writer">The CLI build that wrote this run.</param>
+/// <param name="Owner">Parent run, if started from one.</param>
 public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IReadOnlyList<string> Extra, DateTimeOffset CreatedUtc, string Machine,
     string? Model = null, string? Effort = null, string? BaseCommit = null, string? RelayOf = null, bool Defaulted = false, string? Owner = null,
     int? Format = null, AgentStoreWriter? Writer = null);
@@ -93,6 +94,7 @@ public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IR
 /// <param name="SupervisorId">Legacy format-1 supervisor process id, when stored inline in <c>turn-&lt;n&gt;.json</c>.</param>
 /// <param name="SupervisorStartTicks">Legacy format-1 supervisor start ticks.</param>
 /// <param name="Detached">Legacy format-1 supervisor detachment flag.</param>
+/// <param name="Attempt">Turn-end check number, starting at one.</param>
 public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session = null, int? TimeoutMinutes = null, int Attempt = 1,
     int? Format = null, AgentStoreWriter? Writer = null,
     int? SupervisorId = null, long? SupervisorStartTicks = null, bool? Detached = null);
@@ -120,6 +122,8 @@ public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string E
 /// measures it; <see langword="null"/> otherwise.</param>
 /// <param name="EndCommit">The worktree's commit when the turn ended, which bounds what the turn changed; <see langword="null"/>
 /// outside a git worktree.</param>
+/// <param name="Converged">An explicit leg declaration with current evidence.</param>
+/// <param name="Check">Outcome of the turn-end checks.</param>
 public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reason, int? ExitCode = null, string? Detail = null, double? PeakCommitGb = null, string? EndCommit = null, bool Converged = false, string? Check = null);
 
 /// <summary>What a turn's supervisor last published about its turn: the event stream folded through
@@ -155,7 +159,6 @@ public sealed record AgentChangeRecord(string From, string To, int Commits, int 
 /// runs until a leg changes nothing or <paramref name="MaxLegs"/>.</param>
 /// <param name="MaxLegs">The most legs the relay runs, the first included; <see langword="null"/> for no bound but
 /// convergence.</param>
-/// <param name="WhenChanged">Whether a successful leg needs a commit to advance the plan.</param>
 /// <param name="AfterEnd">Whether the caller asked once the turn had ended and could see the outcome. Such a request
 /// fires regardless of that outcome.</param>
 public sealed record AgentRelayRecord(string Next, AgentCli Cli, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc,

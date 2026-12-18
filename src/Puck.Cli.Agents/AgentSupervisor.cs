@@ -176,7 +176,7 @@ public static class AgentSupervisor {
             try {
                 var group = (OperatingSystem.IsLinux() && File.Exists(path: "/usr/bin/setsid"));
                 process = ChildProcess.StartRedirected(arguments: (group ? [executable, .. arguments] : arguments),
-                    environment: new Dictionary<string, string?> { ["PUCK_AGENT_RUN"] = id }, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), fileName: (group ? "/usr/bin/setsid" : executable), workingDirectory: run.Worktree);
+                    encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), fileName: (group ? "/usr/bin/setsid" : executable), workingDirectory: run.Worktree);
             } catch (Exception exception) when ((exception is Win32Exception or InvalidOperationException)) {
                 return NotStarted(detail: exception.Message);
             }

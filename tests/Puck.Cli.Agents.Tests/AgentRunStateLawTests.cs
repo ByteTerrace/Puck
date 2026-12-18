@@ -281,7 +281,7 @@ public sealed class AgentRunStateLawTests {
         Assert.Contains(expectedSubstring: "never recorded a supervisor", actualString: later.Error, comparisonType: StringComparison.Ordinal);
     }
     [Fact]
-    public async Task Send_is_refused_while_the_last_turn_runs() {
+    public async Task Send_queues_without_claiming_another_running_turn() {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
 
@@ -291,8 +291,7 @@ public sealed class AgentRunStateLawTests {
         scratch.Claim(id: "lane", session: AgentStreams.ClaudeSession, supervisor: Self(), turn: 2);
         var answer = await runs.SendAsync(cancellationToken: Token, id: "lane", prompt: "a third turn");
 
-        Assert.Null(@object: answer.Status);
-        Assert.Equal(expected: "turn 2 of lane is still running; wait for it or stop it first.", actual: answer.Refusal);
+        Assert.Contains("queued", StandInLauncher.Status(answer: answer).Activity);
         Assert.Null(@object: scratch.Store.Turn(id: "lane", turn: 3));
     }
     // Antigravity's failed turn named the conversation "": there is no session to continue, so send refuses rather than

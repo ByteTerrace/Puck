@@ -52,11 +52,11 @@ public sealed class AgentRunStatsLawTests {
         var status = await runs.StatusAsync(id: "two", cancellationToken: Token);
         var row = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "two");
 
-        Assert.Equal(actual: (next is not null), expected: edits);
-        Assert.Equal((edits ? null : AgentHoldReason.Converged), status!.Relay!.Held);
+        Assert.NotNull(@object: next);
+        Assert.Null(@object: status!.Relay!.Held);
         Assert.Equal((edits ? ["before", "after"] : Array.Empty<string>()), status.Commits!.Select(selector: commit => commit.Subject));
         Assert.Equal((edits ? (2, 3) : (0, 0)), (row.Commits, row.LinesChanged));
-        Assert.Equal(!edits, row.Converged);
+        Assert.False(condition: row.Converged);
     }
     [Fact]
     public async Task A_lost_turn_counts_only_until_its_last_beat_and_does_not_overlap_later_work() {
@@ -250,7 +250,7 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal(329, two.Tokens.Output);
         Assert.Equal(("two", AgentCli.Codex, 0), (one.FollowedBy?.Id, one.FollowedBy?.Cli, one.FollowedBy?.Commits));
         Assert.False(condition: one.Converged);
-        Assert.True(condition: two.Converged);
+        Assert.False(condition: two.Converged);
         Assert.Equal("one", two.RelayOf);
         Assert.Equal((false, true, true), (one.SharedWorktree, two.SharedWorktree, side.SharedWorktree));
         Assert.Equal(AgentRunState.Running, side.State);
@@ -260,7 +260,7 @@ public sealed class AgentRunStatsLawTests {
 
         Assert.Equal((1, 1, 2, 1, 0), (claude.Runs, claude.Commits, claude.LinesChanged, claude.FollowedRuns, claude.LinesChangedAfter));
         Assert.Equal(1, claude.States[AgentRunState.Succeeded]);
-        Assert.Equal((1, 1, 1), (codex.Runs, codex.SharedWorktreeRuns, codex.ConvergedLegs));
+        Assert.Equal((1, 1, 0), (codex.Runs, codex.SharedWorktreeRuns, codex.ConvergedLegs));
         Assert.Contains("\"succeeded\": 1", AgentJson.Write(stats: report.Summary()));
         var text = $"{AgentText.Describe(stats: report.Summary())}\n{AgentText.Describe(stats: report.Page())}";
 

@@ -157,9 +157,9 @@ public sealed class AgentContractLawTests {
             States: Enum.GetValues<AgentRunState>().ToDictionary(elementSelector: static _ => 1, keySelector: static state => state))], Runs: [], Store: "s");
         var states = AgentJson.Element(stats: report.Summary()).GetProperty(propertyName: "groups")[0].GetProperty(propertyName: "states");
 
-        Assert.Equal(expected: ["running", "succeeded", "failed", "exhausted", "stopped", "timed-out", "lost"], actual: states.EnumerateObject().Select(selector: static state => state.Name));
-        Assert.Equal(expected: ["converged", "failed", "timed-out", "exhausted", "stopped", "lost", "unknown-commits", "max-legs", "not-started"], actual: Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name));
-        Assert.Equal(expected: ["exited", "stopped", "timed-out", "not-started"], actual: Enum.GetValues<AgentEndReason>().Select(selector: AgentText.Name));
+        Assert.Equal(expected: ["running", "succeeded", "failed", "exhausted", "stopped", "timed-out", "checks-failed", "lost"], actual: states.EnumerateObject().Select(selector: static state => state.Name));
+        Assert.Equal(expected: ["converged", "failed", "timed-out", "exhausted", "stopped", "lost", "checks-failed", "max-legs", "not-started"], actual: Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name));
+        Assert.Equal(expected: ["checks-failed", "exited", "stopped", "timed-out", "not-started"], actual: Enum.GetValues<AgentEndReason>().Select(selector: AgentText.Name));
     }
 
     private static IEnumerable<string?> Names(JsonElement schema) => schema.GetProperty(propertyName: "enum").EnumerateArray().Select(selector: static name => ((name.ValueKind == JsonValueKind.Null) ? null : name.GetString()));

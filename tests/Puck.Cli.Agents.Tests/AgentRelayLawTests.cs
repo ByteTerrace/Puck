@@ -87,11 +87,11 @@ public sealed class AgentRelayLawTests {
         Assert.Equal(AgentHoldReason.Failed, store.RelayHold(id: "two")?.Reason);
         Assert.Null(@object: await runs.NextLegAsync(id: "two", cancellationToken: bound.Token));
     }
-    [InlineData("first", false, true)]
+    [InlineData("first", false, false)]
     [InlineData("first", true, false)]
     [InlineData("failed", false, false)]
     [Theory]
-    public async Task Relaying_an_ended_turn_starts_at_once_and_only_a_successful_last_leg_with_zero_commits_converges(string stream, bool commit, bool converged) {
+    public async Task Relaying_an_ended_turn_starts_at_once_and_commit_counts_alone_never_establish_convergence(string stream, bool commit, bool converged) {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
         var store = scratch.Store;
@@ -134,7 +134,7 @@ public sealed class AgentRelayLawTests {
     [InlineData("first", AgentHoldReason.Converged, true)]
     [InlineData("failed", AgentHoldReason.Failed, false)]
     [Theory]
-    public async Task A_plan_relays_each_leg_only_while_the_leg_before_it_made_a_commit(string stream, AgentHoldReason held, bool converged) {
+    public async Task An_explicit_convergence_or_a_failure_holds_the_plan(string stream, AgentHoldReason held, bool converged) {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
         var store = scratch.Store;
@@ -178,7 +178,7 @@ public sealed class AgentRelayLawTests {
         Assert.Contains(actualString: baton, expectedSubstring: "Keep stdout one JSON object.");
         Assert.Contains(actualString: baton, expectedSubstring: "keep stdout one status object");
         Assert.Equal("two-agy-claude", store.Relay(id: "two-agy")!.Next);
-        End(id: "two-agy", store: store, stream: stream);
+        StandInLauncher.End(id: "two-agy", store: store, stream: stream, converged: converged);
         Assert.Null(@object: await runs.SettleAsync(id: "two-agy", cancellationToken: Token));
         Assert.Null(@object: store.Run(id: "two-agy-claude"));
         Assert.Equal(held, store.RelayHold(id: "two-agy")?.Reason);
@@ -247,7 +247,7 @@ public sealed class AgentRelayLawTests {
         End(store: store, id: "one");
         Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)]), cancellationToken: Token));
         File.WriteAllText(path: store.EventsOf(id: "two", turn: 1), contents: AgentStreams.Text(cli: "codex", name: "first"));
-        Assert.True(condition: store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: baseline)));
+        Assert.True(condition: store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: baseline, Converged: true)));
         checkout.Write(name: "other", text: "later");
         checkout.Commit(message: "unrelated work");
 
@@ -260,7 +260,7 @@ public sealed class AgentRelayLawTests {
         Assert.True(condition: relay.Converged);
     }
     [Fact]
-    public async Task A_plan_without_a_commit_count_neither_fires_nor_claims_convergence() {
+    public async Task A_plan_without_a_commit_count_still_advances() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
@@ -269,10 +269,10 @@ public sealed class AgentRelayLawTests {
         End(store: store, id: "one");
         Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)]), cancellationToken: Token));
         End(store: store, id: "two");
-        Assert.Null(@object: await runs.SettleAsync(id: "two", cancellationToken: Token));
+        Assert.NotNull(@object: await runs.SettleAsync(id: "two", cancellationToken: Token));
         var relay = (await runs.StatusAsync(id: "one", cancellationToken: Token))!.Relay!;
 
-        Assert.Null(@object: store.Run(id: "two-agy"));
+        Assert.NotNull(@object: store.Run(id: "two-agy"));
         Assert.Null(value: relay.Legs[1].Commits);
         Assert.Null(@object: relay.Next);
         Assert.Null(@object: relay.Held);

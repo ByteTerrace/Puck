@@ -58,6 +58,9 @@ public enum AgentRunState {
 /// <param name="UncommittedFiles">The worktree's changed files; full status, in a git worktree.</param>
 /// <param name="Relay">The relay the run is a leg of; full status.</param>
 /// <param name="Files">Where the latest turn's logs are; full status.</param>
+/// <param name="Owner">The parent run.</param>
+/// <param name="Check">Outcome of the checks.</param>
+/// <param name="Obligations">The hand-off ledger evaluated against the current revision.</param>
 public sealed record AgentStatus(
     string Id,
     AgentCli Cli,
@@ -124,7 +127,6 @@ public sealed record AgentRelayLeg(string Id, AgentCli Cli, AgentRunState State,
 /// <param name="Id">Its run id, fixed when it was asked.</param>
 /// <param name="Cli">Its CLI.</param>
 /// <param name="Waiting">Always <see langword="true"/>: it starts when the leg before it ends.</param>
-/// <param name="OnlyIfChanged">Whether it is a plan leg, which starts only after a successful leg that committed.</param>
 /// <param name="Then">The plan's later legs, each <c>cli[:model[:effort]]</c>.</param>
 /// <param name="Cycle">Whether the plan repeats.</param>
 /// <param name="MaxLegs">The most legs the relay runs, its first included.</param>

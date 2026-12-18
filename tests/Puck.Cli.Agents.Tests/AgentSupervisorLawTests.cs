@@ -88,7 +88,7 @@ public sealed class AgentSupervisorLawTests {
             await clock.ExpireAsync(ct: Token, dueTime: AgentSupervisor.EndGrace, pending: turn).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
-            Assert.Equal(Convert.ToHexString(inArray: System.Text.Encoding.UTF8.GetBytes(s: Prompt)), store.Summary(id: run.Id, turn: 1)?.Reading.Message);
+            Assert.Equal(Convert.ToHexString(inArray: System.Text.Encoding.UTF8.GetBytes(s: run.Cli.TurnInput(prompt: Prompt))), store.Summary(id: run.Id, turn: 1)?.Reading.Message);
         } finally {
             Environment.SetEnvironmentVariable(value: path, variable: "PATH");
             Kill(store: store, id: run.Id, turn: turn);
@@ -185,14 +185,11 @@ public sealed class AgentSupervisorLawTests {
     public async Task A_sub_run_names_its_owner() {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(store: scratch.Store, clock: TimeProvider.System, launcher: new StandInLauncher(store: scratch.Store));
-        var previous = Environment.GetEnvironmentVariable(variable: "PUCK_AGENT_RUN");
-        try {
-            Environment.SetEnvironmentVariable(variable: "PUCK_AGENT_RUN", value: "parent");
-            var status = StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "child", Worktree: scratch.Worktree, Prompt: "go"), cancellationToken: Token));
-            Assert.Contains("\"parent\"", AgentJson.Write(status: status));
-        } finally {
-            Environment.SetEnvironmentVariable(variable: "PUCK_AGENT_RUN", value: previous);
-        }
+        scratch.Claim(id: "parent", turn: 1);
+        var identity = new AgentProcessRecord(ProcessId: Environment.ProcessId, StartTicks: Puck.Hosting.ProcessInspection.StartTicks(processId: Environment.ProcessId), Executable: "fixture");
+        Assert.True(condition: scratch.Store.TryWriteProcess(id: "parent", turn: 1, process: identity));
+        var status = StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "child", Worktree: scratch.Worktree, Prompt: "go"), cancellationToken: Token));
+        Assert.Equal("parent", status.Owner);
     }
 
     private static void Kill(AgentRunStore store, string id, Task<int>? turn) {
@@ -214,7 +211,7 @@ public sealed class AgentSupervisorLawTests {
                 #!/bin/sh
                 for arg do
                     if [ "$arg" = finish ]; then echo '{"type":"result","subtype":"success","is_error":false}'; fi
-                    if [ "$arg" = echo ]; then echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$(od -An -v -tx1 | tr -d ' \n' | tr a-f A-F)\"}"; fi
+                    if [ "$arg" = echo ]; then echo "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"$(head -n 1 | od -An -v -tx1 | tr -d ' \n' | tr a-f A-F)\"}"; fi
                     if [ "$arg" = normal ]; then echo '{"type":"result","subtype":"success","is_error":false,"result":"done"}'; echo 'warning on stderr' >&2; exit 0; fi
                 done
                 exec sleep 60
@@ -243,7 +240,9 @@ public sealed class AgentSupervisorLawTests {
                         }
                         if (args[args.Length - 1] == "echo") {
                             var input = new System.IO.MemoryStream();
-                            System.Console.OpenStandardInput().CopyTo(input);
+                            var source = System.Console.OpenStandardInput();
+                            int b;
+                            while ((b = source.ReadByte()) >= 0) { input.WriteByte((byte)b); if (b == 10) break; }
                             System.Console.WriteLine("{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"" + System.BitConverter.ToString(input.ToArray()).Replace("-", "") + "\"}");
                         }
                         System.Threading.Thread.Sleep(60000);

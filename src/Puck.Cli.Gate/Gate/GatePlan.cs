@@ -85,15 +85,9 @@ public static class GatePlan {
 
     public static string Detail() => ("Steps, in order:\n" + string.Join(separator: "\n", values: Steps.Select(selector: (step, index) =>
         $"  {(index + 1)}. {step.Name}: {((step.Kind is GateStepKind.Build or GateStepKind.Analysis or GateStepKind.FileApp or GateStepKind.DeviceSuite or GateStepKind.Suites) ? "dotnet " : "puck ")}{string.Join(separator: ' ', values: step.Arguments.Select(selector: Quoted))}{When(step: step)}.")));
-    /// <summary>Expands the plan into the steps one run takes, in order, each plan-driven step carrying the plan's own
-    /// items.</summary>
-    /// <param name="fileList">The JSON list of changed sources the format step checks.</param>
-    /// <param name="sources">Whether any C# or <c>.puck</c> source changed.</param>
-    /// <param name="gpu">Whether the run takes the GPU steps.</param>
-    /// <param name="affected">The change's plan, which chooses the suites, test paths, canaries, checks and
-    /// baselines.</param>
-    /// <param name="gpuJobs">The most canary legs on the GPU at once, with <paramref name="gpu"/>.</param>
-    /// <returns>The steps.</returns>
+    /// <summary>Build just the suites the fast gate will run, leaving expensive qualification to the full gate.</summary>
+    /// <param name="plan">The expanded change-scoped steps.</param>
+    /// <returns>The fast steps, in order.</returns>
     public static IEnumerable<GateStep> Fast(IEnumerable<GateStep> plan) {
         foreach (var step in plan) {
             if (step.Kind == GateStepKind.Suites) {
@@ -109,6 +103,15 @@ public static class GatePlan {
         }
     }
 
+    /// <summary>Expands the plan into the steps one run takes, in order, each plan-driven step carrying the plan's own
+    /// items.</summary>
+    /// <param name="fileList">The JSON list of changed sources the format step checks.</param>
+    /// <param name="sources">Whether any C# or <c>.puck</c> source changed.</param>
+    /// <param name="gpu">Whether the run takes the GPU steps.</param>
+    /// <param name="affected">The change's plan, which chooses the suites, test paths, canaries, checks and
+    /// baselines.</param>
+    /// <param name="gpuJobs">The most canary legs on the GPU at once, with <paramref name="gpu"/>.</param>
+    /// <returns>The steps.</returns>
     public static IEnumerable<GateStep> Expand(string fileList, bool sources, bool gpu, AffectedPlan affected, int gpuJobs) {
         foreach (var step in Steps) {
             if ((step.Gpu && !gpu) || (step.Sources && !sources)) { continue; }

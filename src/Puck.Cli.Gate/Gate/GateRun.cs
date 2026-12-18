@@ -47,6 +47,7 @@ public static class GateRun {
     /// <param name="directory">The run directory that keeps <c>gate.log</c> and <c>gate.steps</c>.</param>
     /// <param name="clock">The CLI host's clock.</param>
     /// <param name="suiteJobs">The most suites run at once.</param>
+    /// <param name="fast">Select the fast subset of the expanded plan.</param>
     /// <param name="gpuJobs">The most canary legs on the GPU at once.</param>
     /// <returns>The gate's exit code.</returns>
     public static int Run(string repositoryRoot, string target, bool gpu, IGateRunner runner, string directory, TimeProvider clock, int suiteJobs, int gpuJobs, bool fast = false) {
@@ -85,6 +86,7 @@ public static class GateRun {
     /// <param name="directory">The run directory that keeps <c>gate.log</c> and <c>gate.steps</c>.</param>
     /// <param name="clock">The CLI host's clock.</param>
     /// <param name="suiteJobs">The most suites run at once.</param>
+    /// <param name="fast">Select the fast subset of the expanded plan.</param>
     /// <param name="gpuJobs">The most canary legs on the GPU at once.</param>
     /// <returns>The gate's exit code.</returns>
     public static int Execute(GateChange change, string repositoryRoot, bool gpu, IGateRunner runner, string directory, TimeProvider clock, int suiteJobs, int gpuJobs, bool fast = false) {

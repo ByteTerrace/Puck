@@ -24,8 +24,7 @@ internal static class AgentChecks {
                 using var job = ChildProcessJob.Measured();
                 var result = await ChildProcess.RunAsync(
                     fileName: "puck", arguments: ["gate", "--fast", "--merge-base", run.BaseCommit, "--suite-jobs", "1"], workingDirectory: run.Worktree,
-                    input: string.Empty, clock: clock, cancellationToken: cancellationToken, started: child => job?.Assign(process: child),
-                    environment: new Dictionary<string, string?> { ["PUCK_AGENT_RUN"] = run.Id }
+                    input: string.Empty, clock: clock, cancellationToken: cancellationToken, started: child => job?.Assign(process: child)
                 ).ConfigureAwait(continueOnCapturedContext: false);
                 if (result.ExitCode != 0) {
                     var tail = string.Join(separator: '\n', values: (result.Stderr + "\n" + result.Stdout).Split(separator: '\n').TakeLast(count: 30));

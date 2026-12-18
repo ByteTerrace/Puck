@@ -62,10 +62,10 @@ public sealed class AgentRelayWaitLawTests {
             checkout.Commit(message: "more");
         }
         Assert.False(condition: wait.IsCompleted);
-        plan.End(third);
+        StandInLauncher.End(store: plan.Store, id: third, clock: plan.Clock, converged: (maximum == 4));
         Assert.Null(@object: await plan.Settle(id: third));
         foreach (var result in new[] { await wait, await plan.Follow("two") }) {
-            Assert.Equal((reason, 0), (result.Reason, result.ExitCode));
+            Assert.Equal((reason, (maximum == 4 ? 4 : 5)), (result.Reason, result.ExitCode));
             Assert.Equal(["one", "two", third], result.Legs);
         }
     }

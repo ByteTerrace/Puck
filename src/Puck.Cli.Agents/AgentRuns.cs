@@ -14,6 +14,8 @@ namespace Puck.Cli.Agents;
 /// <param name="Id">The run's name, or <see langword="null"/> to name it from the CLI and the time.</param>
 /// <param name="TimeoutMinutes">When the supervisor stops the first turn, or <see langword="null"/> for never.</param>
 /// <param name="Extra">Further CLI arguments every turn passes.</param>
+/// <param name="Constraints">Replaceable instructions shared by the chain.</param>
+/// <param name="Obligations">Stable evidence ids.</param>
 public sealed record AgentStartRequest(string Cli, string Worktree, string Prompt, string? Model = null, string? Effort = null, string? Id = null,
     int? TimeoutMinutes = null, IReadOnlyList<string>? Extra = null, string? Constraints = null, IReadOnlyList<string>? Obligations = null);
 /// <summary>
@@ -153,6 +155,8 @@ public sealed class AgentRuns {
     /// <param name="timeoutMinutes">When the supervisor stops the turn, or <see langword="null"/> for never.</param>
     /// <param name="cancellationToken">Cancels the git calls.</param>
     /// <returns>The run's status, or the refusal.</returns>
+    /// <param name="goal">An optional replacement goal.</param>
+    /// <param name="constraints">An optional replacement for current constraints.</param>
     public async Task<AgentAnswer> SendAsync(string id, string prompt, int? timeoutMinutes = null, CancellationToken cancellationToken = default, string? goal = null, string? constraints = null) {
         try {
             using var hold = await HoldRunAsync(cancellationToken: cancellationToken, id: id).ConfigureAwait(continueOnCapturedContext: false);
@@ -337,6 +341,16 @@ public sealed class AgentRuns {
         ((AgentRunStore.IsValidId(id: id) && Directory.Exists(path: Store.RunDirectory(id: id)))
             ? Store.HoldAsync(cancellationToken: cancellationToken)
             : Task.FromResult<FileStream?>(result: null));
+    // Resolve the caller against live CLI identities, never by branch or recycled PID.
+    private string? Owner() {
+        foreach (var candidate in Store.Runs().Reverse()) {
+            if ((candidate.Machine != Environment.MachineName) || !m_turns.IsRunning(run: candidate)) { continue; }
+            if ((Store.Process(id: candidate.Id, turn: Store.LastTurn(id: candidate.Id)) is { } process) &&
+                Puck.Hosting.ProcessInspection.IsSelfOrAncestor(pid: process.ProcessId, ticks: process.StartTicks)) { return candidate.Id; }
+        }
+        return null;
+    }
+
     // A run's name and its CLI, judged before anything is recorded.
     private string? Admit(AgentCli cli, string? id) {
         if ((id is not null) && !AgentRunStore.IsValidId(id: id)) { return AgentRefusals.InvalidId(id: id); }
@@ -376,7 +390,7 @@ public sealed class AgentRuns {
             Id: id,
             Machine: Environment.MachineName,
             Model: asked.Model,
-            Owner: ((handoff is null) ? Environment.GetEnvironmentVariable(variable: "PUCK_AGENT_RUN") : Store.Run(id: handoff.Source)?.Owner),
+            Owner: ((handoff is null) ? Owner() : Store.Run(id: handoff.Source)?.Owner),
             RelayOf: handoff?.Source,
             Worktree: worktree
         );
