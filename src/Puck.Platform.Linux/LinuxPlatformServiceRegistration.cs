@@ -2,19 +2,34 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Puck.Abstractions.Pacing;
 using Puck.Abstractions.Recording;
+using Puck.Platform.Audio;
+using Puck.Platform.Linux.Audio;
 using Puck.Platform.Recording;
 
 namespace Puck.Platform.Linux;
 
 /// <summary>
 /// Registers Puck.Platform.Linux's contribution behind the contracts <c>Puck.Platform</c> declares: native windowing
-/// (the null clipboard + the Wayland/Xcb window backends) and the recording graph's declining encoder/audio-source
-/// factories — no Linux camera-capture or audio-render backend exists yet, so <see cref="AddLinuxCameraCapture"/>
-/// registers the null services and no audio-render factory is
-/// registered at all (<c>Puck.Platform.Audio.IAudioRenderDeviceFactory</c>; <c>WorldAudioRenderService</c> already
-/// treats an unresolved factory as "no render backend").
+/// (the null clipboard + the Wayland/Xcb window backends), audio render through PipeWire
+/// (<see cref="AddLinuxAudioRender"/>), and the recording graph's declining encoder/audio-source factories — no Linux
+/// camera-capture backend exists yet, so <see cref="AddLinuxCameraCapture"/> registers the null services.
 /// </summary>
 public static class LinuxPlatformServiceRegistration {
+    /// <summary>Registers the PipeWire <see cref="IAudioRenderDeviceFactory"/> on Linux; a no-op elsewhere. The factory
+    /// loads libpipewire when it first opens a stream, so a machine without it, or without a running PipeWire server,
+    /// declines each open with a reason and the world speaker service plays silent and retries.</summary>
+    /// <param name="services">The service collection.</param>
+    /// <returns>The same service collection, for chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="services"/> is <see langword="null"/>.</exception>
+    public static IServiceCollection AddLinuxAudioRender(this IServiceCollection services) {
+        ArgumentNullException.ThrowIfNull(services);
+
+        if (OperatingSystem.IsLinux()) {
+            services.TryAddSingleton<IAudioRenderDeviceFactory, PipeWireAudioRenderDeviceFactory>();
+        }
+
+        return services;
+    }
     /// <summary>Registers the null camera and desktop-capture services.</summary>
     /// <param name="services">The service collection.</param>
     /// <returns>The same service collection, for chaining.</returns>

@@ -1780,12 +1780,14 @@ public static class WorldBootComposition {
         services.AddGpuCreationFaults();
         services.AddGpuCaptureCommand();
 
-        // The world speaker device: the hosted service owning the mixer + the WASAPI governor/pump threads. One
-        // dedicated bounded-join worker owns the device lifecycle, so a stalled device cannot wedge shutdown; a
-        // platform without a render backend has no IAudioRenderDeviceFactory registered (Puck.Platform.Linux
-        // registers none) and the service parks as 'unsupported'.
+        // The world speaker device: the hosted service owning the mixer + the governor thread, over the platform's
+        // render device (WASAPI on Windows, PipeWire on Linux), which owns its pump thread. One dedicated bounded-join
+        // worker owns the device lifecycle, so a stalled device cannot wedge shutdown; a platform without a render
+        // backend has no IAudioRenderDeviceFactory registered and the service parks as 'unsupported'.
         if (OperatingSystem.IsWindows()) {
             services.AddWindowsAudioRender();
+        } else {
+            services.AddLinuxAudioRender();
         }
         services.AddSingleton(implementationFactory: static sp => new WorldAudioRenderService(
             director: sp.GetRequiredService<WorldAudioDirector>(),

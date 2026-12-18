@@ -4,7 +4,7 @@ The deterministic mixer core, voice synth, and snapshot shape live in
 [`Puck.Audio.Mixing`](../../Puck.Audio/README.md) (`AudioMixer`,
 `VoiceSynth`, `AudioSnapshot`, `MachineAudioRate`). This folder
 holds everything presentation-side that drives that core: document intake, a
-headless tune host, and the Windows output device. The data model that
+headless tune host, and the output device. The data model that
 decides WHAT sounds (speaker rows, tunes, patches, cues) lives in the world
 document, and [`WorldAudioDirector`](../README.md) derives the emitter table
 from it and publishes `AudioSnapshot`s here.
@@ -51,10 +51,11 @@ never a simulation input).
 ## The device (`WorldAudioRenderService.cs`)
 
 A hosted service owning one mixer and a governor thread: it opens the default
-render endpoint through the `Puck.Platform.Audio` factory seam (null off
-Windows—the service parks as `unsupported`), attaches the mixer to the
-director, and watches the stream. The failure posture is "plays silent, never
-crashes": any failing HRESULT parks the pump, the governor detaches the
+render endpoint through the `Puck.Platform.Audio` factory seam (WASAPI on
+Windows, a PipeWire playback stream on Linux; with no factory the service parks
+as `unsupported`), attaches the mixer to the director, and watches the stream.
+The failure posture is "plays silent, never crashes": a declined open or a
+stream failure parks the pump, the governor detaches the
 mixer, and the service retries the default endpoint on a fixed period; a fill
 fault degrades to one silent quantum and a counted fault. `audio.state`
 echoes the whole story over the console (device token, frames delivered,
