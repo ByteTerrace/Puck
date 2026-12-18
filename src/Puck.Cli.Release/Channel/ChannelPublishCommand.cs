@@ -21,7 +21,7 @@ public static class ChannelPublishCommand {
     /// <param name="excludes">Paths left out of every payload, besides what a player folder never ships.</param>
     /// <returns>The verb's exit code.</returns>
     public static int Publish(ReleaseManifest manifest, IReadOnlyList<(string Rid, string Input)> inputs, string outputRoot, string verb, IReadOnlyList<string>? excludes = null) {
-        var excluded = (excludes ?? []).Select(selector: static path => path.Replace(oldChar: '\\', newChar: '/').Trim('/')).Where(predicate: static path => path.Length > 0).ToArray();
+        var excluded = (excludes ?? []).Select(selector: static path => path.Replace(newChar: '/', oldChar: '\\').Trim(trimChar: '/')).Where(predicate: static path => (path.Length > 0)).ToArray();
         CanonicalDocument<ReleaseManifest> canonical;
 
         try {
@@ -50,7 +50,8 @@ public static class ChannelPublishCommand {
         Console.Out.WriteLine(value: $"{verb}: wrote the unsigned release (hash {canonical.Hash}) to {CliPaths.ToDisplay(fullPath: outputRoot)}.");
         return CliExit.Success;
     }
-    private static bool Under(string path, string prefix) => (string.Equals(a: path, b: prefix, comparisonType: StringComparison.Ordinal) || path.StartsWith(value: (prefix + "/"), comparisonType: StringComparison.Ordinal));
+
+    private static bool Under(string path, string prefix) => (string.Equals(a: path, b: prefix, comparisonType: StringComparison.Ordinal) || path.StartsWith(comparisonType: StringComparison.Ordinal, value: (prefix + "/")));
     // What an assembled folder ships. A host release ships all of it. A player folder keeps its producer's logs and
     // intermediates to itself, and of its caches ships the ones every machine reads alike and the meshes of the one backend
     // the platform's players draw with: a driver's pipelines are its own adapter's, and another backend's meshes are the
@@ -68,6 +69,7 @@ public static class ChannelPublishCommand {
             ? caches.Any(predicate: prefix => Under(path: path, prefix: prefix))
             : (!Under(path: path, prefix: PlayerBuildLayout.LogsDirectoryName) && !Under(path: path, prefix: "player-caches")));
     }
+
     public static Command Create() {
         var appOption = new Option<string>(name: "--app") { Description = "The application id (e.g. puck.world).", Required = true };
         var channelOption = new Option<string>(name: "--channel") { Description = "The release channel (e.g. stable).", Required = true };

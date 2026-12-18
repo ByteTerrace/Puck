@@ -13,7 +13,6 @@ using Puck.Launcher.Setup;
 // into the Steam library where the system can, and opens it. The same program takes the install away again and collects
 // its logs.
 SetupArguments arguments;
-
 try {
     // A file handed out for one channel installs that channel when it is opened without a word.
     arguments = SetupArguments.Parse(args: args, own: SetupChannel.Read(path: Environment.ProcessPath));
@@ -26,25 +25,22 @@ if (arguments.Action == SetupAction.Help) {
     Console.Out.WriteLine(value: SetupArguments.Usage);
     return 0;
 }
-
 var root = arguments.InstallRoot;
 var hasSubscription = ChannelSubscription.TryLoad(error: out var loadError, installRoot: root, subscription: out var pinned);
-var channel = (pinned?.Channel ?? arguments.Channel ?? OfficialRelease.Current.Channel);
+var channel = (pinned?.Channel ?? (arguments.Channel ?? OfficialRelease.Current.Channel));
 var configuration = SetupInstall.Configure(channel: channel, data: arguments.Data, installRoot: root, start: arguments.Start);
 // What the icons, the Steam library and the messages call the install. A test says so everywhere a person meets it.
 var name = ((pinned?.Test ?? arguments.Test) ? $"Puck ({channel}, a test)" : (string.Equals(a: channel, b: OfficialRelease.Current.Channel, comparisonType: StringComparison.OrdinalIgnoreCase) ? "Puck" : $"Puck ({channel})"));
-
 try {
     return (arguments.Action switch {
         SetupAction.Report => Report(),
         SetupAction.Uninstall => Uninstall(),
         _ => await InstallAsync(),
     });
-} catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or InvalidDataException) {
+} catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or InvalidDataException)) {
     Console.Error.WriteLine(value: $"setup: {exception.Message}");
     return 1;
 }
-
 int Report() {
     var (path, logs) = SetupReport.Write(installRoot: root, logs: (configuration.LogsDirectory ?? PlayerBuildLayout.RunLogsDirectory(channel: channel, data: arguments.Data)), output: arguments.Output);
 
@@ -81,14 +77,14 @@ async Task<int> InstallAsync() {
     ChannelSubscription subscription;
 
     if (hasSubscription) {
-        if (((arguments.Source is { } named) && !string.Equals(a: named.TrimEnd('/'), b: pinned!.Source.TrimEnd('/'), comparisonType: StringComparison.Ordinal)) ||
+        if (((arguments.Source is { } named) && !string.Equals(a: named.TrimEnd(trimChar: '/'), b: pinned!.Source.TrimEnd(trimChar: '/'), comparisonType: StringComparison.Ordinal)) ||
             ((arguments.Channel is { } other) && !string.Equals(a: other, b: pinned!.Channel, comparisonType: StringComparison.Ordinal))) {
             // The same test channel moves with the machine that serves it. The key the root pinned is what makes it the
             // same, and only for a test: an official install never takes another address.
             if (!pinned!.Test || !arguments.Test || (arguments.Source is null) || ((arguments.Channel ?? pinned.Channel) != pinned.Channel) || !string.Equals(a: arguments.Trust, b: pinned.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 return Refuse(code: 2, line: $"{root} already follows {pinned.Source} ({pinned.Channel}); install another channel into another folder.");
             }
-            pinned = (pinned with { Source = arguments.Source.TrimEnd('/') });
+            pinned = (pinned with { Source = arguments.Source.TrimEnd(trimChar: '/') });
             pinned.Write(installRoot: root);
             Say(line: $"The test channel is now read from {pinned.Source}.");
         }
@@ -139,7 +135,7 @@ async Task<int> InstallAsync() {
     }
     try {
         SetupInstall.LayLauncher(configuration: configuration, installRoot: root, version: installed!);
-    } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+    } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
         return Refuse(code: 1, line: $"Version {installed} is installed, but its launcher could not be laid beside it: {exception.Message}");
     }
     Say(line: $"{installed} is current in {root}.");
@@ -157,7 +153,7 @@ async Task<int> InstallAsync() {
                 inSteam = (missing is null);
                 Say(line: (missing ?? $"{name} is in your Steam library."));
             }
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             // The install is whole without its icons, and it still opens below.
             Say(line: $"No icon could be made: {exception.Message}");
         }

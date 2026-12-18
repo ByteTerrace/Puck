@@ -22,100 +22,100 @@ public sealed partial class SdfMeshPathBake {
     // The work whose copy into the library the account refused, each with its group, the bytes the copy needs and the
     // owner that reserves them in the copy's own allowance, waiting for room (ResumeParked). Under the gate.
     private readonly List<(Group Group, long Bytes, MemoryAccount.Owner Room, Action Work)> m_parked = [];
+
     private long m_copyRefusals;
     private long m_workspaceRefusals;
+
     private readonly List<(Group Group, StageJob Stage, long Peak, long Since)> m_waitingStages = [];
+
     private Group? m_waitingSlab;
     private long m_waitingSlabPeak;
     private long m_waitingSlabSince;
     private bool m_waitingReadback;
 
     private void AwaitWorkspace(Group group, long peak, bool readback) {
-        if (!LandsAhead || m_waitingSlab is not null || !HostAccount.BoundsAuthoring) { return; }
+        if (!LandsAhead || (m_waitingSlab is not null) || !HostAccount.BoundsAuthoring) { return; }
         m_waitingSlab = group;
         m_waitingSlabPeak = peak;
         m_waitingSlabSince = m_preparedFrames;
         m_waitingReadback = readback;
     }
-
     // The stage owns one work reference until it is submitted or discarded. Its inputs
     // stay charged, but the unused portion of the preceding stage's reservation goes back.
     private void ParkStage(Group group, StageJob stage, long peak) {
-        group.Memory.Narrow(group.Memory.Bytes);
+        group.Memory.Narrow(peak: group.Memory.Bytes);
         Publish(group: group, site: BakeGate.Land, apply: () => {
-            if (group.Retired || !GroupList.Holds(group) || m_unattended) { stage.Discard(); return; }
-            m_waitingStages.Add((group, stage, peak, m_preparedFrames));
+            if (group.Retired || !GroupList.Holds(group: group) || m_unattended) { stage.Discard(); return; }
+            m_waitingStages.Add(item: (group, stage, peak, m_preparedFrames));
         });
     }
-
     private void DropWaitingStages() {
         foreach (var wait in m_waitingStages) { wait.Stage.Discard(); }
         m_waitingStages.Clear();
         m_waitingSlab = null;
     }
-
     private long ResumeStages() {
         var request = 0L;
-        for (var at = m_waitingStages.Count - 1; at >= 0; at--) {
+
+        for (var at = (m_waitingStages.Count - 1); (at >= 0); at--) {
             var (group, stage, peak, since) = m_waitingStages[at];
-            var current = !group.Retired && GroupList.Holds(group);
-            if (current && group.Memory.TryReserve(peak)) {
-                m_waitingStages.RemoveAt(at);
-                SubmitJob(stage);
+            var current = (!group.Retired && GroupList.Holds(group: group));
+
+            if (current && group.Memory.TryReserve(peak: peak)) {
+                m_waitingStages.RemoveAt(index: at);
+                SubmitJob(job: stage);
                 continue;
             }
-            if (current && m_preparedFrames - since < MostAheadFrames) {
-                request = Math.Max(request, peak - group.Memory.Bytes);
+            if (current && ((m_preparedFrames - since) < MostAheadFrames)) {
+                request = Math.Max(val1: request, val2: (peak - group.Memory.Bytes));
                 continue;
             }
-            m_waitingStages.RemoveAt(at);
+            m_waitingStages.RemoveAt(index: at);
             stage.Discard();
             if (current) { RefuseWorkspace(group, peak, readback: false, alongsideReadback: group.Admitted); }
         }
         if (m_waitingSlab is { } slab) {
-            var waiting = m_waitingReadback ? Volatile.Read(ref m_readbackRefusedEpoch) >= 0 : Volatile.Read(ref m_workspaceBlocked);
-            if (slab.Retired || !GroupList.Holds(slab) || slab.Admitted || slab.Done || slab.Next is null ||
-                (m_waitingReadback ? !waiting : slab.Next.Value.Slab != 0)) {
+            var waiting = (m_waitingReadback ? (Volatile.Read(location: ref m_readbackRefusedEpoch) >= 0) : Volatile.Read(location: ref m_workspaceBlocked));
+
+            if (slab.Retired || !GroupList.Holds(group: slab) || slab.Admitted || slab.Done || (slab.Next is null) ||
+                (m_waitingReadback ? !waiting : (slab.Next.Value.Slab != 0))) {
                 m_waitingSlab = null;
-            } else if (waiting && m_preparedFrames - m_waitingSlabSince >= MostAheadFrames) {
+            } else if (waiting && ((m_preparedFrames - m_waitingSlabSince) >= MostAheadFrames)) {
                 m_waitingSlab = null;
                 RefuseWorkspace(slab, m_waitingSlabPeak, readback: m_waitingReadback, alongsideReadback: !m_waitingReadback);
             } else {
-                request = Math.Max(request, m_waitingReadback ? m_waitingSlabPeak : m_waitingSlabPeak - slab.Memory.Bytes);
+                request = Math.Max(val1: request, val2: (m_waitingReadback ? m_waitingSlabPeak : (m_waitingSlabPeak - slab.Memory.Bytes)));
             }
         }
         return request;
     }
-
     private void RefuseWorkspace(Group group, long peak, bool readback, bool alongsideReadback) {
         m_workspaceRefusals++;
-        RefuseHostProduct(group, new(peak, group.Tier, readback ? SdfHostRequest.Readback : SdfHostRequest.Workspace,
+        RefuseHostProduct(group: group, room: new(peak, group.Tier, (readback ? SdfHostRequest.Readback : SdfHostRequest.Workspace),
             AlongsideReadback: alongsideReadback));
     }
-
     // Count prepared frames, not a worker's attempts to take a job. A burst of denied copies gets
     // the same exchange interval as a denied placement. PrepareFrame has joined demand before a
     // terminal copy can mark the group done and change its attention or priority.
     private void ObserveCopies(SdfResidencyGrant grant, long request) {
-        for (var index = m_parked.Count - 1; index >= 0; index--) {
+        for (var index = (m_parked.Count - 1); (index >= 0); index--) {
             var (group, bytes, room, _) = m_parked[index];
-            if (group.Retired || !GroupList.Holds(group)) {
-                m_parked.RemoveAt(index);
+            if (group.Retired || !GroupList.Holds(group: group)) {
+                m_parked.RemoveAt(index: index);
                 room.Dispose();
                 continue;
             }
             if (++group.RefusedFrames < MostAheadFrames) {
-                request = Math.Max(request, bytes);
+                request = Math.Max(val1: request, val2: bytes);
                 continue;
             }
-            m_parked.RemoveAt(index);
+            m_parked.RemoveAt(index: index);
             room.Dispose();
             m_copyRefusals++;
-            RefuseHostProduct(group, new(bytes, group.Tier, SdfHostRequest.Publication));
+            RefuseHostProduct(group: group, room: new(bytes, group.Tier, SdfHostRequest.Publication));
         }
-        Volatile.Write(ref grant.HostCopyRequest, request);
+        Volatile.Write(location: ref grant.HostCopyRequest, value: request);
     }
-
     // Gives up the product of a group whose request the account refused, and has the rung wait for that room
     // (AwaitRefusedRoom). The product ends refused, so its followers and its share's waiters finish (Follow, Took), each
     // waiting for the same room.
@@ -132,9 +132,9 @@ public sealed partial class SdfMeshPathBake {
         group.Waiter = null;
         // Set before the outcome, which counts the group by it (Group.ShapeRefused).
         group.Room = room;
-        NoteRoomRefusal(group, why);
+        NoteRoomRefusal(group: group, why: why);
         CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: why);
-        AwaitRefusedRoom(group);
+        AwaitRefusedRoom(group: group);
     }
     private void NoteRoomRefusal(Group group, string why) {
         m_roomRefusals++;
@@ -147,13 +147,13 @@ public sealed partial class SdfMeshPathBake {
     // rung itself, pending. Never start a fresh bake for a sound stored entry whose read was refused, since the bake needs
     // more memory than the read. Under the gate.
     private void AwaitRefusedRoom(Group group) {
-        if (group.Fill || group.Replaces is { DrawsOwn: true, Shown: not null }) { return; }
-        for (var tier = group.Tier + 1; tier <= group.CoarsestTier; tier++) {
+        if (group.Fill || (group.Replaces is { DrawsOwn: true, Shown: not null })) { return; }
+        for (var tier = (group.Tier + 1); (tier <= group.CoarsestTier); tier++) {
             if (group.Room.Request == SdfHostRequest.StoredRead) {
                 if (Library.Policy == SdfMeshCachePolicy.Ladder) { break; }
                 if (StoresRung(group, tier, group.Identity) != true) { continue; }
             }
-            QueueDrawRetry(group, m_preparedFrames, tier);
+            QueueDrawRetry(due: m_preparedFrames, group: group, tier: tier);
             return;
         }
         AwaitRoom(holder: group, room: group.Room, resume: RoomResume.Arrival);
@@ -168,6 +168,7 @@ public sealed partial class SdfMeshPathBake {
     // The rungs waiting for host room, oldest first, and how many of them are arrivals, which the bake owes (OwesWork).
     // Under the gate.
     private readonly List<RoomWait> m_roomWaits = [];
+
     private int m_roomArrivals;
     private long m_roomRefusals;
     private long m_roomResumed;
@@ -194,7 +195,7 @@ public sealed partial class SdfMeshPathBake {
             var wait = m_roomWaits[at];
             var holder = wait.Holder;
             var waits = (!holder.Retired && wait.Resume switch {
-                RoomResume.Arrival => holder.RetryPending && holder.ShapeRefused,
+                RoomResume.Arrival => (holder.RetryPending && holder.ShapeRefused),
                 RoomResume.Landing => holder.PlacementRefused,
                 RoomResume.Decline => (holder.DeclinedTier == TierDecline.Room),
                 RoomResume.Floor => (holder.FloorOutcome == SdfProductOutcome.ShapeRefused),
@@ -202,16 +203,16 @@ public sealed partial class SdfMeshPathBake {
                 _ => wait.Ladder!.WaitsForRoom,
             });
 
-            if (waits && wait.Ladder is { } ladder) {
+            if (waits && (wait.Ladder is { } ladder)) {
                 // A larger profile makes this rung owed again, even between tier decisions.
-                var beyond = wait.Room.Peak > wait.Room.Capacity(in host);
+                var beyond = (wait.Room.Peak > wait.Room.Capacity(host: in host));
 
                 if (ladder.BeyondCapacity && !beyond) { Volatile.Write(location: ref m_detailQuiet, value: 0); }
                 ladder.BeyondCapacity = beyond;
             }
             // A fill temporarily unlists the group it draws. Its other waits still belong to it
             // when GiveBack restores it. Retirement, not the temporary exchange, ends them.
-            if (waits && (!holder.Listed || !wait.Room.CanResume(in host, window))) {
+            if (waits && (!holder.Listed || !wait.Room.CanResume(host: in host, window: window))) {
                 m_roomWaits[kept++] = wait;
                 continue;
             }
@@ -223,7 +224,7 @@ public sealed partial class SdfMeshPathBake {
             if (wait.Resume == RoomResume.Ladder) { wait.Ladder!.RoomReturned(); }
             if (!waits) { continue; }
             m_roomResumed++;
-            SdfMeshBakeReport.RoomResumed(residency: Residency, room: wait.Room.Available(in host, window), selector: holder.Selector, tier: wait.Room.Tier, waitedFor: wait.Room,
+            SdfMeshBakeReport.RoomResumed(residency: Residency, room: wait.Room.Available(host: in host, window: window), selector: holder.Selector, tier: wait.Room.Tier, waitedFor: wait.Room,
                 waited: Stopwatch.GetElapsedTime(startingTimestamp: wait.Since), what: wait.Resume.ToString());
             switch (wait.Resume) {
                 case RoomResume.Arrival: QueueDrawRetry(group: holder, due: m_preparedFrames, tier: holder.Tier); break;
@@ -252,26 +253,31 @@ public sealed partial class SdfMeshPathBake {
         var refused = 0;
         var peak = 0L;
         string? reason = null;
+
         foreach (var wait in m_roomWaits) {
             var room = wait.Room;
-            if (room.Capacity(in host) is { } capacity && room.Peak > capacity) {
+
+            if ((room.Capacity(host: in host) is { } capacity) && (room.Peak > capacity)) {
                 refused++;
                 reason ??= string.Create(CultureInfo.InvariantCulture,
                     $"group={wait.Holder.Selector} tier={room.Tier} request={room.Request} allowance={room.Allowance} need={room.Peak}B capacity={capacity}B");
             } else {
-                peak = Math.Max(peak, room.Peak);
+                peak = Math.Max(val1: peak, val2: room.Peak);
             }
         }
-        var waiting = m_roomWaits.Count - refused;
+        var waiting = (m_roomWaits.Count - refused);
+
         if (residency) {
-            var detail = reason is null ? "" : $" capacity-reason=[exceeds host capacity {reason}]";
+            var detail = ((reason is null) ? "" : $" capacity-reason=[exceeds host capacity {reason}]");
+
             return string.Create(CultureInfo.InvariantCulture,
                 $"room-refusals={m_roomRefusals} room-waits={waiting} room-resumed={m_roomResumed} room-wait-arrivals={m_roomArrivals} room-wait-peak={peak}B room-read=[authoring:{host.Authoring}B,play:{host.Play}B] capacity-refused={refused}{detail}");
         }
-        var status = reason is null ? "" : $"{refused} mesh rung(s) refused, request exceeds host capacity ({reason}). ";
+        var status = ((reason is null) ? "" : $"{refused} mesh rung(s) refused, request exceeds host capacity ({reason}). ");
+
         if (waiting > 0) { status += $"{waiting} mesh rung(s) wait for host room, largest needs {peak} B. "; }
         return string.Create(CultureInfo.InvariantCulture,
-            $"{status}{m_roomArrivals} drawing nothing, authoring {host.Authoring} B, play {host.Play} B ({SdfMeshBakeReport.RoomLimit(HostAccount, m_roomWaits[0].Room)})");
+            $"{status}{m_roomArrivals} drawing nothing, authoring {host.Authoring} B, play {host.Play} B ({SdfMeshBakeReport.RoomLimit(account: HostAccount, room: m_roomWaits[0].Room)})");
     }
     // Parks a group's copy into the library that the account refused, to run again as `work` once `bytes` can be
     // reserved; the group waits where it stands, neither offering a lattice nor done. A group the bake no longer holds
@@ -311,19 +317,18 @@ public sealed partial class SdfMeshPathBake {
 }
 
 internal enum SdfHostRequest : byte { None, Readback, Workspace, Publication, StoredRead, Landing }
-
 // Keep the actual request. An admitted lattice holds its slot alongside the bake's shared
 // readback window. A stored read can reserve its scratch alone but must also fit its output.
 internal readonly record struct SdfHostRoom(long Bytes, int Tier, SdfHostRequest Request, long Destination = 0, bool AlongsideReadback = false) {
-    public bool Refused => Request != SdfHostRequest.None;
-    public MemoryAllowance Allowance => Request is SdfHostRequest.Readback or SdfHostRequest.Workspace ? MemoryAllowance.Authoring : MemoryAllowance.Play;
-    public long Peak => Bytes + Destination + (AlongsideReadback ? SdfMeshPathBake.ReadbackBytes : 0);
+    public bool Refused => (Request != SdfHostRequest.None);
+    public MemoryAllowance Allowance => ((Request is SdfHostRequest.Readback or SdfHostRequest.Workspace) ? MemoryAllowance.Authoring : MemoryAllowance.Play);
+    public long Peak => ((Bytes + Destination) + (AlongsideReadback ? SdfMeshPathBake.ReadbackBytes : 0));
 
     public long? Capacity(in HostMemoryRoom host) => Request switch {
         SdfHostRequest.Landing => host.PlayCapacity,
         SdfHostRequest.Publication => host.Bar,
-        SdfHostRequest.StoredRead when Destination != 0 => host.Bar,
-        _ => host.AuthoringOnPlayBar ? host.Bar : null,
+        SdfHostRequest.StoredRead when (Destination != 0) => host.Bar,
+        _ => (host.AuthoringOnPlayBar ? host.Bar : null),
     };
     public long Available(in HostMemoryRoom host, bool window) => Request switch {
         SdfHostRequest.Landing => host.Play,
@@ -332,11 +337,11 @@ internal readonly record struct SdfHostRoom(long Bytes, int Tier, SdfHostRequest
         SdfHostRequest.Publication => host.BarRoom,
         SdfHostRequest.StoredRead when host.ReadAlone => host.BarRoom,
         SdfHostRequest.StoredRead => host.Play,
-        _ => host.ProducerRoom(window),
+        _ => host.ProducerRoom(holdsStanding: window),
     };
     public bool CanResume(in HostMemoryRoom host, bool window) => Request switch {
         SdfHostRequest.StoredRead => host.CanRead(Bytes, Destination),
         SdfHostRequest.Readback when window => true,
-        _ => (window && AlongsideReadback ? Bytes : Peak) <= Available(in host, window),
+        _ => (((window && AlongsideReadback) ? Bytes : Peak) <= Available(host: in host, window: window)),
     };
 }

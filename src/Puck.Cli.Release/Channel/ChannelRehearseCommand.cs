@@ -54,7 +54,7 @@ public static class ChannelRehearseCommand {
                     output: folder, port: parse.GetRequiredValue(option: port), relayed: (parse.GetValue(option: reach) is not null), source: Path.GetFullPath(path: parse.GetRequiredValue(argument: tree)));
 
                 return await rehearsal.RunAsync(cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
-            } catch (Exception exception) when (exception is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception) {
+            } catch (Exception exception) when ((exception is IOException or InvalidOperationException or JsonException or System.ComponentModel.Win32Exception)) {
                 return CliExit.Refuse(verb: Verb, what: "the rehearsal", why: $"could not begin: {exception.Message}");
             }
         });
@@ -63,19 +63,26 @@ public static class ChannelRehearseCommand {
 
     private sealed class Rehearsal : IDisposable {
         private readonly ReleaseManifest m_base;
+
         private readonly ECDsa m_key = ECDsa.Create(curve: ECCurve.NamedCurves.nistP256);
+
         private readonly RehearsalMachine m_machine;
         private readonly string m_output;
         private readonly int m_port;
         private readonly bool m_relayed;
+
         private readonly List<(string Scenario, string? Failure, string Measured)> m_results = [];
+
         private readonly string m_source;
         private readonly string m_tree;
+
         private string m_data = string.Empty;
         private string m_developer = string.Empty;
         private string m_root = string.Empty;
         private string m_saves = string.Empty;
+
         private ulong m_sequence;
+
         private ChannelServer m_server = null!;
 
         public Rehearsal(RehearsalMachine machine, string source, string output, int port, bool relayed) {
@@ -94,10 +101,10 @@ public static class ChannelRehearseCommand {
         }
 
         private string Address => m_machine.AddressOf(port: m_server.Port);
+        private string Extension => ((m_machine.Rid == "win-x64") ? ".exe" : string.Empty);
+        private string Installer => m_machine.Join(m_root, $"Puck.Launcher.Setup{Extension}");
         private string LogsFolder => m_machine.Join(m_data, "logs", Channel);
         private string Stub => m_machine.Join(m_root, $"Puck.Launcher.Stub{Extension}");
-        private string Installer => m_machine.Join(m_root, $"Puck.Launcher.Setup{Extension}");
-        private string Extension => ((m_machine.Rid == "win-x64") ? ".exe" : string.Empty);
 
         public void Dispose() => m_key.Dispose();
         public async Task<int> RunAsync(CancellationToken cancellationToken) {
@@ -134,7 +141,6 @@ public static class ChannelRehearseCommand {
             free.Start();
             return ((IPEndPoint)free.LocalEndpoint).Port;
         }
-
         // --- the releases -----------------------------------------------------------------------------------------------
 
         // Publishes the rehearsed release as a version of its own. A changed file makes it another payload, as any real
@@ -165,7 +171,6 @@ public static class ChannelRehearseCommand {
         }
         // Prereleases of one version, so the step from 9 to 10 is in every rehearsal.
         private static string Version(int number) => string.Create(provider: CultureInfo.InvariantCulture, handler: $"1.0.0-rehearsal.{number}");
-
         // --- what must hold after every scenario ---------------------------------------------------------------------------
 
         private async Task ScenarioAsync(string name, Func<Task<string>> act, int? runs = null) {
@@ -184,7 +189,7 @@ public static class ChannelRehearseCommand {
                 if (m_saves.Length > 0) {
                     foreach (var line in m_saves.Split(separator: '\n')) { Expect(condition: Saves().Split(separator: '\n').Contains(value: line), message: $"a save is gone or changed: {line}"); }
                 }
-            } catch (Exception exception) when (exception is InvalidOperationException or IOException or TimeoutException or InvalidDataException) {
+            } catch (Exception exception) when ((exception is InvalidOperationException or IOException or TimeoutException or InvalidDataException)) {
                 failure = exception.Message.ReplaceLineEndings(replacementText: " | ");
             }
             m_results.Add(item: (name, failure, measured));
@@ -217,6 +222,7 @@ public static class ChannelRehearseCommand {
         // Starts the game as its icon does, headless and for a few seconds, and requires the version that ran.
         private (TimeSpan Took, string Log) Start(int expected) {
             var took = Stopwatch.StartNew();
+
             var (exitCode, output) = m_machine.Run(Stub, "--headless", "--devices", "none", "--exit-after-seconds", "3");
 
             Expect(condition: (exitCode == 0), message: $"the game ended with {exitCode}: {Tail(text: output)}");
@@ -248,14 +254,13 @@ public static class ChannelRehearseCommand {
             }
             return running;
         }
-
         // --- the scenarios --------------------------------------------------------------------------------------------------
 
         private void Prepare() {
             m_data = (m_machine.IsDisposable ? m_machine.Join(m_machine.Folder, ".local/share/Puck") : m_machine.Join(m_machine.Folder, "data"));
             m_root = m_machine.Join(m_data, $"player-{Channel}");
             m_machine.Kill(text: "Puck.World");
-            foreach (var old in (string[])[m_root, m_machine.Join(m_data, "saves", Channel), LogsFolder, m_machine.Join(m_machine.Folder, "foreign-puck-ran")]) { m_machine.Delete(path: old); }
+            foreach (var old in ((string[])[m_root, m_machine.Join(m_data, "saves", Channel), LogsFolder, m_machine.Join(m_machine.Folder, "foreign-puck-ran")])) { m_machine.Delete(path: old); }
             // What a developer's machine already holds: their own characters and worlds, and an old `puck` on the PATH.
             m_machine.Write(path: m_machine.Join(m_data, "world", "owned-worlds", "mine.world.json"), text: "{ \"a developer's\": \"world\" }");
             m_machine.Write(path: m_machine.Join(m_data, "world", "machine.id"), text: "11111111-2222-3333-4444-555555555555");
@@ -266,7 +271,7 @@ public static class ChannelRehearseCommand {
         }
         private async Task PlayAsync() {
             var payload = m_base.Payloads.Single(predicate: candidate => (candidate.Rid == m_machine.Rid));
-            var halfway = payload.Files.DistinctBy(keySelector: static file => file.Hash).Sum(selector: static file => (file.Packed?.Size ?? file.Size)) / 2;
+            var halfway = (payload.Files.DistinctBy(keySelector: static file => file.Hash).Sum(selector: static file => (file.Packed?.Size ?? file.Size)) / 2);
 
             Publish(version: 8);
             await ScenarioAsync(act: () => {
@@ -317,7 +322,8 @@ public static class ChannelRehearseCommand {
 
                 m_machine.Kill(text: "Puck.Launcher.Setup");
                 _ = RehearsalMachine.Finish(running: running);
-                var interrupted = m_server.Served - first;
+                var interrupted = (m_server.Served - first);
+
                 Holds(version: 9);
                 _ = Start(expected: 9);
                 var (before, took) = (m_server.Served, Stopwatch.StartNew());
@@ -460,7 +466,7 @@ public static class ChannelRehearseCommand {
                 for (var waited = Stopwatch.StartNew(); !game.Output().Contains(comparisonType: StringComparison.Ordinal, value: "Application started"); await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 200)).ConfigureAwait(continueOnCapturedContext: false)) {
                     Expect(condition: (!game.Process.HasExited && (waited.Elapsed < TimeSpan.FromMinutes(minutes: 3))), message: $"the game did not start: {Tail(text: game.Output())}");
                 }
-                var (exitCode, output) = m_machine.Run(Installer, [.. (string[])["--uninstall"], .. (m_machine.IsDisposable ? (string[])[] : ["--no-shortcuts"])]);
+                var (exitCode, output) = m_machine.Run(Installer, [.. ((string[])["--uninstall"]), .. (m_machine.IsDisposable ? (string[])[] : ["--no-shortcuts"])]);
                 var ended = game.Process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 20));
 
                 if (!ended) { m_machine.Kill(text: "Puck.World"); }

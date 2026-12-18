@@ -123,7 +123,7 @@ public sealed class PlayerReleaseLawTests : IDisposable {
         Assert.Contains(actualString: page, expectedSubstring: $"href=\"{ChannelDownloads.Linux}\"");
         Assert.DoesNotContain(actualString: page, expectedSubstring: ".desktop");
         Assert.Equal(expected: ["linux-x64", "win-x64"], actual: new[] { ChannelDownloads.Linux, ChannelDownloads.Windows }.Select(selector: static name => ChannelDownloads.RuntimeOf(name: name)!).Order(comparer: StringComparer.Ordinal));
-        Assert.All(collection: (string[])["win-x64", "linux-x64"], action: rid => Assert.NotNull(@object: test.Installer(rid: rid)));
+        Assert.All(collection: ((string[])["win-x64", "linux-x64"]), action: rid => Assert.NotNull(@object: test.Installer(rid: rid)));
         Assert.NotEmpty(collection: test.InstallerTrailer());
 
         // The official downloads name no address, no key and no test: the installer knows them.

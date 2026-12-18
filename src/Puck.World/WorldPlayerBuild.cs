@@ -28,11 +28,11 @@ internal sealed record WorldPlayerBuild(string? World, string? CacheDirectory, s
         }
 
         // A release's record says what it was made from (ReleaseProvenance); a folder assembled alone, only its commit.
-        var commit = ((string?)record["provenance"] ?? $"commit {((string?)record["commit"] ?? "unknown")}");
+        var commit = (((string?)record["provenance"]) ?? $"commit {(((string?)record["commit"]) ?? "unknown")}");
 
         // And what its baked meshes hold, so a log tells a whole set from a partial one.
-        if ((string?)record["meshSet"] is { } meshes) { commit = $"{commit}; {meshes}"; }
-        var world = Path.Join(path1: folder, path2: ((string?)record["world"] ?? string.Empty));
+        if (((string?)record["meshSet"]) is { } meshes) { commit = $"{commit}; {meshes}"; }
+        var world = Path.Join(path1: folder, path2: (((string?)record["world"]) ?? string.Empty));
         var caches = Path.Join(path1: folder, path2: PlayerBuildLayout.CacheDirectoryName);
 
         if ((ChannelSubscription.ProcessInstallRoot() is not { } root) || !ChannelSubscription.TryLoad(error: out _, installRoot: root, subscription: out var channel)) {
@@ -53,7 +53,7 @@ internal sealed record WorldPlayerBuild(string? World, string? CacheDirectory, s
     private static StubConfiguration? Configured(string root) {
         try {
             return StubConfiguration.Load(installRoot: root);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or System.Text.Json.JsonException)) {
             return null;
         }
     }

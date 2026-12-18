@@ -20,7 +20,7 @@ public sealed class RunLogLawTests : IDisposable {
     }
 
     private static string Read(string path) {
-        using var reader = new StreamReader(stream: new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: (FileShare.ReadWrite | FileShare.Delete)));
+        using var reader = new StreamReader(stream: new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: path, share: FileShare.ReadWrite | FileShare.Delete));
 
         return reader.ReadToEnd();
     }

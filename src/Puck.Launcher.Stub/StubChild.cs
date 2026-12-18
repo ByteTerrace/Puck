@@ -15,6 +15,7 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
 
     private readonly CancellationTokenSource m_input = new();
     private readonly Lock m_gate = new();
+
     private Process? m_process;
     private bool m_inputEnded;
     private bool m_inputRunning;
@@ -32,7 +33,7 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
     /// <param name="installRoot">The install the application runs from: when it is gone, so is the application.</param>
     /// <returns>The application's exit code, or 2 when it could not be started.</returns>
     public async Task<int> RunAsync(string executablePath, string[] arguments, Action<string> say, string installRoot) {
-        var startInfo = new ProcessStartInfo(fileName: executablePath, arguments: arguments) {
+        var startInfo = new ProcessStartInfo(arguments: arguments, fileName: executablePath) {
             // Started from an icon the stub has no console, and the engine, a console program, must not open one.
             CreateNoWindow = (OperatingSystem.IsWindows() && (GetConsoleWindow() == 0)),
             RedirectStandardError = true,
@@ -107,7 +108,7 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
             if (OperatingSystem.IsWindows()) { running.Kill(entireProcessTree: true); return; }
             _ = Kill(process: running.Id, signal: Terminate);
             if (!running.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 10))) { running.Kill(entireProcessTree: true); }
-        } catch (Exception exception) when (exception is InvalidOperationException or Win32Exception) {
+        } catch (Exception exception) when ((exception is InvalidOperationException or Win32Exception)) {
             // It ended meanwhile.
         }
     }

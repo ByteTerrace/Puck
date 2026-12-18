@@ -33,7 +33,7 @@ public sealed class PlayerWorkflowLawTests {
         Assert.Equal(expected: ["pull_request", "push", "workflow_dispatch"], actual: ((YamlMappingNode)root["on"]).Children.Keys.Select(selector: static key => ((YamlScalarNode)key).Value!));
         Assert.All(collection: jobs.Children.Values.SelectMany(selector: Needs), action: need => Assert.Contains(collection: own, expected: need));
         // GitHub launches bash with errexit. A failed lookup must reach the same fallback as a missing artifact.
-        var lookup = jobs["release"]["steps"].AllNodes.OfType<YamlScalarNode>().Single(predicate: static node => node.Value?.Contains(value: "gh run list", comparisonType: StringComparison.Ordinal) == true);
+        var lookup = jobs["release"]["steps"].AllNodes.OfType<YamlScalarNode>().Single(predicate: static node => (node.Value?.Contains(comparisonType: StringComparison.Ordinal, value: "gh run list") == true));
 
         Assert.StartsWith(actualString: lookup.Value, expectedStartString: "if run=\"$(gh run list");
         Assert.DoesNotContain(actualString: Text(workflow: ".github/workflows/azure.yml"), expectedSubstring: "--channel player");

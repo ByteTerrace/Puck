@@ -10,8 +10,8 @@ namespace Puck.Cli.Channel;
 /// one release-source tree, checks that they are one release (<see cref="PlayerRelease"/>) and, given a key, signs
 /// it.</summary>
 public static class ChannelReleaseCommand {
-    private const string Verb = "channel release";
     private const string TestChannel = "test";
+    private const string Verb = "channel release";
 
     /// <summary>The player application's id.</summary>
     public const string App = "puck.world";
@@ -134,7 +134,7 @@ public static class ChannelReleaseCommand {
 
                 record["provenance"] = provenance.Line;
                 CliFiles.WriteJson(path: recordPath, value: record);
-                Console.Out.WriteLine(value: $"{Verb}: {build.Rid}: {((string?)record["meshSet"]) ?? "no record of its meshes"}.");
+                Console.Out.WriteLine(value: $"{Verb}: {build.Rid}: {(((string?)record["meshSet"]) ?? "no record of its meshes")}.");
             }
 
             var tree = Path.Combine(path1: root, path2: "channel");

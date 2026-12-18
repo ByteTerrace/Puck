@@ -83,7 +83,6 @@ public static class SdfMeshCache {
     /// <summary>Counts each group that began baking a tier whose mesh a stored rung of its geometry equals, found once its
     /// box settled, and loaded that rung in place of sampling its final lattice.</summary>
     public static readonly WorkKind RungsEqual = new(name: "sdf.mesh-cache.rungs-equal", unit: "groups", workClass: WorkClass.Pacing);
-
     /// <summary>Counts each group of <see cref="GroupsBaked"/> by why its tier was asked, as its <c>bake-begun</c> line names
     /// it: an arrival, a first detail over a floor, a finer or a coarser tier than the one drawn, a ladder's fill, an
     /// evicted detail's floor, or the drawn tier again.</summary>

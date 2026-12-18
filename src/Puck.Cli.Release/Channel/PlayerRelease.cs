@@ -33,16 +33,16 @@ public static class PlayerRelease {
             return $"it lacks {string.Join(separator: " and ", values: missing)}: a player release is made for {string.Join(separator: " and ", values: PlayerBuildLayout.Platforms)} together";
         }
 
-        var (first, sources) = (builds[0].Payload, (string?)builds[0].Record["sources"]);
+        var (first, sources) = (builds[0].Payload, ((string?)builds[0].Record["sources"]));
 
         foreach (var (payload, record) in builds) {
-            if ((string?)record["runtime"] != payload.Rid) { return $"the {payload.Rid} payload holds a build for {(string?)record["runtime"]}"; }
-            if ((bool?)record["complete"] != true) { return $"the {payload.Rid} build is not complete ({PlayerBuildLayout.RecordName} says so)"; }
-            var builtFrom = (string?)record["sources"];
+            if (((string?)record["runtime"]) != payload.Rid) { return $"the {payload.Rid} payload holds a build for {((string?)record["runtime"])}"; }
+            if (((bool?)record["complete"]) != true) { return $"the {payload.Rid} build is not complete ({PlayerBuildLayout.RecordName} says so)"; }
+            var builtFrom = ((string?)record["sources"]);
 
             if (string.IsNullOrWhiteSpace(value: builtFrom)) { return $"the {payload.Rid} build does not record its sources"; }
             if (builtFrom != sources) { return $"its platforms were built from different sources: {first.Rid} from {sources}, {payload.Rid} from {builtFrom}"; }
-            foreach (var launcher in (string[])["Puck.Launcher.Setup", "Puck.Launcher.Stub"]) {
+            foreach (var launcher in ((string[])["Puck.Launcher.Setup", "Puck.Launcher.Stub"])) {
                 var path = LauncherFile(name: launcher, rid: payload.Rid);
 
                 if (!payload.Files.Any(predicate: file => (file.Path == path))) { return $"the {payload.Rid} build carries no {path}"; }

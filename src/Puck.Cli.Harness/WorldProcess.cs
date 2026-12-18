@@ -112,7 +112,6 @@ public sealed class WorldProcess : IDisposable {
             return false;
         }
     }
-
     /// <summary>Asks the World to shut down.</summary>
     /// <returns>Whether the shutdown command was sent.</returns>
     public bool Quit() => Send(line: "quit");

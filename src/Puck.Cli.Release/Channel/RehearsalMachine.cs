@@ -52,7 +52,6 @@ internal abstract class RehearsalMachine {
     /// <param name="segments">The segments.</param>
     /// <returns>The path.</returns>
     public abstract string Join(params string[] segments);
-
     /// <summary>Starts a program with the rehearsal's environment and leaves it running.</summary>
     /// <param name="program">The program's path.</param>
     /// <param name="arguments">Its arguments.</param>
@@ -79,6 +78,7 @@ internal abstract class RehearsalMachine {
         process.WaitForExit();
         return (process.ExitCode, running.Output());
     }
+
     /// <summary>Starts a process of this machine and gathers what it writes.</summary>
     /// <param name="startInfo">How to start it.</param>
     /// <returns>The running program.</returns>
@@ -128,13 +128,13 @@ internal sealed class LocalRehearsalMachine(string folder) : RehearsalMachine {
             using (process) {
                 try {
                     if ((process.MainModule?.FileName is { } image) && Puck.Abstractions.PuckPaths.IsWithin(path: image, root: folder) && image.Contains(comparisonType: StringComparison.OrdinalIgnoreCase, value: text)) { process.Kill(); process.WaitForExit(); }
-                } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException) { }
+                } catch (Exception exception) when ((exception is System.ComponentModel.Win32Exception or InvalidOperationException)) { }
             }
         }
     }
     public override string? Read(string path) => (File.Exists(path: path) ? File.ReadAllText(path: path) : null);
     public override RehearsalProgram Start(string program, params string[] arguments) {
-        if (Path.GetFileName(program) == "Puck.Launcher.Setup.exe" &&
+        if ((Path.GetFileName(path: program) == "Puck.Launcher.Setup.exe") &&
             !arguments.Contains(value: "--report") && !arguments.Contains(value: "--no-shortcuts")) {
             throw new InvalidOperationException(message: "A Windows rehearsal must leave the host's shortcuts and uninstall entry alone.");
         }

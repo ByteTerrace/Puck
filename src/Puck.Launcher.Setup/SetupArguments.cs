@@ -45,7 +45,6 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
     public const string DefaultApp = "puck.world";
     /// <summary>The executable the stub starts when none is named.</summary>
     public const string DefaultStart = "Puck.World";
-
     /// <summary>The usage text.</summary>
     public const string Usage = """
         usage: Puck.Launcher.Setup                                  install Puck, or update the install it is run from
@@ -109,8 +108,8 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
                 case "--uninstall": action = SetupAction.Uninstall; break;
                 case "--report": action = SetupAction.Report; break;
                 case "--help" or "-h" or "-?": action = SetupAction.Help; break;
-                case { } argument when !argument.StartsWith(value: '-') && (action == SetupAction.Report) && (output is null): output = Path.GetFullPath(path: argument); break;
-                case { } argument when !argument.StartsWith(value: '-') && (action == SetupAction.Install) && (source is null): source = argument; break;
+                case { } argument when (!argument.StartsWith(value: '-') && (action == SetupAction.Report) && (output is null)): output = Path.GetFullPath(path: argument); break;
+                case { } argument when (!argument.StartsWith(value: '-') && (action == SetupAction.Install) && (source is null)): source = argument; break;
                 case { } argument: throw new ArgumentException(message: $"'{argument}' is not an argument this installer takes.");
             }
         }
@@ -118,12 +117,12 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
         if ((channel is not null) && (!PortablePath.IsRelative(allowDirectories: false, path: channel) || !InstallLayout.IsPlainName(name: channel))) { throw new ArgumentException(message: $"--channel '{channel}' is not a channel's name."); }
 
         var folder = Path.TrimEndingDirectorySeparator(path: AppContext.BaseDirectory);
-        var root = (to is not null)
+        var root = ((to is not null)
             ? Path.GetFullPath(path: to)
-            : (File.Exists(path: Path.Combine(path1: folder, path2: ChannelSubscription.FileName)) ? folder : DefaultRoot(channel: channel));
+            : (File.Exists(path: Path.Combine(path1: folder, path2: ChannelSubscription.FileName)) ? folder : DefaultRoot(channel: channel)));
 
         ContentPin? pin = null;
-        long size = 0;
+        var size = 0L;
 
         if ((release is null) != (releaseSize is null)) { throw new ArgumentException(message: "--release and --release-size name one manifest together."); }
         if (release is not null) {
@@ -134,7 +133,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
             pin = parsed;
         }
         if (!InstallLayout.IsPlainName(name: start)) { throw new ArgumentException(message: $"--start '{start}' is not an executable name."); }
-        return new SetupArguments(Action: action, App: app, Channel: channel, Data: data, InstallRoot: root, Output: output, Release: pin, ReleaseSize: size, Shortcuts: shortcuts, Source: source,
-            Start: start, Test: test, Trust: trust, Window: window, Plays: (!noStart && (to is null) && (data is null) && shortcuts));
+        return new SetupArguments(Action: action, App: app, Channel: channel, Data: data, InstallRoot: root, Output: output, Plays: (!noStart && (to is null) && (data is null) && shortcuts), Release: pin, ReleaseSize: size, Shortcuts: shortcuts,
+            Source: source, Start: start, Test: test, Trust: trust, Window: window);
     }
 }

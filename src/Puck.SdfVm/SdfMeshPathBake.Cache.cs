@@ -39,6 +39,7 @@ public sealed partial class SdfMeshPathBake {
     // thread finished the group), and each shape's tiers among them, one bit a tier, while a scan reads them.
     private readonly List<(UInt128 Shape, int Tier)> m_landedRungs = [];
     private readonly Dictionary<UInt128, uint> m_landedTiers = [];
+
     // Puts the nearest finer rung of its shape landed since the last frame in the place of each listed group that still
     // waits to bake with nothing to draw (above). A frame with no landing costs one read of the queue; one with any
     // walks the group list once. Under the gate, on the frame's thread.
@@ -51,7 +52,7 @@ public sealed partial class SdfMeshPathBake {
         foreach (var rung in m_landedRungs) {
             ref var tiers = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: landed, exists: out _, key: rung.Shape);
 
-            tiers |= (1u << Math.Clamp(value: rung.Tier, min: 0, max: SdfMeshTier.Last));
+            tiers |= (1u << Math.Clamp(max: SdfMeshTier.Last, min: 0, value: rung.Tier));
         }
         m_landedRungs.Clear();
         // The rungs a ladder bake fills land in the store alone, and a bake of selected groups draws what it was asked.
@@ -69,7 +70,7 @@ public sealed partial class SdfMeshPathBake {
                 group.InFlight || group.Contouring || (group.TakenSamples != 0L) || !landed.TryGetValue(key: group.Shape, value: out var held)) { continue; }
 
             // The landed tiers finer than the group's own, the nearest first: the highest bit under its tier's.
-            var finer = (held & ((1u << Math.Clamp(value: group.Tier, min: 0, max: SdfMeshTier.Last)) - 1u));
+            var finer = held & ((1u << Math.Clamp(value: group.Tier, min: 0, max: SdfMeshTier.Last)) - 1u);
             Group? taken = null;
 
             while ((finer != 0u) && (taken is null)) {
@@ -98,28 +99,31 @@ public sealed partial class SdfMeshPathBake {
     // geometry a thousand copies draw is walked once.
     private sealed class Ladder(int coarsest) {
         public int Next { get; private set; } = coarsest;
+
         public Group? Filling;
+
         public string? Failure { get; private set; }
+
         private int m_failures;
 
         // Whether the rung in hand waits for the host room its fill was refused (AwaitRoom): no attempt is spent on it, and
         // the ladder is asked again once the room returns.
         public bool WaitsForRoom { get; private set; }
         public bool BeyondCapacity { get; set; }
+
         public void AwaitRoom() => WaitsForRoom = true;
         public void RoomReturned() => WaitsForRoom = BeyondCapacity = false;
-
         // Each rung has exactly one initial attempt and one retry. A gap stays visible and owed.
         public void Miss(Group group, string reason) {
             if (++m_failures != 2) { return; }
             Failure = $"group={group.Selector} tier={Next} {reason}";
             Puck.Abstractions.EngineDiagnostics.For(source: "Puck.SdfVm")?.WriteLine(value: $"[sdf.mesh-bake] ladder incomplete {Failure}");
         }
-
         public bool Advance(SdfMeshPathBake bake, Group group, SdfProductOutcome outcome) {
             if (outcome is SdfProductOutcome.Failed or SdfProductOutcome.ShapeRefused) { return false; }
-            var empty = group.Tier == Next && outcome == SdfProductOutcome.Empty;
-            if (!empty && bake.OwnRung(group, Next) && !bake.LadderStores(group, Next)) { return false; }
+            var empty = ((group.Tier == Next) && (outcome == SdfProductOutcome.Empty));
+
+            if (!empty && bake.OwnRung(group: group, tier: Next) && !bake.LadderStores(group: group, tier: Next)) { return false; }
             Next--;
             m_failures = 0;
             Failure = null;
@@ -129,10 +133,11 @@ public sealed partial class SdfMeshPathBake {
 
     // Ladder builds prepare another process's store. A resident play copy alone cannot satisfy one.
     private bool LadderStores(Group group, int tier) {
-        if (Library.Disk is not { } disk) { return StoresRung(group, tier, group.Identity) == true; }
-        if (group.SealedAt(tier) is { } geometry && disk.Holds(group.Identity, geometry)) { return true; }
-        return group.Dynamic && disk.Holds(group.Identity, SdfMeshLibrary.FormGeometry(group.FormAt(tier, m_slotPoses)));
+        if (Library.Disk is not { } disk) { return (StoresRung(group, tier, group.Identity) == true); }
+        if ((group.SealedAt(tier: tier) is { } geometry) && disk.Holds(group.Identity, geometry)) { return true; }
+        return (group.Dynamic && disk.Holds(group.Identity, SdfMeshLibrary.FormGeometry(form: group.FormAt(tier: tier, transforms: m_slotPoses))));
     }
+
     private long m_fillsStarted;
     // Whether the latest tier decision left a ladder unfinished, and when that decision was made.
     private int m_filling;
@@ -141,7 +146,6 @@ public sealed partial class SdfMeshPathBake {
     /// <summary>The longest a bake's frames may pause before its unfinished ladders stop counting as being filled
     /// (<see cref="Filling"/>): a residency no view draws decides no tier and fills nothing.</summary>
     public static TimeSpan FillingPatience { get; } = TimeSpan.FromSeconds(seconds: 3);
-
     /// <summary>Gets whether a <see cref="SdfMeshCachePolicy.Ladder"/> bake is still filling the ladders of the
     /// geometries it draws: its latest tier decision left one unfinished, and its frames still come
     /// (<see cref="FillingPatience"/>). A wait on the bakes of a residency besides the world's own holds on it, since
@@ -150,10 +154,10 @@ public sealed partial class SdfMeshPathBake {
     /// from any thread.</summary>
     public bool Filling => ((Volatile.Read(location: ref m_filling) != 0) && (System.Diagnostics.Stopwatch.GetElapsedTime(startingTimestamp: Volatile.Read(location: ref m_decidedAt)) < FillingPatience));
 
-
     // Declined reads, their backoff timers, and the workspace and planes the account must admit.
     // Blocked records the first observed lack of room after the read released its scratch. Under the gate.
     private readonly record struct PendingLoad(Group Group, long At, long Due, long Room, SdfMeshReadShortfall Shortfall, bool Blocked = false);
+
     private readonly List<PendingLoad> m_reloads = [];
 
     // With no observed change in affordability, double the wait from one second to half a minute.
@@ -175,7 +179,7 @@ public sealed partial class SdfMeshPathBake {
             // with the held load under the same gate, after BeginAccounts has cleared the old bake.
             m_accounts.LoadsDeclined++;
             group.LoadRetries++;
-            m_reloads.Add(new(group, now, now + seconds * System.Diagnostics.Stopwatch.Frequency, epoch, shortfall));
+            m_reloads.Add(item: new(group, now, (now + (seconds * System.Diagnostics.Stopwatch.Frequency)), epoch, shortfall));
         });
     }
     // Gives a replacement's place back to the group it stood in for, which drew throughout, and lets the replacement
@@ -204,30 +208,31 @@ public sealed partial class SdfMeshPathBake {
         for (var at = (m_reloads.Count - 1); (at >= 0); at--) {
             var load = m_reloads[at];
             var group = load.Group;
-            if (group.Retired || !GroupList.Holds(group)) {
-                m_reloads.RemoveAt(at);
+
+            if (group.Retired || !GroupList.Holds(group: group)) {
+                m_reloads.RemoveAt(index: at);
                 continue;
             }
             var (workspace, destination) = load.Shortfall;
-            if (LandsAhead && !host.CanRead(workspace, destination)) {
+            if (LandsAhead && !host.CanRead(elastic: destination, workspace: workspace)) {
                 if (++group.RefusedFrames < MostAheadFrames) {
-                    request = Math.Max(request, workspace + destination);
+                    request = Math.Max(val1: request, val2: (workspace + destination));
                     if (!load.Blocked) { m_reloads[at] = load with { Blocked = true }; }
                     continue;
                 }
-                m_reloads.RemoveAt(at);
+                m_reloads.RemoveAt(index: at);
                 m_loadsDone++;
                 m_loadLast = now;
                 group.LoadsRung = null;
                 group.LoadsForm = false;
-                RefuseHostProduct(group, new(workspace, group.Tier, SdfHostRequest.StoredRead, Destination: destination));
+                RefuseHostProduct(group: group, room: new(workspace, group.Tier, SdfHostRequest.StoredRead, Destination: destination));
                 continue;
             }
 
-            if (!load.Blocked && now < load.Due && (room == load.Room || now - load.At < least)) { continue; }
-            if (LandsAhead && started >= SdfMeshTier.FirstsPerFrame) { continue; }
-            m_reloads.RemoveAt(at);
-            ScheduleLoad(group);
+            if (!load.Blocked && (now < load.Due) && ((room == load.Room) || ((now - load.At) < least))) { continue; }
+            if (LandsAhead && (started >= SdfMeshTier.FirstsPerFrame)) { continue; }
+            m_reloads.RemoveAt(index: at);
+            ScheduleLoad(group: group);
             started++;
         }
         return request;
@@ -241,24 +246,23 @@ public sealed partial class SdfMeshPathBake {
 
     // What a static plan's rung at one tier is keyed by in the store, or that no rung stands there (nothing rides its slot).
     private readonly record struct RungKey(bool Known, bool Exists, SdfMeshGeometry Sealed);
-
     // The rung keys, at every tier, of a static shape that reads an operand (StoresRung), and the inputs they were planned
     // under: the far distance and, for a shape whose geometry reads sampled fields, the sampled set. Every retier asks
     // through a freshly planned group, so the memo is the bake's, by shape, and outlives a program change that keeps the
     // shape; Restart forgets the shapes no listed group holds once it has placed its groups (ForgetRungKeys).
     private sealed class RungKeys(float far, SdfSampledSet? sampled) {
-        public RungKey[] Keys { get; } = new RungKey[SdfMeshTier.Last + 1];
+        public RungKey[] Keys { get; } = new RungKey[(SdfMeshTier.Last + 1)];
         public float Far { get; } = far;
         public SdfSampledSet? Sampled { get; } = sampled;
     }
-    private readonly Dictionary<UInt128, RungKeys> m_rungKeys = [];
 
+    private readonly Dictionary<UInt128, RungKeys> m_rungKeys = [];
     // How many listed groups hold each shape, moved by Group.Listed alone: the memo above keeps a shape exactly while one
     // does (ForgetRungKeys). Under the gate, as the group list is.
     private readonly Dictionary<UInt128, int> m_listedShapes = [];
 
     private void ListShape(UInt128 shape, int by) {
-        ref var count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_listedShapes, key: shape, exists: out _);
+        ref var count = ref System.Runtime.InteropServices.CollectionsMarshal.GetValueRefOrAddDefault(dictionary: m_listedShapes, exists: out _, key: shape);
 
         count += by;
         if (count <= 0) { _ = m_listedShapes.Remove(key: shape); }
@@ -278,7 +282,6 @@ public sealed partial class SdfMeshPathBake {
             if (!m_listedShapes.ContainsKey(key: shape)) { _ = m_rungKeys.Remove(key: shape); }
         }
     }
-
     // Whether the store holds a planned group's rung at a tier. A tier decision asks this of every rung it passes over on
     // the way to the one it takes, on the frame's thread, so the answer hashes no instruction: a dynamic group's rung is
     // asked by its form at that tier (SdfMeshBakeGroup.FormAt), which every dynamic mesh is held under whatever pose
@@ -288,7 +291,7 @@ public sealed partial class SdfMeshPathBake {
     private bool? StoresRung(Group planned, int tier, UInt128 identity) {
         if (planned.Dynamic) { return Library.HoldsForm(form: planned.FormAt(tier: tier, transforms: m_slotPoses), identity: identity); }
         if (planned.SealedAt(tier: tier) is { } sealedAt) { return Library.Holds(geometry: sealedAt, identity: identity); }
-        if ((uint)tier > (uint)SdfMeshTier.Last) {
+        if (((uint)tier) > ((uint)SdfMeshTier.Last)) {
             if (RungOf(group: planned, tier: tier) is not { } clamped) { return null; }
             clamped.Retired = true;
             return Stores(group: clamped, identity: identity);
@@ -299,17 +302,17 @@ public sealed partial class SdfMeshPathBake {
             m_rungKeys[planned.Shape] = keys = new RungKeys(far: m_planDistance, sampled: (readsSampled ? m_sampled : null));
         }
         ref var key = ref keys.Keys[tier];
+
         if (!key.Known) {
             if (RungOf(group: planned, tier: tier) is { } rung) {
                 rung.Retired = true;
                 key = new RungKey(Known: true, Exists: true, Sealed: rung.Sealed);
             } else {
-                key = new RungKey(Known: true, Exists: false, Sealed: default);
+                key = new RungKey(Exists: false, Known: true, Sealed: default);
             }
         }
         return (key.Exists ? Library.Holds(geometry: key.Sealed, identity: identity) : null);
     }
-
     // A planned group planned again at another tier, as Plan would plan it at the latest prepared frame; null when
     // nothing rides its slot any more.
     private Group? RungOf(Group group, int tier) {
@@ -341,8 +344,8 @@ public sealed partial class SdfMeshPathBake {
             var finer = (planned.Tier - step);
 
             if ((coarser > planned.CoarsestTier) && (finer < planned.FinestTier)) { break; }
-            foreach (var tier in (ReadOnlySpan<int>)[coarser, finer]) {
-                if ((tier > planned.CoarsestTier) || (tier < planned.FinestTier) || (StoresRung(planned: planned, tier: tier, identity: identity) != true) ||
+            foreach (var tier in ((ReadOnlySpan<int>)[coarser, finer])) {
+                if ((tier > planned.CoarsestTier) || (tier < planned.FinestTier) || (StoresRung(identity: identity, planned: planned, tier: tier) != true) ||
                     (RungOf(group: planned, tier: tier) is not { } rung)) { continue; }
                 CountRungMissed(asked: planned, drawn: rung.Tier, why: "plan");
                 rung.FirstDetailOwed = planned.FirstDetailOwed;
@@ -389,13 +392,14 @@ public sealed partial class SdfMeshPathBake {
     // A planned group planned again at another tier when the library or the store holds that rung, carrying the plan's
     // demand; null otherwise.
     private Group? StoredRungAt(Group planned, int tier, UInt128 identity) {
-        if ((StoresRung(planned: planned, tier: tier, identity: identity) != true) || (RungOf(group: planned, tier: tier) is not { } rung)) { return null; }
+        if ((StoresRung(identity: identity, planned: planned, tier: tier) != true) || (RungOf(group: planned, tier: tier) is not { } rung)) { return null; }
         Library.Cache.Count(kind: SdfMeshCache.RungsTaken);
         rung.FirstDetailOwed = planned.FirstDetailOwed;
         rung.DemandPixel = planned.DemandPixel;
         rung.DemandedTier = planned.DemandedTier;
         return rung;
     }
+
     // What keeps a ladder bake's ladders from full, as its latest tier decision found it (FillLadders): the rungs in
     // flight, the ladders with a rung still to bake, the groups not yet drawing their own tier (still landing, or a
     // replacement or first detail standing in their place), and the first group that holds, by its state.
@@ -434,7 +438,6 @@ public sealed partial class SdfMeshPathBake {
         }
         foreach (var geometry in (moved ?? [])) { _ = m_readerMisses.Remove(key: geometry); }
     }
-
     // Starts, for each geometry a done group draws, the next rung of its ladder the store lacks, coarsest first, at most
     // SdfMeshTier.MaxInFlight at once, and answers what still holds the ladders. A rung bakes in its group's place as a
     // tier's replacement does, drawing the group's mesh meanwhile, and gives the place back when it is done
@@ -450,7 +453,7 @@ public sealed partial class SdfMeshPathBake {
 
             // Live geometry takes another shape at each step of its input, so its other rungs are no later boot's to find.
             // A rung being filled stands in its group's place and is counted among the fills.
-            if (group.Retired || group.Live || group.Fill || Selection is not null) { continue; }
+            if (group.Retired || group.Live || group.Fill || (Selection is not null)) { continue; }
             // A group still landing, or one a replacement stands in for, is walked once it draws its own tier.
             if (!group.Done || group.RetryPending || (group.Replaces is not null) || group.Ahead || group.FirstDetailOwed) {
                 waiting++;
@@ -458,9 +461,10 @@ public sealed partial class SdfMeshPathBake {
                 continue;
             }
             var ladders = group.Generation.Ladders;
-            var key = group.LadderKey ?? group.Sealed;
-            if (!ladders.TryGetValue(key, out var ladder)) { ladders.Add(key, ladder = new Ladder(group.CoarsestTier)); }
-            if (ladder.Next < group.FinestTier || ladder.Filling is not null) { continue; }
+            var key = (group.LadderKey ?? group.Sealed);
+
+            if (!ladders.TryGetValue(key: key, value: out var ladder)) { ladders.Add(key: key, value: ladder = new Ladder(coarsest: group.CoarsestTier)); }
+            if ((ladder.Next < group.FinestTier) || (ladder.Filling is not null)) { continue; }
             if (ladder.WaitsForRoom) {
                 // Even an empty host cannot finish this upgrade under the current profile. Leave it
                 // parked for a profile change. A temporary shortfall still holds the release open.
@@ -477,11 +481,11 @@ public sealed partial class SdfMeshPathBake {
             while (ladder.Next >= group.FinestTier) {
                 var tier = ladder.Next;
 
-                if (ladder.Advance(this, group, group.EmptyResult ? SdfProductOutcome.Empty : SdfProductOutcome.Pending)) { continue; }
-                if (ladder.Failure is not null || RungOf(group, tier) is not { } rung) {
-                    if (ladder.Failure is null) { ladder.Miss(group, "no plan"); }
+                if (ladder.Advance(bake: this, group: group, outcome: (group.EmptyResult ? SdfProductOutcome.Empty : SdfProductOutcome.Pending))) { continue; }
+                if ((ladder.Failure is not null) || (RungOf(group: group, tier: tier) is not { } rung)) {
+                    if (ladder.Failure is null) { ladder.Miss(group: group, reason: "no plan"); }
                     owed++;
-                    first ??= ladder.Failure ?? group.State();
+                    first ??= (ladder.Failure ?? group.State());
                     break;
                 }
                 rung.Filling = ladder;
@@ -494,25 +498,27 @@ public sealed partial class SdfMeshPathBake {
         }
         return new LadderHold(First: first, InFlight: fills, Owed: owed, Waiting: waiting);
     }
-
     private void WriteFill(Group group, SdfMeshStore disk, SdfMesh mesh, int[] materials) {
         if (!group.QueueWork()) { mesh.Release(); return; }
         group.Contouring = true;
-        var peak = group.Memory.Bytes + SdfMeshStoreCodec.PayloadSize(mesh, exact: false).Peak;
-        EnqueueStage(group, urgent: true, admission: new JobAdmission(group.Memory, peak), dropped: () => mesh.Release(), work: () => {
+        var peak = (group.Memory.Bytes + SdfMeshStoreCodec.PayloadSize(mesh, exact: false).Peak);
+
+        EnqueueStage(group, urgent: true, admission: new JobAdmission(memory: group.Memory, peak: peak), dropped: () => mesh.Release(), work: () => {
             var written = false;
             var lost = false;
             var deferred = false;
 
             try {
-                if (!group.Retired && StageCodeCurrent(group)) {
+                if (!group.Retired && StageCodeCurrent(group: group)) {
                     // The library claim keeps the payload alive but its planes may have gone
                     // idle since the take. Restore and pin them before opening a new entry.
                     using var held = mesh.Hold();
+
                     lost = mesh.Lost;
-                    deferred = !held.Readable && !lost;
+                    deferred = (!held.Readable && !lost);
                     if (held.Readable) {
-                        var key = group.Dynamic ? SdfMeshLibrary.FormGeometry(group.Form) : group.Sealed;
+                        var key = (group.Dynamic ? SdfMeshLibrary.FormGeometry(form: group.Form) : group.Sealed);
+
                         written = disk.Write(group.Identity, key, mesh, materials, workspace: group.Memory);
                     }
                 }
@@ -524,13 +530,12 @@ public sealed partial class SdfMeshPathBake {
             Publish(group: group, site: SdfMeshBakeReport.Gate.Land, apply: () => {
                 try {
                     group.Contouring = false;
-                    if (GroupList.Holds(group)) {
+                    if (GroupList.Holds(group: group)) {
                         // A failed restore invalidated the library take. Start as a miss, just
                         // as if it had failed before StartReplacement took the mesh.
                         if (deferred) { WriteFill(group, disk, mesh.Acquire(), materials); return; }
-                        if (lost) { CountStarted(Start(group)); return; }
-                        if (!group.Fill) { CompleteDraw(group, SdfProductOutcome.Ready, mesh.Acquire(), numbering: new SdfMeshNumbering(materials, Closed: false)); }
-                        else { CompleteDraw(group, written ? SdfProductOutcome.Ready : SdfProductOutcome.Failed, reason: written ? null : "store write failed"); }
+                        if (lost) { CountStarted(how: Start(group: group)); return; }
+                        if (!group.Fill) { CompleteDraw(group, SdfProductOutcome.Ready, mesh.Acquire(), numbering: new SdfMeshNumbering(materials, Closed: false)); } else { CompleteDraw(group, (written ? SdfProductOutcome.Ready : SdfProductOutcome.Failed), reason: (written ? null : "store write failed")); }
                     }
                 } finally {
                     mesh.Release();
@@ -541,16 +546,17 @@ public sealed partial class SdfMeshPathBake {
     // A completed worker may have failed or released its product without a store entry.
     private void FinishFill(Group fill, Group replaced, int index) {
         var ladder = fill.Filling!;
+
         fill.LeaveLadder();
-        if (fill.Generation == m_generation && fill.Tier == ladder.Next) {
-            if (ladder.Advance(this, fill, fill.CpuOutcome)) {
+        if ((fill.Generation == m_generation) && (fill.Tier == ladder.Next)) {
+            if (ladder.Advance(bake: this, group: fill, outcome: fill.CpuOutcome)) {
                 Library.Cache.Count(kind: SdfMeshCache.RungsFilled);
             } else if (fill.Room.Refused) {
                 // A rung the host refused room for is no attempt: the ladder holds it until the room returns.
                 ladder.AwaitRoom();
                 AwaitRoom(holder: replaced, ladder: ladder, room: fill.Room, resume: RoomResume.Ladder);
             } else {
-                ladder.Miss(fill, fill.Outcome ?? $"{fill.CpuOutcome} without a stored result");
+                ladder.Miss(group: fill, reason: (fill.Outcome ?? $"{fill.CpuOutcome} without a stored result"));
             }
         }
         GiveBack(index: index, replaced: replaced, replacement: fill);

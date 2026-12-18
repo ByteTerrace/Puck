@@ -60,7 +60,7 @@ public static class SetupInstall {
     public static StubConfiguration? ReadConfiguration(string installRoot) {
         try {
             return StubConfiguration.Load(installRoot: installRoot);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException)) {
             return null;
         }
     }
@@ -106,7 +106,7 @@ public static class SetupInstall {
 
             try {
                 image = ((process.Id == Environment.ProcessId) ? null : process.MainModule?.FileName);
-            } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException) {
+            } catch (Exception exception) when ((exception is System.ComponentModel.Win32Exception or InvalidOperationException or NotSupportedException)) {
                 image = null;
             }
             if ((image is not null) && image.StartsWith(comparisonType: (OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal), value: root)) { running.Add(item: process); } else { process.Dispose(); }
@@ -123,7 +123,7 @@ public static class SetupInstall {
                 try {
                     if (OperatingSystem.IsWindows() || !process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 10))) { process.Kill(entireProcessTree: true); }
                     _ = process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 10));
-                } catch (Exception exception) when (exception is System.ComponentModel.Win32Exception or InvalidOperationException) {
+                } catch (Exception exception) when ((exception is System.ComponentModel.Win32Exception or InvalidOperationException)) {
                     // It ended meanwhile.
                 }
             }

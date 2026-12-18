@@ -60,7 +60,7 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
         var store = new ContentAddressedStore(m_root);
         var directory = Path.GetFullPath(path: input);
         var paths = Directory.EnumerateFiles(path: directory, searchOption: SearchOption.AllDirectories, searchPattern: "*")
-            .Where(predicate: path => include?.Invoke(arg: Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: directory)) ?? true)
+            .Where(predicate: path => (include?.Invoke(arg: Puck.Abstractions.PuckPaths.Relative(path: path, relativeTo: directory)) ?? true))
             .ToArray();
         var files = new ReleasePayloadFile[paths.Length];
 
@@ -70,11 +70,12 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
             fromInclusive: 0, parallelOptions: new ParallelOptions { MaxDegreeOfParallelism = (pack ? Math.Max(val1: 1, val2: (Environment.ProcessorCount / 2)) : 1) }, toExclusive: paths.Length);
         return new ReleasePayload(Files: files, Rid: rid);
     }
+
     private static ReleasePayloadFile Store(ContentAddressedStore store, string path, string relative, bool pack) {
         var bytes = File.ReadAllBytes(path: path);
         var executable = ReleaseFileMode.IsExecutable(content: bytes, path: path);
 
-        if (pack && (bytes.LongLength >= SmallestPacked) && !relative.StartsWith(value: $"{PlayerBuildLayout.LauncherDirectoryName}/", comparisonType: StringComparison.Ordinal)) {
+        if (pack && (bytes.LongLength >= SmallestPacked) && !relative.StartsWith(comparisonType: StringComparison.Ordinal, value: $"{PlayerBuildLayout.LauncherDirectoryName}/")) {
             var packed = ReleasePacking.Pack(content: bytes);
 
             if (packed.LongLength <= (bytes.LongLength * WorthPacking)) {
@@ -83,6 +84,7 @@ public sealed class DirectoryReleaseSource(string root) : IReleaseSource {
         }
         return new ReleasePayloadFile(Executable: executable, Hash: store.Put(content: bytes).ToString(), Path: relative, Size: bytes.LongLength);
     }
+
     /// <inheritdoc/>
     public async Task<bool> TryGetFileAsync(ContentPin pin, Stream destination, long length, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(argument: destination);
