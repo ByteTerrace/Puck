@@ -1080,8 +1080,10 @@ internal static class SdfMeshBakeReport {
     /// <param name="peak">The refinement's peak bytes.</param>
     /// <param name="waiting">The refinements queued, every bake's.</param>
     /// <param name="refining">The refinements holding their peak, every bake's.</param>
-    public static void RefinementDeferred(MemoryAccount account, string residency, int selector, long peak, int waiting, int refining) {
-        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] refinement deferred residency={residency} group={selector} peak={peak} waiting={waiting} refining={refining} {AuthoringRoom(account: account)}"); }
+    /// <param name="held">The bytes the group holds while it waits.</param>
+    /// <param name="claim">The workspace peak the group's attempt claimed for its rung's earlier refusal, or zero.</param>
+    public static void RefinementDeferred(MemoryAccount account, string residency, int selector, long peak, int waiting, int refining, long held = 0L, long claim = 0L) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] refinement deferred residency={residency} group={selector} peak={peak} held={held} claim={claim} waiting={waiting} refining={refining} {AuthoringRoom(account: account)}"); }
     }
     /// <summary>Writes the line for a group whose copy into the mesh library (its published mesh, or its renumbered take
     /// of its leader's) the host memory account refused; it waits where it stands until the group can reserve the copy's
