@@ -12,6 +12,20 @@ public sealed class CompileClosures {
     // A MetadataReference reads its assembly's metadata once and is safe to share between compilations, and sibling
     // projects overlap almost entirely in framework and package assemblies, so each path is read once for the run.
     private readonly Dictionary<string, MetadataReference> m_metadata = new(comparer: StringComparer.OrdinalIgnoreCase);
+    private readonly Dictionary<string, CompileClosure> m_tasks = new(comparer: StringComparer.OrdinalIgnoreCase);
+
+    internal CompileClosure? BuildTask(string directory) {
+        var project = Path.Combine(path1: directory, path2: "PuckBuildTasks.targets");
+
+        if (!File.Exists(path: project)) { return null; }
+        if (!m_tasks.TryGetValue(key: project, value: out var closure)) {
+            closure = CompileClosure.EvaluateBuildTask(project: project);
+            if (closure.Refusal is not null) { throw new InvalidOperationException(message: $"{project}: {closure.Refusal}"); }
+            m_tasks.Add(key: project, value: closure);
+        }
+
+        return closure;
+    }
 
     // The closure's assemblies as compilation references.
     public IEnumerable<MetadataReference> MetadataReferences(CompileClosure closure) {
