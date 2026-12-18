@@ -28,3 +28,5 @@ that drops the workaround deletes the page.
 | [NVIDIA's Vulkan driver mishandles signed remainder, `[noinline]` calls and indexed local arrays](nvidia-vulkan-spirv-defects.md) | NVIDIA Vulkan driver | Not filed yet |
 | [NVIDIA's Turing compiler miscompiles a tile fill behind a short-circuit branch](nvidia-turing-resolve-fill.md) | NVIDIA Direct3D 12 on Turing | Not filed yet |
 | [NVIDIA's Direct3D 12 driver stops the queue when a closed command list is submitted again](nvidia-d3d12-resubmitted-list.md) | NVIDIA Direct3D 12 driver | Not filed yet |
+| [MangoHud's logger thread outlives its unloaded layer](mangohud-logger-thread-unload.md) | MangoHud Vulkan layer | Not filed yet |
+| [GPU-assisted validation reports a race between two workgroups' shared memory](vvl-gpuav-shared-memory-false-race.md) | Khronos validation layer | Not filed yet |

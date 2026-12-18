@@ -46,15 +46,19 @@ void CSMain(uint3 id : SV_DispatchThreadID, uint3 group : SV_GroupID, uint lane 
     }
     GroupMemoryBarrierWithGroupSync();
 
-    bool near = ((sdfReflectTileSurvey & SdfReflectTileNear) != 0u);
+    // Every lane reads the neighbourhood's bits before any lane adds its own: a plain read and another lane's atomic on
+    // one word with no barrier between them is a data race, whatever bits each touches.
+    uint neighbourhood = sdfReflectTileSurvey;
+    bool near = ((neighbourhood & SdfReflectTileNear) != 0u);
+    bool shades = ((neighbourhood & SdfReflectTileShades) != 0u);
 
+    GroupMemoryBarrierWithGroupSync();
     if (near && inside && sdfReflectMayReflect(worldVisibilityRecord(id.xy, viewIndex))) {
         InterlockedOr(sdfReflectTileSurvey, SdfReflectTileAny);
     }
     GroupMemoryBarrierWithGroupSync();
 
     bool traced = ((sdfReflectTileSurvey & SdfReflectTileAny) != 0u);
-    bool shades = ((sdfReflectTileSurvey & SdfReflectTileShades) != 0u);
     bool answered = (traced && shades);
     uint tile = sdfShadeTileOf(group.xy * SDF_VISIBILITY_GROUP_EDGE);
 
