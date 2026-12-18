@@ -1,7 +1,10 @@
 using System.Security.Cryptography;
 using System.Text;
+using Puck.Formats;
 
 namespace Puck.Crypto;
+
+public enum SignatureStatus { Invalid, NonCanonical, Valid }
 
 /// <summary>
 /// The signer and node key (spec/release.md §2, spec/input.md §1): draft-ietf-lamps-pq-composite-sigs-15's
@@ -34,20 +37,25 @@ public static class MlDsa87EcdsaP384 {
     /// <summary>Composite-ML-DSA.Sign (§3.2), with an empty application context.</summary>
     public static byte[] Sign(ReadOnlySpan<byte> secretKey, ReadOnlySpan<byte> message) {
         using var key = CompositeMLDsa.ImportCompositeMLDsaPrivateKey(Algorithm, secretKey);
-        var signature = new byte[MlDsaSignatureSize + 104];
-        return signature[..key.SignData(message, signature, [])];
+        var signature = new byte[MlDsaSignatureSize + P384Signature.ProviderMax];
+        int length = key.SignData(message, signature, []);
+        int der = P384Signature.Normalize(signature.AsSpan(MlDsaSignatureSize, length - MlDsaSignatureSize));
+        return signature[..(MlDsaSignatureSize + der)];
     }
 
-    /// <summary>Composite-ML-DSA.Verify (§3.3): true only if both halves verify; false for anything malformed.</summary>
-    public static bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> context = default) {
-        if (publicKey.Length != PublicKeySize || signature.Length <= MlDsaSignatureSize || context.Length > 255) {
-            return false;
+    /// <summary>Puck accepts only canonical encodings and the empty application context.</summary>
+    public static SignatureStatus Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> context = default) {
+        if (!Schemes.IsSignature(Schemes.Signer, signature)) {
+            return SignatureStatus.NonCanonical;
+        }
+        if (publicKey.Length != PublicKeySize || !context.IsEmpty) {
+            return SignatureStatus.Invalid;
         }
         try {
             using var key = CompositeMLDsa.ImportCompositeMLDsaPublicKey(Algorithm, publicKey);
-            return key.VerifyData(message, signature, context);
+            return key.VerifyData(message, signature, []) ? SignatureStatus.Valid : SignatureStatus.Invalid;
         } catch (CryptographicException) {
-            return false;
+            return SignatureStatus.Invalid;
         }
     }
 }
@@ -89,13 +97,17 @@ public static class SlhDsa256sEcdsaP384 {
         return [.. slh, .. EcdsaP384.Sign(secretKey[SlhDsaSha2256s.SecretKeySize..], m)];
     }
 
-    public static bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> context = default) {
-        if (publicKey.Length != PublicKeySize || signature.Length <= SlhDsaSignatureSize || context.Length > 255) {
-            return false;
+    public static SignatureStatus Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> context = default) {
+        if (!Schemes.IsSignature(Schemes.Root, signature)) {
+            return SignatureStatus.NonCanonical;
         }
-        var m = Representative(message, context);
-        return SlhDsaSha2256s.Verify(publicKey[..SlhDsaSha2256s.PublicKeySize], m, Encoding.ASCII.GetBytes(Label), signature[..SlhDsaSignatureSize])
-            && EcdsaP384.Verify(publicKey[SlhDsaSha2256s.PublicKeySize..], m, signature[SlhDsaSignatureSize..]);
+        if (publicKey.Length != PublicKeySize || !context.IsEmpty) {
+            return SignatureStatus.Invalid;
+        }
+        var m = Representative(message, []);
+        return EcdsaP384.Verify(publicKey[SlhDsaSha2256s.PublicKeySize..], m, signature[SlhDsaSignatureSize..])
+            && SlhDsaSha2256s.Verify(publicKey[..SlhDsaSha2256s.PublicKeySize], m, Encoding.ASCII.GetBytes(Label), signature[..SlhDsaSignatureSize])
+            ? SignatureStatus.Valid : SignatureStatus.Invalid;
     }
 
     static void Check(ReadOnlySpan<byte> secretKey) {

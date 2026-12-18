@@ -1,4 +1,5 @@
 using System.Security.Cryptography;
+using Puck.Formats;
 
 namespace Puck.Crypto;
 
@@ -6,7 +7,7 @@ namespace Puck.Crypto;
 /// ECDSA over P-384 with SHA-384 (FIPS 186-5, ecdsa-with-SHA384): the traditional half of both composites. It is .NET's
 /// ECDsa (Windows CNG; OpenSSL on Linux). Encodings are draft-ietf-lamps-pq-composite-sigs-15 §4's: the public key an
 /// uncompressed X9.62 point (97 bytes), the private key an RFC 5915 ECPrivateKey with the curve's OID and no publicKey
-/// field (64 bytes), a signature a DER Ecdsa-Sig-Value (RFC 3279 §2.2.3, 8 to 104 bytes).
+/// field (64 bytes), a signature a low-S DER Ecdsa-Sig-Value (RFC 3279 §2.2.3, 8 to 103 bytes).
 /// </summary>
 public static class EcdsaP384 {
     public const int PublicKeySize = 97;
@@ -36,10 +37,12 @@ public static class EcdsaP384 {
 
     public static byte[] Sign(ReadOnlySpan<byte> secretKey, ReadOnlySpan<byte> message) {
         using var key = Import(secretKey);
-        return key.SignData(message, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
+        var der = key.SignData(message, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
+        return der[..P384Signature.Normalize(der)];
     }
 
-    public static bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature) {
+    // The composite checks the DER and low S before either half.
+    internal static bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature) {
         if (publicKey.Length != PublicKeySize || publicKey[0] != 0x04) {
             return false;
         }

@@ -141,7 +141,8 @@ public static partial class VectorFiles {
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };
         yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
         yield return Bad("refuse-scheme", m1.Replace($"signature {Schemes.Signer} ", "signature ed25519 "), "manifest", "REL18", "a manifest signed with a scheme v1 does not use there");
-        yield return Bad("refuse-signature-size", m1[..^3] + "\n", "manifest", "REL03", "an ML-DSA-87 signature one byte short");
+        var shortHalf = Releases.First.Signature[..(2 * (Schemes.SignerPqBytes - 1))];
+        yield return Bad("refuse-signature-size", (Releases.First with { Signature = shortHalf }).Text, "manifest", "REL03", "an ML-DSA-87 signature one byte short");
     }
 }
 

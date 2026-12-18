@@ -69,6 +69,10 @@ signature   = str scheme ‖ u32 n ‖ n bytes        mldsa87-ecdsa-p384-sha512 
 checkpoint  = tag("puck.checkpoint.v1") ‖ world[32] ‖ u32 epoch ‖ u64 tick ‖ chain[32] ‖ plan[32] ‖ state[32] ‖ snapshot[32]
 ```
 
+All signed leases, prepares and reports use the [release signature rules](release.md), including the empty
+application context and a single minimal DER P-384 signature with low S. Check the encoding before verifying either
+half (`INP19`). Re-encoding on receipt would change a lease's name or a record's bytes.
+
 - The **lease** at epoch 0 is signed by the owner, with `from tick = 1`, checkpoint and previous lease zero. Epoch
   `e + 1` is signed by the holder of epoch `e`. `signer` names the signing key as a NodeId does (the owner's: the
   SHA-256 of the root's public key, `spec/release.md` §2), and the signature, in that key's composite scheme (the root's
@@ -214,6 +218,7 @@ so replacement characters cannot change the bytes being verified (`INP12`).
 | `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
 | `INP17` | `the {record}'s signature is '{got}' with {n} bytes, but a {record} is signed with {expected} (its fixed half, then a DER ECDSA signature); sign it with the scheme spec/input.md names` |
 | `INP18` | `the signature does not verify under the named key. Check the signer and fetch the record again` |
+| `INP19` | `the ECDSA half must be one minimal DER P-384 signature with low S. Fetch the canonical signed bytes` |
 
 ## Vectors
 

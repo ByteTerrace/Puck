@@ -15,7 +15,7 @@ ECDSA), public key 161 bytes, signature 29,792 bytes then a DER ECDSA signature;
 leases, rarely. Both follow draft-15 §2.2 to §4: each half signs M' = Prefix ‖ Label ‖ len(ctx) ‖ ctx ‖ SHA-512(M), the
 post-quantum half with the label as its own FIPS 204 or FIPS 205 context, ECDSA with SHA-384; the context is empty here;
 signing is hedged. A signature is the post-quantum half, fixed in size, then one canonical DER Ecdsa-Sig-Value (RFC 3279
-§2.2.3) of 8 to 104 bytes. In `bootstrap/Crypto`, the signer's composite is .NET's `CompositeMLDsa`, checked against
+§2.2.3) of 8 to 103 bytes with low S. In `bootstrap/Crypto`, the signer's composite is .NET's `CompositeMLDsa`, checked against
 draft-15's own vector; SLH-DSA-SHA2-256s is written in C# from FIPS 205 (.NET's `SlhDsa` has no Windows provider),
 checked against NIST's ACVP vectors and OpenSSL 3.5; ECDSA P-384 is .NET's `ECDsa` (`spec/vectors/composite`,
 `ml-dsa-87`, `slh-dsa-sha2-256s`); the stub's verifier in the language is checked against the same. Measured on the
@@ -24,6 +24,20 @@ signature in 1.95 s, verified in 3.4 ms. Names are SHA-256 (FIPS 180-4) of the e
 (the attack on A 7); a key's name is the SHA-256 of its public key, both halves. Considered and not used: minisign and
 signify (signature files with no certificate chain, which the per-machine signers need), and OCI's distribution
 manifests (JSON, which the stub would have to parse).
+
+**One encoding per signature.** Puck narrows [draft-15](https://www.ietf.org/archive/id/draft-ietf-lamps-pq-composite-sigs-15.html)
+for manifests, certificates, build associations, leases, prepares and reports. Names cover signatures and some records
+are compared byte for byte. ECDSA accepts both `(r, s)` and `(r, n − s)`. Accepting both would give a signed head two
+names and break its successor's parent link (`REL15`). This rule preserves a single encoding for the pair. A fresh
+hedged signature of the same input can still differ.
+
+For the P-384 subgroup order `n` ([RFC 5903 §3.2](https://www.rfc-editor.org/rfc/rfc5903#section-3.2)), signers
+write `min(s, n − s)` after signing (the [LOW_S convention](https://bips.dev/146/) applied to P-384).
+Before checking either half, readers and verifiers require exactly one DER sequence of two minimally encoded
+integers ([RFC 3279 §2.2.3](https://www.rfc-editor.org/rfc/rfc3279#section-2.2.3)), `1 ≤ r < n` and
+`1 ≤ s ≤ floor(n/2)`, with no trailing bytes. Refuse a noncanonical ECDSA half (`REL19`, or `INP19` for input
+records). Never normalize on receipt. Both original Appendix E examples have high S. The laws check the original
+bytes with the draft provider, then check Puck's low-S and empty-context requirements separately.
 
 ## 1. The manifest
 
@@ -71,7 +85,7 @@ root it carries (the attack on C 7).
 A node holds the last verified manifest's name and sequence in its install record (§4). It accepts a fetched head `H`
 only if, in order:
 
-1. `H` parses canonically (`REL01`–`REL09`).
+1. `H` parses canonically (`REL01`–`REL09`, `REL18`, `REL19`).
 2. The certificate `H.signer` names verifies under the stub's root, lists `H.channel`, and has not expired
    (`REL11`–`REL13`); `H.signature` verifies under its key (`REL14`).
 3. `H.sequence > last`, and either `H.sequence = last + 1` with `H.parent = last's name`, or the node walks `parent`
@@ -125,7 +139,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 |---|---|
 | `REL01` | `{kind} line {n} is '{line}' but must be '{expected}'; write the {kind} as spec/release.md shows` |
 | `REL02` | `{kind} ends without its {field} line; add it` |
-| `REL03` | `'{text}' is not 64 lowercase hex digits; write the SHA-256 as 64 characters 0-9a-f`, for a key `'{text}' is not {n} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex`, or for a signature `'{text}' is not a {scheme} signature ({bytes} bytes, then a DER ECDSA signature of 8 to 104 bytes) in lowercase hex; write it as hex` |
+| `REL03` | `'{text}' is not 64 lowercase hex digits; write the SHA-256 as 64 characters 0-9a-f`, for a key `'{text}' is not {n} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex`, or for a signature `'{text}' is not a {scheme} signature ({bytes} bytes, then a DER ECDSA signature) in lowercase hex; write it as hex` |
 | `REL04` | `'{text}' is not a decimal without leading zeros; write the number plainly` |
 | `REL05` | `channel name '{name}' is not 1 to 32 of a-z, 0-9 and -; rename the channel` |
 | `REL06` | `{lines} are not sorted or repeat '{key}'; sort them and list each once` |
@@ -140,6 +154,7 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
 | `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
 | `REL18` | `{line} names the scheme '{got}', but v1 uses '{expected}' there; write the scheme spec/release.md names` |
+| `REL19` | `the ECDSA half must be one minimal DER P-384 signature with low S. Fetch the canonical signed bytes` |
 
 ## Vectors
 

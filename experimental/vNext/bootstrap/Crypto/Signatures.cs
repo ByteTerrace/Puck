@@ -64,10 +64,10 @@ public static class Signatures {
 
     /// <summary>Checks the key's name and its signature over a lease or prepare body (spec/input.md §4, §6; INP18).</summary>
     public static void VerifyRecord(ReadOnlySpan<byte> body, TaggedSignature signature, Digest signer, ReadOnlySpan<byte> publicKey) =>
-        InputSigned(Digest.Of(publicKey) == signer && signature.Scheme switch {
+        InputSigned(Digest.Of(publicKey) != signer ? SignatureStatus.Invalid : signature.Scheme switch {
             Schemes.Signer => MlDsa87EcdsaP384.Verify(publicKey, body, signature.Bytes),
             Schemes.Root => SlhDsa256sEcdsaP384.Verify(publicKey, body, signature.Bytes),
-            _ => false,
+            _ => SignatureStatus.Invalid,
         });
 
     /// <summary>A report with its node's signature over its signing input (spec/input.md §6).</summary>
@@ -75,13 +75,17 @@ public static class Signatures {
 
     /// <summary>Checks the report under the public key its node line names.</summary>
     public static void Verify(Report report, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKey) =>
-        InputSigned(Digest.Of(publicKey) == report.Node && MlDsa87EcdsaP384.Verify(publicKey, Ascii(report.SigningInput()), signature));
+        InputSigned(Digest.Of(publicKey) != report.Node ? SignatureStatus.Invalid : MlDsa87EcdsaP384.Verify(publicKey, Ascii(report.SigningInput()), signature));
 
-    static void InputSigned(bool verified) =>
-        Require.That(verified, "INP18", "the signature does not verify under the named key. Check the signer and fetch the record again");
+    static void InputSigned(SignatureStatus status) {
+        Require.That(status != SignatureStatus.NonCanonical, "INP19", P384Signature.RefusalText);
+        Require.That(status == SignatureStatus.Valid, "INP18", "the signature does not verify under the named key. Check the signer and fetch the record again");
+    }
 
-    static void Signed(string kind, bool verified, string key) =>
-        Require.That(verified, "REL14", $"the {kind}'s signature does not verify under the {key}; it was altered or signed by another key, so fetch it again");
+    static void Signed(string kind, SignatureStatus status, string key) {
+        Require.That(status != SignatureStatus.NonCanonical, "REL19", P384Signature.RefusalText);
+        Require.That(status == SignatureStatus.Valid, "REL14", $"the {kind}'s signature does not verify under the {key}; it was altered or signed by another key, so fetch it again");
+    }
 
     static byte[] Ascii(string text) => Encoding.ASCII.GetBytes(text);
 

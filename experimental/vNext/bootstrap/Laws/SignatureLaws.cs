@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Puck.Crypto;
+using Puck.Formats;
 
 namespace Puck.Laws;
 
@@ -39,12 +40,12 @@ public static class SignatureLaws {
             var composite = dir == "composite" ? Path.GetFileNameWithoutExtension(file) : "";
             var got = (dir == "composite" ? composite : dir, a[0], b.Length) switch {
                 ("mldsa87-ecdsa-p384", "public", 1) => Convert.ToHexStringLower(MlDsa87EcdsaP384.PublicKey(b[0])),
-                ("mldsa87-ecdsa-p384", "verify", 4) => MlDsa87EcdsaP384.Verify(b[0], b[1], b[3], b[2]) ? "ok" : "bad",
-                ("mldsa87-ecdsa-p384", "sign", 3) => MlDsa87EcdsaP384.Verify(b[1], b[2], MlDsa87EcdsaP384.Sign(b[0], b[2])) ? "verifies" : "does not verify",
+                ("mldsa87-ecdsa-p384", "verify", 4) => DraftVerify(b[0], b[1], b[3], b[2]) ? "ok" : "bad",
+                ("mldsa87-ecdsa-p384", "sign", 3) => MlDsa87EcdsaP384.Verify(b[1], b[2], MlDsa87EcdsaP384.Sign(b[0], b[2])) == SignatureStatus.Valid ? "verifies" : "does not verify",
                 ("slhdsa256s-ecdsa-p384", "public", 1) => Convert.ToHexStringLower(SlhDsa256sEcdsaP384.PublicKey(b[0])),
                 ("slhdsa256s-ecdsa-p384", "representative", 2) => Convert.ToHexStringLower(SlhDsa256sEcdsaP384.Representative(b[0], b[1])),
-                ("slhdsa256s-ecdsa-p384", "verify", 4) => SlhDsa256sEcdsaP384.Verify(b[0], b[1], b[3], b[2]) ? "ok" : "bad",
-                ("slhdsa256s-ecdsa-p384", "sign", 3) => SlhDsa256sEcdsaP384.Verify(b[1], b[2], SlhDsa256sEcdsaP384.Sign(b[0], b[2])) ? "verifies" : "does not verify",
+                ("slhdsa256s-ecdsa-p384", "verify", 4) => SlhDsa256sEcdsaP384.Verify(b[0], b[1], b[3], b[2]) == SignatureStatus.Valid ? "ok" : "bad",
+                ("slhdsa256s-ecdsa-p384", "sign", 3) => SlhDsa256sEcdsaP384.Verify(b[1], b[2], SlhDsa256sEcdsaP384.Sign(b[0], b[2])) == SignatureStatus.Valid ? "verifies" : "does not verify",
                 ("ml-dsa-87", "keygen", 1) => Pair(MlDsaKeys(b[0])),
                 ("ml-dsa-87", "verify", 4) => MlDsaVerify(b[0], b[1], b[3], b[2]) ? "ok" : "bad",
                 ("ml-dsa-87", "sign", 4) => MlDsaVerify(b[1], b[2], MlDsaSign(b[0], b[2], b[3]), b[3]) ? "verifies" : "does not verify",
@@ -62,6 +63,23 @@ public static class SignatureLaws {
         }
         Assert.True(cases > 0, $"{file} holds no case");
     }
+
+    // Appendix E includes two high-S signatures, one with an application context. Preserve the draft bytes
+    // and check them with the provider. Then require Puck's narrower profile on the very same messages.
+#pragma warning disable SYSLIB5006
+    static bool DraftVerify(byte[] pk, byte[] message, byte[] signature, byte[] context) {
+        using var key = CompositeMLDsa.ImportCompositeMLDsaPublicKey(CompositeMLDsaAlgorithm.MLDsa87WithECDsaP384, pk);
+        bool ok = key.VerifyData(message, signature, context);
+        if (ok) {
+            Assert.Equal(SignatureStatus.NonCanonical, MlDsa87EcdsaP384.Verify(pk, message, signature, context), "draft high S");
+            int pq = Schemes.SignerPqBytes;
+            int n = P384Signature.Normalize(signature.AsSpan(pq));
+            var expected = context.Length == 0 ? SignatureStatus.Valid : SignatureStatus.Invalid;
+            Assert.Equal(expected, MlDsa87EcdsaP384.Verify(pk, message, signature.AsSpan(0, pq + n), context), "draft low S");
+        }
+        return ok;
+    }
+#pragma warning restore SYSLIB5006
 
     static byte[] Bytes(string hex) => hex == "-" ? [] : Convert.FromHexString(hex);
 

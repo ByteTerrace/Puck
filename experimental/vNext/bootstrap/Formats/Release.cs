@@ -44,12 +44,13 @@ static partial class Lines {
         return hex;
     }
 
-    /// <summary>A signature line's two fields: the scheme (REL18), then the signature's hex in the scheme's shape (REL03).</summary>
+    /// <summary>A signature line's two fields: the scheme (REL18), then the signature's hex (REL03) and canonical ECDSA half (REL19).</summary>
     public static string Signed(string[] fields, string scheme, string what) {
         Require.That(fields[0] == scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses '{scheme}' there; write the scheme spec/release.md names");
         var hex = fields[1];
-        Require.That(hex.Length % 2 == 0 && Hex.IsLower(hex) && Schemes.IsSignature(scheme, Convert.FromHexString(hex)), "REL03",
-            $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not a {scheme} signature ({Schemes.PqBytes(scheme)} bytes, then a DER ECDSA signature of {Schemes.EcdsaMin} to {Schemes.EcdsaMax} bytes) in lowercase hex; write it as hex");
+        Require.That(hex.Length % 2 == 0 && hex.Length > 2 * Schemes.PqBytes(scheme) && Hex.IsLower(hex), "REL03",
+            $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not a {scheme} signature ({Schemes.PqBytes(scheme)} bytes, then a DER ECDSA signature) in lowercase hex; write it as hex");
+        Schemes.RequireCanonical(scheme, Convert.FromHexString(hex), "REL19");
         return hex;
     }
 
@@ -87,7 +88,7 @@ static partial class Lines {
 /// The signature schemes (spec/release.md): composites at NIST category 5, each valid only if both halves verify. Signers
 /// and nodes are draft-ietf-lamps-pq-composite-sigs-15's id-MLDSA87-ECDSA-P384-SHA512; the owner's root is SLH-DSA-SHA2-256s
 /// with ECDSA P-384 in the same construction. A signature is the post-quantum half, fixed in size, then one canonical DER
-/// Ecdsa-Sig-Value (RFC 3279 §2.2.3) of 8 to 104 bytes; each signed text names its scheme.
+/// Ecdsa-Sig-Value (RFC 3279 §2.2.3) with low S (8 to 103 bytes); each signed text names its scheme.
 /// </summary>
 public static class Schemes {
     public const string Signer = "mldsa87-ecdsa-p384-sha512";
@@ -96,7 +97,6 @@ public static class Schemes {
     public const string Root = "slhdsa256s-ecdsa-p384-sha512";
     public const int RootKeyBytes = 161;
     public const int RootPqBytes = 29792;
-    public const int EcdsaMin = 8, EcdsaMax = 104;
 
     public static int PqBytes(string scheme) => scheme switch {
         Signer => SignerPqBytes,
@@ -104,39 +104,17 @@ public static class Schemes {
         _ => -1,
     };
 
-    /// <summary>Whether the bytes have the scheme's shape: its post-quantum half, then one canonical DER ECDSA signature.</summary>
     public static bool IsSignature(string scheme, ReadOnlySpan<byte> bytes) {
         var pq = PqBytes(scheme);
-        return pq > 0 && bytes.Length >= pq + EcdsaMin && bytes.Length <= pq + EcdsaMax && IsEcdsaDer(bytes[pq..]);
+        return pq > 0 && bytes.Length > pq && P384Signature.IsCanonical(bytes[pq..]);
     }
 
-    /// <summary>A placeholder for a text not yet signed: zeros, then the DER of r = s = 0 (well formed, never valid).</summary>
-    public static byte[] Unsigned(string scheme) => [.. new byte[PqBytes(scheme)], 0x30, 0x06, 0x02, 0x01, 0x00, 0x02, 0x01, 0x00];
+    internal static void RequireCanonical(string scheme, ReadOnlySpan<byte> bytes, string code) =>
+        Require.That(IsSignature(scheme, bytes), code, P384Signature.RefusalText);
+
+    /// <summary>Placeholder for an unsigned record. The zero post-quantum half cannot verify.</summary>
+    public static byte[] Unsigned(string scheme) => [.. new byte[PqBytes(scheme)], 0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01];
     public static string UnsignedHex(string scheme) => Convert.ToHexStringLower(Unsigned(scheme));
-
-    /// <summary>SEQUENCE { INTEGER r, INTEGER s } in DER: short lengths, each integer non-negative, minimal and at most 49
-    /// bytes (P-384's order is 48 bytes, plus a zero byte before a set high bit), nothing after.</summary>
-    static bool IsEcdsaDer(ReadOnlySpan<byte> d) {
-        if (d.Length < 2 || d[0] != 0x30 || d[1] >= 0x80 || d[1] != d.Length - 2) {
-            return false;
-        }
-        var at = 2;
-        for (var i = 0; i < 2; i++) {
-            if (at + 2 > d.Length || d[at] != 0x02) {
-                return false;
-            }
-            int n = d[at + 1];
-            if (n == 0 || n > 49 || at + 2 + n > d.Length) {
-                return false;
-            }
-            var v = d.Slice(at + 2, n);
-            if ((v[0] & 0x80) != 0 || (n > 1 && v[0] == 0 && (v[1] & 0x80) == 0)) {
-                return false;
-            }
-            at += 2 + n;
-        }
-        return at == d.Length;
-    }
 }
 
 /// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: bootstrap/Crypto checks it.</summary>

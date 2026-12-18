@@ -225,8 +225,9 @@ public sealed record TaggedSignature(string Scheme, byte[] Bytes) {
         var scheme = r.Str("signature scheme", "INP01");
         var n = r.U32("signature length");
         var bytes = r.Bytes((int)Math.Min(n, int.MaxValue), "signature").ToArray();
-        Require.That(schemes.Contains(scheme) && Schemes.IsSignature(scheme, bytes), "INP17",
+        Require.That(schemes.Contains(scheme) && bytes.Length > Schemes.PqBytes(scheme), "INP17",
             $"the {record}'s signature is '{scheme}' with {n} bytes, but a {record} is signed with {string.Join(" or ", schemes)} (its fixed half, then a DER ECDSA signature); sign it with the scheme spec/input.md names");
+        Schemes.RequireCanonical(scheme, bytes, "INP19");
         return new TaggedSignature(scheme, bytes);
     }
 }
@@ -356,9 +357,10 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
             report = new Report(world, node, (uint)epoch, release, plan, false, when == "prepare" ? null : Decimal(when, 7), rest[(space + 1)..]);
         }
         var sig = Line(7, "signature").Split(' ');
-        Require.That(sig.Length == 2 && sig[0] == Schemes.Signer && sig[1].Length % 2 == 0 && Hex.IsLower(sig[1]) && Schemes.IsSignature(Schemes.Signer, Convert.FromHexString(sig[1])), "INP17",
+        Require.That(sig.Length == 2 && sig[0] == Schemes.Signer && sig[1].Length % 2 == 0 && sig[1].Length > 2 * Schemes.SignerPqBytes && Hex.IsLower(sig[1]), "INP17",
             $"the report's signature line is '{(sig.Length > 0 ? sig[0] : "")}' with {(sig.Length == 2 ? sig[1].Length / 2 : 0)} bytes, but a report is signed with {Schemes.Signer} (its fixed half, then a DER ECDSA signature); sign it with the scheme spec/input.md names");
         var signature = Convert.FromHexString(sig[1]);
+        Schemes.RequireCanonical(Schemes.Signer, signature, "INP19");
         Require.That(report.Text(signature) == text, "INP12", "report line 1 is not canonical; write the report as spec/input.md §6 does");
         return (report, signature);
     }
