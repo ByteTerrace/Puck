@@ -9,6 +9,37 @@ namespace Puck.Cli.Format.Tests;
 // Synthetic source files let a reader keep a mapping across a real replacement.
 public sealed class FormatIntegrationTests {
     [Fact]
+    public async Task TheBuildTasksSharedSourcesBindAgainstTheSameFacadesAsCsc() {
+        using var scratch = FormatNamedArgsClosureTests.PinnedScratch(prefix: "puck-format-build-task-");
+        var root = scratch.RootPath;
+        var task = Path.Combine(path1: root, path2: "PuckBuildTasks.targets");
+        var source = Path.Combine(path1: root, path2: "SourceTreeStamp.cs");
+
+        Directory.CreateDirectory(path: Path.Combine(path1: root, path2: ".git"));
+        File.Copy(sourceFileName: RepositoryPaths.Resolve(relativePath: "build/PuckBuildTasks.targets"), destFileName: task);
+        File.WriteAllText(path: Path.Combine(path1: root, path2: "PuckBuildTasks.cs"), contents: "internal class TaskBody {}");
+        File.WriteAllText(path: Path.Combine(path1: root, path2: "ProjectArchitecture.cs"), contents: "internal class Architecture {}");
+        File.WriteAllText(path: source, contents: """
+            internal static class Stamp {
+                internal static string Clean(string text) => text.Trim('"').Substring(1);
+            }
+            """);
+
+        var (code, _, report) = ConsoleCapture.RunSplit(run: () => SuiteRoot.Invoke(args: ["format", source]));
+
+        Assert.True(code == 0, report);
+        var build = await CliProcess.RunAsync(
+            arguments: ["msbuild", task, "-t:PuckCompileBuildTasks", "--disable-build-servers"],
+            cancellationToken: TestContext.Current.CancellationToken,
+            capture: true,
+            fileName: "dotnet",
+            workingDirectory: root
+        );
+
+        Assert.True(build.ExitCode == 0, build.Stdout + build.Stderr);
+        Assert.Contains(actualString: File.ReadAllText(path: source), expectedSubstring: """Trim('"').Substring(startIndex: 1)""");
+    }
+    [Fact]
     public void AnInlineTaskResolvesSdkTasksWithoutExecutingItsBody() {
         using var scratch = new TemporaryDirectory(prefix: "puck-format-inline-task-");
         var source = Path.Combine(path1: scratch.RootPath, path2: "Probe.cs");
