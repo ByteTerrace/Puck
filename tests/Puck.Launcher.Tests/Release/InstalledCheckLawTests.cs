@@ -163,17 +163,8 @@ public sealed class InstalledCheckLawTests {
             sequence: 2, notBefore: (stamp - 60), notAfter: (stamp + 3600));
 
         File.WriteAllBytes(Path.Combine(path1: directory.FullName, path2: ChannelSubscription.ManifestFileName), ReleaseChainFixture.ToWireBytes(manifest: manifest));
-        InstallSeed.Install(install, "1.0.0");
-        new ChannelSubscription(feed, "test", chain.TrustAnchor, Test: true).Write(installRoot: install);
-        File.WriteAllBytes(Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName), SetupInstall.Configure(channel: "test", data: root, installRoot: install, start: SetupArguments.DefaultStart).Serialize());
-        using (var transaction = InstallTransaction.Begin(installRoot: install, cancellationToken: TestContext.Current.CancellationToken, timeout: TimeSpan.FromSeconds(seconds: 60))) {
-            var previous = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: 0, RetainThroughUnixSeconds: (stamp + 3600), Sequence: 1);
-
-            Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(requirement: previous, transaction: transaction));
-        }
-        var version = Path.Combine(path1: install, path2: InstallLayout.VersionsDirectoryName, path3: "1.0.0");
-
-        File.WriteAllText(Path.Combine(path1: version, path2: PlayerBuildLayout.RecordName), """{"complete":true}""");
+        Seed(chain: chain, feed: feed, install: install, shipped: new Dictionary<string, string> { [PlayerBuildLayout.RecordName] = """{"complete":true}""" });
+        File.Delete(path: SetupInstall.StubOf(installRoot: install));
         File.Copy((OperatingSystem.IsWindows() ? Path.Combine(path1: Environment.SystemDirectory, path2: "hostname.exe") : "/bin/true"), SetupInstall.StubOf(installRoot: install));
         var policy = InstallSeed.Policy(installRoot: install);
         var start = new ProcessStartInfo(fileName: "dotnet") {
@@ -211,21 +202,7 @@ public sealed class InstalledCheckLawTests {
             ["cache/meshes/set/shipped.bin"] = "baked",
         };
 
-        foreach (var (path, text) in shipped) {
-            Directory.CreateDirectory(path: Path.GetDirectoryName(path: Path.Combine(path1: version, path2: path))!);
-            File.WriteAllText(Path.Combine(path1: version, path2: path), text);
-        }
-        var chain = new ReleaseChainFixture();
-
-        using (var transaction = InstallTransaction.TryBegin(installRoot: install)!) {
-            Assert.Null(transaction.CommitApply(files: [.. shipped.Values.Select(selector: text => ContentPin.Compute(content: System.Text.Encoding.UTF8.GetBytes(s: text)).ToString())],
-                payloadPin: InstallSeed.Pin(label: "1.0.0"), precedence: ReleaseVersion.TryCompare, record: out _, recovering: false, rid: UpdateService.CurrentRid(), stateGeneration: 1, version: "1.0.0"));
-            Assert.True(condition: transaction.RecordHealthy(version: "1.0.0"));
-            var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
-            var mark = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: 0, RetainThroughUnixSeconds: (stamp + 3600), Sequence: 1);
-
-            Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(requirement: mark, transaction: transaction));
-        }
+        Seed(chain: new ReleaseChainFixture(), feed: Path.Combine(path1: temp.RootPath, path2: "feed"), install: install, shipped: shipped);
         var written = new[] { "cache/shaders/shade-sets.txt", "cache/pipelines/vulkan/device/cache.bin", "cache/compiled-worlds/input.puckb" };
 
         foreach (var path in written) {
@@ -233,9 +210,6 @@ public sealed class InstalledCheckLawTests {
             File.WriteAllText(Path.Combine(path1: version, path2: path), "written by a run");
         }
         File.WriteAllText(Path.Combine(path1: version, path2: "worlds/official/damaged.puckb"), "damaged");
-        new ChannelSubscription(Path.Combine(path1: temp.RootPath, path2: "feed"), "test", chain.TrustAnchor, Test: true).Write(installRoot: install);
-        File.WriteAllBytes(Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName), SetupInstall.Configure(channel: "test", data: temp.RootPath, installRoot: install, start: SetupArguments.DefaultStart).Serialize());
-        File.WriteAllText(SetupInstall.StubOf(installRoot: install), "stub");
         var scratch = Directory.CreateDirectory(path: Path.Combine(path1: temp.RootPath, path2: "scratch")).FullName;
         var copy = CheckInstallation.Copy(source: install, scratch: scratch);
         var folder = copy.Folder(version: "1.0.0");
@@ -248,6 +222,28 @@ public sealed class InstalledCheckLawTests {
             Assert.False(condition: File.Exists(path: Path.Combine(path1: folder, path2: path)), userMessage: $"{path} was copied");
         }
         Assert.Equal(written.Append(element: "worlds/official/damaged.puckb").Order(comparer: StringComparer.Ordinal), copy.LeftOut.Order(comparer: StringComparer.Ordinal));
+    }
+    // Installs version 1.0.0 of a player as the applier does: its files pinned in its install record, the channel's last
+    // sequence marked, a subscription, a stub configuration and a stand-in stub.
+    private static void Seed(ReleaseChainFixture chain, string feed, string install, IReadOnlyDictionary<string, string> shipped) {
+        var version = Path.Combine(path1: install, path2: InstallLayout.VersionsDirectoryName, path3: "1.0.0");
+
+        foreach (var (path, text) in shipped) {
+            Directory.CreateDirectory(path: Path.GetDirectoryName(path: Path.Combine(path1: version, path2: path))!);
+            File.WriteAllText(Path.Combine(path1: version, path2: path), text);
+        }
+        using (var transaction = InstallTransaction.TryBegin(installRoot: install)!) {
+            var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var mark = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: 0, RetainThroughUnixSeconds: (stamp + 3600), Sequence: 1);
+
+            Assert.Null(transaction.CommitApply(files: [.. shipped.Values.Select(selector: text => ContentPin.Compute(content: System.Text.Encoding.UTF8.GetBytes(s: text)).ToString())],
+                payloadPin: InstallSeed.Pin(label: "1.0.0"), precedence: ReleaseVersion.TryCompare, record: out _, recovering: false, rid: UpdateService.CurrentRid(), stateGeneration: 1, version: "1.0.0"));
+            Assert.True(condition: transaction.RecordHealthy(version: "1.0.0"));
+            Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(requirement: mark, transaction: transaction));
+        }
+        new ChannelSubscription(feed, "test", chain.TrustAnchor, Test: true).Write(installRoot: install);
+        File.WriteAllBytes(Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName), SetupInstall.Configure(channel: "test", data: Path.GetDirectoryName(path: install), installRoot: install, start: SetupArguments.DefaultStart).Serialize());
+        File.WriteAllText(SetupInstall.StubOf(installRoot: install), "stub");
     }
     // player.signal routes on the simulation and folds into the next tick; world.view.pointer answers at once from the
     // last composed frame. A read in the same drain as the signal sees the state before it.
