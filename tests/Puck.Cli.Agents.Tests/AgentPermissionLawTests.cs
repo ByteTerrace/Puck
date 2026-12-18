@@ -47,7 +47,7 @@ public sealed class AgentPermissionLawTests {
         checkout.Write(name: ".githooks/commit-msg", text: hook);
         checkout.Write(name: ".githooks/node", text: File.ReadAllText(path: Path.Combine(path1: root!, path2: ".githooks/node")));
         if (!OperatingSystem.IsWindows()) {
-            File.SetUnixFileMode(mode: (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), path: Path.Combine(path1: checkout.Root, path2: ".githooks/commit-msg"));
+            File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, path: Path.Combine(path1: checkout.Root, path2: ".githooks/commit-msg"));
         }
         checkout.Write(name: "file", text: "base");
         var initial = checkout.Commit(message: "base");

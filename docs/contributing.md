@@ -26,7 +26,7 @@ puck setup
 
 [`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does the whole of a checkout's setup:
 
-- **`core.hooksPath`** points at the tracked `.githooks/`. The commit hook requires native `node.exe` on PATH on Windows or `/usr/bin/node` on Linux. It rejects any line beginning with `Co-Authored-By` and a colon or equals sign, ignoring case, indentation and whitespace before the separator. The push hook blocks direct pushes to `main`, force pushes and pushes from linked agent worktrees.
+- **`core.hooksPath`** points at the tracked `.githooks/`. The commit hook requires native `node.exe` on PATH on Windows or `/bin/sh` and `grep` on Linux. It rejects any line beginning with `Co-Authored-By` and a colon or equals sign, ignoring case, indentation and whitespace before the separator. The push hook blocks direct pushes to `main`, force pushes and pushes from linked agent worktrees.
 - **`.agents/skills`** becomes the gitignored link to `.claude/skills`, so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
 - **The repository is [enrolled](reference/world-folder-trust.md#enrolled-checkouts)** for your user account, so an installed engine may build its Rust guests and load its extensions too. Engines built in the repository need no enrolment.
 

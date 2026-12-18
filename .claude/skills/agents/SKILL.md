@@ -213,8 +213,9 @@ After three attempts, or if there is no session to continue, it reports
   worktree. Compare `git rev-parse --absolute-git-dir` with the session's
   writable roots if Git cannot create `index.lock`. A moved tree can keep its
   old registration name. See [machine setup](../../../docs/contributing.md#coding-agent-clis).
-- Use ordinary `git add` and `git commit`. The tracked message hook runs with
-  Node. Keep verification enabled. On Windows the low-integrity sandboxes
+- Use ordinary `git add` and `git commit`. The tracked message hook uses native
+  Node on Windows and `sh` with `grep` on Linux. Keep verification enabled.
+  On Windows the low-integrity sandboxes
   deny MSYS shared object creation and WSL access. Send Linux checks to the
   lead on the Steam Machine. Linked agent worktrees cannot push.
 - Starting runs also needs the shared `.claude/agents` store. Runs acquire no

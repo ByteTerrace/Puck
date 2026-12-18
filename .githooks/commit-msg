@@ -1,6 +1,7 @@
-#!/usr/bin/node
-// Git for Windows resolves the interpreter name on PATH. Both sh and env
-// need MSYS shared objects that the Windows agent sandboxes cannot create.
+#!/bin/sh .githooks/node
+// Linux passes .githooks/node to /bin/sh from the worktree root.
+// Git for Windows takes the name after the last slash in the shebang
+// and runs node.exe on PATH directly, avoiding MSYS sh and env.
 const { readFileSync } = require('node:fs');
 
 // Match a header on any line, including the subject and body. A missing

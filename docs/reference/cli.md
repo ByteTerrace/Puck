@@ -6380,7 +6380,7 @@ configurations remain tracked. It also sets the repository's local
 push to `main`, a force push and `Co-Authored-By` trailers. Git keeps the setting
 in the repository's configuration, which every worktree shares, and each worktree
 resolves the relative path against itself. The commit hook uses native
-`node.exe` on PATH on Windows and `/usr/bin/node` on Linux.
+`node.exe` on PATH on Windows and `/bin/sh` with `grep` on Linux.
 
 It also [enrolls](world-folder-trust.md#enrolled-checkouts) the repository for
 your user account, so any Puck engine you run may build the Rust guests of its

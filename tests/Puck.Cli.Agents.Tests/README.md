@@ -18,7 +18,7 @@ sign-in report. An unreadable defaults file refuses a run that would use it.
 
 `AgentPermissionLawTests` checks Codex launch arguments after a linked
 worktree moves, rejects a copied Git pointer and exercises the tracked
-commit hook through real commits. It needs [Node](../../docs/contributing.md#one-time-checkout-setup).
+commit hook through real commits. See the [hook prerequisites](../../docs/contributing.md#one-time-checkout-setup).
 
 `AgentSupervisorLawTests` runs a fixture executable that never reads its
 large prompt. A virtual clock expires the explicit turn limit or the grace
