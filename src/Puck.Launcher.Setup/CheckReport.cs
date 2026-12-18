@@ -104,13 +104,13 @@ public sealed class StartEvidence(string name) {
     public int? ExitCode { get; set; }
     /// <summary>Gets or sets the cause of interruption.</summary>
     public string? Failure { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore]
     /// <summary>Gets or sets the original host iteration summary.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public string? FrameSummary { get; set; }
-    [System.Text.Json.Serialization.JsonIgnore]
     /// <summary>Gets or sets the host memory census.</summary>
-    public string? Memory { get; set; }
     [System.Text.Json.Serialization.JsonIgnore]
+    public string? Memory { get; set; }
     /// <summary>Gets the host intervals in milliseconds, ordered by iteration.</summary>
+    [System.Text.Json.Serialization.JsonIgnore]
     public SortedDictionary<long, double> Intervals { get; } = [];
 }
