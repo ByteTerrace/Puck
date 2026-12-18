@@ -275,8 +275,19 @@ public abstract partial class AgentCli {
 
             deny.Add(value: @"command(regex:(?i).*\bgh\s+(pr\s+merge\b.*|api\s+.*merge.*))");
             deny.Add(value: @"command(regex:(?i).*\bgit\s+(stash\s+(drop|pop|clear)|reset\s+.*--hard|clean|checkout\s+--|push\s+(-f|--force|--force-with-lease|--force-if-includes|--mirror|--all|--branches|--delete|-d|--prune|origin\s+(HEAD:)?(refs/heads/)?main))(\s.*|=.*|$))");
-            deny.Add(value: $"write_file({PuckPaths.Slashed(path: Path.Combine(path1: worktree, path2: "experimental"))})");
+            foreach (var entry in ReadOnlyExperimentalEntries(worktree: worktree)) { deny.Add(value: $"write_file({PuckPaths.Slashed(path: entry)})"); }
             return new JsonObject { ["permissions"] = new JsonObject { ["deny"] = deny } }.ToJsonString();
+        }
+        // experimental/ is read-only prior art except vNext, the next engine (AGENTS.md); agy's write_file rule covers a
+        // path's whole subtree, so each other top-level entry is denied by name.
+        private static IEnumerable<string> ReadOnlyExperimentalEntries(string worktree) {
+            var experimental = Path.Combine(path1: worktree, path2: "experimental");
+
+            return (Directory.Exists(path: experimental)
+                ? Directory.EnumerateFileSystemEntries(path: experimental)
+                    .Where(predicate: static entry => !string.Equals(a: Path.GetFileName(path: entry), b: "vNext", comparisonType: StringComparison.Ordinal))
+                    .Order(comparer: StringComparer.Ordinal)
+                : []);
         }
 
         public override string TurnInput(string prompt) => (new JsonObject { ["event"] = "user", ["message"] = new JsonObject { ["content"] = prompt } }.ToJsonString() + "\n");
