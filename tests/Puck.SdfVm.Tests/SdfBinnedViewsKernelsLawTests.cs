@@ -20,7 +20,7 @@ public sealed class SdfBinnedViewsKernelsLawTests : SdfWorldPassesTestBase {
         var gpu = new UploadModelGpu(clock: VirtualClock.ForDevice());
         // A pool of the law's own, as a host's composition has, so other laws' builds on the process's offline pool never
         // decide when these translate.
-        using var jobs = new Puck.Hosting.Jobs.JobPool(workers: new Puck.Hosting.Jobs.JobWorkers(requested: 3));
+        using var jobs = new Puck.Hosting.Jobs.JobPool(workers: new Puck.Hosting.Jobs.JobWorkers(requested: 8));
         var pipelines = SdfTestPipelines.Cache(jobs: jobs, regionCopy: UploadModelGpu.RegionCopyBytecode);
         var frame = SdfTestFrames.Of(program: Programmed(), extent: Extent) with { ShadePrograms = true };
         using var gate = new ManualResetEventSlim(initialState: false);
