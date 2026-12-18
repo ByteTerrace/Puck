@@ -39,6 +39,8 @@ public sealed class RunDirectorySweepLawTests : IDisposable {
         Age(active.Path);
         Assert.Equal(0, RunDirectory.Sweep(prefix: kind, age: RunDirectory.StaleAge));
         Assert.Equal("owned", File.ReadAllText(file));
+        active.Conclude(passed: true);
+        Assert.False(Directory.Exists(active.Path));
     }
 
     [Fact]

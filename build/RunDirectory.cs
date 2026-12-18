@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
@@ -36,6 +37,11 @@ internal sealed partial class RunDirectory : IDisposable {
 
     // Whether this process has swept every kind yet: its first created directory does.
     private static int Swept;
+
+    // The process table is only a hint. A sandbox can see a directory but no process with its owner's id.
+    // Hold the root itself against confined removal, including by another build. Paths kept for evidence or
+    // returned to a command without a verdict stay held until process exit.
+    private static readonly ConcurrentDictionary<string, ConfinedDirectory> Held = new(comparer: StringComparer.Ordinal);
 
     private readonly bool m_keepOnFailure;
     private readonly TextWriter m_report;
@@ -81,7 +87,33 @@ internal sealed partial class RunDirectory : IDisposable {
             _ = Sweep();
         }
 
-        return Directory.CreateTempSubdirectory(prefix: $"{kind}{Environment.ProcessId.ToString(provider: CultureInfo.InvariantCulture)}-").FullName;
+        var owned = $"{kind}{Environment.ProcessId.ToString(provider: CultureInfo.InvariantCulture)}-";
+        try {
+            using var parent = ConfinedDirectory.OpenAnchor(path: System.IO.Path.GetTempPath(), create: true)!;
+            return CreateHeld(parent: parent, owned: owned);
+        } catch (PlatformNotSupportedException) {
+            // Confined removal is unavailable on this platform.
+            return Directory.CreateTempSubdirectory(prefix: owned).FullName;
+        }
+    }
+    private static string CreateHeld(ConfinedDirectory parent, string owned) {
+        for (var attempt = 0; attempt < DeleteAttempts; attempt++) {
+            // A sweep may have claimed this empty directory between creation and the hold. Publish only a held path.
+            var directory = Directory.CreateTempSubdirectory(prefix: owned);
+            ConfinedDirectory? held = null;
+            try {
+                held = parent.Child(name: directory.Name);
+                if (held is not null && held.TryHoldShared() && Directory.Exists(directory.FullName) && Held.TryAdd(directory.FullName, held)) {
+                    held = null;
+                    return directory.FullName;
+                }
+            } catch (IOException error) when (error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 32 or 33 } || !Directory.Exists(directory.FullName)) {
+                // A competing sweep has the removal handle or has already removed the directory.
+            } finally {
+                held?.Dispose();
+            }
+        }
+        throw new IOException($"Could not hold a temporary directory for {owned}.");
     }
     /// <summary>The kind a prefix names: the prefix itself, with <see cref="Family"/> prepended when it lacks it and a
     /// hyphen appended when it does not end in one, so the owner that follows is always its own name segment.</summary>
@@ -153,7 +185,7 @@ internal sealed partial class RunDirectory : IDisposable {
     public static bool TryDelete(string path) {
         for (var attempt = 0; (attempt < DeleteAttempts); attempt++) {
             try {
-                ConfinedDirectory.RemoveTree(path: path, removeLinks: true);
+                Remove(path: path, removeLinks: true);
 
                 return true;
             } catch (IOException) {
@@ -174,6 +206,13 @@ internal sealed partial class RunDirectory : IDisposable {
         }
 
         return !Directory.Exists(path: path);
+    }
+    /// <summary>Releases the creating process's hold and makes one confined removal attempt.</summary>
+    /// <param name="path">The directory the caller owns.</param>
+    /// <param name="removeLinks">Whether to unlink descendant links instead of refusing them.</param>
+    public static void Remove(string path, bool removeLinks = false) {
+        if (Held.TryRemove(path, out var held)) { held.Dispose(); }
+        ConfinedDirectory.RemoveTree(path: path, removeLinks: removeLinks);
     }
     /// <summary>Removes, best-effort, the run directories of every kind under the temporary root whose owners have
     /// finished, keeping the newest <see cref="KeptPerKind"/> of each kind that are younger than <see cref="StaleAge"/>.
@@ -200,8 +239,11 @@ internal sealed partial class RunDirectory : IDisposable {
         var removed = 0;
 
         try {
+            root ??= System.IO.Path.GetTempPath();
+            using var parent = ConfinedDirectory.OpenAnchor(path: root, create: false);
+            if (parent is null) { return 0; }
             foreach (var directory in Directory.EnumerateDirectories(
-                path: (root ?? System.IO.Path.GetTempPath()),
+                path: root,
                 searchPattern: $"{(kind ?? Family)}*",
                 searchOption: SearchOption.TopDirectoryOnly
             )) {
@@ -215,6 +257,10 @@ internal sealed partial class RunDirectory : IDisposable {
                         var created = Directory.GetCreationTimeUtc(path: directory);
 
                         if (((kind is null) || string.Equals(a: group, b: kind, comparisonType: StringComparison.Ordinal)) && OwnerFinished(created: created, owner: match.Groups["owner"].Value)) {
+                            // A hidden owner must neither lose its tree nor displace a kept run. Removal itself
+                            // takes the same exclusive hold again before reaching any descendant.
+                            using var free = parent.TryOpenChildForRemoval(name: name);
+                            if (free is null) { continue; }
                             if (!finished.TryGetValue(key: group, value: out var list)) {
                                 finished[group] = list = [];
                             }
@@ -230,7 +276,7 @@ internal sealed partial class RunDirectory : IDisposable {
                     // A directory that vanished or cannot be read is left to a later sweep.
                 }
             }
-        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
+        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException) {
             // Enumerating the temporary root is best-effort: a sweep never fails the run that started it.
         }
 
@@ -271,9 +317,8 @@ internal sealed partial class RunDirectory : IDisposable {
             return false;
         }
     }
-    // Whether the run that created a directory at the given time has finished: no process holds its id, or the process
-    // holding it started after the directory was created, so the id was reused. A process that cannot be read may be
-    // the owner, so it counts as running.
+    // A missing or apparently reused id makes the directory a candidate. Only the root hold decides whether a
+    // sweep can enter it. A process that cannot be read may be the owner, so it counts as running.
     private static bool OwnerFinished(string owner, DateTime created) {
         if (!int.TryParse(s: owner, style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var id)) {
             return false;
