@@ -42,6 +42,7 @@ public sealed class ControlPresentedCaptureLawTests {
             Assert.Null(@object: response.Png);
             Assert.StartsWith(expectedStartString: "[capture: presented 2 frames 1x1", actualString: response.Output, comparisonType: StringComparison.Ordinal);
             Assert.True(condition: File.Exists(path: armed.PathOf(index: 1)));
+            Assert.Contains(armed.PathOf(index: 1), response.Output, StringComparison.Ordinal);
             Assert.False(condition: (response with { Png = [1] }).IsValidFor(request: request));
         } finally {
             ConfinedDirectory.RemoveTree(path: directory);
@@ -62,6 +63,7 @@ public sealed class ControlPresentedCaptureLawTests {
         Assert.Equal(expected: new byte[] { 1, 2, 3 }, actual: response.Png);
         Assert.StartsWith(expectedStartString: "Next presented frame", actualString: response.Output, comparisonType: StringComparison.Ordinal);
         Assert.False(condition: Directory.Exists(path: Path.GetDirectoryName(path: armed.Path)));
+        Assert.DoesNotContain(armed.Path, response.Output, StringComparison.Ordinal);
 
         using var cancel = CancellationTokenSource.CreateLinkedTokenSource(token: Token);
         var abandoned = session.ExecuteAsync(Capture(options: new ControlCapture(Frames: 3, Mode: ControlCapture.Presented)), cancel.Token);
@@ -71,6 +73,7 @@ public sealed class ControlPresentedCaptureLawTests {
         await Assert.ThrowsAnyAsync<OperationCanceledException>(testCode: () => abandoned);
         Assert.IsType<OperationCanceledException>(@object: (await armed.Completion).Error);
     }
+
     // Stands in for the World's world.wait until: tick 999 is refused, any other holds the session until released.
     private sealed class WaitUntil(Func<bool> released) : ICommandModule {
         public IEnumerable<CommandDefinition> GetCommands() {

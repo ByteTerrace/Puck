@@ -13,6 +13,10 @@ that cannot be answered says, and `AnatomyIndexLawTests` what anatomy counts.
 
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
+The mutation laws measure a child with a bounded heap, stop a runaway under
+the derived limit and run the healthy child again. The large-suite sizing law
+uses peak readings directly.
+
 ## Verification
 
 Run the suite's CPU laws from the repository root:

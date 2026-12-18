@@ -78,8 +78,10 @@ half of these rules on every command, with no exemptions.
     four directories of its kind whose processes have finished. The first
     directory a process creates sweeps every kind the same way and removes any
     finished process's directory older than six hours, which is how a killed
-    run's leftovers and old kept evidence go away; a directory whose process
-    still runs is never removed. A directory that holds
+    run's leftovers and old kept evidence go away. A missing or reused process
+    id only nominates a directory for cleanup. Its creator holds the root
+    against removal until it deletes the tree or exits, even when a sandbox
+    hides it from the sweeping process. A directory that holds
     no evidence or holds credentials (release staging, the bench state root) is
     deleted however the run ends. A directory the caller names (`--keep`,
     `--output`, `--out-dir`) is the caller's and is never deleted.
