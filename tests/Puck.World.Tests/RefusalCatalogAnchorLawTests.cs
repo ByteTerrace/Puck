@@ -14,22 +14,23 @@ public sealed class RefusalCatalogAnchorLawTests {
     [Fact]
     public void FindingARefusalDoesNotAllocateTheSourceOrItsLongestLine() {
         using var repository = new TemporaryDirectory();
-        _ = repository.WriteText("src/Puck.World/Puck.World.csproj", "<Project />");
-        _ = repository.WriteText("src/Puck.World/Tag.cs", new string(' ', (1 << 19) - 3) + "[Refusal(\"door\")]\n");
+
+        _ = repository.WriteText(name: "src/Puck.World/Puck.World.csproj", text: "<Project />");
+        _ = repository.WriteText(name: "src/Puck.World/Tag.cs", text: (new string(c: ' ', count: ((1 << 19) - 3)) + "[Refusal(\"door\")]\n"));
 
         void Scan() {
-            var (projects, tags) = RefusalDeclaringProjects.Of(repository.RootPath);
-            Assert.Equal("Puck.World", Assert.Single(projects));
-            Assert.Equal(1, tags);
+            var (projects, tags) = RefusalDeclaringProjects.Of(repositoryRoot: repository.RootPath);
+            Assert.Equal(expected: "Puck.World", actual: Assert.Single(collection: projects));
+            Assert.Equal(actual: tags, expected: 1);
         }
 
         Scan();
-        Assert.InRange(AllocationWindow.Measure(Scan), 0L, 128L << 10);
+        Assert.InRange(actual: AllocationWindow.Measure(window: Scan), low: 0L, high: (128L << 10));
     }
-
     [Fact]
     public void TheCatalogAnchorsExactlyTheProjectsThatDeclareTheWorldsRefusals() {
         var root = RepositoryPaths.RequireRoot();
+
         var (projects, tagged) = RefusalDeclaringProjects.Of(repositoryRoot: root);
 
         Assert.Equal(

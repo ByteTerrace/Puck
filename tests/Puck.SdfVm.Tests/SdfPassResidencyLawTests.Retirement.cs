@@ -13,14 +13,14 @@ public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     [Fact]
     public void CrossingResidenciesReturnsBothSetsOfBuffers() {
         var rig = new TemporalRig(views: 1, secondResidency: true);
+
         using (rig) {
             rig.Selected = rig.Second!;
             rig.Produce();
-            Assert.True(rig.BufferBytes > 0);
+            Assert.True(condition: (rig.BufferBytes > 0));
         }
-        Assert.Equal(0UL, rig.BufferBytes);
+        Assert.Equal(expected: 0UL, actual: rig.BufferBytes);
     }
-
     [Fact]
     public void AReleasedResidencyLeavesTheHostsWaitsBeforeAnyDrain() {
         var baseline = HostWaits.RegisteredServices;

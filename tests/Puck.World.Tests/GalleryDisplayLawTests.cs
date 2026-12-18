@@ -10,8 +10,7 @@ namespace Puck.World.Tests;
 [Collection(typeof(GalleryCollection))]
 public sealed class GalleryDisplayLawTests(GalleryDefinition gallery) {
     [Fact]
-    public void LoadingGalleryLeavesNoProductsInTheSharedCompiler() => Assert.Equal((0L, 0), gallery.Retained);
-
+    public void LoadingGalleryLeavesNoProductsInTheSharedCompiler() => Assert.Equal(expected: (0L, 0), actual: gallery.Retained);
     [Fact]
     public void TheGalleryFollowsTheDisplayAndTheDeckRespondsToTimedViews() {
         var definition = gallery.Definition;

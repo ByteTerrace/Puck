@@ -14,17 +14,17 @@ namespace Puck.SdfVm.Tests;
 public sealed class SdfMeshPlanarMergeLawTests {
     [Fact]
     public void DroppingASlightlyRaisedCentreKeepsTheGridOfTheWeldedSites() {
-        Vector3[] positions = [new(19, -1, 0), new(21, -1, 0), new(21, 1, 0), new(19, 1, 0), new(20, 0, 0.000004f)];
+        Vector3[] positions = [new(x: 19, y: -1, z: 0), new(x: 21, y: -1, z: 0), new(x: 21, y: 1, z: 0), new(x: 19, y: 1, z: 0), new(x: 20, y: 0, z: 0.000004f)];
         uint[] indices = [0, 1, 4, 1, 2, 4, 2, 3, 4, 3, 0, 4];
-        var mesh = new SdfMesh(positions, indices, Enumerable.Repeat(Vector3.UnitZ, positions.Length).ToArray());
+        var mesh = new SdfMesh(positions, indices, Enumerable.Repeat(element: Vector3.UnitZ, count: positions.Length).ToArray());
         var merged = SdfMeshPlanarMerge.Merge(mesh);
-        Assert.Equal(2, merged.TriangleCount);
-        Assert.Equal(0f, merged.PositionHigh.Z);
-        Assert.True(mesh.PositionHigh.Z > merged.PositionHigh.Z);
-        Assert.Equal(mesh.VertexGrid, merged.VertexGrid);
-        Assert.Equal(mesh.VertexGrid, SdfMeshChunks.Bake(mesh).VertexGrid);
-    }
 
+        Assert.Equal(expected: 2, actual: merged.TriangleCount);
+        Assert.Equal(expected: 0f, actual: merged.PositionHigh.Z);
+        Assert.True(condition: (mesh.PositionHigh.Z > merged.PositionHigh.Z));
+        Assert.Equal(expected: mesh.VertexGrid, actual: merged.VertexGrid);
+        Assert.Equal(expected: mesh.VertexGrid, actual: SdfMeshChunks.Bake(mesh).VertexGrid);
+    }
     [Fact]
     public void ABlendZoneKeepsItsInteriorVerticesAndEveryTuple() {
         var plane = Plane(material: static (_, _) => 0, member: static (_, _) => SdfMesh.NoMember);
@@ -32,13 +32,13 @@ public sealed class SdfMeshPlanarMergeLawTests {
         foreach (var share in new ushort[] { 0, 32768 }) {
             var tuple = SdfMeshSkinTuple.Of(first: SdfMesh.NoMember, gradient: Vector3.UnitX, second: 0, share: share).Influence;
             var mesh = new SdfMesh(positions: plane.Positions, indices: plane.Indices, normals: plane.Normals, triangleMaterials: plane.TriangleMaterials,
-                members: plane.Members, vertexMembers: plane.VertexMembers, influences: Enumerable.Repeat(tuple, plane.Positions.Length).ToArray());
+                members: plane.Members, vertexMembers: plane.VertexMembers, influences: Enumerable.Repeat(element: tuple, count: plane.Positions.Length).ToArray());
             var merged = SdfMeshPlanarMerge.Merge(mesh: mesh);
 
-            Assert.All(merged.Influences.ToArray(), influence => Assert.Equal(actual: influence, expected: tuple));
+            Assert.All(collection: merged.Influences.ToArray(), action: influence => Assert.Equal(actual: influence, expected: tuple));
             if (share > 0) {
-                Assert.Equal(mesh.Positions.Length, merged.Positions.Length);
-                Assert.Equal(mesh.Indices.ToArray(), merged.Indices.ToArray());
+                Assert.Equal(expected: mesh.Positions.Length, actual: merged.Positions.Length);
+                Assert.Equal(expected: mesh.Indices.ToArray(), actual: merged.Indices.ToArray());
             } else { Assert.True(condition: (merged.Positions.Length < mesh.Positions.Length)); }
         }
     }
@@ -118,6 +118,7 @@ public sealed class SdfMeshPlanarMergeLawTests {
         Assert.DoesNotContain(expected: plane.Positions.Span[((6 * (Cells + 1)) + 6)], collection: kept);
         Assert.Equal(expected: Mixed(mesh: plane), actual: Mixed(mesh: merged));
         using var grid = plane.Hold();
+
         for (var y = 0; (y <= (Cells / 2)); y++) {
             Assert.Contains(expected: grid.Positions.Span[((y * (Cells + 1)) + (Cells / 2))], collection: kept);
         }
@@ -229,6 +230,7 @@ public sealed class SdfMeshPlanarMergeLawTests {
 
         using var original = before.Hold();
         using var merged = after.Hold();
+
         for (var vertex = 0; (vertex < original.Positions.Length); vertex++) {
             _ = vertices.Add(item: (original.Positions.Span[vertex], original.Normals.Span[vertex], (beforeMembers.IsEmpty ? SdfMesh.NoMember : beforeMembers[vertex])));
         }

@@ -84,8 +84,8 @@ public sealed class ProductionLoweringTests {
         var formatted = PuckFormat.Format(source: Source);
 
         Assert.Equal(
-            formatted,
-            PuckFormat.Format(source: formatted)
+            expected: formatted,
+            actual: PuckFormat.Format(source: formatted)
         );
         Assert.True(condition: JsonNode.DeepEquals(
             node1: Lower(source: Source),
@@ -118,8 +118,8 @@ public sealed class ProductionLoweringTests {
 
         Assert.True(condition: parsed.Diagnostics.HasErrors);
         Assert.All(
-            parsed.Diagnostics.Where(predicate: d => (d.Severity == DiagnosticSeverity.Error)),
-            d => Assert.True(condition: (d.Span.Line > 0))
+            collection: parsed.Diagnostics.Where(predicate: d => (d.Severity == DiagnosticSeverity.Error)),
+            action: d => Assert.True(condition: (d.Span.Line > 0))
         );
     }
     // A copy of a bound value charges every node it copies, so a short source that copies one value many times spends the
@@ -166,12 +166,12 @@ public sealed class ProductionLoweringTests {
         var json = Lower(source: "let seed = 3\nlet copy = seed\ntemplate make(seed, next = seed + 1) { _first: copy\n_second: next }\nmake(7)");
 
         Assert.Equal(
-            3L,
-            json["_first"]!.GetValue<long>()
+            expected: 3L,
+            actual: json["_first"]!.GetValue<long>()
         );
         Assert.Equal(
-            8L,
-            json["_second"]!.GetValue<long>()
+            expected: 8L,
+            actual: json["_second"]!.GetValue<long>()
         );
     }
 }

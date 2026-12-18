@@ -25,7 +25,7 @@ public sealed class SdfMeshCollapseLawTests {
         builder.Grid(Cells, (x, y) => Point(angle: x, radius: 1f, z: (-0.1f + ((0.2f * y) / Cells))), static p => Vector3.Normalize(value: new Vector3(x: p.X, y: p.Y, z: 0f)), static (_, _) => 0u, false);
         builder.Grid(Cells, (x, y) => Point(angle: x, radius: 0.5f, z: (0.1f - ((0.2f * y) / Cells))), static p => -Vector3.Normalize(value: new Vector3(x: p.X, y: p.Y, z: 0f)), static (_, _) => 0u, false);
         var ring = builder.Mesh(cell: 0.1f);
-        var expected = FeatureEdges(ring, ring.Indices);
+        var expected = FeatureEdges(mesh: ring, indices: ring.Indices);
 
         Assert.NotEmpty(collection: expected);
         var levelled = SdfMeshCollapse.Levels(ring, preserveFeatures: true);
@@ -36,12 +36,12 @@ public sealed class SdfMeshCollapseLawTests {
 
         for (var number = 1; (number <= levelled.Levels.Count); number++) {
             var levelIndices = levelled.LevelIndices(level: number);
-            var actual = FeatureEdges(ring, levelIndices);
+            var actual = FeatureEdges(indices: levelIndices, mesh: ring);
             var corners = levelIndices.Span;
 
             CheckLines(budget: (0.1 / 8), source: expected, target: actual);
             CheckLines(budget: (0.1 / 8), source: actual, target: expected);
-            Assert.Equal(0, OpenEdges(ringPositions, corners));
+            Assert.Equal(expected: 0, actual: OpenEdges(indices: corners, positions: ringPositions));
             // No projected triangle may cover the counter's centre, independently of the outline-distance check.
             for (var at = 0; (at < corners.Length); at += 3) {
                 var a = ringPositions[((int)corners[at])];
@@ -57,7 +57,7 @@ public sealed class SdfMeshCollapseLawTests {
         // No detectable outline gives the glyph mode no evidence of a safe counter boundary.
         var smooth = Sphere(cells: 8);
 
-        Assert.Same(smooth, SdfMeshCollapse.Levels(smooth, preserveFeatures: true));
+        Assert.Same(expected: smooth, actual: SdfMeshCollapse.Levels(smooth, preserveFeatures: true));
     }
 
     private static void CheckLines(HashSet<(Vector3, Vector3)> source, HashSet<(Vector3, Vector3)> target, double budget) {
@@ -67,7 +67,7 @@ public sealed class SdfMeshCollapseLawTests {
 
                 foreach (var (c, d) in target) {
                     var direction = (d - c);
-                    var along = Math.Clamp((Vector3.Dot(vector1: (point - c), vector2: direction) / direction.LengthSquared()), 0f, 1f);
+                    var along = Math.Clamp(value: (Vector3.Dot(vector1: (point - c), vector2: direction) / direction.LengthSquared()), min: 0f, max: 1f);
 
                     nearest = MathF.Min(x: nearest, y: Vector3.Distance(value1: point, value2: (c + (along * direction))));
                 }
@@ -84,8 +84,8 @@ public sealed class SdfMeshCollapseLawTests {
             for (var corner = 0; (corner < 3); corner++) {
                 var a = indices.Span[(at + corner)];
                 var b = indices.Span[(at + ((corner + 1) % 3))];
-                var pa = positions[(int)a];
-                var pb = positions[(int)b];
+                var pa = positions[((int)a)];
+                var pb = positions[((int)b)];
 
                 if ((pa.X, pa.Y, pa.Z).CompareTo(other: (pb.X, pb.Y, pb.Z)) > 0) { (pa, pb) = (pb, pa); (a, b) = (b, a); }
                 if (!edges.TryGetValue(key: (pa, pb), value: out var copies)) { copies = []; edges.Add(key: (pa, pb), value: copies); }
@@ -97,61 +97,66 @@ public sealed class SdfMeshCollapseLawTests {
 
     [Fact]
     public void ADenseSingleBinSplitsAcrossAStableSeamBeforeLevelling() {
-        var source = Sphere(152);
-        Assert.True(source.TriangleCount > 2 * SdfMeshChunks.WholeTriangles);
-        var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => 8L << 30, installedPhysicalBytes: 16L << 30);
+        var source = Sphere(cells: 152);
+
+        Assert.True(condition: (source.TriangleCount > (2 * SdfMeshChunks.WholeTriangles)));
+        var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => (8L << 30), installedPhysicalBytes: (16L << 30));
         using var owner = account.CreateOwner("chunk-test", memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace);
         using var splitting = SdfMeshChunks.BeginSplit(source, owner);
-        var budget = WorkBudget.Until(1);
-        while (!splitting.Advance(budget)) { }
+        var budget = WorkBudget.Until(deadline: 1);
+
+        while (!splitting.Advance(budget: budget)) { }
         var parts = splitting.Take();
-        Assert.Equal(0L, owner.Bytes);
-        Assert.Equal(2, parts.Count);
-        Assert.Equal(source.TriangleCount, parts.TriangleCount(0) + parts.TriangleCount(1));
+
+        Assert.Equal(expected: 0L, actual: owner.Bytes);
+        Assert.Equal(expected: 2, actual: parts.Count);
+        Assert.Equal(expected: source.TriangleCount, actual: (parts.TriangleCount(part: 0) + parts.TriangleCount(part: 1)));
         var direct = SdfMeshChunks.Split(source);
-        for (var part = 0; part < parts.Count; part++) {
-            Assert.InRange(parts.TriangleCount(part), source.TriangleCount * 2 / 5, source.TriangleCount * 3 / 5);
-            Assert.Equal(direct.TriangleCount(part), parts.TriangleCount(part));
+
+        for (var part = 0; (part < parts.Count); part++) {
+            Assert.InRange(actual: parts.TriangleCount(part: part), low: ((source.TriangleCount * 2) / 5), high: ((source.TriangleCount * 3) / 5));
+            Assert.Equal(expected: direct.TriangleCount(part: part), actual: parts.TriangleCount(part: part));
             parts.Level(part, owner: owner);
         }
         var joined = parts.Join();
-        Assert.Equal(0L, owner.Bytes);
-        Assert.Equal(0, OpenEdges(joined.Positions.Span, joined.Indices.Span));
-        var seam = Boundary(joined.Chunks[0], joined.Chunks[0].Indices);
-        Assert.NotEmpty(seam);
+
+        Assert.Equal(expected: 0L, actual: owner.Bytes);
+        Assert.Equal(expected: 0, actual: OpenEdges(positions: joined.Positions.Span, indices: joined.Indices.Span));
+        var seam = Boundary(mesh: joined.Chunks[0], indices: joined.Chunks[0].Indices);
+
+        Assert.NotEmpty(collection: seam);
         foreach (var part in joined.Chunks) {
-            Assert.NotEmpty(part.Levels);
-            Assert.True(seam.SetEquals(Boundary(part, part.Indices)));
-            for (var level = 1; level <= part.Levels.Count; level++) {
-                Assert.True(seam.SetEquals(Boundary(part, part.LevelIndices(level))));
+            Assert.NotEmpty(collection: part.Levels);
+            Assert.True(condition: seam.SetEquals(other: Boundary(mesh: part, indices: part.Indices)));
+            for (var level = 1; (level <= part.Levels.Count); level++) {
+                Assert.True(condition: seam.SetEquals(other: Boundary(mesh: part, indices: part.LevelIndices(level: level))));
             }
         }
     }
-
     [Fact]
     public void CoincidentCentroidsCannotSpendTheRemainingChunkSlots() {
-        var indices = new uint[(2 * SdfMeshChunks.WholeTriangles + 1) * 3];
-        for (var at = 0; at < indices.Length; at++) { indices[at] = (uint)(at % 3); }
+        var indices = new uint[(((2 * SdfMeshChunks.WholeTriangles) + 1) * 3)];
+
+        for (var at = 0; (at < indices.Length); at++) { indices[at] = ((uint)(at % 3)); }
         var source = new SdfMesh(new Vector3[] { Vector3.Zero, Vector3.UnitX, Vector3.UnitY }, indices);
         var parts = SdfMeshChunks.Split(source);
-        Assert.Equal(1, parts.Count);
-        Assert.Same(source, parts.Join());
-    }
 
+        Assert.Equal(expected: 1, actual: parts.Count);
+        Assert.Same(expected: source, actual: parts.Join());
+    }
     [Fact]
     public void IndependentlyLevelledChunksKeepTheGridThatSeparatedTheirWeldedSites() {
         var source = Sphere(cells: 24);
-        var grid = SdfMeshVertexGrid.Of(new Vector3(-16f), new Vector3(16f));
-        var surface = new SdfMesh(source.Positions.ToArray().Select(static p => p * 12f).ToArray(),
-            source.Indices, source.Normals, source.TriangleMaterials) { BakeCell = source.BakeCell * 12f, VertexGrid = grid };
+        var grid = SdfMeshVertexGrid.Of(low: new Vector3(value: -16f), high: new Vector3(value: 16f));
+        var surface = new SdfMesh(source.Positions.ToArray().Select(selector: static p => (p * 12f)).ToArray(),
+            source.Indices, source.Normals, source.TriangleMaterials) { BakeCell = (source.BakeCell * 12f), VertexGrid = grid };
         var mesh = SdfMeshChunks.Bake(surface);
 
-        Assert.True(mesh.Chunks.Count > 1);
-        Assert.Contains(mesh.Chunks, static chunk => chunk.Levels.Count > 0);
-        Assert.Equal(grid, mesh.VertexGrid);
-        Assert.All(mesh.Chunks, chunk => Assert.Equal(grid, chunk.VertexGrid));
+        Assert.True(condition: (mesh.Chunks.Count > 1));
+        Assert.Contains(collection: mesh.Chunks, filter: static chunk => (chunk.Levels.Count > 0));
+        Assert.Equal(expected: grid, actual: mesh.VertexGrid);
+        Assert.All(collection: mesh.Chunks, action: chunk => Assert.Equal(expected: grid, actual: chunk.VertexGrid));
     }
-
     [Fact]
     public void IndependentlyLevelledChunksKeepEverySeamEdgeThroughTheStore() {
         var source = Sphere(cells: 24);
@@ -163,15 +168,15 @@ public sealed class SdfMeshCollapseLawTests {
         Assert.Contains(collection: mesh.Chunks, filter: static chunk => (chunk.Levels.Count > 0));
         var uncollapsed = SdfMeshChunks.Bake(large, preserveFeatures: true);
 
-        Assert.Equal(mesh.Chunks.Count, uncollapsed.Chunks.Count);
+        Assert.Equal(expected: mesh.Chunks.Count, actual: uncollapsed.Chunks.Count);
         for (var at = 0; (at < mesh.Chunks.Count); at++) {
             var levelled = mesh.Chunks[at];
             var retained = uncollapsed.Chunks[at];
 
-            Assert.Equal(levelled.Positions.ToArray(), retained.Positions.ToArray());
-            Assert.Equal(levelled.Normals.ToArray(), retained.Normals.ToArray());
-            Assert.Equal(levelled.Indices.ToArray(), retained.Indices.ToArray());
-            Assert.Equal(levelled.TriangleMaterials.ToArray(), retained.TriangleMaterials.ToArray());
+            Assert.Equal(expected: levelled.Positions.ToArray(), actual: retained.Positions.ToArray());
+            Assert.Equal(expected: levelled.Normals.ToArray(), actual: retained.Normals.ToArray());
+            Assert.Equal(expected: levelled.Indices.ToArray(), actual: retained.Indices.ToArray());
+            Assert.Equal(expected: levelled.TriangleMaterials.ToArray(), actual: retained.TriangleMaterials.ToArray());
         }
         using var scratch = new Puck.Testing.TemporaryDirectory(prefix: "puck-chunk-seams-");
         var store = new SdfMeshStore(scratch.PathOf(name: "meshes"));
@@ -180,17 +185,17 @@ public sealed class SdfMeshCollapseLawTests {
         Assert.True(condition: store.Write(geometry: geometry, identity: 7, materials: [0], mesh: mesh));
         Assert.True(condition: store.TryRead(geometry: geometry, identity: 7, materials: out _, mesh: out var read, refusal: out _));
         Assert.NotNull(@object: read);
-        Assert.Equal(mesh.Chunks.Count, read.Chunks.Count);
-        Assert.Equal(mesh.Indices.ToArray(), read.Indices.ToArray());
+        Assert.Equal(expected: mesh.Chunks.Count, actual: read.Chunks.Count);
+        Assert.Equal(expected: mesh.Indices.ToArray(), actual: read.Indices.ToArray());
         for (var at = 0; (at < mesh.Chunks.Count); at++) {
             var chunk = mesh.Chunks[at];
-            var boundary = Boundary(chunk, chunk.Indices);
+            var boundary = Boundary(mesh: chunk, indices: chunk.Indices);
 
-            Assert.Equal(chunk.Levels.Count, read.Chunks[at].Levels.Count);
+            Assert.Equal(expected: chunk.Levels.Count, actual: read.Chunks[at].Levels.Count);
             for (var level = 0; (level < chunk.Levels.Count); level++) {
-                Assert.True(condition: boundary.SetEquals(other: Boundary(chunk, chunk.LevelIndices(level: (level + 1)))));
-                Assert.Equal(chunk.LevelIndices(level: (level + 1)).ToArray(), read.Chunks[at].LevelIndices(level: (level + 1)).ToArray());
-                Assert.Equal(chunk.Levels[level].Error, read.Chunks[at].Levels[level].Error);
+                Assert.True(condition: boundary.SetEquals(other: Boundary(mesh: chunk, indices: chunk.LevelIndices(level: (level + 1)))));
+                Assert.Equal(expected: chunk.LevelIndices(level: (level + 1)).ToArray(), actual: read.Chunks[at].LevelIndices(level: (level + 1)).ToArray());
+                Assert.Equal(expected: chunk.Levels[level].Error, actual: read.Chunks[at].Levels[level].Error);
             }
         }
     }
@@ -213,24 +218,27 @@ public sealed class SdfMeshCollapseLawTests {
 
     [Fact]
     public void RepricingAcrossResumePointsKeepsEveryLevelAndItsError() {
-        foreach (var mesh in new[] { Sphere(16), Cube(10), Plane(28) }) {
+        foreach (var mesh in new[] { Sphere(cells: 16), Cube(cells: 10), Plane(cells: 28) }) {
             var uninterrupted = SdfMeshCollapse.Levels(mesh);
             using var work = SdfMeshCollapse.BeginLevels(mesh);
             var budget = WorkBudget.Until(deadline: 1);
             var steps = 0;
-            while (!work.Advance(budget)) { steps++; }
-            Assert.True(steps > 1);
+
+            while (!work.Advance(budget: budget)) { steps++; }
+            Assert.True(condition: (steps > 1));
             var resumed = work.Take();
-            Assert.NotEmpty(uninterrupted.Levels);
-            Assert.Equal(uninterrupted.Levels.Count, resumed.Levels.Count);
+
+            Assert.NotEmpty(collection: uninterrupted.Levels);
+            Assert.Equal(expected: uninterrupted.Levels.Count, actual: resumed.Levels.Count);
             using var expected = uninterrupted.Hold();
             using var actual = resumed.Hold();
-            Assert.True(expected.Positions.Span.SequenceEqual(actual.Positions.Span));
-            Assert.True(expected.Normals.Span.SequenceEqual(actual.Normals.Span));
-            for (var level = 1; level <= uninterrupted.Levels.Count; level++) {
-                Assert.Equal(uninterrupted.Levels[level - 1].Error, resumed.Levels[level - 1].Error);
-                Assert.True(expected.LevelIndices(level).Span.SequenceEqual(actual.LevelIndices(level).Span));
-                Assert.True(expected.LevelMaterials(level).Span.SequenceEqual(actual.LevelMaterials(level).Span));
+
+            Assert.True(condition: expected.Positions.Span.SequenceEqual(other: actual.Positions.Span));
+            Assert.True(condition: expected.Normals.Span.SequenceEqual(other: actual.Normals.Span));
+            for (var level = 1; (level <= uninterrupted.Levels.Count); level++) {
+                Assert.Equal(expected: uninterrupted.Levels[(level - 1)].Error, actual: resumed.Levels[(level - 1)].Error);
+                Assert.True(condition: expected.LevelIndices(level: level).Span.SequenceEqual(other: actual.LevelIndices(level: level).Span));
+                Assert.True(condition: expected.LevelMaterials(level: level).Span.SequenceEqual(other: actual.LevelMaterials(level: level).Span));
             }
         }
     }
@@ -239,44 +247,50 @@ public sealed class SdfMeshCollapseLawTests {
         // Read the same rings from different starting corners and in the opposite
         // triangle order. A midpoint can first see either incident face. If its
         // first witness is too far away, the rest of the old fan must still count.
-        foreach (var source in new[] { Sphere(8), Cube(8), Plane(12) }) {
+        foreach (var source in new[] { Sphere(cells: 8), Cube(cells: 8), Plane(cells: 12) }) {
             using var held = source.Hold();
             var indices = new uint[held.Indices.Length];
             var materials = new uint[held.TriangleMaterials.Length];
-            for (var triangle = 0; triangle < source.TriangleCount; triangle++) {
-                var opposite = source.TriangleCount - 1 - triangle;
-                for (var corner = 0; corner < 3; corner++) {
-                    indices[3 * triangle + corner] = held.Indices.Span[3 * opposite + (triangle + corner) % 3];
+
+            for (var triangle = 0; (triangle < source.TriangleCount); triangle++) {
+                var opposite = ((source.TriangleCount - 1) - triangle);
+
+                for (var corner = 0; (corner < 3); corner++) {
+                    indices[((3 * triangle) + corner)] = held.Indices.Span[((3 * opposite) + ((triangle + corner) % 3))];
                 }
                 if (materials.Length > 0) { materials[triangle] = held.TriangleMaterials.Span[opposite]; }
             }
             var mesh = new SdfMesh(source.Positions, indices, source.Normals, materials) { BakeCell = source.BakeCell };
             var levelled = SdfMeshCollapse.Levels(mesh);
-            Assert.NotEmpty(levelled.Levels);
+
+            Assert.NotEmpty(collection: levelled.Levels);
             HoldsChain(mesh, levelled);
         }
     }
-
     [Fact]
     public void SharedMidpointsKeepSeparateSurfaceBoundsOnBothSidesOfAMaterialEdge() {
         // Bend the edges in three dimensions and give cube faces separate vertices at
         // coincident positions. A midpoint on the colour boundary has two sets of witnesses.
         const int Cells = 6;
         var builder = new Builder();
+
         foreach (var (origin, u, v) in Faces()) {
-            var face = Vector3.Cross(u, v);
+            var face = Vector3.Cross(vector1: u, vector2: v);
+
             builder.Grid(Cells,
-                point: (x, y) => Vector3.Normalize(origin + (2f * x / Cells) * u + (2f * y / Cells) * v),
-                normal: p => Vector3.Normalize(p + 0.2f * face),
-                material: static (x, y) => y < x / 2 + 1 ? 1u : 2u, shared: false, materials: true);
+                point: (x, y) => Vector3.Normalize(value: ((origin + (((2f * x) / Cells) * u)) + (((2f * y) / Cells) * v))),
+                normal: p => Vector3.Normalize(value: (p + (0.2f * face))),
+                material: static (x, y) => ((y < ((x / 2) + 1)) ? 1u : 2u), shared: false, materials: true);
         }
-        var mesh = builder.Mesh(2f / Cells);
+        var mesh = builder.Mesh(cell: (2f / Cells));
         var levelled = SdfMeshCollapse.Levels(mesh);
-        Assert.NotEmpty(levelled.Levels);
-        for (var level = 1; level <= levelled.Levels.Count; level++) {
-            var materials = levelled.LevelMaterials(level).Span;
-            Assert.True(materials.Contains(1u));
-            Assert.True(materials.Contains(2u));
+
+        Assert.NotEmpty(collection: levelled.Levels);
+        for (var level = 1; (level <= levelled.Levels.Count); level++) {
+            var materials = levelled.LevelMaterials(level: level).Span;
+
+            Assert.True(condition: materials.Contains(value: 1u));
+            Assert.True(condition: materials.Contains(value: 2u));
         }
         // Independently measure every original sample and every new midpoint and centroid
         // against triangles of the matching material, including the split normal copies.
@@ -290,8 +304,8 @@ public sealed class SdfMeshCollapseLawTests {
         var merged = SdfMeshPlanarMerge.Merge(mesh: sphere);
 
         Assert.Empty(collection: retained.Levels);
-        Assert.Equal(merged.Positions.ToArray(), retained.Positions.ToArray());
-        Assert.Equal(merged.Indices.ToArray(), retained.Indices.ToArray());
+        Assert.Equal(expected: merged.Positions.ToArray(), actual: retained.Positions.ToArray());
+        Assert.Equal(expected: merged.Indices.ToArray(), actual: retained.Indices.ToArray());
 
         Assert.True(condition: (levelled.Levels.Count >= 2));
         Assert.True(condition: (levelled.Levels[0].TriangleCount < (sphere.TriangleCount / 4)));
@@ -328,26 +342,28 @@ public sealed class SdfMeshCollapseLawTests {
     public void MedianPartitionKeepsThePairedSortOrderAcrossTiedCentroids() {
         // Exactly two clusters. A sheared grid puts a diagonal of equal keys on the median.
         var plane = Plane(cells: 183);
-        var positions = plane.Positions.ToArray().Select(static p => new Vector3(MathF.Round(p.X * 183) / 64f + MathF.Round(p.Y * 183) / 64f, p.Y, p.Z)).ToArray();
+        var positions = plane.Positions.ToArray().Select(selector: static p => new Vector3(x: ((MathF.Round(x: (p.X * 183)) / 64f) + (MathF.Round(x: (p.Y * 183)) / 64f)), y: p.Y, z: p.Z)).ToArray();
         var mesh = new SdfMesh(positions, plane.Indices, plane.Normals) { BakeCell = plane.BakeCell };
         var indices = mesh.Indices.Span;
-        var order = Enumerable.Range(0, mesh.TriangleCount).ToArray();
+        var order = Enumerable.Range(start: 0, count: mesh.TriangleCount).ToArray();
         var keys = new float[order.Length];
-        for (var i = 0; i < order.Length; i++) {
-            keys[i] = ((positions[indices[3 * i]] + positions[indices[(3 * i) + 1]] + positions[indices[(3 * i) + 2]]) / 3f).X;
+
+        for (var i = 0; (i < order.Length); i++) {
+            keys[i] = (((positions[indices[(3 * i)]] + positions[indices[((3 * i) + 1)]]) + positions[indices[((3 * i) + 2)]]) / 3f).X;
         }
-        keys.AsSpan().Sort(order.AsSpan());
-        var middle = order.Length / 2;
-        Assert.Equal(keys[middle - 1], keys[middle]);
-        order.AsSpan(0, middle).Sort();
-        order.AsSpan(middle).Sort();
+        keys.AsSpan().Sort(items: order.AsSpan());
+        var middle = (order.Length / 2);
+
+        Assert.Equal(expected: keys[(middle - 1)], actual: keys[middle]);
+        order.AsSpan(length: middle, start: 0).Sort();
+        order.AsSpan(start: middle).Sort();
         var result = SdfMeshCollapse.Levels(mesh);
         var actual = result.Indices.Span;
-        for (var i = 0; i < order.Length; i++) {
-            Assert.True(indices.Slice(3 * order[i], 3).SequenceEqual(actual.Slice(3 * i, 3)));
+
+        for (var i = 0; (i < order.Length); i++) {
+            Assert.True(condition: indices.Slice(start: (3 * order[i]), length: 3).SequenceEqual(other: actual.Slice(length: 3, start: (3 * i))));
         }
     }
-
     [Fact]
     public void ALargeMeshsClustersPartitionItsClusteredLevelsAndKeepTheirSeams() {
         var sphere = Sphere(cells: 80);
@@ -370,7 +386,7 @@ public sealed class SdfMeshCollapseLawTests {
             var indices = planes.LevelIndices(level: level).Span;
             // One index plane and growing sets of unique vertices, with room for hash table growth.
             // Check early as well as at the end so a copy per corner cannot churn through gigabytes.
-            var limit = (1L << 20) + 128L * indices.Length;
+            var limit = ((1L << 20) + (128L * indices.Length));
             var sets = new HashSet<Vector3>[clusters.Count];
             var first = 0;
 
@@ -379,15 +395,15 @@ public sealed class SdfMeshCollapseLawTests {
                 sets[cluster] = [];
                 Assert.Equal(expected: first, actual: clusters.FirstTriangle(cluster: cluster, level: level));
                 for (var corner = (3 * first); (corner < (3 * (first + clusters.Triangles(cluster: cluster, level: level)))); corner++) {
-                    var point = positions[(int)indices[corner]];
+                    var point = positions[((int)indices[corner])];
 
-                    Assert.True(condition: (Vector3.Min(value1: point, value2: clusters.Low(cluster: cluster)) == clusters.Low(cluster: cluster)) && (Vector3.Max(value1: point, value2: clusters.High(cluster: cluster)) == clusters.High(cluster: cluster)));
+                    Assert.True(condition: ((Vector3.Min(value1: point, value2: clusters.Low(cluster: cluster)) == clusters.Low(cluster: cluster)) && (Vector3.Max(value1: point, value2: clusters.High(cluster: cluster)) == clusters.High(cluster: cluster))));
                     sets[cluster].Add(item: point);
-                    if ((corner & 63) == 63) { Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0L, limit); }
+                    if ((corner & 63) == 63) { Assert.InRange(actual: (GC.GetAllocatedBytesForCurrentThread() - start), low: 0L, high: limit); }
                 }
                 first += clusters.Triangles(cluster: cluster, level: level);
             }
-            Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - start, 0L, limit);
+            Assert.InRange(actual: (GC.GetAllocatedBytesForCurrentThread() - start), low: 0L, high: limit);
             return sets;
         }
         var own = Runs(held, level: 0);
@@ -438,43 +454,48 @@ public sealed class SdfMeshCollapseLawTests {
         Assert.Empty(collection: SdfMeshCollapse.Levels(mesh: new SdfMesh(indices: sphere.Indices, members: new SdfMeshMember[] { new(Orientation: Quaternion.Identity, Position: Vector3.Zero, SlotOffset: 1) }, normals: sphere.Normals, positions: sphere.Positions, vertexMembers: new byte[sphere.Positions.Length]) { BakeCell = sphere.BakeCell }).Levels);
         Assert.Throws<ArgumentNullException>(testCode: static () => SdfMeshCollapse.Levels(mesh: null!));
     }
-
     [Fact]
     public void DerivedPlanesAreNativeAndScratchIsReturnedToTheAccount() {
-        var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => 8L << 30, installedPhysicalBytes: 16L << 30);
+        var account = new Puck.Hosting.Jobs.MemoryAccount(availablePhysicalBytes: static () => (8L << 30), installedPhysicalBytes: (16L << 30));
         using var owner = account.CreateOwner("mesh-test", memoryClass: Puck.Abstractions.Memory.MemoryClass.Workspace);
-        var sphere = Sphere(24);
+        var sphere = Sphere(cells: 24);
         var levelled = SdfMeshCollapse.Levels(sphere, owner: owner);
-        Assert.NotEmpty(levelled.Levels);
-        Assert.True(owner.HeldPeak > sphere.StorageBytes);
-        Assert.Equal(0L, owner.Bytes);
-        using var levels = levelled.Hold();
-        for (var level = 1; level <= levelled.Levels.Count; level++) { Native(levels.LevelIndices(level)); }
 
-        var merged = SdfMeshPlanarMerge.Merge(Cube(24), owner: owner);
+        Assert.NotEmpty(collection: levelled.Levels);
+        Assert.True(condition: (owner.HeldPeak > sphere.StorageBytes));
+        Assert.Equal(expected: 0L, actual: owner.Bytes);
+        using var levels = levelled.Hold();
+
+        for (var level = 1; (level <= levelled.Levels.Count); level++) { Native(plane: levels.LevelIndices(level: level)); }
+
+        var merged = SdfMeshPlanarMerge.Merge(Cube(cells: 24), owner: owner);
         using var surface = merged.Hold();
-        Native(surface.Positions);
-        Native(surface.Indices);
-        Assert.Equal(0L, owner.Bytes);
+
+        Native(plane: surface.Positions);
+        Native(plane: surface.Indices);
+        Assert.Equal(expected: 0L, actual: owner.Bytes);
 
         SdfMesh built;
+
         using (var cluster = new SdfMeshCluster(0.1f, owner: owner)) {
-            var a = cluster.Add(Vector3.Zero, Vector3.UnitZ);
-            var b = cluster.Add(Vector3.UnitX, Vector3.UnitZ);
-            var c = cluster.Add(Vector3.UnitY, Vector3.UnitZ);
-            cluster.AddTriangle(a, b, c, 12);
+            var a = cluster.Add(position: Vector3.Zero, normal: Vector3.UnitZ);
+            var b = cluster.Add(position: Vector3.UnitX, normal: Vector3.UnitZ);
+            var c = cluster.Add(position: Vector3.UnitY, normal: Vector3.UnitZ);
+
+            cluster.AddTriangle(a: a, b: b, c: c, material: 12);
             built = cluster.Build();
         }
-        Assert.Equal(0L, owner.Bytes);
+        Assert.Equal(expected: 0L, actual: owner.Bytes);
         using var clustered = built.Hold();
-        Native(clustered.Positions);
-        Native(clustered.TriangleMaterials);
-        Assert.Equal(12u, clustered.TriangleMaterials.Span[0]);
-        Assert.Equal(SdfMeshVertexGrid.Of(built.PositionLow, built.PositionHigh), built.VertexGrid);
+
+        Native(plane: clustered.Positions);
+        Native(plane: clustered.TriangleMaterials);
+        Assert.Equal(expected: 12u, actual: clustered.TriangleMaterials.Span[0]);
+        Assert.Equal(expected: SdfMeshVertexGrid.Of(low: built.PositionLow, high: built.PositionHigh), actual: built.VertexGrid);
 
         static void Native<T>(ReadOnlyMemory<T> plane) {
-            Assert.False(plane.IsEmpty);
-            Assert.False(System.Runtime.InteropServices.MemoryMarshal.TryGetArray(plane, out _));
+            Assert.False(condition: plane.IsEmpty);
+            Assert.False(condition: System.Runtime.InteropServices.MemoryMarshal.TryGetArray(memory: plane, segment: out _));
         }
     }
 
@@ -580,7 +601,7 @@ public sealed class SdfMeshCollapseLawTests {
         var cosine = Math.Cos(d: ((degrees * Math.PI) / 180.0));
         var places = new HashSet<Vector3>(collection: ownPositions.ToArray());
 
-        if (level.Error > (share * cell)) { return $"error {level.Error} past the bound {share * cell}"; }
+        if (level.Error > (share * cell)) { return $"error {level.Error} past the bound {(share * cell)}"; }
         foreach (var index in indices) {
             if (!places.Contains(item: positions[((int)index)])) { return $"vertex {index} sits at none of the mesh's own positions"; }
         }
@@ -648,6 +669,7 @@ public sealed class SdfMeshCollapseLawTests {
         var indices = mesh.Indices.Span;
         var sharp = Math.Cos(d: ((SdfMeshCollapse.SharpDegrees * Math.PI) / 180.0));
         var points = new List<Vector3>();
+
         bool Parts(Vector3 a, Vector3 b) => (Vector3.Dot(vector1: Vector3.Normalize(value: a), vector2: Vector3.Normalize(value: b)) < sharp);
 
         for (var a = 0; (a < positions.Length); a++) {

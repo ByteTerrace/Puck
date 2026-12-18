@@ -14,19 +14,24 @@ public sealed class CodeAnalysisLawTests {
     [Fact]
     public async Task ARefusedSolutionRunsNoGeneratorsAndKeepsNoProjectsToCompileAhead() {
         using var scratch = await CodeScratchSolution.CreateAsync();
-        Directory.Delete(scratch.PathOf("src/Side/obj"), recursive: true);
-        using var analysis = new CodeAnalysis(scratch.Target);
+
+        Directory.Delete(scratch.PathOf(name: "src/Side/obj"), recursive: true);
+        using var analysis = new CodeAnalysis(target: scratch.Target);
         var token = TestContext.Current.CancellationToken;
-        var refused = await analysis.AnswerAsync(scratch.References("Made"), true, token);
-        Assert.Equal(2, refused.ExitCode);
-        Assert.Contains("dotnet restore", refused.Messages[0]);
+        var refused = await analysis.AnswerAsync(query: scratch.References("Made"), mayBuild: true, cancellationToken: token);
+
+        Assert.Equal(expected: 2, actual: refused.ExitCode);
+        Assert.Contains(expectedSubstring: "dotnet restore", actualString: refused.Messages[0]);
         var projects = 0;
-        await analysis.WarmAsync(1, token, () => { projects++; return false; });
-        var outputs = Directory.EnumerateFiles(CodeWorkspace.StoreOf(scratch.Root), "names", SearchOption.AllDirectories).Count();
-        Assert.Equal((0, 0), (projects, outputs));
-        var partial = await analysis.AnswerAsync(scratch.References("Made", partial: true), true, token);
-        Assert.Equal(0, partial.ExitCode);
-        Assert.NotEmpty(partial.Output);
+
+        await analysis.WarmAsync(jobs: 1, cancellationToken: token, mayContinue: () => { projects++; return false; });
+        var outputs = Directory.EnumerateFiles(path: CodeWorkspace.StoreOf(root: scratch.Root), searchPattern: "names", searchOption: SearchOption.AllDirectories).Count();
+
+        Assert.Equal(actual: (projects, outputs), expected: (0, 0));
+        var partial = await analysis.AnswerAsync(query: scratch.References("Made", partial: true), mayBuild: true, cancellationToken: token);
+
+        Assert.Equal(expected: 0, actual: partial.ExitCode);
+        Assert.NotEmpty(collection: partial.Output);
     }
 
     private static IEnumerable<CodeQuery> Questions(CodeScratchSolution scratch) {
