@@ -6,6 +6,8 @@
         <OutputType>Exe</OutputType>
         <RootNamespace>Puck.Laws</RootNamespace>
         <AssemblyName>Puck.Laws</AssemblyName>
+        <!-- The image laws map the fixture images and call them, as the stub will. -->
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     </PropertyGroup>
 
     <ItemGroup>

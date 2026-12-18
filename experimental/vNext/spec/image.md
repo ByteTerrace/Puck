@@ -1,0 +1,138 @@
+# Image
+
+PKM is the container for every module's code (choice 12): the header, sections, imports by interface hash and ordinal,
+exports, binding pages, alignment, the two-phase map (assign bases, then seal bindings), what the stub refuses, unwind
+registration and deletion, and retirement. PE32+ and ELF64 are only for the stub, which the OS must start. One image
+serves Windows and Linux, because the Puck ABI is the same on both (`spec/abi.md`). The reader and writer are
+`bootstrap/Formats/Pkm.cs`.
+
+## 1. What an image is
+
+A module compiles to an **image** (its x86-64 code and constants, this file) and an **interface** (types, signatures,
+effects, costs: the compiler's own product, `spec/plan.md` §1). An image is named by the SHA-256 of its exact bytes,
+which are the **pre-link** bytes: no address is ever written into them, so the same image serves every plan, machine
+and OS that uses it. GPU code is not in images: each shader is its own SPIR-V product (`spec/frame.md`).
+
+## 2. Layout of the file
+
+Little-endian. Strings appear nowhere: the stub reads fixed records only.
+
+```
+off  size  field
+0    8     magic 50 55 43 4B 50 4B 4D 01 ("PUCKPKM", version 1)
+8    4     header size = 128
+12   4     flags = 0
+16   4     target = 1: x86-64-v3, Puck ABI v1
+20   4     page = 4096
+24   32    interface hash of the module's interface product
+56   32    build_key that produced it (spec/plan.md §1)
+88   4     text size, bytes (text is at RVA 0)
+92   4     const RVA = round(text size, 4096)
+96   4     const size, bytes
+100  4     binding RVA = const RVA + round(const size, 4096)
+104  4     import count m (one binding slot each)
+108  4     export count n
+112  4     unwind RVA: the first RUNTIME_FUNCTION row, inside const (0 when the count is 0)
+116  4     unwind count
+120  8     zero
+128        m import records, 80 bytes each
+           n export records, 48 bytes each
+           zero padding to a multiple of 16
+           text bytes (text size), zero padding to a multiple of 16
+           const bytes (const size); the file ends here
+```
+
+**Import record** (80 bytes): `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 ordinal`, 8 zero
+bytes. Kind 1 is a **function**: the slot will hold the address of export `ordinal` of a module whose interface hash is
+`interface`, whose signature hash must equal `signature`. Kind 2 is a **data cell** (`spec/abi.md` §7): interface,
+signature and ordinal are zero, and the slot will hold the address of a stub-owned 64-byte cell. Import `i` owns slot
+`i`, at `binding RVA + 8i`.
+
+**Export record** (48 bytes): `u32 ordinal` (equal to its index: ordinals are dense from 0, in the interface's order),
+`u32 kind = 1` (function), `u32 offset` (its RVA in text, a multiple of 16), `u32 size` (its bytes), `signature[32]`.
+
+**Unwind rows** are Windows x64 `RUNTIME_FUNCTION` records, `{u32 begin, u32 end, u32 unwind info}`, RVAs relative to
+the mapped base, sorted by `begin`, non-overlapping, each `begin < end ≤ text size`, each unwind-info RVA inside const
+and 4-aligned, the `UNWIND_INFO` it names in Microsoft's version-1 format. Every function that is not a leaf has one, so
+ETW and crash dumps walk through our frames. On Linux the stub registers nothing (frame pointers serve `perf`).
+
+## 3. Mapped layout
+
+| RVA | Section | Protection once sealed |
+|---|---|---|
+| `[0, round(text size, 4096))` | text, zero-filled to the page | RX |
+| `[const RVA, binding RVA)` | const, zero-filled to the page | R |
+| `[binding RVA, binding RVA + round(8m, 4096))` | the binding slots, one `u64` each | R |
+
+The **extent** is `binding RVA + round(8m, 4096)`, and must stay below 2^31 − 4096 so every `rip`-relative reference
+reaches (`PKM12`). Code reaches its own const and its slots `rip`-relative, and calls another module as
+`call [rip + slot]`: there are no relocations, so mapping never patches text or const. No page is ever writable and
+executable at once.
+
+## 4. Mapped bindings
+
+A **mapped binding** is one copy of an image's text and const with one sealed binding page. A plan's code table
+(`spec/plan.md` §3) lists its mapped bindings, each an image and, for each import slot, the mapped binding and export
+ordinal it calls (or a data cell). Two instances of one image share a mapped binding only when the composer gave them
+the same entry; distinct bindings of one image are distinct copies, each charged to the code pool (`spec/budget.md`).
+
+## 5. The two-phase map (`host.map`)
+
+`map(plan)` is the only door to executable memory. The plan's bytes and every image it names must already be in the
+local store, verified against the hashes a verified manifest lists (`spec/release.md`).
+
+1. **Check.** Read the plan (`spec/plan.md`) and each image's header and tables; refuse anything below.
+2. **Assign bases.** For each code-table entry in order, take `extent` bytes, page-aligned, from the image pool (one
+   region reserved at node start near the stub, `spec/budget.md` §3); commit them RW; copy text and const in. Every
+   entry now has a base, so every export's address is known.
+3. **Seal bindings.** For each entry, write each slot: a function slot gets `target base + export offset`, after
+   checking that the target image's interface hash equals the import's, that the ordinal exists, and that the export's
+   signature hash equals the import's; a data-cell slot gets a fresh zeroed cell. Then protect text RX, const and
+   slots R, call `FlushInstructionCache` (Windows), and register the unwind rows with `RtlAddFunctionTable(rows,
+   count, base)` (Windows).
+4. A failure anywhere unmaps everything this call mapped: nothing of the plan ever ran, and the old plan is untouched.
+
+## 6. What the stub refuses
+
+Every `PKM` code below, plus: bytes whose SHA-256 is not the name the plan gives (`PKM20`); a slot whose target is
+missing or out of range (`PKM21`), of another interface (`PKM22`), or of another signature (`PKM23`); a plan whose code
+does not fit the image pool (`PKM24`, a budget refusal at prepare).
+
+## 7. Retirement
+
+A plan's mapped bindings are retired by `host.unmap` and unmapped when all three hold: no live plan names them; every
+stub-created thread has been quiescent since the `unmap` call (`spec/abi.md` §6); and the node has seen the GPU timeline
+pass the last frame that used the plan (it calls `unmap` only then). Unmapping deletes the unwind rows
+(`RtlDeleteFunctionTable`) first, then makes the pages RW, zeroes them and returns them to the image pool (interior
+`MEM_RELEASE` of a pool fails on Windows, so pages are decommitted or reused, never released). State holds no code
+address, so nothing dangles.
+
+## Refusals
+
+| Code | Text |
+|---|---|
+| `PKM01` | `image ends inside {field}; the bytes are truncated: fetch the image again by hash` |
+| `PKM02` | `magic is not PUCKPKM version 1; this is not a PKM image, or it is from a newer compiler` |
+| `PKM03` | `header {field} is {value} but must be {expected}; rebuild the image with the current compiler` |
+| `PKM04` | `{rva} is {value} but the layout gives {expected}: const starts at the page after text and binding at the page after const; rebuild the image` |
+| `PKM05` | `export {i} has ordinal {ordinal}; ordinals are dense from 0 in the interface's order, so renumber them` |
+| `PKM06` | `export {i} at offset {offset} (size {size}) is not a 16-aligned function inside text; rebuild the image` |
+| `PKM07` | `import {i} has kind {kind}; kinds are 1 (function) and 2 (data cell)` |
+| `PKM08` | `data-cell import {i} has a non-zero interface, signature or ordinal; a data cell names nothing, so zero them` |
+| `PKM09` | `unwind row {i} is out of order, overlaps, leaves text or names unwind info outside const; rebuild the image` |
+| `PKM10` | `{what} is not zero; padding and reserved bytes are always zero` |
+| `PKM11` | `the image has {n} bytes after its const section; nothing follows const, so remove them` |
+| `PKM12` | `the image's mapped extent {extent} is not below 2^31 - 4096, so rip-relative references would not reach; split the module` |
+| `PKM20` | `the bytes of {name} hash to {actual}; they were not verified against the name the plan gives, so fetch them again` |
+| `PKM21` | `slot {slot} of code entry {entry} names {target}, which is not in the plan or has no export {ordinal}; recompose the plan` |
+| `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |
+| `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
+| `PKM24` | `the plan's code needs {need} bytes of the image pool and {free} are free; retire a plan or raise the node's code pool at the next start` |
+
+## Vectors
+
+`spec/vectors/image/`: `hello` (one export, `run`, which logs "hello, puck" through `host.log` and returns 0: slice step
+1's image), `answer` (one export returning 42) and `caller` (imports `answer` and returns its result plus 1000 through
+`call [rip + slot]` and a const), all three with unwind rows and real x86-64 code a mapper can run; then refusals for each
+of `PKM01`–`PKM12`. The binding refusals `PKM21`–`PKM23` are plan vectors (`spec/vectors/plan/`), since they need two
+images and a code table.

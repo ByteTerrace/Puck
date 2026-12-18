@@ -1,0 +1,3 @@
+meaning: hello cut inside its header
+defect: only the first 100 bytes
+expect: refuse PKM01

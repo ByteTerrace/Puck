@@ -1,0 +1,11 @@
+meaning: a leaf export returning 42 (mov eax, 42; ret)
+expect: accept
+sha256: 26d2a2ce61094fb0abcc1ae0b50a03a13452db850af7749a924d8458e0edaf73
+interface: 22b452baefab57bcc126c44cc062a10cc10728bdbaf0c47409ed73b07cb73d89
+text-size: 6
+const-rva: 4096
+binding-rva: 4096
+extent: 4096
+imports: 
+exports: #0@0+6
+unwind: 
