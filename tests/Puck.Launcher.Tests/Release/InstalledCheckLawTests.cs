@@ -166,8 +166,6 @@ public sealed class InstalledCheckLawTests {
 
         File.WriteAllBytes(Path.Combine(path1: directory.FullName, path2: ChannelSubscription.ManifestFileName), ReleaseChainFixture.ToWireBytes(manifest: manifest));
         Seed(chain: chain, feed: feed, install: install, shipped: new Dictionary<string, string> { [PlayerBuildLayout.RecordName] = """{"complete":true}""" });
-        File.Delete(path: SetupInstall.StubOf(installRoot: install));
-        File.Copy((OperatingSystem.IsWindows() ? Path.Combine(path1: Environment.SystemDirectory, path2: "hostname.exe") : "/bin/true"), SetupInstall.StubOf(installRoot: install));
         var policy = InstallSeed.Policy(installRoot: install);
         var start = new ProcessStartInfo(fileName: "dotnet") {
             ArgumentList = { typeof(SetupArguments).Assembly.Location, "--to", install, "--check", file },
