@@ -27,8 +27,9 @@ the first rebuild. A refused edit leaves those plans in place, including across 
 Every frame begins `push rbp; mov rbp, rsp` and carries Windows unwind data made by the code that makes the prologue
 (`X64/Emitter.cs`, `Frame`); law `x86/walk` walks emitted frames by `RtlVirtualUnwind` and by the `rbp` chain.
 
-**Bounds.** A source is at most 1,048,576 characters, a compile reports at most 200 diagnostics, a session holds the products
-of 64 modules (or twice its sources'), and the managed heap stops at 512 MiB. The largest source compiles in about 110 MiB.
+**Bounds.** The reader stops at the first chunk over 1,048,576 UTF-16 units. A compile reports at most 200 diagnostics
+across all files and modules. A session caches syntax for current sources and products for 64 modules (or twice the
+current module count if larger). The managed heap stops at 512 MiB.
 
 ## Laws
 

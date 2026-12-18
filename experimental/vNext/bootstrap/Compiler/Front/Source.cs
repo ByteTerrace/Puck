@@ -14,11 +14,14 @@ public sealed class Source {
 
     readonly int[] lines;
 
-    /// <summary>A source over <see cref="MostCharacters"/> is refused here, before anything is made from it.</summary>
-    public Source(string path, string text) {
-        if (text.Length > MostCharacters) {
-            throw new Formats.Refusal("S009", $"'{path}' is {text.Length} characters, and a source is at most {MostCharacters}; split it into modules of their own files");
+    internal static void CheckLength(string path, int length) {
+        if (length > MostCharacters) {
+            throw new Formats.Refusal("S009", $"'{path}' exceeds the limit of {MostCharacters} characters per source; split it into modules of their own files");
         }
+    }
+
+    public Source(string path, string text) {
+        CheckLength(path, text.Length);
         Path = path;
         Text = text;
         var starts = new List<int> { 0 };
@@ -84,6 +87,18 @@ public sealed class Diagnostics {
 
     public IReadOnlyList<Diagnostic> All => all;
     public bool Any => all.Count > 0;
+    public bool Full => all.Count == Most;
+
+    internal void AddRange(IReadOnlyList<Diagnostic> found) {
+        foreach (var d in found) {
+            if (Full) {
+                break;
+            }
+            if (seen.Add((d.Code, d.Source, d.Span.Start))) {
+                all.Add(d);
+            }
+        }
+    }
 
     public void Add(string code, Source source, Span span, string problem, params Edit[] fix) {
         if (all.Count < Most && seen.Add((code, source, span.Start))) {

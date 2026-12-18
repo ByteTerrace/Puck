@@ -43,10 +43,17 @@ public sealed class Session {
 
     Compiled Compile(IReadOnlyList<Source> sources, bool compose, Stages? stages, bool checking) {
         stages ??= new Stages();
-        var errors = new List<Diagnostic>();
+        var errors = new Diagnostics();
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);
+        var live = sources.Select(s => (s.Path, s.Text)).ToHashSet();
+        foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
+            parsed.Remove(stale);
+        }
         foreach (var s in sources.OrderBy(s => s.Path, StringComparer.Ordinal)) {
+            if (errors.Full) {
+                break;
+            }
             var (tree, found) = stages.Run("parse", () => Parse(s));
             errors.AddRange(found);
             foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World)) {
@@ -56,16 +63,19 @@ public sealed class Session {
                 }
                 var name = n.TextOf(token);
                 if (!(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
-                    errors.Add(new Diagnostic("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : "world")} is named '{name}'; names are distinct", [new Edit(token.Span, name + "2")]));
+                    errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
                 }
             }
         }
-        var broken = errors.Count > 0;
+        var broken = errors.Any;
         most = Math.Max(MostBuilt, 2 * modules.Count);
         var products = new Dictionary<string, ModuleProduct>(StringComparer.Ordinal);
         var faces = modules.Keys.ToDictionary(n => n, _ => (ModuleInterface?)null, StringComparer.Ordinal);
         var rebuilt = new List<string>();
         foreach (var name in Order(modules, errors)) {
+            if (errors.Full) {
+                break;
+            }
             var d = new Diagnostics();
             if (Module(modules[name], name, worlds, products, d, stages, broken, rebuilt) is { } p) {
                 products.Add(name, p);
@@ -77,9 +87,12 @@ public sealed class Session {
         }
         var planned = new List<WorldProduct>();
         foreach (var (name, syntax) in worlds) {
+            if (errors.Full) {
+                break;
+            }
             var d = new Diagnostics();
             var world = stages.Run("check", () => WorldChecker.Check(syntax, d, faces, worlds));
-            if (compose && errors.Count == 0 && !d.Any) {
+            if (compose && !errors.Any && !d.Any) {
                 var old = running.TryGetValue(name, out var r) ? new[] { r } : [];
                 if (stages.Run("compose", () => Composer.Compose(world, products, old, d)) is { } plan) {
                     planned.Add(plan);
@@ -87,14 +100,11 @@ public sealed class Session {
             }
             errors.AddRange(d.All);
         }
-        return new Compiled([.. errors.DistinctBy(e => (e.Code, e.Source.Path, e.Span)).OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)], products, planned, rebuilt, stages);
+        return new Compiled([.. errors.All.OrderBy(e => e.Source.Path, StringComparer.Ordinal).ThenBy(e => e.Span.Start)], products, planned, rebuilt, stages);
     }
 
     (Tree, IReadOnlyList<Diagnostic>) Parse(Source s) {
         if (!parsed.TryGetValue((s.Path, s.Text), out var known)) {
-            foreach (var stale in parsed.Keys.Where(k => k.Path == s.Path).ToList()) {
-                parsed.Remove(stale);
-            }
             var d = new Diagnostics();
             known = (Parser.Parse(s, d), d.All);
             parsed.Add((s.Path, s.Text), known);
@@ -103,7 +113,7 @@ public sealed class Session {
     }
 
     /// <summary>Modules after the modules they import; an import that closes a cycle is refused.</summary>
-    static List<string> Order(Dictionary<string, Syntax> modules, List<Diagnostic> errors) {
+    static List<string> Order(Dictionary<string, Syntax> modules, Diagnostics errors) {
         var order = new List<string>();
         var state = new Dictionary<string, int>(StringComparer.Ordinal);
         void Visit(string name) {
@@ -114,7 +124,7 @@ public sealed class Session {
                 }
                 if (state.GetValueOrDefault(import) == 1) {
                     var node = modules[name].All(SyntaxKind.Import).First(i => Checker.NameOf(i, 1) == import);
-                    errors.Add(new Diagnostic("N013", modules[name].Tree.Source, span, $"'{name}' and '{import}' import each other; move what both use into a third module", [new Edit(node.Span, "")]));
+                    errors.Add("N013", modules[name].Tree.Source, span, $"'{name}' and '{import}' import each other; move what both use into a third module", new Edit(node.Span, ""));
                 } else if (state.GetValueOrDefault(import) == 0) {
                     Visit(import);
                 }

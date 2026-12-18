@@ -24,7 +24,15 @@ public static class Files {
     public static Source Read(string root, string file) {
         using var stream = new FileStream(file, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(stream, Encoding.UTF8);
-        return new Source(Path.GetRelativePath(root, file).Replace('\\', '/'), reader.ReadToEnd());
+        var path = Path.GetRelativePath(root, file).Replace('\\', '/');
+        var text = new StringBuilder();
+        Span<char> chunk = stackalloc char[4096];
+        int read;
+        while ((read = reader.Read(chunk)) != 0) {
+            Source.CheckLength(path, text.Length + read);
+            text.Append(chunk[..read]);
+        }
+        return new Source(path, text.ToString());
     }
 
     /// <summary>
