@@ -7,7 +7,7 @@ namespace Puck.Testing;
 
 /// <summary>
 /// A device-free GPU that models memory for the one kernel whose effect a host law can predict: the region copy,
-/// <c>region-copy.comp</c>, which every staged <see cref="GpuRegion"/> records. Every buffer is backed by bytes and
+/// <c>region-copy.comp</c>, which every staged <see cref="GpuRegion"/> records. Every buffer has zero-filled storage and
 /// carries its own handle; host writes land in those bytes and are tallied per buffer; descriptor sets remember which
 /// buffer each binding names; and a dispatch recorded while the pipeline built from <see cref="RegionCopyBytecode"/> is
 /// bound runs that kernel's copy at record time: binding 0 holds requests, binding 2 source data, and binding 1 the
@@ -345,7 +345,7 @@ internal sealed class UploadModelGpu :
     void IGpuRecorder.ClearStorageImage(nint commandBufferHandle, nint imageHandle, GpuPixelFormat format) { }
     void IGpuRecorder.ClearStorageBuffer(nint commandBufferHandle, nint bufferHandle, ulong sizeBytes, ulong offsetBytes) {
         if (m_buffers.TryGetValue(key: bufferHandle, value: out var buffer)) {
-            buffer.Memory.AsSpan(length: checked((int)sizeBytes), start: 0).Clear();
+            buffer.Clear(offsetBytes, sizeBytes);
         }
     }
     void IGpuRecorder.CopyImage(nint commandBufferHandle, nint sourceImageHandle, nint destinationImageHandle, uint width, uint height) { }
@@ -355,8 +355,7 @@ internal sealed class UploadModelGpu :
     void IGpuRecorder.CopyBufferToImage(nint commandBufferHandle, nint bufferHandle, nint imageHandle, in GpuCopyFootprint footprint) { }
     void IGpuRecorder.CopyImageToBuffer(nint commandBufferHandle, nint imageHandle, nint bufferHandle, in GpuCopyFootprint footprint) { }
     void IGpuRecorder.CopyBuffer(nint commandBufferHandle, nint sourceBufferHandle, nint destinationBufferHandle, ulong sizeBytes, ulong sourceOffsetBytes, ulong destinationOffsetBytes) {
-        m_buffers[sourceBufferHandle].Memory.AsSpan(length: checked((int)sizeBytes), start: checked((int)sourceOffsetBytes))
-            .CopyTo(destination: m_buffers[destinationBufferHandle].Memory.AsSpan(start: checked((int)destinationOffsetBytes)));
+        m_buffers[sourceBufferHandle].CopyTo(m_buffers[destinationBufferHandle], sourceOffsetBytes, destinationOffsetBytes, sizeBytes);
         BufferCopyBytes += sizeBytes;
         if (m_buffers[destinationBufferHandle].Part is { } part) {
             m_copiedInto[part] = (BufferCopyBytesInto(part: part) + sizeBytes);
@@ -399,9 +398,9 @@ internal sealed class UploadModelGpu :
             throw new InvalidOperationException(message: "A region copy was recorded with no barrier ordering the earlier compute reads of its destination before it.");
         }
 
-        var request = MemoryMarshal.Cast<byte, uint>(span: m_buffers[m_bindings[(m_boundSet, GpuRegion.CopyRequestBinding)]].Memory.AsSpan());
-        var source = MemoryMarshal.Cast<byte, uint>(span: m_buffers[m_bindings[(m_boundSet, GpuRegion.CopySourceBinding)]].Memory.AsSpan());
-        var destination = MemoryMarshal.Cast<byte, uint>(span: m_buffers[m_bindings[(m_boundSet, 1u)]].Memory.AsSpan());
+        var request = m_buffers[m_bindings[(m_boundSet, GpuRegion.CopyRequestBinding)]];
+        var source = m_buffers[m_bindings[(m_boundSet, GpuRegion.CopySourceBinding)]];
+        var destination = m_buffers[m_bindings[(m_boundSet, 1u)]];
 
         var (count, runCount, blockBase, destinationBase) = (request[0], request[1], request[2], request[3]);
         const uint Header = GpuRegion.CopyHeaderWords;
@@ -498,17 +497,100 @@ internal sealed class UploadModelGpu :
     void IGpuQueueSubmitter.BeginBatch() => m_inner.Services.QueueSubmitter.BeginBatch();
     void IGpuQueueSubmitter.FlushBatch() => m_inner.Services.QueueSubmitter.FlushBatch();
     private sealed class MemoryBuffer(nint handle, bool hostVisible, bool aperture, ConcurrentDictionary<nint, MemoryBuffer> owner, ulong sizeBytes, bool uniform, string? part) : IGpuStorageBuffer, IGpuReadbackBuffer {
+        // A model can bind hundreds of MiB of probe, mesh and readback space without running a shader
+        // that writes a byte. Back only written pages. A law asking for the array borrows a live view,
+        // so from that point onward all reads and writes must use that same contiguous storage.
+        private const int Page = 16 * 1024;
+        private byte[]? m_bytes = sizeBytes <= Page ? new byte[sizeBytes] : null;
+        private byte[]?[]? m_pages = sizeBytes > Page ? new byte[1 + (checked((int)sizeBytes) - 1) / Page][] : null;
+
+        public byte[] Memory {
+            get {
+                if (m_bytes is null) {
+                    var bytes = new byte[sizeBytes];
+                    Read(bytes);
+                    m_bytes = bytes;
+                    m_pages = null;
+                }
+                return m_bytes;
+            }
+        }
+
+        // The copy kernel addresses aligned words. A word never straddles two pages.
+        public uint this[int word] {
+            get {
+                var offset = checked(word * sizeof(uint));
+                CheckRange((ulong)offset, sizeof(uint));
+                var bytes = PartAt(offset, sizeof(uint), write: false);
+                return bytes.IsEmpty ? 0 : MemoryMarshal.Read<uint>(bytes);
+            }
+            set {
+                var offset = checked(word * sizeof(uint));
+                CheckRange((ulong)offset, sizeof(uint));
+                var bytes = PartAt(offset, sizeof(uint), write: value != 0);
+                if (!bytes.IsEmpty) { MemoryMarshal.Write(bytes, in value); }
+            }
+        }
+
+        private void CheckRange(ulong offset, ulong length) {
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(offset, sizeBytes);
+            ArgumentOutOfRangeException.ThrowIfGreaterThan(length, sizeBytes - offset);
+        }
+
+        // Empty denotes an untouched page. Even a copy from one must erase old destination bytes.
+        private Span<byte> PartAt(int offset, int count, bool write) {
+            if (m_bytes is not null) { return m_bytes.AsSpan(offset, count); }
+            ref var page = ref m_pages![offset / Page];
+            if (write) { page ??= new byte[Page]; }
+            return page is null ? default : page.AsSpan(offset % Page, count);
+        }
+
+        public void Clear(ulong offset, ulong length) {
+            CheckRange(offset, length);
+            while (length > 0) {
+                var count = Math.Min(length, Page - offset % Page);
+                PartAt((int)offset, (int)count, write: false).Clear();
+                offset += count;
+                length -= count;
+            }
+        }
+
+        public void CopyTo(MemoryBuffer destination, ulong from, ulong to, ulong length) {
+            CheckRange(from, length);
+            destination.CheckRange(to, length);
+            while (length > 0) {
+                var count = Math.Min(length, Page - Math.Max(from % Page, to % Page));
+                var source = PartAt((int)from, (int)count, write: false);
+                var target = destination.PartAt((int)to, (int)count, write: !source.IsEmpty);
+                if (source.IsEmpty) { target.Clear(); }
+                else { source.CopyTo(target); }
+                from += count;
+                to += count;
+                length -= count;
+            }
+        }
+
         public bool Aperture => aperture;
         public nint BufferHandle => handle;
         public bool HostVisible => hostVisible;
-        public byte[] Memory { get; } = new byte[checked((int)sizeBytes)];
         public string? Part => part;
         public ulong SizeBytes => sizeBytes;
         public bool Uniform => uniform;
         public long Written { get; set; }
 
         public void Dispose() => _ = owner.TryRemove(key: handle, value: out _);
-        public void Read(Span<byte> destination, ulong sourceOffsetBytes = 0UL) => Memory.AsSpan(length: destination.Length, start: checked((int)sourceOffsetBytes)).CopyTo(destination: destination);
+        public void Read(Span<byte> destination, ulong sourceOffsetBytes = 0UL) {
+            CheckRange(sourceOffsetBytes, (ulong)destination.Length);
+            var offset = (int)sourceOffsetBytes;
+            while (!destination.IsEmpty) {
+                var count = Math.Min(destination.Length, Page - offset % Page);
+                var source = PartAt(offset, count, write: false);
+                if (source.IsEmpty) { destination[..count].Clear(); }
+                else { source.CopyTo(destination); }
+                destination = destination[count..];
+                offset += count;
+            }
+        }
         public void Write<T>(ReadOnlySpan<T> data) where T : unmanaged => Write(
             data: data,
             destinationOffsetBytes: 0UL
@@ -516,8 +598,15 @@ internal sealed class UploadModelGpu :
         public void Write<T>(ReadOnlySpan<T> data, ulong destinationOffsetBytes) where T : unmanaged {
             var bytes = MemoryMarshal.AsBytes(span: data);
 
-            bytes.CopyTo(destination: Memory.AsSpan(start: checked((int)destinationOffsetBytes)));
+            CheckRange(destinationOffsetBytes, (ulong)bytes.Length);
             Written += bytes.Length;
+            var offset = (int)destinationOffsetBytes;
+            while (!bytes.IsEmpty) {
+                var count = Math.Min(bytes.Length, Page - offset % Page);
+                bytes[..count].CopyTo(PartAt(offset, count, write: true));
+                bytes = bytes[count..];
+                offset += count;
+            }
         }
     }
 }
