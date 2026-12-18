@@ -14,6 +14,10 @@ the generator share. `ShaderDeclarationBuildLawTests` runs the generator targets
 `Puck.Shaders.Generator` host. It checks repair of drift and missing declarations and unchanged file times. The suite references `Puck.Cli.Shaders` and `Puck.SdfVm`, whose generated kernel
 interfaces the generate laws hold on the real tree.
 
+`ShadersPipelineLawTests` attempts a sweep of the live compiler snapshot
+before DXC reads its input. It also builds a package through the CLI, relocates
+it, reloads it with an empty cache and checks the refusal after a source edit.
+
 The suite links [the shared CLI test fixtures](../Shared/Cli/README.md).
 
 ## Verification

@@ -25,12 +25,11 @@ void Say(string line) {
 }
 log.Write(line: $"[stub: {RuntimeInformation.OSDescription} {RuntimeInformation.OSArchitecture}, {(GC.GetGCMemoryInfo().TotalAvailableMemoryBytes >> 20)} MiB of memory, install {installRoot}, saves {(configuration.SavesDirectory ?? "unnamed")}]");
 using var child = new StubChild(log: log);
-
 // An explicit state folder is not the one the launcher keeps safe, so a launch that names one lowers no state floor.
 var saves = (args.Any(predicate: static argument => argument.StartsWith(comparisonType: StringComparison.Ordinal, value: "--state-dir")) ? null : configuration.SavesDirectory);
-
 while (true) {
     InstallTransaction transaction;
+
     try {
         transaction = InstallTransaction.Begin(cancellationToken: CancellationToken.None, installRoot: installRoot, timeout: StubInstall.LeaseWait);
     } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException)) {
@@ -39,6 +38,7 @@ while (true) {
     }
     using var transactionLifetime = transaction;
     LaunchDecision decision;
+
     try {
         // Rejection, rollback, the state generation floor and this launch's attempt are one durable commit, made before the
         // child starts; the child's registration re-checks the record under the same lease before it runs.
@@ -55,6 +55,7 @@ while (true) {
         return 2;
     }
     ConfinedDirectory heldVersion;
+
     try {
         heldVersion = StubInstall.HoldVersion(root: transaction.Root, version: launchVersion);
     } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or ArgumentException or PlatformNotSupportedException)) {
@@ -74,7 +75,7 @@ while (true) {
     // Release before child startup: the child's registration waits for this lease, and the child owns update commands.
     transaction.Dispose();
     Say(line: $"[stub: launching version {launchVersion}, commit {StubInstall.SourceCommit(installRoot: installRoot, version: launchVersion)}, executable={PortablePath.Slashed(path: executablePath)}]");
-    var exitCode = await child.RunAsync(arguments: args, executablePath: executablePath, say: Say);
+    var exitCode = await child.RunAsync(arguments: args, executablePath: executablePath, installRoot: installRoot, say: Say);
 
     // A version that ends in failure before it ever started healthy is tried again here, up to the same attempt budget and
     // then rolled back, so one start from an icon ends in a running game. A launch with arguments is not: the arguments may

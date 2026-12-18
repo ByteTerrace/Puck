@@ -364,7 +364,7 @@ nothing, 2 an archive of another commit or platform, or `--shard` with
 
 ```sh
 puck assemble worlds [<entry>...] --output <folder> [--tree <directory>] [--hosted] [--check] [--wait <seconds>]
-puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--bake-seconds <n>] [--direct3d-agility] [--wait <seconds>]
+puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--direct3d-agility] [--wait <seconds>]
 puck assemble host <package> --output <directory> [--extension <project>...] [--tls-front] [--wait <seconds>]
 puck assemble browser [--wait <seconds>]
 ```
@@ -500,12 +500,12 @@ the published engine itself, windowed, with `--cache-dir cache`. Every boot
 waits for its bakes to settle where it spawns and then at each spawn point the
 world's documents author, posing the first body there (`body.pose spawn:<id>`),
 so the residencies a place opens (a portal's far side, a screen's session) are
-drawn too.
+drawn too. Each place waits for the engine to report settled without a time limit. Cancelling the command stops the boot and leaves the build incomplete.
 
 - **The fill**, once per `--backend`, runs with `--mesh-cache ladder`: it bakes
-  every detail tier of every mesh those places draw, not only the tier its own
-  view asks, so the tiers a target's window size, distance or memory budget
-  asks are all in the store. It fills `cache/` with the baked meshes, compiled
+  each mesh those places draw from coarsest to finest. A tier over the host's
+  entire capacity stops that ladder once the group draws its own geometry.
+  Temporary shortages keep the fill pending. It fills `cache/` with the baked meshes, compiled
   worlds and compiles a consumer's boot of the same folder reads. The bakes'
   intermediates (stage checkpoints and sample sets) land in
   `cache/meshes-intermediates/` under their own bound, where a rerun reuses
@@ -558,10 +558,12 @@ the backend the platform's players draw with, whose bake identity must be the
 same in both builds. Windows makes both platforms. Linux cannot make the Windows
 one, since only Windows compiles Direct3D 12 shaders.
 
-A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
-`bench scene` first look for a replacement under the user's
-`Puck/meshes-players/<version>/meshes`, then in the package. The version key
-covers both the installation path and the player record. Pins, cleanup, access
+A completed player's `cache/meshes` is read-only. An installed release (or an
+unpacked player folder) writes what it bakes beyond that into its install's own
+`caches/<channel>/meshes`, in the Puck folder or under the installer's `--data`,
+shared by the install's versions and removed by uninstalling; `mesh audit` and
+`bench scene`, which run a folder no install names, use the user's
+`Puck/meshes-players/<version>/meshes`, keyed by the folder's path and record. Pins, cleanup, access
 stamps, intermediate work and repairs stay in the writable store. A producer
 still fills the incomplete player folder directly. A separate `--cache-dir`
 continues to give an isolated run a private store.
@@ -1470,6 +1472,8 @@ Exit codes: 0 planned; 2 refused (no repository, a base that does not resolve,
 git or a manifest that cannot be read).
 
 ## `puck gate`—the change-scoped gate
+
+Use `--fast` for the affected CPU suites outside the heavy set, changed-source formatting and affected docs checks. It builds the selected suite projects under the build lease and releases the lease before tests.
 
 `puck gate` is the batch qualification for a branch. It reads the change
 against the merge base of `HEAD` and `--merge-base`, which is required:
@@ -6453,20 +6457,8 @@ limit too, whereas `--prompt <text>` still travels on the launcher's command
 line). Malformed lines and lines not starting with `{` are skipped when parsing
 each CLI's event stream:
 
-- **`claude` (`Claude Code`):** `--print --output-format stream-json --verbose
-  --input-format text --permission-prompts none`, `--resume <session>` on
-  continuations, raw prompt text on stdin. Extracts `session_id` and the model
-  from the `system`/`init` event; succeeds on `type: "result"` with
-  `is_error: false` and `subtype: "success"`.
-- **`codex` (`Codex`):** `exec --cd <worktree> --json` (or `exec resume
-  <session> --json` on continuations, which keeps turn 1's working directory and
-  sandbox), effort as `--config model_reasoning_effort="<effort>"`, extra
-  arguments before the trailing `-` that reads raw prompt text from stdin.
-  Extracts `thread_id` from `thread.started` (its stream names no model),
-  ignores warning-severity error
-  items, does not finish on standalone `error` events, and finishes on
-  `turn.completed` (succeeds and clears prior transient errors) or
-  `turn.failed`.
+- **`claude` (Claude Code)** uses `--print --input-format stream-json --output-format stream-json --verbose --replay-user-messages --permission-prompts none` and `--resume <session>` on continuation. A replay UUID acknowledges each live correction.
+- **`codex` (Codex)** uses `app-server --listen stdio://`, opens or resumes a thread in the worktree, starts the turn with the requested effort and steers with its expected turn id. A completed turn supplies the final result.
 - **`agy` (`Antigravity`):** `--input-format stream-json --output-format
   stream-json`, `--conversation <session>` on continuations, one JSON user event
   line (`{"event":"user","message":{"content":"..."}}`) on stdin followed by
@@ -6483,12 +6475,9 @@ its own log. The supervisor keeps its pin for the lifetime of the turn.
 
 On Windows, `DetachedProcess` asks to break away from the caller's job. On
 access denial it retries inside the job and records `detached: false`.
-The supervisor assigns the CLI to a separate measured job when possible.
+The supervisor assigns the CLI to a separate measured job before delivering the prompt.
 Closing this job ends remaining members, including orphaned background tasks.
-It allows explicit breakaway, so a nested `puck agents start` can launch a
-supervisor that outlives the turn. An enclosing sandbox can still forbid it.
-On other platforms the launcher uses `setsid` where available and ordinary
-exit leaves descendants alone. If a sandbox kills attached processes when a
+The measured job prevents breakaway. On Linux the supervisor ends the CLI process group when `setsid` is available. If a sandbox kills attached processes when a
 command returns, the Operator running outside it can launch detached runs.
 `--wait` keeps a shell command alive for its wait.
 
@@ -6503,9 +6492,11 @@ summary and folds only the complete lines after its offset
 (`AgentEventStream.Fold`), so reading a turn costs the same at its twentieth
 hour as at its first minute; without a summary it folds the whole stream. The
 final summary is published before the end record. After the CLI emits its
-end-of-turn event it has 60 seconds to exit. If still alive, the supervisor
-ends its process tree and records `exited`, so the event still decides
-success. The separate turn timeout can expire first.
+end-of-turn event, with no correction in flight, it has 60 seconds to exit.
+A correction Claude takes after its result reopens the turn until the next
+result. If still alive, the supervisor ends its process tree and records
+`exited` with exit -1, which reads `failed`. The separate turn timeout can
+expire first.
 
 Every time the state derivation compares comes from the records, measured on
 the caller's injected clock (`TimeProvider`); format-2 turns read no file time,
@@ -6524,8 +6515,8 @@ The latest turn has one of seven states (`AgentRunState`).
   With neither record the launch has two minutes from the turn's
   claim (`AgentRuns.LaunchGrace`), or from run creation while no turn is
   claimed (`turn: 0`).
-- **`succeeded`** requires `exited` and a successful CLI end event, regardless
-  of the numeric exit code.
+- **`succeeded`** requires exit zero, a successful CLI end event and successful applicable checks. Claude results reporting zero turns do not arm the shutdown timer.
+- **`checks-failed`** means the supervisor gave up after three attempts or could not resume the session to repair the failure.
 - **`exhausted`** means an unsuccessful exit with evidence that the provider
   refused the account, such as HTTP 429 or a capacity error. The evidence
   comes from CLI failure events or the stderr tail. A successful end event
@@ -6536,6 +6527,8 @@ The latest turn has one of seven states (`AgentRunState`).
 - **`timed-out`** means the supervisor enforced `--timeout-minutes <minutes>`.
 - **`lost`** means there is no end record and no remaining evidence of a
   live turn or launch.
+
+The supervisor queues a CLI at 90% observed commit charge and reports the wait in activity. It checks changed Puck revisions with `puck gate --fast --merge-base <starting-commit> --suite-jobs 1` once 10 GiB is free. A dirty tree or failed gate sends feedback to the session for up to three attempts in all.
 
 ### `puck agents probe`—live machine and CLI report
 
@@ -6629,8 +6622,8 @@ in the goal. Leave the turn unlimited or set `--timeout-minutes` to at least
 1440, including when the turn belongs to a relay plan.
 
 Exit codes: **0** started (with `--wait`: turn `succeeded`); **1** with
-`--wait`, turn ended without succeeding (`failed`, `exhausted`, `stopped`, `timed-out`, or
-`lost`); **3** (`AgentsCommand.StillRunning`) if `--wait` is cancelled while the
+`--wait` for `failed`, `exhausted`, `timed-out` or `lost`. A stopped turn returns **6**
+and `checks-failed` returns **7**. The command returns **3** (`AgentsCommand.StillRunning`) if `--wait` is cancelled while the
 turn still runs (uncaught cancellation elsewhere exits **130**); **2** refused
 (outside a git repository, unknown or uninstalled CLI, missing worktree, empty
 or unreadable prompt, invalid or taken `--name`, `--new-worktree` failure, or
@@ -6655,8 +6648,7 @@ supervisor never starts, evaluate it in the supervisor's place. A queued
 request no supervisor reached (its leg `lost`) still shows as waiting until
 a new request settles it first.
 
-- A successful turn starts the requested successor. Further plan legs
-  also require a commit from the successful turn.
+- A successful turn advances its plan unless the leg explicitly declares convergence with current evidence.
 - A failed, timed-out, stopped or lost turn holds the request even if it
   committed.
 - An `exhausted` turn holds for the same CLI. If the next CLI differs,
@@ -6670,10 +6662,10 @@ a new request settles it first.
 
 The next leg starts a fresh session. Its first prompt (the baton) names the
 leg's number and its own run id and gives it ownership of the work. It holds
-the first leg's first prompt as the goal, the preceding leg's latest message
-and state, the commit log since the first leg's base, and the note. For Codex
-and Antigravity it adds what that CLI's environment needs to take the work
-over (`AgentCli.BatonHint`).
+the current goal and constraints, the preceding leg's latest message
+and state, the commit log since the first leg's base, and the note. All three CLIs get an environment hint and working terms read afresh from `.agents/working-terms.md`. `start --obligation <id>` is repeatable and defaults to `goal`. Supply `--constraints <text>` at start or replace it with `send`. `send --goal <text>` corrects the shared goal. A continued session (a `send`, a live message or a check's retry) receives the message and only the parts of the goal, constraints, environment and hand-off format it has not yet received. Messages queued for a turn that stopped or failed before taking them open the next turn.
+
+The hand-off begins with one plain line per id, `PUCK <id> passed <full HEAD hash> <evidence>` or `PUCK <id> failed|blocked|unverified <reason>`. Status marks missing, duplicate, stale or dirty evidence unverified. The separate line `PUCK converged` requests convergence. The lead judges the evidence and accepts the work separately.
 
 A plan relays on without a caller. Each `--then` leg (repeatable, in order;
 an unknown CLI is refused) is recorded on the leg before it when that leg
@@ -6685,9 +6677,7 @@ the plan repeats until a hold. It requires `--max-legs`
 plan leg receives the note and timeout and resolves its model and effort
 (defaulting from `.agents/puck-agents.json` when unset); arguments after `--`
 reach only the next leg. A hold records its reason in `relay.held.json`.
-The reasons are `converged` (the leg made no commit and succeeded),
-`failed`, `timed-out`, `exhausted`, `stopped`, `lost`, `unknown-commits`
-(Git cannot establish the count), `max-legs`, or `not-started`. A new relay can replace a held request. A pending
+The reasons are `converged`, `failed`, `timed-out`, `exhausted`, `stopped`, `lost`, `checks-failed`, `max-legs`, or `not-started`. A new relay can replace a held request. A pending
 request or an existing successor rules out a second request.
 
 The command prints the source run's receipt and exits **0** on acceptance. With
@@ -6695,15 +6685,14 @@ The command prints the source run's receipt and exits **0** on acceptance. With
 (`AgentRuns.NextLegLaunch`) for the next run to launch (`AgentRuns.NextLegAsync`),
 then waits for that run's first turn and prints its status.
 If the relay is held it prints the source status and stops waiting.
-Exit **0** means that turn succeeded, **1** means it did not succeed or the
-next run did not launch, and **2** means refusal, including a duplicate
+Exit **0** means that turn succeeded, **6** means it stopped and **7** means its checks failed.
+Other failures including a missing successor return **1**. Exit **2** means refusal, including a duplicate
 request, an unavailable CLI or a taken name.
 
 ### `puck agents send`—continue a run
 
 `puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>]
-[--wait] [--json]` launches the next turn in the first session id recorded
-across prior turns, and prints a receipt, once the latest turn ends and its relay is idle. If the
+[--goal <text>] [--constraints <text>] [--wait] [--json]` queues a message for a running turn. Claude receives stream JSON with replay acknowledgment. Codex receives `turn/steer` for its active turn. Antigravity runs sequentially. Pending messages get a follow-up when a successful turn ends. After a stop, send restores the stored plan. If the
 turn has ended with a queued request, `send` settles it first, including
 starting the successor when due. A running leg or another leg's pending
 hand-off prevents continuation. An earlier session can resume once the
@@ -6713,9 +6702,10 @@ Independent runs started in the same directory can still overlap. A new turn inh
 minute) is per-turn and defaults to unlimited when omitted.
 
 Exit codes: **0** sent (with `--wait`: turn `succeeded`); **1** with `--wait`,
-turn ended without succeeding; **3** if `--wait` is cancelled while still
+turn failed, exhausted, timed out or was lost. A stopped turn returns **6** and
+`checks-failed` returns **7**. The command returns **3** if `--wait` is cancelled while still
 running; **2** refused (outside a git repository, unknown `<id>`, empty or
-unreadable prompt, missing worktree, busy relay, latest turn still `running`, no recorded session, concurrent
+unreadable prompt, missing worktree, busy relay, no recorded session, concurrent
 launch on the same turn, or supervisor failed to start).
 
 ### `puck agents status`—inspect a run
@@ -6761,11 +6751,9 @@ and `git status --porcelain --untracked-files=normal`), and turn file paths.
   base or `HEAD` for the last leg. An unknown count is null. A count between
   two recorded commits is read from Git once and kept in the leg's
   `own-change.json`. `relay.next` is null or
-  the pending `id` and `"cli"` with `waiting: true`, `onlyIfChanged` (a plan
-  leg), the plan's remaining `then` legs, `cycle` and `maxLegs`. `relay.held`
+  the pending `id` and `"cli"` with `waiting: true`, the plan's remaining `then` legs, `cycle` and `maxLegs`. `relay.held`
   is the last leg's hold reason or null. `relay.converged` requires multiple
-  started legs, no pending successor and a last leg that succeeded with
-  exactly zero commits. This calculation ignores uncommitted edits.
+  started legs, no pending successor and a successful last leg declaring convergence with current evidence at hand-off.
 
 Exit codes: **0** printed; **2** refused (outside a git repository or unknown
 `<id>`).
@@ -6793,8 +6781,8 @@ read to ten seconds. It keeps the original id even if all three fail.
 The answer gives `id`, ordered leg ids in `legs`, the last leg's `state`,
 the requested `next`, `reason`, any `error` and `exitCode`.
 
-- **0** means `converged`, `max-legs` or `ended` with a successful last turn
-  and no successor. Only `converged` names a convergence hold.
+- **0** means `ended` with a successful last turn and no successor.
+- **4** means `converged`, **5** means `max-legs`, **6** means `stopped`, and **7** means `checks-failed`.
 - **1** means a failure hold, an unsuccessful final turn, `lost` even with
   a queued successor, `unreadable`, or `successor-timeout`. A successor has
   two minutes from the later of the predecessor's end and the request.
@@ -6811,9 +6799,9 @@ elapses, or cancellation fires, then prints full status. During turn waits, `wai
 the run id, turn, event count and latest activity when available. Standard
 output stays available for the result, including with `--json`.
 
-Exit codes: **0** the turn `succeeded`; **1** the turn ended without succeeding
-(`failed`, `exhausted`, `stopped`, `timed-out`, or `lost`); **3**
-(`AgentsCommand.StillRunning`) the turn still runs when `--seconds` elapsed or
+A turn wait returns **0** for `succeeded`, **1** for `failed`, `exhausted`, `timed-out` or `lost`,
+**6** for `stopped` and **7** for `checks-failed`. It returns **3** when
+the turn still runs after `--seconds` elapsed or
 waiting was cancelled; **2** refused (outside a git repository, unknown
 `<id>` or no turn launched).
 
@@ -6863,7 +6851,7 @@ running), `tokens`, `commits` and `linesChanged`, `converged`,
   counts sum net additions and deletions between imports from Git's `--numstat`,
   excluding binary files. `followedBy` names that next run
   and reports that run's own commits and lines changed.
-- `converged` marks a relay leg that succeeded with zero commits.
+- `converged` marks a successful relay leg that declared convergence with current evidence.
   `sharedWorktree` marks a run whose span overlapped another run's in the same
   worktree; Git cannot separate their changes.
 

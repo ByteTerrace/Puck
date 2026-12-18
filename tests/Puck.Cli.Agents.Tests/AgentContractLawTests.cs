@@ -57,13 +57,13 @@ public sealed class AgentContractLawTests {
 
         Valid(schema: AgentJson.ProbeSchema, value: AgentJson.Element(report: asked));
         Valid(schema: AgentJson.ProbeSchema, value: AgentJson.Element(report: plain));
-        Assert.DoesNotContain("models", AgentJson.Element(report: plain).GetRawText());
-        Assert.DoesNotContain("models", AgentText.Describe(report: plain));
-        Assert.Contains("; models gpt-6.3-astra", AgentText.Describe(report: asked));
-        Assert.Contains("; models not listed", AgentText.Describe(report: Report(models: [])));
+        Assert.DoesNotContain(expectedSubstring: "models", actualString: AgentJson.Element(report: plain).GetRawText());
+        Assert.DoesNotContain(expectedSubstring: "models", actualString: AgentText.Describe(report: plain));
+        Assert.Contains(expectedSubstring: "; models gpt-6.3-astra", actualString: AgentText.Describe(report: asked));
+        Assert.Contains(expectedSubstring: "; models not listed", actualString: AgentText.Describe(report: Report(models: [])));
         // One line for the machine, one a CLI, one for the runs and one a run.
         Assert.Equal(expected: ["machine", "agy:", "codex", "runs:", "", ""], actual: AgentText.Describe(report: plain).Split(separator: '\n').Select(selector: static line => line.Split(separator: ' ')[0]));
-        Assert.Contains("\nruns: 1 running, 1 recent, 3 older (before one)\n  two  codex  running  turn 1  quiet 1.5 min  w  · step\n  one  codex  succeeded  turn 1  ended 1970-01-01 00:00Z  w", AgentText.Describe(report: plain));
+        Assert.Contains(expectedSubstring: "\nruns: 1 running, 1 recent, 3 older (before one)\n  two  codex  running  turn 1  quiet 1.5 min  w  · step\n  one  codex  succeeded  turn 1  ended 1970-01-01 00:00Z  w", actualString: AgentText.Describe(report: plain));
     }
     // A receipt says which run it is, where it stands and what to call next, in the words of the door it answers; a wait's
     // also carries what the agent said, once the turn has ended.
@@ -79,30 +79,30 @@ public sealed class AgentContractLawTests {
         var started = await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "one", Prompt: "Do it.", Worktree: scratch.Worktree));
         var receipt = Receipt(answer: started);
 
-        Assert.Equal(("one", AgentRunState.Running, 1, "puck_agent_wait"), (receipt.Id, receipt.State, receipt.Turn, receipt.Next));
-        Assert.Equal(scratch.Worktree.Replace(newChar: '/', oldChar: '\\'), receipt.Worktree);
-        Assert.Equal("puck agents wait one", Receipt(answer: started, tools: false).Next);
-        Assert.Equal(["id", "cli", "state", "turn", "worktree", "quietMinutes", "next"], AgentJson.Element(receipt: receipt).EnumerateObject().Select(selector: static member => member.Name));
+        Assert.Equal(expected: ("one", AgentRunState.Running, 1, "puck_agent_wait"), actual: (receipt.Id, receipt.State, receipt.Turn, receipt.Next));
+        Assert.Equal(expected: scratch.Worktree.Replace(newChar: '/', oldChar: '\\'), actual: receipt.Worktree);
+        Assert.Equal(expected: "puck agents wait one", actual: Receipt(answer: started, tools: false).Next);
+        Assert.Equal(expected: ["id", "cli", "state", "turn", "worktree", "quietMinutes", "next"], actual: AgentJson.Element(receipt: receipt).EnumerateObject().Select(selector: static member => member.Name));
 
         var queued = await runs.RelayAsync(cancellationToken: Token, id: "one", request: new AgentRelayRequest(Cli: "codex"));
 
-        Assert.Equal(new AgentBriefRelay(Next: "one-codex", Waiting: true), Receipt(answer: queued).Relay);
-        Assert.Equal("puck_wait with relay one", Receipt(answer: queued).Next);
-        Assert.Equal("puck agents wait one --relay", Receipt(answer: queued, tools: false).Next);
-        Assert.Contains("; one-codex waits for this turn to end; next: puck_wait with relay one", AgentText.Describe(receipt: Receipt(answer: queued)));
+        Assert.Equal(expected: new AgentBriefRelay(Next: "one-codex", Waiting: true), actual: Receipt(answer: queued).Relay);
+        Assert.Equal(expected: "puck_wait with relay one", actual: Receipt(answer: queued).Next);
+        Assert.Equal(expected: "puck agents wait one --relay", actual: Receipt(answer: queued, tools: false).Next);
+        Assert.Contains(expectedSubstring: "; one-codex waits for this turn to end; next: puck_wait with relay one", actualString: AgentText.Describe(receipt: Receipt(answer: queued)));
         Assert.Null(@object: Receipt(answer: await WaitAsync(id: "one"), message: true).Message);
 
         var stopped = Receipt(answer: await runs.StopAsync(cancellationToken: Token, id: "one"));
 
-        Assert.Equal((AgentRunState.Stopped, "puck_agent_status"), (stopped.State, stopped.Next));
-        Assert.Equal(new AgentBriefRelay(Held: AgentHoldReason.Stopped, Waiting: false), stopped.Relay);
+        Assert.Equal(expected: (AgentRunState.Stopped, "puck_agent_status"), actual: (stopped.State, stopped.Next));
+        Assert.Equal(expected: new AgentBriefRelay(Held: AgentHoldReason.Stopped, Waiting: false), actual: stopped.Relay);
         var fired = Receipt(answer: await runs.RelayAsync(cancellationToken: Token, id: "one", request: new AgentRelayRequest(Cli: "codex")));
 
-        Assert.Equal((new AgentBriefRelay(Next: "one-codex", Waiting: false), "puck_wait with relay one"), (fired.Relay, fired.Next));
+        Assert.Equal(expected: (new AgentBriefRelay(Next: "one-codex", Waiting: false), "puck_wait with relay one"), actual: (fired.Relay, fired.Next));
         StandInLauncher.End(id: "one-codex", store: store);
         var waited = await WaitAsync(id: "one-codex");
 
-        Assert.Equal(StandInLauncher.Status(answer: waited).Message, Receipt(answer: waited, message: true).Message);
+        Assert.Equal(expected: StandInLauncher.Status(answer: waited).Message, actual: Receipt(answer: waited, message: true).Message);
         Assert.NotNull(@object: Receipt(answer: waited, message: true).Message);
         Assert.Null(@object: Receipt(answer: waited).Message);
         Assert.NotNull(value: Receipt(answer: waited).EndedUtc);
@@ -121,14 +121,14 @@ public sealed class AgentContractLawTests {
         var resumed = StandInLauncher.Status(answer: await runs.SendAsync(cancellationToken: Token, id: "one", prompt: "Continue."));
         var receipt = AgentRunBrief.Receipt(status: resumed, tools: true);
 
-        Assert.Equal(2, resumed.Relay!.Legs.Count);
+        Assert.Equal(expected: 2, actual: resumed.Relay!.Legs.Count);
         Assert.Null(@object: receipt.Relay);
-        Assert.Equal((AgentRunState.Running, 2, "puck_agent_wait"), (receipt.State, receipt.Turn, receipt.Next));
-        Assert.Equal("puck agents wait one", AgentRunBrief.Receipt(status: resumed, tools: false).Next);
+        Assert.Equal(expected: (AgentRunState.Running, 2, "puck_agent_wait"), actual: (receipt.State, receipt.Turn, receipt.Next));
+        Assert.Equal(expected: "puck agents wait one", actual: AgentRunBrief.Receipt(status: resumed, tools: false).Next);
         StandInLauncher.End(id: "one", store: store, stream: "resumed");
         var done = StandInLauncher.Status(answer: await runs.WaitAsync(cancellationToken: Token, id: "one", timeout: TimeSpan.Zero));
 
-        Assert.Equal("puck_agent_status", AgentRunBrief.Receipt(status: done, tools: true).Next);
+        Assert.Equal(expected: "puck_agent_status", actual: AgentRunBrief.Receipt(status: done, tools: true).Next);
     }
     // The schemas name what a caller branches on: every state, every hold reason and every CLI by name, and the members a
     // full status adds.
@@ -157,9 +157,9 @@ public sealed class AgentContractLawTests {
             States: Enum.GetValues<AgentRunState>().ToDictionary(elementSelector: static _ => 1, keySelector: static state => state))], Runs: [], Store: "s");
         var states = AgentJson.Element(stats: report.Summary()).GetProperty(propertyName: "groups")[0].GetProperty(propertyName: "states");
 
-        Assert.Equal(expected: ["running", "succeeded", "failed", "exhausted", "stopped", "timed-out", "lost"], actual: states.EnumerateObject().Select(selector: static state => state.Name));
-        Assert.Equal(expected: ["converged", "failed", "timed-out", "exhausted", "stopped", "lost", "unknown-commits", "max-legs", "not-started"], actual: Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name));
-        Assert.Equal(expected: ["exited", "stopped", "timed-out", "not-started"], actual: Enum.GetValues<AgentEndReason>().Select(selector: AgentText.Name));
+        Assert.Equal(expected: ["running", "succeeded", "failed", "exhausted", "stopped", "timed-out", "checks-failed", "lost"], actual: states.EnumerateObject().Select(selector: static state => state.Name));
+        Assert.Equal(expected: ["converged", "failed", "timed-out", "exhausted", "stopped", "lost", "checks-failed", "max-legs", "not-started"], actual: Enum.GetValues<AgentHoldReason>().Select(selector: AgentText.Name));
+        Assert.Equal(expected: ["checks-failed", "exited", "stopped", "timed-out", "not-started"], actual: Enum.GetValues<AgentEndReason>().Select(selector: AgentText.Name));
     }
 
     private static IEnumerable<string?> Names(JsonElement schema) => schema.GetProperty(propertyName: "enum").EnumerateArray().Select(selector: static name => ((name.ValueKind == JsonValueKind.Null) ? null : name.GetString()));

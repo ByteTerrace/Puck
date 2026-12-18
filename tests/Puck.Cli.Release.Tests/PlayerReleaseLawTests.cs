@@ -49,6 +49,24 @@ public sealed class PlayerReleaseLawTests : IDisposable {
         Assert.Contains(actualString: Refusal(Build(rid: "linux-x64")), expectedSubstring: "it lacks win-x64");
     }
     [Fact]
+    public void MissingRecordsOrTwoUnknownSourcesCannotEstablishOneRelease() {
+        Assert.Contains(actualString: Refusal(Build(rid: "win-x64", sources: ""), Build(rid: "linux-x64", sources: "")), expectedSubstring: "sources");
+        var windows = Build(rid: "win-x64");
+
+        File.Delete(path: Path.Combine(path1: windows.Input, path2: PlayerBuildLayout.RecordName));
+        Assert.Contains(actualString: Refusal(windows), expectedSubstring: "player.json");
+    }
+    [Fact]
+    public void ARefusedPublishLeavesThePreviousReleaseInPlace() {
+        var previous = Path.Combine(path1: Tree, path2: "test", path3: ChannelSubscription.ManifestFileName);
+
+        Assert.Null(@object: Refusal(Build(rid: "win-x64"), Build(rid: "linux-x64")));
+        var bytes = File.ReadAllBytes(path: previous);
+
+        Assert.Equal(expected: CliExit.Failed, actual: ChannelPublishCommand.Publish(inputs: [Build(complete: false, rid: "win-x64")], manifest: Manifest(channel: "test"), outputRoot: Tree, verb: "channel publish"));
+        Assert.Equal(expected: bytes, actual: File.ReadAllBytes(path: previous));
+    }
+    [Fact]
     public void PlatformsOfDifferentSourcesAreRefused() {
         Assert.Contains(actualString: Refusal(Build(rid: "win-x64"), Build(rid: "linux-x64", sources: "abc+edited")), expectedSubstring: "built from different sources");
         Assert.Contains(actualString: Refusal(Build(rid: "win-x64"), Build(rid: "linux-x64", world: "another hill")), expectedSubstring: "ship different worlds");
@@ -69,6 +87,10 @@ public sealed class PlayerReleaseLawTests : IDisposable {
         Assert.Equal(actual: await Push("test", Build(rid: "win-x64")), expected: CliExit.Refused);
         // The official channel's name is refused before any key is so much as created.
         Assert.Equal(actual: await Push("player", Build(rid: "win-x64"), Build(rid: "linux-x64")), expected: CliExit.Refused);
+        var other = Directory.CreateDirectory(path: Path.Combine(path1: Tree, path2: "other"));
+
+        File.Copy(sourceFileName: Path.Combine(path1: Tree, path2: "player", path3: ChannelSubscription.ManifestFileName), destFileName: Path.Combine(path1: other.FullName, path2: ChannelSubscription.ManifestFileName));
+        Assert.Equal(actual: await ChannelCommand.PushAsync(cancellationToken: TestContext.Current.CancellationToken, channel: "other", host: host, sequence: 1, tree: Tree, validity: ReleaseSigner.DefaultValidity), expected: CliExit.Refused);
         Assert.False(condition: File.Exists(path: key));
         Assert.Equal(actual: await Push("test", Build(rid: "win-x64"), Build(rid: "linux-x64")), expected: CliExit.Success);
         Assert.True(condition: File.Exists(path: key));
@@ -101,7 +123,7 @@ public sealed class PlayerReleaseLawTests : IDisposable {
         Assert.Contains(actualString: page, expectedSubstring: $"href=\"{ChannelDownloads.Linux}\"");
         Assert.DoesNotContain(actualString: page, expectedSubstring: ".desktop");
         Assert.Equal(expected: ["linux-x64", "win-x64"], actual: new[] { ChannelDownloads.Linux, ChannelDownloads.Windows }.Select(selector: static name => ChannelDownloads.RuntimeOf(name: name)!).Order(comparer: StringComparer.Ordinal));
-        Assert.All(collection: (string[])["win-x64", "linux-x64"], action: rid => Assert.NotNull(@object: test.Installer(rid: rid)));
+        Assert.All(collection: ((string[])["win-x64", "linux-x64"]), action: rid => Assert.NotNull(@object: test.Installer(rid: rid)));
         Assert.NotEmpty(collection: test.InstallerTrailer());
 
         // The official downloads name no address, no key and no test: the installer knows them.

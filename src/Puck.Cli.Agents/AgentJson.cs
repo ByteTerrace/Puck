@@ -77,7 +77,7 @@ public static class AgentJson {
             TreatNullObliviousAsNonNullable = true,
             TransformSchemaNode = static (context, node) => {
                 if (context.TypeInfo.Type == typeof(AgentCli)) {
-                    node = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. AgentCli.All.Select(selector: static cli => (JsonNode)cli.Name)]) };
+                    node = new JsonObject { ["type"] = "string", ["enum"] = new JsonArray([.. AgentCli.All.Select(selector: static cli => ((JsonNode)cli.Name))]) };
                 }
                 if ((context.PropertyInfo?.AttributeProvider?.GetCustomAttributes(attributeType: typeof(DescriptionAttribute), inherit: false) is [DescriptionAttribute described, ..])) {
                     var schema = ((node as JsonObject) ?? []);
@@ -101,6 +101,8 @@ public static class AgentJson {
 [JsonSerializable(typeof(AgentSupervisorRecord))]
 [JsonSerializable(typeof(AgentProcessRecord))]
 [JsonSerializable(typeof(AgentEndRecord))]
+[JsonSerializable(typeof(AgentMission))]
+[JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(AgentTurnSummary))]
 [JsonSerializable(typeof(AgentChangeRecord))]
 [JsonSerializable(typeof(AgentRelayRecord))]
@@ -114,7 +116,6 @@ public static class AgentJson {
     WriteIndented = true
 )]
 internal sealed partial class AgentStoreContext : JsonSerializerContext;
-
 // What callers read: every member written, null or not, so each one the schema requires is there.
 [JsonSerializable(typeof(AgentStatus))]
 [JsonSerializable(typeof(AgentRelayResult))]
