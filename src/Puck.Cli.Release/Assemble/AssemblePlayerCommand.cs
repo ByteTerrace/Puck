@@ -29,6 +29,7 @@ public sealed record PlayerAssembly(string Package, string Output, string Rid, s
     /// <summary>Creates the option that limits the places a baking boot stands at.</summary>
     /// <returns>The option.</returns>
     public static Option<int> BakePlacesOption() => CliOptions.Count(defaultValue: 0, description: "Stand the baking boots at only the world's first this many spawn points, where a start begins; a player's machine bakes what the others show. 0, every spawn point.", minimum: 0, name: "--bake-places");
+
     /// <summary>Gets this machine's runtime.</summary>
     public static string HostRid => System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
 
@@ -57,8 +58,8 @@ public static class AssemblePlayerCommand {
     // Written first as incomplete and last as complete; a rerun rebuilds only a folder that holds it.
     private const string MarkerName = Puck.Launcher.Release.PlayerBuildLayout.RecordName;
     private const string CacheName = Puck.Launcher.Release.PlayerBuildLayout.CacheDirectoryName;
-    private const string LogsName = Puck.Launcher.Release.PlayerBuildLayout.LogsDirectoryName;
     private const string LauncherName = Puck.Launcher.Release.PlayerBuildLayout.LauncherDirectoryName;
+    private const string LogsName = Puck.Launcher.Release.PlayerBuildLayout.LogsDirectoryName;
     private const string SignInName = Puck.Launcher.Release.PlayerBuildLayout.SignInName;
 
     /// <summary>One baking boot: the device profile it applies (or the adapter's own, <c>auto</c>) and its window size.</summary>
@@ -85,7 +86,6 @@ public static class AssemblePlayerCommand {
             target = new BakeTarget(Height: height, Profile: profile, Width: width);
             return true;
         }
-
         /// <inheritdoc/>
         public override string ToString() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Profile}@{Width}x{Height}");
     }
@@ -103,11 +103,13 @@ public static class AssemblePlayerCommand {
         var noBake = new Option<bool>(name: "--no-bake") { Description = "Skip the baking boots, which need a GPU: one headless boot derives the device-free caches instead, and the mesh store stays empty until a cache set fills it (puck channel caches fetch)." };
         var bakeSeconds = CliOptions.Count(defaultValue: 600, description: "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.", maximum: 600, minimum: 1, name: "--bake-seconds");
         var bakePlaces = PlayerAssembly.BakePlacesOption();
-        var rid = new Option<string>(name: "--rid") { DefaultValueFactory = static _ => PlayerAssembly.HostRid, Description = $"The runtime the folder is for: {string.Join(separator: " or ", values: Puck.Launcher.Release.PlayerBuildLayout.Platforms)}. Another than this machine's needs --from." };
+        // This machine's runtime is a described default, so the command tree a host generates (EngineCommands.generated.json)
+        // is the same on every host.
+        var rid = new Option<string>(name: "--rid") { DefaultValueFactory = static _ => PlayerAssembly.HostRid, Description = $"The runtime the folder is for: {string.Join(separator: " or ", values: Puck.Launcher.Release.PlayerBuildLayout.Platforms)}. Another than this machine's needs --from." }.DescribedDefault(description: "this machine's runtime");
         var from = new Option<string?>(name: "--from") { Description = "With --rid for another runtime: the player folder assembled here for this machine's runtime from the same sources. Its worlds and caches, which no runtime changes, are taken from it, and its compiled assemblies are published again for --rid." };
         var agility = new Option<bool>(name: "--direct3d-agility") { Description = "Ship Microsoft's Direct3D 12 Agility SDK runtime in the engine's D3D12/ folder, so its Direct3D 12 devices come from that runtime rather than the operating system's. An opt-in vendor package: its licence asks the distributor to bind end users to terms protecting Microsoft and to indemnify it (docs/decisions/runtime-and-delivery.md, vendor binaries). Omitted, the build carries no Microsoft binary." };
         var wait = HeavyLease.WaitOption();
-        var command = new Command(name: "player", description: "Assemble the folder a consumer machine runs: a self-contained Release engine, its launcher (stub and installer), the package compiled, and its caches prewarmed (the AGB BIOS and Rust guests, specialized shading kernels, compiled worlds and compiles, prepared cartridges and the baked mesh store per backend and target).") {
+        var command = new Command(description: "Assemble the folder a consumer machine runs: a self-contained Release engine, its launcher (stub and installer), the package compiled, and its caches prewarmed (the AGB BIOS and Rust guests, specialized shading kernels, compiled worlds and compiles, prepared cartridges and the baked mesh store per backend and target).", name: "player") {
             package, output, rid, from, extensions, signIn, backends, targets, noBake, worldsOnly, bakeSeconds, bakePlaces, agility, wait,
         };
 
@@ -152,24 +154,23 @@ public static class AssemblePlayerCommand {
             cancellationToken: cancellationToken,
             options: new PlayerAssembly(
                 Agility: parse.GetValue(option: agility),
-                BackendNames: parse.GetValue(option: backends) ?? [],
+                BackendNames: (parse.GetValue(option: backends) ?? []),
                 Bake: !parse.GetValue(option: noBake),
                 BakeSeconds: parse.GetValue(option: bakeSeconds),
                 BakePlaces: parse.GetValue(option: bakePlaces),
-                Extensions: parse.GetValue(option: extensions) ?? [],
+                Extensions: (parse.GetValue(option: extensions) ?? []),
                 From: ((parse.GetValue(option: from) is { } source) ? Path.GetFullPath(path: source) : null),
                 Output: Path.GetFullPath(path: parse.GetRequiredValue(option: output)),
                 Package: Path.GetFullPath(path: parse.GetRequiredValue(argument: package)),
                 Rid: parse.GetRequiredValue(option: rid),
                 SignIn: ((parse.GetValue(option: signIn) is { } signInPath) ? Path.GetFullPath(path: signInPath) : null),
-                TargetNames: parse.GetValue(option: targets) ?? [],
+                TargetNames: (parse.GetValue(option: targets) ?? []),
                 WaitSeconds: parse.GetValue(option: wait),
                 WorldsOnly: parse.GetValue(option: worldsOnly)
             )
         ));
         return command;
     }
-
     /// <summary>Assembles one player folder.</summary>
     /// <param name="options">What to assemble.</param>
     /// <param name="cancellationToken">Ends the assembly.</param>
@@ -201,7 +202,7 @@ public static class AssemblePlayerCommand {
         if (signIn is not null) {
             try {
                 signInConfiguration = Puck.World.Server.WorldConnectionAuthentication.ReadSignIn(path: signIn);
-            } catch (Exception exception) when (exception is ArgumentException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException) {
+            } catch (Exception exception) when ((exception is ArgumentException or IOException or UnauthorizedAccessException or System.Text.Json.JsonException)) {
                 return CliExit.Refuse(verb: Verb, what: $"--sign-in {CliPaths.ToDisplay(fullPath: signIn)}", why: $"is not a sign-in configuration: {exception.Message}");
             }
         }
@@ -278,7 +279,7 @@ public static class AssemblePlayerCommand {
                     var cache = Path.Combine(path1: output, path2: CacheName);
 
                     foreach (var part in Directory.EnumerateFileSystemEntries(path: output).Concat(second: (Directory.Exists(path: cache) ? Directory.EnumerateFileSystemEntries(path: cache) : []))) {
-                        if (string.Equals(a: part, b: cache, comparisonType: StringComparison.Ordinal) || (DeviceCaches.Contains(value: Path.GetFileName(path: part)) && InCache(part: part, cache: cache))) { continue; }
+                        if (string.Equals(a: part, b: cache, comparisonType: StringComparison.Ordinal) || (DeviceCaches.Contains(value: Path.GetFileName(path: part)) && InCache(cache: cache, part: part))) { continue; }
                         if (Directory.Exists(path: part)) { Puck.Confinement.ConfinedDirectory.RemoveTree(path: part); } else { File.Delete(path: part); }
                     }
                 }
@@ -400,7 +401,7 @@ public static class AssemblePlayerCommand {
             Console.Error.WriteLine(value: $"{Verb}: the folder is not complete, and {MarkerName} says so: a boot did not settle, a fill's set is gone, or the sources moved.");
             foreach (var reason in incomplete) { Console.Error.WriteLine(value: $"{Verb}:   {reason}"); }
             return 1;
-        } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or IOException or TimeoutException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is InvalidOperationException or InvalidDataException or IOException or TimeoutException or UnauthorizedAccessException)) {
             Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");
             return 1;
         }
@@ -414,7 +415,7 @@ public static class AssemblePlayerCommand {
         var (output, from, rid) = (options.Output, options.From!, options.Rid);
 
         if (!Puck.Launcher.Release.PlayerBuildLayout.TryReadComplete(folder: from, record: out var record, why: out var refusal)) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: from), why: refusal!); }
-        if ((string?)record["sources"] != sources) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: from), why: $"was built from {(string?)record["sources"]}, and the checkout now holds {sources}; assemble it again."); }
+        if (((string?)record["sources"]) != sources) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: from), why: $"was built from {((string?)record["sources"])}, and the checkout now holds {sources}; assemble it again."); }
         if (Puck.Abstractions.PuckPaths.IsWithin(path: output, root: from) || Puck.Abstractions.PuckPaths.IsWithin(path: from, root: output)) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: output), why: "overlaps the folder it starts from."); }
         if (Directory.Exists(path: output) && Directory.EnumerateFileSystemEntries(path: output).Any() && !File.Exists(path: Path.Combine(path1: output, path2: MarkerName))) {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: output), why: $"is not empty and holds no {MarkerName}, so it is not a player build this verb may replace.");
@@ -431,7 +432,7 @@ public static class AssemblePlayerCommand {
 
                 foreach (var extension in options.Extensions) { installed.Add(item: await AssemblePublish.ExtensionAsync(cancellationToken: cancellationToken, output: output, project: extension, repository: repository, rid: rid, verb: Verb).ConfigureAwait(continueOnCapturedContext: false)); }
                 await PublishAsync(agility: false, cancellationToken: cancellationToken, output: output, repository: repository, rid: rid).ConfigureAwait(continueOnCapturedContext: false);
-                foreach (var part in (string[])["worlds", "derived", $"{CacheName}/derived", $"{CacheName}/compiled-worlds", $"{CacheName}/compilations"]) {
+                foreach (var part in ((string[])["worlds", "derived", $"{CacheName}/derived", $"{CacheName}/compiled-worlds", $"{CacheName}/compilations"])) {
                     if (Directory.Exists(path: Path.Combine(path1: from, path2: part))) { _ = CliFiles.CopyDirectory(destination: Path.Combine(path1: output, path2: part), source: Path.Combine(path1: from, path2: part)); }
                 }
 
@@ -439,12 +440,12 @@ public static class AssemblePlayerCommand {
 
                 if (record["signIn"] is { } signedIn) {
                     File.Copy(destFileName: Path.Combine(path1: output, path2: SignInName), sourceFileName: Path.Combine(path1: from, path2: SignInName));
-                    shipped = new ShippedSignIn(Extension: (string)signedIn["extension"]!, Type: (string)signedIn["type"]!);
+                    shipped = new ShippedSignIn(Extension: ((string)signedIn["extension"]!), Type: ((string)signedIn["type"]!));
                 }
 
                 var backend = WorldBackendTokens.Token(backend: PlayerAssembly.BackendOf(rid: rid));
 
-                foreach (var folder in (string[])[from, output]) {
+                foreach (var folder in ((string[])[from, output])) {
                     if (!ChannelCachesCommand.TryIdentity(backend: backend, folder: folder, identity: out _, why: out var why)) { throw new InvalidOperationException(message: $"{CliPaths.ToDisplay(fullPath: folder)} {why}."); }
                 }
                 _ = ChannelCachesCommand.TryIdentity(backend: backend, folder: from, identity: out var baked, why: out _);
@@ -454,40 +455,40 @@ public static class AssemblePlayerCommand {
                 var set = ChannelCachesCommand.SetDirectory(folder: from, identity: baked);
 
                 if (Directory.Exists(path: set)) { _ = CliFiles.CopyDirectory(destination: ChannelCachesCommand.SetDirectory(folder: output, identity: drawn), source: set); }
-                WriteReadme(commit: commit, extensions: installed, output: output, rid: rid, signIn: shipped, world: (string)record["world"]!);
+                WriteReadme(commit: commit, extensions: installed, output: output, rid: rid, signIn: shipped, world: ((string)record["world"]!));
 
                 var own = record.DeepClone().AsObject();
 
                 own["runtime"] = rid;
                 own["backends"] = new JsonArray(JsonValue.Create(value: backend));
                 // The boots and their readings are the other build's; what its set holds of this platform's backend stays.
-                own["meshSet"] = MeshSet(backend: backend, fill: record["checked"]?[$"fill {backend}"], of: ((int?)record["meshPlaces"] ?? 0), present: Directory.Exists(path: ChannelCachesCommand.SetDirectory(folder: output, identity: drawn)));
+                own["meshSet"] = MeshSet(backend: backend, fill: record["checked"]?[$"fill {backend}"], of: (((int?)record["meshPlaces"]) ?? 0), present: Directory.Exists(path: ChannelCachesCommand.SetDirectory(folder: output, identity: drawn)));
                 own.Remove(propertyName: "checked");
                 own["assembledFrom"] = PlayerAssembly.HostRid;
                 CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: own);
             }
             ReportSizes(output: output);
             return CliExit.Success;
-        } catch (Exception exception) when (exception is InvalidOperationException or InvalidDataException or IOException or TimeoutException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is InvalidOperationException or InvalidDataException or IOException or TimeoutException or UnauthorizedAccessException)) {
             Console.Error.WriteLine(value: $"{Verb}: {exception.Message}");
             return CliExit.Failed;
         }
     }
+
     // One line saying what the baked meshes a platform ships hold: where they were baked, of how many places, and how many groups
     // the engine refused, so a player's log tells a whole set from a partial one.
     internal static string MeshSet(string backend, JsonNode? fill, int of, bool present) => ((fill is null)
         ? (present ? $"{backend} meshes kept from an earlier bake or a cache set, how whole unknown" : $"no {backend} meshes shipped")
-        : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{backend} meshes baked at {Math.Max(val1: 0, val2: (((int?)fill["places"] ?? 1) - 1))} of {of} places, {((int?)fill["refusedGroups"] ?? 0)} group(s) refused{((((bool?)fill["settled"]) ?? false) ? string.Empty : ", not settled")}"));
+        : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{backend} meshes baked at {Math.Max(val1: 0, val2: ((((int?)fill["places"]) ?? 1) - 1))} of {of} places, {(((int?)fill["refusedGroups"]) ?? 0)} group(s) refused{((((bool?)fill["settled"]) ?? false) ? string.Empty : ", not settled")}"));
 
     // The caches a rerun keeps: what a device made, which costs a GPU and minutes to make again.
     private static readonly string[] DeviceCaches = [Puck.Launcher.Release.PlayerBuildLayout.MeshesDirectoryName, $"{Puck.Launcher.Release.PlayerBuildLayout.MeshesDirectoryName}-intermediates", "pipelines", "shaders"];
-    private static bool InCache(string part, string cache) => string.Equals(a: Path.GetDirectoryName(path: part), b: cache, comparisonType: StringComparison.Ordinal);
 
+    private static bool InCache(string part, string cache) => string.Equals(a: Path.GetDirectoryName(path: part), b: cache, comparisonType: StringComparison.Ordinal);
     // Whether the folder holds a mesh set of its own build's identity for a backend.
     private static bool HoldsMeshes(string backend, string folder) =>
         (ChannelCachesCommand.TryIdentity(backend: backend, folder: folder, identity: out var identity, why: out _) && Directory.Exists(path: ChannelCachesCommand.SetDirectory(folder: folder, identity: identity)) &&
             Directory.EnumerateFileSystemEntries(path: ChannelCachesCommand.SetDirectory(folder: folder, identity: identity)).Any());
-
     // Removes from the folder's mesh store every set but this build's own, one a backend by its mesh bake identity, and
     // answers each backend's set directory. A rerun keeps cache/, and an earlier build's sets ship nothing but count
     // against the store's bound, which evicts whole sets other than the writer's own.
@@ -549,7 +550,7 @@ public static class AssemblePlayerCommand {
                         !WorldMachineContentFolder.TryList(catalog: catalog, documentDirectory: directory, entries: out var entries, folders: out _, machine: machine, reason: out _)) {
                         continue;
                     }
-                    foreach (var entry in entries.Where(predicate: entry => (entry.Refusal is null) && provider.Recognizes(contentPath: entry.ContentPath))) {
+                    foreach (var entry in entries.Where(predicate: entry => ((entry.Refusal is null) && provider.Recognizes(contentPath: entry.ContentPath)))) {
                         var path = WorldDocumentPaths.Resolve(documentDirectory: directory, path: entry.ContentPath);
 
                         if (!prepared.Add(item: path)) { continue; }
@@ -595,12 +596,12 @@ public static class AssemblePlayerCommand {
             // composed the world and mounted its machines by then.
             var ready = process.RunScript(lines: ["world.status"], timeout: TimeSpan.FromSeconds(seconds: 320));
             var lines = process.LinesFrom(from: 0);
-            var hits = lines.Count(predicate: static row => row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[derived] ") && row.Text.Contains(value: ": hit;", comparisonType: StringComparison.Ordinal));
-            var misses = lines.Count(predicate: static row => row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[derived] ") && row.Text.Contains(value: ": miss;", comparisonType: StringComparison.Ordinal));
+            var hits = lines.Count(predicate: static row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[derived] ") && row.Text.Contains(comparisonType: StringComparison.Ordinal, value: ": hit;")));
+            var misses = lines.Count(predicate: static row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[derived] ") && row.Text.Contains(comparisonType: StringComparison.Ordinal, value: ": miss;")));
             var status = ready.Lines.LastOrDefault(predicate: static line => line.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.status"))?.Text;
 
             if (status is null) { throw new InvalidOperationException(message: $"the warm headless boot did not answer world.status; its logs are in {CliPaths.ToDisplay(fullPath: directory)}."); }
-            var answer = (status.Length > 120) ? status[..120] : status;
+            var answer = ((status.Length > 120) ? status[..120] : status);
 
             Console.WriteLine(value: $"{Verb}: warm headless: {answer}; derived hits {hits}, misses {misses}");
             return new JsonObject { ["ready"] = answer, ["derivedHits"] = hits, ["derivedMisses"] = misses };
@@ -610,6 +611,7 @@ public static class AssemblePlayerCommand {
             }
         }
     }
+
     /// <summary>The sign-in a player build carries: the provider's type and the extension that provides it in the
     /// folder, shipped as <c>world-authentication.json</c>.</summary>
     /// <param name="Type">The sign-in provider's contribution key.</param>
@@ -636,13 +638,14 @@ public static class AssemblePlayerCommand {
             } finally {
                 set.DisposeAsync().AsTask().GetAwaiter().GetResult();
             }
-        } catch (Exception exception) when (exception is ArgumentException or Puck.Abstractions.PuckExtensionException) {
+        } catch (Exception exception) when ((exception is ArgumentException or Puck.Abstractions.PuckExtensionException)) {
             throw new InvalidOperationException(message: $"the sign-in {CliPaths.ToDisplay(fullPath: source)} names a provider this folder cannot select, so its players could not sign in: {exception.Message} Install its provider's project with --extension.", innerException: exception);
         }
         File.Copy(sourceFileName: source, destFileName: Path.Combine(path1: output, path2: SignInName), overwrite: true);
         Console.WriteLine(value: $"{Verb}: shipping the sign-in '{configuration.Type}' (from {extension}) as {SignInName}.");
         return new ShippedSignIn(Extension: extension, Type: configuration.Type);
     }
+
     /// <summary>What one boot of the published engine asked of the folder's mesh cache: the places it stood at, those
     /// its bakes did not settle at, and the engine's own <c>sdf.mesh-cache</c> counts as the boot ended.</summary>
     /// <param name="Places">The places the boot stood at, its spawn included.</param>
@@ -699,7 +702,6 @@ public static class AssemblePlayerCommand {
             ["missed"] = new JsonArray([.. Missed.Select(selector: static missed => missed.ToJson())]),
         };
     }
-
     /// <summary>A tier a stored-only boot asked that the store lacked, as its engine named it
     /// (<c>[sdf.mesh-bake] rung-missed</c>): the fill's guarantee is that a check asks only for tiers the fill produced,
     /// and each of these breaks it.</summary>
@@ -718,8 +720,15 @@ public static class AssemblePlayerCommand {
         /// <summary>Writes the tier as <c>player.json</c> records it.</summary>
         /// <returns>The object.</returns>
         public JsonObject ToJson() => new() {
-            ["place"] = Place, ["residency"] = Residency, ["geometry"] = Geometry, ["shape"] = Shape, ["reads"] = Reads,
-            ["asked"] = Asked, ["drawn"] = Drawn, ["tiers"] = Tiers, ["times"] = Times,
+            ["place"] = Place,
+            ["residency"] = Residency,
+            ["geometry"] = Geometry,
+            ["shape"] = Shape,
+            ["reads"] = Reads,
+            ["asked"] = Asked,
+            ["drawn"] = Drawn,
+            ["tiers"] = Tiers,
+            ["times"] = Times,
         };
     }
 
@@ -763,8 +772,8 @@ public static class AssemblePlayerCommand {
 
                 var answer = applied.Lines.LastOrDefault(predicate: static line => line.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.device-profile:"))?.Text;
 
-                if ((answer is null) || answer.Contains(value: "authors no profile", comparisonType: StringComparison.Ordinal)) {
-                    throw new InvalidOperationException(message: $"{name}: the World did not apply the profile {target.Profile}: {answer ?? "no answer"}");
+                if ((answer is null) || answer.Contains(comparisonType: StringComparison.Ordinal, value: "authors no profile")) {
+                    throw new InvalidOperationException(message: $"{name}: the World did not apply the profile {target.Profile}: {(answer ?? "no answer")}");
                 }
                 Console.WriteLine(value: $"{Verb}: {answer}");
             }
@@ -785,7 +794,7 @@ public static class AssemblePlayerCommand {
                     var text = row.Text;
 
                     if (text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf.mesh-bake] rung-missed-live ")) {
-                        _ = live.Add(item: CliLineFields.Field(line: text, name: "geometry") ?? string.Empty);
+                        _ = live.Add(item: (CliLineFields.Field(line: text, name: "geometry") ?? string.Empty));
                         continue;
                     }
                     if (!text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf.mesh-bake] rung-missed ")) { continue; }
@@ -867,7 +876,7 @@ public static class AssemblePlayerCommand {
                     _ = process.RunScript(lines: [string.Create(provider: CultureInfo.InvariantCulture, handler: $"world.wait bakes {bakeSeconds}")], timeout: TimeSpan.FromSeconds(seconds: (bakeSeconds + 60)));
 
                     // The World also prints its settles on its own; only the wait's answer carries the release mark.
-                    var answer = process.WaitFor(accept: static row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:") && row.Text.Contains(value: Puck.World.WorldReadinessLines.ReleasedBy, comparisonType: StringComparison.Ordinal)), from: mark, timeout: TimeSpan.FromSeconds(seconds: 60));
+                    var answer = process.WaitFor(accept: static row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:") && row.Text.Contains(comparisonType: StringComparison.Ordinal, value: Puck.World.WorldReadinessLines.ReleasedBy)), from: mark, timeout: TimeSpan.FromSeconds(seconds: 60));
 
                     if (answer is null) { throw new InvalidOperationException(message: $"{name}: world.wait bakes gave no answer at {place}; its logs are in {CliPaths.ToDisplay(fullPath: directory)}."); }
                     if (answer.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes: settled")) { return true; }
@@ -879,7 +888,7 @@ public static class AssemblePlayerCommand {
                     if (landed && (waits < 10)) { continue; }
 
                     // The answer, with what holds each bake, without the residency reports it appends after them.
-                    var report = answer.Text.IndexOf(value: " [sdf.mesh-bake]", comparisonType: StringComparison.Ordinal);
+                    var report = answer.Text.IndexOf(comparisonType: StringComparison.Ordinal, value: " [sdf.mesh-bake]");
 
                     unsettled.Add(item: $"{place} ({((report > 0) ? answer.Text[..report] : answer.Text).Trim(trimChars: ['[', ']'])})");
                     return false;
@@ -908,15 +917,15 @@ public static class AssemblePlayerCommand {
     // a whole token (rungs-missed is a prefix of rungs-missed-live).
     private static long? CountOf(IEnumerable<string> lines, string kind) {
         foreach (var line in lines) {
-            var at = line.IndexOf(value: kind, comparisonType: StringComparison.Ordinal);
+            var at = line.IndexOf(comparisonType: StringComparison.Ordinal, value: kind);
 
-            if ((at < 0) || (((at + kind.Length) < line.Length) && !char.IsWhiteSpace(c: line[at + kind.Length]))) { continue; }
+            if ((at < 0) || (((at + kind.Length) < line.Length) && !char.IsWhiteSpace(c: line[(at + kind.Length)]))) { continue; }
             var rest = line.AsSpan(start: (at + kind.Length));
-            var first = rest.IndexOfAnyInRange(lowInclusive: '0', highInclusive: '9');
+            var first = rest.IndexOfAnyInRange(highInclusive: '9', lowInclusive: '0');
 
             if (first < 0) { continue; }
             var digits = rest[first..];
-            var length = digits.IndexOfAnyExceptInRange(lowInclusive: '0', highInclusive: '9');
+            var length = digits.IndexOfAnyExceptInRange(highInclusive: '9', lowInclusive: '0');
 
             if (long.TryParse(s: ((length < 0) ? digits : digits[..length]), provider: CultureInfo.InvariantCulture, result: out var value)) { return value; }
         }
@@ -963,7 +972,7 @@ public static class AssemblePlayerCommand {
             Built from commit `{{commit}}`{{((extensions.Count == 0) ? string.Empty : $" with {string.Join(separator: ", ", values: extensions)}")}}; `player.json` records how.
             """;
 
-        File.WriteAllText(path: Path.Combine(path1: output, path2: "README.md"), contents: text.ReplaceLineEndings(replacementText: "\n") + "\n");
+        File.WriteAllText(path: Path.Combine(path1: output, path2: "README.md"), contents: (text.ReplaceLineEndings(replacementText: "\n") + "\n"));
     }
     private static void ReportSizes(string output) {
         static long Bytes(string path) => (Directory.Exists(path: path)
@@ -974,7 +983,7 @@ public static class AssemblePlayerCommand {
         string[] parts = ["worlds", "derived", LauncherName, "extensions", LogsName];
         var named = parts.Select(selector: part => Path.Combine(path1: output, path2: part)).Append(element: cache).ToHashSet(comparer: Puck.Abstractions.PuckPaths.Comparer);
         var engine = Directory.EnumerateFileSystemEntries(path: output)
-            .Where(predicate: path => !named.Contains(item: path) && !string.Equals(a: Path.GetFileName(path: path), b: MarkerName, comparisonType: StringComparison.Ordinal))
+            .Where(predicate: path => (!named.Contains(item: path) && !string.Equals(a: Path.GetFileName(path: path), b: MarkerName, comparisonType: StringComparison.Ordinal)))
             .Sum(selector: path => (File.Exists(path: path) ? new FileInfo(fileName: path).Length : Bytes(path: path)));
 
         Console.WriteLine(value: $"{Verb}: engine {Megabytes(bytes: engine)}");
