@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using Puck.Abstractions.Machines;
 using Puck.Assets;
 using Puck.Transpiler.Diagnostics;
 using Puck.Transpiler.Modules;
@@ -66,6 +67,7 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     // What every view of one session shares; a view rooted at an already compiled source (WithRoot) shares it whole.
     private sealed class State(string? directory, PuckSourceTable sources) {
         public string? Directory = directory;
+        public (IMachineValidationCatalog? Catalog, string Fingerprint) Composition = (null, "");
 
         public bool DeferWrites;
         public bool ScopeProductsToPass;
@@ -147,6 +149,19 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// <summary>Gets the directory held compiles persist in, or <see langword="null"/> when they are held in memory
     /// only.</summary>
     public string? Directory => Volatile.Read(location: ref m_state.Directory);
+    /// <summary>Gets the machine catalog and fingerprint this session's compiles compose the documents they import
+    /// under (<see cref="UseComposition"/>): no catalog and an empty fingerprint until a host names its own.</summary>
+    public (IMachineValidationCatalog? Catalog, string Fingerprint) Composition => m_state.Composition;
+    /// <summary>Names the machine catalog the host composes its worlds under, so a compile reading the state an import
+    /// declares composes the import as the host later composes the world that imports it, and the host's composition
+    /// is served the images the compile held.</summary>
+    /// <param name="catalog">The host's machine catalog.</param>
+    /// <param name="catalogFingerprint">Its composition fingerprint.</param>
+    public void UseComposition(IMachineValidationCatalog? catalog, string catalogFingerprint) {
+        ArgumentNullException.ThrowIfNull(argument: catalogFingerprint);
+
+        m_state.Composition = (catalog, catalogFingerprint);
+    }
     /// <summary>Gets the parses this session's import walks read every library through.</summary>
     public PuckSourceTable Sources => m_state.Sources;
     /// <summary>Gets the evaluations this session's compiles keep for its later compiles: a call of a document-level

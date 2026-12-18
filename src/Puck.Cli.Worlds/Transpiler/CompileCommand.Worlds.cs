@@ -168,6 +168,12 @@ public static partial class CompileCommand {
     // compiled world reads it rather than composing the document again.
     private static (WorldCompilation Compilation, DiagnosticBag Diagnostics, WorldOutput[] Outputs, WorldCompiledSource? SourceCompilation, WorldComposedRoot?[] Composed) CompileWorld(string source, string sourcePath, ImportHandling imports, bool validate, bool updateAssets, int budgetLines, Puck.State.Rules.RuleCostCalibration? ruleCalibration) {
         _ = DocumentMetadata.Value;
+        var machines = CliWorldVocabulary.EnsureInstalled();
+        var fingerprint = CliWorldVocabulary.Fingerprint(catalog: machines);
+
+        // The imports a compile reads state from compose as the validation below composes them, so it is served the
+        // compositions the compile held.
+        WorldCompileSession.Shared.UseComposition(catalog: machines, catalogFingerprint: fingerprint);
 
         // A compile whose every input is unchanged since the last is served whole; refreshing an asset lock reads the
         // assets afresh, so it compiles.
@@ -186,9 +192,6 @@ public static partial class CompileCommand {
         var composed = new WorldComposedRoot?[outputs.Length];
 
         if ((validate || updateAssets) && !diagnostics.HasErrors) {
-            var machines = CliWorldVocabulary.EnsureInstalled();
-            var fingerprint = CliWorldVocabulary.Fingerprint(catalog: machines);
-
             for (var index = 0; (index < outputs.Length); index++) {
                 var output = outputs[index];
 

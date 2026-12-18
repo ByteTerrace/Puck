@@ -541,6 +541,8 @@ internal static class WorldCompiler {
             ) &&
             (content is not null) &&
             session.TryComposeBytes(
+                catalog: session.Composition.Catalog,
+                catalogFingerprint: session.Composition.Fingerprint,
                 contentPin: out _,
                 document: content,
                 json: out var composed,
