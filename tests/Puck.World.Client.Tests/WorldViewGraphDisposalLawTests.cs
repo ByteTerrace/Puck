@@ -19,7 +19,8 @@ public sealed class WorldViewGraphDisposalLawTests {
         var tools = directory.PathOf(name: "tools");
 
         Directory.CreateDirectory(path: tools);
-        File.WriteAllBytes(bytes: [], path: Path.Combine(path1: tools, path2: "dxc.exe"));
+        // The toolchain's compiler under the name this platform's locator looks for: dxc.exe on Windows, dxc elsewhere.
+        File.WriteAllBytes(bytes: [], path: Path.Combine(path1: tools, path2: (OperatingSystem.IsWindows() ? "dxc.exe" : "dxc")));
         File.WriteAllText(
             contents: "[numthreads(8,8,1)] void main(uint3 id : SV_DispatchThreadID) { output[id.xy] = 0; }",
             path: directory.PathOf(name: "held.hlsl")
