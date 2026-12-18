@@ -119,7 +119,8 @@
          the framework code Puck's own assemblies reach, rather than all of the framework. -->
     <Target Name="PuckReadyToRunRoots" BeforeTargets="_PrepareForReadyToRunCompilation" Condition="'$(PublishReadyToRunComposite)' == 'true' and '$(PuckReadyToRunRoots)' == 'puck'">
         <ItemGroup>
-            <PublishReadyToRunCompositeRoots Include="@(ResolvedFileToPublish->WithMetadataValue('PostprocessAssembly', 'true'))" Condition="$([System.String]::Copy('%(Filename)').StartsWith('Puck.'))" />
+            <_PuckReadyToRunRoot Include="@(ResolvedFileToPublish->WithMetadataValue('PostprocessAssembly', 'true'))" Condition="$([System.String]::Copy('%(Filename)').StartsWith('Puck.'))" />
+            <PublishReadyToRunCompositeRoots Include="@(_PuckReadyToRunRoot->'%(Filename)%(Extension)')" />
         </ItemGroup>
     </Target>
     <ItemGroup>
