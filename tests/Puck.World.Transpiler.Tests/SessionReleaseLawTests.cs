@@ -12,8 +12,9 @@ public sealed class SessionReleaseLawTests {
     public void ASessionReleasedBetweenLoadsHoldsNothingItCompiled() {
         using var files = new TemporaryDirectory();
         var root = files.WriteText("root.puck", WorldSources.Header + """
-            function total() = sum(range(0, 64))
-            metadata { title: "Held", description: $"{total()}" }
+            let which = sum(range(0, 64))
+            template start() { description: $"{which}-{sum(range(0, 16))}" }
+            metadata { start() }
             """);
         var session = new WorldCompileSession(directory: files.PathOf("compiled"));
         var cancellation = TestContext.Current.CancellationToken;
