@@ -121,8 +121,10 @@ public sealed partial class HostProbe(string checkoutRoot) {
     /// <summary>Takes one reading. The CPU figure covers the time since the previous reading; the first reading waits
     /// <paramref name="firstInterval"/> to have an interval at all.</summary>
     /// <param name="firstInterval">How long the first reading measures CPU over.</param>
+    /// <param name="includeIdleDevice">Read dedicated memory even without a GPU holder for a load report.
+    /// Admission only needs the reading beside another holder.</param>
     /// <returns>The reading.</returns>
-    public HostSample Sample(TimeSpan firstInterval) {
+    public HostSample Sample(TimeSpan firstInterval, bool includeIdleDevice = false) {
         if (m_previous is null) {
             m_previous = HostProcessorTime.CpuTimes();
             Thread.Sleep(timeout: firstInterval);
@@ -194,7 +196,7 @@ public sealed partial class HostProbe(string checkoutRoot) {
             holder = $"{device.Holder} (its {device.Lease} lease, PID {device.Id.ToString(provider: CultureInfo.InvariantCulture)})";
         }
 
-        var memory = ((holder is null) ? null : m_gpu.Read());
+        var memory = ((includeIdleDevice || (holder is not null)) ? m_gpu.Read() : null);
 
         var sample = new HostSample(
             At: DateTimeOffset.UtcNow,

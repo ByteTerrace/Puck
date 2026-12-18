@@ -283,10 +283,11 @@ public static class LeaseCommand {
               gate, affected, lease gpu and lease heavy, and the MCP World start, so a reading says what they would say:
               CAPACITY needs the CPU mean under {thresholds.CapacityCpuPercent:0.#}% (three logical processors idle, but never
               fewer than 40% of them nor more than half); PRESSURE is free disk under {thresholds.PressureDiskGb:0.#}GB; a
-              device start beside a working device holder also needs the GPU's dedicated video memory in use (the system's
-              GPU Process Memory counters against the adapter's recorded size; deviceTotalGb and deviceUsedGb in --json)
-              under {thresholds.DeviceFullPercent:0.##}% of the device's, and a GPU the platform cannot measure reads as full.
-              PRESSURE wins over CAPACITY within one reading. Memory gates no start.
+              device start beside a working device holder needs dedicated usage below {thresholds.DeviceFullPercent:0.##}% of capacity.
+              On Windows, --json reports the busiest adapter's GPU Adapter Memory dedicated usage (deviceUsedGb)
+              and the largest recorded capacity (deviceTotalGb) even when idle. An unmeasured GPU counts as full
+              beside another holder. GPU busy names a holder even when another start has room.
+              PRESSURE wins over CAPACITY within one reading. Free RAM gates no start.
 
               GPU work is a World that opens a device (Puck.World or Puck.World.dll), or a test host for {string.Join(separator: ", ", values: HostProcesses.DeviceTestAssemblies)}
               whose arguments can select a Gpu-trait test: a run carrying --filter-not-trait Category=Gpu is not. Builds,
@@ -311,7 +312,7 @@ public static class LeaseCommand {
                 cancellationToken: cancellationToken,
                 interval: parseResult.GetValue(option: intervalOption),
                 json: parseResult.GetValue(option: jsonOption),
-                read: (read ?? (() => probe!.Sample(firstInterval: TimeSpan.FromSeconds(seconds: 1)))),
+                read: (read ?? (() => probe!.Sample(firstInterval: TimeSpan.FromSeconds(seconds: 1), includeIdleDevice: true))),
                 watch: parseResult.GetValue(option: watchOption),
                 window: parseResult.GetValue(option: windowOption)
             );

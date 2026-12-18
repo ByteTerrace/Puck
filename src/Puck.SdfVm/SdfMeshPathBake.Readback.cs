@@ -48,7 +48,8 @@ public sealed partial class SdfMeshPathBake {
 
     // A denied reservation can outlive the last running job. Give a sleeping client a chance to
     // observe memory another process releases even when its own tables have nothing left to upload.
-    internal bool AdmissionBlocked => (Volatile.Read(ref m_readbackRefusedEpoch) >= 0 || Volatile.Read(ref m_workspaceBlocked)) && Pending;
+    internal bool AdmissionBlocked => (Volatile.Read(ref m_owing) & OwingRoom) != 0 ||
+        ((Volatile.Read(ref m_readbackRefusedEpoch) >= 0 || Volatile.Read(ref m_workspaceBlocked)) && Pending);
 
     private void RefreshReadbackRoom() {
         if (m_readbackRefusedEpoch >= 0 && m_readbackRefusedEpoch != HostAccount.PollRoomEpoch()) {
