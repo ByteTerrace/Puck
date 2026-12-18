@@ -1,4 +1,4 @@
-meaning: the slice's report: slice-constant accepted at tick 301; the signature is a zero placeholder, P3's law signs the signing input (every line above it)
+meaning: the slice's report: slice-constant accepted at tick 301; an ml-dsa-87 signature of zeros (law input/signatures signs every line above it)
 expect: accept
-sha256: ac58f6c6dff83a0e2f77b606487bc1e71b5f747288f2f9a281f351a5e852de2f
+sha256: 334e684e390dfd6108cf44fa2065a3c4282d537427d390a640901d05ac3721d6
 outcome: accepted 301

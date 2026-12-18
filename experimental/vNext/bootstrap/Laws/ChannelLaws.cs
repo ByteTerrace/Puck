@@ -111,6 +111,9 @@ public static class ChannelLaws {
         var m1 = await publisher.PublishAsync(R(1));
         var m2 = await publisher.PublishAsync(R(2));
         Assert.True(m2.Parent == m1.Name && m2.Sequence == 2, "the publisher composes on the head");
+        var first = Signatures.Sign(new Publisher(client, "main", Releases.Cert, Releases.SignerSecret).Compose(R(1), null), Releases.Cert, Releases.SignerSecret);
+        var created = await client.SendAsync("PUT", "/c/main/head", [Plain, ("If-None-Match", "*")], Ascii(first.Text));
+        Assert.Equal((201, Tag(first.Name)), (created.Status, created.ETag), "a channel's first head is created: 201 (RFC 9110 §9.3.4)");
         Task<Response> Put(Manifest m, params (string, string)[] condition) => client.SendAsync("PUT", "/c/test/head", [Plain, .. condition], Ascii(m.Text));
         var rival = Signatures.Sign(publisher.Compose(R(9), m1), Releases.Cert, Releases.SignerSecret);
         var stale = await Put(rival, ("If-Match", Tag(m1.Name)));
@@ -207,7 +210,7 @@ public static class ChannelLaws {
         Assert.Equal((409, Digest.Of([4]) + "\n"), (missing.Status, missing.Text), "outputs the server lacks");
     });
 
-    static string ReportText(int n) => new Report(Slice.World, Digest.Of([2]), 0, Releases.Second.Name, Digest.Of([(byte)n]), true, (ulong)(300 + n), "").SigningInput() + $"signature {new string('0', 128)}\n";
+    static string ReportText(int n) => new Report(Slice.World, Digest.Of([2]), 0, Releases.Second.Name, Digest.Of([(byte)n]), true, (ulong)(300 + n), "").Text(new byte[Schemes.SignerSignatureBytes]);
 
     [Law("channel/reports")]
     public static void Reports() => Run("reports", async loop => {

@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
+using Puck.Crypto;
 
 // Sizes and times (median and max of 20 after 3 warm-ups) over a 4 KiB message, the size of a manifest.
 var message = new byte[4096];
@@ -30,7 +31,7 @@ foreach (var a in new[] { MLDsaAlgorithm.MLDsa65, MLDsaAlgorithm.MLDsa87 }) {
     Check(!pub.VerifyData(message, signature));
     Console.WriteLine($"{a.Name}: {sizes}; keygen {T(keygen)}; sign {T(sign)}; verify {T(verify)}");
 }
-foreach (var a in new[] { SlhDsaAlgorithm.SlhDsaSha2_128f, SlhDsaAlgorithm.SlhDsaSha2_192f, SlhDsaAlgorithm.SlhDsaSha2_256s }) {
+foreach (var a in new[] { SlhDsaAlgorithm.SlhDsaSha2_128s, SlhDsaAlgorithm.SlhDsaSha2_128f, SlhDsaAlgorithm.SlhDsaSha2_192f, SlhDsaAlgorithm.SlhDsaSha2_256s }) {
     var sizes = $"pk {a.PublicKeySizeInBytes} B, sk {a.PrivateKeySizeInBytes} B, sig {a.SignatureSizeInBytes} B";
     if (!SlhDsa.IsSupported) {
         Console.WriteLine($"{a.Name}: not supported by .NET here (no Windows provider); {sizes}");
@@ -42,6 +43,15 @@ foreach (var a in new[] { SlhDsaAlgorithm.SlhDsaSha2_128f, SlhDsaAlgorithm.SlhDs
     var sign = Time(() => key.SignData(message));
     var verify = Time(() => Check(key.VerifyData(message, signature)));
     Console.WriteLine($"{a.Name}: {sizes}; keygen {T(keygen)}; sign {T(sign)}; verify {T(verify)}");
+}
+
+{
+    var (secret, publicKey) = SlhDsaSha2128s.GenerateKey();
+    var signature = SlhDsaSha2128s.Sign(secret, message, [], RandomNumberGenerator.GetBytes(16));
+    var keygen = Time(() => SlhDsaSha2128s.GenerateKey());
+    var sign = Time(() => SlhDsaSha2128s.Sign(secret, message, [], RandomNumberGenerator.GetBytes(16)));
+    var verify = Time(() => Check(SlhDsaSha2128s.Verify(publicKey, message, [], signature)));
+    Console.WriteLine($"SLH-DSA-SHA2-128s (Puck's C#, bootstrap/Crypto, hedged): pk {SlhDsaSha2128s.PublicKeySize} B, sk {SlhDsaSha2128s.SecretKeySize} B, sig {SlhDsaSha2128s.SignatureSize} B; keygen {T(keygen)}; sign {T(sign)}; verify {T(verify)}");
 }
 
 static (double Median, double Max) Time(Action action) {

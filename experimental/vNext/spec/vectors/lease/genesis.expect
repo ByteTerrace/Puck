@@ -1,7 +1,7 @@
-meaning: full lease named by transfer-body, with zero signature for P3
+meaning: the full lease named by transfer-body: its signer, then an slh-dsa-sha2-128s signature of zeros (law input/signatures signs the body)
 expect: accept
-sha256: f4695e4a44ea8b224cdf49050725ac5b7b0c5e82e42877816e1a82607ff0b122
+sha256: afeb963c331a4394f66816a271b9e5fb40299503a5840c52583b470bdf0b8d7e
 in.record: signed
 epoch: 0
 from-tick: 1
-signer: 0101010101010101010101010101010101010101010101010101010101010101
+signer: 607c27ff933cf296d54e042f4b4deae9f6c3b800ff162e9dd39167e4b4b1ac02

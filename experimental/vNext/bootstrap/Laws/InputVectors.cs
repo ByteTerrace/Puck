@@ -1,5 +1,6 @@
 using System.Buffers.Binary;
 using System.Text;
+using Puck.Crypto;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -179,12 +180,12 @@ public static partial class VectorFiles {
         };
         yield return Bad("refuse-trailing", [.. r, 0], "INP10", "slice-right with one byte after its acknowledgements", "one zero byte appended");
 
-        var owner = new Digest(Enumerable.Repeat((byte)1, 32).ToArray());
+        var owner = Digest.Of(Releases.Root.Bytes);  // the owner's root, named as a node is: the SHA-256 of its public key
         var genesis = new Lease(Slice.World, 0, owner, 1, Digest.Zero, Digest.Zero);
-        yield return new Vector("lease", "genesis-body", genesis.Body(), "the signing input of the slice's epoch-0 lease: held by the owner key from tick 1; Ed25519 by the owner over these bytes is P3's", "accept") { Values = [V("epoch", 0), V("from-tick", 1)] };
+        yield return new Vector("lease", "genesis-body", genesis.Body(), "the signing input of the slice's epoch-0 lease: held by the owner from tick 1; the owner's root signs these bytes (slh-dsa-sha2-128s, law input/signatures)", "accept") { Values = [V("epoch", 0), V("from-tick", 1)] };
         var arena = Arena.Genesis(Plans.Slice, Slice.Layout, Slice.World);
         yield return RefusedBytes("lease", "refuse-short", genesis.Body()[..^1], "INP01", "truncated genesis signing input", "last byte missing");
-        yield return new Vector("lease", "genesis", genesis.Signed(owner, new byte[64]), "full lease named by transfer-body, with zero signature for P3", "accept") {
+        yield return new Vector("lease", "genesis", genesis.Signed(owner, TaggedSignature.Unsigned(Schemes.Root)), "the full lease named by transfer-body: its signer, then an slh-dsa-sha2-128s signature of zeros (law input/signatures signs the body)", "accept") {
             Inputs = [("in.record", "signed")], Values = [V("epoch", 0), V("from-tick", 1), V("signer", owner)]
         };
         (Checkpoint Record, byte[] Snapshot)? cut = null;
@@ -195,15 +196,18 @@ public static partial class VectorFiles {
         };
         yield return new Vector("checkpoint", "slice", checkpoint.Encode(), "the trace at tick 300, naming state/slice-tick300", "accept") { Values = [V("tick", checkpoint.Tick), V("state", checkpoint.State)] };
         yield return RefusedBytes("checkpoint", "refuse-short", checkpoint.Encode()[..^1], "INP01", "truncated checkpoint", "snapshot hash lacks its last byte");
-        var holderB = new Digest(Enumerable.Repeat((byte)2, 32).ToArray());
-        var next = new Lease(Slice.World, 1, holderB, checkpoint.Tick + 1, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, new byte[64])));
+        var holderB = Digest.Of(MlDsa87.PublicKey(Releases.NodeSecret));  // the test node: SHA-256 of its ML-DSA-87 public key
+        var next = new Lease(Slice.World, 1, holderB, checkpoint.Tick + 1, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, TaggedSignature.Unsigned(Schemes.Root))));
         yield return new Vector("lease", "transfer-body", next.Body(), "the signing input of the epoch-1 lease to node 02…02 from tick 301, naming the checkpoint above; signed by the epoch-0 holder", "accept") { Values = [V("epoch", 1), V("from-tick", 301)] };
         var ready = new Prepare(Slice.World, 0, holderB, Plans.Slice.Hash, Plans.Constant.Hash, Prepare.Ready, "");
-        var signed = new Vector("prepare", "ready-signed", ready.Signed(new byte[64]), "full prepare record, with zero signature for P3", "accept") {
+        var signed = new Vector("prepare", "ready-signed", ready.Signed(TaggedSignature.Unsigned(Schemes.Signer)), "the full prepare record: an ml-dsa-87 signature of zeros (law input/signatures signs the body)", "accept") {
             Inputs = [("in.record", "signed")], Values = [V("status", 1), V("reason", "none")]
         };
         yield return signed;
-        yield return signed with { Name = "refuse-signature-length", Bytes = signed.Bytes[..^1], Meaning = "truncated prepare record", Expect = "refuse INP01", Defect = "63 signature bytes", Values = [] };
+        yield return signed with { Name = "refuse-signature-length", Bytes = signed.Bytes[..^1], Meaning = "truncated prepare record", Expect = "refuse INP01", Defect = "one signature byte short", Values = [] };
+        yield return new Vector("prepare", "refuse-scheme", ready.Signed(TaggedSignature.Unsigned(Schemes.Root)), "a prepare signed with the owner's root scheme, which nodes do not use", "refuse INP17") {
+            Inputs = [("in.record", "signed")], Defect = "slh-dsa-sha2-128s in place of ml-dsa-87",
+        };
         yield return new Vector("prepare", "ready", ready.Body(), "node 02…02's ready acknowledgement for slice → slice-constant (signing input)", "accept") { Values = [V("status", 1), V("reason", "none")] };
         var refused = ready with { Status = Prepare.Refused, Reason = "pipeline draw on RADV reports Scratch Memory Size = 1024" };
         yield return new Vector("prepare", "refused", refused.Body(), "a refusal at prepare with its reason (signing input)", "accept") { Values = [V("status", 2), V("reason", refused.Reason)] };
@@ -211,13 +215,14 @@ public static partial class VectorFiles {
 
         var release = Digest.Of(Encoding.ASCII.GetBytes("a release manifest"));
         var accepted = new Report(Slice.World, holderB, 0, release, Plans.Constant.Hash, true, 301, "");
-        var zeroSig = new string('0', 128);
-        yield return new Vector("report", "accepted", Encoding.ASCII.GetBytes(accepted.SigningInput() + $"signature {zeroSig}\n"), "the slice's report: slice-constant accepted at tick 301; the signature is a zero placeholder, P3's law signs the signing input (every line above it)", "accept", Text: true) { Values = [V("outcome", "accepted 301")] };
+        var zeroSig = $"{Schemes.Signer} {Schemes.Unsigned(Schemes.SignerSignatureBytes)}";
+        yield return new Vector("report", "accepted", Encoding.ASCII.GetBytes(accepted.SigningInput() + $"signature {zeroSig}\n"), "the slice's report: slice-constant accepted at tick 301; an ml-dsa-87 signature of zeros (law input/signatures signs every line above it)", "accept", Text: true) { Values = [V("outcome", "accepted 301")] };
         var refusedReport = accepted with { Accepted = false, Tick = 4120, Reason = "the pool at 64 would shrink to 4 but slot 5 is live" };
         var invalid = Encoding.ASCII.GetBytes(refusedReport.SigningInput() + $"signature {zeroSig}\n");
         invalid[invalid.AsSpan().IndexOf("the pool"u8)] = 0xff;
         yield return RefusedBytes("report", "refuse-nonascii", invalid, "INP12", "a byte outside the report alphabet", "0xff in the reason");
         yield return new Vector("report", "refused", Encoding.ASCII.GetBytes(refusedReport.SigningInput() + $"signature {zeroSig}\n"), "a switch refused at tick 4120 with the migration's reason", "accept", Text: true) { Values = [V("outcome", "refused 4120")] };
+        yield return new Vector("report", "refuse-scheme", Encoding.ASCII.GetBytes(accepted.SigningInput() + $"signature ed25519 {new string('0', 128)}\n"), "a report signed with a scheme v1 does not use", "refuse INP17", Text: true) { Defect = "ed25519" };
         yield return new Vector("report", "refuse-order", Encoding.ASCII.GetBytes(accepted.SigningInput().Replace("epoch 0\n", "") + $"epoch 0\nsignature {zeroSig}\n"), "the epoch line moved after outcome", "refuse INP12", Text: true) { Defect = "line order" };
 
         var after1 = (byte[])arena.Clone();

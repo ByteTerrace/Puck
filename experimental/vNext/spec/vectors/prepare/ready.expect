@@ -1,5 +1,5 @@
 meaning: node 02…02's ready acknowledgement for slice → slice-constant (signing input)
 expect: accept
-sha256: 83178acf5587d3231d448779dd42fb2b7545a6d68c1a3e45d150aee3b950bb46
+sha256: d237dc02bc1c9beddb910489b253447ce34ca58883dfa7550152b26d27c9cef8
 status: 1
 reason: none

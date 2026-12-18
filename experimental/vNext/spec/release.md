@@ -14,7 +14,7 @@ release with no Puck code. In `bootstrap/Crypto`, ML-DSA-87 is .NET's `MLDsa` an
 from FIPS 205 (.NET's `SlhDsa` has no Windows provider); both are checked against NIST's ACVP vectors and OpenSSL 3.5
 (`spec/vectors/ml-dsa-87`, `spec/vectors/slh-dsa-sha2-128s`), and the stub's verifier in the language is checked
 against the same. Measured on the slowest machine (the 2060, `design/probes-p3/pq-sign`): an ML-DSA-87 signature in
-0.65 ms, verified in 0.13 ms; an SLH-DSA-SHA2-128s signature in 1.24 s, verified in 8 ms. Names are SHA-256 (FIPS
+0.5 ms, verified in 0.13 ms; an SLH-DSA-SHA2-128s signature in 1.24 s, verified in 1.3 ms (OpenSSL: 0.82 s and 0.78 ms). Names are SHA-256 (FIPS
 180-4) of the exact bytes, never an embedded self-hash (the attack on A 7). Considered and not used: minisign and
 signify (signature files with no certificate chain, which the per-machine signers need), and OCI's distribution
 manifests (JSON, which the stub would have to parse).
@@ -106,7 +106,8 @@ A node that accepts a head whose `stub <platform>` differs from its own: fetches
 `host.stage_stub`, which writes `stubs/<hash>/` and the record's trial; persists its worlds' checkpoints; and returns 2
 from `run`. The stub exits, the selector starts the trial, and the trial joins through the join path (checkpoint and the
 inputs since, `spec/input.md` §4): a stub update is a restart, the one update that is not hot, and the old stub stays
-`previous` for recovery. The stub's PE32+ and ELF64 are written by P3's writer, whose PE **subsystem is a parameter**:
+`previous` for recovery. The stub's PE32+ is written by P3's PE writer and its ELF64 by P2's ELF writer
+(`bootstrap/Executables`, one `ExecutableImage` for both); the PE writer's **subsystem is a parameter**:
 2 (Windows GUI) for `stub win`, 3 (console) for tools, and 10 (EFI application) for a `stub efi` later.
 
 **Open:** replacing the selector itself in band (it changes only with a trusted install in v1). The test that settles

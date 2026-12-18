@@ -215,7 +215,7 @@ public sealed partial class ChannelServer(Store store, Digest root, Func<ulong> 
             await store.PutAsync(body, stop.Token);
             store.WriteRecord($"heads/{channel}", Ascii($"{m.Name}\n"), replace: true);
             SignalOf(heads, channel).Fire();
-            await Reply(c, 200, [("ETag", Tag(m.Name))]);
+            await Reply(c, current is null ? 201 : 200, [("ETag", Tag(m.Name))]);  // a first head is created (RFC 9110 §9.3.4)
             return true;
         } finally {
             publishing.Release();

@@ -210,14 +210,38 @@ public static class Chain {
     }
 }
 
-/// <summary>The lease's signing input and record (spec/input.md §4). The signature is Ed25519, P3's.</summary>
+/// <summary>
+/// A signature in a binary record (spec/input.md §4, §6): str scheme ‖ u32 n ‖ n bytes, the scheme one of spec/release.md's
+/// (ml-dsa-87 for nodes, slh-dsa-sha2-128s for the owner's root) and n its signature size.
+/// </summary>
+public sealed record TaggedSignature(string Scheme, byte[] Bytes) {
+    public static int Size(string scheme) => scheme switch {
+        Schemes.Signer => Schemes.SignerSignatureBytes,
+        Schemes.Root => Schemes.RootSignatureBytes,
+        _ => -1,
+    };
+
+    /// <summary>A placeholder of zeros, for a record not yet signed.</summary>
+    public static TaggedSignature Unsigned(string scheme) => new(scheme, new byte[Size(scheme)]);
+
+    public void Write(ByteWriter w) => w.Str(Scheme).U32((uint)Bytes.Length).Bytes(Bytes);
+
+    public static TaggedSignature Read(ref ByteReader r, string record, params string[] schemes) {
+        var scheme = r.Str("signature scheme", "INP01");
+        var n = r.U32("signature length");
+        Require.That(schemes.Contains(scheme) && n == Size(scheme), "INP17",
+            $"the {record}'s signature names the scheme '{scheme}' with {n} bytes, but a {record} is signed with {string.Join(" or ", schemes.Select(s => $"{s} ({Size(s)} bytes)"))}; sign it with the scheme spec/input.md names");
+        return new TaggedSignature(scheme, r.Bytes((int)n, "signature").ToArray());
+    }
+}
+
+/// <summary>The lease's signing input and record (spec/input.md §4), signed by its signer's key: the owner's root or a node's.</summary>
 public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTick, Digest Checkpoint, Digest Previous) {
     public byte[] Body() => new ByteWriter().Bytes(Hash.Tag("puck.lease.v1")).D(World).U32(Epoch).D(Holder).U64(FromTick).D(Checkpoint).D(Previous).ToArray();
-    public byte[] Signed(Digest signer, ReadOnlySpan<byte> signature) {
-        if (signature.Length != 64) {
-            throw new ArgumentException("an Ed25519 signature is 64 bytes");
-        }
-        return new ByteWriter().Bytes(Body()).D(signer).Bytes(signature).ToArray();
+    public byte[] Signed(Digest signer, TaggedSignature signature) {
+        var w = new ByteWriter().Bytes(Body()).D(signer);
+        signature.Write(w);
+        return w.ToArray();
     }
 
     public static int BodySize => Hash.Tag("puck.lease.v1").Length + 32 + 4 + 32 + 8 + 32 + 32;
@@ -230,12 +254,13 @@ public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTi
         return new Lease(r.D("world"), r.U32("epoch"), r.D("holder"), r.U64("from tick"), r.D("checkpoint"), r.D("previous lease"));
     }
 
-    public static (Lease Lease, Digest Signer, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
-        Require.That(bytes.Length == BodySize + 96, "INP01",
-            $"a lease is {BodySize + 96} bytes, not {bytes.Length}; fetch the whole lease again");
+    public static (Lease Lease, Digest Signer, TaggedSignature Signature) Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "INP01", "lease");
         var lease = DecodeBody(r.Bytes(BodySize, "body"));
-        return (lease, r.D("signer"), r.Bytes(64, "signature").ToArray());
+        var signer = r.D("signer");
+        var signature = TaggedSignature.Read(ref r, "lease", Schemes.Signer, Schemes.Root);
+        r.End("INP10");
+        return (lease, signer, signature);
     }
 }
 
@@ -265,15 +290,16 @@ public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Prede
         return p;
     }
 
-    public byte[] Signed(ReadOnlySpan<byte> signature) {
-        if (signature.Length != 64) throw new ArgumentException("an Ed25519 signature is 64 bytes");
-        return new ByteWriter().Bytes(Body()).Bytes(signature).ToArray();
+    public byte[] Signed(TaggedSignature signature) {
+        var w = new ByteWriter().Bytes(Body());
+        signature.Write(w);
+        return w.ToArray();
     }
 
-    public static (Prepare Prepare, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
+    public static (Prepare Prepare, TaggedSignature Signature) Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "INP01", "prepare");
         var p = ReadBody(ref r);
-        var signature = r.Bytes(64, "signature").ToArray();
+        var signature = TaggedSignature.Read(ref r, "prepare", Schemes.Signer);
         r.End("INP10");
         return (p, signature);
     }
@@ -287,7 +313,7 @@ public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Prede
     }
 }
 
-/// <summary>The per-release report (spec/input.md §6), text; the signature line is P3's.</summary>
+/// <summary>The per-release report (spec/input.md §6), text, signed by the node's ML-DSA-87 key.</summary>
 public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Release, Digest Plan, bool Accepted, ulong? Tick, string Reason) {
     public string SigningInput() {
         Require.That(Accepted ? Tick.HasValue && Reason.Length == 0
@@ -297,13 +323,16 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
         return $"puck-report 1\nworld {World}\nnode {Node}\nepoch {Epoch}\nrelease {Release}\nplan {Plan}\noutcome {outcome}\n";
     }
 
+    /// <summary>The report with its signature line.</summary>
+    public string Text(ReadOnlySpan<byte> signature) => SigningInput() + $"signature {Schemes.Signer} {Convert.ToHexStringLower(signature)}\n";
+
     public static (Report Report, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
         Require.That(!bytes.ContainsAnyInRange((byte)128, byte.MaxValue), "INP12",
             "report contains non-ASCII bytes; write the report as spec/input.md §6 does");
         return Decode(Encoding.ASCII.GetString(bytes));
     }
 
-    /// <summary>Reads a report (the signing input, then 'signature' and 128 hex digits), giving the report and the signature.</summary>
+    /// <summary>Reads a report (the signing input, then 'signature ml-dsa-87' and its hex), giving the report and the signature.</summary>
     public static (Report Report, byte[] Signature) Decode(string text) {
         var lines = text.Split('\n');
         Require.That(lines.Length == 9 && lines[^1] == "", "INP12", $"the report has {lines.Length - 1} lines (and must end with a newline) but a report has 8; write the report as spec/input.md §6 does");
@@ -330,10 +359,12 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
             var when = rest[..space];
             report = new Report(world, node, (uint)epoch, release, plan, false, when == "prepare" ? null : Decimal(when, 7), rest[(space + 1)..]);
         }
-        var sig = Line(7, "signature");
-        Require.That(sig.Length == 128 && Hex.IsLower(sig), "INP12", "report line 8 is the signature, 128 lowercase hex digits; write the report as spec/input.md §6 does");
-        Require.That(report.SigningInput() + $"signature {sig}\n" == text, "INP12", "report line 1 is not canonical; write the report as spec/input.md §6 does");
-        return (report, Convert.FromHexString(sig));
+        var sig = Line(7, "signature").Split(' ');
+        Require.That(sig.Length == 2 && sig[0] == Schemes.Signer && sig[1].Length == 2 * Schemes.SignerSignatureBytes && Hex.IsLower(sig[1]), "INP17",
+            $"the report's signature line names '{sig[0]}' with {(sig.Length == 2 ? sig[1].Length : 0)} hex digits, but a report is signed with {Schemes.Signer} ({2 * Schemes.SignerSignatureBytes} lowercase hex digits); sign it with the scheme spec/input.md names");
+        var signature = Convert.FromHexString(sig[1]);
+        Require.That(report.Text(signature) == text, "INP12", "report line 1 is not canonical; write the report as spec/input.md §6 does");
+        return (report, signature);
     }
 
     static ulong Decimal(string s, int line) {

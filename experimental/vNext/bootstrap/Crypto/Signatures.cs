@@ -55,6 +55,32 @@ public static class Signatures {
         Signed("certificate", SlhDsaSha2128s.Verify(root.Bytes, Ascii(certificate.SigningInput), [], Convert.FromHexString(certificate.Signature)), $"{Schemes.Root} root {root}");
     }
 
+    /// <summary>A node's name (spec/input.md §1): the SHA-256 of its ML-DSA-87 public key, which is a product of that name.</summary>
+    public static Digest NodeId(ReadOnlySpan<byte> publicKey) => Digest.Of(publicKey);
+
+    /// <summary>Signs a binary record's body (a lease, a prepare) with a node's ML-DSA-87 seed.</summary>
+    public static TaggedSignature SignAsNode(ReadOnlySpan<byte> body, ReadOnlySpan<byte> seed) => new(Schemes.Signer, MlDsa87.Sign(seed, body));
+
+    /// <summary>Signs a binary record's body with the owner's root: a lease the owner holds or hands over.</summary>
+    public static TaggedSignature SignAsRoot(ReadOnlySpan<byte> body, ReadOnlySpan<byte> rootSecret) =>
+        new(Schemes.Root, SlhDsaSha2128s.Sign(rootSecret, body, [], RandomNumberGenerator.GetBytes(SlhDsaSha2128s.SeedSize)));
+
+    /// <summary>Whether <paramref name="signer"/> names <paramref name="publicKey"/> (its SHA-256) and the signature verifies under
+    /// it in its scheme (spec/input.md §4, §6).</summary>
+    public static bool VerifyRecord(ReadOnlySpan<byte> body, TaggedSignature signature, Digest signer, ReadOnlySpan<byte> publicKey) =>
+        Digest.Of(publicKey) == signer && signature.Scheme switch {
+            Schemes.Signer => MlDsa87.Verify(publicKey, body, signature.Bytes),
+            Schemes.Root => SlhDsaSha2128s.Verify(publicKey, body, [], signature.Bytes),
+            _ => false,
+        };
+
+    /// <summary>A report with its node's ML-DSA-87 signature over its signing input (spec/input.md §6).</summary>
+    public static string Sign(Report report, ReadOnlySpan<byte> seed) => report.Text(MlDsa87.Sign(seed, Ascii(report.SigningInput())));
+
+    /// <summary>Whether a report verifies under its node's public key, which its node line names.</summary>
+    public static bool Verify(Report report, ReadOnlySpan<byte> signature, ReadOnlySpan<byte> publicKey) =>
+        Digest.Of(publicKey) == report.Node && MlDsa87.Verify(publicKey, Ascii(report.SigningInput()), signature);
+
     static void Signed(string kind, bool verified, string key) =>
         Require.That(verified, "REL14", $"the {kind}'s signature does not verify under the {key}; it was altered or signed by another key, so fetch it again");
 

@@ -10,6 +10,8 @@ public static class Releases {
     public static byte[] RootSecret { get; } = TestRoot();
     /// <summary>The test signer, the ML-DSA-87 key of the seed SHA-256(tag("puck.test.signer")).</summary>
     public static byte[] SignerSecret { get; } = Hash.Tagged("puck.test.signer", []).Bytes.ToArray();
+    /// <summary>The test node, the ML-DSA-87 key of the seed SHA-256(tag("puck.test.node")) (spec/input.md, Vectors).</summary>
+    public static byte[] NodeSecret { get; } = Hash.Tagged("puck.test.node", []).Bytes.ToArray();
 
     public static Digest Root { get; } = Signatures.RootKey(RootSecret);
 

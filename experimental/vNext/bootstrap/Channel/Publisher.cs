@@ -36,7 +36,7 @@ public sealed class Publisher(ChannelClient client, string channel, Certificate 
             }
             var condition = parent is null ? ("If-None-Match", "*") : ("If-Match", $"\"{parent.Name}\"");
             var swap = await client.SendAsync("PUT", $"/c/{channel}/head", [("Content-Type", "text/plain; charset=us-ascii"), condition], Encoding.ASCII.GetBytes(manifest.Text), cancel);
-            if (swap.Status == 200 || (swap.Status == 412 && swap.ETag == $"\"{manifest.Name}\"")) {
+            if (swap.Status is 200 or 201 || (swap.Status == 412 && swap.ETag == $"\"{manifest.Name}\"")) {
                 return manifest;
             }
             Check(swap.Status is 412 or 409, $"PUT /c/{channel}/head answered {swap.Head.StartLine}: {swap.Text}");

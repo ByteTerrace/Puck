@@ -35,7 +35,7 @@ Compare-and-swap (choice 15's `POST … with compare-and-swap on parent and sequ
 | Request | Response |
 |---|---|
 | the manifest, with `If-Match: "<parent's name>"` | `200` with `ETag: "<new name>"` when the head is that parent; `412 Precondition Failed` (with the current head's `ETag`) when another publisher got there first: recompose on the new head and retry |
-| the first manifest of a channel, with `If-None-Match: *` | `200` if the channel has no head, else `412` |
+| the first manifest of a channel, with `If-None-Match: *` | `201 Created` with `ETag: "<new name>"` if the channel has no head (RFC 9110 §9.3.4), else `412` |
 | a manifest that is not the parent's successor, does not parse, or whose certificate or signature fails | `422` with the refusal's text (`spec/release.md`) |
 | a manifest whose closure names objects the server lacks | `409` with the missing hashes, one per line: push them, then retry |
 
@@ -53,7 +53,7 @@ A client streams an object into its store while hashing it and keeps it only if 
 
 ## 5. Build associations: `/d/<build_key>`
 
-`GET` returns `200` with a signed **build association** (`404` if none); `PUT` with `If-None-Match: *` publishes one
+`GET` returns `200` with a signed **build association** (`404` if none); `PUT` with `If-None-Match: *` publishes one (`201`)
 (`412` if one exists: associations are immutable). A machine that finds one fetches the outputs and does not compile:
 
 ```
@@ -102,5 +102,5 @@ The server's refusals are HTTP statuses with the texts above; the message reader
 ## Vectors
 
 `spec/vectors/channel/*.hex` (hex, because HTTP lines end in CRLF): each endpoint's request and response, the long-poll
-and its `304`, a range and its `206`, the compare-and-swap's `200` and `412`, a build association fetch, a report post and
+and its `304`, a range and its `206`, the first head's `201`, the compare-and-swap's `200` and `412`, a build association fetch, a report post and
 a report read; refusals for `CHN01`–`CHN07`. The build association's text is `spec/vectors/release/build.txt`.
