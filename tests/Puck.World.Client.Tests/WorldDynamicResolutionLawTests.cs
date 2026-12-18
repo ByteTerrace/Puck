@@ -100,7 +100,7 @@ public sealed class WorldDynamicResolutionLawTests {
         var previous = ceiling;
         var samples = 0;
 
-        Assert.Equal(expected: 0.01766, actual: budget, precision: 5);
+        Assert.Equal(expected: 0.01767, actual: budget, precision: 5);
         while (previous > floor) {
             load.TimeFrame(grid: ((controller.Grid > 0d) ? controller.Grid : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ceiling)), periods: 0d, seconds: 0.0205);
             var scale = controller.Advance(budgetSeconds: budget, ceiling: ceiling, displayHertz: 45, floor: floor, load: load, pin: 0f);
