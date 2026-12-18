@@ -177,7 +177,9 @@ public sealed class Serve(IReadOnlyList<string> paths, string output, Action<str
             log($"error {r.Message}; {(session.Running.Count == 0 ? "nothing runs yet" : "the running version is unchanged")}");
             return;
         }
-        if (changed.Count == 0) {
+        // An in-place save can be observed between truncation and the first write. With no
+        // source text there is nothing to publish. The write will wake the watcher again.
+        if (changed.Count == 0 || sources.Values.All(s => s.Text.Length == 0)) {
             return;
         }
         var names = string.Join(", ", changed.Select(c => Path.GetRelativePath(root, c).Replace('\\', '/')));

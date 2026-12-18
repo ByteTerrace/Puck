@@ -17,7 +17,8 @@ slot. ELF also distinguishes symbol versions, and PE compares DLL names without 
 `compose` and `serve` read the last accepted plans from `<dir>/w` and their layouts from `<dir>/o` before
 the first rebuild. A refused edit leaves those plans in place, including across restarts.
 The watcher reads a complete snapshot before warming the compiler. An unreadable or oversized draft
-can be corrected while it watches. Each save logs the stages and elapsed milliseconds from the write.
+can be corrected while it watches. An empty input snapshot during truncation publishes nothing.
+Each rebuild logs the stages and elapsed milliseconds from the write.
 
 | Stage | Where | Method |
 |---|---|---|
