@@ -532,6 +532,32 @@ public static unsafe class ProductLaws {
         Native.Memory.Free(at, (nuint)(imports + 4096));
     }
 
+    /// <summary>Link the manual's actual stub example and let Windows load it, bind its imports and enter it.</summary>
+    [Law("products/link-windows")]
+    public static void LinkWindows() {
+        var dir = Directory.CreateTempSubdirectory("puckc-link-");
+        try {
+            var source = Path.Combine(dir.FullName, "hello.puck");
+            var path = Path.Combine(dir.FullName, "hello.exe");
+            File.WriteAllText(source, FrontLaws.LanguageExamples().Single(s => s.StartsWith("module Hello\n", StringComparison.Ordinal)));
+            Assert.Equal(0, Compiler.Program.Main(["link", source, "--platform", "windows", "--out", path]), "puckc link");
+            Assert.Bytes("MZ"u8, File.ReadAllBytes(path).AsSpan(0, 2), "DOS signature");
+            if (OperatingSystem.IsWindows()) {
+                using var p = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(path) {
+                    RedirectStandardOutput = true, UseShellExecute = false, CreateNoWindow = true,
+                })!;
+                if (!p.WaitForExit(10_000)) {
+                    p.Kill();
+                    throw new LawFailure("the example did not exit");
+                }
+                Assert.Equal("hello, puck", p.StandardOutput.ReadToEnd(), "WriteFile output");
+                Assert.Equal("hello, puck".Length & 1, p.ExitCode, "low bit of the byte count");
+            }
+        } finally {
+            dir.Delete(true);
+        }
+    }
+
     /// <summary>The same program as a file P2's writer made, started by the kernel and ld.so.</summary>
     [Law("products/elf-runs")]
     public static void ElfRuns() {

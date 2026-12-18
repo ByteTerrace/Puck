@@ -35,7 +35,7 @@ public static partial class FrontLaws {
         });
         // The page is the language's definition, so every program on it must pass: §1 whole, §2 as its edit says, §3 in place of the world.
         yield return new Law("front/language-page", () => {
-            var blocks = PuckBlocks().Matches(File.ReadAllText(Path.Combine(Paths.Spec, "lang.md")).ReplaceLineEndings("\n")).Select(m => m.Groups[1].Value).ToList();
+            var blocks = LanguageExamples();
             Clean(blocks[0], "lang.md §1");
             var split = blocks[1].IndexOf("migrate", StringComparison.Ordinal);
             var narrowed = blocks[0].Replace("offset: fixed = 0.1", blocks[1][..split].Trim(), StringComparison.Ordinal).Replace("pass paint", blocks[1][split..] + "pass paint", StringComparison.Ordinal);
@@ -49,6 +49,9 @@ public static partial class FrontLaws {
 
     [GeneratedRegex("```puck\n(.*?)```", RegexOptions.Singleline)]
     private static partial Regex PuckBlocks();
+
+    internal static List<string> LanguageExamples() =>
+        PuckBlocks().Matches(File.ReadAllText(Path.Combine(Paths.Spec, "lang.md")).ReplaceLineEndings("\n")).Select(m => m.Groups[1].Value).ToList();
 
     // ---- planted errors
 

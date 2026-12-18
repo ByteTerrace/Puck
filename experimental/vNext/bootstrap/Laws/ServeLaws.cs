@@ -6,6 +6,40 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static partial class ServeLaws {
+    /// <summary>The first build after a restart is an edit to the plan on disk, just as a later save is.</summary>
+    [Law("serve/restart")]
+    public static void Restart() {
+        var dir = Directory.CreateTempSubdirectory("puckc-restart-");
+        try {
+            var file = Path.Combine(dir.FullName, "slice.puck");
+            var output = Path.Combine(dir.FullName, "out");
+            File.WriteAllText(file, FrontLaws.Fixture("slice"));
+            Assert.Equal(0, Compiler.Program.Main(["compose", file, "--out", output]), "initial compose");
+            var first = Files.Load(output, "slice")!.Plan;
+            string RestartWith(string fixture) {
+                File.WriteAllText(file, FrontLaws.Fixture(fixture));
+                var log = new List<string>();
+                using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+                new Serve([file], output, line => {
+                    log.Add(line);
+                    if (line.StartsWith("watching", StringComparison.Ordinal)) {
+                        stop.Cancel();
+                    }
+                }).Run(stop.Token);
+                return string.Join("\n", log);
+            }
+            var refusal = RestartWith("slice-intpos");
+            Assert.True(refusal.Contains("error LAY08", StringComparison.Ordinal), refusal);
+            Assert.Equal(first.Hash, Files.Load(output, "slice")!.Plan.Hash, "a refusal keeps the head");
+            var success = RestartWith("slice-spin");
+            var after = Files.Load(output, "slice")!.Plan;
+            Assert.Equal(1, after.Migrations.Count, success);
+            Assert.Equal(first.ArenaDigest, after.Migrations[0].From, "the migration reads the previous arena");
+        } finally {
+            dir.Delete(true);
+        }
+    }
+
     [GeneratedRegex(@"^slice\.puck: rebuilt shape in [0-9.]+ ms, [0-9.]+ ms from the save \(wake [0-9.]+, read [0-9.]+, parse [0-9.]+, check [0-9.]+, lower [0-9.]+, x86-64 [0-9.]+, spir-v [0-9.]+, image [0-9.]+, compose [0-9.]+, write [0-9.]+\)$")]
     private static partial Regex Rebuilt();
 
