@@ -116,7 +116,9 @@ under:
 1. **Clear** every seat's command and every inbound event port's `count` and entries.
 2. **Routes:** set the port's world. An inbound port whose source changes resets its `floor` to 0. An outbound port may
    change destination only with nothing pending (`acked = next seq - 1`, else `INP15`); it then resets `next seq` to 1
-   and `acked` to 0, so the new pair starts at seq 1 on both sides.
+   and `acked` to 0, so the new pair starts at seq 1 on both sides. Repeating the current route changes nothing.
+   Acknowledgements and deliveries are checked against this post-route state. An unbound source accepts no events.
+   Sequence numbers never wrap to zero. With `next seq = 2^64 − 1`, refuse emission until a new route is established.
 3. **Commands:** each into its seat.
 4. **Samples:** `sender world`, `sender tick` and the record bytes into the port.
 5. **Events:** each port's events, in seq order, into its entries; `count` and `floor` follow.
@@ -203,7 +205,10 @@ ASCII, LF line endings, exactly these lines in this order, decimals without lead
 ## Vectors
 
 `spec/vectors/input/`: the slice's first ticks (the empty input; a full-right stick; a stick with buttons), a tick with
-a switch, a tick with every record kind against a plan with ports, and refusals for `INP01`–`INP10`.
+a switch, a tick with every record kind against a plan with ports, rebinding, and refusals for `INP01`–`INP10`
+and `INP14`–`INP16`. In these vectors `in.port-state` gives `port:floor-or-acked:next-seq` before routes,
+and `in.peer` is the initial peer on those ports. Supply these as `EventState` to `TickInput.Check`.
+Omitting the callback checks only plan and value constraints. The scheduler must supply it before delivery.
 `spec/vectors/chain/slice-trace.txt`: the slice's golden trace, genesis then 600 ticks with each `TickInput`, chain and
 state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
 attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,

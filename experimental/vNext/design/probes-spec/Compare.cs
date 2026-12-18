@@ -20,13 +20,13 @@ internal static class Compare {
         foreach (var r in p.Unwind()) yield return $"row {r.Begin} {r.End} {r.Info}";
     }
 
-    static IEnumerable<string> Input(byte[] bytes, string? name, string? state) {
+    static IEnumerable<string> Input(byte[] bytes, string? name, string? state, string? peer) {
         var t = TickInput.Decode(bytes);
         if (name != null) {
             var p = Plans.Named(name);
             var ports = state?.Split(' ').Select(s => s.Split(':')).ToDictionary(a => ushort.Parse(a[0]));
             t.Check(p, Plans.Layouts, ports == null ? null :
-                i => (ulong.Parse(ports[i][1]), ulong.Parse(ports[i][2])));
+                i => new EventState(Digest.Parse(peer!, "LAW", "peer"), ulong.Parse(ports[i][1]), ulong.Parse(ports[i][2])));
         }
         yield return $"{t.Tick} {t.Switch?.ToString() ?? "none"}";
         foreach (var r in t.Routes) yield return $"route {r.Port} {r.World}";
@@ -52,10 +52,11 @@ internal static class Compare {
                         .ToDictionary(a => a[0], a => a[1]);
                     var plan = expect.GetValueOrDefault("in.plan");
                     var state = expect.GetValueOrDefault("in.port-state");
+                    var peer = expect.GetValueOrDefault("in.peer");
                     var b = Bytes(name);
-                    var independent = Read(dir == "image" ? Decode.Image(b) : Decode.Input(b, plan, state));
+                    var independent = Read(dir == "image" ? Decode.Image(b) : Decode.Input(b, plan, state, peer));
                     Assert.Equal(expect["expect"], independent.Outcome, "from spec");
-                    Assert.Equal(independent, Read(dir == "image" ? Image(b) : Input(b, plan, state)), "Formats");
+                    Assert.Equal(independent, Read(dir == "image" ? Image(b) : Input(b, plan, state, peer)), "Formats");
                 });
             }
         }
@@ -92,7 +93,8 @@ internal static class Compare {
         b[105] = 0;
         b[106] = 128;
         const string state = "0:3:0 1:2:6";
-        Assert.Equal(Read(Decode.Input(b, "ports", state)), Read(Input(b, "ports", state)), "sample x = -32768");
+        var peer = Convert.ToHexStringLower(b.AsSpan(13, 32));
+        Assert.Equal(Read(Decode.Input(b, "ports", state, peer)), Read(Input(b, "ports", state, peer)), "sample x = -32768");
     }
 
     [Law("probe/ports-typed-export")]

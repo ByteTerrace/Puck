@@ -55,7 +55,7 @@ static class BoundaryLaws {
     [Law("input/sequence-wrap")]
     static void Sequence() {
         var t = TickInput.Empty(1) with { Events = new[] { new Event(0, Slice.World, 0, [1]) } };
-        Assert.Refuses("INP08", () => t.Check(Plans.Ports, _ => Slice.StickLayout, _ => (ulong.MaxValue, 0)), "seq 0 is empty");
+        Assert.Refuses("INP08", () => t.Check(Plans.Ports, Plans.Layouts, _ => new EventState(Slice.World, ulong.MaxValue, 0)), "seq 0 is empty");
     }
 
     [Law("chain/mismatched-tick")]

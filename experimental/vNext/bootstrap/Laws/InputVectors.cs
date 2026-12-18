@@ -64,8 +64,9 @@ public static partial class VectorFiles {
         Assert.Bytes(bytes, input.Encode(), "TickInput re-encoded");
         if (expect.TryGetValue("in.plan", out var planName)) {
             var plan = Plans.Named(planName);
-            Func<ushort, (ulong, ulong)>? state = expect.TryGetValue("in.port-state", out var ps)
-                ? port => ps.Split(' ').Select(x => x.Split(':')).Where(x => x[0] == port.ToString()).Select(x => (ulong.Parse(x[1]), ulong.Parse(x[2]))).First()
+            Func<ushort, EventState>? state = expect.TryGetValue("in.port-state", out var ps)
+                ? port => ps.Split(' ').Select(x => x.Split(':')).Where(x => x[0] == port.ToString())
+                    .Select(x => new EventState(Digest.Parse(expect["in.peer"], "LAW", "peer"), ulong.Parse(x[1]), ulong.Parse(x[2]))).First()
                 : null;
             input.Check(plan, Plans.Layouts, state);
         }
@@ -122,12 +123,13 @@ public static partial class VectorFiles {
             new[] { new Event(0, player, 4, new byte[] { 1, 2, 3 }), new Event(0, player, 5, new byte[] { 4 }) },
             new[] { new Ack(1, 3) });
         yield return new Vector("input", "ports", all.Encode(), "every record kind against plan/ports: a route for arrivals, a command, a sample on visitor (sent at the player's tick 8), events 4 and 5 on arrivals, an acknowledgement of 3 on departures", "accept") {
-            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6")],
-            Values = [.. ReadInput(all.Encode(), new Dictionary<string, string> { ["in.plan"] = "ports", ["in.port-state"] = "0:3:0 1:2:6" })],
+            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"), ("in.peer", player.ToString())],
+            Values = [.. ReadInput(all.Encode(), new Dictionary<string, string> { ["in.plan"] = "ports", ["in.port-state"] = "0:3:0 1:2:6", ["in.peer"] = player.ToString() })],
         };
 
         Vector Bad(string name, byte[] bytes, string code, string meaning, string defect, params (string, string)[] inputs) =>
-            new("input", name, bytes, meaning, $"refuse {code}") { Defect = defect, Inputs = inputs };
+            new("input", name, bytes, meaning, $"refuse {code}") { Defect = defect,
+                Inputs = inputs.Any(x => x.Item1 == "in.port-state") ? [.. inputs, ("in.peer", player.ToString())] : inputs };
         var r = right.Encode();
         yield return Bad("refuse-truncated", r[..12], "INP01", "slice-right cut inside its counts", "only the first 12 bytes");
         yield return Bad("refuse-flags", Set(r, b => b[8] = 2), "INP02", "flags with bit 1 set", "byte 8 is 2");
@@ -147,7 +149,7 @@ public static partial class VectorFiles {
         var changed = all with { Routes = new[] { new Route(0, Slice.World) },
             Events = new[] { all.Events[0] with { Sender = Slice.World, Seq = 1 } } };
         yield return new Vector("input", "ports-rebound", changed.Encode(), "changing the source resets its floor before delivery", "accept") {
-            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6")],
+            Inputs = [("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"), ("in.peer", player.ToString())],
             Values = [V("tick", 9), V("switch", "none"), V("records", "routes 1 commands 1 samples 1 events 1 acks 1")],
         };
         yield return Bad("refuse-trailing", [.. r, 0], "INP10", "slice-right with one byte after its acknowledgements", "one zero byte appended");

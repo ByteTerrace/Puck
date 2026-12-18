@@ -27,6 +27,9 @@ public sealed record Event(ushort Port, Digest Sender, ulong Seq, byte[] Bytes) 
 }
 public sealed record Ack(ushort Port, ulong Floor);
 
+/// <summary>Pre-tick event state. Floor is acked for outbound ports, NextSeq is unused for inbound.</summary>
+public readonly record struct EventState(Digest Peer, ulong Floor, ulong NextSeq);
+
 /// <summary>One world's input for one tick (spec/input.md §2).</summary>
 public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Seq<Command> Commands, Seq<Sample> Samples, Seq<Event> Events, Seq<Ack> Acks) {
     public static TickInput Empty(ulong tick) => new(tick, null, Seq<Route>.Empty, Seq<Command>.Empty, Seq<Sample>.Empty, Seq<Event>.Empty, Seq<Ack>.Empty);
@@ -132,9 +135,25 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
 
     /// <summary>
     /// Checks the input against the plan tick t runs under and the world block's port state before the tick
-    /// (INP04, INP06-INP09). <paramref name="portState"/> gives (floor or acked, next seq) for a port; null skips those checks.
+    /// (INP04, INP06-INP09, INP14-INP16). Supply pre-route state for every event port the input touches.
+    /// Without portState only plan and value checks run.
     /// </summary>
-    public void Check(Plan plan, Func<Digest, LayoutDescriptor> layouts, Func<ushort, (ulong Floor, ulong NextSeq)>? portState = null) {
+    public void Check(Plan plan, Func<Digest, LayoutDescriptor> layouts, Func<ushort, EventState>? portState = null) {
+        var changes = new Dictionary<ushort, EventState>();
+        foreach (var rt in Routes) {
+            var ok = rt.Port < plan.Ports.Count && plan.Ports[rt.Port].Kind is PortKind.EventIn or PortKind.EventOut;
+            Require.That(ok, "INP06", $"a route names port {rt.Port}, which is not an event port of the plan; record it against the right port");
+            if (portState is null) continue;
+            var before = portState(rt.Port);
+            if (before.Peer == rt.World) continue;
+            var outbound = plan.Ports[rt.Port].Kind == PortKind.EventOut;
+            if (outbound) {
+                var pending = before.NextSeq - 1 - before.Floor;
+                Require.That(pending == 0, "INP15", $"port {rt.Port} changes destination with {pending} events pending; wait for their acknowledgement before re-routing");
+            }
+            changes[rt.Port] = new EventState(rt.World, 0, outbound ? 1UL : 0);
+        }
+        EventState? State(ushort port) => changes.TryGetValue(port, out var value) ? value : portState?.Invoke(port);
         foreach (var c in Commands) {
             Require.That(c.Seat < plan.Seats.Count, "INP06", $"a command names port {c.Seat}, which is not a seat port of the plan; record it against the right port");
             var layout = layouts(plan.Seats[c.Seat].Layout);
@@ -154,23 +173,24 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         }
         foreach (var group in Events.GroupBy(e => e.Port)) {
             var p = PortOf(group.Key, PortKind.EventIn, "an event");
-            var floor = portState?.Invoke(group.Key).Floor;
+            var state = State(group.Key);
+            var floor = state?.Floor;
             var k = 0;
             foreach (var e in group) {
                 k++;
-                var ok = (floor is null || e.Seq == floor + (ulong)k) && k <= p.Capacity && e.Bytes.Length <= p.MaxBytes;
+                if (state is { } inbound)
+                    Require.That(!inbound.Peer.IsZero && e.Sender == inbound.Peer, "INP16",
+                        $"port {e.Port}'s event comes from {e.Sender}, not its source {inbound.Peer}; record events from the port's source only");
+                var ok = e.Seq != 0 && (floor is null || (e.Seq > floor && e.Seq - floor == (ulong)k))
+                    && k <= p.Capacity && e.Bytes.Length <= p.MaxBytes;
                 Require.That(ok, "INP08", $"port {e.Port}'s event seq {e.Seq} does not follow {floor}, or exceeds the capacity {p.Capacity}, or has {e.Bytes.Length} bytes over {p.MaxBytes}; record only the next events, in order");
             }
         }
         foreach (var a in Acks) {
             PortOf(a.Port, PortKind.EventOut, "an acknowledgement");
-            if (portState?.Invoke(a.Port) is var (acked, next)) {
+            if (State(a.Port) is (_, var acked, var next)) {
                 Require.That(a.Floor > acked && a.Floor < next, "INP09", $"port {a.Port}'s acknowledgement {a.Floor} is not above {acked} and below {next}; record only new floors");
             }
-        }
-        foreach (var rt in Routes) {
-            var ok = rt.Port < plan.Ports.Count && plan.Ports[rt.Port].Kind is PortKind.EventIn or PortKind.EventOut;
-            Require.That(ok, "INP06", $"a route names port {rt.Port}, which is not an event port of the plan; record it against the right port");
         }
     }
 }

@@ -83,7 +83,7 @@ internal static class Decode {
 
     // The fixture plans all use seat 0: Stick. In ports, arrivals=0 and departures=1
     // each have four 32-byte slots, visitor=2 samples Stick. State is supplied as in .expect.
-    public static IEnumerable<string> Input(byte[] bytes, string? plan, string? state) {
+    public static IEnumerable<string> Input(byte[] bytes, string? plan, string? state, string? peer) {
         int cursor = 0;
         ReadOnlySpan<byte> Take(uint n) {
             Require(n <= bytes.Length - cursor, "INP01");
@@ -104,6 +104,7 @@ internal static class Decode {
         yield return $"{tick} {(flags == 1 ? Hex(Take(32)) : "none")}";
         var floors = (state ?? "").Split(' ', StringSplitOptions.RemoveEmptyEntries)
             .Select(p => p.Split(':').Select(ulong.Parse).ToArray()).ToDictionary(p => p[0]);
+        var source = peer;
         foreach (var list in new[] { "route", "command", "sample", "event", "ack" }) {
             int last = -1;
             ulong seq = 0;
@@ -118,6 +119,13 @@ internal static class Decode {
                 string fields;
                 if (list == "route") {
                     fields = Hex(Take(32));
+                    if (fields != peer && floors.TryGetValue(id, out var port)) {
+                        if (id == 1) {
+                            Require(port[1] == port[2] - 1, "INP15");
+                            port[2] = 1;
+                        } else source = fields;
+                        port[1] = 0;
+                    }
                 } else if (list == "command") {
                     var cmd = Take(Small());
                     Require(cmd.ContainsAnyExcept((byte)0), "INP05");
@@ -140,6 +148,7 @@ internal static class Decode {
                     } else {
                         Require(id != last || number > seq, "INP03");
                         if (floors.TryGetValue(id, out var inbound)) {
+                            Require(sender == source && sender.Any(c => c != '0'), "INP16");
                             var prev = id == last ? seq : inbound[1];
                             Require(number > prev && number - prev == 1 && number - inbound[1] <= 4 &&
                                 payload.Length <= 32, "INP08");
