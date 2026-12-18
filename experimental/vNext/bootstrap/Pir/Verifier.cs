@@ -318,8 +318,8 @@ public static class Verifier {
         }
 
         void Effects(Instr instr) {
-            var memory = instr is Load or Store or Offset or Indexed;
-            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory and foreign code, so give the function effect node");
+            var memory = instr is Load or Store or Offset or Indexed or Atomic;
+            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Atomic or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory, other threads and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:
@@ -420,6 +420,12 @@ public static class Verifier {
                     break;
                 case Store s:
                     Is(s.Address.Type == PType.Ptr && s.Offset >= 0, "needs a ptr and a non-negative offset");
+                    break;
+                case Atomic a:
+                    Is(a.Result.Type is { Kind: Kind.U32 or Kind.U64, IsVector: false }, $"works on a u32 or u64 word, not {a.Result.Type}");
+                    Is(a.Address.Type == PType.Ptr && a.Offset >= 0, "needs a ptr and a non-negative offset");
+                    Is(a.Operand.Type == a.Result.Type && (a.Expected is null || a.Expected.Type == a.Result.Type), $"takes words of the one type it gives, {a.Result.Type}");
+                    Is((a.Expected is not null) == (a.Op == AtomicOp.SwapIf), "names an expected word for swap_if, and only for it");
                     break;
                 case Offset o:
                     Is(o.Result.Type == PType.Ptr, "must return ptr");

@@ -138,6 +138,20 @@ public sealed record Store(Value Stored, Value Address, int Offset) : Instr {
     public override IEnumerable<Value> Uses => [Stored, Address];
 }
 
+/// <summary>What an <see cref="Atomic"/> leaves in memory: the operand, the sum, or the operand where the word was as expected.</summary>
+public enum AtomicOp { Exchange, Add, SwapIf }
+
+/// <summary>
+/// Node code only (spec/pir.md §3.4): reads a u32 or u64 word and writes it as one step, in the one order every thread
+/// sees. The result is the word that was there.
+/// </summary>
+public sealed record Atomic(Value Result, AtomicOp Op, Value Address, int Offset, Value? Expected, Value Operand) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => Expected is null ? [Address, Operand] : [Address, Expected, Operand];
+    /// <summary>An operation's name in the text form, and in the language.</summary>
+    public static string Name(AtomicOp op) => op switch { AtomicOp.Exchange => "exchange", AtomicOp.Add => "add", _ => "swap_if" };
+}
+
 /// <summary>An address a constant number of bytes past another.</summary>
 public sealed record Offset(Value Result, Value Address, int Bytes) : Instr {
     public override IEnumerable<Value> Defines => [Result];
