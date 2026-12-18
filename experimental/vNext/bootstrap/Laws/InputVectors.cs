@@ -84,7 +84,12 @@ public static partial class VectorFiles {
             var world = Digest.Parse(e["in.world"], "LAW", "world");
             return [V("chain", Chain.Next(Chain.Genesis(world, plan), world, 0, 1, plan, b))];
         });
-        Reader("lease", b => {
+        Reader("lease", (b, e) => {
+            if (e.TryGetValue("in.record", out var form) && form == "signed") {
+                var (lease, signer, signature) = Lease.Decode(b);
+                Assert.Bytes(b, lease.Signed(signer, signature), "lease with signature");
+                return [V("epoch", lease.Epoch), V("from-tick", lease.FromTick), V("signer", signer)];
+            }
             var l = Lease.DecodeBody(b);
             Assert.Bytes(b, l.Body(), "lease body re-encoded");
             return [V("epoch", l.Epoch), V("from-tick", l.FromTick)];
@@ -94,7 +99,12 @@ public static partial class VectorFiles {
             Assert.Bytes(b, c.Encode(), "checkpoint re-encoded");
             return [V("tick", c.Tick), V("state", c.State)];
         });
-        Reader("prepare", b => {
+        Reader("prepare", (b, e) => {
+            if (e.TryGetValue("in.record", out var form) && form == "signed") {
+                var (prepare, signature) = Prepare.Decode(b);
+                Assert.Bytes(b, prepare.Signed(signature), "prepare with signature");
+                return [V("status", prepare.Status), V("reason", prepare.Reason.Length == 0 ? "none" : prepare.Reason)];
+            }
             var p = Prepare.DecodeBody(b);
             Assert.Bytes(b, p.Body(), "prepare body re-encoded");
             return [V("status", p.Status), V("reason", p.Reason.Length == 0 ? "none" : p.Reason)];
@@ -189,7 +199,7 @@ public static partial class VectorFiles {
         var next = new Lease(Slice.World, 1, holderB, checkpoint.Tick + 1, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, new byte[64])));
         yield return new Vector("lease", "transfer-body", next.Body(), "the signing input of the epoch-1 lease to node 02…02 from tick 301, naming the checkpoint above; signed by the epoch-0 holder", "accept") { Values = [V("epoch", 1), V("from-tick", 301)] };
         var ready = new Prepare(Slice.World, 0, holderB, Plans.Slice.Hash, Plans.Constant.Hash, Prepare.Ready, "");
-        var signed = new Vector("prepare", "ready-signed", [.. ready.Body(), .. new byte[64]], "full prepare record, with zero signature for P3", "accept") {
+        var signed = new Vector("prepare", "ready-signed", ready.Signed(new byte[64]), "full prepare record, with zero signature for P3", "accept") {
             Inputs = [("in.record", "signed")], Values = [V("status", 1), V("reason", "none")]
         };
         yield return signed;

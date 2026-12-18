@@ -67,7 +67,7 @@ checkpoint  = tag("puck.checkpoint.v1") ‖ world[32] ‖ u32 epoch ‖ u64 tick
 
 - The **lease** at epoch 0 is signed by the owner key, with `from tick = 1`, checkpoint and previous lease zero. Epoch
   `e + 1` is signed by the holder of epoch `e`. Its signature is Ed25519 (RFC 8032) by `signer` over the lease body's
-  exact bytes; P3 implements it, and the vectors here give the signing input only. A lease's name is the SHA-256 of its
+  exact bytes. P3 implements it. A lease's name is the SHA-256 of its
   bytes, which the next lease's `previous lease` names.
 - A **checkpoint** is a product: the chain, plan and state hash after `tick`, and `snapshot`, the hash of the arena's raw
   bytes (a product too). Pending events, acknowledgement floors and routes are in the arena, so the checkpoint carries
@@ -221,3 +221,6 @@ attack on C 1's case (one input under two plans chains differently). `spec/vecto
 `prepare/` and `report/` give signing inputs, Ed25519 left to P3's laws. `checkpoint/slice` binds the chain and
 state at tick 300 to the raw arena in `state/slice-tick300`. The transfer example branches here, with a successor
 lease from tick 301. The main trace keeps epoch 0. Short lease and checkpoint records give `INP01`.
+`lease/genesis` and `prepare/ready-signed` carry the complete records (`in.record: signed`) with 64 zero bytes
+in each signature slot. `prepare/refuse-signature-length` ends one byte early (`INP01`). P3 replaces these
+placeholders in signing tests and recomputes successor links after signing.

@@ -113,6 +113,7 @@ internal static class Compare {
     static void CheckpointTick() {
         var cp = Checkpoint.Decode(Bytes("checkpoint/slice"));
         var lease = Lease.DecodeBody(Bytes("lease/transfer-body"));
+        Assert.Equal(lease.Previous, Digest.Of(Bytes("lease/genesis")), "successor names the complete signed lease");
         var snapshot = Bytes("state/slice-tick300");
         Assert.Equal(cp.Snapshot, Digest.Of(snapshot), "snapshot digest");
         Assert.Equal(cp.State, StateHash.Compute(cp.World, cp.Tick, Plans.Slice.SimPlan, snapshot), "snapshot state");

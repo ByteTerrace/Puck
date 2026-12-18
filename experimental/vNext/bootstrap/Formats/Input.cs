@@ -231,11 +231,10 @@ public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTi
     }
 
     public static (Lease Lease, Digest Signer, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
-        var tag = Hash.Tag("puck.lease.v1");
-        Require.That(bytes.Length == tag.Length + 32 + 4 + 32 + 8 + 32 + 32 + 32 + 64 && bytes[..tag.Length].SequenceEqual(tag), "INP01",
-            $"a lease is {tag.Length + 236} bytes starting with its tag, not {bytes.Length}; the record is truncated: fetch it again");
-        var r = new ByteReader(bytes, "INP01", "lease") { Position = tag.Length };
-        var lease = new Lease(r.D("world"), r.U32("epoch"), r.D("holder"), r.U64("from tick"), r.D("checkpoint"), r.D("previous lease"));
+        Require.That(bytes.Length == BodySize + 96, "INP01",
+            $"a lease is {BodySize + 96} bytes, not {bytes.Length}; fetch the whole lease again");
+        var r = new ByteReader(bytes, "INP01", "lease");
+        var lease = DecodeBody(r.Bytes(BodySize, "body"));
         return (lease, r.D("signer"), r.Bytes(64, "signature").ToArray());
     }
 }
@@ -260,11 +259,29 @@ public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Prede
 
     /// <summary>Reads a prepare body: the signing input.</summary>
     public static Prepare DecodeBody(ReadOnlySpan<byte> bytes) {
-        var tag = Hash.Tag("puck.prepare.v1");
-        Require.That(bytes.Length > tag.Length && bytes[..tag.Length].SequenceEqual(tag), "INP01", "a prepare body starts with its tag; the record is truncated or not a prepare: fetch it again");
-        var r = new ByteReader(bytes, "INP01", "prepare") { Position = tag.Length };
-        var p = new Prepare(r.D("world"), r.U32("epoch"), r.D("node"), r.D("predecessor"), r.D("candidate"), r.U32("status"), r.Str("reason", "INP01"));
+        var r = new ByteReader(bytes, "INP01", "prepare");
+        var p = ReadBody(ref r);
         r.End("INP10");
+        return p;
+    }
+
+    public byte[] Signed(ReadOnlySpan<byte> signature) {
+        if (signature.Length != 64) throw new ArgumentException("an Ed25519 signature is 64 bytes");
+        return new ByteWriter().Bytes(Body()).Bytes(signature).ToArray();
+    }
+
+    public static (Prepare Prepare, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
+        var r = new ByteReader(bytes, "INP01", "prepare");
+        var p = ReadBody(ref r);
+        var signature = r.Bytes(64, "signature").ToArray();
+        r.End("INP10");
+        return (p, signature);
+    }
+
+    static Prepare ReadBody(ref ByteReader r) {
+        var tag = Hash.Tag("puck.prepare.v1");
+        Require.That(r.Bytes(tag.Length, "tag").SequenceEqual(tag), "INP01", "a prepare body starts with its tag; fetch the prepare again");
+        var p = new Prepare(r.D("world"), r.U32("epoch"), r.D("node"), r.D("predecessor"), r.D("candidate"), r.U32("status"), r.Str("reason", "INP01"));
         Require.That(p.Status is Ready or Refused && (p.Status == Ready) == (p.Reason.Length == 0), "INP13", $"prepare status {p.Status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does");
         return p;
     }
