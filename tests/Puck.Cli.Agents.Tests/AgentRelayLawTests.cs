@@ -147,7 +147,6 @@ public sealed class AgentRelayLawTests {
         var next = asked.Relay!.Next!;
 
         Assert.Equal(["agy:m:e", "claude"], next.Then);
-        Assert.False(condition: next.OnlyIfChanged);
         checkout.Write(name: "file", text: "progress on stderr");
         checkout.Commit(message: "print wait progress on stderr");
         End(store: store, id: "one");
@@ -156,7 +155,7 @@ public sealed class AgentRelayLawTests {
         Assert.Equal("two-agy", second.Relay?.Next?.Id);
         var planned = store.Relay(id: "two")!;
 
-        Assert.Equal((AgentCli.Antigravity, "m", "e", "two-agy", true), (planned.Cli, planned.Model, planned.Effort, planned.Next, planned.WhenChanged));
+        Assert.Equal((AgentCli.Antigravity, "m", "e", "two-agy"), (planned.Cli, planned.Model, planned.Effort, planned.Next));
         Assert.Equal([new AgentLegSpec(Cli: AgentCli.Claude)], planned.Then);
         Assert.Empty(collection: planned.Extra);
         var baton = File.ReadAllText(path: store.PromptOf(id: "two", turn: 1));
@@ -276,7 +275,7 @@ public sealed class AgentRelayLawTests {
         Assert.Null(@object: store.Run(id: "two-agy"));
         Assert.Null(value: relay.Legs[1].Commits);
         Assert.Null(@object: relay.Next);
-        Assert.Equal(AgentHoldReason.UnknownCommits, relay.Held);
+        Assert.Null(@object: relay.Held);
         Assert.False(condition: relay.Converged);
     }
     [Fact]
@@ -326,7 +325,7 @@ public sealed class AgentRelayLawTests {
         Assert.Null(@object: store.Relay(id: "one"));
         Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Cycle: true, MaxLegs: 3), cancellationToken: Token));
         Assert.NotNull(@object: store.Turn(id: "two", turn: 1));
-        Assert.Equal((AgentCli.Codex, "two-codex", true, true), (store.Relay(id: "two")!.Cli, store.Relay(id: "two")!.Next, store.Relay(id: "two")!.Cycle, store.Relay(id: "two")!.WhenChanged));
+        Assert.Equal((AgentCli.Codex, "two-codex", true), (store.Relay(id: "two")!.Cli, store.Relay(id: "two")!.Next, store.Relay(id: "two")!.Cycle));
         checkout.Write(name: "file", text: "status covered");
         checkout.Commit(message: "cover status");
         End(store: store, id: "two");

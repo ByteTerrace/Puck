@@ -31,9 +31,12 @@ internal sealed class AgentStatuses(AgentRunStore store, AgentTurns turns, Agent
                 UncommittedFiles = await uncommitted.ConfigureAwait(continueOnCapturedContext: false),
             };
         }
+        var revision = await AgentGit.HeadAsync(worktree: run.Worktree, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
         var turn = status.Turn;
 
         return status with {
+            Obligations = AgentMission.Read(store: store, run: run).Ledger(reading: view.Reading, revision: revision,
+                clean: ((status.UncommittedFiles == 0) && (revision == view.End?.EndCommit) && (view.State == AgentRunState.Succeeded))),
             Files = new AgentStatusFiles(
                 Events: store.EventsOf(id: run.Id, turn: turn),
                 Prompt: store.PromptOf(id: run.Id, turn: turn),
@@ -49,6 +52,8 @@ internal sealed class AgentStatuses(AgentRunStore store, AgentTurns turns, Agent
 
         return new AgentStatus(
             Activity: view.Reading.Activity,
+            Check: view.End?.Check,
+            Owner: run.Owner,
             Cli: run.Cli,
             CreatedUtc: run.CreatedUtc,
             Detached: view.Supervisor?.Detached,

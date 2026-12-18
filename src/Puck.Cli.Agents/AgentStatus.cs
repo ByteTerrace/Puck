@@ -24,6 +24,7 @@ public enum AgentRunState {
     /// <summary>The supervisor ended the turn at its time limit.</summary>
     [JsonStringEnumMemberName(name: "timed-out")] TimedOut,
     /// <summary>No end is recorded and nothing shows the turn alive: its supervisor is gone.</summary>
+    [JsonStringEnumMemberName(name: "checks-failed")] ChecksFailed,
     [JsonStringEnumMemberName(name: "lost")] Lost,
 }
 
@@ -87,7 +88,10 @@ public sealed record AgentStatus(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentCommit>? Commits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UncommittedFiles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentRelayStatus? Relay = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentStatusFiles? Files = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentStatusFiles? Files = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Owner = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Check = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentEvidence>? Obligations = null
 );
 
 /// <summary>One commit a run's worktree gained.</summary>
@@ -124,7 +128,7 @@ public sealed record AgentRelayLeg(string Id, AgentCli Cli, AgentRunState State,
 /// <param name="Then">The plan's later legs, each <c>cli[:model[:effort]]</c>.</param>
 /// <param name="Cycle">Whether the plan repeats.</param>
 /// <param name="MaxLegs">The most legs the relay runs, its first included.</param>
-public sealed record AgentRelayNext(string Id, AgentCli Cli, bool Waiting, bool OnlyIfChanged, IReadOnlyList<string> Then, bool Cycle, int? MaxLegs);
+public sealed record AgentRelayNext(string Id, AgentCli Cli, bool Waiting, IReadOnlyList<string> Then, bool Cycle, int? MaxLegs);
 
 /// <summary>An operation's answer: the run's status, or why the operation was refused.</summary>
 public sealed record AgentAnswer {

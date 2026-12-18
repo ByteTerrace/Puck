@@ -8,6 +8,7 @@ namespace Puck.Cli.Agents;
 [JsonConverter(typeof(StrictEnumConverter<AgentEndReason>))]
 public enum AgentEndReason {
     /// <summary>The CLI exited; its own end-of-turn event decides whether it succeeded.</summary>
+    [JsonStringEnumMemberName(name: "checks-failed")] ChecksFailed,
     [JsonStringEnumMemberName(name: "exited")] Exited,
     /// <summary><c>puck agents stop</c> ended the turn.</summary>
     [JsonStringEnumMemberName(name: "stopped")] Stopped,
@@ -33,7 +34,7 @@ public enum AgentHoldReason {
     /// <summary>The leg's supervisor is gone and recorded no end.</summary>
     [JsonStringEnumMemberName(name: "lost")] Lost,
     /// <summary>Git could not establish whether the leg made a commit.</summary>
-    [JsonStringEnumMemberName(name: "unknown-commits")] UnknownCommits,
+    [JsonStringEnumMemberName(name: "checks-failed")] ChecksFailed,
     /// <summary>The relay reached its most legs.</summary>
     [JsonStringEnumMemberName(name: "max-legs")] MaxLegs,
     /// <summary>The next leg was refused before it was created.</summary>
@@ -78,7 +79,7 @@ public sealed record AgentStoreFormatRecord(int Format, string? Revision = null,
 /// <param name="Format">The store format version that wrote this run, or <see langword="null"/> for unversioned runs.</param>
 /// <param name="Writer">The CLI build that wrote this run.</param>
 public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IReadOnlyList<string> Extra, DateTimeOffset CreatedUtc, string Machine,
-    string? Model = null, string? Effort = null, string? BaseCommit = null, string? RelayOf = null, bool Defaulted = false,
+    string? Model = null, string? Effort = null, string? BaseCommit = null, string? RelayOf = null, bool Defaulted = false, string? Owner = null,
     int? Format = null, AgentStoreWriter? Writer = null);
 
 /// <summary>One turn, claimed by whoever launches it before anything else of the turn is written. Its existence is the
@@ -92,7 +93,7 @@ public sealed record AgentRunRecord(string Id, AgentCli Cli, string Worktree, IR
 /// <param name="SupervisorId">Legacy format-1 supervisor process id, when stored inline in <c>turn-&lt;n&gt;.json</c>.</param>
 /// <param name="SupervisorStartTicks">Legacy format-1 supervisor start ticks.</param>
 /// <param name="Detached">Legacy format-1 supervisor detachment flag.</param>
-public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session = null, int? TimeoutMinutes = null,
+public sealed record AgentTurnRecord(int Turn, DateTimeOffset CreatedUtc, string? Session = null, int? TimeoutMinutes = null, int Attempt = 1,
     int? Format = null, AgentStoreWriter? Writer = null,
     int? SupervisorId = null, long? SupervisorStartTicks = null, bool? Detached = null);
 
@@ -119,7 +120,7 @@ public sealed record AgentProcessRecord(int ProcessId, long StartTicks, string E
 /// measures it; <see langword="null"/> otherwise.</param>
 /// <param name="EndCommit">The worktree's commit when the turn ended, which bounds what the turn changed; <see langword="null"/>
 /// outside a git worktree.</param>
-public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reason, int? ExitCode = null, string? Detail = null, double? PeakCommitGb = null, string? EndCommit = null);
+public sealed record AgentEndRecord(DateTimeOffset EndedUtc, AgentEndReason Reason, int? ExitCode = null, string? Detail = null, double? PeakCommitGb = null, string? EndCommit = null, bool Converged = false, string? Check = null);
 
 /// <summary>What a turn's supervisor last published about its turn: the event stream folded through
 /// <paramref name="Through"/>, when the last line arrived, and when the supervisor last showed it lives. A reader folds only
@@ -159,7 +160,7 @@ public sealed record AgentChangeRecord(string From, string To, int Commits, int 
 /// fires regardless of that outcome.</param>
 public sealed record AgentRelayRecord(string Next, AgentCli Cli, IReadOnlyList<string> Extra, DateTimeOffset RequestedUtc,
     string? Model = null, string? Effort = null, string? Note = null, int? TimeoutMinutes = null, IReadOnlyList<AgentLegSpec>? Then = null,
-    bool Cycle = false, int? MaxLegs = null, bool WhenChanged = false, bool AfterEnd = false);
+    bool Cycle = false, int? MaxLegs = null, bool AfterEnd = false);
 
 /// <summary>Why a run's relay did not fire. Written once, by whoever held it.</summary>
 /// <param name="Reason">Why.</param>

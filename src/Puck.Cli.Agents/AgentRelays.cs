@@ -36,13 +36,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
     // The longest stem a derived leg name takes, leaving room for a numeric suffix within a run id's 80 characters.
     private const int StemLength = 76;
     // What every leg is told of the relay it joins: it owns the work, and a leg that changes nothing ends the relay.
-    private const string Protocol =
-        "You own the work now, not a review of it. Read the goal and the work as it stands (the commits below and the tree), then fix directly " +
-        "whatever you judge wrong and carry the work on toward the goal. Put your effort where it moves the goal, not into matters of taste. " +
-        "Commit as you go. When you stop, end with a hand-off for whoever comes next: what you changed and why, what you verified and how, and " +
-        "what remains open.\n\n" +
-        "If you judge that the work already meets the goal and find nothing worth changing, change nothing and say so: a leg that changes " +
-        "nothing ends the relay.\n\n";
+
 
     // A leg can be continued well after it handed off. Serialize writer decisions at the first leg, which
     // cannot change while the caller holds the store against prune. Readers and unrelated runs never wait.
@@ -126,7 +120,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         var leg = turns.Latest(run: run);
 
         if (leg.State == AgentRunState.Running) { return null; }
-        if (await HoldFor(relay: relay, leg: leg, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false) is { } reason) {
+        if (HoldFor(relay: relay, leg: leg) is { } reason) {
             Hold(id: id, reason: reason);
             return null;
         }
@@ -165,8 +159,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
             Note: relay.Note,
             RequestedUtc: turns.Clock.GetUtcNow(),
             Then: later,
-            TimeoutMinutes: relay.TimeoutMinutes,
-            WhenChanged: true
+            TimeoutMinutes: relay.TimeoutMinutes
         ));
     }
     /// <summary>The relay a run is a leg of: each leg with its CLI, state and the commits it made, and whether the relay
@@ -189,7 +182,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         var pending = (((held is null) && (store.Relay(id: last.Id) is { } relay) && (Successor(store: store, id: last.Id, relay: relay) is null)) ? relay : null);
 
         return new AgentRelayStatus(
-            Converged: ((pending is null) && (legs.Count > 1) && entries[^1] is { State: AgentRunState.Succeeded, Commits: 0 }),
+            Converged: ((pending is null) && (turns.Latest(run: last) is { State: AgentRunState.Succeeded, End.Converged: true })),
             Held: held?.Reason,
             Legs: entries,
             Next: ((pending is null) ? null : new AgentRelayNext(
@@ -197,7 +190,6 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
                 Cycle: pending.Cycle,
                 Id: pending.Next,
                 MaxLegs: pending.MaxLegs,
-                OnlyIfChanged: pending.WhenChanged,
                 Then: [.. (pending.Then ?? []).Select(selector: static spec => spec.ToString())],
                 Waiting: true
             ))
@@ -230,14 +222,11 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
     // Why a leg's ended turn holds its relay rather than firing it, or null when it fires. A caller asking after the end
     // knows the outcome. An automatic hand-off requires success, except when the provider refused the account and a
     // different CLI can take over the unfinished work; a plan leg also requires a commit.
-    private async Task<AgentHoldReason?> HoldFor(AgentRelayRecord relay, AgentTurnView leg, CancellationToken cancellationToken) {
+    private AgentHoldReason? HoldFor(AgentRelayRecord relay, AgentTurnView leg) {
         if (!relay.AfterEnd) {
             switch (leg.State) {
-                case AgentRunState.Succeeded when relay.WhenChanged:
-                    var commits = await CommitsAsync(cancellationToken: cancellationToken, leg: leg, next: null).ConfigureAwait(continueOnCapturedContext: false);
-
-                    if (commits is null or 0) { return ((commits is null) ? AgentHoldReason.UnknownCommits : AgentHoldReason.Converged); }
-                    break;
+                case AgentRunState.Succeeded when (leg.End?.Converged == true):
+                    return AgentHoldReason.Converged;
                 case AgentRunState.Succeeded:
                     break;
                 case AgentRunState.Exhausted when (relay.Cli != leg.Run.Cli):
@@ -257,6 +246,7 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         ).ConfigureAwait(continueOnCapturedContext: false))?.Commits;
     private void Hold(string id, AgentHoldReason reason) => store.TryWriteRelayHold(hold: new AgentRelayHold(HeldUtc: turns.Clock.GetUtcNow(), Reason: reason), id: id);
     private static AgentHoldReason Held(AgentRunState state) => state switch {
+        AgentRunState.ChecksFailed => AgentHoldReason.ChecksFailed,
         AgentRunState.Failed => AgentHoldReason.Failed,
         AgentRunState.TimedOut => AgentHoldReason.TimedOut,
         AgentRunState.Exhausted => AgentHoldReason.Exhausted,
@@ -280,7 +270,6 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
         var previous = leg.Run;
         var legs = Legs(store: store, run: previous);
         var first = legs[0];
-        var goal = (ReadPrompt(path: store.PromptOf(id: first.Id, turn: 1)) ?? "(the goal's prompt could not be read)");
         var commits = first.BaseCommit switch {
             null => "(not a git worktree)",
             var from => (await AgentGit.LogAsync(cancellationToken: cancellationToken, from: from, worktree: previous.Worktree).ConfigureAwait(continueOnCapturedContext: false)) switch {
@@ -295,23 +284,14 @@ internal sealed class AgentRelays(AgentRunStore store, AgentTurns turns, AgentCh
 
         baton.Append(handler: $"You are leg {legs.Count + 1} of a relay, as run {relay.Next}. You take this work over from {previous.Cli.Product} (run {previous.Id}), ");
         baton.Append(handler: $"in its worktree {previous.Worktree}, on its branch. Nobody else works in it while you do.\n\n");
-        baton.Append(value: Protocol);
+        baton.AppendLine(value: "Carry the work forward directly. Fix demonstrated defects and report what is still open.");
         if (leg.State == AgentRunState.Exhausted) {
             baton.Append(handler: $"The previous leg did not finish: its provider refused it for its account ({leg.Refusal}). ");
             baton.Append(value: "Its work so far is in the tree and the commits below; carry it on from there.\n\n");
         }
-        baton.Append(handler: $"## The goal (the first leg's brief, run {first.Id})\n\n{goal.Trim()}\n\n");
         baton.Append(handler: $"## The previous leg's hand-off (run {previous.Id}, {previous.Cli.Name}, {AgentText.Name(state: leg.State)})\n\n{handOff}\n\n");
         baton.Append(handler: $"## Commits so far ({AgentText.Short(commit: first.BaseCommit)}..HEAD)\n\n{commits}\n");
-        if (relay.Cli.BatonHint is { } hint) { baton.Append(handler: $"\n## Your environment\n\n{hint}\n"); }
         if (relay.Note is { Length: > 0 } note) { baton.Append(handler: $"\n## A note from whoever started this leg\n\n{note.Trim()}\n"); }
         return baton.ToString();
-    }
-    private static string? ReadPrompt(string path) {
-        try {
-            return File.ReadAllText(path: path);
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
-            return null;
-        }
     }
 }

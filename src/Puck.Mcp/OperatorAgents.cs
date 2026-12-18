@@ -15,7 +15,9 @@ public sealed record OperatorAgentStart(
     string? Effort,
     string? Name,
     int? TimeoutMinutes,
-    IReadOnlyList<string> Args
+    IReadOnlyList<string> Args,
+    string? Constraints,
+    IReadOnlyList<string> Obligations
 );
 
 /// <summary>The next run to take over a worktree and its goal, and the plan of legs after it: <c>Then</c> holds
@@ -67,7 +69,7 @@ public sealed record OperatorAgents(
     Func<bool, string?, CancellationToken, Task<OperatorAgentAnswer>> Stats,
     Func<string, TimeSpan, CancellationToken, Task<OperatorAgentAnswer>> Wait,
     Func<string, CancellationToken, Task<OperatorAgentAnswer>> WaitRelay,
-    Func<string, string, int?, CancellationToken, Task<OperatorAgentAnswer>> Send,
+    Func<string, string, int?, string?, string?, CancellationToken, Task<OperatorAgentAnswer>> Send,
     Func<string, CancellationToken, Task<OperatorAgentAnswer>> Stop
 ) {
     private const int DefaultWaitMilliseconds = 20_000;
@@ -121,12 +123,14 @@ public sealed record OperatorAgents(
             McpParameter.Text(name: "base", description: "The ref newWorktree starts from. Default: HEAD."),
             Model, Effort,
             McpParameter.Text(name: "name", description: "Run id. Default: the CLI and the time."),
+            McpParameter.Text(name: "constraints", description: "Current constraints for every leg."),
+            Strings(name: "obligations", description: "The stable evidence ids. Default: goal."),
             TimeoutMinutes, Args
         ), false, true, ReceiptSchema, static (agents, read, token) => agents.Start(new OperatorAgentStart(
             Cli: read.Text(name: "cli")!, Prompt: read.Text(name: "prompt")!, Worktree: read.Text(name: "worktree"),
             NewWorktree: read.Text(name: "newWorktree"), Base: read.Text(name: "base"), Model: read.Text(name: "model"),
             Effort: read.Text(name: "effort"), Name: read.Text(name: "name"), TimeoutMinutes: (int?)read.Integer(name: "timeoutMinutes"),
-            Args: Strings(read: read, name: "args")
+            Constraints: read.Text(name: "constraints"), Obligations: Strings(read: read, name: "obligations"), Args: Strings(read: read, name: "args")
         ), token)),
         new("puck_agent_relay", "Relay an agent run",
             "Hand a run's work to a new run in the same worktree: once its turn succeeds, or at once when it has already ended. A turn " +
@@ -168,10 +172,12 @@ public sealed record OperatorAgents(
             token
         )),
         new("puck_agent_send", "Continue an agent run",
-            "Continue an ended run's session with another prompt. Refused while the run or its relay is busy." +
+            "Steer a live run or continue its session. The receipt says when a message is queued." +
             Uncertain + "puck_agent_status before retrying.",
-            new(Id, McpParameter.Text(name: "prompt", description: "The turn's prompt.", required: true), TimeoutMinutes), false, true, ReceiptSchema,
-            static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), token)),
+            new(Id, McpParameter.Text(name: "prompt", description: "The turn's prompt.", required: true), TimeoutMinutes,
+                McpParameter.Text(name: "goal", description: "Replace the goal for subsequent legs."),
+                McpParameter.Text(name: "constraints", description: "Replace the constraints for subsequent legs.")), false, true, ReceiptSchema,
+            static (agents, read, token) => agents.Send(read.Text(name: "id")!, read.Text(name: "prompt")!, (int?)read.Integer(name: "timeoutMinutes"), read.Text(name: "goal"), read.Text(name: "constraints"), token)),
         new("puck_agent_stop", "Stop an agent turn",
             "Stop a turn and its process tree, holding any hand-off. Keeps worktree, commits and logs." +
             Uncertain + "puck_agent_status before retrying.",

@@ -49,12 +49,12 @@ public static class GateRun {
     /// <param name="suiteJobs">The most suites run at once.</param>
     /// <param name="gpuJobs">The most canary legs on the GPU at once.</param>
     /// <returns>The gate's exit code.</returns>
-    public static int Run(string repositoryRoot, string target, bool gpu, IGateRunner runner, string directory, TimeProvider clock, int suiteJobs, int gpuJobs) {
+    public static int Run(string repositoryRoot, string target, bool gpu, IGateRunner runner, string directory, TimeProvider clock, int suiteJobs, int gpuJobs, bool fast = false) {
         if (!TryPlan(change: out var change, error: out var error, refused: out var refused, repositoryRoot: repositoryRoot, target: target)) {
             return CliExit.Refuse(verb: Verb, what: refused, why: error);
         }
 
-        return Execute(change: change, clock: clock, directory: directory, gpu: gpu, gpuJobs: gpuJobs, repositoryRoot: repositoryRoot, runner: runner, suiteJobs: suiteJobs);
+        return Execute(fast: fast, change: change, clock: clock, directory: directory, gpu: gpu, gpuJobs: gpuJobs, repositoryRoot: repositoryRoot, runner: runner, suiteJobs: suiteJobs);
     }
     /// <summary>Reads what a run qualifies, once: the change against the merge base of HEAD and <paramref name="target"/>,
     /// and what <c>puck affected</c> chooses for it. Every step runs from this one plan.</summary>
@@ -87,7 +87,7 @@ public static class GateRun {
     /// <param name="suiteJobs">The most suites run at once.</param>
     /// <param name="gpuJobs">The most canary legs on the GPU at once.</param>
     /// <returns>The gate's exit code.</returns>
-    public static int Execute(GateChange change, string repositoryRoot, bool gpu, IGateRunner runner, string directory, TimeProvider clock, int suiteJobs, int gpuJobs) {
+    public static int Execute(GateChange change, string repositoryRoot, bool gpu, IGateRunner runner, string directory, TimeProvider clock, int suiteJobs, int gpuJobs, bool fast = false) {
         var (target, mergeBase, changed, affected) = (change.Target, change.MergeBase, change.Changed, change.Affected);
         var logPath = Path.Combine(path1: directory, path2: "gate.log");
         var stepsPath = Path.Combine(path1: directory, path2: "gate.steps");
@@ -110,7 +110,8 @@ public static class GateRun {
 
         Console.Out.WriteLine(value: $"gate: {changed.Count} changed file(s) against {mergeBase[..12]}, the merge base of HEAD and {target}; full output in {shownLog}; steps in {shownSteps}.");
         try {
-            foreach (var step in GatePlan.Expand(affected: affected, fileList: fileList, gpu: gpu, gpuJobs: gpuJobs, sources: (sources.Count > 0))) {
+            var plan = GatePlan.Expand(affected: affected, fileList: fileList, gpu: gpu, gpuJobs: gpuJobs, sources: (sources.Count > 0));
+            foreach (var step in (fast ? GatePlan.Fast(plan: plan) : plan)) {
                 // The process runner acquires a heavy suite's lease before sampling its capacity.
                 var leasedSuite = ((step.Kind == GateStepKind.DeviceSuite) && HostProcesses.IsHeavyTestAssembly(assembly: step.Name));
 

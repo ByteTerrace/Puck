@@ -41,7 +41,7 @@ public sealed class AgentRelayEndLawTests {
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
 
         scratch.Claim(id: "source", turn: 1);
-        Relay(cli: "codex", id: "source", store: store, whenChanged: false);
+        Relay(cli: "codex", id: "source", store: store);
         StandInLauncher.End(id: "source", store: store);
 
         var refused = await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Continue.");
@@ -124,8 +124,8 @@ public sealed class AgentRelayEndLawTests {
         scratch.End(exitCode: exitCode, id: id, reason: reason, turn: 1);
     }
     private static async Task<AgentRunState?> StateAsync(AgentRuns runs, string id) => (await runs.StatusAsync(cancellationToken: Token, id: id))?.State;
-    private static void Relay(AgentRunStore store, string id, string cli, bool whenChanged = true) =>
-        Assert.True(condition: store.TryWriteRelay(id: id, relay: new AgentRelayRecord(Cli: AgentStreams.Cli(cli: cli), Effort: null, Extra: [], Model: null, Next: $"{id}-{cli}", Note: null, RequestedUtc: DateTimeOffset.UtcNow, TimeoutMinutes: null, WhenChanged: whenChanged)));
+    private static void Relay(AgentRunStore store, string id, string cli) =>
+        Assert.True(condition: store.TryWriteRelay(id: id, relay: new AgentRelayRecord(Cli: AgentStreams.Cli(cli: cli), Effort: null, Extra: [], Model: null, Next: $"{id}-{cli}", Note: null, RequestedUtc: DateTimeOffset.UtcNow, TimeoutMinutes: null)));
 
     public static TheoryData<string, string[], string> Refusals => new() {
         { "claude", ["{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":true,\"api_error_status\":429,\"result\":\"API Error: 429 too many requests\",\"session_id\":\"s\"}"], "" },

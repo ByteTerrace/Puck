@@ -139,6 +139,7 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
             (null, false) => AgentRunState.Lost,
             (AgentEndReason.Stopped, _) => AgentRunState.Stopped,
             (AgentEndReason.TimedOut, _) => AgentRunState.TimedOut,
+            (AgentEndReason.ChecksFailed, _) => AgentRunState.ChecksFailed,
             (AgentEndReason.NotStarted, _) => AgentRunState.Failed,
             (AgentEndReason.Exited, _) when (reading.Succeeded && (end.ExitCode == 0)) => AgentRunState.Succeeded,
             (AgentEndReason.Exited, _) when (refusal is not null) => AgentRunState.Exhausted,
@@ -146,6 +147,7 @@ internal sealed class AgentTurns(AgentRunStore store, TimeProvider clock) {
             _ => throw new InvalidOperationException(message: $"{end?.Reason} is no end reason."),
         };
         var error = state switch {
+            AgentRunState.ChecksFailed => end?.Detail,
             AgentRunState.Exhausted => $"the provider refused the turn for its account: {refusal}",
             AgentRunState.Lost when ((recordedSupervisor is null) && (GetProcess() is null)) =>
                 "the turn's launch never recorded a supervisor: whoever launched it was ended mid-launch.",

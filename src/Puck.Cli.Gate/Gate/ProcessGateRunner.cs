@@ -11,6 +11,11 @@ internal sealed class ProcessGateRunner(TimeProvider clock, CancellationToken ca
 
     /// <inheritdoc/>
     public GateStepResult Dotnet(string repositoryRoot, IReadOnlyList<string> arguments) {
+        using var build = (arguments[0] == "build") ? CliLease.AcquireAsync(
+            root: CliLease.RootAsync(checkout: repositoryRoot, cancellationToken: cancellationToken).GetAwaiter().GetResult(),
+            name: "build", holder: (Environment.GetEnvironmentVariable(variable: "PUCK_AGENT_RUN") ?? "gate"),
+            lane: CliLease.LaneOf(checkout: repositoryRoot), checkout: repositoryRoot, clock: clock, ancestor: Puck.Hosting.ProcessInspection.IsAncestor,
+            wait: CliLease.DefaultWait, cancellationToken: cancellationToken).GetAwaiter().GetResult() : null;
         var heavy = ((arguments[0] == "test") ? arguments.FirstOrDefault(predicate: static argument => HostProcesses.IsHeavyTestAssembly(assembly: Path.GetFileNameWithoutExtension(path: argument))) : null);
         using var lease = ((heavy is null) ? null : HeavyLease.Acquire(cancellationToken: cancellationToken, clock: clock, holder: heavy, repositoryRoot: repositoryRoot, admit: HostAdmission.For(clock: clock), device: true));
 

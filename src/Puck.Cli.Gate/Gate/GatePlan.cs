@@ -94,6 +94,21 @@ public static class GatePlan {
     /// baselines.</param>
     /// <param name="gpuJobs">The most canary legs on the GPU at once, with <paramref name="gpu"/>.</param>
     /// <returns>The steps.</returns>
+    public static IEnumerable<GateStep> Fast(IEnumerable<GateStep> plan) {
+        foreach (var step in plan) {
+            if (step.Kind == GateStepKind.Suites) {
+                var selected = step.Arguments.Where(predicate: static suite => !HostProcesses.IsHeavyTestAssembly(assembly: suite)).ToArray();
+                foreach (var suite in selected) {
+                    yield return new GateStep(Name: $"build {suite}", Kind: GateStepKind.Build,
+                        Arguments: ["build", SuiteArguments(suite: suite)[2], "-c", CliOptions.DefaultConfiguration, CliOptions.NoNodeReuse, "-v", "q", "-nologo"], Heavy: true);
+                }
+                if (selected.Length > 0) { yield return step with { Arguments = selected }; }
+            } else if ((step.Kind == GateStepKind.DocsCheck) || step.Sources) {
+                yield return step;
+            }
+        }
+    }
+
     public static IEnumerable<GateStep> Expand(string fileList, bool sources, bool gpu, AffectedPlan affected, int gpuJobs) {
         foreach (var step in Steps) {
             if ((step.Gpu && !gpu) || (step.Sources && !sources)) { continue; }

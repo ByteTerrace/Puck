@@ -248,7 +248,7 @@ public static class McpCommand {
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
             Schemas: new OperatorAgentSchemas(Probe: AgentJson.ProbeSchema, Receipt: AgentJson.ReceiptSchema, Stats: AgentJson.StatsSchema, Status: AgentJson.StatusSchema),
-            Send: (id, prompt, minutes, token) => With(act: async runs => Receipt(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
+            Send: (id, prompt, minutes, goal, constraints, token) => With(act: async runs => Receipt(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes, goal: goal, constraints: constraints).ConfigureAwait(continueOnCapturedContext: false))),
             Start: (request, token) => With(act: async runs => {
                 var worktree = Path.GetFullPath(basePath: root, path: (request.Worktree ?? "."));
 
@@ -261,7 +261,7 @@ public static class McpCommand {
                 }
                 return Receipt(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
                     Cli: request.Cli, Effort: request.Effort, Extra: request.Args, Id: request.Name, Model: request.Model,
-                    Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
+                    Constraints: request.Constraints, Obligations: request.Obligations, Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
             Stats: (listRuns, before, token) => With(act: async runs => {

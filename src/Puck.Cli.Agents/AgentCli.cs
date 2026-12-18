@@ -116,7 +116,7 @@ public abstract partial class AgentCli {
     public abstract IReadOnlyList<string> Aliases { get; }
     /// <summary>Gets what an agent running in this CLI needs to know about its environment to take over work, as the
     /// baton of a relay tells it; <see langword="null"/> when nothing.</summary>
-    public virtual string? BatonHint => null;
+    public abstract string BatonHint { get; }
     /// <summary>Gets the arguments that report whether the CLI is signed in.</summary>
     public abstract IReadOnlyList<string> SignInArguments { get; }
     /// <summary>Gets the arguments that list the CLI's models, or <see langword="null"/> when it has no such report.</summary>
@@ -138,7 +138,7 @@ public abstract partial class AgentCli {
     /// <summary>What the turn's standard input carries for <paramref name="prompt"/>; the input is closed after it.</summary>
     /// <param name="prompt">The prompt.</param>
     /// <returns>The input.</returns>
-    public virtual string TurnInput(string prompt) => prompt;
+    public abstract string TurnInput(string prompt);
     /// <summary>Whether a sign-in report says the CLI is signed in.</summary>
     /// <param name="result">The report's process result.</param>
     /// <returns>Whether it is signed in.</returns>

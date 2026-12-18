@@ -36,6 +36,9 @@ public static class AgentText {
         if (status.Tokens != default) { text.Append(handler: $"\n  tokens: {Tokens(tokens: status.Tokens)}"); }
         if (status.Activity is { } activity) { text.Append(handler: $"\n  last step: {activity}"); }
         if (status.Error is { } error) { text.Append(handler: $"\n  error: {error}"); }
+        if (status.Owner is { } owner) { text.Append(handler: $"\n  started by {owner}"); }
+        if (status.Check is { } check) { text.Append(handler: $"\n  checks: {check}"); }
+        foreach (var row in status.Obligations ?? []) { text.Append(handler: $"\n  {row.Id} {row.State} {row.Revision} {row.Detail}"); }
         if (status.RelayOf is { } relayOf) { text.Append(handler: $"\n  took the work over from {relayOf}"); }
         if (status.Relay is { } relay) {
             var legs = relay.Legs.Select(selector: static leg => $"{leg.Id} ({leg.Cli.Name}, {Name(state: leg.State)}, {Count(value: leg.Commits)} commits)");
@@ -43,7 +46,7 @@ public static class AgentText {
             text.Append(handler: $"\n  relay: {string.Join(separator: " -> ", values: legs)}");
             if (relay.Next is { } next) { text.Append(handler: $" -> {next.Id} ({next.Cli.Name}, waiting for this turn to end)"); }
             if (relay.Converged) {
-                text.Append(value: "; converged: its last leg changed nothing");
+                text.Append(value: "; converged: the leg reported current evidence for all obligations");
             } else if (relay.Held is { } held) {
                 text.Append(handler: $"; ended: {Name(reason: held)}");
             }

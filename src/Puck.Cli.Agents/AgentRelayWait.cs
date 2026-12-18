@@ -93,7 +93,10 @@ internal sealed class AgentRelayWait(AgentRunStore store, TimeProvider clock) {
             var remaining = (until - clock.GetUtcNow());
             return (status, ((remaining is { } live) && (live > TimeSpan.Zero) && (live <= AgentRuns.HeartbeatFresh)) ? live : AgentSupervisor.Heartbeat);
         }
-        if (request is null) { return (status with { Reason = "ended", Error = ended?.Error }, default); }
+        if (request is null) {
+            var outcome = (state == AgentRunState.Succeeded) ? ((ended?.End?.Converged == true) ? "converged" : "ended") : AgentText.Name(state: state);
+            return (status with { Reason = outcome, Error = ended?.Error }, default);
+        }
         // A manual request may arrive much later than the end. Repeating a wait never restarts grace.
         var since = ((ended?.End?.EndedUtc is { } end) && (end > request.RequestedUtc)) ? end : request.RequestedUtc;
         var left = (AgentRuns.NextLegLaunch - (clock.GetUtcNow() - since));

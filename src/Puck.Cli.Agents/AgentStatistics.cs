@@ -169,7 +169,7 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
         return new AgentStatsRun(
             Cli: fact.Run.Cli,
             Commits: own?.Commits,
-            Converged: ((fact.Run.RelayOf is not null) && (fact.State == AgentRunState.Succeeded) && (own?.Commits == 0)),
+            Converged: fact.Converged,
             CreatedUtc: fact.Run.CreatedUtc,
             Effort: (fact.Run.Effort ?? Unnamed),
             FollowedBy: ((after is null) ? null : new AgentFollower(Cli: after.Run.Cli, Commits: theirs?.Commits, Id: after.Run.Id, LinesChanged: theirs?.Lines)),
@@ -203,6 +203,7 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
         }
 
         return new Facts(
+            Converged: ((run.RelayOf is not null) && (latest.State == AgentRunState.Succeeded) && (latest.End?.Converged == true)),
             EndCommit: latest.End?.EndCommit,
             Minutes: minutes,
             Observed: observed,
@@ -248,5 +249,5 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
     }
 
     // What a run's own records say of it. Its span runs from its start to its last turn's end, or to now while it runs.
-    private sealed record Facts(AgentRunRecord Run, int Turns, AgentRunState State, double Minutes, AgentTokens Tokens, string? Observed, string? EndCommit, DateTimeOffset SpanEnd);
+    private sealed record Facts(AgentRunRecord Run, int Turns, AgentRunState State, double Minutes, AgentTokens Tokens, string? Observed, string? EndCommit, DateTimeOffset SpanEnd, bool Converged);
 }

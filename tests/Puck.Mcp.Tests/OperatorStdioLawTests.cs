@@ -484,7 +484,7 @@ public sealed class OperatorStdioLawTests {
             Status: (id, _) => ((id == "missing") ? Task.FromResult(new OperatorAgentAnswer(Data: null, Text: "no run")) : Answer($"status {id}")),
             Wait: (id, timeout, _) => Answer($"wait {id} {timeout.TotalMilliseconds}"),
             WaitRelay: (id, _) => Answer($"relay {id}", JsonElement.Parse("""{"legs":["r","s"],"reason":"converged","exitCode":0}""")),
-            Send: (id, prompt, minutes, _) => Answer($"send {id} {prompt} {minutes}"),
+            Send: (id, prompt, minutes, _, _, _) => Answer($"send {id} {prompt} {minutes}"),
             Stop: (id, _) => Answer($"stop {id}")
         );
     }

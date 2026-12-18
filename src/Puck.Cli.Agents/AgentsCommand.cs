@@ -116,6 +116,8 @@ public static class AgentsCommand {
     private static Command Start(TimeProvider clock, string? checkout) {
         var cliOption = new Option<string>(name: "--cli") { Description = "The CLI: claude, codex or agy.", Required = true };
         var worktreeOption = new Option<string?>(name: "--worktree") { Description = "The directory the agent works in; the current directory by default." };
+        var constraintsOption = new Option<string?>(name: "--constraints") { Description = "Current working constraints for every leg." };
+        var obligationOption = new Option<string[]>(name: "--obligation") { Description = "Stable evidence id. Repeat for each obligation. Default: goal." };
         var newWorktreeOption = new Option<string?>(name: "--new-worktree") {
             Description = "Create a worktree of this name under the main checkout's .claude/worktrees, on a new branch of the same name, set it up (puck setup) and run the agent there.",
         };
@@ -130,7 +132,7 @@ public static class AgentsCommand {
         var command = new Command(
             description: "Start a run: one agent CLI working in one directory, its first turn launched in a supervisor that outlives this command.",
             name: "start"
-        ) { cliOption, worktreeOption, newWorktreeOption, baseOption, briefOption, promptOption, modelOption, effortOption, nameOption, timeoutOption, waitOption, jsonOption, cliArguments };
+        ) { constraintsOption, obligationOption, cliOption, worktreeOption, newWorktreeOption, baseOption, briefOption, promptOption, modelOption, effortOption, nameOption, timeoutOption, waitOption, jsonOption, cliArguments };
 
         CliOptions.Exclusive(command, worktreeOption, newWorktreeOption);
         CliOptions.Exclusive(command, briefOption, promptOption);
@@ -173,6 +175,7 @@ public static class AgentsCommand {
                 worktree = created;
             }
             var answer = await runs.StartAsync(cancellationToken: cancellationToken, request: new AgentStartRequest(
+                Constraints: result.GetValue(option: constraintsOption), Obligations: result.GetValue(option: obligationOption),
                 Cli: cli,
                 Effort: result.GetValue(option: effortOption),
                 Extra: (result.GetValue(argument: cliArguments) ?? []),
@@ -200,10 +203,12 @@ public static class AgentsCommand {
         var timeoutOption = TimeoutOption();
         var waitOption = WaitOption();
         var jsonOption = CliOptions.Json(description: ReceiptJson);
+        var goalOption = new Option<string?>(name: "--goal") { Description = "Replace the shared goal for this and subsequent legs." };
+        var constraintsOption = new Option<string?>(name: "--constraints") { Description = "Replace the shared constraints." };
         var command = new Command(
-            description: "Continue a run with another turn in the same CLI session, once its last turn has ended.",
+            description: "Steer the active turn or continue the same session.",
             name: "send"
-        ) { idArgument, briefOption, promptOption, timeoutOption, waitOption, jsonOption };
+        ) { goalOption, constraintsOption, idArgument, briefOption, promptOption, timeoutOption, waitOption, jsonOption };
 
         CliOptions.Exclusive(command, briefOption, promptOption);
         command.Detail(detail: """
@@ -219,6 +224,7 @@ public static class AgentsCommand {
                 return CliExit.Refuse(verb: $"{Verb} send", what: "the prompt", why: why);
             }
             var answer = await runs.SendAsync(
+                goal: result.GetValue(option: goalOption), constraints: result.GetValue(option: constraintsOption),
                 cancellationToken: cancellationToken,
                 id: result.GetRequiredValue(argument: idArgument),
                 prompt: prompt,
@@ -540,6 +546,7 @@ public static class AgentsCommand {
             var store = new AgentRunStore(root: result.GetRequiredValue(option: storeOption));
             var turn = result.GetValue(option: turnOption);
 
+            if (!result.GetValue(option: launchOption)) { AgentSupervisor.ContainSupervisor(); }
             return (result.GetValue(option: launchOption)
                 ? Task.FromResult(result: AgentSupervisor.Launch(id: id, store: store, turn: turn))
                 : AgentSupervisor.RunAsync(clock: clock, id: id, store: store, turn: turn));
@@ -621,6 +628,8 @@ public static class AgentsCommand {
     }
     private static int ExitOf(AgentRunState state) => state switch {
         AgentRunState.Succeeded => CliExit.Success,
+        AgentRunState.Stopped => 6,
+        AgentRunState.ChecksFailed => 7,
         AgentRunState.Running => StillRunning,
         _ => CliExit.Failed,
     };
