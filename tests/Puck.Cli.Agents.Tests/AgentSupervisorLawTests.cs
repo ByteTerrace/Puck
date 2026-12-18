@@ -16,7 +16,7 @@ public sealed class AgentSupervisorLawTests {
 
     // A host under pressure may wait indefinitely. Only the admission law changes
     // this input, independently of the virtual deadlines and process fixtures.
-    private static (long Charge, long Limit)? Room() => (1L << 30, 8L << 30);
+    private static (long Charge, long Limit)? Room() => ((1L << 30), (8L << 30));
 
     // A CLI can stall before it reads a single byte. A prompt larger than the pipe must not prevent
     // either deadline from ending the process. Only the virtual clock can expire the deadlines.
