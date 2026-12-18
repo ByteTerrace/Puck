@@ -130,7 +130,7 @@ public static class SourcePrograms {
         Assert.Equal(0L, BitConverter.ToInt64(memory), "d ^ d");
     }
 
-    [Law("front/proofs-hold")]
+    [Law("front/proofs-hold", Slow = true)]
     public static void ProofsHold() => Check(100, 3);
 
     public static unsafe void Check(int programs, int seed) {

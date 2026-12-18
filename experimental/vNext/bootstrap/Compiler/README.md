@@ -40,7 +40,20 @@ current module count if larger). The managed heap stops at 512 MiB.
 `front/` (the language, one planted error per diagnostic, its fix applied until the program checks, damaged files, proofs put to
 the interpreter), `pir/slice-lowers-to-shape`, `x86/` (the arithmetic vectors, random operands and random programs against the
 reference evaluator and interpreter, calls, thunks, probes, walks, the golden trace from mapped images), `products/` (the
-plan vectors byte for byte, migrations, imports, programs), `serve/`, `measure/`.
+plan vectors with the model's hashes and counts, migrations, imports, programs), `serve/`, `measure/`.
+
+`products/plan-*` first checks the compiler's derived tick operations, frame operations and stack bytes
+(23, 12, 32 for the slice, constant and colour edits, 28, 12, 48 with spin). It then compares every byte
+using the format model's image and shader names and its counts of 40, 60 and 256 (`spec/budget.md` §2).
+The golden state hashes likewise use the vectors' simulation plan identifiers. `x86/component-tick` checks
+a second spelling of the motion rule directly against the fixed evaluator. `x86/vectors-stream` exercises
+PCG32 as integer code with the field digest from Formats. The language has no stream field type yet.
+
+The full run includes the generated source and PIR programs and the RyuJIT comparison. `--fast` skips
+`front/proofs-hold`, `x86/programs` and `measure/x86-against-ryujit` unless required.
+The parser's nesting limit and typed branch fixups follow lessons from the old Puck
+(`src/Puck.Transpiler/Parsing/PuckParser.Expressions.cs:15` and
+`src/Puck.AdvancedGamingBrick.Forge/ThumbEmitter.cs:59`).
 
 ## Measured
 

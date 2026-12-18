@@ -234,7 +234,7 @@ public static class X64Programs {
         }
     }
 
-    [Law("x86/programs")]
+    [Law("x86/programs", Slow = true)]
     public static unsafe void Programs() => Differ(200, 7);
 
     /// <summary>The law's body with a count and a seed, so a longer run is one argument away.</summary>

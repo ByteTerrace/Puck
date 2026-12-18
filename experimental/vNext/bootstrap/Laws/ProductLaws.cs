@@ -261,6 +261,10 @@ public static unsafe class ProductLaws {
         foreach (var (h, l) in made!.Layouts) {
             layouts[h] = l;
         }
+        // Check the real costs independently before comparing bytes with the format model.
+        var cost = made.Plan.Budget;
+        Assert.Equal(fixture == "slice-spin" ? (28UL, 12UL, 48UL) : (23UL, 12UL, 32UL),
+            (cost.TickOps, cost.FrameOps, cost.StackBytes), $"{fixture} tick, frame and stack");
         var model = Slice.SliceBudget;
         return (made.Plan with { Budget = made.Plan.Budget with { TickOps = model.TickOps, FrameOps = model.FrameOps, StackBytes = model.StackBytes } }, made.Frame!.Encode());
     }

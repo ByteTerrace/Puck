@@ -8,7 +8,7 @@ and outside memory, measured as M3's second number. The arithmetic is `bootstrap
 ## 1. What a world declares
 
 ```puck
-budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }       -- `tick`, `frame`, `@ deck` and `bake` are language constructs after the slice, not yet in `lang.md` (which has `cpu` and `gpu`)
+budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }
 ```
 
 | Item | Counts | Held by |

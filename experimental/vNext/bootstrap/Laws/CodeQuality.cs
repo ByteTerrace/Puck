@@ -118,7 +118,7 @@ public static unsafe class CodeQuality {
         return (ns[Trials / 2], ns[Trials / 10], ns[Trials - 1 - (Trials / 10)]);
     }
 
-    [Law("measure/x86-against-ryujit")]
+    [Law("measure/x86-against-ryujit", Slow = true)]
     public static void AgainstRyuJit() {
         var slice = FrontLaws.Compile(FrontLaws.Fixture("slice")).Modules["shape"].Pir!;
         var loops = Parser.Parse($$"""
