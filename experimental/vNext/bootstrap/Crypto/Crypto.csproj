@@ -6,4 +6,8 @@
         <AssemblyName>Puck.Crypto</AssemblyName>
     </PropertyGroup>
 
+    <ItemGroup>
+        <ProjectReference Include="../Formats/Formats.csproj" />
+    </ItemGroup>
+
 </Project>

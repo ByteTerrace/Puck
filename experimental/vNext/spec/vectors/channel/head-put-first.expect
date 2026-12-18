@@ -1,6 +1,6 @@
 meaning: the channel's first release: only if it has no head
 expect: accept
-sha256: cb03f3c646c634c9157753f54e54ad42215771b0f00363da8b8b91658b99a29f
+sha256: 3da7eba2ff1b0f7d729a82f0228ed40a681e4f34ebf74e082594ae50cb38f266
 start: PUT /c/test/head HTTP/1.1
 route: head test
 if-none-match: *

@@ -1,13 +1,18 @@
 using System.Text;
+using Puck.Crypto;
 using Puck.Formats;
 
 namespace Puck.Laws;
 
 public static class Releases {
-    static readonly string Zero = new('0', 128);
-    public static Digest Root { get; } = new(Enumerable.Repeat((byte)0x0A, 32).ToArray());
+    /// <summary>The test keys' Ed25519 secrets (spec/release.md, Vectors): public, for vectors and laws only.</summary>
+    public static byte[] RootSecret { get; } = Hash.Tagged("puck.test.root", []).Bytes.ToArray();
+    public static byte[] SignerSecret { get; } = Hash.Tagged("puck.test.signer", []).Bytes.ToArray();
 
-    public static Certificate Cert { get; } = new(new Digest(Enumerable.Repeat((byte)0x0B, 32).ToArray()), new[] { "main", "test" }, 1830297600, Root, Zero);
+    static readonly string Zero = new('0', 128);
+    public static Digest Root { get; } = Signatures.PublicKey(RootSecret);
+
+    public static Certificate Cert { get; } = Signatures.Sign(new Certificate(Signatures.PublicKey(SignerSecret), new[] { "main", "test" }, 1830297600, Root, Zero), RootSecret);
 
     static Product P(byte[] bytes) => new(Digest.Of(bytes), (ulong)bytes.Length);
 
@@ -26,17 +31,17 @@ public static class Releases {
             P(Slice.Frame().Encode()), P(Plans.NodeBlock.Encode()), P(new LayoutDescriptor(LayoutRule.State, new StructType()).Encode()),
         };
         closure = [.. closure.DistinctBy(p => p.Hash).OrderBy(p => p.Hash.ToString(), StringComparer.Ordinal)];
-        return new Manifest("test", sequence, parent,
+        return Signatures.Sign(new Manifest("test", sequence, parent,
             new[] { new Role("linux", Digest.Of(linux), (ulong)linux.Length), new Role("win", Digest.Of(win), (ulong)win.Length) },
             new[] { new Role("linux", Digest.Of(nodeLinux), (ulong)nodeLinux.Length), new Role("win", Digest.Of(nodeWin), (ulong)nodeWin.Length) },
             new[] { new Role("slice", Digest.Of(plan), (ulong)plan.Length) },
-            closure.ToArray(), Cert.Name, Zero);
+            closure.ToArray(), Cert.Name, Zero), Cert, SignerSecret);
     }
 
-    public static BuildAssociation Build { get; } = new("test",
+    public static BuildAssociation Build { get; } = Signatures.Sign(new BuildAssociation("test",
         BuildKey.Of(BuildKey.Source([("shape.pk", Encoding.ASCII.GetBytes("module shape\n"))]), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
         new Product(Digest.Of(Images.Hello.Encode()), (ulong)Images.Hello.Encode().Length), new Product(Images.Interface("hello"), 0),
-        Seq<Product>.Empty, Cert.Name, Zero);
+        Seq<Product>.Empty, Cert.Name, Zero), Cert, SignerSecret);
 
     public static InstallRecord Install { get; } = new("test", Digest.Of(Encoding.ASCII.GetBytes("stand-in stub win")), Digest.Zero,
         Digest.Of(Encoding.ASCII.GetBytes("a newer stub win")), 0, First.Name, 1);
@@ -93,10 +98,10 @@ public static partial class VectorFiles {
             new(D, name, Encoding.ASCII.GetBytes(text), meaning, $"refuse {code}", Text: true) { Inputs = [("in.kind", kind)], Defect = meaning };
 
         var m1 = Releases.First.Text;
-        yield return Ok("manifest-1", m1, "manifest", "the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; the signature is 64 zero bytes (P3 signs the signing input: every byte above the signature line)");
+        yield return Ok("manifest-1", m1, "manifest", "the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer over every byte above the signature line");
         yield return Ok("manifest-2", Releases.Second.Text, "manifest", "the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant");
-        yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01, signed by root 0a…0a (zero placeholder signature)");
-        yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; a zero placeholder signature");
+        yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01: the test signer's key, signed by the test root");
+        yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer");
         yield return Ok("install", Releases.Install.Text, "install", "an install record with a trial stub not yet attempted: the selector launches the trial with --trial");
 
         yield return Bad("refuse-header", m1.Replace("puck-release 1", "puck-release 2"), "manifest", "REL01", "the first line names version 2");

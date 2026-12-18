@@ -48,7 +48,8 @@ at the top of the file.
 | `channel/` | bytes (CRLF) | `channel.md` | `channel/<case>` |
 | `ed25519/` | table | `release.md` (RFC 8032) | `ed25519/rfc8032` (§7.1's vectors and refusals), `ed25519/openssl` (cases signed by OpenSSL) |
 
-Signed texts (manifests, certificates, build associations, reports) and signing inputs (leases, prepares) carry
-placeholder signatures of zeros: Ed25519 is P3's, whose laws sign these exact inputs and verify them.
+Release texts (manifests, certificates, build associations) carry real signatures by the test keys (`release.md`,
+Vectors), checked by `release/signatures`. Reports and signing inputs (leases, prepares) carry placeholder
+signatures of zeros: their signers are node keys, and no vector holds one.
 
 `bootstrap/Pir/fixtures` holds PIR text (`pir.md` §7): laws `pir/<fixture>`, `pir/refuse-<fixture>`, `pir/tick-runs`.

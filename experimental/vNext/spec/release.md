@@ -132,6 +132,8 @@ it: a selector update staged as a trial selector that the old selector launches 
 
 `spec/vectors/release/`: the slice's manifest at sequence 1 and 2 (stubs and node plans for win and linux, the slice's
 world plan and its closure), a certificate, an install record with a trial, and refusals for `REL01`–`REL09` and `REL17`.
-Each signed text's `.expect` gives its signing input's length and SHA-256; the signatures are 64 zero bytes, which P3's
-laws replace by signing the signing input. `release/accept` checks §3's sequence and parent rules
-(`Manifest.Follows`), the signature checks being P3's.
+Each signed text's `.expect` gives its signing input's length and SHA-256, and its signature is real: the **test
+root**'s Ed25519 secret is `SHA-256(tag("puck.test.root"))` and the **test signer**'s `SHA-256(tag("puck.test.signer"))`,
+public and for vectors and laws only (a stub built with the test root trusts anyone who reads this line).
+`release/accept` checks §3's sequence and parent rules (`Manifest.Follows`); `release/signatures` verifies the texts on
+disk, and `release/refuse-signatures` the refusals `REL11`–`REL14` with real signatures (`bootstrap/Crypto`).
