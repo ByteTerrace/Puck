@@ -11,6 +11,10 @@ namespace Puck.Formats;
 public sealed class Refusal(string code, string message) : Exception($"{code}: {message}") {
     public string Code { get; } = code;
     public string Text { get; } = message;
+    /// <summary>What the rule was applied to, as data for a tool's fix: an <c>instance/field</c> path, where there is one.</summary>
+    public string? Path { get; init; }
+    /// <summary>The key the rule misses there, where there is one.</summary>
+    public string? Key { get; init; }
 }
 
 /// <summary>A SHA-256 digest: 32 bytes, compared by value, printed as 64 lowercase hex digits.</summary>
