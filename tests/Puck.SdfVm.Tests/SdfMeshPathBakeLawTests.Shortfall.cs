@@ -432,8 +432,9 @@ public sealed partial class SdfMeshPathBakeLawTests {
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             var seen = SdfMeshPathBake.Progress;
             Step();
-            var drawn = run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh;
-            if (!ReferenceEquals(drawn, floor) && !bake.Pending && bake.DetailSettled) { return true; }
+            // The detail draws beside the floor it keeps, so some dressed mesh is not the floor.
+            var detail = run.Dresser.Dress(frame).DressedDraws().Any(draw => (draw.Mesh is { } mesh) && !ReferenceEquals(mesh, floor));
+            if (detail && !bake.Pending && bake.DetailSettled) { return true; }
             Assert.True(++frames < 16 * MostAhead, $"No detail within {frames} frames of the room's return: {bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}");
             if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
             return false;
