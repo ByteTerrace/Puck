@@ -3,6 +3,48 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 static class BoundaryLaws {
+    [LawSource]
+    static IEnumerable<Law> ResultTypes() {
+        var z = new Pir.Value("z", Pir.PType.I32);
+        var v = new Pir.Value("v", Pir.PType.Vec(Pir.Kind.I32, 2));
+        var p = new Pir.Value("p", Pir.PType.Ptr);
+        var bad = new Pir.Value("bad", Pir.PType.U32);
+        var f = Pir.Parser.Parse("module test\nfn @test() -> () effect node { return }").Functions.Single();
+        Pir.Instr[] operations = [
+            new Pir.Unary(bad, Pir.UnaryOp.Neg, z), new Pir.Compare(bad, Pir.Cmp.Eq, z, z),
+            new Pir.Clamp(bad, z, z, z), new Pir.Extract(bad, v, 1), new Pir.Insert(bad, v, 0, z),
+            new Pir.Offset(bad, p, 4)
+        ];
+        foreach (var instr in operations) {
+            var body = new Pir.Region(new[] { z, v, p }, new Pir.Instr[] { instr, new Pir.Return(Seq<Pir.Value>.Empty) });
+            var test = f with { ParamBindings = new Pir.Binding?[3], Body = body };
+            var m = new Pir.Module("test", Seq<Pir.PushBlock>.Empty, new[] { test });
+            yield return new Law("pir/result-" + instr.GetType().Name, () =>
+                Assert.Refuses("PIR04", () => Pir.Verifier.Verify(m), "wrong u32 result"));
+        }
+    }
+
+    [Law("layout/no-invalid-default")]
+    static void BadDefault() {
+        var bytes = new byte[Slice.Shape.Size];
+        bytes[7] = 128;
+        var encoded = LayoutDescriptor.EncodeUnchecked(LayoutRule.State, Slice.Shape.Root, bytes);
+        Assert.Refuses("LAY10", () => LayoutDescriptor.Decode(encoded), "the default starts the arena with fixed MIN");
+    }
+
+    [Law("report/one-ascii-line")]
+    static void Reason() {
+        var r = new Report(Slice.World, Slice.World, 1, Digest.Zero, Plans.Spin.Hash, false, 2, "missed\rdeadline");
+        Assert.Refuses("INP12", () => Report.Decode(r.SigningInput() + $"signature {new string('0', 128)}\n"), "CR in reason");
+    }
+
+    [Law("plan/unsigned-sections")]
+    static void SectionSizes() {
+        var bytes = Plans.Slice.Encode();
+        bytes.AsSpan(16, 4).Fill(255);
+        Assert.Refuses("PLN01", () => Plan.Decode(bytes), "file does not contain 4294967295 sim bytes");
+    }
+
     [Law("frame/color-write-after-write")]
     static void Writes() {
         var f = Slice.Frame();
