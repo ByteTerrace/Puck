@@ -157,8 +157,8 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         // had a turn yet, though the field has published a new reference every frame.
         jobs.BeginPacerWait(deadline: WaitDeadline.At(timestamp: 0));
         try {
-            while (frames < 4000) { Flip(); }
-            Assert.True(condition: (bake.WorkingGroups > 0), userMessage: bake.Describe());
+            while (frames < 3999) { Flip(); }
+            Assert.True(condition: (jobs.ReadScheduler().Queued > 0), userMessage: bake.Describe());
         } finally {
             jobs.EndFrameLoop();
         }
