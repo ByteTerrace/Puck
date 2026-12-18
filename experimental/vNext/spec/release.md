@@ -128,6 +128,21 @@ it: a selector update staged as a trial selector that the old selector launches 
 | `REL16` | `head {sequence} is not after the last verified {last}; a channel never goes back, so refuse it` |
 | `REL17` | `install record line {n} is '{line}' but must be '{expected}'; write the record as spec/release.md §4 shows` |
 
+The executable writers (§5, `bootstrap/Executables`) refuse a malformed `ExecutableImage` before they write a byte:
+
+| Code | Text |
+|---|---|
+| `EXE01` | `the image is for {platform}, and the PE writer writes Windows and UEFI executables; write a Linux image with the ELF writer` |
+| `EXE02` | `subsystem {n} is not Windows GUI (2), Windows console (3) or EFI application (10); choose one of them` |
+| `EXE03` | `the text is empty; an executable needs the code its entry runs` |
+| `EXE04` | `the entry at text offset {offset} is not inside the text of {size} bytes; point the entry at code` |
+| `EXE05` | `fixup {i}'s displacement at text offset {at} (next instruction {next}) is not four bytes inside the text …; place the fixup on the instruction's disp32`, or `fixup {i} at text offset {at} overlaps fixup {j} at {at}; give each displacement one fixup` |
+| `EXE06` | `fixup {i} targets offset {offset} of {section} ({size} bytes); point it inside its section` (an import target is 8 times an import's index) |
+| `EXE07` | `import {i} '{library}!{symbol}' needs a library and a symbol of 1 to 255 printable ASCII characters …`, or `… repeats an earlier import; import each function once and share its slot` |
+| `EXE08` | `unwind entry {i} covers [{begin}, {end}), which is not a non-empty range inside the text … after the previous entry; sort the entries and keep them disjoint` |
+| `EXE09` | `unwind entry {i}'s UNWIND_INFO ({n} bytes) is not version 1 with no handler or chained entry and exactly its {codes} unwind codes, padded to an even count; write Microsoft's x64 UNWIND_INFO` |
+| `EXE10` | `an EFI application imports {n} functions, but UEFI loads no import table; reach the firmware through the system table its entry receives` |
+
 ## Vectors
 
 `spec/vectors/release/`: the slice's manifest at sequence 1 and 2 (stubs and node plans for win and linux, the slice's

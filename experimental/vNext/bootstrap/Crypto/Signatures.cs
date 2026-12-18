@@ -5,9 +5,9 @@ namespace Puck.Crypto;
 
 /// <summary>
 /// The signed texts of spec/release.md and spec/channel.md §5: signing a certificate with a root, a manifest or a build
-/// association with a signer, and the checks of spec/release.md §3 step 2. Keys are Ed25519 (&lt;see cref="Ed25519"/&gt;);
-/// a public key is written as a &lt;see cref="Digest"/&gt; because both are 32 bytes in 64 lowercase hex. SHA-256, which names
-/// every product, is the platform's (&lt;see cref="Digest.Of"/&gt;): FIPS 180-4 as Windows CNG and OpenSSL implement it, the
+/// association with a signer, and the checks of spec/release.md §3 step 2. Keys are Ed25519 (<see cref="Ed25519"/>);
+/// a public key is written as a <see cref="Digest"/> because both are 32 bytes in 64 lowercase hex. SHA-256, which names
+/// every product, is the platform's (<see cref="Digest.Of"/>): FIPS 180-4 as Windows CNG and OpenSSL implement it, the
 /// same function the spec names, so a second C# SHA-256 would be a second path to the same bytes for no gain. The
 /// stub's own SHA-256 is written in the language (choice 12), where no platform library is assumed.
 /// </summary>
@@ -30,7 +30,7 @@ public static class Signatures {
     }
 
     /// <summary>spec/release.md §3 step 2: the certificate is allowed (REL11-REL13) and signed by the root, and the manifest
-    /// is signed by the certificate's key (REL14). &lt;paramref name="signer"/&gt; is the certificate the manifest's signer line names.</summary>
+    /// is signed by the certificate's key (REL14). <paramref name="signer"/> is the certificate the manifest's signer line names.</summary>
     public static void Verify(Manifest manifest, Certificate signer, Digest root, ulong now) {
         Check(manifest.Signer == signer.Name, "pass the certificate the manifest's signer line names");
         Verify(signer, root, manifest.Channel, now);
