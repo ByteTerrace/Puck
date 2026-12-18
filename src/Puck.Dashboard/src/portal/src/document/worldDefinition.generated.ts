@@ -10697,37 +10697,37 @@ export type WorldHoldSpend = {
 
 export type WorldHostDefaults = {
   /**
-   * Which boot shape the world composes — see WorldHostPresentation. Defaults to Windowed, so every world authored before this field existed boots byte-identically; the --headless CLI flag reflects None for a single run without editing the document.
+   * Which boot shape the world composes — see WorldHostPresentation. Defaults to Windowed within a host section. The --headless CLI flag reflects None for a single run without editing the document.
    */
-  presentation: WorldHostPresentation;
+  presentation?: WorldHostPresentation;
   /**
-   * The window client width in pixels.
+   * The window client width in pixels. Omit both dimensions to let the display choose.
    */
-  width: number;
+  width?: number;
   /**
-   * The window client height in pixels.
+   * The window client height in pixels. Omit both dimensions to let the display choose.
    */
-  height: number;
+  height?: number;
   /**
    * The preferred swapchain format: R8G8B8A8Unorm or B8G8R8A8Unorm, authored as r8g8b8a8 or b8g8r8a8.
    */
-  surfaceFormat: GpuPixelFormat;
+  surfaceFormat?: GpuPixelFormat;
   /**
    * Whether the window enters borderless fullscreen when first shown.
    */
-  fullscreen: boolean;
+  fullscreen?: boolean;
   /**
    * The swapchain presentation algorithm.
    */
-  presentMode: PresentMode;
+  presentMode?: PresentMode;
   /**
    * The boot present-pacing target in Hz; 0 selects automatic display pacing. The world.target live lever owns "now" thereafter.
    */
-  targetHertz: number;
+  targetHertz?: number;
   /**
    * Seconds before the world auto-exits; 0 runs until the window is closed.
    */
-  exitAfterSeconds: number;
+  exitAfterSeconds?: number;
   /**
    * The external-clock election policy, consumed at boot by the clock registry (which tolerates an unknown source id): null for the launcher's automatic election, or a non-whitespace source id / off. Shape-only validation (null or non-whitespace); the registry, not the validator, interprets the id.
    */
