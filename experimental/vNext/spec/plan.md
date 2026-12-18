@@ -10,7 +10,8 @@ the reference migration interpreter are `bootstrap/Formats/Plan.cs` and `Migrati
 
 ```
 source_hash = SHA-256(tag("puck.source.v1") ‖ u32 n ‖ (str path ‖ u64 length ‖ bytes)*n)
-                 the module's files sorted by path (bytewise on UTF-8); paths relative, '/'-separated, no '.' or '..'
+                 the module's files sorted by path (bytewise on UTF-8), paths unique, relative, '/'-separated,
+                 no empty, '.' or '..' segments (PLN99)
 compiler_id = SHA-256 of the compiler's product: in the bootstrap, the bytes of its deterministic Release build
               (vNext's build maps every path and drops every commit stamp, so equal sources give equal bytes)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖

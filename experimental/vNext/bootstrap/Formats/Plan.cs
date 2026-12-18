@@ -503,7 +503,10 @@ public static class BuildKey {
     public static Digest Source(IEnumerable<(string Path, byte[] Bytes)> files) {
         var sorted = files.OrderBy(f => Encoding.UTF8.GetBytes(f.Path), ByteOrder.Instance).ToList();
         var w = new ByteWriter().U32(sorted.Count);
+        string? previous = null;
         foreach (var (path, bytes) in sorted) {
+            Require.That(path != previous, "PLN99", $"source path '{path}' occurs twice; give each file a unique module-relative path");
+            previous = path;
             Require.That(path.Length > 0 && !path.StartsWith('/') && !path.Contains('\\') && path.Split('/').All(s => s is not ("" or "." or "..")), "PLN99", $"source path '{path}' is not relative and '/'-separated without '.' or '..'; name module files that way");
             w.Str(path).U64((ulong)bytes.Length).Bytes(bytes);
         }
