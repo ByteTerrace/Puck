@@ -206,18 +206,28 @@ descriptor is the one the frame program names (spec/frame.md §3), so the CPU wr
 P2 lowers the GPU subset directly to SPIR-V 1.6, checked by `spirv-val` and the GPU rules (frame.md §2). Why our own
 emitter and not Shokado's IR is in the [evaluation](../design/shokado/report.md).
 
+Target 1 emits `bool`, `i32`, `u32`, `f32` and their vectors. Only the numeric types cross an entry interface
+or occupy a push block. Lowering refuses `f16` and saturating integer arithmetic (`PIR11`). For integer division,
+remainder and shifts it takes a constant in every divisor or count lane, including after a scalar broadcast:
+divisors nonzero, signed divisors also not −1, counts in 0…31. §3.3's `prove` carries the front end's proof for the rest;
+target 1 does not read it yet.
+
 | PIR | SPIR-V |
 |---|---|
 | region with parameters | a block with `OpPhi`s |
 | `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block |
-| `loop … bound N … next v while c` | `OpLoopMerge` with a header block: `OpPhi` for the index and carries, `i + 1 < N && c` branches to the continue target or the merge |
-| `add sub mul div rem min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpSDiv`/`OpUDiv`, `OpUMod`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … |
+| `loop … bound N … next v while c` | `OpLoopMerge` and `OpPhi` for the index and carries in the header. The continue block tests `i + 1 < N && c` and branches to the header or the merge. |
+| `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … |
+| `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). |
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … |
-| `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` |
+| `select`, `clamp` | `OpSelect`, typed `GLSL.std.450` max then min, as in §3 |
 | `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` |
 | `call` | inlined (no `OpFunctionCall` in the output) |
 | entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` |
 | push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member |
+
+GPU `clamp` computes `min(max(x, lo), hi)` even when one lane has `lo > hi`. The combined clamp instructions
+43–45 of [GLSL.std.450](https://registry.khronos.org/SPIR-V/specs/unified1/GLSL.std.450.html) give poison in that case.
 
 ## 7. Fixtures
 
@@ -230,8 +240,10 @@ The fragment entry returns the colour at location 0. See also `design/probes-spe
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
 clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
 push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with
-merged results inside a counted loop, proved facts,
-an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. `fixtures/refuse/*.pir`
+merged results inside a counted loop, proved facts, an early-exit loop, a `pure` function called from `sim` and `gpu`
+code, and a compute entry. In `stripes.pir`, adjacent fragments take different exits from a two-carry loop in a
+twice-inlined helper. Each arm yields both the amount to add and the next step. `gpu/stripes-readback` checks both
+results in the colour attachment after validation with `spirv-val`. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 
 Laws: `pir/shape`, `pir/control`, `pir/node` (parse, verify, print, and the printed text equals the fixture with its comment lines
@@ -245,4 +257,5 @@ tick over a stick trace).
 
 ## Vectors
 
-The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/node.pir` and `fixtures/refuse/*.pir`, one law each.
+The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/node.pir`, `fixtures/stripes.pir` and
+`fixtures/refuse/*.pir`, one law each.

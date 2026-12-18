@@ -150,7 +150,7 @@ Rules, all deterministic because each acts only on hashed state and recorded inp
 A hot update (choice 10) moves a world from the running plan A to a candidate B in three steps.
 
 **Prepare**, off the frame, on every node of the world's set: fetch, verify and map B; build its pipelines; check driver
-statistics (`spec/frame.md` §2); reserve everything B needs alongside A (`spec/budget.md` §4); then send the authority:
+statistics (`spec/frame.md` §2); reserve everything B needs alongside A (`spec/budget.md` §5); then send the authority:
 
 ```
 prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] ‖ predecessor plan[32] ‖ candidate plan[32] ‖

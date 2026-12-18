@@ -5,7 +5,8 @@ build or port it from here.
 
 - `design/choice.md`: the core as chosen, each decision with its source. `design/claude/`, `design/codex/`,
   `design/agy/`: the three designs it drew on, each with its attack and probes. `design/syntax/`: the syntax test
-  (form A chosen).
+  (form A chosen). `design/shokado/report.md`: Shokado evaluated as the GPU back end (our own emitter kept, its ideas
+  taken).
 - `spec/`: the normative interfaces the slice's pieces build to, byte-exact where bytes cross a boundary, with golden
   vectors in `spec/vectors/`. Start at `spec/README.md`, which traces every decision of `choice.md` to its section.
 - `bootstrap/`: the C# bootstrap libraries and tools. `Formats` reads and writes every format of the spec and holds the

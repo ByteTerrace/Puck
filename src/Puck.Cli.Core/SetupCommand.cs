@@ -13,6 +13,7 @@ namespace Puck.Cli;
 /// host may build its Rust guests and load the extensions installed in it. No step replaces something it did not make.</summary>
 public static partial class SetupCommand {
     private const string Verb = "setup";
+
     /// <summary>The tracked hooks directory, as <c>core.hooksPath</c> names it: relative, so every worktree runs its own
     /// checkout's hooks.</summary>
     public const string HooksPath = ".githooks";
@@ -22,7 +23,7 @@ public static partial class SetupCommand {
     /// directory and the cancellation token in, the exit code out.</param>
     /// <returns>The command.</returns>
     public static Command Create(Func<string, string, CancellationToken, Task<int>> installLauncher) {
-        var check = CliOptions.Check(description: "Inspect the skills link, core.hooksPath and the enrolment without changing any; exit 1 when one is not set up.");
+        var check = CliOptions.Check(description: "Inspect the skills link, core.hooksPath, its commit hook and the enrolment without changing any; exit 1 when one is not set up.");
         var withdraw = new Option<bool>("--withdraw") { Description = "Take back this repository's enrolment for your user account, and do nothing else." };
         var launcher = new Option<string?>("--launcher") { Description = "Install or refresh the native puck launcher in this PATH directory." };
         var command = new Command(description: "Prepare this checkout for agents and commits: link .agents/skills to .claude/skills, point core.hooksPath at .githooks, and enroll the repository.", name: Verb) { check, launcher, withdraw };
@@ -36,7 +37,8 @@ public static partial class SetupCommand {
             so Codex discovers the skills Claude Code and Antigravity read, and sets the repository's local
             core.hooksPath to .githooks, so the tracked hooks run (they refuse a direct push to main, a force
             push and Co-Authored-By trailers). Git keeps that setting in the repository's own configuration,
-            which every worktree shares, and each worktree resolves the relative path against itself.
+            which every worktree shares, and each worktree resolves the relative path against itself. It then
+            runs the commit hook once, since git refuses every commit while the hook cannot start.
             It also enrolls the repository for your user account: every Puck engine you run may then build the Rust
             guests under its wasm/ and load the native extensions installed in its extensions/. All its worktrees
             are covered, new ones included, and no other folder is. An engine built in a checkout trusts that
@@ -46,17 +48,18 @@ public static partial class SetupCommand {
             refused and left as it is; so is a checkout with no .claude/skills or no .githooks. It never edits
             home configuration, global git configuration or hook trust.
             Exit codes: 0 set up (with --check: already set up); 1 --check found the link or the setting
-            missing or wrong; 2 refused (something was in the way, or git could not be asked).
+            missing or wrong, or a commit hook that cannot run; 2 refused (something was in the way, the commit
+            hook cannot run, or git could not be asked).
             """);
-        command.SetAction(action: (parse, cancellationToken) => parse.GetValue(option: withdraw)
+        command.SetAction(action: (parse, cancellationToken) => (parse.GetValue(option: withdraw)
             ? ((parse.GetValue(option: check) || (parse.GetValue(option: launcher) is not null))
                 ? Task.FromResult(result: CliExit.Refuse(verb: Verb, what: "--withdraw", why: "cannot be combined with another option"))
                 : Task.FromResult(result: Withdraw(root: RepositoryPaths.RequireRoot(), trust: WorldFolderTrust.Process)))
-            : (parse.GetValue(option: launcher) is { } directory)
+            : ((parse.GetValue(option: launcher) is { } directory)
             ? (parse.GetValue(option: check)
                 ? Task.FromResult(result: CliExit.Refuse(verb: Verb, what: "--launcher", why: "cannot be combined with --check"))
                 : installLauncher(arg1: RepositoryPaths.RequireRoot(), arg2: directory, arg3: cancellationToken))
-            : RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot(), trust: WorldFolderTrust.Process));
+            : RunAsync(cancellationToken: cancellationToken, check: parse.GetValue(option: check), root: RepositoryPaths.RequireRoot(), trust: WorldFolderTrust.Process))));
 
         return command;
     }
@@ -88,7 +91,7 @@ public static partial class SetupCommand {
         }
         try {
             Console.Out.WriteLine(value: $"setup: enrolled {trust.Enroll(checkout: root)}: engines you run may build its Rust guests and load its extensions (puck setup --withdraw takes it back).");
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
             return CliExit.Refuse(verb: Verb, what: What, why: error.Message);
         }
 
@@ -97,21 +100,19 @@ public static partial class SetupCommand {
     private static int Withdraw(string root, WorldFolderTrust trust) {
         try {
             trust.Withdraw(checkout: root);
-        } catch (Exception error) when (error is IOException or UnauthorizedAccessException) {
+        } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
             return CliExit.Refuse(verb: Verb, what: "--withdraw", why: error.Message);
         }
         Console.Out.WriteLine(value: "setup: this repository is no longer enrolled. An engine built in one of its checkouts still trusts that repository, whose code it is.");
 
         return CliExit.Success;
     }
-
     // What one step found wrong: under --check it is drift (1); a step that cannot set itself up is refused (2).
     private static int Wrong(bool check, string what, string why) {
         _ = CliExit.Refuse(verb: Verb, what: what, why: why);
 
         return (check ? CliExit.Failed : CliExit.Refused);
     }
-
     /// <summary>Creates or checks the one skills link without replacing existing content.</summary>
     private static int Link(string root, bool check) {
         var target = Path.GetFullPath(path: Path.Combine(path1: root, path2: ".claude", path3: "skills"));
@@ -137,7 +138,7 @@ public static partial class SetupCommand {
                 } else {
                     _ = Directory.CreateSymbolicLink(path: path, pathToTarget: target);
                 }
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 return CliExit.Refuse(verb: Verb, what: display, why: exception.Message);
             }
 
@@ -147,8 +148,8 @@ public static partial class SetupCommand {
 
         return CliExit.Success;
     }
-
-    /// <summary>Sets or checks the repository's local <c>core.hooksPath</c> without replacing another directory.</summary>
+    /// <summary>Sets or checks the repository's local <c>core.hooksPath</c> without replacing another directory, and runs
+    /// the commit hook it names.</summary>
     private static async Task<int> HooksAsync(string root, bool check, CancellationToken cancellationToken) {
         const string What = "core.hooksPath";
         var hooks = Path.GetFullPath(path: Path.Combine(path1: root, path2: HooksPath));
@@ -160,7 +161,7 @@ public static partial class SetupCommand {
         if (read.ExitCode == 0) {
             var value = read.Stdout.Trim();
 
-            if (!PuckPaths.Comparer.Equals(x: Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(path: value, basePath: root)), y: hooks)) {
+            if (!PuckPaths.Comparer.Equals(x: Path.TrimEndingDirectorySeparator(path: Path.GetFullPath(basePath: root, path: value)), y: hooks)) {
                 return Wrong(check: check, what: What, why: $"is {value}; it was not replaced.");
             }
         } else if (check) {
@@ -170,11 +171,17 @@ public static partial class SetupCommand {
 
             if (write.ExitCode != 0) { return CliExit.Refuse(verb: Verb, what: What, why: $"git config exited {write.ExitCode}: {write.Stderr.Trim()}"); }
         }
+        // Git refuses every commit whose hook cannot start, naming the hook and not the interpreter it lacks. Run the hook as
+        // Git runs it, over its own text: no line of it begins with the trailer it refuses.
+        var run = await CliGit.RunAsync(arguments: ["hook", "run", "--ignore-missing", "commit-msg", "--", $"{HooksPath}/commit-msg"], cancellationToken: cancellationToken, repository: root).ConfigureAwait(continueOnCapturedContext: false);
+
+        if (run.ExitCode != 0) {
+            return Wrong(check: check, what: What, why: $"{HooksPath}/commit-msg cannot run, so git refuses every commit here. It needs {(OperatingSystem.IsWindows() ? "Node.js (node.exe)" : "/bin/sh and grep")} on PATH. git hook run exited {run.ExitCode}: {run.Stderr.Trim()}");
+        }
         Console.Out.WriteLine(value: $"setup: core.hooksPath = {HooksPath} (this repository's configuration).");
 
         return CliExit.Success;
     }
-
     // An NTFS junction, which needs neither a privilege nor Developer Mode, unlike a directory symbolic link: an empty
     // directory turned into a mount-point reparse point. The buffer is the tag, the data length, a reserved word, then the
     // substitute and print names' offsets and lengths in bytes, then the two names, each with a terminating null.
@@ -189,7 +196,7 @@ public static partial class SetupCommand {
 
         _ = Directory.CreateDirectory(path: link);
         try {
-            using var handle = OpenDirectory(access: GenericWrite, disposition: OpenExisting, flags: (BackupSemantics | OpenReparsePoint), name: link, security: 0, share: ShareAll, template: 0);
+            using var handle = OpenDirectory(access: GenericWrite, disposition: OpenExisting, flags: BackupSemantics | OpenReparsePoint, name: link, security: 0, share: ShareAll, template: 0);
 
             if (handle.IsInvalid) { throw new IOException(message: $"'{link}' cannot be opened to make a junction (Win32 error {Marshal.GetLastPInvokeError()})."); }
             var substitute = Encoding.Unicode.GetBytes(s: (@"\??\" + target));

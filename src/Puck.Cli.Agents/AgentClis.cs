@@ -132,9 +132,17 @@ public abstract partial class AgentCli {
             );
         }
 
-        public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
-            "app-server", "--listen", "stdio://", .. launch.Extra,
-        ];
+        public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) {
+            // Codex protects the resolved gitfile target separately, even with write access to its parent.
+            // Layer one literal path into the named profile. A dotted CLI key would split ".git" into fields.
+            var directory = AgentGit.RegisteredDirectory(launch: launch);
+
+            return [
+                "app-server", "--listen", "stdio://",
+                .. ((directory is null) ? [] : (string[])["--config", $"permissions.puck.filesystem={{ {JsonValue.Create(value: directory).ToJsonString()} = \"write\" }}"]),
+                .. launch.Extra,
+            ];
+        }
         public override string TurnInput(string prompt) => new JsonArray(new JsonObject { ["type"] = "text", ["text"] = prompt }).ToJsonString();
         public override IReadOnlyList<AgentModel> Models(string stdout) {
             try {

@@ -124,7 +124,7 @@ used again. Within one struct the keys, every `was` entry and every retired key 
 key is never reused for a different field, even across versions a migration skips.
 
 A **field path** is the keys from the block's root joined by `/` (`body/vel`); array elements share their array's path.
-An instance is identified the same way by its key in the plan (`spec/plan.md` §3), with its own `was`.
+An instance is identified the same way by its key in the plan (`spec/plan.md` §2), with its own `was`.
 
 ## 6. The world arena
 

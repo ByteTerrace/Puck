@@ -1,5 +1,6 @@
 #!/bin/sh
-# Protect main from direct pushes or deletion, and block non-fast-forward (force) pushes.
+# Protect main from direct pushes or deletion, block non-fast-forward (force) pushes, and refuse to publish a commit
+# whose message has a Co-Authored-By trailer.
 # Enabled via: git config core.hooksPath .githooks
 
 # Git runs pre-push from the worktree root. Compare Git directories as well
@@ -18,6 +19,11 @@ esac
 
 zero="0000000000000000000000000000000000000000"
 
+# The trailer rule counts the commits a push would publish. Git names the remote in $1. A remote that was never fetched,
+# or an address in its place, has no refs here, and then a commit any remote has is published already.
+published="--remotes=$1"
+[ -n "$(git for-each-ref --count=1 "refs/remotes/$1/")" ] || published="--remotes"
+
 while read -r local_ref local_sha remote_ref remote_sha; do
     [ -z "$remote_ref" ] && continue
 
@@ -34,6 +40,15 @@ while read -r local_ref local_sha remote_ref remote_sha; do
                 echo "pre-push: non-fast-forward (force) push to $remote_ref is blocked. Merge instead of rebasing/force-pushing." >&2
                 exit 1
             fi
+        fi
+    fi
+
+    # commit-msg refuses the trailer first. A commit made with --no-verify, commit-tree or cherry-pick never ran it.
+    if [ "$local_sha" != "$zero" ]; then
+        trailers=$(git rev-list -i -E --grep='^[[:space:]]*Co-Authored-By[[:space:]]*[:=]' --no-commit-header --format='  %h %s' "$local_sha" --not "$published") || exit 1
+        if [ -n "$trailers" ]; then
+            printf 'pre-push: Co-Authored-By trailers are not allowed in this repository. Rewrite these commit messages before pushing to %s:\n%s\n' "$remote_ref" "$trailers" >&2
+            exit 1
         fi
     fi
 done
