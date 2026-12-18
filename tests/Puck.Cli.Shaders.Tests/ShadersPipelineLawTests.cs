@@ -29,6 +29,7 @@ public sealed class ShadersPipelineLawTests {
     public async Task InterfacePreviewPrintsWhatWriteWillInstallAndLeavesTheDirectoryAlone() {
         using var scratch = new TemporaryDirectory();
         string[] args = ["shaders", "interface", scratch.RootPath, "--package", "overlay"];
+
         var (preview, output, error) = await RunAsync(args);
 
         Assert.True(condition: (preview == CliExit.Success), userMessage: error);
@@ -41,9 +42,8 @@ public sealed class ShadersPipelineLawTests {
 
         Assert.NotEmpty(collection: text);
         Assert.Contains(expectedSubstring: Path.GetFileName(path: path), actualString: output);
-        Assert.Contains(expectedSubstring: text, actualString: output);
+        Assert.Contains(actualString: output, expectedSubstring: text);
     }
-
     [Fact]
     public async Task A_missing_source_is_refused() {
         using var scratch = new TemporaryDirectory(prefix: "puck-cli-package-");
@@ -108,6 +108,7 @@ public sealed class ShadersPipelineLawTests {
         Assert.Equal(expected: CliExit.Refused, actual: (await RunAsync("shaders", "package", source, "--output", Path.Combine(path1: scratch.RootPath, path2: "package"))).ExitCode);
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: scratch.RootPath, path2: "package")));
     }
+
     // A sweeper that cannot see the compiler's PID tries this exact removal while the
     // tool still needs the snapshot. Target only this invocation's root, never peers.
     private sealed class SweepingRunner : IShaderProcessRunner {
@@ -117,12 +118,12 @@ public sealed class ShadersPipelineLawTests {
             if ((arguments.Count >= 3) && (arguments[^3] == "-Fo")) {
                 var root = Path.GetDirectoryName(path: arguments[^2])!;
 
-                Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetTempPath()), Path.GetDirectoryName(root));
-                Assert.StartsWith($"puck-dxc-{Environment.ProcessId}-", Path.GetFileName(root));
+                Assert.Equal(expected: Path.TrimEndingDirectorySeparator(path: Path.GetTempPath()), actual: Path.GetDirectoryName(path: root));
+                Assert.StartsWith(expectedStartString: $"puck-dxc-{Environment.ProcessId}-", actualString: Path.GetFileName(path: root));
                 Snapshot = root;
                 try {
                     ConfinedDirectory.RemoveTree(path: root, removeLinks: true);
-                } catch (Exception error) when (error is IOException or UnauthorizedAccessException or PlatformNotSupportedException) {
+                } catch (Exception error) when ((error is IOException or UnauthorizedAccessException or PlatformNotSupportedException)) {
                     // A sweep leaves a held root alone.
                 }
             }
@@ -155,9 +156,9 @@ public sealed class ShadersPipelineLawTests {
         var result = await new ShaderPackager(compiler: compiler).BuildAsync(
             cancellationToken: TestContext.Current.CancellationToken, output: scratch.PathOf(name: "swept-package"), source: source);
 
-        Assert.NotNull(sweep.Snapshot);
+        Assert.NotNull(@object: sweep.Snapshot);
         Assert.True(condition: (result.Status == ShaderPipelineLoadStatus.Compiled), userMessage: result.Message);
-        Assert.False(Directory.Exists(sweep.Snapshot));
+        Assert.False(condition: Directory.Exists(path: sweep.Snapshot));
 
         var (built, output, diagnostic) = await RunAsync("shaders", "pipeline", source, "--output", package, "--cache", cache, "--json");
 

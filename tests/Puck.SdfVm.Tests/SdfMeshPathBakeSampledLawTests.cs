@@ -34,15 +34,15 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         _ = builder.HeightField(field: field, material: material);
         return builder.Build();
     }
+
     private const int HeightSelector = -1;
 
     private static SdfFrame Frame(SdfProgram program, SdfSampledSet sampled) =>
         new(Program: program, ProgramChanged: false, Time: 0f, Views: []) { FarDistance = 100f, Sampled = sampled };
-
     // The kernel's stand-in: a box over the columns, its top half a metre up, with the tetrahedral gradient.
     private static float Slab(Vector3 point) {
-        var centre = new Vector3(x: (Columns * Cell * 0.5f), y: 0.125f, z: (Columns * Cell * 0.5f));
-        var half = new Vector3(x: (Columns * Cell * 0.5f), y: 0.375f, z: (Columns * Cell * 0.5f));
+        var centre = new Vector3(x: ((Columns * Cell) * 0.5f), y: 0.125f, z: ((Columns * Cell) * 0.5f));
+        var half = new Vector3(x: ((Columns * Cell) * 0.5f), y: 0.375f, z: ((Columns * Cell) * 0.5f));
         var q = (Vector3.Abs(value: (point - centre)) - half);
 
         return (Vector3.Max(value1: q, value2: Vector3.Zero).Length() + MathF.Min(x: MathF.Max(x: q.X, y: MathF.Max(x: q.Y, y: q.Z)), y: 0f));
@@ -55,15 +55,15 @@ public sealed class SdfMeshPathBakeSampledLawTests {
             var spacing = lattice.TapSpacing;
 
             if (lattice.Searches) {
-                _ = lattice.Search(output: bytes.AsSpan(offset, lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: field, spacing: spacing));
+                _ = lattice.Search(output: bytes.AsSpan(start: offset, length: lattice.OutputBytes), probe: SdfMeshBakeTaps.Probe(field: field, spacing: spacing));
                 offset += lattice.OutputBytes;
                 continue;
             }
-            for (var local = 0; local < lattice.Samples; local++) {
+            for (var local = 0; (local < lattice.Samples); local++) {
                 var position = lattice.SampleAt(local: local);
                 var gradient = (lattice.Gradients ? SdfMeshBakeTaps.Gradient(field: field, point: position, spacing: spacing) : Vector3.Zero);
 
-                lattice.WriteSample(bytes.AsSpan(offset, lattice.OutputBytes), local, field(arg: position), 0, gradient);
+                lattice.WriteSample(output: bytes.AsSpan(start: offset, length: lattice.OutputBytes), local: local, value: field(arg: position), material: 0, gradient: gradient);
             }
             offset += lattice.OutputBytes;
         }
@@ -111,7 +111,7 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         TestLiveness.Within(building: () => (slice.Done && (completions == 0)), frames: 64, reason: () => $"the slice never completed while the heights moved: {bake.DescribeResidency(radius: 1f)}", step: () => {
             if (completions > 0) { return true; }
             Assert.False(condition: field.Publish(heights: Enumerable.Repeat(count: (Columns * Columns), element: (0.5f + (0.001f * (frames + 1)))).ToArray()));
-            sampled = SdfSampledSet.Capture(program: program, previous: sampled);
+            sampled = SdfSampledSet.Capture(previous: sampled, program: program);
             Assert.Same(expected: baked, actual: sampled.Baked);
             dispatched = Step(dispatched: dispatched, frame: Frame(program: program, sampled: sampled), run: run);
             frames++;
@@ -123,7 +123,6 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         Assert.Equal(expected: resamples, actual: Count(bake: bake, name: "resamples"));
         Assert.True(condition: (Count(bake: bake, name: "frames") > frames), userMessage: bake.DescribeResidency(radius: 1f));
     }
-
     [Fact]
     public void AReferenceRepublishedEveryFrameNeverStarvesItsGroupAndItsNewestPlanLands() {
         using var jobs = new JobPool(workers: new JobWorkers(requested: 1));
@@ -148,7 +147,7 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         void Flip() {
             heights[0] = (((frames % 2) == 0) ? 0f : 0.5f);
             Assert.True(condition: field.Publish(heights: heights));
-            sampled = SdfSampledSet.Capture(program: program, previous: sampled);
+            sampled = SdfSampledSet.Capture(previous: sampled, program: program);
             dispatched = Step(dispatched: dispatched, frame: Frame(program: program, sampled: sampled), run: run);
             frames++;
         }
@@ -177,7 +176,7 @@ public sealed class SdfMeshPathBakeSampledLawTests {
             // The flips stop on a reference no bake has keyed yet: the bake settles on it.
             heights[5] = 0f;
             Assert.True(condition: field.Publish(heights: heights));
-            sampled = SdfSampledSet.Capture(program: program, previous: sampled);
+            sampled = SdfSampledSet.Capture(previous: sampled, program: program);
 
             var final = Frame(program: program, sampled: sampled);
 
@@ -197,7 +196,6 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         held.Release();
         Assert.Equal(expected: 0L, actual: Count(bake: bake, name: "successors"));
     }
-
     [Fact]
     public void AnAnswerThatStopsPartWayReturnsExactlyTheLatticesItNeverAnswered() {
         using var run = new MeshBakeTestRun(new SdfMeshPathBake { Residency = "partial" });
@@ -205,7 +203,7 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         var builder = new SdfProgramBuilder();
         var material = builder.AddMaterial(material: new SdfMaterial(Albedo: Vector3.One));
 
-        foreach (var x in (ReadOnlySpan<float>)[0f, 4f]) {
+        foreach (var x in ((ReadOnlySpan<float>)[0f, 4f])) {
             _ = builder.BeginInstance(boundCenter: new Vector3(x: x, y: 0f, z: 0f), boundRadius: 0.5f)
                 .ResetPoint()
                 .Translate(offset: new Vector3(x: x, y: 0f, z: 0f))
@@ -227,7 +225,7 @@ public sealed class SdfMeshPathBakeSampledLawTests {
 
         // The readback holds the first lattice's samples alone, so answering the second throws, as a decode that runs out of
         // memory does; the service then abandons the batch.
-        _ = Assert.Throws<ArgumentOutOfRangeException>(() => bake.Complete(batch: batch, samples: whole.AsSpan(start: 0, length: first)));
+        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => bake.Complete(batch: batch, samples: whole.AsSpan(length: first, start: 0)));
         bake.Abandon(batch: batch);
 
         Assert.Equal(expected: SdfMeshBakeTicket.Answered, actual: batch.StateOf(lattice: 0));

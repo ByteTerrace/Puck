@@ -111,7 +111,6 @@ public sealed partial class ShaderCompiler {
     /// <summary>Gets the DXC optimization level, 0 to 3, this compiler's DXIL compiles at. It is part of every DXIL
     /// output's options, so each level has its own cache entries.</summary>
     public int DxilOptimization { get; }
-
     /// <summary>Gets the pool the compiler's asynchronous compiles run on (<see cref="CompileAsync"/>,
     /// <see cref="CompileOutputAsync"/>): the host's, or <see langword="null"/> for the process's offline pool
     /// (<see cref="JobPool.Offline"/>).</summary>
@@ -143,6 +142,7 @@ public sealed partial class ShaderCompiler {
     /// <summary>Why a synchronous compile waits: the reason every synchronous caller of a shader compile settles
     /// under.</summary>
     public static readonly WaitReason CompileWait = new(Subsystem: "shaders", WaitsFor: "a shader compile");
+
     /// <summary>Compiles every stage in a descriptor away from the calling thread, as one job on the compiler's pool
     /// (<see cref="Jobs"/>) that holds its worker while its tools run.</summary>
     /// <param name="descriptor">The stages to compile.</param>
@@ -181,6 +181,7 @@ public sealed partial class ShaderCompiler {
             Turn.Value = false;
         }
     }
+
     /// <summary>Plans one output of a stage source the build compiles: collects the stage's closure from disk and names
     /// the cache entry it compiles to. Nothing runs.</summary>
     /// <param name="stage">The stage source.</param>
@@ -245,9 +246,9 @@ public sealed partial class ShaderCompiler {
     public byte[]? ReadCached(string key, ShaderTarget target) {
         ArgumentNullException.ThrowIfNull(argument: key);
 
-        return ((key.Length == 64) && key.All(predicate: char.IsAsciiHexDigit))
+        return (((key.Length == 64) && key.All(predicate: char.IsAsciiHexDigit))
             ? TryRead(path: EntryPath(key: key, target: target))
-            : null;
+            : null);
     }
     /// <summary>Compiles one planned output, or reads it when the cache holds it (a peer may have published it since it
     /// was planned), away from the calling thread, as one job on the compiler's pool (<see cref="Jobs"/>) that holds its
@@ -284,9 +285,10 @@ public sealed partial class ShaderCompiler {
     private async Task<ShaderOutputResult> CompileOutputCoreAsync(ShaderOutputPlan plan, CancellationToken cancellationToken) {
         Work.Count(kind: Requests);
         var started = Stopwatch.GetTimestamp();
-        if (ReadPrepared(plan) is { } prepared) {
+
+        if (ReadPrepared(plan: plan) is { } prepared) {
             Work.Count(kind: CacheHits);
-            return new ShaderOutputResult(prepared, [], false, Stopwatch.GetElapsedTime(started));
+            return new ShaderOutputResult(Bytecode: prepared, Diagnostics: [], Compiled: false, Elapsed: Stopwatch.GetElapsedTime(startingTimestamp: started));
         }
         var outcome = await CompileStageAsync(
             cancellationToken: cancellationToken,
@@ -306,7 +308,6 @@ public sealed partial class ShaderCompiler {
             Elapsed: Stopwatch.GetElapsedTime(startingTimestamp: started)
         );
     }
-
     private async Task<CompiledShader> CompileCoreAsync(ShaderCompilationRequest descriptor, CancellationToken cancellationToken) {
         cancellationToken.ThrowIfCancellationRequested();
         Work.Count(kind: Requests);
@@ -329,12 +330,12 @@ public sealed partial class ShaderCompiler {
                 new Dictionary<ShaderStage, ReadOnlyMemory<byte>>(),
                 new Dictionary<ShaderStage, ReadOnlyMemory<byte>>(),
                 [new ShaderDiagnostic(
-                    0,
-                    0,
-                    exception.Message,
-                    true,
-                    descriptor.Stages[0].Stage,
-                    Path.GetFullPath(path: descriptor.Stages[0].Path)
+                    Line: 0,
+                    Column: 0,
+                    Message: exception.Message,
+                    IsError: true,
+                    Stage: descriptor.Stages[0].Stage,
+                    Path: Path.GetFullPath(path: descriptor.Stages[0].Path)
                 )]
             );
         }
@@ -372,13 +373,13 @@ public sealed partial class ShaderCompiler {
             if (outcome.Bytecode[1] is { } stageDxil) { dxil[stage.Stage] = stageDxil; }
             if (outcome.Diagnostics.Any(predicate: static diagnostic => diagnostic.IsError)) {
                 return new CompiledShader(
-                    descriptor.Name,
-                    FirstPath(descriptor: descriptor),
-                    sourceHash,
-                    spirv,
-                    dxil,
-                    diagnostics,
-                    identity
+                    name: descriptor.Name,
+                    sourcePath: FirstPath(descriptor: descriptor),
+                    sourceHash: sourceHash,
+                    spirv: spirv,
+                    dxil: dxil,
+                    diagnostics: diagnostics,
+                    identity: identity
                 );
             }
         }
@@ -387,13 +388,13 @@ public sealed partial class ShaderCompiler {
         }
 
         return new CompiledShader(
-            descriptor.Name,
-            FirstPath(descriptor: descriptor),
-            sourceHash,
-            spirv,
-            dxil,
-            diagnostics,
-            identity
+            name: descriptor.Name,
+            sourcePath: FirstPath(descriptor: descriptor),
+            sourceHash: sourceHash,
+            spirv: spirv,
+            dxil: dxil,
+            diagnostics: diagnostics,
+            identity: identity
         );
     }
     // One stage's outputs: each target's entry read from the cache, or compiled over one snapshot of the stage's closure
@@ -492,14 +493,14 @@ public sealed partial class ShaderCompiler {
 
                 Directory.CreateDirectory(path: Path.GetDirectoryName(path: dependencyPath)!);
                 await File.WriteAllTextAsync(
-                    dependencyPath,
-                    SnapshotText(
+                    path: dependencyPath,
+                    contents: SnapshotText(
                         path: dependency.Key,
                         text: dependency.Value,
                         work: work
                     ),
-                    SnapshotEncoding,
-                    cancellationToken
+                    encoding: SnapshotEncoding,
+                    cancellationToken: cancellationToken
                 ).ConfigureAwait(continueOnCapturedContext: false);
             }
 
@@ -511,14 +512,14 @@ public sealed partial class ShaderCompiler {
 
             Directory.CreateDirectory(path: Path.GetDirectoryName(path: snapshotPath)!);
             await File.WriteAllTextAsync(
-                snapshotPath,
-                SnapshotText(
+                path: snapshotPath,
+                contents: SnapshotText(
                     path: stage.Path,
                     text: stage.Source,
                     work: work
                 ),
-                SnapshotEncoding,
-                cancellationToken
+                encoding: SnapshotEncoding,
+                cancellationToken: cancellationToken
             ).ConfigureAwait(continueOnCapturedContext: false);
 
             // The include directories the closure resolved through, in its search order, then the stage's own directory and
@@ -573,10 +574,10 @@ public sealed partial class ShaderCompiler {
                     (new FileInfo(fileName: output).Length == 0)
                 ) {
                     AddToolFailure(
-                        stepDiagnostics,
-                        $"dxc ({((target == ShaderTarget.Spirv) ? "SPIR-V" : "DXIL")})",
-                        run.ExitCode,
-                        ((run.Stdout + "\n") + run.Stderr)
+                        diagnostics: stepDiagnostics,
+                        tool: $"dxc ({((target == ShaderTarget.Spirv) ? "SPIR-V" : "DXIL")})",
+                        exitCode: run.ExitCode,
+                        output: ((run.Stdout + "\n") + run.Stderr)
                     );
                 }
                 diagnostics.AddRange(collection: stepDiagnostics);
@@ -767,8 +768,8 @@ public sealed partial class ShaderCompiler {
         ).ConfigureAwait(continueOnCapturedContext: false);
         } catch (System.ComponentModel.Win32Exception) {
             throw new ShaderToolMissingException(
-            name,
-            m_toolchain.Directory
+            tool: name,
+            directory: m_toolchain.Directory
         );
         }
     }
@@ -845,25 +846,25 @@ public sealed partial class ShaderCompiler {
             if (
                 match.Success &&
                 int.TryParse(
-                match.Groups[2].Value,
-                NumberStyles.Integer,
-                CultureInfo.InvariantCulture,
-                out var lineNumber
+                s: match.Groups[2].Value,
+                style: NumberStyles.Integer,
+                provider: CultureInfo.InvariantCulture,
+                result: out var lineNumber
             )
             ) {
                 result.Add(item: new ShaderDiagnostic(
-                    lineNumber,
-                    int.Parse(
-                        match.Groups[3].Value,
-                        CultureInfo.InvariantCulture
+                    Line: lineNumber,
+                    Column: int.Parse(
+                        s: match.Groups[3].Value,
+                        provider: CultureInfo.InvariantCulture
                     ),
-                    match.Groups[5].Value.Trim(),
-                    (match.Groups[4].Value == "error"),
-                    stage.Stage,
-                    DiagnosticPath(
-                        match.Groups[1].Value,
-                        stage,
-                        paths
+                    Message: match.Groups[5].Value.Trim(),
+                    IsError: (match.Groups[4].Value == "error"),
+                    Stage: stage.Stage,
+                    Path: DiagnosticPath(
+                        reported: match.Groups[1].Value,
+                        stage: stage,
+                        paths: paths
                     )
                 ));
             }
