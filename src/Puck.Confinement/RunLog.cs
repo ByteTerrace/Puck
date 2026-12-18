@@ -57,7 +57,8 @@ public sealed partial class RunLog : IDisposable {
         try {
             _ = Directory.CreateDirectory(path: directory);
             Prune(directory: directory);
-            var stem = System.IO.Path.Combine(path1: directory, path2: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{DateTime.UtcNow:yyyy-MM-dd_HH-mm-ss}-{name}-{Environment.ProcessId}"));
+            // To the millisecond, so the names sort as the runs began: two runs in one second otherwise sorted by process id.
+            var stem = System.IO.Path.Combine(path1: directory, path2: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{DateTime.UtcNow:yyyy-MM-dd_HH-mm-ss-fff}-{name}-{Environment.ProcessId}"));
 
             return new RunLog(file: Create(path: (stem + Extension)), stem: stem);
         } catch (Exception error) when (IsIo(error: error)) {
