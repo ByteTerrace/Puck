@@ -13,6 +13,8 @@ public enum SetupAction {
     Uninstall,
     /// <summary>Collects the run logs into one file to send.</summary>
     Report,
+    /// <summary>Exercises a private copy of the installed release.</summary>
+    Check,
     /// <summary>Prints the usage.</summary>
     Help,
 }
@@ -48,6 +50,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
     /// <summary>The usage text.</summary>
     public const string Usage = """
         usage: Puck.Launcher.Setup                                  install Puck, or update the install it is run from
+               Puck.Launcher.Setup --check [<file.json>]           exercise an isolated player and write its observations
                Puck.Launcher.Setup --report [<file>]                collect the logs into one file to send
                Puck.Launcher.Setup --uninstall                      remove Puck; your saves stay
 
@@ -66,7 +69,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
           --app <id>, --start <executable>, --release <manifest pin> --release-size <bytes>
                              for hosting machines: the application, the executable the stub starts, one exact release
 
-        Exit codes: 0 done, 1 nothing could be installed, removed or collected, 2 a usage error.
+        Exit codes: 0 done, 1 failed, 2 a usage error, 3 checks blocked by missing prerequisites.
         """;
 
     /// <summary>Returns the install root a channel gets when the person names none: <c>player</c> for the official release and
@@ -105,10 +108,11 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
                 case "--window": window = true; break;
                 case "--no-shortcuts": shortcuts = false; break;
                 case "--no-start": noStart = true; break;
-                case "--uninstall": action = SetupAction.Uninstall; break;
-                case "--report": action = SetupAction.Report; break;
-                case "--help" or "-h" or "-?": action = SetupAction.Help; break;
-                case { } argument when (!argument.StartsWith(value: '-') && (action == SetupAction.Report) && (output is null)): output = Path.GetFullPath(path: argument); break;
+                case "--check" when ((action == SetupAction.Install) && (source is null)): action = SetupAction.Check; break;
+                case "--uninstall" when (action == SetupAction.Install): action = SetupAction.Uninstall; break;
+                case "--report" when (action == SetupAction.Install): action = SetupAction.Report; break;
+                case "--help" or "-h" or "-?" when (action == SetupAction.Install): action = SetupAction.Help; break;
+                case { } argument when (!argument.StartsWith(value: '-') && (action is SetupAction.Report or SetupAction.Check) && (output is null)): output = Path.GetFullPath(path: argument); break;
                 case { } argument when (!argument.StartsWith(value: '-') && (action == SetupAction.Install) && (source is null)): source = argument; break;
                 case { } argument: throw new ArgumentException(message: $"'{argument}' is not an argument this installer takes.");
             }
@@ -133,7 +137,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
             pin = parsed;
         }
         if (!InstallLayout.IsPlainName(name: start)) { throw new ArgumentException(message: $"--start '{start}' is not an executable name."); }
-        return new SetupArguments(Action: action, App: app, Channel: channel, Data: data, InstallRoot: root, Output: output, Plays: (!noStart && (to is null) && (data is null) && shortcuts), Release: pin, ReleaseSize: size, Shortcuts: shortcuts,
+        return new SetupArguments(Action: action, App: app, Channel: channel, Data: data, InstallRoot: root, Output: output, Plays: ((action == SetupAction.Install) && !noStart && (to is null) && (data is null) && shortcuts), Release: pin, ReleaseSize: size, Shortcuts: shortcuts,
             Source: source, Start: start, Test: test, Trust: trust, Window: window);
     }
 }

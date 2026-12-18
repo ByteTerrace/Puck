@@ -34,6 +34,10 @@ description: >-
 - **Steam's variables do not say whether Steam Input is on:** They are the same either way and list controllers that are not plugged in. Trust the virtual pads, Steam's listing and `localconfig.vdf`.
 - **Deck ownership is Linux-only:** `Win32HidDeviceSource` leaves the built-in Deck alone. Windows has no Steam ownership rule for that controller and gives its HID parsers unrestricted writes.
 
+The installed [Setup check](../../../src/Puck.Launcher.Setup/README.md#checking-the-installed-release)
+uses an embedded world with private controls. The Linux suite compiles the same `UinputPad` driver.
+Keep the device name visible through the kernel and check movement and camera rotation separately.
+
 ## Verify
 
 Inspect live channels with `world.affordances` and active binding pages with `player.bindings`. When modifying mode switches or gestures, script the same action across a mode boundary and test competing tap/hold patterns in one consumption group.

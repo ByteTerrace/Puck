@@ -33,6 +33,7 @@ var configuration = SetupInstall.Configure(channel: channel, data: arguments.Dat
 var name = ((pinned?.Test ?? arguments.Test) ? $"Puck ({channel}, a test)" : (string.Equals(a: channel, b: OfficialRelease.Current.Channel, comparisonType: StringComparison.OrdinalIgnoreCase) ? "Puck" : $"Puck ({channel})"));
 try {
     return (arguments.Action switch {
+        SetupAction.Check => await InstalledCheck.RunAsync(arguments: arguments),
         SetupAction.Report => Report(),
         SetupAction.Uninstall => Uninstall(),
         _ => await InstallAsync(),
