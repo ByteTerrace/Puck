@@ -191,13 +191,26 @@ public static class Linker {
 
     /// <summary>The stub's image for the executable writers (bootstrap/Executables): the sections and what they patch.</summary>
     public static ExecutableImage Executable(MachineCode code, ExecutablePlatform platform) {
+        // Names are module-local. Slots belong to the loader, which sees one library/symbol pair
+        // on Windows (case-insensitive DLL), and a versioned symbol on Linux.
+        var imports = new List<ExecutableImport>();
+        var offsets = new Dictionary<ExecutableImport, uint>();
+        var slots = new Dictionary<string, uint>(StringComparer.Ordinal);
+        foreach (var e in code.Imports) {
+            var import = new ExecutableImport(e.Library, e.Symbol, e.Version);
+            var key = platform == ExecutablePlatform.Windows ? new ExecutableImport(e.Library.ToLowerInvariant(), e.Symbol) : import;
+            if (offsets.TryAdd(key, (uint)imports.Count * 8)) {
+                imports.Add(import);
+            }
+            slots.Add(e.Name, offsets[key]);
+        }
         var fixups = code.Fixups.Select(x => x.Target.Kind switch {
             SymbolKind.Table => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.ReadOnly, (uint)code.TableOffsets[x.Target.Name]),
-            SymbolKind.Import => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Import, 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name)),
+            SymbolKind.Import => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Import, slots[x.Target.Name]),
             _ => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, 64 * (uint)code.Cells.ToList().IndexOf(x.Target.Name)),
         }).ToList();
         return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
-            [.. code.Imports.Select(e => new ExecutableImport(e.Library, e.Symbol, e.Version))], fixups, (uint)code.Function(Thunks.ProcessStart).Offset,
+            imports, fixups, (uint)code.Function(Thunks.ProcessStart).Offset,
             [.. code.Functions.Where(f => f.Unwind is not null).Select(f => new UnwindEntry((uint)f.Offset, (uint)(f.Offset + f.Size), f.Unwind))],
             Symbols: [.. code.Functions.Select(f => new ExecutableSymbol(f.Name.Replace(' ', ':'), (uint)f.Offset, (uint)f.Size,
                 f.Name == Thunks.ProcessStart ? FrameKind.Entry : f.Unwind is null ? FrameKind.Leaf : FrameKind.Rbp, f.Name == Thunks.ProcessStart || f.Unwind is null ? null : [.. f.Epilogues.Select(e => (uint)e)]))]);
