@@ -357,18 +357,23 @@ public sealed class HostWaitScreen {
 
                 for (var x = Math.Max(val1: 0, val2: ((int)MathF.Floor(x: left))); (x < Math.Min(val1: m_canvas.Width, val2: ((int)MathF.Ceiling(x: right)))); x++) {
                     var u = ((cell.Left + (((x + 0.5f) - left) / (right - left) * cellWidth)) - 0.5f);
-                    var distance = Sample(height: image.Height, rgba: rgba, u: u, v: v, width: image.Width);
+                    var distance = Sample(cell: cell, rgba: rgba, u: u, v: v, width: image.Width);
 
                     m_canvas.Blend(color: color, coverage: MtsdfSampling.ComputeCoverage(screenPixelRange: range, signedDistance: distance), x: x, y: y);
                 }
             }
         }
-        // The median of the three distance channels, sampled bilinearly at a texel position, clamped to the image.
-        private static float Sample(ReadOnlySpan<byte> rgba, int width, int height, float u, float v) {
-            var x0 = Math.Clamp(value: ((int)MathF.Floor(x: u)), min: 0, max: (width - 1));
-            var y0 = Math.Clamp(value: ((int)MathF.Floor(x: v)), min: 0, max: (height - 1));
-            var x1 = Math.Min(val1: (x0 + 1), val2: (width - 1));
-            var y1 = Math.Min(val1: (y0 + 1), val2: (height - 1));
+        // The median of the three distance channels, sampled bilinearly at a texel position, clamped to the glyph's own
+        // cell so its neighbour's texels never bleed into it.
+        private static float Sample(ReadOnlySpan<byte> rgba, int width, FontAtlasBounds cell, float u, float v) {
+            var firstColumn = ((int)cell.Left);
+            var firstRow = ((int)cell.Top);
+            var lastColumn = (((int)cell.Right) - 1);
+            var lastRow = (((int)cell.Bottom) - 1);
+            var x0 = Math.Clamp(value: ((int)MathF.Floor(x: u)), min: firstColumn, max: lastColumn);
+            var y0 = Math.Clamp(value: ((int)MathF.Floor(x: v)), min: firstRow, max: lastRow);
+            var x1 = Math.Min(val1: (x0 + 1), val2: lastColumn);
+            var y1 = Math.Min(val1: (y0 + 1), val2: lastRow);
             var fx = Math.Clamp(value: (u - MathF.Floor(x: u)), min: 0f, max: 1f);
             var fy = Math.Clamp(value: (v - MathF.Floor(x: v)), min: 0f, max: 1f);
             Span<float> channels = stackalloc float[3];
