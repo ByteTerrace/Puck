@@ -2,6 +2,7 @@
 
     <!-- The channel tool (P3): spec/channel.md over HTTP/1.1 on sockets, and the store, on developer machines only. -->
     <PropertyGroup>
+        <OutputType>Exe</OutputType>
         <RootNamespace>Puck.Channel</RootNamespace>
         <AssemblyName>puck-channel</AssemblyName>
     </PropertyGroup>
