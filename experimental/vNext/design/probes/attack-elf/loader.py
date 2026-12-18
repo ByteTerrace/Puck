@@ -63,7 +63,7 @@ check()
 op('8b05','n')
 op('85c0')
 op('0f84','bad')
-op('488b3d','thread')
+op('488d3d','thread')  # pthread_create takes the address of the output pthread_t
 op('31f6')
 op('488d15','worker')
 op('488d0d','ctx')
