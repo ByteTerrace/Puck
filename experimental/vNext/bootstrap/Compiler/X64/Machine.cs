@@ -81,7 +81,7 @@ public sealed class MachineFunction(string name) {
     public List<Operation> Operations { get; } = [];
     /// <summary>Whether each virtual register holds an f32 (an xmm) or anything else (a general register).</summary>
     public List<bool> IsFloat { get; } = [];
-    /// <summary>Each buffer's bytes; <see cref="Operation.Number"/> indexes it.</summary>
+    /// <summary>The whole 16s each buffer takes, which the frame reserves and the fill writes; <see cref="Operation.Number"/> indexes it.</summary>
     public List<int> Buffers { get; } = [];
     /// <summary>The 8-byte slots the calls it makes need below the frame.</summary>
     public int OutgoingSlots { get; set; }
@@ -307,7 +307,7 @@ public sealed class Selector {
                 break;
             }
             case Pir.Stack s:
-                made.Buffers.Add(s.Bytes);
+                made.Buffers.Add((s.Bytes + 15) / 16 * 16);
                 Add(new Operation(Code.Buffer, [Define(s.Result)[0].Register], []) { Number = made.Buffers.Count - 1 });
                 break;
             case Pir.Call c:
