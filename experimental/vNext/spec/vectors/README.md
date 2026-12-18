@@ -46,12 +46,11 @@ at the top of the file.
 | `report/` | text | `input.md` §6 | `report/<case>` |
 | `release/` | text | `release.md`, `channel.md` §5 | `release/<case>`, `release/accept`, `release/selector` |
 | `channel/` | bytes (CRLF) | `channel.md` | `channel/<case>` |
-| `ed25519/` | table | `release.md` (RFC 8032) | `ed25519/rfc8032` (§7.1's vectors and refusals), `ed25519/openssl` (cases signed by OpenSSL) |
 | `ml-dsa-87/` | table | `release.md` (FIPS 204) | `ml-dsa-87/fips204` (NIST's ACVP cases through .NET's MLDsa) |
 | `slh-dsa-sha2-128s/` | table | `release.md` (FIPS 205) | `slh-dsa-sha2-128s/fips205` (NIST's ACVP cases), `slh-dsa-sha2-128s/openssl` (keys and signatures by OpenSSL 3.5) |
 
-Release texts (manifests, certificates, build associations) carry real signatures by the test keys (`release.md`,
-Vectors), checked by `release/signatures`. Reports and signing inputs (leases, prepares) carry placeholder
+Release texts carry real signatures by the test keys (`release.md`, Vectors): certificates by the SLH-DSA-SHA2-128s
+root, manifests and build associations by the ML-DSA-87 signer, checked by `release/signatures`. Reports and signing inputs (leases, prepares) carry placeholder
 signatures of zeros: their signers are node keys, and no vector holds one.
 
 `bootstrap/Pir/fixtures` holds PIR text (`pir.md` §7): laws `pir/<fixture>`, `pir/refuse-<fixture>`, `pir/tick-runs`.

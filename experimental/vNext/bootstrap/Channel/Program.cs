@@ -1,7 +1,6 @@
 using System.Globalization;
 using System.Net;
 using System.Net.Sockets;
-using System.Security.Cryptography;
 using System.Text;
 using Puck.Crypto;
 using Puck.Formats;
@@ -13,10 +12,12 @@ public static class Program {
     const string Usage = """
         puck-channel serve <store directory> <root public key, 64 hex> [<address:port>, default 127.0.0.1:7311]
             serves the store's channels until Ctrl+C; heads are accepted only if they verify under the root
+        puck-channel root <secret file>
+            makes the owner's SLH-DSA-SHA2-128s root secret in the file if it has none, and prints its public key
         puck-channel key <secret file>
-            makes a signing secret in the file if it has none, and prints its public key
-        puck-channel certify <root secret file> <signer public key, 64 hex> <channel>[,<channel>...] <not-after, Unix seconds>
-            prints a signer certificate (spec/release.md §2) signed by the root
+            makes this machine's ML-DSA-87 signing seed in the file if it has none, and prints its public key
+        puck-channel certify <root secret file> <signer public key file> <channel>[,<channel>...] <not-after, Unix seconds>
+            prints a signer certificate (spec/release.md §2) for the key printed by 'key', signed by the root
         puck-channel publish <host:port> <channel> <secret file> <certificate file> <product>...
             publishes the next release: each product is stub:<platform>=<file>, node:<platform>=<file>,
             world:<family>=<file> or object=<file>; prints the new head's sequence and name
@@ -27,6 +28,7 @@ public static class Program {
             return args switch {
                 ["serve", var dir, var rootKey] => await Serve(dir, rootKey, "127.0.0.1:7311"),
                 ["serve", var dir, var rootKey, var at] => await Serve(dir, rootKey, at),
+                ["root", var file] => Root(file),
                 ["key", var file] => Key(file),
                 ["certify", var rootSecret, var key, var channels, var notAfter] => Certify(rootSecret, key, channels, notAfter),
                 ["publish", var server, var channel, var secret, var certificate, .. var products] when products.Length > 0 =>
@@ -55,18 +57,27 @@ public static class Program {
         return 0;
     }
 
-    static int Key(string file) {
+    static int Root(string file) {
         if (!File.Exists(file)) {
-            File.WriteAllBytes(file, RandomNumberGenerator.GetBytes(Ed25519.SecretSize));
+            File.WriteAllBytes(file, SlhDsaSha2128s.GenerateKey().Secret);
         }
-        Console.WriteLine(Signatures.PublicKey(Secret(file)));
+        Console.WriteLine(Signatures.RootKey(Secret(file, SlhDsaSha2128s.SecretKeySize)));
         return 0;
     }
 
-    static int Certify(string rootSecret, string key, string channels, string notAfter) {
-        var secret = Secret(rootSecret);
-        var unsigned = new Certificate(Digest.Parse(key, "REL03", "signer public key"), channels.Split(','), Lines(notAfter), Signatures.PublicKey(secret), new string('0', 128));
-        Console.Write(Certificate.Parse(Signatures.Sign(unsigned, secret).Text).Text);
+    static int Key(string file) {
+        if (!File.Exists(file)) {
+            File.WriteAllBytes(file, MlDsa87.NewSeed());
+        }
+        Console.WriteLine(Signatures.SignerKey(Secret(file, MlDsa87.SeedSize)));
+        return 0;
+    }
+
+    static int Certify(string rootSecret, string keyFile, string channels, string notAfter) {
+        var secret = Secret(rootSecret, SlhDsaSha2128s.SecretKeySize);
+        var key = File.ReadAllText(keyFile, Encoding.ASCII).Trim();
+        var unsigned = new Certificate(key, channels.Split(','), Lines(notAfter), Signatures.RootKey(secret), Schemes.Unsigned(Schemes.RootSignatureBytes));
+        Console.Write(Certificate.Parse(Signatures.Sign(Certificate.Parse(unsigned.Text), secret).Text).Text);
         return 0;
     }
 
@@ -92,14 +103,14 @@ public static class Program {
             }
         }
         await using var client = new ChannelClient(host, port);
-        var m = await new Publisher(client, channel, certificate, Secret(secretFile)).PublishAsync(new Release(stubs, nodes, worlds, objects));
+        var m = await new Publisher(client, channel, certificate, Secret(secretFile, MlDsa87.SeedSize)).PublishAsync(new Release(stubs, nodes, worlds, objects));
         Console.WriteLine($"channel {channel} head {m.Sequence} {m.Name}");
         return 0;
     }
 
-    static byte[] Secret(string file) {
+    static byte[] Secret(string file, int size) {
         var secret = File.ReadAllBytes(file);
-        return secret.Length == Ed25519.SecretSize ? secret : throw new ArgumentException($"{file} holds {secret.Length} bytes, not a {Ed25519.SecretSize}-byte secret");
+        return secret.Length == size ? secret : throw new ArgumentException($"{file} holds {secret.Length} bytes, not a {size}-byte secret");
     }
 
     static ulong Lines(string number) => ulong.Parse(number, NumberStyles.None, CultureInfo.InvariantCulture);

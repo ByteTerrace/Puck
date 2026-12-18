@@ -1,7 +1,7 @@
-meaning: a signer certificate for channels main and test until 2028-01-01: the test signer's key, signed by the test root
+meaning: a signer certificate for channels main and test until 2028-01-01: the test signer's ML-DSA-87 key, signed by the test root (SLH-DSA-SHA2-128s)
 expect: accept
-sha256: 5d4f633467e232008e604bc7c0986b7ae32feda80649c2e853b2c9797f917717
+sha256: ebc5c86bc9f9f7135958a8e9a9e244f24b867da1a797b174dc39bd7ce277ae4b
 in.kind: certificate
 channels: main,test
-signing-input-length: 191
-signing-input-sha256: 32e985ccfcae74147ea3f5b4f741e96f0f09f7f800fdacb26ae87323c8d87f3c
+signing-input-length: 5339
+signing-input-sha256: d53c15d694b0619cff95d1a9d3566d2dfbd779feef5c05fb0872adf84a385b79

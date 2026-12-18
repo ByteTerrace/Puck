@@ -2,7 +2,6 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
-using Puck.Crypto;
 
 // Sizes and times (median and max of 20 after 3 warm-ups) over a 4 KiB message, the size of a manifest.
 var message = new byte[4096];
@@ -44,10 +43,6 @@ foreach (var a in new[] { SlhDsaAlgorithm.SlhDsaSha2_128f, SlhDsaAlgorithm.SlhDs
     var verify = Time(() => Check(key.VerifyData(message, signature)));
     Console.WriteLine($"{a.Name}: {sizes}; keygen {T(keygen)}; sign {T(sign)}; verify {T(verify)}");
 }
-var secret = SHA256.HashData("puck.p3.probe"u8);
-var ed = Ed25519.Sign(secret, message);
-var edPublic = Ed25519.PublicKey(secret);
-Console.WriteLine($"Ed25519 (Puck's C#, BigInteger, for scale): pk 32 B, sk 32 B, sig 64 B; keygen {T(Time(() => Ed25519.PublicKey(secret)))}; sign {T(Time(() => Ed25519.Sign(secret, message)))}; verify {T(Time(() => Check(Ed25519.Verify(edPublic, message, ed))))}");
 
 static (double Median, double Max) Time(Action action) {
     for (var i = 0; i < 3; i++) {

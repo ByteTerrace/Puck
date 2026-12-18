@@ -1,0 +1,4 @@
+meaning: a manifest signed with a scheme v1 does not use there
+defect: a manifest signed with a scheme v1 does not use there
+expect: refuse REL18
+in.kind: manifest

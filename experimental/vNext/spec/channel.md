@@ -11,7 +11,8 @@ vectors use are `bootstrap/Formats/Http.cs`.
 ## 1. Messages
 
 - `HTTP/1.1` only. Every request carries `Host`. A request with a body carries `Content-Length`; `Transfer-Encoding` is
-  refused with 501. Every response carries `Content-Length` (never chunked). Header names are case-insensitive; the
+  refused with 501. Every response carries `Content-Length` (never chunked), except 204 and 304, which carry none
+  (RFC 9110 §8.6). Header names are case-insensitive; the
   vectors write them as below. Connections are persistent (`keep-alive`).
 - The header block is at most 8 KiB (431 otherwise). Paths use lowercase hex for hashes; anything else is 404.
 - A wrong method gets 405 with `Allow`. Bodies of texts (manifests, certificates, reports, build associations) are
@@ -63,7 +64,7 @@ image <hash> <size>
 interface <hash> <size>
 shader <hash> <size>              zero or more, sorted by hash
 signer <hash>                     a certificate (spec/release.md §2)
-signature <128 hex>               Ed25519 by its key over every byte above this line
+signature ml-dsa-87 <9254 hex>    ML-DSA-87 by its key over every byte above this line
 ```
 
 A node accepts an association only from a certificate its root allows for the association's channel (`REL11`–`REL13`),

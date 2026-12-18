@@ -24,6 +24,9 @@ slh-dsa-sha2-192f: sig 35664 B, spki 66 B; keygen 2.476 ms median, 2.655 ms max;
 slh-dsa-sha2-256s: sig 29792 B, spki 82 B; keygen 103.8 ms median, 104.3 ms max; sign 1288.9 ms median, 1304.7 ms max; verify 1.728 ms median, 1.822 ms max
 ```
 
+The Ed25519 line was Puck's own C# Ed25519, measured for scale before the lead's move to post-quantum signatures removed
+it (and its line from Program.cs).
+
 ## What it shows
 
 - **Measured:** .NET 11 on Windows supports ML-DSA (through Windows CNG) and not SLH-DSA: `SlhDsa.IsSupported` is false,

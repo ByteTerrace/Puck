@@ -144,7 +144,7 @@ public static class PeLaws {
     [Law("pe/run-hello")]
     public static void RunHello() {
         if (!OperatingSystem.IsWindows()) {
-            return;  // a Windows executable; the Linux laws run the ELF writer's image instead
+            throw new LawFailure("not run: a Windows executable runs only on Windows; the ELF writer's laws run its image on Linux");
         }
         var (exit, output) = Run(Emit("run"));
         Assert.Equal(0, exit, $"hello's exit code (2 WriteFile, 3-4 its function entry, 5 LoadLibraryW, 6 GetProcAddress, 7 vkEnumerateInstanceVersion, 8 the second WriteFile); output '{output}'");
@@ -160,7 +160,7 @@ public static class PeLaws {
     [Law("pe/defender")]
     public static void Defender() {
         if (!OperatingSystem.IsWindows()) {
-            return;
+            throw new LawFailure("not run: Windows Defender exists only on Windows");
         }
         var started = DateTime.Now.AddSeconds(-1);
         var path = Emit("defender");

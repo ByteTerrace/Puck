@@ -190,7 +190,7 @@ public static class ChannelLaws {
             await client.SendAsync("PUT", $"/o/{Digest.Of(bytes)}", [Octet], bytes);
         }
         var key = Digest.Of(Ascii("a build_key"));
-        var unsigned = new BuildAssociation("test", key, new Product(Digest.Of(Ascii("an image")), 8), new Product(Digest.Of(Ascii("an interface")), 12), Seq<Product>.Empty, Releases.Cert.Name, new string('0', 128));
+        var unsigned = new BuildAssociation("test", key, new Product(Digest.Of(Ascii("an image")), 8), new Product(Digest.Of(Ascii("an interface")), 12), Seq<Product>.Empty, Releases.Cert.Name, Schemes.Unsigned(Schemes.SignerSignatureBytes));
         var b = Signatures.Sign(unsigned, Releases.Cert, Releases.SignerSecret);
         Assert.Equal(404, (await client.SendAsync("GET", $"/d/{key}")).Status, "no association yet");
         Assert.Equal(428, (await client.SendAsync("PUT", $"/d/{key}", [Plain], Ascii(b.Text))).Status, "publishing needs If-None-Match: *");

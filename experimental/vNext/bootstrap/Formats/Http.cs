@@ -109,7 +109,7 @@ public static partial class ChannelRoute {
     }
 }
 
-/// <summary>A build association (spec/channel.md §5). Its signature is P3's to check.</summary>
+/// <summary>A build association (spec/channel.md §5), signed by an ML-DSA-87 signer; bootstrap/Crypto checks it.</summary>
 public sealed record BuildAssociation(string Channel, Digest Key, Product Image, Product Interface, Seq<Product> Shaders, Digest Signer, string Signature) {
     public string SigningInput {
         get {
@@ -121,7 +121,7 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
         }
     }
 
-    public string Text => SigningInput + $"signature {Signature}\n";
+    public string Text => SigningInput + $"signature {Schemes.Signer} {Signature}\n";
 
     public static BuildAssociation Parse(string text) {
         var c = new Lines.Cursor(Lines.Split(text, "build association"), "build association");
@@ -138,7 +138,7 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
         }
         Lines.Sorted(shaders.Select(s => s.Hash.ToString()), "shader");
         var b = new BuildAssociation(channel, key, new Product(Lines.Hash(image[0]), Lines.Number(image[1])), new Product(Lines.Hash(iface[0]), Lines.Number(iface[1])),
-            shaders.ToArray(), Lines.Hash(c.Take("signer", 1)[0]), Lines.Signature(c.Take("signature", 1)[0]));
+            shaders.ToArray(), Lines.Hash(c.Take("signer", 1)[0]), Lines.Keyed(c.Take("signature", 2), Schemes.Signer, Schemes.SignerSignatureBytes, "the build association's signature"));
         c.End();
         Require.That(b.Text == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");
         return b;
