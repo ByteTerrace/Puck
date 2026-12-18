@@ -5419,13 +5419,13 @@ passes it names.
 | `member-spacing` | blank-line grouping between type members; a field's kind is its storage class (const / static readonly / static / readonly / mutable), and initializer-coupled fields/properties share one kind, so each storage class and the coupled block is one blank-line-delimited unit. |
 | `member-order` | a const block or uncoupled property block (same kind + scope) sorted by name; non-const fields and initializer-coupled properties are never reordered, and layout-sensitive/attributed, partial, or directive-bearing types stay as written. |
 | `null-pattern` | compiler-resolved `== null` / `!= null` → `is null` / `is not null`; pointer, dynamic/error-bound, and user-defined equality comparisons stay unchanged. |
-| `string-merge` | `+` of two string/interpolated literals → one literal (`"a" + $"b{x}"` → `(string)$"ab{x}"`), so message text is searchable contiguously. The explicit cast preserves the concatenation's string type and overload binding. A seam carrying a comment, a verbatim/raw interpolated operand, and any non-literal operand are left alone. |
+| `string-merge` | Joins adjacent plain string literals (`"a" + "b"` → `"ab"`) when no comment separates them. Interpolations stay intact because C# can convert an entire sum of interpolations to a handler. |
 | `paren-clarity` | explicit precedence parens (`((0 == a) \|\| (0 == b))`), casts included (`((uint)sets.Length)`—bare only under checked/unchecked and as a ternary branch). |
 | `init-order` | object-initializer members alphabetized when every right-hand value is syntactically reorder-safe. Setter invocation order still changes; use only where those setters are order-independent (auto-properties and fields satisfy that boundary). |
 | `trailing-comma` | trailing comma on a multi-line initializer's last element; a `{ key, value }` element initializer, which admits none, is left as written. |
 | `decl-spacing` | one blank line between a local-declaration run and the next statement. |
 | `literal-var` | `uint x = 0;` → `var x = 0U;` for suffix-bearing primitives. |
-| `named-args` | call arguments named and alphabetized (semantic). |
+| `named-args` | call arguments named and, where order permits, alphabetized (semantic). |
 | `puck` | every `.puck` source parsed and printed back (see above). |
 
 Required braces are `.editorconfig`'s job (`IDE0011`, `csharp_prefer_braces`),
@@ -5474,9 +5474,14 @@ unparseable source, or a tool failure.
   call before emitting it and drops the rewrite unless it still resolves to the
   same method. A call whose arguments or receiver do not resolve reports
   candidates rather than a chosen method, and candidates are never named from.
-- **Evaluation-order rewriters are conservative, not omniscient.** `named-args`
-  uses the semantic model and declines calls whose moved arguments contain calls,
-  mutations, indexers, construction, awaits, or property getters. `init-order`
+- **Naming and ordering are separate decisions.** `named-args` keeps the written
+  order in expression trees (including query lambdas) and for parameters with
+  `InterpolatedStringHandlerArgument` or `DynamicallyAccessedMembers`. A handler
+  needs its inputs before its interpolation. Expression trees require names in
+  parameter order. Trim analysis also depends on argument positions.
+  Calls with declarations, throws, nested calls, mutations, indexers, construction,
+  awaits, or property getters in their arguments get names in place so that later
+  arguments can depend on earlier ones. `init-order`
   has no semantic model: it applies the syntactic value guard but cannot inspect
   setter bodies, so initializer setters must be order-independent.
 - **The semantic passes need the project built, in the configuration they are
@@ -5494,6 +5499,12 @@ unparseable source, or a tool failure.
   touch its types bind. Alongside the closure the passes read the generated
   global-usings file and any emitted generator output from that configuration's
   `obj/`.
+
+  The build task also compiles shared helpers against classic framework
+  facades. Its `PuckBuildTaskInputs` target supplies the formatter with the
+  same source files and references that MSBuild passes to Csc. That binding
+  takes precedence over a project linking the same helper, even when both
+  appear in the selection.
 
   A project is reported as **not checked**, by name, in every mode — marking
   the summary incomplete and exiting 1 unless `--allow-unchecked` is passed —
