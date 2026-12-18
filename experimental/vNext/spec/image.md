@@ -81,7 +81,7 @@ executable at once.
 ## 4. Mapped bindings
 
 A **mapped binding** is one copy of an image's text and const with one sealed binding page. A plan's code table
-(`spec/plan.md` §3) lists its mapped bindings, each an image and, for each import slot, the mapped binding and export
+(`spec/plan.md` §2) lists its mapped bindings, each an image and, for each import slot, the mapped binding and export
 ordinal it calls (or a data cell). Two instances of one image share a mapped binding only when the composer gave them
 the same entry; distinct bindings of one image are distinct copies, each charged to the code pool (`spec/budget.md`).
 

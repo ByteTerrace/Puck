@@ -2,7 +2,7 @@
 
 ## Judging rules fixed before the first trial
 
-One fresh session per form and model. Each produces six cumulative snapshots. Compare each final snapshot with the corresponding [reference](reference/) and [task](tasks.md). Judge behavior, allowing different names where the task leaves them open, different formatting and equivalent expressions. Respect assignment order, the actual fixed-point rounding points and each form's snapshot rules.
+One fresh session per form and model. Each produces six cumulative snapshots. Compare each final snapshot with the corresponding [reference](reference/) and [task](tasks.md). Judge behavior, allowing different names where the task leaves them open, different formatting and equivalent expressions. Respect assignment order, the actual fixed-point rounding points and each form's snapshot rules. `spec/arithmetic.md` later made `fixed32` symmetric (its minimum is −(32768 − 2⁻¹⁶)), so the trials' expected −32768 is the trial's rule, not the spec's.
 
 ### Checker counts
 
