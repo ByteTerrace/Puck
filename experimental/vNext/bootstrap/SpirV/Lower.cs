@@ -119,8 +119,6 @@ sealed class Lowering {
                 var t = b.Result.Type;
                 var e = t.Element;
                 Require.That(b.Mode != Mode.Sat, "PIR11", $"{where}: {b.Result} = {b.Op.ToString().ToLowerInvariant()}.sat has no GPU lowering in v1; prove the result in range and write it plain, or .wrap");
-                // A pure helper may use signed remainder on the CPU. Inlining it here cannot change its sign semantics.
-                Require.That(b.Op != Arith.Rem || !e.IsSigned, "PIR11", $"{where}: {b.Result} uses signed rem in GPU code; prove the operands non-negative and use u32");
                 if (b.Op is Arith.Div or Arith.Rem && e.IsInt) {
                     ProvedDivisor(y, e, b.Op, where, b.Result);
                 }
@@ -133,7 +131,7 @@ sealed class Lowering {
                     Arith.Sub => Emit(t, e.IsFloat ? Ops.FSub : Ops.ISub, x, y),
                     Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
                     Arith.Div => Emit(t, e.IsFloat ? Ops.FDiv : e.IsSigned ? Ops.SDiv : Ops.UDiv, x, y),
-                    Arith.Rem => Emit(t, Ops.UMod, x, y),
+                    Arith.Rem when e.Kind == Kind.U32 => Emit(t, Ops.UMod, x, y),
                     Arith.Min => Ext(t, e.IsFloat ? Glsl450.FMin : e.IsSigned ? Glsl450.SMin : Glsl450.UMin, x, y),
                     Arith.Max => Ext(t, e.IsFloat ? Glsl450.FMax : e.IsSigned ? Glsl450.SMax : Glsl450.UMax, x, y),
                     Arith.And => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalAnd : Ops.BitwiseAnd, x, y),

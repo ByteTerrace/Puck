@@ -24,14 +24,6 @@ https://shokado.org/). It costs the x86-64 back end nothing.
   of its region and in every region nested inside it. Nothing defined inside a region is visible outside it except
   through the `if`'s or `loop`'s results.
 
-The declaration starts with `module name`. Function headers put the effect after the results, then the optional
-stage and push block. For example, these are the two headers of `stripes.pir`.
-
-```
-fn @stripe(%limit: u32, %start: u32) -> (vec2<u32>) effect pure {
-fn @stripes(%pixel: vec4<f32> @frag_coord) -> (vec4<f32> @location(0)) effect gpu stage fragment {
-```
-
 ## 2. Types
 
 | Type | Meaning |
