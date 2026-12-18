@@ -127,8 +127,10 @@ public sealed class SdfMeshPathBakeSampledLawTests {
     [Fact]
     public void AReferenceRepublishedEveryFrameNeverStarvesItsGroupAndItsNewestPlanLands() {
         using var jobs = new JobPool(workers: new JobWorkers(requested: 1));
+        var account = SdfTestMemory.TraceAccount();
         using var run = new MeshBakeTestRun(new SdfMeshPathBake {
-            Library = new SdfMeshLibrary { Jobs = jobs },
+            HostAccount = account,
+            Library = new SdfMeshLibrary(account: account) { Jobs = jobs },
             PlannedTier = MeshBakeTestRun.PlannedTier,
             Residency = "flips",
         });
@@ -138,7 +140,6 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         var sampled = program.Sampled;
         var heights = Enumerable.Repeat(count: (Columns * Columns), element: 0.5f).ToArray();
         var frames = 0;
-        var landed = false;
         SdfMeshBakeBatch? dispatched = null;
 
         _ = run.Dresser.Dress(frame: Frame(program: program, sampled: sampled));
@@ -150,37 +151,43 @@ public sealed class SdfMeshPathBakeSampledLawTests {
             sampled = SdfSampledSet.Capture(program: program, previous: sampled);
             dispatched = Step(dispatched: dispatched, frame: Frame(program: program, sampled: sampled), run: run);
             frames++;
-            landed |= bake.TryLandedMesh(mesh: out _, selector: HeightSelector);
         }
 
-        // Consume the frame budget with the first stage still queued. No worker has
-        // had a turn yet, though the field has published a new reference every frame.
-        jobs.BeginPacerWait(deadline: WaitDeadline.At(timestamp: 0));
+        // A queued readback still counts as flying, not as a working group. Wait out
+        // this bake's jobs between frames, including the ones answering a dispatch.
+        bool Building() => (jobs.ReadScheduler().Unsettled > 0);
+
         try {
-            while (frames < 3999) { Flip(); }
-            Assert.True(condition: (jobs.ReadScheduler().Queued > 0), userMessage: bake.Describe());
+            // Force several successors to coalesce before the first readback can run.
+            jobs.BeginPacerWait(deadline: WaitDeadline.At(timestamp: 0));
+            try {
+                while (frames < 8) { Flip(); }
+                Assert.True(condition: (jobs.ReadScheduler().Queued > 0), userMessage: bake.Describe());
+                Assert.True(condition: (Count(bake: bake, name: "coalesced") > 0), userMessage: bake.DescribeResidency(radius: 1f));
+            } finally {
+                jobs.EndFrameLoop();
+            }
+            TestLiveness.Within(building: Building, frames: 512, reason: () => $"no mesh landed in {frames} frames of flips: {bake.Describe()} {bake.DescribeResidency(radius: 1f)}", step: () => {
+                if (bake.TryLandedMesh(mesh: out _, selector: HeightSelector)) { return true; }
+                Flip();
+                return false;
+            });
+            Assert.Equal(expected: 1L, actual: Count(bake: bake, name: "restarts"));
+
+            // The flips stop on a reference no bake has keyed yet: the bake settles on it.
+            heights[5] = 0f;
+            Assert.True(condition: field.Publish(heights: heights));
+            sampled = SdfSampledSet.Capture(program: program, previous: sampled);
+
+            var final = Frame(program: program, sampled: sampled);
+
+            TestLiveness.Within(building: Building, frames: 512, reason: () => bake.DescribeResidency(radius: 1f), step: () => {
+                dispatched = Step(dispatched: dispatched, frame: final, run: run);
+                return (!bake.Pending && (dispatched is null));
+            });
         } finally {
-            jobs.EndFrameLoop();
+            bake.Abandon(batch: dispatched);
         }
-        TestLiveness.Until(reason: () => $"no mesh landed in {frames} frames of flips: {bake.Describe()} {bake.DescribeResidency(radius: 1f)}", step: () => {
-            Assert.True(condition: (frames < 4000), userMessage: $"no mesh landed in {frames} frames of flips: {bake.DescribeResidency(radius: 1f)}");
-            Flip();
-            return (landed && (frames >= 8));
-        });
-        Assert.True(condition: (Count(bake: bake, name: "coalesced") > 0), userMessage: bake.DescribeResidency(radius: 1f));
-        Assert.Equal(expected: 1L, actual: Count(bake: bake, name: "restarts"));
-
-        // The flips stop on a reference no bake has keyed yet: the bake settles on it.
-        heights[5] = 0f;
-        Assert.True(condition: field.Publish(heights: heights));
-        sampled = SdfSampledSet.Capture(program: program, previous: sampled);
-
-        var final = Frame(program: program, sampled: sampled);
-
-        TestLiveness.Until(reason: () => bake.DescribeResidency(radius: 1f), step: () => {
-            dispatched = Step(dispatched: dispatched, frame: final, run: run);
-            return (!bake.Pending && (dispatched is null));
-        });
 
         var newest = SdfMeshBakeGroup.Plan(create: static (selector, dynamic) => new SdfMeshBakeGroup(dynamic: dynamic, selector: selector), farDistance: 100f, program: program, sampled: sampled.Baked, tier: MeshBakeTestRun.PlannedTier, transforms: [])
             .Single(predicate: static group => (group.Selector == HeightSelector));

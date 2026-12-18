@@ -29,36 +29,46 @@ public sealed partial class SdfPassResidencyLawTests {
         var eye = CameraSnapshot.LookAt(fieldOfViewRadians: 1f, position: Vector3.UnitX * 4f,
             target: Vector3.Zero, viewportHeight: Extent, viewportWidth: Extent);
         var other = frame with { Program = builder.Build(), Views = [frame.Views[0] with { Camera = eye }] };
-        SdfWorldResidency World(string name, Func<SdfFrame> read) => new(
+        using var library = new SdfMeshLibrary(account: SdfTestMemory.TraceAccount());
+        SdfWorldResidency World(string name, Func<SdfFrame> read, SdfMeshLibrary? meshes = null) => new(
             frameSource: new CapturingFrameSource(read), height: Extent, kernels: SdfTestPipelines.Kernels(),
-            name: name, pipelines: pipelines, width: Extent);
+            meshLibrary: meshes, name: name, pipelines: pipelines, width: Extent);
         using var jobs = new JobPool(workers: new JobWorkers(requested: 1));
-        using var source = World("source", () => frame);
+        using var source = World("source", () => frame, library);
         using var reader = World("reader", () => other);
-        source.MeshIrradiance.Jobs = jobs;
+        var volume = source.MeshIrradiance;
+
+        volume.Jobs = jobs;
         // No background unit can start after the pacer's deadline. Make the follower arrive
         // while the producer's first volume is still queued, even on an idle machine.
         jobs.BeginPacerWait(deadline: WaitDeadline.At(timestamp: 0));
         try {
             source.ProduceFirstFrame(in context);
             reader.ProduceFirstFrame(in context);
-            Assert.Same(source.MeshIrradiance, Measured(reader));
+            Assert.Same(volume, Measured(reader));
             source.ProduceFrame(in context);
-            Assert.True(source.MeshIrradiance.HostWorking);
+            Assert.True(volume.HostWorking);
+            Assert.True(volume.SettlingNow.HasFlag(SdfMeshSettling.VolumeAllocation));
         } finally {
             jobs.EndFrameLoop();
         }
-        var demand = LightDemand(source.MeshIrradiance);
+        // Staging installs the prepared volume and only then records its observers.
+        TestLiveness.Until(reason: volume.Describe, step: () => {
+            if (volume.HostWorking) { return false; }
+            source.ProduceFrame(in context);
+            return !volume.SettlingNow.HasFlag(SdfMeshSettling.VolumeAllocation);
+        });
+        var demand = LightDemand(volume);
         Assert.Equal(2, demand.RenderedCount);
         Assert.Equal(eye, demand.Observers[1].Camera);
         Assert.Equal(0, demand.Observers[1].View);
         other = other with { Views = [other.Views[0] with { CutRevision = 43 }] };
         reader.ProduceFrame(in context);
         source.ProduceFrame(in context);
-        Assert.Equal(43, LightDemand(source.MeshIrradiance).Observers[1].CutRevision);
+        Assert.Equal(43, LightDemand(volume).Observers[1].CutRevision);
         reader.Dispose();
         source.ProduceFrame(in context);
-        Assert.Equal(1, LightDemand(source.MeshIrradiance).RenderedCount);
+        Assert.Equal(1, LightDemand(volume).RenderedCount);
     }
 
     [Fact]
