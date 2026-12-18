@@ -117,7 +117,11 @@ Steam entries are created. Interrupt with Ctrl+C to request teardown.
   Gaming Mode, haptics, tilt and feel need hands-on testing.
 * **Sleep can suspend the whole machine.** Linux only requests it when it can arm a 30-second wake
   alarm and ask systemd without prompting. The check compares clocks including and excluding time
-  asleep and drives the same running player's sticks again. Windows has no automatic wake probe.
+  asleep and drives the same running player's sticks again. A suspend that systemd accepts but the
+  machine does not perform within 12 seconds is blocked, since it tests nothing about the game. The
+  wake alarm needs `CAP_WAKE_ALARM`, which an ordinary desktop user such as the Deck's lacks, so
+  there the row is blocked.
+  Windows has no automatic wake probe.
 
 ### Steam Deck review
 

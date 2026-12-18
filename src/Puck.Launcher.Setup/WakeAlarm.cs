@@ -45,6 +45,7 @@ internal static class WakeAlarm {
             if (elapsed > 1) { return (elapsed, "Resumed"); }
             await Task.Delay(cancellationToken: token, millisecondsDelay: 200);
         }
-        return (0, "Suspend returned without a measured sleep.");
+        // A request the system accepted but never carried out tested nothing about the game.
+        return (null, "systemd accepted the suspend, but the machine did not sleep within 12 s.");
     }
 }

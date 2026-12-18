@@ -48,7 +48,6 @@ public static class CheckInput {
         report.Record("resume", false, "The player did not complete the wake probe.");
         var (slept, reason) = await WakeAlarm.TrySleepAsync(token: token);
         if (slept is null) { report.Block(name: "resume", reason: reason); return; }
-        if (slept <= 0) { report.Record("resume", false, reason); return; }
         await DriveAsync(pad: pad, player: player, report: report, sleptSeconds: slept, transport: transport);
     }
 
