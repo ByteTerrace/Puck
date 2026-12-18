@@ -1,7 +1,9 @@
 // Probe for slice step 2 on Linux (spec/frame.md §1, §5, §6): a window opened through libxcb only (dlopen and
 // function pointers, as os.linux will), a VK_KHR_xcb_surface swapchain on RADV, FIFO, cleared with dynamic rendering
 // and synchronization2, presented with VK_KHR_present_id and waited with VK_KHR_present_wait. A platform thread owns
-// the window and its events; the frame thread only acquires, records, submits, presents and waits. Measures 600
+// the window and its events; the frame thread only acquires, records, submits, presents and waits; a worker builds
+// every swapchain after the first and destroys retired ones once their present fences (VK_EXT_swapchain_maintenance1)
+// have signalled, so nothing ever waits for the device to go idle. Measures 600
 // frames in four phases: as opened, after a resize, minimized, restored. Prints everything RESULTS.md reports.
 using System.Diagnostics;
 using System.Runtime.InteropServices;
@@ -75,7 +77,7 @@ unsafe {
     nint I(nint inst, string n) { var f = gipa(inst, U8(n)); return f != 0 ? f : throw new MissingMethodException(n); }
     void Check(int r, string what) { if (r != 0) throw new InvalidOperationException($"{what}: VkResult {r}"); }
 
-    var instanceExtensions = new[] { "VK_KHR_surface", "VK_KHR_xcb_surface" };
+    var instanceExtensions = new[] { "VK_KHR_surface", "VK_KHR_xcb_surface", "VK_KHR_get_surface_capabilities2", "VK_EXT_surface_maintenance1" };
     var app = New<AppInfo>(); app->ApiVersion = (1u << 22) | (3u << 12);
     var ici = New<InstanceInfo>(); ici->SType = 1; ici->App = app;
     var ie = (byte**)NativeMemory.AllocZeroed((nuint)(8 * instanceExtensions.Length)); keep.Add((nint)ie);
@@ -109,12 +111,13 @@ unsafe {
     var extBuf = new byte[en * 260];
     var available = new HashSet<string>();
     fixed (byte* eb = extBuf) { enumDevExt(pd, null, &en, eb); for (var i = 0; i < en; i++) available.Add(Marshal.PtrToStringUTF8((nint)(eb + 260 * i))!); }
-    var deviceExtensions = new[] { "VK_KHR_swapchain", "VK_KHR_present_id", "VK_KHR_present_wait" };
+    var deviceExtensions = new[] { "VK_KHR_swapchain", "VK_KHR_present_id2", "VK_KHR_present_wait2", "VK_EXT_swapchain_maintenance1" };
     Console.WriteLine($"device: {deviceName}; graphics+present family {family}; optional present ext: present_id2={available.Contains("VK_KHR_present_id2")} present_wait2={available.Contains("VK_KHR_present_wait2")} EXT_present_timing={available.Contains("VK_EXT_present_timing")} EXT_swapchain_maintenance1={available.Contains("VK_EXT_swapchain_maintenance1")} KHR_swapchain_maintenance1={available.Contains("VK_KHR_swapchain_maintenance1")}");
     var prio = New<float>(); *prio = 1;
     var qci = New<QueueInfo>(); qci->SType = 2; qci->Family = family; qci->Count = 1; qci->Priorities = prio;
-    var wait = New<Feature>(); wait->SType = 1000248000; wait->Enable = 1;                // present wait features
-    var pid = New<Feature>(); pid->SType = 1000294001; pid->Enable = 1; pid->Next = wait; // present id features
+    var maint = New<Feature>(); maint->SType = 1000275000; maint->Enable = 1;             // swapchain maintenance 1 features
+    var wait = New<Feature>(); wait->SType = 1000480001; wait->Enable = 1; wait->Next = maint;   // present wait 2 features
+    var pid = New<Feature>(); pid->SType = 1000479002; pid->Enable = 1; pid->Next = wait; // present id 2 features
     var v13 = New<Vulkan13Features>(); v13->SType = 53; v13->Synchronization2 = 1; v13->DynamicRendering = 1; v13->Next = pid;
     var de = (byte**)NativeMemory.AllocZeroed((nuint)(8 * deviceExtensions.Length)); keep.Add((nint)de);
     for (var i = 0; i < deviceExtensions.Length; i++) de[i] = U8(deviceExtensions[i]);
@@ -146,6 +149,7 @@ unsafe {
     getCaps(pd, surface, caps0);
     Console.WriteLine($"surface: formats [{string.Join(" ", Enumerable.Range(0, (int)fc).Select(i => $"{formats[2 * i]}/{formats[2 * i + 1]}"))}] chose {format}; present modes [{string.Join(" ", modes)}]; images min {caps0->MinImageCount} max {caps0->MaxImageCount}; current extent {caps0->CurrentW}x{caps0->CurrentH}; composite alpha 0x{caps0->CompositeAlpha:x}; usage 0x{caps0->Usage:x}");
 
+    var frame = 0;
     var createSwapchain = (delegate* unmanaged<nint, SwapchainInfo*, nint, ulong*, int>)D("vkCreateSwapchainKHR");
     var destroySwapchain = (delegate* unmanaged<nint, ulong, nint, void>)D("vkDestroySwapchainKHR");
     var getImages = (delegate* unmanaged<nint, ulong, uint*, ulong*, int>)D("vkGetSwapchainImagesKHR");
@@ -154,11 +158,13 @@ unsafe {
     var createSemaphore = (delegate* unmanaged<nint, SimpleInfo*, nint, ulong*, int>)D("vkCreateSemaphore");
     var destroySemaphore = (delegate* unmanaged<nint, ulong, nint, void>)D("vkDestroySemaphore");
     var createFence = (delegate* unmanaged<nint, SimpleInfo*, nint, ulong*, int>)D("vkCreateFence");
+    var destroyFence = (delegate* unmanaged<nint, ulong, nint, void>)D("vkDestroyFence");
+    var fenceStatus = (delegate* unmanaged<nint, ulong, int>)D("vkGetFenceStatus");
     var waitFences = (delegate* unmanaged<nint, uint, ulong*, uint, ulong, int>)D("vkWaitForFences");
     var resetFences = (delegate* unmanaged<nint, uint, ulong*, int>)D("vkResetFences");
     var acquire = (delegate* unmanaged<nint, ulong, ulong, ulong, ulong, uint*, int>)D("vkAcquireNextImageKHR");
     var present = (delegate* unmanaged<nint, PresentInfo*, int>)D("vkQueuePresentKHR");
-    var waitPresent = (delegate* unmanaged<nint, ulong, ulong, ulong, int>)D("vkWaitForPresentKHR");
+    var waitPresent2 = (delegate* unmanaged<nint, ulong, PresentWait2Info*, int>)D("vkWaitForPresent2KHR");
     var submit2 = (delegate* unmanaged<nint, uint, SubmitInfo2*, ulong, int>)D("vkQueueSubmit2");
     var barrier2 = (delegate* unmanaged<nint, Dependency*, void>)D("vkCmdPipelineBarrier2");
     var beginRendering = (delegate* unmanaged<nint, RenderingInfo*, void>)D("vkCmdBeginRendering");
@@ -169,84 +175,115 @@ unsafe {
     var deviceWaitIdle = (delegate* unmanaged<nint, int>)D("vkDeviceWaitIdle");
 
     // two frames in flight: per slot an acquire semaphore, a fence and a command buffer; per swapchain image the
-    // semaphore its present waits on (frame.md §1: one present wait semaphore per image)
-    const int Slots = 2;
+    // semaphore its present waits on (frame.md §1: one present wait semaphore per image); a pool of present fences
+    const int Slots = 2, PresentFences = 32;
     var pci = New<PoolInfo>(); pci->SType = 39; pci->Flags = 2; pci->Family = family;
     ulong pool;
     Check(((delegate* unmanaged<nint, PoolInfo*, nint, ulong*, int>)D("vkCreateCommandPool"))(dev, pci, 0, &pool), "vkCreateCommandPool");
     var cai = New<CommandAllocateInfo>(); cai->SType = 40; cai->Pool = pool; cai->Count = Slots;
-    var cmds = stackalloc nint[Slots];
-    Check(((delegate* unmanaged<nint, CommandAllocateInfo*, nint*, int>)D("vkAllocateCommandBuffers"))(dev, cai, cmds), "vkAllocateCommandBuffers");
-    var acquired = stackalloc ulong[Slots];
-    var fences = stackalloc ulong[Slots];
+    var cmds = new nint[Slots];
+    fixed (nint* c = cmds) Check(((delegate* unmanaged<nint, CommandAllocateInfo*, nint*, int>)D("vkAllocateCommandBuffers"))(dev, cai, c), "vkAllocateCommandBuffers");
+    var acquired = new ulong[Slots];
+    var fences = new ulong[Slots];
     var si = New<SimpleInfo>(); si->SType = 9;
     var fi = New<SimpleInfo>(); fi->SType = 8; fi->Flags = 1;   // signalled
-    for (var s = 0; s < Slots; s++) { createSemaphore(dev, si, 0, &acquired[s]); createFence(dev, fi, 0, &fences[s]); }
+    var fu = New<SimpleInfo>(); fu->SType = 8;                  // unsignalled, for presents
+    for (var s = 0; s < Slots; s++) { ulong a, f0; createSemaphore(dev, si, 0, &a); createFence(dev, fi, 0, &f0); acquired[s] = a; fences[s] = f0; }
+    var freeFences = new Stack<ulong>();
+    for (var i = 0; i < PresentFences; i++) { ulong pf; createFence(dev, fu, 0, &pf); freeFences.Push(pf); }
 
-    ulong swapchain = 0;
-    var images = new ulong[0];
-    var views = new ulong[0];
-    var presented = new ulong[0];
-    uint width = 0, height = 0, imageCount = 0;
-    var recreations = new List<string>();
-    var swapchainClock = new List<double>();
-    bool Build(string why) {
+    // a swapchain and what belongs to it; outstanding counts its presents whose fences have not signalled
+    var built = new List<string>();
+    var retirements = new List<string>();
+    Chain? Create(Chain? old, string why) {
         var caps = New<SurfaceCaps>();
         getCaps(pd, surface, caps);
-        if (caps->CurrentW == 0 || caps->CurrentH == 0) { recreations.Add($"{why}: surface extent 0x0, swapchain not rebuilt"); return false; }
+        if (caps->CurrentW == 0 || caps->CurrentH == 0) { lock (built) built.Add($"{why}: surface extent 0x0, not built"); return null; }
         var t0 = Stopwatch.GetTimestamp();
-        var old = swapchain;
         var count = caps->MinImageCount + 1;
         if (caps->MaxImageCount != 0 && count > caps->MaxImageCount) count = caps->MaxImageCount;
         var sci = New<SwapchainInfo>();
-        sci->SType = 1000001000; sci->Surface = surface; sci->MinImageCount = count; sci->Format = format; sci->ColorSpace = 0;
+        sci->SType = 1000001000; sci->Flags = (1u << 6) | (1u << 7); /* PRESENT_ID_2 | PRESENT_WAIT_2 */ sci->Surface = surface; sci->MinImageCount = count; sci->Format = format; sci->ColorSpace = 0;
         sci->Width = caps->CurrentW == uint.MaxValue ? 640 : caps->CurrentW; sci->Height = caps->CurrentH == uint.MaxValue ? 360 : caps->CurrentH;
         sci->ArrayLayers = 1; sci->Usage = 0x10; sci->PreTransform = caps->CurrentTransform;
         sci->CompositeAlpha = (caps->CompositeAlpha & 1) != 0 ? 1u : caps->CompositeAlpha & (uint)-(int)caps->CompositeAlpha;
-        sci->PresentMode = 2; sci->Clipped = 1; sci->Old = old;   // FIFO
+        sci->PresentMode = 2; sci->Clipped = 1; sci->Old = old?.Handle ?? 0;   // FIFO
         ulong sc;
         Check(createSwapchain(dev, sci, 0, &sc), "vkCreateSwapchainKHR");
-        if (old != 0) {
-            deviceWaitIdle(dev);
-            foreach (var v in views) destroyView(dev, v, 0);
-            foreach (var p in presented) destroySemaphore(dev, p, 0);
-            destroySwapchain(dev, old, 0);
-        }
-        swapchain = sc; width = sci->Width; height = sci->Height;
+        var tCreated = Stopwatch.GetTimestamp();
         uint ic = 0; getImages(dev, sc, &ic, null);
-        images = new ulong[ic];
+        var images = new ulong[ic];
         fixed (ulong* im = images) getImages(dev, sc, &ic, im);
-        imageCount = ic;
-        views = new ulong[ic]; presented = new ulong[ic];
+        var views = new ulong[ic];
+        var presented = new ulong[ic];
         for (var i = 0; i < ic; i++) {
             var vci = New<ViewInfo>(); vci->SType = 15; vci->Image = images[i]; vci->ViewType = 1; vci->Format = format; vci->Aspect = 1; vci->LevelCount = 1; vci->LayerCount = 1;
             ulong v; Check(createView(dev, vci, 0, &v), "vkCreateImageView"); views[i] = v;
             ulong p; createSemaphore(dev, si, 0, &p); presented[i] = p;
         }
-        var ms = (Stopwatch.GetTimestamp() - t0) * 1000.0 / Stopwatch.Frequency;
-        swapchainClock.Add(ms);
-        recreations.Add($"{why}: {width}x{height}, {ic} images (asked {count}), {ms:F2} ms");
-        return true;
+        var t1 = Stopwatch.GetTimestamp();
+        lock (built) built.Add($"{why}: {sci->Width}x{sci->Height}, {ic} images, vkCreateSwapchainKHR {Ms(t0, tCreated):F2} ms, with views and semaphores {Ms(t0, t1):F2} ms");
+        return new Chain(sc, sci->Width, sci->Height, images, views, presented);
     }
-    Build("initial");
+    void DestroyChain(Chain c) {
+        foreach (var v in c.Views) destroyView(dev, v, 0);
+        foreach (var p in c.Presented) destroySemaphore(dev, p, 0);
+        destroySwapchain(dev, c.Handle, 0);
+    }
+    var current = Create(null, "initial")!;
 
-    // ---- the platform thread: events, and the scripted resize, minimize and restore ----
-    var frame = 0;
+    // ---- the worker: builds on request while the frame thread keeps presenting; retires by present fences ----
+    // vkCreateSwapchainKHR needs oldSwapchain externally synchronized, so the frame thread hands the current swapchain
+    // over for the build (it waits for the worker in place of that frame's pacing wait) and switches at its next frame.
+    var rebuild = 0;                        // requested by the platform thread (resize) or the frame thread (SUBOPTIMAL)
+    var go = new SemaphoreSlim(0);
+    var built1 = new SemaphoreSlim(0);
+    Chain? pending = null;
+    var retired = new List<(Chain Chain, long At)>();
+    var quit = false;
+    var worker = new Thread(() => {
+        while (!Volatile.Read(ref quit)) {
+            if (go.Wait(2)) {
+                var c = Create(current, $"rebuild at frame {Volatile.Read(ref frame)}");
+                Volatile.Write(ref pending, c);
+                built1.Release();
+            }
+            lock (retired) {
+                for (var i = retired.Count - 1; i >= 0; i--) {
+                    if (retired[i].Chain.Outstanding == 0 && Volatile.Read(ref retired[i].Chain.Released) == 1) {
+                        DestroyChain(retired[i].Chain);
+                        retirements.Add($"{retired[i].Chain.Width}x{retired[i].Chain.Height} retired {Ms(retired[i].At, Stopwatch.GetTimestamp()):F1} ms after the switch");
+                        retired.RemoveAt(i);
+                    }
+                }
+            }
+        }
+    }) { Name = "swapchain worker", IsBackground = true };
+    worker.Start();
+
+    // ---- the platform thread: events, and the scripted resizes, minimize and restore ----
     var closed = false;
     var events = new List<string>();
     var phaseAt = new[] { 0, 200, 400, 500 };
     var phaseNames = new[] { "opened", "resized", "minimized", "restored" };
+    var resizes = new (int Frame, uint W, uint H)[] { (200, 960, 540), (250, 800, 450), (300, 1280, 720), (350, 960, 540) };
     var platform = new Thread(() => {
         var step = 0;
         var clock = Stopwatch.StartNew();
-        var size = stackalloc uint[2] { 960, 540 };
+        var size = stackalloc uint[2];
         var msg = stackalloc byte[32];
+        uint lastW = 640, lastH = 360;
         while (!Volatile.Read(ref closed)) {
             for (var e = pollEvent(conn); e != null; e = pollEvent(conn)) {
                 var type = e[0] & 0x7F;
                 var at = $"{clock.Elapsed.TotalMilliseconds:F0} ms, frame {Volatile.Read(ref frame)}";
                 switch (type) {
-                    case 22: events.Add($"{at}: ConfigureNotify {*(ushort*)(e + 20)}x{*(ushort*)(e + 22)}"); break;
+                    case 22: {
+                        uint w = *(ushort*)(e + 20), h = *(ushort*)(e + 22);
+                        events.Add($"{at}: ConfigureNotify {w}x{h}");
+                        if (w != lastW || h != lastH) { lastW = w; lastH = h; if (Environment.GetEnvironmentVariable("WSI_REBUILD_ON") != "suboptimal") Volatile.Write(ref rebuild, 1); }   // the resize asks the worker
+                        break;
+                    }
                     case 18: events.Add($"{at}: UnmapNotify"); break;
                     case 19: events.Add($"{at}: MapNotify"); break;
                     case 12: break;   // Expose
@@ -256,122 +293,172 @@ unsafe {
                 free(e);
             }
             var f = Volatile.Read(ref frame);
-            if (step == 0 && f >= 200) {
+            if (step < resizes.Length && f >= resizes[step].Frame) {
+                size[0] = resizes[step].W; size[1] = resizes[step].H;
                 configureWindow(conn, window, 0x4 | 0x8, size);     // width | height
                 flush(conn);
-                events.Add($"{clock.Elapsed.TotalMilliseconds:F0} ms, frame {f}: asked 960x540");
-                step = 1;
-            } else if (step == 1 && f >= 400) {
+                events.Add($"{clock.Elapsed.TotalMilliseconds:F0} ms, frame {f}: asked {size[0]}x{size[1]}");
+                step++;
+            } else if (step == resizes.Length && f >= 400) {
                 // ICCCM §4.1.4: iconify by a WM_CHANGE_STATE client message to the root, IconicState (3)
                 msg[0] = 33; msg[1] = 32; *(uint*)(msg + 4) = window; *(uint*)(msg + 8) = wmChangeState; *(uint*)(msg + 12) = 3;
                 sendEvent(conn, 0, root, 0x100000 | 0x80000, msg);   // SubstructureRedirect | SubstructureNotify
                 flush(conn);
                 events.Add($"{clock.Elapsed.TotalMilliseconds:F0} ms, frame {f}: asked to minimize");
-                step = 2;
-            } else if (step == 2 && f >= 500) {
+                step++;
+            } else if (step == resizes.Length + 1 && f >= 500) {
                 mapWindow(conn, window);
                 flush(conn);
                 events.Add($"{clock.Elapsed.TotalMilliseconds:F0} ms, frame {f}: asked to restore (map)");
-                step = 3;
+                step++;
             }
             Thread.Sleep(1);
         }
     }) { Name = "platform", IsBackground = true };
     platform.Start();
 
-    // ---- the frame thread ----
+    // ---- the frame thread: never creates, destroys or waits for the device ----
     var rec = new List<Rec>();
     var presentIssued = new Dictionary<ulong, long>();
     var presentDone = new Dictionary<ulong, (long At, int Result)>();
+    var presentChain = new Dictionary<ulong, Chain>();
     var results = new Dictionary<string, int>();
+    var handoffs = new List<double>();
+    var inUse = new List<(ulong Fence, Chain Chain)>();
     void Count(string what) => results[what] = results.GetValueOrDefault(what) + 1;
     var frameThread = new Thread(() => {
         ulong id = 0;
         var slot = 0;
-        var needRebuild = false;
         var wall = Stopwatch.StartNew();
         for (var f = 0; f < Frames && !Volatile.Read(ref closed); f++) {
             Volatile.Write(ref frame, f);
             var cpu0 = ThreadCpuNs();
-            var t0 = Stopwatch.GetTimestamp();
-            if (needRebuild) { needRebuild = !Build($"frame {f}"); if (needRebuild) { Count("skipped (extent 0)"); Thread.Sleep(16); rec.Add(new(f, 0, 0, 0, 0, ThreadCpuNs() - cpu0, "skip")); continue; } }
+            // the frame boundary: take the worker's new swapchain; the old one retires once its present fences signal
+            if (Volatile.Read(ref pending) is { } next) {
+                Volatile.Write(ref pending, null);
+                lock (retired) retired.Add((current, Stopwatch.GetTimestamp()));
+                current = next;
+                Count("switch");
+            }
+            // poll (never wait on) present fences: each signalled one releases its present's swapchain resources
+            for (var k = inUse.Count - 1; k >= 0; k--) {
+                if (fenceStatus(dev, inUse[k].Fence) == 0) {
+                    var pf = inUse[k].Fence;
+                    resetFences(dev, 1, &pf);
+                    Interlocked.Decrement(ref inUse[k].Chain.Outstanding);
+                    freeFences.Push(pf);
+                    inUse.RemoveAt(k);
+                }
+            }
             var fence = fences[slot];
             waitFences(dev, 1, &fence, 1, 100_000_000);
             uint index;
             var ta = Stopwatch.GetTimestamp();
-            var ar = acquire(dev, swapchain, 100_000_000, acquired[slot], 0, &index);   // frame.md §5: 100 ms bound
+            var ar = acquire(dev, current.Handle, 100_000_000, acquired[slot], 0, &index);   // frame.md §5: 100 ms bound
             var tb = Stopwatch.GetTimestamp();
             Count($"acquire {ar}");
             if (ar == 2 || ar == 1) { rec.Add(new(f, Ms(ta, tb), 0, 0, 0, ThreadCpuNs() - cpu0, "acquire timeout")); continue; }
-            if (ar == -1000001004) { needRebuild = true; rec.Add(new(f, Ms(ta, tb), 0, 0, 0, ThreadCpuNs() - cpu0, "out of date")); f--; continue; }
+            if (ar == -1000001004) {
+                Volatile.Write(ref rebuild, 1);
+                var h0 = Stopwatch.GetTimestamp();
+                go.Release(); built1.Wait();
+                handoffs.Add(Ms(h0, Stopwatch.GetTimestamp()));
+                Volatile.Write(ref rebuild, 0);
+                rec.Add(new(f, Ms(ta, tb), 0, 0, 0, ThreadCpuNs() - cpu0, "out of date"));
+                continue;
+            }
             if (ar != 0 && ar != 1000001003) throw new InvalidOperationException($"vkAcquireNextImageKHR: {ar}");
+            if (ar == 1000001003) Volatile.Write(ref rebuild, 1);
             resetFences(dev, 1, &fence);
             var cmd = cmds[slot];
             resetCmd(cmd, 0);
             var bi = New<BeginInfo>(); bi->SType = 42; bi->Flags = 1;
             beginCmd(cmd, bi);
             var b = New<ImageBarrier2>();
-            *b = new ImageBarrier2 { SType = 1000314002, SrcStage = 0x400, SrcAccess = 0, DstStage = 0x400, DstAccess = 0x100, OldLayout = 0, NewLayout = 2, SrcFamily = ~0u, DstFamily = ~0u, Image = images[index], Aspect = 1, LevelCount = 1, LayerCount = 1 };
+            *b = new ImageBarrier2 { SType = 1000314002, SrcStage = 0x400, SrcAccess = 0, DstStage = 0x400, DstAccess = 0x100, OldLayout = 0, NewLayout = 2, SrcFamily = ~0u, DstFamily = ~0u, Image = current.Images[index], Aspect = 1, LevelCount = 1, LayerCount = 1 };
             var dep = New<Dependency>(); dep->SType = 1000314003; dep->ImageCount = 1; dep->Images = b;
             barrier2(cmd, dep);
             var color = New<AttachmentInfo>();
-            color->SType = 1000044001; color->View = views[index]; color->Layout = 2; color->LoadOp = 1; color->StoreOp = 0;
+            color->SType = 1000044001; color->View = current.Views[index]; color->Layout = 2; color->LoadOp = 1; color->StoreOp = 0;
             var phase = f / 60.0;
             color->Clear[0] = 0.05f + 0.3f * (float)(0.5 + 0.5 * Math.Sin(phase)); color->Clear[1] = 0.05f; color->Clear[2] = 0.08f; color->Clear[3] = 1;
-            var ri = New<RenderingInfo>(); ri->SType = 1000044000; ri->Area.Width = width; ri->Area.Height = height; ri->LayerCount = 1; ri->ColorCount = 1; ri->Colors = color;
+            var ri = New<RenderingInfo>(); ri->SType = 1000044000; ri->Area.Width = current.Width; ri->Area.Height = current.Height; ri->LayerCount = 1; ri->ColorCount = 1; ri->Colors = color;
             beginRendering(cmd, ri);
             endRendering(cmd);
             var b2 = New<ImageBarrier2>();
-            *b2 = new ImageBarrier2 { SType = 1000314002, SrcStage = 0x400, SrcAccess = 0x100, DstStage = 0, DstAccess = 0, OldLayout = 2, NewLayout = 1000001002, SrcFamily = ~0u, DstFamily = ~0u, Image = images[index], Aspect = 1, LevelCount = 1, LayerCount = 1 };
+            *b2 = new ImageBarrier2 { SType = 1000314002, SrcStage = 0x400, SrcAccess = 0x100, DstStage = 0, DstAccess = 0, OldLayout = 2, NewLayout = 1000001002, SrcFamily = ~0u, DstFamily = ~0u, Image = current.Images[index], Aspect = 1, LevelCount = 1, LayerCount = 1 };
             var dep2 = New<Dependency>(); dep2->SType = 1000314003; dep2->ImageCount = 1; dep2->Images = b2;
             barrier2(cmd, dep2);
             endCmd(cmd);
             var waitInfo = New<SemaphoreSubmit>(); waitInfo->SType = 1000314005; waitInfo->Semaphore = acquired[slot]; waitInfo->Stage = 0x400;
-            var signalInfo = New<SemaphoreSubmit>(); signalInfo->SType = 1000314005; signalInfo->Semaphore = presented[index]; signalInfo->Stage = 0x400;
+            var signalInfo = New<SemaphoreSubmit>(); signalInfo->SType = 1000314005; signalInfo->Semaphore = current.Presented[index]; signalInfo->Stage = 0x400;
             var cbi = New<CommandSubmit>(); cbi->SType = 1000314006; cbi->Command = cmd;
             var s2 = New<SubmitInfo2>(); s2->SType = 1000314004; s2->WaitCount = 1; s2->Waits = waitInfo; s2->CommandCount = 1; s2->Commands = cbi; s2->SignalCount = 1; s2->Signals = signalInfo;
             Check(submit2(queue, 1, s2, fence), "vkQueueSubmit2");
             var tc = Stopwatch.GetTimestamp();
             id++;
             var ids = New<ulong>(); *ids = id;
-            var pidInfo = New<PresentIdInfo>(); pidInfo->SType = 1000294000; pidInfo->Count = 1; pidInfo->Ids = ids;
-            var sc = New<ulong>(); *sc = swapchain;
+            if (freeFences.Count == 0) throw new InvalidOperationException("present fence pool exhausted");
+            var presentFence = New<ulong>(); *presentFence = freeFences.Pop();
+            var fenceInfo = New<PresentFenceInfo>(); fenceInfo->SType = 1000275001; fenceInfo->Count = 1; fenceInfo->Fences = presentFence;
+            var pidInfo = New<PresentIdInfo>(); pidInfo->SType = 1000479001; pidInfo->Count = 1; pidInfo->Ids = ids; pidInfo->Next = fenceInfo;
+            var sc = New<ulong>(); *sc = current.Handle;
             var idx = New<uint>(); *idx = index;
-            var sem = New<ulong>(); *sem = presented[index];
+            var sem = New<ulong>(); *sem = current.Presented[index];
             var pi = New<PresentInfo>(); pi->SType = 1000001001; pi->Next = pidInfo; pi->WaitCount = 1; pi->Waits = sem; pi->SwapchainCount = 1; pi->Swapchains = sc; pi->Indices = idx;
+            Interlocked.Increment(ref current.Outstanding);
             var pr = present(queue, pi);
             var td = Stopwatch.GetTimestamp();
+            inUse.Add((*presentFence, current));
             presentIssued[id] = td;
+            presentChain[id] = current;
             Count($"present {pr}");
-            if (pr == -1000001004 || pr == 1000001003) needRebuild = true;
-            // pacing: wait for frame n - 2 to be presented (frame.md §5), bounded by 100 ms
+            if (pr == -1000001004 || pr == 1000001003) Volatile.Write(ref rebuild, 1);
+            current.LastId = id;
             double waited = 0;
-            if (id > 2 && presentIssued.ContainsKey(id - 2) && !presentDone.ContainsKey(id - 2)) {
+            if (id > 2 && presentChain.TryGetValue(id - 2, out var paced) && !presentDone.ContainsKey(id - 2)) {
+                // pacing: wait for frame n - 2 to be presented (frame.md §5), on the swapchain it was presented to, retired
+                // or not: vkWaitForPresent2KHR allows a retired swapchain (vkWaitForPresentKHR does not, VUID-04997)
+                var info = New<PresentWait2Info>(); info->SType = 1000480002; info->PresentId = id - 2; info->Timeout = 100_000_000;
                 var w0 = Stopwatch.GetTimestamp();
-                var wr = waitPresent(dev, swapchain, id - 2, 100_000_000);
+                var wr = waitPresent2(dev, paced.Handle, info);
                 var w1 = Stopwatch.GetTimestamp();
                 waited = Ms(w0, w1);
                 presentDone[id - 2] = (w1, wr);
                 Count($"wait {wr}");
+                // a retired swapchain whose last present has been waited on is the worker's to destroy
+                lock (retired) foreach (var r in retired) if (r.Chain.LastId <= id - 2) Volatile.Write(ref r.Chain.Released, 1);
             }
-            rec.Add(new(f, Ms(ta, tb), Ms(tb, tc), Ms(tc, td), waited, ThreadCpuNs() - cpu0, "ok"));
+            var handover = 0.0;
+            if (Interlocked.Exchange(ref rebuild, 0) == 1) {
+                // hand the swapchain to the worker for the build (vkCreateSwapchainKHR needs oldSwapchain to itself)
+                var h0 = Stopwatch.GetTimestamp();
+                go.Release(); built1.Wait();
+                handover = Ms(h0, Stopwatch.GetTimestamp());
+                handoffs.Add(handover);
+            }
+            rec.Add(new(f, Ms(ta, tb), Ms(tb, tc), Ms(tc, td), waited + handover, ThreadCpuNs() - cpu0, "ok"));
             slot = (slot + 1) % Slots;
         }
-        deviceWaitIdle(dev);
         Console.WriteLine($"frames: {rec.Count} in {wall.Elapsed.TotalSeconds:F2} s");
     }) { Name = "frame" };
     frameThread.Start();
     frameThread.Join();
     Volatile.Write(ref closed, true);
     platform.Join();
-
+    // shutdown only: everything is idle now
+    deviceWaitIdle(dev);
+    Volatile.Write(ref quit, true);
+    worker.Join();
     static double Ms(long a, long b) => (b - a) * 1000.0 / Stopwatch.Frequency;
     static string Stats(IEnumerable<double> xs) {
         var s = xs.Order().ToArray();
         return s.Length == 0 ? "none" : $"median {s[s.Length / 2]:F3} p99 {s[Math.Min(s.Length - 1, (int)(s.Length * 0.99))]:F3} max {s[^1]:F3} (n {s.Length})";
     }
     int Phase(int f) => f >= 500 ? 3 : f >= 400 ? 2 : f >= 200 ? 1 : 0;
-    Console.WriteLine("swapchains: " + string.Join("; ", recreations));
+    Console.WriteLine("swapchains: " + string.Join("; ", built));
+    Console.WriteLine("retired: " + string.Join("; ", retirements) + $"; still retired at exit {retired.Count}");
+    Console.WriteLine($"frame thread handed the swapchain to the worker {handoffs.Count} times, ms: {Stats(handoffs)}");
     Console.WriteLine("results: " + string.Join(", ", results.OrderBy(k => k.Key).Select(k => $"{k.Key} x{k.Value}")));
     // map present ids to frames: ids were assigned in order to frames that presented
     var idFrame = rec.Where(r => r.What == "ok").Select((r, i) => ((ulong)(i + 1), r.Frame)).ToDictionary(p => p.Item1, p => p.Frame);
@@ -389,16 +476,46 @@ unsafe {
         Console.WriteLine($"  frame thread CPU per frame, ms: {Stats(rs.Select(r => r.CpuNs / 1e6))}");
         Console.WriteLine($"  blocked in acquire, ms: {Stats(rs.Select(r => r.Acquire))}; record+submit {Stats(rs.Where(r => r.What == "ok").Select(r => r.Record))}; present call {Stats(rs.Where(r => r.What == "ok").Select(r => r.Present))}; blocked in present_wait {Stats(rs.Where(r => r.What == "ok").Select(r => r.Wait))}");
     }
+    Console.WriteLine("slow frames (blocked over 20 ms in present_wait, or handed over): " + string.Join("; ", rec.Where(r => r.Wait > 20).Select(r => $"frame {r.Frame} waited {r.Wait:F1}")));
+    // does the display miss a refresh across a switch? between the last waited present on the old swapchain and the
+    // first on the new, the presented times should be (id difference) x one refresh
+    var refresh = presentDone.OrderBy(kv => kv.Key).Zip(presentDone.OrderBy(kv => kv.Key).Skip(1)).Where(p => p.Second.Key == p.First.Key + 1).Select(p => Ms(p.First.Value.At, p.Second.Value.At)).Order().ToArray();
+    var period = refresh[refresh.Length / 2];
+    var across = new List<string>();
+    var ordered = presentDone.OrderBy(kv => kv.Key).ToList();
+    for (var k = 1; k < ordered.Count; k++) {
+        var (a, b) = (ordered[k - 1], ordered[k]);
+        if (presentChain[a.Key] != presentChain[b.Key]) {
+            var gap = Ms(a.Value.At, b.Value.At);
+            across.Add($"ids {a.Key}->{b.Key}: {gap:F1} ms = {gap / period:F2} refreshes for {b.Key - a.Key} frames");
+        }
+    }
+    Console.WriteLine($"refresh period (median completion interval) {period:F3} ms; across each swapchain switch: " + string.Join("; ", across));
+    var allDone = presentDone.OrderBy(kv => kv.Key).ToList();
+    var repeats = allDone.Zip(allDone.Skip(1)).Where(p => p.Second.Key == p.First.Key + 1 && Ms(p.First.Value.At, p.Second.Value.At) > 1.5 * period).Select(p => $"id {p.Second.Key} {Ms(p.First.Value.At, p.Second.Value.At):F1} ms");
+    Console.WriteLine($"present ids waited {presentDone.Count} of {presentIssued.Count}; consecutive presents more than 1.5 refreshes apart (a frame shown twice): " + string.Join(", ", repeats));
     Console.WriteLine("events: " + string.Join("; ", events));
     var maps = File.ReadLines("/proc/self/maps").Where(l => l.Contains(".so")).Select(l => Path.GetFileName(l.Split(' ')[^1])).Distinct().Order();
     Console.WriteLine("libraries: " + string.Join(" ", maps));
-    Console.WriteLine($"instance extensions: {string.Join(" ", instanceExtensions)}; device extensions: {string.Join(" ", deviceExtensions)}; features: synchronization2 dynamicRendering presentId presentWait");
-    foreach (var v in views) destroyView(dev, v, 0);
-    destroySwapchain(dev, swapchain, 0);
+    Console.WriteLine($"instance extensions: {string.Join(" ", instanceExtensions)}; device extensions: {string.Join(" ", deviceExtensions)}; features: synchronization2 dynamicRendering presentId2 presentWait2 swapchainMaintenance1");
+    foreach (var r in retired) DestroyChain(r.Chain);
+    DestroyChain(current);
     destroyWindow(conn, window);
     flush(conn);
     disconnect(conn);
     return 0;
+}
+
+sealed class Chain(ulong handle, uint width, uint height, ulong[] images, ulong[] views, ulong[] presented) {
+    public ulong Handle { get; } = handle;
+    public uint Width { get; } = width;
+    public uint Height { get; } = height;
+    public ulong[] Images { get; } = images;
+    public ulong[] Views { get; } = views;
+    public ulong[] Presented { get; } = presented;
+    public int Outstanding;
+    public int Released;     // set by the frame thread once it will wait on none of this swapchain's presents
+    public ulong LastId;
 }
 
 record Rec(int Frame, double Acquire, double Record, double Present, double Wait, long CpuNs, string What);
@@ -427,4 +544,6 @@ record Rec(int Frame, double Acquire, double Record, double Present, double Wait
 [StructLayout(LayoutKind.Sequential)] unsafe struct CommandSubmit { public int SType; public void* Next; public nint Command; public uint DeviceMask; }
 [StructLayout(LayoutKind.Sequential)] unsafe struct SubmitInfo2 { public int SType; public void* Next; public uint Flags, WaitCount; public SemaphoreSubmit* Waits; public uint CommandCount; public CommandSubmit* Commands; public uint SignalCount; public SemaphoreSubmit* Signals; }
 [StructLayout(LayoutKind.Sequential)] unsafe struct PresentIdInfo { public int SType; public void* Next; public uint Count; public ulong* Ids; }
+[StructLayout(LayoutKind.Sequential)] unsafe struct PresentWait2Info { public int SType; public void* Next; public ulong PresentId, Timeout; }
+[StructLayout(LayoutKind.Sequential)] unsafe struct PresentFenceInfo { public int SType; public void* Next; public uint Count; public ulong* Fences; }
 [StructLayout(LayoutKind.Sequential)] unsafe struct PresentInfo { public int SType; public void* Next; public uint WaitCount; public ulong* Waits; public uint SwapchainCount; public ulong* Swapchains; public uint* Indices; public int* Results; }
