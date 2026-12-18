@@ -74,7 +74,7 @@ public sealed class InstalledCheckLawTests {
         var run = Gallery(name: "first");
 
         run.Settings.Clear();
-        run.Settings.Add(item: "[world.players: p1 pending]");
+        run.Settings.Add(item: "[world.players: p1 pending | p2 Other active(none)]");
         report.Measure(evidence: run);
         Assert.Equal("fail", report.Checks["first"].Status);
     }
@@ -98,6 +98,20 @@ public sealed class InstalledCheckLawTests {
         Assert.Equal("fail", report.Checks["input"].Status);
         Assert.Equal("blocked", report.Checks["pad"].Status);
         Assert.Equal("blocked", report.Checks["resume"].Status);
+    }
+    [Fact]
+    public void InventoryRetainsDecisionsEvenForUnassignedDevicesAndFailsOnEnumerationErrors() {
+        var report = new CheckReport();
+        var input = Gallery(name: "input");
+
+        input.Controllers.Add(item: "[gamepad] Deck held back while another connection streams");
+        input.Controllers.Add(item: "[world.devices: gamepad1 'Deck'=unassigned]");
+        report.Measure(evidence: input);
+        Assert.Equal("pass", report.Checks["controllers"].Status);
+        Assert.Contains("held back", JsonSerializer.Serialize(report.Checks["controllers"].Numbers));
+        input.Controllers.Add(item: "[gamepad] enumeration failed: directory missing");
+        report.Measure(evidence: input);
+        Assert.Equal("fail", report.Checks["controllers"].Status);
     }
     [Fact]
     public void AcknowledgementsWithoutBothPointerEdgesFail() {
