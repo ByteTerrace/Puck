@@ -2,6 +2,7 @@ using System.Globalization;
 using Puck.Abstractions.Presentation;
 using Puck.Commands;
 using Puck.Hosting.Jobs;
+using Puck.Launcher;
 
 namespace Puck.World;
 
@@ -19,8 +20,15 @@ public interface IWorldQualityPresets {
     CommandResult Apply(Principal principal, QualityTier tier, WorldQualityPreset preset, string table);
 }
 /// <summary>What the process runs as: the device profile selected for it, how it was selected, the adapter it ran on and
-/// the memory bars it applied. One per process, read by <c>world.device-profile</c> and by a benchmark's report.</summary>
-public sealed class WorldDeviceProfileState {
+/// the memory bars it applied. One per process, read by <c>world.device-profile</c> and by a benchmark's report. The
+/// profile's frame bar is the rate automatic pacing holds (<see cref="PresentPacingControl.DeviceBar"/>), so the pacer, the
+/// render scale's budget and every reader of the display's rate follow the device the process runs as.</summary>
+/// <param name="pacing">The window's pacing, which holds the selected profile's frame bar, or <see langword="null"/>
+/// where nothing paces presents.</param>
+/// <param name="account">The account the profile's memory bars cap, or <see langword="null"/> for the process's own
+/// (<see cref="MemoryAccount.Shared"/>).</param>
+public sealed class WorldDeviceProfileState(PresentPacingControl? pacing = null, MemoryAccount? account = null) {
+    private readonly MemoryAccount m_account = (account ?? MemoryAccount.Shared);
     private readonly Lock m_gate = new();
 
     private Selection m_current = Selection.None;
@@ -139,14 +147,15 @@ public sealed class WorldDeviceProfileState {
     // Under m_gate, so a boot's selection and a command's are applied one at a time and the recorded selection is the
     // one whose bars the account holds.
     private Selection ApplyLocked(WorldDeviceProfile? profile, string source, string? adapter, string? table) {
-        MemoryAccount.Shared.SetDeviceBar(bytes: profile?.DeviceMemoryBytes);
-        MemoryAccount.Shared.SetHostBar(bytes: profile?.HostMemoryBytes, includeAuthoring: true);
+        m_account.SetDeviceBar(bytes: profile?.DeviceMemoryBytes);
+        m_account.SetHostBar(bytes: profile?.HostMemoryBytes, includeAuthoring: true);
 
         var selection = new Selection(Profile: profile?.Name, Source: source, Adapter: adapter, Table: table, DeviceMemoryBytes: profile?.DeviceMemoryBytes, HostMemoryBytes: profile?.HostMemoryBytes);
 
         m_current = selection;
-        // Every reading the process stamps names the profile it ran under.
+        // Every reading the process stamps names the profile it ran under, and automatic pacing holds its bar.
         Puck.Hosting.ReadingProvenance.HostDevice = profile?.Name;
+        pacing?.SetDeviceBar(bar: ((profile is { FrameBar: { } bar }) ? new DevicePacingBar(Profile: profile.Name, Hertz: bar.Hertz) : null));
 
         return selection;
     }

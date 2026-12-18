@@ -291,16 +291,33 @@ timer).
 
 The rate follows the display. The host reads the active signal from the window
 when it knows one (Windows reads its monitor, an X11 desktop reads the RandR
-output covering the largest part of the window). Under Gamescope the Xwayland
-mode can remain fixed when the rate changes, so the window leaves the signal
-unknown there. With no window signal the host reads it from the
-presenter (`DisplayTimingSources`): the Vulkan presenter reports the refresh
-cycle its presentation engine shows frames at, `vkGetRefreshCycleDurationGOOGLE`,
-which Gamescope's WSI layer offers on every surface it composes and answers with
-the panel's cycle, or with Steam's frame limit while one is set; a change to it
-re-resolves the pacing within about a second. Automatic pacing (`host.targetHertz: 0`)
-presents on every refresh of the active signal. An explicit target is capped at
-the signal, so a world authoring 60 Hz paces at 45 on a 45 Hz panel. With unknown timing the
+output covering the largest part of the window). Under Gamescope the window
+leaves the signal unknown: when Gamescope runs more than one Xwayland server it
+moves only Steam's server's output mode with the panel's refresh, so a game's
+RandR mode can stay at its launch rate, and RandR never carries a frame limit.
+With no window signal the host reads it from the presenter
+(`DisplayTimingSources`): the Vulkan presenter reports the refresh cycle its
+presentation engine shows frames at, `vkGetRefreshCycleDurationGOOGLE`, once the
+engine has answered a cycle of its own, other than the one it answered as the
+swapchain was created. Gamescope's WSI layer offers the extension on every
+device and answers a constant 16,666,666 ns until its compositor sends the
+window's cycle after a present, the panel's or the frame limiter's; it never
+sends one to a swapchain that falls back to Xwayland. Mesa's Wayland WSI answers
+zero until its first presentation feedback. A change to the reported cycle
+re-resolves the pacing within about a second.
+
+Automatic pacing (`host.targetHertz: 0`) holds the frame bar of the device
+profile the process runs under (`world.device-profile`, its `frameBar`'s
+`hertz`) where the profile authors one: on a fixed signal, the most refreshes a
+present can wait for while it still presents at the bar's rate within one
+percent, so a 45 Hz bar paces 45 Hz on a 45 Hz or 90 Hz panel, 60 Hz on a 60 Hz
+panel and 48 Hz on a 144 Hz desktop; inside a verified variable-refresh range
+the bar itself; and the bar by the timer where the signal is unknown. Without a
+device bar automatic pacing presents on every refresh of the active signal. The
+paced rate is the period the render scale's budget and the presentation's rated
+updates read. An explicit target is capped at the signal, so a world authoring
+60 Hz paces at 45 on a 45 Hz panel. `world.target` says what was asked and what
+the window paces now, on which signal. With unknown timing and no device bar the
 host asks the swap chain to wait one refresh and falls back to a 60 Hz
 timer if the swap chain cannot pace. An explicit target
 reaches it within one percent (30 Hz on a 60 Hz display presents every second

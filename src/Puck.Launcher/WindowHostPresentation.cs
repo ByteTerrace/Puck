@@ -160,20 +160,25 @@ public sealed class WindowHostPresentation {
     // present waits for when the swap chain paces the loop (zero when the timer does), whether the timer also paces
     // an iteration whose swap chain already had room, and the grid presented frames land on (zero for none).
     private (long Period, int Hertz, uint Refreshes, bool TimerBoundsSwapChain, double GridHertz) ResolveRenderPeriod(DisplayTimingSnapshot displayTiming, long frequency, double requestedHertz, bool unbounded) {
+        // Automatic pacing holds the frame bar of the device profile the process runs under, where one applies.
+        var deviceHertz = (m_presentPacing.DeviceBar?.Hertz ?? 0d);
         var decision = PresentPacingPolicy.Resolve(
+            deviceHertz: deviceHertz,
             requestedHertz: requestedHertz,
             timing: displayTiming,
             unbounded: unbounded
         );
         var grid = PresentPacingPolicy.GridHertz(decision: decision, timing: displayTiming);
         // A throughput run removes the wait. Keep the display's ordinary budget for lighting and render scale.
-        var budget = (unbounded
-            ? PresentPacingPolicy.Resolve(requestedHertz: requestedHertz, timing: displayTiming).TargetHertz
-            : decision.TargetHertz);
+        var paced = (unbounded
+            ? PresentPacingPolicy.Resolve(deviceHertz: deviceHertz, requestedHertz: requestedHertz, timing: displayTiming)
+            : decision);
+        var budget = paced.TargetHertz;
 
+        m_presentPacing.Publish(reading: new PresentPacingReading(Decision: paced, Timing: displayTiming));
         if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
             m_logger.LogInformation(
-                "Display pacing: signal {Signal}; VRR {Support}, range {Range}, source {Source}; target {Target:0.###} Hz ({Basis}); swap chain refreshes per present {Refreshes} (0 paces by timer); timer bounds the swap chain {TimerBounds}; rated updates hold by {Grid}.",
+                "Display pacing: signal {Signal}; VRR {Support}, range {Range}, source {Source}; device frame bar {Device}; target {Target:0.###} Hz ({Basis}); swap chain refreshes per present {Refreshes} (0 paces by timer); timer bounds the swap chain {TimerBounds}; rated updates hold by {Grid}.",
                 (displayTiming.Signal.IsKnown
                 ? $"{displayTiming.Signal.Hertz:0.###} Hz"
                 : "unknown"),
@@ -184,6 +189,7 @@ public sealed class WindowHostPresentation {
                     : "mode-max")} Hz"
                 : "unknown"),
                 displayTiming.VariableRefresh.Source,
+                ((m_presentPacing.DeviceBar is { } bar) ? $"{bar.Hertz:0.###} Hz ({bar.Profile})" : "none"),
                 decision.TargetHertz,
                 decision.Basis,
                 decision.RefreshesPerPresent,

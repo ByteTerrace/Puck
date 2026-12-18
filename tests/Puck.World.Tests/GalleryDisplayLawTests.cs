@@ -28,15 +28,28 @@ public sealed class GalleryDisplayLawTests {
         Assert.True(condition: profile.TableIn(render: definition.Render)?.DynamicResolution);
         Assert.False(condition: definition.Render.Preset(tier: profile.Quality)?.DynamicResolution);
 
-        // Gamescope at 45, a KWin desktop at 90, and neither source able to report a rate.
-        Check(window: null, presenter: new Timing(45), expected: 45);
+        // The profile the device selects sets the bar automatic pacing holds, so the pacer and the render scale's budget
+        // follow the Deck's 45 Hz on Gamescope's 45 Hz panel, a KWin desktop at 90 and where no source reports a rate;
+        // clearing the selection returns pacing to the display.
+        var pacing = new PresentPacingControl(initialTargetHertz: null);
+        var state = new WorldDeviceProfileState(account: new Puck.Hosting.Jobs.MemoryAccount(installedPhysicalBytes: (16L << 30)), pacing: pacing);
+
+        try {
+            _ = state.Apply(adapter: "AMD Custom GPU 0932 (RADV VANGOGH)", profile: profile, source: "auto", table: null);
+            Assert.Equal(expected: new DevicePacingBar(Profile: "steamdeck", Hertz: 45), actual: pacing.DeviceBar);
+            Check(window: null, presenter: new Timing(45), expected: 45);
+            Check(window: new Timing(90), presenter: null, expected: 45);
+            Check(window: null, presenter: null, expected: 45);
+        } finally {
+            _ = state.Apply(adapter: null, profile: null, source: "none", table: null);
+        }
+        Assert.Null(@object: pacing.DeviceBar);
         Check(window: new Timing(90), presenter: null, expected: 90);
-        Check(window: null, presenter: null, expected: 60);
 
         void Check(Timing? window, Timing? presenter, int expected) {
             var timing = new DisplayTimingSources(window: window, presenter: presenter).QueryDisplayTiming();
-            var pacing = PresentPacingPolicy.Resolve(timing: timing, requestedHertz: host.TargetHertz);
-            var hertz = (int)Math.Round(pacing.TargetHertz);
+            var decision = PresentPacingPolicy.Resolve(deviceHertz: (pacing.DeviceBar?.Hertz ?? 0d), requestedHertz: host.TargetHertz, timing: timing);
+            var hertz = (int)Math.Round(decision.TargetHertz);
             Assert.Equal(expected: expected, actual: hertz);
 
             // Isolate the controller with no other GPU work. A busy frame also deducts work outside the view.

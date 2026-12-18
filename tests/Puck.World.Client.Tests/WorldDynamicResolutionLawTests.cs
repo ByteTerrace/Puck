@@ -88,6 +88,33 @@ public sealed class WorldDynamicResolutionLawTests {
         Assert.Equal((floor, ceiling), settings.PinRange(view));
     }
 
+    // The Deck's release 2 read 56.3% with the views at 20.5 ms against a 13 ms budget: the quarter floor's grid. Held to
+    // its 45 Hz bar, a view over its budget keeps falling on every fresh sample until that floor, and stays there.
+    [Fact]
+    public void AViewOverItsBudgetFallsOnEverySampleToItsFloorAndHoldsIt() {
+        var controller = new WorldDynamicResolution();
+        var load = new ScriptedLoad(controller: controller) { Timed = true };
+        var floor = WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.Quarter);
+        var ceiling = WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter);
+        var budget = WorldDynamicResolution.BudgetOf(outsideSeconds: 0.0014, periodSeconds: (1d / 45d));
+        var previous = ceiling;
+        var samples = 0;
+
+        Assert.Equal(expected: 0.01766, actual: budget, precision: 5);
+        while (previous > floor) {
+            load.TimeFrame(grid: ((controller.Grid > 0d) ? controller.Grid : WorldDynamicResolution.GridOf(ceiling: ceiling, scale: ceiling)), periods: 0d, seconds: 0.0205);
+            var scale = controller.Advance(budgetSeconds: budget, ceiling: ceiling, displayHertz: 45, floor: floor, load: load, pin: 0f);
+
+            Assert.True(condition: (scale < previous), userMessage: $"sample {samples} held {scale} over its budget");
+            previous = scale;
+            Assert.True(condition: (++samples < 16), userMessage: "the grid never reached its floor");
+        }
+        load.TimeFrame(grid: controller.Grid, periods: 0d, seconds: 0.0205);
+        Assert.Equal(expected: floor, actual: controller.Advance(budgetSeconds: budget, ceiling: ceiling, displayHertz: 45, floor: floor, load: load, pin: 0f));
+        Assert.Equal(expected: 0.5625d, actual: controller.Grid);
+        Assert.Equal(expected: budget, actual: controller.Budget);
+    }
+
     [Fact]
     public void ScaledViewsReuseTheirQualityUntilAnInputChanges() {
         var first = new WorldRenderDefaults();

@@ -1180,7 +1180,7 @@ public static class WorldBootComposition {
         ));
         // world.device-profile: the device profile selected for the process (core, so a headless boot reads and caps by
         // name); the render probe and the quality presets exist only where a renderer is composed.
-        services.AddSingleton<WorldDeviceProfileState>();
+        services.AddSingleton<WorldDeviceProfileState>(implementationFactory: static sp => new WorldDeviceProfileState(pacing: sp.GetService<PresentPacingControl>()));
         services.AddSingleton<ICommandModule>(implementationFactory: static sp => new WorldDeviceProfileCommandModule(
             presets: sp.GetService<IWorldQualityPresets>(),
             renderProbe: sp.GetService<WorldRenderProbe>(),

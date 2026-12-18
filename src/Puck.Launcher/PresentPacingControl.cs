@@ -21,6 +21,8 @@ public enum PresentationPacing {
 /// enumerated present-rate tier feeds that seed, and the <c>present-rate</c> verb writes here.
 /// </summary>
 public sealed class PresentPacingControl {
+    private DevicePacingBar? m_deviceBar;
+    private PresentPacingReading? m_resolved;
     private double m_targetHertz;
     private uint m_version;
     private bool m_convergesLighting = true;
@@ -164,6 +166,57 @@ public sealed class PresentPacingControl {
     public static double GridOf(bool tickLocked, bool simulates, ulong stepTicks, double displayGridHertz) => ((tickLocked && simulates && (stepTicks > 0UL))
         ? (((double)Puck.Maths.FixedTickConversion.TicksPerSecond) / stepTicks)
         : displayGridHertz);
+    /// <summary>Gets the frame bar of the device profile the process runs under, which automatic pacing holds
+    /// (<see cref="PresentPacingBasis.DeviceFrameBar"/>), or <see langword="null"/> where none authors one.</summary>
+    public DevicePacingBar? DeviceBar => Volatile.Read(location: ref m_deviceBar);
+    /// <summary>Gets the decision the window pump paces by now and the display timing it resolved it from, or
+    /// <see langword="null"/> before a window resolved one (a headless or offscreen host never does).</summary>
+    public PresentPacingReading? Resolved => Volatile.Read(location: ref m_resolved);
+
+    /// <summary>Sets the frame bar of the device profile the process runs under, or clears it: the device profile's
+    /// selection calls it each time it applies one. A no-op (no version bump) when the bar is unchanged.</summary>
+    /// <param name="bar">The profile's name and its bar's rate, or <see langword="null"/> for none.</param>
+    /// <exception cref="ArgumentOutOfRangeException">The bar's rate is not positive and finite.</exception>
+    public void SetDeviceBar(DevicePacingBar? bar) {
+        if ((bar is { } set) && (!double.IsFinite(d: set.Hertz) || (set.Hertz <= 0.0))) {
+            throw new ArgumentOutOfRangeException(paramName: nameof(bar), actualValue: set.Hertz, message: "A device frame bar's rate must be positive and finite.");
+        }
+        if (Equals(objA: Interlocked.Exchange(location1: ref m_deviceBar, value: bar), objB: bar)) {
+            return;
+        }
+
+        Volatile.Write(location: ref m_version, value: (Volatile.Read(location: ref m_version) + 1U));
+    }
+    /// <summary>Records the decision the window pump resolved, for the readers that say what the pacer does
+    /// (<see cref="Describe"/>).</summary>
+    /// <param name="reading">The decision and the display timing it was resolved from.</param>
+    public void Publish(PresentPacingReading reading) {
+        ArgumentNullException.ThrowIfNull(argument: reading);
+        Volatile.Write(location: ref m_resolved, value: (reading with { Version = Version }));
+    }
+    /// <summary>Says what the pacer targets and why, in one phrase: the explicit target, or for automatic pacing the
+    /// device profile's frame bar where one applies, and what the window pump resolved on its display.</summary>
+    /// <returns>The phrase.</returns>
+    public string Describe() {
+        var requested = TargetHertz;
+        var bar = DeviceBar;
+        var asked = ((requested > 0.0)
+            ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{requested:0.###} Hz, capped by the display")
+            : ((bar is { } device)
+                ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"automatic: the device profile {device.Profile}'s frame bar, {device.Hertz:0.###} Hz, on whole refreshes of the display")
+                : "automatic: verified VRR capabilities or the active signal timing"));
+
+        // A reading resolved before the latest change is not what the window paces by once it next resolves.
+        if ((Resolved is not { } resolved) || (resolved.Version != Version)) {
+            return asked;
+        }
+
+        var signal = (resolved.Timing.Signal.IsKnown
+            ? string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{resolved.Timing.Signal.Hertz:0.###} Hz")
+            : "unknown");
+
+        return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"{asked}; paces {resolved.Decision.TargetHertz:0.###} Hz ({resolved.Decision.Basis}) on a display signal of {signal}, {resolved.Decision.RefreshesPerPresent} refreshes a present (0 paces by timer)");
+    }
     /// <summary>Retargets the present rate. A no-op (no version bump) when the value is unchanged.</summary>
     /// <param name="targetHertz">The new target in Hz, or 0 for automatic display pacing.</param>
     public void SetTargetHertz(double targetHertz) {
@@ -191,3 +244,12 @@ public sealed class PresentPacingControl {
         );
     }
 }
+/// <summary>The frame bar of the device profile a process runs under, as pacing holds it.</summary>
+/// <param name="Profile">The profile's name.</param>
+/// <param name="Hertz">The rate the bar holds, in presented frames a second.</param>
+public sealed record DevicePacingBar(string Profile, double Hertz);
+/// <summary>A pacing decision the window pump resolved and the display timing it was resolved from.</summary>
+/// <param name="Decision">The decision.</param>
+/// <param name="Timing">The display timing.</param>
+/// <param name="Version">The control's <see cref="PresentPacingControl.Version"/> when it was published.</param>
+public sealed record PresentPacingReading(PresentPacingDecision Decision, Puck.Abstractions.Pacing.DisplayTimingSnapshot Timing, uint Version = 0U);
