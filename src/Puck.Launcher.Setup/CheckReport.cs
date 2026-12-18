@@ -58,13 +58,14 @@ public sealed class CheckReport {
     public void Measure(StartEvidence evidence) {
         var first = evidence.Name == "first";
         var limit = first ? 30 : 15;
-        var booted = evidence.ExitCode == 0 && evidence.Version is not null && evidence.Summaries.Count == 2;
+        var active = evidence.Settings.Any(line => line.StartsWith("[world.players: p1 ", StringComparison.Ordinal) && line.Contains(" active(", StringComparison.Ordinal));
+        var booted = active && !evidence.Compiled && evidence.Failure is null && evidence.ExitCode == 0 && evidence.Version is not null && evidence.Summaries.Count == 2;
         var valid = evidence.WaitSeconds is >= 0 and <= 2 && evidence.ResponsiveSeconds <= limit && evidence.DrawnSeconds <= limit;
         var cache = first ? evidence.PipelineFiles == 0 && evidence.MesaFiles == 0 : evidence.PipelineFiles > 0;
         Record(evidence.Name, booted && valid && cache, evidence.Failure ?? (cache
             ? "Wait image within 2 s of window open and responsive drawn world from stub launch. Two full minute summaries required."
             : "Cache state does not demonstrate the requested start."), new {
-                evidence.WaitSeconds, evidence.ResponsiveSeconds, evidence.DrawnSeconds, limitSeconds = limit,
+                active, evidence.Compiled, evidence.WaitSeconds, evidence.ResponsiveSeconds, evidence.DrawnSeconds, limitSeconds = limit,
                 evidence.FirstFrameSeconds, evidence.PipelineFiles, evidence.MesaFiles, evidence.ExitCode
             });
         var vulkan = evidence.Graphics?.StartsWith("[run: graphics vulkan ", StringComparison.OrdinalIgnoreCase) == true;
@@ -78,8 +79,7 @@ public sealed class CheckReport {
             Deck["display"] = new CheckRow(Regex.IsMatch(evidence.Window ?? "", @"size=1280x(800|720) ") ? "pass" : "fail",
                 evidence.Window ?? "No default window measurement.");
         }
-        if (!first || Checks["memory"].Status == "blocked") { MemoryBars(evidence); }
-        if (!first) { FrameBar(evidence); }
+        if (!first) { MemoryBars(evidence); FrameBar(evidence); }
     }
 
     private void MemoryBars(StartEvidence evidence) {
@@ -125,10 +125,11 @@ public sealed class CheckReport {
             longest = Math.Max(longest, streak);
         }
         Array.Sort(samples);
-        Record("frames", true, "Sample complete. Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict.", new {
+        var settled = evidence.FrameSummary?.StartsWith("[host.frames: 600 iterations, settled,", StringComparison.Ordinal) == true;
+        Record("frames", settled, (settled ? "Sample complete." : "Player did not report settled iterations.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict.", new {
             size, hz, count = samples.Length, hostHz = 1000 / samples.Average(), p50Ms = samples[299], p99Ms = samples[593],
             maximumMs = samples[^1], stallsOver250Ms = samples.Count(ms => ms > 250), estimatedMissedSlots = missed, longestMissedRun = longest,
-            evidence.FrameSummary
+            raw = evidence.FrameSummary?[..Math.Min(800, evidence.FrameSummary.Length)]
         });
     }
 
@@ -153,6 +154,8 @@ public sealed class StartEvidence(string name) {
     public List<string> Settings { get; } = [];
     /// <summary>Gets the tail of a failed run.</summary>
     public List<string> Errors { get; } = [];
+    /// <summary>Gets or sets whether the player logged a device-side shader compile.</summary>
+    public bool Compiled { get; set; }
     /// <summary>Gets or sets the prior pipeline file count.</summary>
     public int PipelineFiles { get; set; }
     /// <summary>Gets or sets the prior Mesa cache file count.</summary>

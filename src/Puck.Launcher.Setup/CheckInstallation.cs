@@ -73,11 +73,12 @@ internal sealed record CheckInstallation(string Root, string Version, ChannelSub
         await using var provider = services.BuildServiceProvider();
         var updater = provider.GetRequiredService<UpdateService>();
         var check = await updater.CheckAsync(DateTimeOffset.UtcNow, token);
-        if (check.Outcome is UpdateCheckOutcome.UpToDate or UpdateCheckOutcome.OutsideRollout) {
-            report.Block("update", $"No update offered to {Version} ({check.Outcome}).");
+        if (check.Outcome != UpdateCheckOutcome.Available) {
+            // The normal verifier also rejects the installed manifest as a replay. No accepted offer
+            // means we cannot exercise a transition. Retain refusals verbatim, never count one as a pass.
+            report.Block("update", $"No verified update offered to {Version} ({check.Outcome}). {check.Detail}");
             return null;
         }
-        if (check.Outcome != UpdateCheckOutcome.Available) { throw new InvalidDataException(check.Detail); }
         var applied = await updater.ApplyAsync(now: DateTimeOffset.UtcNow, cancellationToken: token, waitForOtherAppliers: true);
         var offered = check.Manifest!.Version;
         if (!applied.Applied || ReleasePolicy.ReadUnlocked(Root).Current != offered || offered == Version) {

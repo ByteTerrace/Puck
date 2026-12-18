@@ -35,7 +35,7 @@ public sealed class InstalledCheckLawTests {
         Profile = "[world.device-profile: profile=steamdeck source=auto adapter=test table=high device-memory-cap=none host-memory-cap=10240MiB]",
         Graphics = "[run: graphics vulkan on test]",
         Memory = "[host.memory: process ws=200 | pool host physical=10 complete=yes held=100 peak=110 bar-held=103 bar-peak=120]",
-        FrameSummary = "[host.frames: 600 iterations, test]",
+        FrameSummary = "[host.frames: 600 iterations, settled, test]",
         Settings = { "[world.players: p1 Check active(none) pos=(0.00, 0.00)]" },
         Summaries = { "[run: 2600 frames in 60 s]", "[run: 2700 frames in 60 s]" }
     };

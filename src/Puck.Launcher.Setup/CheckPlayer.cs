@@ -35,7 +35,10 @@ internal sealed class CheckPlayer : IAsyncDisposable {
             UseShellExecute = false, WorkingDirectory = install.Root, RedirectStandardError = true, RedirectStandardOutput = true,
             RedirectStandardInput = true, CreateNoWindow = true, ArgumentList = { "--backend", "vulkan" }
         };
-        start.Environment.Remove("PUCK_DXC_BIN");
+        // Removing this variable re-enables SDK, PATH and system discovery. An explicit directory is exclusive.
+        start.Environment["PUCK_DXC_BIN"] = Directory.CreateDirectory(Path.Combine(install.Root, "no-tools")).FullName;
+        var temporary = Directory.CreateDirectory(Path.Combine(install.Root, "temp")).FullName;
+        foreach (var key in new[] { "TMPDIR", "TMP", "TEMP" }) { start.Environment[key] = temporary; }
         start.Environment["MESA_SHADER_CACHE_DIR"] = mesa;
         start.Environment["DOTNET_BUNDLE_EXTRACT_BASE_DIR"] = Path.Combine(install.Root, "bundles");
         if (evidence.Name == "input") {
@@ -88,6 +91,7 @@ internal sealed class CheckPlayer : IAsyncDisposable {
         if (m_tail.Count == 10) { m_tail.Dequeue(); }
         m_tail.Enqueue(line[..Math.Min(line.Length, 420)]);
         var e = Evidence;
+        if (line.Contains("shader compile on", StringComparison.Ordinal)) { e.Compiled = true; }
         if (line.StartsWith("[stub: launching version ", StringComparison.Ordinal)) { m_launch = m_watch.Elapsed.TotalSeconds; }
         if (line.StartsWith("[run: release ", StringComparison.Ordinal)) { e.Version = line.Split(' ')[2]; }
         if (line.StartsWith("[run: graphics ", StringComparison.Ordinal)) { e.Graphics = line; }
@@ -111,7 +115,7 @@ internal sealed class CheckPlayer : IAsyncDisposable {
             e.FirstFrameSeconds ??= m_launch + Seconds(@"^\[run: first frame ([\d.]+) s");
             e.DrawnSeconds ??= m_launch + Seconds(@"^\[run: world drawn ([\d.]+) s");
         }
-        if (e.Settings.Count < 80 && Regex.IsMatch(line, @"^(\[world\.(window|target|rates|render-scale|device-profile|shaders.status|cadence|view.camera|players|iteration)|Display pacing:|\[engine:)")) {
+        if (e.Settings.Count < 128 && Regex.IsMatch(line, @"^(\[world\.(window|target|rates|render-scale|device-profile|shaders.status|cadence|view.camera|players|iteration)|Display pacing:|\[engine:)")) {
             e.Settings.Add(line[..Math.Min(line.Length, 1600)]);
         }
     }
@@ -120,12 +124,14 @@ internal sealed class CheckPlayer : IAsyncDisposable {
         var e = Evidence;
         await m_child.StandardInput.WriteLineAsync("world.wait ready\nworld.wait 2\nworld.view.camera".AsMemory(), m_stop);
         var tick = false;
+        var released = false;
         await UntilAsync(line => {
+            if (line.StartsWith("[engine: ready at tick ", StringComparison.Ordinal) && line.Contains("world.wait released", StringComparison.Ordinal)) { released = true; }
             if (Regex.IsMatch(line, @"^\[world.view.camera: tick=[1-9]")) {
                 tick = true;
                 e.ResponsiveSeconds = m_watch.Elapsed.TotalSeconds;
             }
-            return tick && e.DrawnSeconds.HasValue && e.FirstFrameSeconds.HasValue;
+            return tick && released && e.DrawnSeconds.HasValue && e.FirstFrameSeconds.HasValue;
         }, "a responsive drawn world");
         await AskAsync("world.device-profile\nworld.players\nworld.target\nworld.rates\nworld.render-scale\nworld.window", "[world.window:");
     }

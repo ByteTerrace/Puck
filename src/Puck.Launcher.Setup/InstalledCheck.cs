@@ -46,7 +46,7 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
             var start = await StartAsync(install, name, install.Version);
             if (name != "input") { m_report.Measure(start); }
         }
-        m_report.Record("captures", m_images.Count == 2, "Presented Gallery images before and after sampling.", m_images);
+        m_report.Record("captures", m_images.Count == 2, "Presented Gallery images at two moments.", m_images);
         if (stop.IsCancellationRequested) { return; }
         try {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(stop);
@@ -76,6 +76,9 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
                 case "repeat": await SampleAsync(player); break;
             }
             await player.FinishAsync();
+            if (name == "repeat") {
+                foreach (var moment in new[] { "early", "late" }) { Collect(player, moment); }
+            }
         } catch (Exception exception) {
             evidence.Failure = exception is OperationCanceledException ? (stop.IsCancellationRequested ? "Interrupted." : "Five-minute launch deadline expired.") : exception.Message;
             m_report.Record(name, false, evidence.Failure);
@@ -85,8 +88,12 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
 
     private async Task CaptureAsync(CheckPlayer player, string moment) {
         var name = $"check-{moment}.png";
-        await player.AskAsync($"world.screenshot {name} presented\nworld.wait captures 30\nworld.window", "[world.window:");
-        var path = Path.Combine(player.Folder, name);
+        await player.AskAsync($"world.screenshot {name} presented\nworld.wait captures 90\nworld.window", "[world.window:");
+    }
+
+    // A presented readback can land after the wait releases. Check the files once all writers have exited.
+    private void Collect(CheckPlayer player, string moment) {
+        var path = Path.Combine(player.Folder, $"check-{moment}.png");
         if (!File.Exists(path)) { return; }
         using var image = File.OpenRead(path);
         var header = new byte[8];
@@ -99,16 +106,13 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
     private async Task SampleAsync(CheckPlayer player) {
         var evidence = player.Evidence;
         await CaptureAsync(player, "early");
-        if (evidence.Summaries.Count == 0) {
-            await player.UntilAsync(_ => evidence.Summaries.Count > 0, "first minute");
-        }
+        if (evidence.Summaries.Count < 2) { await player.UntilAsync(_ => evidence.Summaries.Count == 2, "second minute"); }
         var hz = CheckReport.Rate(evidence.Bar);
         if (hz > 0) {
             var command = FormattableString.Invariant($"host.frames 600 {1000d / hz:F6} 600");
             await player.AskAsync($"{command}\nworld.window", "[world.window:");
         }
-        await player.AskAsync("host.memory\nworld.render-scale\nworld.rates\nworld.window", "[world.window:");
-        if (evidence.Summaries.Count < 2) { await player.UntilAsync(_ => evidence.Summaries.Count == 2, "second minute"); }
+        await player.AskAsync("world.render-scale\nworld.cadence\nhost.memory\nworld.render-scale\nworld.rates\nworld.window", "[world.window:");
         await CaptureAsync(player, "late");
     }
 }
