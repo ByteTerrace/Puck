@@ -36,6 +36,14 @@ u32  max retiring        node plans: the most plan generations retiring at once;
 u32  n, pools[n]         node plans: {str name, u64 bytes}, sorted by name: code, gpu, scratch, staging, worlds; world plans none
 ```
 
+**An operation** (`tick ops`) is one lane of one PIR instruction's result on the longest path, or of what a store
+writes. Constants, proved facts, moves between lanes and a region's end are free. An `if` costs 1 and its dearer arm, a
+loop its bound times its body and 2, a call 1 and its callee. **A frame operation** is one of a pass's five commands
+(begin, bind, push, draw, end), one pushed value or one barrier. **The stack** of a function is its frame, with the
+return address and `rbp`, and its deepest callee's; a foreign function or host entry is charged 64 KiB. Another module's
+export is charged the class its interface states, a power of two at or above its own count. The plan vectors' 40, 60
+and 256 are a model's figures, as their image names are.
+
 ## 3. The CPU need
 
 For plan `B` composed against predecessors `P` (the plans its migrations come from, `spec/plan.md` §6):
@@ -63,7 +71,7 @@ edit (a predecessor of the same shape) the need is 12780. The composer refuses a
 ## 4. The GPU need and the driver's check
 
 At compose, each resource's bound is its maximum extent's bytes (width × height × texel size, or a buffer's bytes) × 5/4,
-rounded up to 64 KiB, summed; plus `frames in flight (2) × push and uniform bytes`. The slice has no resources: need 0
+rounded up to 64 KiB, summed; plus `frames in flight (2) × uniform buffer bytes`. Push constants travel in the command buffer and count nothing. The slice has no resources: need 0
 (the swapchain is the window system's, measured as outside memory, §6). A plan over its declaration is refused
 (`BUD02`).
 

@@ -25,7 +25,7 @@ off  size  field
 16   4     isa = 1: x86-64-v3 with the Puck ABI (spec/abi.md §1); an image is per instruction set, never per OS
 20   4     page = 4096
 24   32    interface hash of the module's interface product
-56   32    build_key that produced it (spec/plan.md §1)
+56   32    code_key of what it was made from (spec/plan.md §1): no source, so a pass edit leaves the image alone
 88   4     text size, bytes (text is at RVA 0)
 92   4     const RVA = round(text size, 4096)
 96   4     const size, bytes
