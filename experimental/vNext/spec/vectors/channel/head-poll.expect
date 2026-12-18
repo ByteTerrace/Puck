@@ -1,8 +1,8 @@
 meaning: the long-poll: 'tell me when the head is not manifest-1', waiting up to 25 s (RFC 9110 §13.1.2, RFC 7240 §4.3)
 expect: accept
-sha256: a3df288b591b8fd359568e060d0c1b9d2e5153b28a031493275f23f1fd2ca8d0
+sha256: 14ebf2ec26914a01c89c02cf8ae2418bd2a5d6ef6f47c6a1766d2b44a565ad0f
 start: GET /c/test/head HTTP/1.1
 route: head test
-if-none-match: "ee506a107dd1d664d4374efb97cea05ba9a1021f4f51636d4f29b0253f2eacd9"
+if-none-match: "a6c041567c67cbbf810b3aee2971c34c928b3fefc7a739ebe333b28678b10bcc"
 prefer: wait=25
 body-length: 0

@@ -8,6 +8,18 @@ namespace Puck.Formats;
 public sealed partial record HttpMessage(string StartLine, Seq<(string Name, string Value)> Headers, byte[] Body) {
     public const int MaxHeaderBlock = 8192;
 
+    const string LengthError = "the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length";
+
+    public long? ContentLength {
+        get {
+            if (Header("Content-Length") is not { } text) {
+                return null;
+            }
+            Require.That(long.TryParse(text, NumberStyles.None, CultureInfo.InvariantCulture, out var length), "CHN04", LengthError);
+            return length;
+        }
+    }
+
     public bool IsRequest => !StartLine.StartsWith("HTTP/", StringComparison.Ordinal);
     public string Method => StartLine.Split(' ')[0];
     public string Target => StartLine.Split(' ')[1];
@@ -41,6 +53,17 @@ public sealed partial record HttpMessage(string StartLine, Seq<(string Name, str
 
     /// <summary>Reads one message. A HEAD response's Content-Length describes a body that is not sent: say so with <paramref name="headResponse"/>.</summary>
     public static HttpMessage Decode(ReadOnlySpan<byte> bytes, bool headResponse = false) {
+        var msg = DecodeHead(bytes, out var consumed);
+        var rest = bytes[consumed..];
+        Require.That(rest.IsEmpty || msg.ContentLength.HasValue, "CHN04", LengthError);
+        var length = headResponse && !msg.IsRequest ? 0 : msg.ContentLength ?? 0;
+        Require.That(rest.Length >= length, "CHN01", "the message ends inside its body; read until the blank line and then Content-Length bytes");
+        Require.That(rest.Length == length, "CHN01", $"the message has {rest.Length - length} bytes after its body; one message per vector, so read Content-Length bytes and stop");
+        return msg with { Body = rest.ToArray() };
+    }
+
+    /// <summary>Reads through the first blank line. The caller owns the body and all following messages.</summary>
+    public static HttpMessage DecodeHead(ReadOnlySpan<byte> bytes, out int consumed) {
         var end = bytes.IndexOf("\r\n\r\n"u8);
         if (end < 0) {
             Require.That(bytes.Length <= MaxHeaderBlock, "CHN07", "the header block is over 8 KiB; send fewer or shorter headers");
@@ -60,18 +83,10 @@ public sealed partial record HttpMessage(string StartLine, Seq<(string Name, str
             headers.Add((line[..colon], line[(colon + 1)..].Trim()));
         }
         var msg = new HttpMessage(start, headers.ToArray(), []);
-        Require.That(msg.Header("Transfer-Encoding") is null, "CHN04", "the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length");
-        var rest = bytes[(end + 4)..];
-        var lengthText = msg.Header("Content-Length");
-        if (lengthText is null) {
-            Require.That(rest.Length == 0 && !(request && msg.Method is "PUT" or "POST"), "CHN04", "the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length");
-            return msg;
-        }
-        Require.That(int.TryParse(lengthText, NumberStyles.None, CultureInfo.InvariantCulture, out var length), "CHN04", "the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length");
-        var bodyLength = headResponse ? 0 : length;
-        Require.That(rest.Length >= bodyLength, "CHN01", "the message ends inside its body; read until the blank line and then Content-Length bytes");
-        Require.That(rest.Length == bodyLength, "CHN01", $"the message has {rest.Length - bodyLength} bytes after its body; one message per vector, so read Content-Length bytes and stop");
-        return msg with { Body = rest[..bodyLength].ToArray() };
+        Require.That(msg.Header("Transfer-Encoding") is null, "CHN04", LengthError);
+        Require.That(msg.ContentLength.HasValue || !(request && msg.Method is "PUT" or "POST"), "CHN04", LengthError);
+        consumed = end + 4;
+        return msg;
     }
 
     [GeneratedRegex("^(GET|HEAD|PUT|POST|DELETE|OPTIONS|PATCH) [^ ]+ HTTP/1\\.1$")]
@@ -109,7 +124,7 @@ public static partial class ChannelRoute {
     }
 }
 
-/// <summary>A build association (spec/channel.md §5). Its signature is P3's to check.</summary>
+/// <summary>A build association (spec/channel.md §5), signed by an ML-DSA-87 signer; bootstrap/Crypto checks it.</summary>
 public sealed record BuildAssociation(string Channel, Digest Key, Product Image, Product Interface, Seq<Product> Shaders, Digest Signer, string Signature) {
     public string SigningInput {
         get {
@@ -121,7 +136,7 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
         }
     }
 
-    public string Text => SigningInput + $"signature {Signature}\n";
+    public string Text => SigningInput + $"signature {Schemes.Signer} {Signature}\n";
 
     public static BuildAssociation Parse(string text) {
         var c = new Lines.Cursor(Lines.Split(text, "build association"), "build association");
@@ -138,7 +153,7 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
         }
         Lines.Sorted(shaders.Select(s => s.Hash.ToString()), "shader");
         var b = new BuildAssociation(channel, key, new Product(Lines.Hash(image[0]), Lines.Number(image[1])), new Product(Lines.Hash(iface[0]), Lines.Number(iface[1])),
-            shaders.ToArray(), Lines.Hash(c.Take("signer", 1)[0]), Lines.Signature(c.Take("signature", 1)[0]));
+            shaders.ToArray(), Lines.Hash(c.Take("signer", 1)[0]), Lines.Keyed(c.Take("signature", 2), Schemes.Signer, Schemes.SignerSignatureBytes, "the build association's signature"));
         c.End();
         Require.That(b.Text == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");
         return b;

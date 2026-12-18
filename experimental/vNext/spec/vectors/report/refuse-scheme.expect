@@ -1,0 +1,3 @@
+meaning: a report signed with a scheme v1 does not use
+defect: ed25519
+expect: refuse INP17

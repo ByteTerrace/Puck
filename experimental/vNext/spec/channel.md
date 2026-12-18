@@ -11,8 +11,11 @@ vectors use are `bootstrap/Formats/Http.cs`.
 ## 1. Messages
 
 - `HTTP/1.1` only. Every request carries `Host`. A request with a body carries `Content-Length`; `Transfer-Encoding` is
-  refused with 501. Every response carries `Content-Length` (never chunked). Header names are case-insensitive; the
+  refused with 501. Every response carries `Content-Length` (never chunked), except 204 and 304, which carry none
+  (RFC 9110 §8.6). Header names are case-insensitive; the
   vectors write them as below. Connections are persistent (`keep-alive`).
+- `HttpMessage.DecodeHead` reads just the header block. Object streams use a 64-bit length. The bootstrap server
+  defaults to a 4 GiB object limit and refuses larger declarations with 413 before reading the body.
 - The header block is at most 8 KiB (431 otherwise). Paths use lowercase hex for hashes; anything else is 404.
 - A wrong method gets 405 with `Allow`. Bodies of texts (manifests, certificates, reports, build associations) are
   `Content-Type: text/plain; charset=us-ascii`; objects are `application/octet-stream`.
@@ -34,7 +37,7 @@ Compare-and-swap (choice 15's `POST … with compare-and-swap on parent and sequ
 | Request | Response |
 |---|---|
 | the manifest, with `If-Match: "<parent's name>"` | `200` with `ETag: "<new name>"` when the head is that parent; `412 Precondition Failed` (with the current head's `ETag`) when another publisher got there first: recompose on the new head and retry |
-| the first manifest of a channel, with `If-None-Match: *` | `200` if the channel has no head, else `412` |
+| the first manifest of a channel, with `If-None-Match: *` | `201 Created` with `ETag: "<new name>"` if the channel has no head (RFC 9110 §9.3.4), else `412` |
 | a manifest that is not the parent's successor, does not parse, or whose certificate or signature fails | `422` with the refusal's text (`spec/release.md`) |
 | a manifest whose closure names objects the server lacks | `409` with the missing hashes, one per line: push them, then retry |
 
@@ -50,9 +53,14 @@ Compare-and-swap (choice 15's `POST … with compare-and-swap on parent and sequ
 A client streams an object into its store while hashing it and keeps it only if the hash equals the name
 (`spec/abi.md` §5, `fetch`).
 
+The store flushes each temporary file before installing an object or named record. On Linux it also calls
+[fsync(2)](https://man7.org/linux/man-pages/man2/fsync.2.html) on the destination directory and `tmp` after
+the move, and on the parent of each new directory. A failed directory flush fails the write. The Linux law
+`channel/linux-directory-sync` uses `strace -y` on a child writer to check file and directory descriptors in order.
+
 ## 5. Build associations: `/d/<build_key>`
 
-`GET` returns `200` with a signed **build association** (`404` if none); `PUT` with `If-None-Match: *` publishes one
+`GET` returns `200` with a signed **build association** (`404` if none); `PUT` with `If-None-Match: *` publishes one (`201`)
 (`412` if one exists: associations are immutable). A machine that finds one fetches the outputs and does not compile:
 
 ```
@@ -63,7 +71,7 @@ image <hash> <size>
 interface <hash> <size>
 shader <hash> <size>              zero or more, sorted by hash
 signer <hash>                     a certificate (spec/release.md §2)
-signature <128 hex>               Ed25519 by its key over every byte above this line
+signature ml-dsa-87 <9254 hex>    ML-DSA-87 by its key over every byte above this line
 ```
 
 A node accepts an association only from a certificate its root allows for the association's channel (`REL11`–`REL13`),
@@ -101,5 +109,5 @@ The server's refusals are HTTP statuses with the texts above; the message reader
 ## Vectors
 
 `spec/vectors/channel/*.hex` (hex, because HTTP lines end in CRLF): each endpoint's request and response, the long-poll
-and its `304`, a range and its `206`, the compare-and-swap's `200` and `412`, a build association fetch, a report post and
+and its `304`, a range and its `206`, the first head's `201`, the compare-and-swap's `200` and `412`, a build association fetch, a report post and
 a report read; refusals for `CHN01`–`CHN07`. The build association's text is `spec/vectors/release/build.txt`.

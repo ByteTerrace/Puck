@@ -1,21 +1,31 @@
 using System.Text;
+using Puck.Crypto;
 using Puck.Formats;
 
 namespace Puck.Laws;
 
 public static class Releases {
-    static readonly string Zero = new('0', 128);
-    public static Digest Root { get; } = new(Enumerable.Repeat((byte)0x0A, 32).ToArray());
+    /// <summary>The test root, an SLH-DSA-SHA2-128s key whose SK.seed, SK.prf and PK.seed are the first 48 bytes of
+    /// SHA-512(tag("puck.test.root")) (spec/release.md, Vectors): public, for vectors and laws only.</summary>
+    public static byte[] RootSecret { get; } = TestRoot();
+    /// <summary>The test signer, the ML-DSA-87 key of the seed SHA-256(tag("puck.test.signer")).</summary>
+    public static byte[] SignerSecret { get; } = Hash.Tagged("puck.test.signer", []).Bytes.ToArray();
+    /// <summary>The test node, the ML-DSA-87 key of the seed SHA-256(tag("puck.test.node")) (spec/input.md, Vectors).</summary>
+    public static byte[] NodeSecret { get; } = Hash.Tagged("puck.test.node", []).Bytes.ToArray();
 
-    public static Certificate Cert { get; } = new(new Digest(Enumerable.Repeat((byte)0x0B, 32).ToArray()), new[] { "main", "test" }, 1830297600, Root, Zero);
+    public static Digest Root { get; } = Signatures.RootKey(RootSecret);
+
+    public static Certificate Cert { get; } = Signed("certificate",
+        new Certificate(Signatures.SignerKey(SignerSecret), new[] { "main", "test" }, 1830297600, Root, Schemes.Unsigned(Schemes.RootSignatureBytes)),
+        c => c.SigningInput, Certificate.Parse, c => Signatures.Verify(c, Root, "test", 1_800_000_000), c => Signatures.Sign(c, RootSecret).Text);
 
     static Product P(byte[] bytes) => new(Digest.Of(bytes), (ulong)bytes.Length);
 
     /// <summary>The slice's first release: stand-in stubs, the two node plans, the slice's world plan and its closure.</summary>
-    public static Manifest First { get; } = Make(1, Digest.Zero, Plans.Slice);
-    public static Manifest Second { get; } = Make(2, First.Name, Plans.Constant);
+    public static Manifest First { get; } = Make("manifest-1", 1, Digest.Zero, Plans.Slice);
+    public static Manifest Second { get; } = Make("manifest-2", 2, First.Name, Plans.Constant);
 
-    static Manifest Make(ulong sequence, Digest parent, Plan world) {
+    static Manifest Make(string vector, ulong sequence, Digest parent, Plan world) {
         var win = Encoding.ASCII.GetBytes("stand-in stub win");
         var linux = Encoding.ASCII.GetBytes("stand-in stub linux");
         var nodeWin = Plans.Node(PlanOs.Windows).Encode();
@@ -26,20 +36,36 @@ public static class Releases {
             P(Slice.Frame().Encode()), P(Plans.NodeBlock.Encode()), P(new LayoutDescriptor(LayoutRule.State, new StructType()).Encode()),
         };
         closure = [.. closure.DistinctBy(p => p.Hash).OrderBy(p => p.Hash.ToString(), StringComparer.Ordinal)];
-        return new Manifest("test", sequence, parent,
+        var unsigned = new Manifest("test", sequence, parent,
             new[] { new Role("linux", Digest.Of(linux), (ulong)linux.Length), new Role("win", Digest.Of(win), (ulong)win.Length) },
             new[] { new Role("linux", Digest.Of(nodeLinux), (ulong)nodeLinux.Length), new Role("win", Digest.Of(nodeWin), (ulong)nodeWin.Length) },
             new[] { new Role("slice", Digest.Of(plan), (ulong)plan.Length) },
-            closure.ToArray(), Cert.Name, Zero);
+            closure.ToArray(), Cert.Name, Schemes.Unsigned(Schemes.SignerSignatureBytes));
+        return Signed(vector, unsigned, m => m.SigningInput, Manifest.Parse, m => Signatures.Verify(m, Cert, Root, 1_800_000_000), m => Signatures.Sign(m, Cert, SignerSecret).Text);
     }
 
-    public static BuildAssociation Build { get; } = new("test",
+    public static BuildAssociation Build { get; } = Signed("build", new BuildAssociation("test",
         BuildKey.Of(BuildKey.Source([("shape.pk", Encoding.ASCII.GetBytes("module shape\n"))]), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
         new Product(Digest.Of(Images.Hello.Encode()), (ulong)Images.Hello.Encode().Length), new Product(Images.Interface("hello"), 0),
-        Seq<Product>.Empty, Cert.Name, Zero);
+        Seq<Product>.Empty, Cert.Name, Schemes.Unsigned(Schemes.SignerSignatureBytes)),
+        b => b.SigningInput, BuildAssociation.Parse, b => Signatures.Verify(b, Cert, Root, 1_800_000_000), b => Signatures.Sign(b, Cert, SignerSecret).Text);
 
     public static InstallRecord Install { get; } = new("test", Digest.Of(Encoding.ASCII.GetBytes("stand-in stub win")), Digest.Zero,
         Digest.Of(Encoding.ASCII.GetBytes("a newer stub win")), 0, First.Name, 1);
+
+    static byte[] TestRoot() {
+        var seeds = System.Security.Cryptography.SHA512.HashData(Hash.Tag("puck.test.root"));
+        return SlhDsaSha2128s.KeyGen(seeds.AsSpan(0, 16), seeds.AsSpan(16, 16), seeds.AsSpan(32, 16)).Secret;
+    }
+
+    static T Signed<T>(string vector, T unsigned, Func<T, string> input, Func<string, T> parse, Action<T> verify, Func<T, string> sign) {
+        var record = new SignedVector("release", vector, true, Encoding.ASCII.GetBytes(input(unsigned)), bytes => {
+            var value = parse(Encoding.Latin1.GetString(bytes));
+            verify(value);
+            return Encoding.ASCII.GetBytes(input(value));
+        }, () => Encoding.ASCII.GetBytes(sign(unsigned)));
+        return parse(Encoding.ASCII.GetString(record.Bytes()));
+    }
 }
 
 public static partial class VectorFiles {
@@ -93,10 +119,10 @@ public static partial class VectorFiles {
             new(D, name, Encoding.ASCII.GetBytes(text), meaning, $"refuse {code}", Text: true) { Inputs = [("in.kind", kind)], Defect = meaning };
 
         var m1 = Releases.First.Text;
-        yield return Ok("manifest-1", m1, "manifest", "the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; the signature is 64 zero bytes (P3 signs the signing input: every byte above the signature line)");
+        yield return Ok("manifest-1", m1, "manifest", "the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer (ML-DSA-87) over every byte above the signature line");
         yield return Ok("manifest-2", Releases.Second.Text, "manifest", "the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant");
-        yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01, signed by root 0a…0a (zero placeholder signature)");
-        yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; a zero placeholder signature");
+        yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01: the test signer's ML-DSA-87 key, signed by the test root (SLH-DSA-SHA2-128s)");
+        yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (ML-DSA-87)");
         yield return Ok("install", Releases.Install.Text, "install", "an install record with a trial stub not yet attempted: the selector launches the trial with --trial");
 
         yield return Bad("refuse-header", m1.Replace("puck-release 1", "puck-release 2"), "manifest", "REL01", "the first line names version 2");
@@ -113,6 +139,8 @@ public static partial class VectorFiles {
         // CRLF bytes go in a .hex file: git normalizes line endings in .txt files (.gitattributes), which would erase the defect.
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };
         yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
+        yield return Bad("refuse-scheme", m1.Replace($"signature {Schemes.Signer} ", "signature ed25519 "), "manifest", "REL18", "a manifest signed with a scheme v1 does not use there");
+        yield return Bad("refuse-signature-size", m1[..^3] + "\n", "manifest", "REL03", "an ML-DSA-87 signature one byte short");
     }
 }
 

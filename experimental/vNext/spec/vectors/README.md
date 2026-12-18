@@ -46,9 +46,14 @@ at the top of the file.
 | `report/` | text | `input.md` §6 | `report/<case>` |
 | `release/` | text | `release.md`, `channel.md` §5 | `release/<case>`, `release/accept`, `release/selector` |
 | `channel/` | bytes (CRLF) | `channel.md` | `channel/<case>` |
+| `ml-dsa-87/` | table | `release.md` (FIPS 204) | `ml-dsa-87/fips204` (NIST's ACVP cases through .NET's MLDsa) |
+| `slh-dsa-sha2-128s/` | table | `release.md` (FIPS 205) | `slh-dsa-sha2-128s/fips205` (NIST's ACVP cases), `slh-dsa-sha2-128s/openssl` (keys and signatures by OpenSSL 3.5) |
 
-Signed texts (manifests, certificates, build associations, reports) and signing inputs (leases, prepares) carry
-placeholder signatures of zeros: Ed25519 is P3's, whose laws sign these exact inputs and verify them.
+The signed vectors use the public test keys in `release.md` and `input.md`. The root signs the certificate and
+genesis lease. The publishing key signs manifests and build associations. The test node signs the prepare and both
+reports. HTTP examples embed those same records. For hedged signatures the generator compares signing inputs and
+verifies the saved signature before reusing it, preserving the record's hash and all references to it.
+Run `node design/probes-p3/verify.mjs` from vNext to check these records independently with Node 26 and OpenSSL 3.5.
 
 `bootstrap/Pir/fixtures` holds PIR text (`pir.md` §7): laws `pir/<fixture>`, `pir/refuse-<fixture>`, `pir/tick-runs`.
 

@@ -1,4 +1,4 @@
 meaning: truncated prepare record
-defect: 63 signature bytes
+defect: one signature byte short
 expect: refuse INP01
 in.record: signed
