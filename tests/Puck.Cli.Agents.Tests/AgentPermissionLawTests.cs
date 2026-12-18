@@ -23,13 +23,24 @@ public sealed class AgentPermissionLawTests {
     }
 
     [Fact]
+    public void Both_profiles_keep_experimental_read_only() {
+        Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
+        var claude = JsonNode.Parse(json: File.ReadAllText(path: Path.Combine(path1: root!, path2: ".claude/settings.json")))!["permissions"]!["deny"]!.AsArray();
+
+        Assert.Contains(collection: claude, filter: static rule => (rule!.GetValue<string>() == "Edit(/experimental/**)"));
+        var codex = File.ReadLines(path: Path.Combine(path1: root!, path2: ".codex/config.toml")).Select(selector: static line => line.Trim())
+            .SkipWhile(predicate: static line => (line != "[permissions.puck.filesystem.\":workspace_roots\"]")).Skip(count: 1)
+            .TakeWhile(predicate: static line => !line.StartsWith(value: '['));
+
+        Assert.Contains(collection: codex, expected: "\"experimental\" = \"read\"");
+    }
+    [Fact]
     public void Both_Claude_shells_and_Codex_forbid_the_same_prefixes() {
         Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
         var claude = JsonNode.Parse(json: File.ReadAllText(path: Path.Combine(path1: root!, path2: ".claude/settings.json")))!["permissions"]!["deny"]!.AsArray().Select(selector: static rule => rule!.GetValue<string>()).ToArray();
         var codex = Prefixes(source: File.ReadAllText(path: Path.Combine(path1: root!, path2: ".codex/rules/git.rules"))).Order(comparer: StringComparer.Ordinal).ToArray();
 
         Assert.Contains(collection: codex, expected: "git reset --hard");
-        Assert.Contains(collection: claude, expected: "Edit(/experimental/**)");
         foreach (var shell in new[] { "Bash", "PowerShell" }) {
             Assert.Contains(collection: claude, expected: $"{shell}(gh api *merge*)");
             var commands = claude.Where(predicate: rule => rule.StartsWith(comparisonType: StringComparison.Ordinal, value: $"{shell}("))
