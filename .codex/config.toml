@@ -33,6 +33,7 @@ extends = ":workspace"
 ".git" = "write"
 ".claude/leases" = "write"
 "experimental" = "read"
+"experimental/vNext" = "write"
 
 [permissions.puck.network]
 enabled = true

@@ -51,7 +51,16 @@
       "PowerShell(codex *--profile*)"
     ],
     "deny": [
-      "Edit(/experimental/**)",
+      "Edit(/experimental/Puck.BareMetal/**)",
+      "Edit(/experimental/Puck.Bench/**)",
+      "Edit(/experimental/Puck.Platform.Switch/**)",
+      "Edit(/experimental/Puck.Post/**)",
+      "Edit(/experimental/README.md)",
+      "Edit(/experimental/debug-world/**)",
+      "Edit(/experimental/scripts/**)",
+      "Edit(/experimental/src/**)",
+      "Edit(/experimental/tests/**)",
+      "Edit(/experimental/worlds/**)",
       "Bash(gh pr merge *)",
       "Bash(gh api *merge*)",
       "Bash(git push -f *)",
