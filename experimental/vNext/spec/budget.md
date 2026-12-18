@@ -99,7 +99,8 @@ then, never mid-run (`BUD04`).
 
 What the driver, the Vulkan loader and the window system allocate is outside the proof. Each node measures it at boot and
 reports it beside the proved bound, as M3's second number: the process's private bytes (Windows `PrivateUsage`, Linux
-`RssAnon + RssFile` of `/proc/self/status`) after the stub starts, after the pools are committed, after the Vulkan
+`Private_Clean + Private_Dirty` of `/proc/self/smaps_rollup`, which leaves out shared file mappings that
+`RssFile` would count) after the stub starts, after the pools are committed, after the Vulkan
 instance, after the device, after the swapchain, and after the first plan's pipelines, each logged as
 
 ```
