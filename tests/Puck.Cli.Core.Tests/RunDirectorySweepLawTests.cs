@@ -30,6 +30,19 @@ public sealed class RunDirectorySweepLawTests : IDisposable {
     }
 
     [Fact]
+    public void AnOldCreationTimeCannotMakeALiveRunSweepable() {
+        var kind = $"sweeplaw-{Guid.NewGuid():N}";
+        using var active = RunDirectory.Create(prefix: kind, keepOnFailure: false);
+        var file = Path.Combine(path1: active.Path, path2: "live");
+
+        File.WriteAllText(contents: "owned", path: file);
+        Age(path: active.Path);
+        Assert.Equal(0, RunDirectory.Sweep(prefix: kind, age: RunDirectory.StaleAge));
+        Assert.Equal("owned", File.ReadAllText(path: file));
+        active.Conclude(passed: true);
+        Assert.False(condition: Directory.Exists(path: active.Path));
+    }
+    [Fact]
     public void AStaleDirectoryOfAnyDepthIsSweptWithoutOverflowingTheStack() {
         var stale = StaleDirectory(token: "deep");
 

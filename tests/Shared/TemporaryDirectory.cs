@@ -1,6 +1,5 @@
 using System.Collections.Concurrent;
 using System.Reflection;
-using Puck.Confinement;
 
 [assembly: Puck.Testing.TemporaryDirectoryVerdictAttribute]
 
@@ -73,7 +72,7 @@ internal sealed class TemporaryDirectory(string prefix = "puck-test-", TimeSpan?
         failure = null;
 
         try {
-            ConfinedDirectory.RemoveTree(path: path);
+            RunDirectory.Remove(path: path);
         } catch (Exception error) when ((error is (IOException or UnauthorizedAccessException))) {
             // A handle under the directory has not closed yet, or a file is open for deletion.
             failure = error;
