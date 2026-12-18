@@ -147,7 +147,8 @@ tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `
 | region with parameters | a block with `OpPhi`s | a block; parameters become `phi`s at its head |
 | `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block | `if` (condition, then, else blocks), arms end in `yield`, results as `phi` |
 | `loop … bound N … next v while c` | `OpLoopMerge` with a header block: `OpPhi` for the index and carries, `i + 1 < N && c` branches to the continue target or the merge | `loop` with a body block, `phi`s for the index and carries, the `i + 1 < N && c` test choosing `continue` or `break` (Shokado's loops carry no trip count, so the bound is that explicit test) |
-| `add sub mul div rem min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpSDiv`/`OpUDiv`, `OpUMod`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `urem`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
+| `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
+| `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). | `urem` |
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
 | `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` | `select`, `fclamp`/`iclamp`/`uclamp` |
 | `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` | `convert`, `construct`, `extract`, `insert` |
