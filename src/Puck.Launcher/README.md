@@ -48,7 +48,8 @@ The window opens on its wait screen (`HostWaitScreen`), presented before the
 render root produces its first frame, and the screen holds the display until the
 root's first image: a first start on a device has no earlier image to keep while
 its pipelines build and its shapes bake. It comes back whenever the root's image
-stands still, neither rendered for its frame nor changed, for a second. It says
+has lacked a current frame for a second. An incomplete frame can have a new
+image handle even while the scene is blank. Only a rendered frame ends the wait. It says
 what the root waits for in a player's words (`IRenderRoot.DescribeWait`, a
 `HostWait`), fills its bar where the progress is known, sweeps it and counts the
 wait's clock so it never reads as hung, and says a refused root has stopped. It is
@@ -56,8 +57,10 @@ drawn on the CPU and handed to the presenter as CPU pixels, which every
 presenter's display encode draws, so it needs no pipeline of its own; both
 presenters wait for their encode as their swap chain is made, so it never queues
 behind a first start's builds. It redraws at most ten times a second, and while
-the root's frames show it reads and draws nothing. Its `[host.wait]` lines name
-when it showed, each activity it said, and when the root's image replaced it.
+the root's frames show it reads and draws nothing. The first accepted screen emits
+`[run: wait screen shown …]` with the time since process start and window show.
+Only accepted presents change the standing image or report an activity
+(`[host.wait]`). A refusal or withdrawn image bypasses the grace period.
 `HostWaitScreenLawTests` holds it, including a window whose first present is the
 screen.
 

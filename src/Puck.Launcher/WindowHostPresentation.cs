@@ -254,6 +254,8 @@ public sealed class WindowHostPresentation {
                 var renderWidth = window.Width;
                 var renderHeight = window.Height;
 
+                var openedAt = m_time.GetTimestamp();
+
                 window.Show();
                 // Console lines drain on this thread, so a placement verb reaches the window through this door and its
                 // resize arrives in window.Width/Height below exactly as a drag of the window's edge does.
@@ -263,7 +265,9 @@ public sealed class WindowHostPresentation {
                 if (window.IsOpen && (window.Width > 0) && (window.Height > 0)) {
                     try {
                         m_presenter.BeginFrame(height: window.Height, width: window.Width);
-                        _ = m_presenter.Present(surface: m_waitScreen.Open(height: window.Height, root: m_root, width: window.Width).ReplacingShown());
+                        var first = m_waitScreen.Open(height: window.Height, openedAt: openedAt, root: m_root, width: window.Width);
+
+                        if (m_presenter.Present(surface: first)) { m_waitScreen.Presented(surface: first); }
                     } catch (DeviceLostException) {
                     }
                 }
@@ -600,7 +604,7 @@ public sealed class WindowHostPresentation {
                                 ) { UnboundedPresentation = unbounded };
                                 // A locked tick owes a rendered frame before the next tick may advance.
                                 var produced = m_timeline.Produce(root: m_root, context: in frameContext);
-                                // What the display shows: the root's surface while its frames show a current or changing
+                                // What the display shows: the root's surface while its frames show a current
                                 // image, else the wait screen (HostWaitScreen), which replaces whatever stood before it.
                                 // A replacement still owed redraws a standing wait screen at once.
                                 var owed = (m_replacementOwed || produced.Surface.ReplacesShown);
@@ -628,7 +632,10 @@ public sealed class WindowHostPresentation {
                                 // replacement still owed and whether the swap chain has a present to pace (wait below).
                                 if (presents) {
                                     presented = m_presenter.Present(surface: surface);
-                                    if (presented) { m_replacementOwed = false; }
+                                    if (presented) {
+                                        m_replacementOwed = false;
+                                        m_waitScreen.Presented(surface: surface);
+                                    }
                                 }
 
                                 m_timeline.Mark(phase: HostFramePhase.Present);

@@ -12,8 +12,7 @@ namespace Puck.Launcher;
 /// <summary>
 /// The window's wait screen: what the display shows while the render root has nothing current to show, so a player never
 /// faces a blank or frozen window without knowing that Puck is working. It shows from the window's first frame until the
-/// root's first image, and again whenever the root's image has stood still, neither rendered for its frame nor changed,
-/// for <see cref="HeldGrace"/>: a world reloaded, a seat carried into a world not yet resident. It says what the root waits
+/// root's first image, and again whenever the root's image has gone without a current frame for <see cref="HeldGrace"/>: a world reloaded, a seat carried into a world not yet resident. It says what the root waits
 /// for in its player's words (<see cref="IRenderRoot.DescribeWait"/>), how far that has come where it can be known, and how
 /// long the wait has lasted, and it moves while it waits, so a still screen is never mistaken for a working one. A root
 /// that refuses its frame is said to have stopped instead.
@@ -26,8 +25,7 @@ namespace Puck.Launcher;
 /// alone.
 /// </para>
 /// <para>
-/// It names on the diagnostics (<c>[host.wait] …</c>) when it first showed, each change of what it says the root does, and
-/// when the root's image replaced it. Presentation only: nothing in simulation state reads it.
+/// The first accepted present names the screen on the run log. Later waits and changes of activity go to the diagnostics. Presentation only: nothing in simulation state reads it.
 /// </para>
 /// </summary>
 public sealed class HostWaitScreen {
@@ -57,14 +55,17 @@ public sealed class HostWaitScreen {
     private byte[] m_pixels = [];
     private uint m_width;
     private uint m_height;
-    // Whether an image of the root's has reached the display, and the image the root handed over last.
+    // Whether a current root image has reached the display, and whether this attempt offers one.
     private bool m_rootShown;
-    private ImageIdentity m_lastImage;
+    private bool m_current;
     // When the root's frames stopped showing a current, changing image; zero while they show one.
     private long m_stillSince;
     // Whether the screen holds the display, since when, and the moment its elapsed clock counts from.
     private bool m_active;
-    private long m_activeSince;
+    private bool m_shown;
+    private bool m_refused;
+    private string? m_reason;
+    private string? m_reported;
     private long m_countsFrom;
     private long m_nextRedraw;
     private bool m_glyphsDrawn;
@@ -90,7 +91,7 @@ public sealed class HostWaitScreen {
     }
 
     /// <summary>Gets whether the wait screen holds the display.</summary>
-    public bool IsShowing => m_active;
+    public bool IsShowing => m_shown;
     /// <summary>Gets how many times the wait screen has taken the display.</summary>
     public int Waits => m_waits;
 
@@ -102,21 +103,23 @@ public sealed class HostWaitScreen {
     /// <param name="root">The root whose wait the screen describes.</param>
     /// <param name="width">The window's width, in pixels.</param>
     /// <param name="height">The window's height, in pixels.</param>
+    /// <param name="openedAt">The timestamp just before the window was shown.</param>
     /// <returns>The screen's surface.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="root"/> is <see langword="null"/>.</exception>
-    public Surface Open(IRenderRoot root, uint width, uint height) {
+    public Surface Open(IRenderRoot root, uint width, uint height, long openedAt) {
         ArgumentNullException.ThrowIfNull(argument: root);
 
         var now = m_time.GetTimestamp();
 
-        m_windowOpened = now;
+        m_current = false;
+        m_windowOpened = openedAt;
         m_stillSince = now;
         Begin(now: now, render: FrameRender.Waiting(reason: "the root has produced no frame"));
 
         return Draw(force: true, height: height, now: now, refused: false, root: root, width: width);
     }
     /// <summary>Chooses what the display shows for a produced frame: the root's surface while its frames show a current
-    /// or changing image, else the wait screen, redrawn when due, or the empty surface between redraws, which presents
+    /// image, else the wait screen, redrawn when due, or the empty surface between redraws, which presents
     /// nothing and leaves the screen standing.</summary>
     /// <param name="produced">The frame the root produced.</param>
     /// <param name="root">The root, whose wait the screen describes while it shows.</param>
@@ -130,50 +133,73 @@ public sealed class HostWaitScreen {
         ArgumentNullException.ThrowIfNull(argument: root);
 
         var surface = produced.Surface;
-        var image = ImageIdentity.Of(surface: surface);
-        var changed = (!image.IsEmpty && (image != m_lastImage));
+        var refused = (produced.Render.Completion == FrameCompletion.Refused);
 
-        if (!image.IsEmpty) { m_lastImage = image; }
-        if (!image.IsEmpty && (produced.Render.IsRendered || changed)) {
-            m_stillSince = 0L;
-            m_rootShown = true;
-            if (m_active) { End(now: m_time.GetTimestamp()); }
-
+        // A graph can rotate its outputs while a dependency still has no image. Its completion, never a
+        // different handle, says that the frame contains the requested scene.
+        m_current = (produced.Render.IsRendered && !surface.IsEmpty);
+        if (m_current) {
             return surface;
         }
 
         var now = m_time.GetTimestamp();
 
+        if (refused) { m_reason = produced.Render.Reason; }
         if (m_stillSince == 0L) { m_stillSince = now; }
         if (!m_active) {
-            if (m_rootShown && (Seconds(from: m_stillSince, to: now) < HeldGrace.TotalSeconds)) { return surface; }
+            if (!refused && !replace && m_rootShown && (Seconds(from: m_stillSince, to: now) < HeldGrace.TotalSeconds)) { return surface; }
 
             Begin(now: now, render: produced.Render);
         }
 
-        return Draw(force: replace, height: height, now: now, refused: (produced.Render.Completion == FrameCompletion.Refused), root: root, width: width);
+        return Draw(force: (replace || (refused != m_refused)), height: height, now: now, refused: refused, root: root, width: width);
     }
 
     private void Begin(long now, FrameRender render) {
         m_active = true;
-        m_activeSince = now;
+        m_reason = render.Reason;
         // A boot's wait counts from the process's start, the time its player has waited; a later one from when the image
         // stood still.
         m_countsFrom = (m_rootShown ? m_stillSince : m_processStart);
         m_nextRedraw = now;
         m_activity = null;
-        m_waits++;
-        Note(line: (m_rootShown
-            ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] the wait screen showed at {Seconds(from: m_processStart, to: now):0.00} s: the image had stood still for {Seconds(from: m_stillSince, to: now):0.00} s ({render.Reason ?? "no reason given"})")
-            : string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] the wait screen showed at {Seconds(from: m_processStart, to: now):0.00} s, {Seconds(from: m_windowOpened, to: now):0.00} s after the window opened")));
+        m_reported = null;
     }
-    // Gives the display back and lets the screen's pixels go, so a world that shows holds nothing of it.
-    private void End(long now) {
-        m_active = false;
-        m_pixels = [];
-        m_width = 0U;
-        m_height = 0U;
-        Note(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] the world's image replaced the wait screen at {Seconds(from: m_processStart, to: now):0.00} s, after {Seconds(from: m_activeSince, to: now):0.00} s"));
+
+    /// <summary>Commits a display change only when the presenter accepted it. A skipped present keeps the previous
+    /// image and leaves a changed image eligible to replace it on the next attempt.</summary>
+    /// <param name="surface">The nonempty surface accepted by the presenter.</param>
+    public void Presented(Surface surface) {
+        if (surface.IsEmpty) { return; }
+
+        if (m_current) {
+            m_stillSince = 0L;
+            m_rootShown = true;
+            if (m_active) {
+                m_shown = m_active = false;
+                m_pixels = [];
+                m_width = m_height = 0U;
+            }
+            return;
+        }
+
+        if (!m_active) { return; } // The same held image presented again during the grace period.
+        var now = m_time.GetTimestamp();
+
+        if (m_refused && (m_reported != m_activity)) {
+            Note(line: $"[host.wait] frame refused: {m_reason}");
+        }
+        if (!m_shown) {
+            m_shown = true;
+            m_waits++;
+            Note(line: (m_rootShown
+                ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] the image had stood still for {Seconds(from: m_stillSince, to: now):0.00} s ({m_reason ?? "no reason given"})")
+                : string.Create(provider: CultureInfo.InvariantCulture, handler: $"[run: wait screen shown {Seconds(from: m_processStart, to: now):F2} s after the start, {Seconds(from: m_windowOpened, to: now):F2} s after the window opened]")));
+        }
+        if (!string.Equals(a: m_activity, b: m_reported, comparisonType: StringComparison.Ordinal)) {
+            m_reported = m_activity;
+            Note(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] {m_activity} (at {Seconds(from: m_processStart, to: now):0.00} s)"));
+        }
     }
     // The screen's surface when a redraw is due (its interval passed, what it says changed, the extent changed, its glyphs
     // arrived or a redraw is forced), else the empty surface.
@@ -189,10 +215,8 @@ public sealed class HostWaitScreen {
             ? new HostWait(Activity: "This world could not be drawn")
             : root.DescribeWait());
 
-        if (!string.Equals(a: wait.Activity, b: m_activity, comparisonType: StringComparison.Ordinal)) {
-            m_activity = wait.Activity;
-            Note(line: string.Create(provider: CultureInfo.InvariantCulture, handler: $"[host.wait] {wait.Activity} (at {Seconds(from: m_processStart, to: now):0.00} s)"));
-        }
+        m_activity = wait.Activity;
+        m_refused = refused;
         if (resized) {
             m_width = width;
             m_height = height;
@@ -254,19 +278,6 @@ public sealed class HostWaitScreen {
         if (wait.FirstStartWork && !refused) {
             text.DrawCentered(baseline: (unit * 71f), color: HintColor, em: (unit * 2.4f), text: "A first start on this device takes longer; later starts reuse this work.");
         }
-    }
-
-    // What identifies the image a surface carries, so a root handing back the same image reads as standing still.
-    private readonly record struct ImageIdentity(SurfaceKind Kind, nint Handle, ReadOnlyMemory<byte> Pixels) {
-        public bool IsEmpty => (Kind == SurfaceKind.Empty);
-
-        public static ImageIdentity Of(Surface surface) => new(
-            Handle: (surface.IsSharedHandle ? surface.SharedHandle : surface.ImageViewHandle),
-            Kind: surface.Kind,
-            Pixels: surface.Pixels
-        );
-        public bool Equals(ImageIdentity other) => ((Kind == other.Kind) && (Handle == other.Handle) && Pixels.Equals(other: other.Pixels));
-        public override int GetHashCode() => HashCode.Combine(value1: Kind, value2: Handle);
     }
 
     // The screen's pixels as RGBA words, row by row.

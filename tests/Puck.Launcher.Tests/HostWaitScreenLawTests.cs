@@ -53,6 +53,10 @@ public sealed class HostWaitScreenLawTests {
 
         return Make();
     }
+    private static Surface Accept(HostWaitScreen screen, Surface surface) {
+        if (!surface.IsEmpty) { screen.Presented(surface: surface); }
+        return surface;
+    }
     private static ReadOnlySpan<uint> Words(Surface surface) => MemoryMarshal.Cast<byte, uint>(span: surface.Pixels.Span);
     // The pixels of a band of rows, as fractions of the height, that differ from the screen's background (its first word).
     private static int Marked(Surface surface, float from, float to) {
@@ -73,8 +77,11 @@ public sealed class HostWaitScreenLawTests {
     public async Task TheScreenShowsAsTheWindowOpensAndSaysWhatTheRootWaitsFor() {
         var (screen, _, lines) = await MakeWithGlyphs();
         var root = new WaitingRoot(wait: new HostWait(Activity: "Preparing shaders for this device", Done: 3, Total: 71, FirstStartWork: true));
-        var opened = screen.Open(height: Height, root: root, width: Width);
+        var opened = screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width);
 
+        Assert.False(condition: screen.IsShowing);
+        Assert.Empty(collection: lines.ToString());
+        screen.Presented(surface: opened);
         Assert.True(condition: opened.IsCpuPixels);
         Assert.Equal(expected: (Width, Height), actual: (opened.Width, opened.Height));
         Assert.True(condition: screen.IsShowing);
@@ -84,7 +91,7 @@ public sealed class HostWaitScreenLawTests {
         Assert.True(condition: (Marked(surface: opened, from: 0.48f, to: 0.54f) > 200));
         Assert.True(condition: (Marked(surface: opened, from: 0.61f, to: 0.66f) > 50));
         Assert.True(condition: (Marked(surface: opened, from: 0.68f, to: 0.73f) > 50));
-        Assert.Contains(expectedSubstring: "[host.wait] the wait screen showed at 37.00 s, 0.00 s after the window opened", actualString: lines.ToString());
+        Assert.Contains(expectedSubstring: "[run: wait screen shown 37.00 s after the start, 0.00 s after the window opened", actualString: lines.ToString());
         Assert.Contains(expectedSubstring: "[host.wait] Preparing shaders for this device (at 37.00 s)", actualString: lines.ToString());
     }
     [Fact]
@@ -92,46 +99,51 @@ public sealed class HostWaitScreenLawTests {
         var (screen, clock, lines) = Make();
         var root = new WaitingRoot(wait: HostWait.Loading);
 
-        _ = screen.Open(height: Height, root: root, width: Width);
+        screen.Presented(surface: screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width));
         clock.Advance(seconds: 0.5);
-        Assert.True(condition: screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.NotYetRenderable), root: root, width: Width).IsCpuPixels);
+        Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.NotYetRenderable), root: root, width: Width)).IsCpuPixels);
         clock.Advance(seconds: 40);
 
-        var shown = screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width);
+        var shown = Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width));
 
         Assert.Equal(expected: Image, actual: shown);
         Assert.False(condition: screen.IsShowing);
-        Assert.Contains(expectedSubstring: "[host.wait] the world's image replaced the wait screen at 77.50 s, after 40.50 s", actualString: lines.ToString());
+        Assert.DoesNotContain(expectedSubstring: "world drawn", actualString: lines.ToString());
     }
-    // A first image the root has not yet called current still shows: a world drawn whole but still lighting is the world.
     [Fact]
-    public void AnImageTheRootStillWaitsOnShowsAtOnceOnABoot() {
-        var (screen, _, _) = Make();
+    public void RotatingIncompleteImagesCannotReplaceTheScreenWithBlack() {
+        var (screen, clock, _) = Make();
         var root = new WaitingRoot(wait: HostWait.Loading);
 
-        _ = screen.Open(height: Height, root: root, width: Width);
-        Assert.Equal(expected: Image, actual: screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.NotYetRenderable), root: root, width: Width));
-        Assert.False(condition: screen.IsShowing);
+        screen.Presented(surface: screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width));
+        foreach (var surface in new[] { Image, OtherImage, Image }) {
+            clock.Advance(seconds: 0.5);
+            var chosen = screen.Choose(height: Height, produced: Frame(surface: surface, completion: FrameCompletion.NotYetRenderable), root: root, width: Width);
+
+            Assert.True(condition: chosen.IsCpuPixels);
+            screen.Presented(surface: chosen);
+            Assert.True(condition: screen.IsShowing);
+        }
     }
     [Fact]
     public void AnImageStandingStillPastTheGraceBringsTheScreenBack() {
         var (screen, clock, lines) = Make();
         var root = new WaitingRoot(wait: new HostWait(Activity: "Building the world"));
 
-        _ = screen.Open(height: Height, root: root, width: Width);
-        _ = screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width);
+        screen.Presented(surface: screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width));
+        _ = Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width));
         // A hold under the grace keeps the world's image: the root's held image, or nothing, which leaves it standing.
         clock.Advance(seconds: 0.1);
-        Assert.Equal(expected: Image, actual: screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.NotYetRenderable), root: root, width: Width));
+        Assert.Equal(expected: Image, actual: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.NotYetRenderable), root: root, width: Width)));
         clock.Advance(seconds: (HostWaitScreen.HeldGrace.TotalSeconds - 0.2));
-        Assert.True(condition: screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.NotYetRenderable), root: root, width: Width).IsEmpty);
+        Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.NotYetRenderable), root: root, width: Width)).IsEmpty);
         Assert.False(condition: screen.IsShowing);
-        // Past it the screen takes the display, and an image that moves gives it back.
+        // Past it the screen takes the display, and a current frame gives it back.
         clock.Advance(seconds: 0.2);
-        Assert.True(condition: screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.NotYetRenderable), root: root, width: Width).IsCpuPixels);
+        Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.NotYetRenderable), root: root, width: Width)).IsCpuPixels);
         Assert.True(condition: screen.IsShowing);
         Assert.Contains(expectedSubstring: "the image had stood still for 1.00 s (a law's wait)", actualString: lines.ToString());
-        Assert.Equal(expected: OtherImage, actual: screen.Choose(height: Height, produced: Frame(surface: OtherImage, completion: FrameCompletion.NotYetRenderable), root: root, width: Width));
+        Assert.Equal(expected: OtherImage, actual: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: OtherImage, completion: FrameCompletion.Rendered), root: root, width: Width)));
         Assert.False(condition: screen.IsShowing);
         Assert.Equal(expected: 2, actual: screen.Waits);
     }
@@ -139,16 +151,16 @@ public sealed class HostWaitScreenLawTests {
     public async Task TheScreenRedrawsAtMostTenTimesASecondAndMovesWhileItWaits() {
         var (screen, clock, _) = await MakeWithGlyphs();
         var root = new WaitingRoot(wait: HostWait.Loading);
-        var first = screen.Open(height: Height, root: root, width: Width).Pixels.ToArray();
+        var first = screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width).Pixels.ToArray();
         var waiting = Frame(surface: default, completion: FrameCompletion.NotYetRenderable);
 
         clock.Advance(seconds: 0.05);
-        Assert.True(condition: screen.Choose(height: Height, produced: waiting, root: root, width: Width).IsEmpty);
+        Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: waiting, root: root, width: Width)).IsEmpty);
         // A replacement owed redraws at once.
-        Assert.True(condition: screen.Choose(height: Height, produced: waiting, replace: true, root: root, width: Width).IsCpuPixels);
+        Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: waiting, replace: true, root: root, width: Width)).IsCpuPixels);
         clock.Advance(seconds: 0.4);
 
-        var later = screen.Choose(height: Height, produced: waiting, root: root, width: Width);
+        var later = Accept(screen, screen.Choose(height: Height, produced: waiting, root: root, width: Width));
 
         Assert.True(condition: later.IsCpuPixels);
         Assert.False(condition: later.Pixels.Span.SequenceEqual(other: first));
@@ -157,9 +169,9 @@ public sealed class HostWaitScreenLawTests {
     [Fact]
     public void KnownProgressFillsTheBar() {
         var (screen, _, _) = Make();
-        var quarter = screen.Open(height: Height, root: new WaitingRoot(wait: new HostWait(Activity: "Preparing shaders for this device", Done: 1, Total: 4)), width: Width);
+        var quarter = screen.Open(height: Height, openedAt: 5_000_000L, root: new WaitingRoot(wait: new HostWait(Activity: "Preparing shaders for this device", Done: 1, Total: 4)), width: Width);
         var (other, _, _) = Make();
-        var threeQuarters = other.Open(height: Height, root: new WaitingRoot(wait: new HostWait(Activity: "Preparing shaders for this device", Done: 3, Total: 4)), width: Width);
+        var threeQuarters = other.Open(height: Height, openedAt: 5_000_000L, root: new WaitingRoot(wait: new HostWait(Activity: "Preparing shaders for this device", Done: 3, Total: 4)), width: Width);
         // The bar's row: the track spans two fifths of the width, and its fill the progress's share of it.
         var row = ((int)((Height / 100f) * 56.3f));
         var track = Words(surface: quarter)[((row * ((int)Width)) + ((int)(Width * 0.69f)))];
@@ -174,11 +186,40 @@ public sealed class HostWaitScreenLawTests {
         var (screen, clock, lines) = Make();
         var root = new WaitingRoot(wait: HostWait.Loading);
 
-        _ = screen.Open(height: Height, root: root, width: Width);
+        screen.Presented(surface: screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width));
         clock.Advance(seconds: 0.2);
-        Assert.True(condition: screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.Refused), root: root, width: Width).IsCpuPixels);
+        Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.Refused), root: root, width: Width)).IsCpuPixels);
         Assert.Equal(expected: 1, actual: root.Describes);
         Assert.Contains(expectedSubstring: "[host.wait] This world could not be drawn", actualString: lines.ToString());
+    }
+    [Fact]
+    public void OnlyAcceptedFramesChangeTheScreenAndARefusalOutranksAnImage() {
+        var (screen, clock, lines) = Make();
+        var root = new WaitingRoot(wait: HostWait.Loading);
+        var openedAt = clock.Now;
+        clock.Advance(seconds: 0.25);
+        _ = screen.Open(height: Height, openedAt: openedAt, root: root, width: Width);
+        // No present. The first attempt may have been skipped or lost.
+        Assert.Empty(collection: lines.ToString());
+        clock.Advance(seconds: 0.1);
+        var refused = Frame(surface: Image, completion: FrameCompletion.Refused);
+        var failed = screen.Choose(height: Height, produced: refused, root: root, width: Width);
+
+        Assert.True(condition: failed.IsCpuPixels);
+        screen.Presented(surface: failed);
+        Assert.Contains(expectedSubstring: "0.35 s after the window opened", actualString: lines.ToString());
+        Assert.Contains(expectedSubstring: "This world could not be drawn", actualString: lines.ToString());
+        Assert.DoesNotContain(expectedSubstring: HostWait.Loading.Activity, actualString: lines.ToString());
+
+        var recovered = Frame(surface: Image, completion: FrameCompletion.Rendered);
+        _ = screen.Choose(height: Height, produced: recovered, root: root, width: Width);
+        Assert.True(condition: screen.IsShowing);
+        Assert.Equal(expected: Image, actual: Accept(screen, screen.Choose(height: Height, produced: recovered, root: root, width: Width)));
+        Assert.False(condition: screen.IsShowing);
+
+        // A revoked image cannot stand for the usual grace. A bare clear would leave the window blank.
+        var withdrawn = Frame(surface: default, completion: FrameCompletion.NotYetRenderable);
+        Assert.True(condition: screen.Choose(height: Height, produced: withdrawn, replace: true, root: root, width: Width).IsCpuPixels);
     }
     [Fact]
     public void WhileTheRootsFramesShowItReadsNothing() {
@@ -187,7 +228,7 @@ public sealed class HostWaitScreenLawTests {
 
         for (var frame = 0; (frame < 100); frame++) {
             clock.Advance(seconds: 0.05);
-            Assert.Equal(expected: Image, actual: screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width));
+            Assert.Equal(expected: Image, actual: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width)));
         }
 
         Assert.Equal(expected: 0, actual: root.Describes);
@@ -217,7 +258,7 @@ public sealed class HostWaitScreenLawTests {
         await WindowedHostFixture.RunAsync(host: host);
 
         Assert.Equal(expected: "present:pixels", actual: events[0]);
-        Assert.True(condition: presenter.FirstReplaced);
+        Assert.False(condition: presenter.FirstReplaced);
         Assert.Contains(expected: "present:image", collection: events);
         Assert.True(condition: (events.IndexOf(item: "produce") > 0));
         Assert.False(condition: screen.IsShowing);
