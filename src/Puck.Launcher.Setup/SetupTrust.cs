@@ -23,16 +23,19 @@ public static class SetupTrust {
         var channel = (arguments.Channel ?? official.Channel);
         var isOfficial = string.Equals(a: channel, b: official.Channel, comparisonType: StringComparison.OrdinalIgnoreCase);
 
-        if (isOfficial && string.Equals(a: source, b: official.Source, comparisonType: StringComparison.Ordinal)) {
+        if (isOfficial) {
+            if (!string.Equals(a: source, b: official.Source, comparisonType: StringComparison.Ordinal) &&
+                !string.Equals(a: arguments.Trust, b: official.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                return (null, $"'{official.Channel}' is the official channel's name, which another address may only carry under the official root key; name this channel with --channel");
+            }
             if (arguments.Test) { return (null, "the official release is not a test channel; leave --test out"); }
-            if (ChannelSubscription.IsPlainHttp(source: source)) { return (null, $"the official release is only read over https, not from {source}"); }
+            if (!Uri.TryCreate(uriString: source, uriKind: UriKind.Absolute, result: out var address) || (address.Scheme != Uri.UriSchemeHttps)) {
+                return (null, $"the official release is only read over https, not from {source}");
+            }
             if (!official.IsConfirmed) { return (null, "this installer was built before anybody confirmed the official root key, so it installs no official release; a test channel still installs with --test"); }
             return (((arguments.Trust is { } named) && !string.Equals(a: named, b: official.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase))
                 ? (null, $"the official root key is {official.TrustAnchor.Domain}, not the {named} --trust names")
-                : (new ChannelSubscription(Channel: official.Channel, Source: official.Source, TrustAnchor: official.TrustAnchor), null));
-        }
-        if (isOfficial && !string.Equals(a: arguments.Trust, b: official.TrustAnchor.Domain, comparisonType: StringComparison.OrdinalIgnoreCase)) {
-            return (null, $"'{official.Channel}' is the official channel's name, which another address may only carry under the official root key; name this channel with --channel");
+                : (new ChannelSubscription(Channel: official.Channel, Source: source, TrustAnchor: official.TrustAnchor), null));
         }
         if (arguments.Trust is not { } expected) {
             return (null, $"{source} is not the official release, so the installer does not know whom to trust there: name its root key's fingerprint with --trust (whoever runs the channel can read it with `puck channel key`)");

@@ -65,6 +65,19 @@ public sealed class SetupLawTests : IDisposable {
     [Fact]
     public async Task TheOfficialReleaseIsReadOverHttpsAlone() =>
         Assert.Contains(actualString: (await Subscribe(official: (Confirmed with { Source = "http://puck.byteterrace.com/official/releases" }))).Refusal, expectedSubstring: "only read over https");
+    [Fact]
+    public async Task AnOfficialMirrorCannotBecomeATestChannelOrConfirmItsOwnKey() {
+        const string Mirror = "https://mirror.invalid";
+        var pin = Confirmed.TrustAnchor.Domain;
+
+        PublishKey(anchor: Confirmed.TrustAnchor, channel: "player");
+        Assert.Contains(actualString: (await Subscribe(Confirmed, Tree, "--trust", pin, "--test")).Refusal, expectedSubstring: "not a test channel");
+        Assert.Contains(actualString: (await Subscribe(Confirmed, Tree, "--trust", pin)).Refusal, expectedSubstring: "only read over https");
+        Assert.Contains(actualString: (await Subscribe(Confirmed, "http://mirror.invalid", "--trust", pin)).Refusal, expectedSubstring: "only read over https");
+        Assert.Contains(actualString: (await Subscribe(Confirmed with { Confirmed = null }, Mirror, "--trust", pin)).Refusal, expectedSubstring: "before anybody confirmed");
+        Assert.Equal(expected: new ChannelSubscription(Channel: "player", Source: Mirror, TrustAnchor: Confirmed.TrustAnchor),
+            actual: (await Subscribe(Confirmed, Mirror, "--trust", pin)).Subscription);
+    }
     // A served key proves nothing: every other channel is trusted for the fingerprint the person names.
     [Fact]
     public async Task AnotherChannelIsTrustedOnlyForTheKeyThePersonNames() {
