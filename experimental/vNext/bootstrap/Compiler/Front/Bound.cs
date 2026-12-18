@@ -27,7 +27,8 @@ public abstract record Expr(Ty Type) {
     public Range Range { get; init; } = Type.Pir is { } t ? Range.Of(t) : default;
     /// <summary>
     /// Whether it may be evaluated before its turn comes: it reads no memory, has no effect, and rests on no range that
-    /// only a condition around it proves (a plain + past its range has no meaning, spec/arithmetic.md §3).
+    /// only a condition around it proves: a plain + past its range has no meaning (spec/arithmetic.md §3), and a fact about an
+    /// operand, which a saturating one also carries, is true only where the condition holds (spec/pir.md §3.3).
     /// </summary>
     public virtual bool Eager => true;
 }
@@ -37,7 +38,7 @@ public sealed record Literal(Ty Type, Seq<ulong> Lanes) : Expr(Type);
 public sealed record Read(Place Place) : Expr(Place.Type);
 public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
     public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
-        && !(Type.Pir is { IsInt: true } && Mode == Mode.Proved && Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl or Arith.Shr);
+        && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl or Arith.Shr);
 }
 public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
 public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }

@@ -16,7 +16,7 @@ public sealed record UnwindRow(uint Begin, uint End, uint Info);
 /// <summary>A PKM image (spec/image.md): the bytes are a product; its name is their SHA-256.</summary>
 public sealed record Pkm(
     Digest Interface,
-    Digest BuildKey,
+    Digest CodeKey,
     byte[] Text,
     byte[] Const,
     Seq<PkmImport> Imports,
@@ -36,7 +36,7 @@ public sealed record Pkm(
 
     public byte[] Encode() {
         var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(0).U32(1).U32(Page)
-            .D(Interface).D(BuildKey)
+            .D(Interface).D(CodeKey)
             .U32(Text.Length).U32(ConstRva).U32(Const.Length).U32(BindingRva)
             .U32(Imports.Count).U32(Exports.Count).U32(UnwindRva).U32(UnwindCount).Zeros(8);
         foreach (var i in Imports) {
@@ -57,7 +57,7 @@ public sealed record Pkm(
         Header(r.U32("isa"), 1, "isa");
         Header(r.U32("page"), Page, "page");
         var iface = r.D("interface hash");
-        var key = r.D("build_key");
+        var key = r.D("code_key");
         var textSize = r.U32("text size");
         var constRva = r.U32("const RVA");
         var constSize = r.U32("const size");

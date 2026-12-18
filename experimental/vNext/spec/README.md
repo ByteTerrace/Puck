@@ -80,6 +80,8 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 - **`snorm16` is Vulkan's SNORM** (`v / 32767`), not Q0.15: a full stick is exactly 1, as form A says (arithmetic.md §2).
 - **The plan has three hashes:** the plan hash (switches, chain, manifest), `sim_plan` (the state hash) and the present
   schema, so a colour or shader edit leaves state hashes unchanged (plan.md §2).
+- **An image names its `code_key`,** the PIR it was made from, and not the `build_key`, which covers the pass beside it
+  (plan.md §1, image.md §2).
 - **One world plan everywhere:** code entries list an image per ISA and the present section a frame program per GPU code
   target (plan.md §2), following the owner's 14:50 ruling.
 - **`TickEnv` and `MigrateEnv` layouts**, the read and write pointer tables (abi.md §1).

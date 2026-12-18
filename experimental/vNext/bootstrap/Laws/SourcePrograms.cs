@@ -120,6 +120,16 @@ public static class SourcePrograms {
         }
     }
 
+    /// <summary>A fact a condition proves stays in its arm: here the else arm never runs, and its facts are false outside it.</summary>
+    [Law("front/facts-stay-in-their-arm")]
+    public static void FactsStay() {
+        var c = FrontLaws.Compile("module M\nstate { d: i64 = 0 }\ntick { d = if d <= d then d ^ d else sat(d - d) }\n");
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var memory = BitConverter.GetBytes(long.MinValue);
+        new Interpreter(c.Modules["M"].Pir!, memory).Call("tick", [0], [0]);
+        Assert.Equal(0L, BitConverter.ToInt64(memory), "d ^ d");
+    }
+
     [Law("front/proofs-hold")]
     public static void ProofsHold() => Check(250, 3);
 

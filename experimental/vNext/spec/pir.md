@@ -1,6 +1,6 @@
 # PIR
 
-PIR is the compiler's one intermediate form (choice 19; design/claude/core.md §10): **structured SSA**. Both back ends
+PIR is the compiler's one intermediate form (choice 19): **structured SSA**. Both back ends
 start from it, the x86-64 back end (P1) and the GPU back end (P2), and P2 builds from hand-written PIR text before the
 front end exists. **The definition is the C# records and the text form in `bootstrap/Pir`**: `Model.cs` (the records),
 `Text.cs` (the printer and literals), `Parser.cs`, `Verifier.cs`. This file says what they mean; where it and the code
