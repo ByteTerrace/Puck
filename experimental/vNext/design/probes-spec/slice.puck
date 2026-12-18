@@ -1,0 +1,31 @@
+module Shape
+input steer: Stick
+state {
+  x: fixed = 0
+  y: fixed = 0
+  vx: fixed = 0
+  vy: fixed = 0
+}
+const accel: fixed = 0.004
+tick {
+  vx = vx * 0.9 + steer.x * accel
+  vy = vy * 0.9 + steer.y * accel
+  x = clamp(x + vx, -1, 1)
+  y = clamp(y + vy, -1, 1)
+}
+pass drawShape: graphics(screen, clear = (0, 0, 0, 1)) {
+  push { at: f32x2 = (shown(x), shown(y)),
+         ink: f32x4 = (1, 0.6, 0.1, 1) }
+  vertex(i: vertex_index) -> position {
+    (corner(i) + at, 0, 1)
+  }
+  fragment -> color0 { ink }
+  draw 3
+}
+
+world Slice {
+  rate 60
+  seat pad: Stick
+  Shape(steer = pad)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}

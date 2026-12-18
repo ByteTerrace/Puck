@@ -87,6 +87,10 @@ public static class PirRunLaws {
     [Law("pir/tick-runs")]
     public static void TickRuns() {
         var module = Parser.Parse(File.ReadAllText(Path.Combine(Paths.PirFixtures, "shape.pir")));
+        CheckTick(module);
+    }
+
+    internal static void CheckTick(Module module) {
         Verifier.Verify(module);
         // memory: TickEnv at 0 (tick, world, reads = 1, writes = 0, read[0] = 64), the Stick at 64, shape's block at 128.
         var memory = new byte[256];
