@@ -27,6 +27,9 @@ internal static unsafe class Program
 
     // Same shape as probes/vulkan-raw-spirv EmitSpirv16Compute, with the multiplier constant made a parameter so
     // each call yields SPIR-V bytes no driver cache has seen.
+    static bool s_designInterface;
+    static byte[] ToBytes(uint[] w) { var b = new byte[w.Length * 4]; Buffer.BlockCopy(w, 0, b, 0, b.Length); return b; }
+    static uint[] Spirv(uint k, bool design) { bool keep = s_designInterface; s_designInterface = design; try { return Spirv(k); } finally { s_designInterface = keep; } }
     static uint[] Spirv(uint k)
     {
         var w = new List<uint>(170); uint next = 1; uint Id() => next++;
@@ -34,7 +37,8 @@ internal static unsafe class Program
         uint tVoid = Id(), tFn = Id(), tU32 = Id(), tBool = Id(), tV3 = Id(), pInV3 = Id(), pInU32 = Id(), tRt = Id(), tBuf = Id(), pSbBuf = Id(), pSbU32 = Id();
         uint c0 = Id(), cK = Id(), c7 = Id(), c64 = Id(), vGid = Id(), vOut = Id(), fMain = Id(), lEntry = Id(), xPtr = Id(), xVal = Id(), xCond = Id(), lThen = Id(), xMul = Id(), xAdd = Id(), xElem = Id(), lMerge = Id();
         w.AddRange([0x07230203, 0x00010600, 0, 0, 0]);
-        I(17, 1); I(14, 0, 1); I(15, 5, fMain, 0x6E69616D, 0, vGid); I(16, fMain, 17, 64, 1, 1);
+        I(17, 1); I(14, 0, 1); if (s_designInterface) I(15, 5, fMain, 0x6E69616D, 0, vGid); else I(15, 5, fMain, 0x6E69616D, 0, vGid, vOut); // SPIR-V >= 1.4: interface lists every global the entry point uses
+        I(16, fMain, 17, 64, 1, 1);
         I(71, vGid, 11, 28); I(71, tRt, 6, 4); I(71, tBuf, 2); I(72, tBuf, 0, 35, 0); I(71, vOut, 34, 0); I(71, vOut, 33, 0);
         I(19, tVoid); I(33, tFn, tVoid); I(21, tU32, 32, 0); I(20, tBool); I(23, tV3, tU32, 3); I(32, pInV3, 1, tV3); I(32, pInU32, 1, tU32);
         I(29, tRt, tU32); I(30, tBuf, tRt); I(32, pSbBuf, 12, tBuf); I(32, pSbU32, 12, tU32);
@@ -48,11 +52,13 @@ internal static unsafe class Program
     static long Priv() { var p = Process.GetCurrentProcess(); p.Refresh(); return p.PrivateMemorySize64; }
     static HashSet<string> Modules() { var s = new HashSet<string>(StringComparer.OrdinalIgnoreCase); foreach (ProcessModule m in Process.GetCurrentProcess().Modules) s.Add(m.FileName); return s; }
 
-    public static int Main()
+    public static int Main(string[] args)
     {
-        Console.WriteLine($"probe=attack-vk-env os={RuntimeInformation.OSDescription}");
+        s_designInterface = args.Length > 0 && args[0] == "design-interface";
+        if (args.Length > 1 && args[0] == "dump") { File.WriteAllBytes(args[1] + ".design.spv", ToBytes(Spirv(7, true))); File.WriteAllBytes(args[1] + ".fixed.spv", ToBytes(Spirv(7, false))); return 0; }
+        Console.WriteLine($"probe=attack-vk-env os={RuntimeInformation.OSDescription} entry_point_interface={(s_designInterface ? "design (Input only)" : "fixed (Input + StorageBuffer)")}");
         var mods0 = Modules(); long priv0 = Priv(); int thr0 = Process.GetCurrentProcess().Threads.Count;
-        nint lib = NativeLibrary.Load("vulkan-1.dll");
+        nint lib = NativeLibrary.Load(OperatingSystem.IsWindows() ? "vulkan-1.dll" : "libvulkan.so.1");
         var gipa = (delegate* unmanaged<nint, byte*, nint>)NativeLibrary.GetExport(lib, "vkGetInstanceProcAddr");
         nint P(nint inst, string n) { var b = Encoding.ASCII.GetBytes(n + "\0"); fixed (byte* p = b) { nint f = gipa(inst, p); if (f == 0) throw new MissingMethodException(n); return f; } }
 

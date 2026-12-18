@@ -21,3 +21,28 @@ modules_added_by_loader_and_driver=41 [amdenc64.dll,amdihk64.dll,amdvlk64.dll,CF
 pipeline_create_us unique_spirv_x10 median=2161.9 min=2101.4 max=10390.3 | same_spirv_x10 median=20.9 min=20.7 max=41.6 (no VkPipelineCache in either)
 # designer's probe re-run for comparison (same SPIR-V five times; first is the only cold one):
 create_shader_plus_pipeline_cold_us_5 median=25.60 min=22.20 max=8967.30
+
+# --- Entry-point interface (added after the first run). The design's SPIR-V lists only gl_GlobalInvocationID in
+# OpEntryPoint; SPIR-V >= 1.4 requires every global the entry point uses, the StorageBuffer variable included.
+# attack-vk-env.exe dump <prefix> writes both forms (.spv is gitignored; regenerate) (structure identical to probes/vulkan-raw-spirv, multiplier 7):
+# C:\VulkanSDK\1.4.363.1\Bin\spirv-val.exe --target-env vulkan1.3 k7.design.spv
+error: line 27: Interface variable id <17> is used by entry point 'main' id <18>, but is not listed as an interface
+  %17 = OpVariable %_ptr_StorageBuffer__struct_9 StorageBuffer
+rc=1
+# spirv-val --target-env vulkan1.3 k7.fixed.spv
+rc=0
+# RTX 4070 (Windows) accepts both; never-seen SPIR-V timings identical:
+probe=attack-vk-env entry_point_interface=design (Input only)
+pipeline_create_us unique_spirv_x10 median=2149.7 min=2113.8 max=10257.7 | same_spirv_x10 median=20.9 min=20.6 max=41.7
+probe=attack-vk-env entry_point_interface=fixed (Input + StorageBuffer)
+pipeline_create_us unique_spirv_x10 median=2148.2 min=2102.9 max=10273.6 | same_spirv_x10 median=21.6 min=20.9 max=42.0
+pipeline_executable[0] name="CS" stats: Register Count=16; Binary Size=384; Stack Size=0; Local Memory Size=68719476736; Shared Memory Size=0
+# Mesa lavapipe (WSL2 Ubuntu 24.04, Mesa llvmpipe LLVM 20.1.2; same Program.cs built for net10.0 in /tmp, dotnet run -c Release):
+probe=attack-vk-env os=Ubuntu 24.04.4 LTS entry_point_interface=design (Input only)
+Unhandled exception. System.InvalidOperationException: cp -> VkResult -13      (VK_ERROR_UNKNOWN from vkCreateComputePipelines)
+probe=attack-vk-env os=Ubuntu 24.04.4 LTS entry_point_interface=fixed (Input + StorageBuffer)
+pipeline_create_us unique_spirv_x10 median=58.8 min=44.2 max=222.0 | same_spirv_x10 median=49.0 min=41.4 max=92.8
+private_bytes_MiB before_loader=81.6 after_vkCreateInstance=83.7 after_vkCreateDevice=387.8 after_11_pipelines=388.2
+threads before_loader=10 after_vkCreateDevice=44
+instance_layers_visible=3 [VK_LAYER_MESA_device_select,VK_LAYER_INTEL_nullhw,VK_LAYER_MESA_overlay]
+device_ext VK_GOOGLE_display_timing=NO VK_KHR_present_wait=NO VK_EXT_present_timing=NO VK_KHR_pipeline_executable_properties=NO (lavapipe)
