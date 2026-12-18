@@ -125,16 +125,17 @@ public sealed class Session {
         var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name)).Select(i => i.Name).Distinct().ToDictionary(i => i, i => products[i].Interface, StringComparer.Ordinal);
         var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
-        // A migrating module that has not changed since it was built stands as it is: what it migrated from is past.
         var key = Builder.Key(syntax, name, ordered, null);
-        if (migrates && migrated.TryGetValue(key, out var kept)) {
-            return Placed(built[kept]);
-        }
         var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
         if (two) {
             var node = syntax.Child(SyntaxKind.Migrate)!.Value;
             d.Add("F005", source, node.Span, $"the running worlds hold '{name}' in two layouts, and one migrate reads one; bring them to one version first", new Edit(node.Span, ""));
             return null;
+        }
+        // Only a completed switch permits the exact same source to stand with its spent migrate.
+        // For any other predecessor the old offsets are part of the build key, even on a retry.
+        if (previous is not null && migrated.TryGetValue(key, out var kept) && built[kept].State.Hash == previous.Hash) {
+            return Placed(built[kept]);
         }
         var full = previous is null ? key : Builder.Key(syntax, name, ordered, previous);
         if (built.TryGetValue(full, out var known)) {
@@ -173,7 +174,7 @@ public sealed class Session {
             : built[p.BuildKey] = p with { Symbol = stages.Run("check", () => Checker.Check(syntax, new Diagnostics(), imports, p.Symbol.Previous)) };
     }
 
-    /// <summary>The build key a migrating module's source was last built under, which also names the layout it read.</summary>
+    /// <summary>The last build key for a source with a migrate, used only after reaching its destination layout.</summary>
     readonly Dictionary<Digest, Digest> migrated = [];
 
     /// <summary>The state layout a module's instances have in the running plans, found by each instance's key and its earlier ones.</summary>
