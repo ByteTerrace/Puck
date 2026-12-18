@@ -47,12 +47,19 @@ public abstract class GateRunLaws {
         public List<string[]> Restores { get; } = [];
         /// <summary>Every <c>dotnet build</c> the gate ran, in order.</summary>
         public List<string[]> Builds { get; } = [];
+        public List<string[]> Runs { get; } = [];
+        public GateStepResult Laws { get; init; } = new(ExitCode: 0, Output: "");
 
         /// <summary>Runs a restore in place of <c>dotnet</c>; by default it exits as <see cref="ExitCode"/> says for
         /// <c>locks --check</c>, the step a restore belongs to.</summary>
         public Func<string, IReadOnlyList<string>, GateStepResult>? Restore { get; init; }
 
         public GateStepResult Dotnet(string repositoryRoot, IReadOnlyList<string> arguments) {
+            if (arguments[0] == "run") {
+                Runs.Add(item: [.. arguments]);
+                Execute(name: "vNext laws");
+                return Laws;
+            }
             if (arguments[0] == "restore") {
                 Restores.Add(item: [.. arguments]);
                 Execute(name: "locks");
