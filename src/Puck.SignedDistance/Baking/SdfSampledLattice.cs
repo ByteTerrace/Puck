@@ -997,6 +997,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     private int m_surfaceFirst, m_surfaceLength, m_surfaceAnswered;
 
     private bool m_crossingsPrepared;
+    private bool m_crossingAnswersReady;
     private int m_gradientBlockCount = -1;
 
     // A crossing keeps its answer in sorted edge order. All cells touching the edge share the
@@ -2209,6 +2210,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         private readonly List<OwnedBuffer<T>> m_pages = [];
 
         public int Length { get; private set; }
+        public long Bytes => m_pages.Count == 0 ? 0L :
+            ((long)m_pages[0].Capacity + (long)(m_pages.Count - 1) * Count) * Unsafe.SizeOf<T>();
         public T this[int index] => m_pages[index >> Shift][index & (Count - 1)];
 
         public void Add(T item) {
@@ -4204,8 +4207,9 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     /// <summary>Lists the crossing edges and gradient samples once, before allocating their answers and rows.
     /// Call after the last fine answer. The next <see cref="SurfaceRows"/> consumes this same ordering.</summary>
     /// <param name="maximumRows">The maximum number of rows in one request.</param>
-    /// <returns>The total row count and additional bytes for all answers and one request.</returns>
-    public (int Rows, long Bytes) PlanSurfaceRows(int maximumRows = int.MaxValue) {
+    /// <returns>The total row count, additional bytes for all answers and one request, and bytes
+    /// returned by <see cref="BeginReleaseSurfaceRows"/> before extraction.</returns>
+    public (int Rows, long Bytes, long ReleasedBytes) PlanSurfaceRows(int maximumRows = int.MaxValue) {
         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(maximumRows);
         if (m_surfaceRowsReleased) { throw new InvalidOperationException("The surface rows have been released."); }
         if (m_gradientBlockCount < 0) {
@@ -4216,10 +4220,12 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         var rows = checked(m_gradientSamples.Length + m_crossingKeys.Length);
         var capacity = Math.Min(maximumRows, rows);
         var gradients = checked(m_gradientBlockCount * SdfLatticeBand.BlockSamples);
-        var bytes = 12L * (Math.Max(0, gradients - m_gradientBlocks.Capacity) + (long)Math.Max(0, m_fineValues.Length - m_fineGradients.Capacity))
+        var bytes = (long)Unsafe.SizeOf<CrossingData>() * Math.Max(0, m_crossingKeys.Length - m_crossingData.Capacity)
+            + 12L * (Math.Max(0, gradients - m_gradientBlocks.Capacity) + (long)Math.Max(0, m_fineValues.Length - m_fineGradients.Capacity))
             + 8L * Math.Max(0, m_fineValues.Length.CeilingDivide(64) - m_gradientAnswered.Capacity)
             + 16L * (Math.Max(0, capacity - m_points.Capacity) + (long)Math.Max(0, capacity - m_surfaceEdges.Capacity));
-        return (rows, bytes);
+        var inputs = 16L * (Math.Max(capacity, m_points.Capacity) + (long)Math.Max(capacity, m_surfaceEdges.Capacity));
+        return (rows, bytes, inputs + m_gradientSamples.Bytes + m_fineKeys.Bytes);
     }
 
     /// <summary>Returns the rows the contour reads the field at, once the refinement is answered, each answered by one
@@ -4275,7 +4281,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     private IEnumerable<bool> SurfaceRowsSteps(int first = 0, int maximumRows = int.MaxValue) {
         foreach (var _ in SurfaceRowsPlanSteps(maximumRows)) { yield return false; }
 
-        var (rows, _) = PlanSurfaceRows(maximumRows);
+        var rows = PlanSurfaceRows(maximumRows).Rows;
         var listed = m_gradientSamples.Length;
         if ((uint)first > (uint)rows) { throw new ArgumentOutOfRangeException(nameof(first)); }
         var count = Math.Min(rows - first, maximumRows);
@@ -4294,6 +4300,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
             RefinedPoints = default;
             if (m_points.Capacity < count) { m_points.Free(); }
             if (m_surfaceEdges.Capacity < count) { m_surfaceEdges.Free(); }
+            foreach (var _ in PrepareCrossingAnswers()) { yield return false; }
             foreach (var _ in Initialize(m_gradientBlocks, m_gradientBlockCount * SdfLatticeBand.BlockSamples)) { yield return false; }
             m_fineGradients.Resize(m_fineValues.Length, clear: false, preserve: false);
             foreach (var _ in Initialize(m_gradientAnswered, m_fineValues.Length.CeilingDivide(64), preserve: true)) { yield return false; }
@@ -4357,9 +4364,10 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     /// <returns>Each searched root's point, in the lattice's frame, in crossing-edge order; its weight is one when a trial's
     /// gradient stands for the crossing's, zero when the search's final probe at the root measured it.</returns>
     public Vector4[] Roots() {
-        var roots = new List<Vector4>(capacity: m_crossingKeys.Length);
+        if (!m_crossingAnswersReady) { return []; }
+        var roots = new List<Vector4>(capacity: m_crossingData.Length);
 
-        for (var edge = 0; (edge < m_crossingKeys.Length); edge++) {
+        for (var edge = 0; (edge < m_crossingData.Length); edge++) {
             ref readonly var data = ref m_crossingData[edge];
 
             if (data.Searched) { roots.Add(item: new Vector4(value: CrossingPoint(fraction: data.Position, key: m_crossingKeys[edge]), w: (data.Measured ? 1f : 0f))); }
@@ -5111,9 +5119,8 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
     // where the edge crosses the surface, since its corners' gradients, inside a solid near a sharp edge, point to the
     // nearer face beyond the edge and tilt the vertex's tangent planes into a chamfer.
     // Fills the crossing keys and crossed fine cells, as steps (a resume point every CrossingWorkPerStep fine cells,
-    // inside a refined cell's walk between its fine cells' rows too, and through the keys' sort and their data): the walk
-    // of every cell a crossing may lie in, in index order, then the keys sorted and made distinct, each with whether an
-    // end is closed.
+    // inside a refined cell's walk between its fine cells' rows too, and through the keys' sort): the walk
+    // of every cell a crossing may lie in, in index order, then the keys sorted and made distinct.
     private IEnumerable<bool> CrossingEdgesSteps() {
         // Only the boundaries between coarse cells need a later sort to remove shared fine edges.
         m_crossingKeys.Resize(length: 0, clear: false, preserve: false);
@@ -5130,13 +5137,19 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         m_signInside.Free();
         foreach (var _ in SdfDualContouring.SortEdges(allocator: m_allocator, observer: m_observer, values: m_crossingKeys)) { yield return false; }
         m_crossingKeys.Resize(length: SpanDistinct.Sorted(m_crossingKeys.GetSpan()), clear: false);
+    }
+
+    // The key count prices extraction. Buy the answers only once that work has room. A contour
+    // without a surface pass reads linear crossings and needs no answer storage at all.
+    private IEnumerable<bool> PrepareCrossingAnswers() {
+        if (m_crossingAnswersReady) { yield break; }
         foreach (var _ in Initialize(m_crossingData, m_crossingKeys.Length)) { yield return false; }
-        if (m_closedCount == 0) { yield break; }
-        for (var index = 0; index < m_crossingKeys.Length; index++) {
+        for (var index = 0; m_closedCount > 0 && index < m_crossingKeys.Length; index++) {
             var (start, axis, length) = CrossingEdge(m_crossingKeys[index]);
             m_crossingData[index].Closed = Closed(start) || Closed(EdgeEnd(start: start, axis: axis, length: length));
             if (((index + 1) % CrossingWorkPerStep) == 0) { yield return false; }
         }
+        m_crossingAnswersReady = true;
     }
 
     // A mixed cell of unknown sign can still turn out to have no crossing. That
@@ -5319,13 +5332,16 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         return sum;
     }
 
-    // An unrefined cell retains the outer edges on all three axes. Its face signs are
-    // coarse samples even on a lattice with refined neighbours.
+    // On a uniform grid a crossing makes every cell touching it mixed. Let the high-side cell
+    // own it just as inside a fine block. At mixed resolutions a neighbour can use a different
+    // stride, so retain every boundary and let the shared sort coalesce equal keys.
     private void CrossCoarseCell(int at, int bit, CrossingBatch? batch) {
         var (x, y, z, row) = CellAt(at: at, bit: bit);
         int Face(int cx) => (ValueAt(cx, y, z) < 0 ? 1 : 0) | (ValueAt(cx, y + 1, z) < 0 ? 4 : 0) |
             (ValueAt(cx, y, z + 1) < 0 ? 16 : 0) | (ValueAt(cx, y + 1, z + 1) < 0 ? 64 : 0);
-        var input = CrossingInput(Face(x), Face(x + 1), 7);
+        var high = m_factors != SdfLatticeAxes.One ? 7 :
+            (x == m_samplesX - 2 ? 1 : 0) | (y == m_samplesY - 2 ? 2 : 0) | (z == m_samplesZ - 2 ? 4 : 0);
+        var input = CrossingInput(Face(x), Face(x + 1), high);
         var cell = x + (m_samplesX - 1) * row;
         if (batch is not null) {
             batch.Append(~cell, input);
@@ -6455,7 +6471,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
         public void Phase(string phase) => owner.m_contourPhase = phase;
         public double Crossing(int x, int y, int z, int axis, int length, out int index) {
             index = owner.CrossingIndex(CrossingKey(owner.FineKey(x, y, z), axis, length), crossingIndex);
-            return index >= 0 && owner.m_crossingData[index].Searched
+            return index >= 0 && owner.m_crossingAnswersReady && owner.m_crossingData[index].Searched
                 ? owner.m_crossingData[index].Position : owner.LinearCrossing(x, y, z, axis, length);
         }
 
@@ -6489,7 +6505,7 @@ public sealed unsafe partial class SdfSampledLattice : IDisposable {
 
         // A closed sheet retains its displaced crossing and a searched root stays on its edge.
         public bool? TryCrossingNormal(int index, out double nx, out double ny, out double nz) {
-            if (index >= 0) {
+            if (index >= 0 && owner.m_crossingAnswersReady) {
                 ref readonly var crossing = ref owner.m_crossingData[index];
                 if (crossing.RejectNormal) {
                     nx = ny = nz = 0.0;

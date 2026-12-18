@@ -226,6 +226,7 @@ public sealed class SdfCrossingRowsLawTests {
                 Assert.True(whole.Roots().AsSpan().SequenceEqual(streamed.Roots()));
                 using var release = streamed.BeginReleaseSurfaceRows();
                 while (!release.Advance(WorkBudget.Until(1))) { }
+                Assert.Equal(held + window.Bytes - window.ReleasedBytes, ledger.Bytes);
                 Assert.True(streamed.ListedSurfaceRows.Points.IsEmpty);
                 var expected = whole.Contour(helpersIdle: static () => false);
                 var actual = streamed.Contour(helpersIdle: static () => false);

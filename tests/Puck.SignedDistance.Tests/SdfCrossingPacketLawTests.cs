@@ -112,8 +112,10 @@ public sealed class SdfCrossingPacketLawTests {
                 Assert.Equal(SdfGeometryKind.Crossings, packet.Kind);
                 Assert.Equal(dispatched == 0 ? SdfGeometryPackets.MaxRows : tail, packet.Rows);
                 for (var i = 0; i < packet.Rows; i++) {
-                    Assert.Equal(0x3f870055u, packet.Input.Span[i]);
-                    packet.Output.Span[i] = 0x80005555u;
+                    var row = dispatched + i;
+                    var high = 1u | (row % (y - 1) == y - 2 ? 2u : 0u) | (row / (y - 1) == z - 2 ? 4u : 0u);
+                    Assert.Equal(0x3f800055u | (high << 16), packet.Input.Span[i]);
+                    packet.Output.Span[i] = SdfSampledLattice.CrossingsOf(packet.Input.Span[i]);
                 }
                 dispatched += packet.Rows;
                 packet.Answer();
