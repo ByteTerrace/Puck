@@ -551,6 +551,37 @@ public static unsafe class ProductLaws {
         }
     }
 
+    /// <summary>
+    /// Slice step 1's hello, from source: an image whose run calls the host by its table's entry and keeps a count in its
+    /// data cell, as the node will (spec/abi.md §5, §7).
+    /// </summary>
+    [Law("products/host")]
+    public static void Host() {
+        var c = new Session().Compile([new Source("hello.puck", """
+            module Hello
+            cell calls
+            export fn run(host: Host, arena: ptr) -> u32 {
+              host.log("hello, puck", length("hello, puck"))
+              store(u32, address(calls), wrap(load(u32, address(calls)) + 1))
+              return load(u32, address(calls))
+            }
+            """)], false);
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var m = c.Modules["Hello"];
+        Assert.Equal(Signature.Parse("fn(ptr,ptr)->u32").Hash, m.Code!.Exports[0].Signature, "run's signature is the one the stub calls (spec/abi.md §1)");
+        var plan = Plans.Slice with { Code = new[] { new CodeEntry(m.Image, new[] { CodeSlot.DataCell }) } };
+        using var code = new Mapping(plan, Objects(c));
+        using var host = Native.Load("module h\n\nfn @log(%p: ptr, %n: u64) -> () effect node {\n  %t = address @said\n  store %p, %t + 0\n  store %n, %t + 8\n  return\n}\n\ncell @said\n\nfn @said_at(%i: u32) -> (u64) effect node {\n  %t = address @said\n  %q = index %t, %i, 8\n  %x = load u64, %q + 0\n  return %x\n}\n\nfn @enter(%f: ptr, %host: ptr) -> (u32) effect node {\n  %r = callptr puck %f(%host, %host) -> (u32)\n  return %r\n}\n", ["log", "said_at", "enter"]);
+        var table = stackalloc byte[HostTable.Size];
+        new Span<byte>(table, HostTable.Size).Clear();
+        HostTable.InterfaceHash.Bytes.CopyTo(new Span<byte>(table, 32));
+        *(nint*)(table + HostTable.Offset(0)) = host.Body("log");
+        for (var call = 1; call <= 3; call++) {
+            Assert.Equal((long)call, host.Call("enter", code.Export(0, 0), (nint)table), $"call {call}: the cell keeps its count between calls");
+        }
+        Assert.Equal("hello, puck", System.Text.Encoding.UTF8.GetString((byte*)host.Call("said_at", 0), (int)host.Call("said_at", 1)), "the line host.log was given");
+    }
+
     /// <summary>A world cannot instance a module that imports from the OS, directly or through another.</summary>
     [Law("products/native-module")]
     public static void NativeModule() {
