@@ -260,15 +260,44 @@ public static unsafe class ProductLaws {
         Assert.Equal("LAY08", d.Code, "the refusal's code");
         Assert.Equal("'shape/pos' changes from vec2<fixed> to vec2<i32>, which cannot be derived; keep the type, or add a migrate that assigns it", d.Problem, "the refusal's text");
         Assert.Equal("vec2<i32>", d.Source.Slice(d.Span), "it points at the type");
-        Assert.Equal("vec2", d.Fix.Single().Text, "its fix keeps the type");
         Assert.Equal(0, c.Worlds.Count, "no plan is made");
         Assert.Equal(running.Plan.Hash, session.Running["slice"].Plan.Hash, "what ran runs on");
-        // The other way out the text offers: an authored migrate.
-        var authored = FrontLaws.Fixture("slice-intpos").Replace("pass draw", "migrate {\n  pos = sat(round(old.pos))\n  vel = old.vel\n}\npass draw", StringComparison.Ordinal);
+        var authored = Diagnostics.Apply(d.Source, c.Diagnostics);
         var m = session.Compile([new Source("slice.puck", authored)], true);
         Assert.True(m.Succeeded, $"with a migrate it composes:\n{string.Join("\n", m.Diagnostics)}");
         var next = Migrated(running, m, pos: [98304, -163840], vel: [7, -9]);
         Assert.Equal((2, -2, 7L, -9L), (BinaryPrimitives.ReadInt32LittleEndian(next), BinaryPrimitives.ReadInt32LittleEndian(next.AsSpan(4)), BinaryPrimitives.ReadInt64LittleEndian(next.AsSpan(8)), BinaryPrimitives.ReadInt64LittleEndian(next.AsSpan(16))), "1.5 and -2.5 round to even, and vel is carried");
+    }
+
+    [Law("products/migrate-needs-predecessor")]
+    public static void NeedsPredecessor() {
+        var text = FrontLaws.Fixture("slice-intpos").Replace("pass draw", "migrate { pos = sat(round(old.pos)) vel = old.vel }\npass draw", StringComparison.Ordinal);
+        foreach (var compose in new[] { false, true }) {
+            var result = new Session().Compile([new Source("slice.puck", text)], compose);
+            Assert.True(!result.Succeeded && result.Worlds.Count == 0, $"no predecessor: {result.Modules.Count} modules, {result.Worlds.Count} worlds, success {result.Succeeded}");
+            var error = result.Diagnostics.Single();
+            Assert.Equal("F004", error.Code, error.Problem);
+            Assert.True(error.StandIn, "removing a migrate discards code");
+            var retry = new Session().Compile([new Source("slice.puck", Diagnostics.Apply(error.Source, result.Diagnostics))], compose);
+            Assert.True(retry.Succeeded && retry.Modules.ContainsKey("shape"), "removing the migration builds the module");
+        }
+    }
+
+    /// <summary>A previous build attempt is not an accepted switch. The running fields may have moved since then.</summary>
+    [Law("products/migrate-cache-layout")]
+    public static void MigrationCacheLayout() {
+        var session = new Session();
+        Compiled(session, "slice");
+        var text = FrontLaws.Fixture("slice-intpos").Replace("pass draw", "migrate { pos = sat(round(old.pos)) vel = old.vel }\npass draw", StringComparison.Ordinal);
+        Compiled TryEdit() => session.Compile([new Source("slice.puck", text)], true);
+        var first = TryEdit();
+        var swapped = FrontLaws.Fixture("slice").Replace("pos: vec2 = (0, 0)\n  vel:", "vel: vec2 = (0, 0)\n  pos:", StringComparison.Ordinal);
+        var moved = session.Compile([new Source("slice.puck", swapped)], true);
+        session.Accept(moved.Worlds.Single());
+        var after = TryEdit();
+        Assert.True(after.Succeeded, string.Join("\n", after.Diagnostics));
+        Assert.True(first.Modules["shape"].BuildKey != after.Modules["shape"].BuildKey, "the old layouts have different offsets and require distinct build keys");
+        Assert.Equal(moved.Modules["shape"].State.Hash, after.Modules["shape"].Symbol!.Previous!.Hash, "the migration reads the current predecessor");
     }
 
     /// <summary>Runs a switch whose plan calls the module's own migrate, as emitted code, and gives the instance's new block.</summary>

@@ -237,6 +237,12 @@ public static partial class FrontLaws {
         Assert.True(session.Held <= Session.MostBuilt, $"300 edits leave {session.Held} modules' products held");
     }
 
+    [Law("front/diagnostic-bound")]
+    public static void DiagnosticBound() {
+        var text = string.Join('\n', Enumerable.Range(0, Diagnostics.Most + 4).Select(i => $"module M{i} tick {{ unknown = 0 }}"));
+        Assert.Equal(Diagnostics.Most, Compile(text).Diagnostics.Count, "the bound covers the entire compilation");
+    }
+
     // ---- recovery
 
     /// <summary>
