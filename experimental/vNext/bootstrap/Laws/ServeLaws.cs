@@ -1,0 +1,66 @@
+using System.Collections.Concurrent;
+using System.Text.RegularExpressions;
+using Puck.Compiler;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+public static partial class ServeLaws {
+    [GeneratedRegex(@"^slice\.puck: rebuilt shape in [0-9.]+ ms, [0-9.]+ ms from the save \(wake [0-9.]+, read [0-9.]+, parse [0-9.]+, check [0-9.]+, lower [0-9.]+, x86-64 [0-9.]+, image [0-9.]+, compose [0-9.]+, write [0-9.]+\)$")]
+    private static partial Regex Rebuilt();
+
+    /// <summary>
+    /// puckc serve over a real file: ten saves of the constant, each rebuilt with every stage's time in the log; an edit
+    /// that is refused leaves the plan that runs; and the products on disk are the last plan's, each under its own hash.
+    /// </summary>
+    [Law("serve/edits")]
+    public static void Edits() {
+        var dir = Directory.CreateTempSubdirectory("puckc-serve-").FullName;
+        var log = new BlockingCollection<string>();
+        var lines = new List<string>();
+        string Next(Func<string, bool> wanted, string what) {
+            while (log.TryTake(out var line, 20_000)) {
+                lines.Add(line);
+                if (wanted(line)) {
+                    return line;
+                }
+            }
+            throw new LawFailure($"no log line for {what} within 20 s:\n{string.Join("\n", lines)}");
+        }
+        using var stop = new CancellationTokenSource();
+        try {
+            var (file, output) = (Path.Combine(dir, "slice.puck"), Path.Combine(dir, "out"));
+            var text = FrontLaws.Fixture("slice");
+            File.WriteAllText(file, text);
+            var serve = new Thread(() => new Serve([file], output, null, log.Add).Run(stop.Token));
+            serve.Start();
+            Next(l => l.StartsWith("watching", StringComparison.Ordinal), "the start");
+            var plans = new HashSet<string>();
+            for (var i = 1; i <= 10; i++) {
+                File.WriteAllText(file, text.Replace("0.004", $"0.{4 + i:000}", StringComparison.Ordinal));
+                Next(Rebuilt().IsMatch, $"save {i}, with each stage's time");
+                plans.Add(Next(l => l.StartsWith("  world slice plan", StringComparison.Ordinal), $"save {i}'s plan"));
+            }
+            Assert.Equal(10, plans.Count, "ten constants, ten plans");
+            var last = plans.Last().Split(' ')[^1];
+            File.WriteAllText(file, FrontLaws.Fixture("slice-intpos"));
+            Next(l => l.Contains("error LAY08", StringComparison.Ordinal), "the refused edit");
+            Next(l => l.EndsWith("the running version is unchanged", StringComparison.Ordinal), "what still runs");
+            Assert.Equal(last, File.ReadAllText(Path.Combine(output, "w", "slice")).Trim(), "the world's plan on disk is the last accepted one");
+            File.WriteAllText(file, FrontLaws.Fixture("slice-spin"));
+            Next(Rebuilt().IsMatch, "the added field after it");
+            Next(l => l.StartsWith("  world slice plan", StringComparison.Ordinal), "its plan");
+            stop.Cancel();
+            Assert.True(serve.Join(10_000), "serve ends when it is told to");
+            foreach (var o in Directory.GetFiles(Path.Combine(output, "o"))) {
+                Assert.Equal(Path.GetFileName(o), Digest.Of(File.ReadAllBytes(o)).ToString(), "a product is named by its hash");
+            }
+            var plan = Files.Load(output, "slice")!.Plan;
+            Assert.Equal(1, plan.Migrations.Count, "the plan on disk migrates from the last constant's arena");
+        } finally {
+            stop.Cancel();
+            Thread.Sleep(50);
+            Directory.Delete(dir, true);
+        }
+    }
+}
