@@ -1,0 +1,33 @@
+module Mover {
+  command stick#1: Stick
+  state x#1: fx = 0fx
+  state y#2: fx = 0fx
+  state travel#3: fx32 = 0.25fx32
+  const step = 0.04fx
+  tick move#1 prev(x, y, travel) read(stick) write(x, y, travel) {
+    travel = narrow(wide(prev.travel) + axis(stick).x * step)
+    x = clamp(prev.x + axis(stick).x * step, -0.8fx, 0.8fx)
+    y = clamp(prev.y + axis(stick).y * step, -0.8fx, 0.8fx)
+  }
+  migrate from previous(old: Old) -> New {
+    x = old.x
+    y = old.y
+    travel = narrow(old.travel)
+  }
+  view point#1 read(x, y) = float2(x, y)
+  pass paint#1 raster(vertices=3, samples=1)
+    read(point) write(surface.clear(0f, 0f, 0f, 1f)) {
+    push { at: f32x2 = point, ink: f32x4 = (1f, 0.5f, 0f, 1f) }
+    vertex(i) { return clip(corner(i) + at, 0f, 1f) }
+    fragment() = ink
+  }
+}
+world Zone {
+  rate 60
+  seat pad: Stick
+  use Mover as mover#1
+  bind pad -> mover.stick
+  budget { cpu 64KiB gpu 1MiB }
+}
+
+

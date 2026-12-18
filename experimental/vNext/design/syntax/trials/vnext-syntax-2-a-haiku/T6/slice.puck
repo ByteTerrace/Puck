@@ -1,0 +1,36 @@
+module Mover
+input stick: Stick
+state {
+  east: fixed = 0 from x
+  y: fixed = 0
+  travel: fixed32 = 0.25
+}
+const step: fixed = 0.04
+tick {
+  travel = narrow(wide(travel) + stick.x * step)
+  east = clamp(east + stick.x * step, -0.8, 0.8)
+  y = clamp(y + stick.y * step, -0.8, 0.8)
+}
+pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
+  push { at: f32x2 = (shown(east), shown(y)),
+         ink: f32x4 = (1, 0.5, 0, 1) }
+  vertex(i: vertex_index) -> position {
+    (corner(i) + at, 0, 1)
+  }
+  fragment -> color0 { ink }
+  draw 3
+}
+
+world Player {
+  rate 60
+  seat pad: Stick
+  export intent: Stick = pad
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
+
+world Zone {
+  rate 60
+  port visitor: Stick from Player.intent
+  Mover(stick = visitor)
+  budget { cpu 64 KiB, gpu 1 MiB }
+}
