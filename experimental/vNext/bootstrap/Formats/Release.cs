@@ -35,22 +35,22 @@ static partial class Lines {
         return ulong.Parse(text, CultureInfo.InvariantCulture);
     }
 
-    /// <summary>A line's two fields, a scheme and its bytes in hex: the scheme must be the one the line takes (REL18),
-    /// the hex exactly its size (REL03).</summary>
-    public static string Keyed(string[] fields, string scheme, int bytes, string what) {
-        Require.That(fields[0] == scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses '{scheme}' there; write the scheme spec/release.md names");
+    static string Field(string[] fields, int bytes, string what) {
+        Require.That(fields[0] == P384Signature.Scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses '{P384Signature.Scheme}' there; write the scheme spec/release.md names");
         var hex = fields[1];
-        Require.That(hex.Length == 2 * bytes && Hex.IsLower(hex), "REL03", $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not {2 * bytes} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex");
+        Require.That(hex.Length == 2 * bytes && Hex.IsLower(hex), "REL03", $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not {2 * bytes} lowercase hex digits ({bytes} bytes of {P384Signature.Scheme}); write it as hex");
         return hex;
     }
 
-    /// <summary>A signature line's two fields: the scheme (REL18), then the signature's hex (REL03) and canonical ECDSA half (REL19).</summary>
-    public static string Signed(string[] fields, string scheme, string what) {
-        Require.That(fields[0] == scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses '{scheme}' there; write the scheme spec/release.md names");
-        var hex = fields[1];
-        Require.That(hex.Length % 2 == 0 && hex.Length > 2 * Schemes.PqBytes(scheme) && Hex.IsLower(hex), "REL03",
-            $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not a {scheme} signature ({Schemes.PqBytes(scheme)} bytes, then a DER ECDSA signature) in lowercase hex; write it as hex");
-        Schemes.RequireCanonical(scheme, Convert.FromHexString(hex), "REL19");
+    public static string Keyed(string[] fields, string what) {
+        var hex = Field(fields, P384Signature.PublicKeySize, what);
+        P384Signature.CheckPoint(Convert.FromHexString(hex));
+        return hex;
+    }
+
+    public static string Signed(string[] fields, string what) {
+        var hex = Field(fields, P384Signature.Size, what);
+        P384Signature.CheckRelease(Convert.FromHexString(hex));
         return hex;
     }
 
@@ -84,39 +84,6 @@ static partial class Lines {
     }
 }
 
-/// <summary>
-/// The signature schemes (spec/release.md): composites at NIST category 5, each valid only if both halves verify. Signers
-/// and nodes are draft-ietf-lamps-pq-composite-sigs-15's id-MLDSA87-ECDSA-P384-SHA512; the owner's root is SLH-DSA-SHA2-256s
-/// with ECDSA P-384 in the same construction. A signature is the post-quantum half, fixed in size, then one canonical DER
-/// Ecdsa-Sig-Value (RFC 3279 §2.2.3) with low S (8 to 103 bytes); each signed text names its scheme.
-/// </summary>
-public static class Schemes {
-    public const string Signer = "mldsa87-ecdsa-p384-sha512";
-    public const int SignerKeyBytes = 2689;
-    public const int SignerPqBytes = 4627;
-    public const string Root = "slhdsa256s-ecdsa-p384-sha512";
-    public const int RootKeyBytes = 161;
-    public const int RootPqBytes = 29792;
-
-    public static int PqBytes(string scheme) => scheme switch {
-        Signer => SignerPqBytes,
-        Root => RootPqBytes,
-        _ => -1,
-    };
-
-    public static bool IsSignature(string scheme, ReadOnlySpan<byte> bytes) {
-        var pq = PqBytes(scheme);
-        return pq > 0 && bytes.Length > pq && P384Signature.IsCanonical(bytes[pq..]);
-    }
-
-    internal static void RequireCanonical(string scheme, ReadOnlySpan<byte> bytes, string code) =>
-        Require.That(IsSignature(scheme, bytes), code, P384Signature.RefusalText);
-
-    /// <summary>Placeholder for an unsigned record. The zero post-quantum half cannot verify.</summary>
-    public static byte[] Unsigned(string scheme) => [.. new byte[PqBytes(scheme)], 0x30, 0x06, 0x02, 0x01, 0x01, 0x02, 0x01, 0x01];
-    public static string UnsignedHex(string scheme) => Convert.ToHexStringLower(Unsigned(scheme));
-}
-
 /// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: bootstrap/Crypto checks it.</summary>
 public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, Digest Signer, string Signature) {
     public static readonly string[] Platforms = ["linux", "win"];
@@ -135,7 +102,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         }
     }
 
-    public string Text => SigningInput + $"signature {Schemes.Signer} {Signature}\n";
+    public string Text => SigningInput + $"signature {P384Signature.Scheme} {Signature}\n";
     public Digest Name => Digest.Of(Encoding.ASCII.GetBytes(Text));
 
     public static Manifest Parse(string text) {
@@ -168,7 +135,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         }
         Lines.Sorted(objects.Select(o => o.Hash.ToString()), "object");
         var signer = Lines.Hash(c.Take("signer", 1)[0]);
-        var signature = Lines.Signed(c.Take("signature", 2), Schemes.Signer, "the manifest's signature");
+        var signature = Lines.Signed(c.Take("signature", 2), "the manifest's signature");
         c.End();
         var m = new Manifest(channel, sequence, parent, stubs.ToArray(), nodes.ToArray(), worlds.ToArray(), objects.ToArray(), signer, signature);
         var roles = m.Stubs.Concat(m.Nodes).Concat(m.Worlds).Select(r => r.Hash.ToString()).ToHashSet();
@@ -199,24 +166,23 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
 }
 
 /// <summary>A signer certificate (spec/release.md §2).</summary>
-/// <summary>A signer certificate (spec/release.md §2): a signer's composite key the owner's composite root vouches for, both in hex.</summary>
 public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfter, string Root, string Signature) {
-    public string SigningInput => $"puck-cert 1\nkey {Schemes.Signer} {Key}\nchannels {string.Join(',', Channels)}\nnot-after {NotAfter}\nroot {Schemes.Root} {Root}\n";
-    public string Text => SigningInput + $"signature {Schemes.Root} {Signature}\n";
+    public string SigningInput => $"puck-cert 1\nkey {P384Signature.Scheme} {Key}\nchannels {string.Join(',', Channels)}\nnot-after {NotAfter}\nroot {P384Signature.Scheme} {Root}\n";
+    public string Text => SigningInput + $"signature {P384Signature.Scheme} {Signature}\n";
     public Digest Name => Digest.Of(Encoding.ASCII.GetBytes(Text));
 
     public static Certificate Parse(string text) {
         var c = new Lines.Cursor(Lines.Split(text, "certificate"), "certificate");
         c.Exact("puck-cert 1");
-        var key = Lines.Keyed(c.Take("key", 2), Schemes.Signer, Schemes.SignerKeyBytes, "the certificate's key");
+        var key = Lines.Keyed(c.Take("key", 2), "the certificate's key");
         var channels = c.Take("channels", 1)[0].Split(',');
         foreach (var ch in channels) {
             Require.That(Lines.Channel().IsMatch(ch), "REL05", $"channel name '{ch}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
         }
         Lines.Sorted(channels, "channels");
         var notAfter = Lines.Number(c.Take("not-after", 1)[0]);
-        var root = Lines.Keyed(c.Take("root", 2), Schemes.Root, Schemes.RootKeyBytes, "the certificate's root");
-        var signature = Lines.Signed(c.Take("signature", 2), Schemes.Root, "the certificate's signature");
+        var root = Lines.Keyed(c.Take("root", 2), "the certificate's root");
+        var signature = Lines.Signed(c.Take("signature", 2), "the certificate's signature");
         c.End();
         var cert = new Certificate(key, channels, notAfter, root, signature);
         Require.That(cert.Text == text, "REL01", "certificate line 1 is not canonical; write the certificate as spec/release.md shows");

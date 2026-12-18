@@ -3,66 +3,44 @@ using Puck.Formats;
 
 namespace Puck.Crypto;
 
-/// <summary>
-/// ECDSA over P-384 with SHA-384 (FIPS 186-5, ecdsa-with-SHA384): the traditional half of both composites. It is .NET's
-/// ECDsa (Windows CNG; OpenSSL on Linux). Encodings are draft-ietf-lamps-pq-composite-sigs-15 §4's: the public key an
-/// uncompressed X9.62 point (97 bytes), the private key an RFC 5915 ECPrivateKey with the curve's OID and no publicKey
-/// field (64 bytes), a signature a low-S DER Ecdsa-Sig-Value (RFC 3279 §2.2.3, 8 to 103 bytes).
-/// </summary>
+/// <summary>ECDSA P-384 with SHA-384 (FIPS 186-5) through .NET's platform provider.
+/// Private files contain one 48-byte big-endian scalar. Public bytes follow spec/release.md.</summary>
 public static class EcdsaP384 {
-    public const int PublicKeySize = 97;
-    public const int SecretKeySize = 64;
-    public const int ScalarSize = 48;
-
-    /// <summary>The ECPrivateKey of a scalar: SEQUENCE { 1, OCTET STRING d, [0] secp384r1 }.</summary>
-    public static byte[] SecretKey(ReadOnlySpan<byte> scalar) {
-        if (scalar.Length != ScalarSize) {
-            throw new ArgumentException($"a P-384 scalar is {ScalarSize} bytes, not {scalar.Length}");
-        }
-        byte[] key = [0x30, 0x3e, 0x02, 0x01, 0x01, 0x04, 0x30, .. scalar, 0xa0, 0x07, 0x06, 0x05, 0x2b, 0x81, 0x04, 0x00, 0x22];
-        using var _ = Import(key);  // refuses a scalar outside [1, n - 1]
-        return key;
-    }
+    const DSASignatureFormat Format = DSASignatureFormat.IeeeP1363FixedFieldConcatenation;
 
     public static byte[] NewSecretKey() {
         using var key = ECDsa.Create(ECCurve.NamedCurves.nistP384);
-        return SecretKey(key.ExportParameters(true).D!);
+        return key.ExportParameters(true).D!;
     }
 
-    public static byte[] PublicKey(ReadOnlySpan<byte> secretKey) {
-        using var key = Import(secretKey);
+    public static byte[] PublicKey(ReadOnlySpan<byte> secret) {
+        using var key = Import(secret);
         var q = key.ExportParameters(false).Q;
         return [0x04, .. q.X!, .. q.Y!];
     }
 
-    public static byte[] Sign(ReadOnlySpan<byte> secretKey, ReadOnlySpan<byte> message) {
-        using var key = Import(secretKey);
-        var der = key.SignData(message, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
-        return der[..P384Signature.Normalize(der)];
+    public static byte[] Sign(ReadOnlySpan<byte> secret, ReadOnlySpan<byte> message) {
+        using var key = Import(secret);
+        var signature = key.SignData(message, HashAlgorithmName.SHA384, Format);
+        P384Signature.Normalize(signature);
+        return signature;
     }
 
-    // The composite checks the DER and low S before either half.
-    internal static bool Verify(ReadOnlySpan<byte> publicKey, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature) {
-        if (publicKey.Length != PublicKeySize || publicKey[0] != 0x04) {
-            return false;
+    /// <summary>Checks encoding before invoking the provider. Use the input record's refusal family for §4 and §6.</summary>
+    public static bool Verify(ReadOnlySpan<byte> point, ReadOnlySpan<byte> message, ReadOnlySpan<byte> signature, bool inputRecord = false) {
+        if (inputRecord) {
+            P384Signature.CheckInput(signature);
+        } else {
+            P384Signature.CheckRelease(signature);
         }
-        try {
-            using var key = ECDsa.Create(new ECParameters {
-                Curve = ECCurve.NamedCurves.nistP384,
-                Q = new ECPoint { X = publicKey.Slice(1, ScalarSize).ToArray(), Y = publicKey.Slice(1 + ScalarSize, ScalarSize).ToArray() },
-            });
-            return key.VerifyData(message, signature, HashAlgorithmName.SHA384, DSASignatureFormat.Rfc3279DerSequence);
-        } catch (CryptographicException) {
-            return false;  // a point not on the curve, or a signature that is not DER
-        }
+        using var key = P384Signature.OpenKey(point);
+        return key != null && key.VerifyData(message, signature, HashAlgorithmName.SHA384, Format);
     }
 
-    static ECDsa Import(ReadOnlySpan<byte> secretKey) {
-        if (secretKey.Length != SecretKeySize) {
-            throw new ArgumentException($"a P-384 ECPrivateKey here is {SecretKeySize} bytes, not {secretKey.Length}");
+    static ECDsa Import(ReadOnlySpan<byte> secret) {
+        if (secret.Length != P384Signature.ScalarSize) {
+            throw new ArgumentException("a P-384 secret is 48 bytes");
         }
-        var key = ECDsa.Create();
-        key.ImportECPrivateKey(secretKey, out _);
-        return key;
+        return ECDsa.Create(new ECParameters { Curve = ECCurve.NamedCurves.nistP384, D = secret.ToArray() });
     }
 }

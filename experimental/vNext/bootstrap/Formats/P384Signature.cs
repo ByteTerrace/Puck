@@ -1,50 +1,70 @@
-using System.Formats.Asn1;
 using System.Numerics;
+using System.Security.Cryptography;
 
 namespace Puck.Formats;
 
-/// <summary>RFC 3279 §2.2.3 in DER, with the low-S rule of spec/release.md for both composites.</summary>
+/// <summary>SEC1 uncompressed points and IEEE P1363 signatures, spec/release.md.</summary>
 public static class P384Signature {
+    public const string Scheme = "ecdsa-p384-sha384";
+    public const int ScalarSize = 48, Size = 2 * ScalarSize, PublicKeySize = 1 + 2 * ScalarSize;
+
     // P-384 subgroup order (RFC 5903 §3.2), distinct from the prime of the field.
     static readonly BigInteger Order = new(Convert.FromHexString(
         "FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFC7634D81F4372DDF581A0DB248B0A77AECEC196ACCC52973"),
         isUnsigned: true, isBigEndian: true);
-    public const int ProviderMax = 104; // two INTEGERs of up to 49 bytes plus tags and lengths
-    public const string RefusalText = "the ECDSA half must be one minimal DER P-384 signature with low S. Fetch the canonical signed bytes";
+    static readonly BigInteger HalfOrder = Order / 2;
 
-    public static bool IsCanonical(ReadOnlySpan<byte> der) =>
-        Read(der, out _, out var s) && s <= Order / 2;
-
-    /// <summary>Only for signing. Replacing a high s with n - s never lengthens the DER.</summary>
-    public static int Normalize(Span<byte> der) {
-        if (!Read(der, out var r, out var s)) {
-            throw new ArgumentException("the signing provider returned an invalid P-384 signature");
-        }
-        if (s <= Order / 2) {
-            return der.Length;
-        }
-        var writer = new AsnWriter(AsnEncodingRules.DER);
-        using (writer.PushSequence()) {
-            writer.WriteInteger(r);
-            writer.WriteInteger(Order - s);
-        }
-        return writer.Encode(der);
+    // r = s = 1 for an unsigned model that goes through the format reader before signing.
+    public static byte[] Placeholder() {
+        var bytes = new byte[Size];
+        bytes[ScalarSize - 1] = bytes[^1] = 1;
+        return bytes;
     }
 
-    static bool Read(ReadOnlySpan<byte> der, out BigInteger r, out BigInteger s) {
-        r = s = default;
-        if (der.Length is < 8 or > ProviderMax) {
-            return false;
+    public static string PlaceholderHex => Convert.ToHexStringLower(Placeholder());
+
+    static BigInteger Scalar(ReadOnlySpan<byte> bytes) => new(bytes, isUnsigned: true, isBigEndian: true);
+
+    /// <summary>Only for signing. Keep leading zeros in the fixed-width field.</summary>
+    public static void Normalize(Span<byte> signature) {
+        var field = signature[ScalarSize..];
+        var s = Scalar(field);
+        if (s > HalfOrder) {
+            var low = Order - s;
+            int start = ScalarSize - low.GetByteCount(isUnsigned: true);
+            field[..start].Clear();
+            low.TryWriteBytes(field[start..], out _, isUnsigned: true, isBigEndian: true);
         }
-        const AsnEncodingRules rules = AsnEncodingRules.DER;
+    }
+
+    public static void CheckRelease(ReadOnlySpan<byte> bytes) => Check(bytes, "REL03", "REL20", "REL19");
+    public static void CheckInput(ReadOnlySpan<byte> bytes) => Check(bytes, "INP17", "INP20", "INP19");
+
+    static void Check(ReadOnlySpan<byte> bytes, string length, string range, string high) {
+        Require.That(bytes.Length == Size, length, "a P-384 signature must be 96 bytes");
+        var r = Scalar(bytes[..ScalarSize]);
+        var s = Scalar(bytes[ScalarSize..]);
+        Require.That(r > 0 && r < Order && s > 0 && s < Order, range, "the P-384 signature needs r and s in [1, n - 1]");
+        Require.That(s <= HalfOrder, high, "the P-384 signature has high S. Fetch the canonical signed bytes");
+    }
+
+    /// <summary>The provider checks curve membership on import. Only uncompressed SEC1 is a Puck key.</summary>
+    public static ECDsa? OpenKey(ReadOnlySpan<byte> point) {
+        if (point.Length != PublicKeySize || point[0] != 4) {
+            return null;
+        }
         try {
-            AsnDecoder.ReadSequence(der, rules, out int offset, out int length, out int used);
-            var pair = der.Slice(offset, length);
-            r = AsnDecoder.ReadInteger(pair, rules, out int first);
-            s = AsnDecoder.ReadInteger(pair[first..], rules, out int second);
-            return used == der.Length && first + second == length && r > 0 && r < Order && s > 0 && s < Order;
-        } catch (AsnContentException) {
-            return false;
+            return ECDsa.Create(new ECParameters {
+                Curve = ECCurve.NamedCurves.nistP384,
+                Q = new ECPoint { X = point.Slice(1, ScalarSize).ToArray(), Y = point[(1 + ScalarSize)..].ToArray() }
+            });
+        } catch (CryptographicException) {
+            return null;
         }
+    }
+
+    public static void CheckPoint(ReadOnlySpan<byte> point) {
+        using var key = OpenKey(point);
+        Require.That(key != null, "REL21", "the key must be an uncompressed point on P-384");
     }
 }

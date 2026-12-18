@@ -5,19 +5,15 @@ using Puck.Formats;
 namespace Puck.Laws;
 
 public static class Releases {
-    /// <summary>The test root, SLH-DSA-SHA2-256s with ECDSA P-384, from seeds named in spec/release.md's Vectors: public, for
-    /// vectors and laws only.</summary>
-    public static byte[] RootSecret { get; } = TestRoot();
-    /// <summary>The test signer, ML-DSA-87 with ECDSA P-384: the seed SHA-256(tag("puck.test.signer")) and the scalar
-    /// SHA-384(tag("puck.test.signer.ecdsa")).</summary>
+    // Public test scalars (spec/release.md, Vectors).
+    public static byte[] RootSecret { get; } = TestKey("puck.test.root");
     public static byte[] SignerSecret { get; } = TestKey("puck.test.signer");
-    /// <summary>The test node, made as the test signer is from "puck.test.node" (spec/input.md, Vectors).</summary>
     public static byte[] NodeSecret { get; } = TestKey("puck.test.node");
 
-    public static string Root { get; } = Signatures.RootKey(RootSecret);
+    public static string Root { get; } = Signatures.PublicKey(RootSecret);
 
     public static Certificate Cert { get; } = Signed("certificate",
-        new Certificate(Signatures.SignerKey(SignerSecret), new[] { "main", "test" }, 1830297600, Root, Schemes.UnsignedHex(Schemes.Root)),
+        new Certificate(Signatures.PublicKey(SignerSecret), new[] { "main", "test" }, 1830297600, Root, P384Signature.PlaceholderHex),
         c => c.SigningInput, Certificate.Parse, c => Signatures.Verify(c, Root, "test", 1_800_000_000), c => Signatures.Sign(c, RootSecret).Text);
 
     static Product P(byte[] bytes) => new(Digest.Of(bytes), (ulong)bytes.Length);
@@ -41,23 +37,20 @@ public static class Releases {
             new[] { new Role("linux", Digest.Of(linux), (ulong)linux.Length), new Role("win", Digest.Of(win), (ulong)win.Length) },
             new[] { new Role("linux", Digest.Of(nodeLinux), (ulong)nodeLinux.Length), new Role("win", Digest.Of(nodeWin), (ulong)nodeWin.Length) },
             new[] { new Role("slice", Digest.Of(plan), (ulong)plan.Length) },
-            closure.ToArray(), Cert.Name, Schemes.UnsignedHex(Schemes.Signer));
+            closure.ToArray(), Cert.Name, P384Signature.PlaceholderHex);
         return Signed(vector, unsigned, m => m.SigningInput, Manifest.Parse, m => Signatures.Verify(m, Cert, Root, 1_800_000_000), m => Signatures.Sign(m, Cert, SignerSecret).Text);
     }
 
     public static BuildAssociation Build { get; } = Signed("build", new BuildAssociation("test",
         BuildKey.Of(BuildKey.Source([("shape.pk", Encoding.ASCII.GetBytes("module shape\n"))]), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
         new Product(Digest.Of(Images.Hello.Encode()), (ulong)Images.Hello.Encode().Length), new Product(Images.Interface("hello"), 0),
-        Seq<Product>.Empty, Cert.Name, Schemes.UnsignedHex(Schemes.Signer)),
+        Seq<Product>.Empty, Cert.Name, P384Signature.PlaceholderHex),
         b => b.SigningInput, BuildAssociation.Parse, b => Signatures.Verify(b, Cert, Root, 1_800_000_000), b => Signatures.Sign(b, Cert, SignerSecret).Text);
 
     public static InstallRecord Install { get; } = new("test", Digest.Of(Encoding.ASCII.GetBytes("stand-in stub win")), Digest.Zero,
         Digest.Of(Encoding.ASCII.GetBytes("a newer stub win")), 0, First.Name, 1);
 
-    static byte[] TestRoot() => SlhDsa256sEcdsaP384.SecretKey(Hash.Tagged("puck.test.root.sk-seed", []).Bytes, Hash.Tagged("puck.test.root.sk-prf", []).Bytes,
-        Hash.Tagged("puck.test.root.pk-seed", []).Bytes, System.Security.Cryptography.SHA384.HashData(Hash.Tag("puck.test.root.ecdsa")));
-
-    static byte[] TestKey(string name) => MlDsa87EcdsaP384.SecretKey(Hash.Tagged(name, []).Bytes, System.Security.Cryptography.SHA384.HashData(Hash.Tag(name + ".ecdsa")));
+    static byte[] TestKey(string name) => System.Security.Cryptography.SHA384.HashData(Hash.Tag(name + ".ecdsa"));
 
     static T Signed<T>(string vector, T unsigned, Func<T, string> input, Func<string, T> parse, Action<T> verify, Func<T, string> sign) {
         var record = new SignedVector("release", vector, true, Encoding.ASCII.GetBytes(input(unsigned)), bytes => {
@@ -120,10 +113,10 @@ public static partial class VectorFiles {
             new(D, name, Encoding.ASCII.GetBytes(text), meaning, $"refuse {code}", Text: true) { Inputs = [("in.kind", kind)], Defect = meaning };
 
         var m1 = Releases.First.Text;
-        yield return Ok("manifest-1", m1, "manifest", "the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer (ML-DSA-87 with ECDSA P-384) over every byte above the signature line");
+        yield return Ok("manifest-1", m1, "manifest", "the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; signed by the test signer (P-384) over every byte above the signature line");
         yield return Ok("manifest-2", Releases.Second.Text, "manifest", "the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant");
-        yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01: the test signer's composite key (ML-DSA-87 with ECDSA P-384), signed by the test root (SLH-DSA-SHA2-256s with ECDSA P-384)");
-        yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (ML-DSA-87 with ECDSA P-384)");
+        yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01: the test signer's key (P-384), signed by the test root (P-384)");
+        yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (P-384)");
         yield return Ok("install", Releases.Install.Text, "install", "an install record with a trial stub not yet attempted: the selector launches the trial with --trial");
 
         yield return Bad("refuse-header", m1.Replace("puck-release 1", "puck-release 2"), "manifest", "REL01", "the first line names version 2");
@@ -140,9 +133,8 @@ public static partial class VectorFiles {
         // CRLF bytes go in a .hex file: git normalizes line endings in .txt files (.gitattributes), which would erase the defect.
         yield return Bad("refuse-crlf", m1.Replace("\n", "\r\n"), "manifest", "REL09", "CRLF line endings") with { Text = false };
         yield return Bad("refuse-install", Releases.Install.Text.Replace("attempts 0", "attempts 2"), "install", "REL17", "attempts 2");
-        yield return Bad("refuse-scheme", m1.Replace($"signature {Schemes.Signer} ", "signature ed25519 "), "manifest", "REL18", "a manifest signed with a scheme v1 does not use there");
-        var shortHalf = Releases.First.Signature[..(2 * (Schemes.SignerPqBytes - 1))];
-        yield return Bad("refuse-signature-size", (Releases.First with { Signature = shortHalf }).Text, "manifest", "REL03", "an ML-DSA-87 signature one byte short");
+        yield return Bad("refuse-scheme", m1.Replace($"signature {P384Signature.Scheme} ", "signature ed25519 "), "manifest", "REL18", "a manifest signed with a scheme v1 does not use there");
+        yield return Bad("refuse-signature-size", m1[..^3] + "\n", "manifest", "REL03", "a P1363 signature one byte short");
     }
 }
 
@@ -158,7 +150,7 @@ public static class ReleaseLaws {
         Assert.Refuses("REL15", () => fork.Follows(m1.Name, 1), "a head whose parent is not the last verified");
         Assert.Equal(Manifest.Outcome.Walk, (m2 with { Sequence = 5 }).Follows(m1.Name, 1), "a head three ahead walks its parents back");
         Releases.Cert.Allows(Releases.Root, "test", 1_800_000_000);
-        Assert.Refuses("REL11", () => Releases.Cert.Allows(Signatures.RootKey(SlhDsa256sEcdsaP384.SecretKey(new byte[32], new byte[32], new byte[32], Enumerable.Repeat((byte)3, 48).ToArray())), "test", 0), "another root");
+        Assert.Refuses("REL11", () => Releases.Cert.Allows(Signatures.PublicKey(Releases.NodeSecret), "test", 0), "another root");
         Assert.Refuses("REL12", () => Releases.Cert.Allows(Releases.Root, "deck", 0), "a channel the certificate does not list");
         Assert.Refuses("REL13", () => Releases.Cert.Allows(Releases.Root, "test", 1830297601), "after not-after");
     }

@@ -1,13 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
-    <!-- P3's probe for the lead's post-quantum choice: sizes and times of ML-DSA and SLH-DSA through .NET 11's
-         providers on this machine, with SHA-256 for scale and Puck's own SLH-DSA-SHA2-128s (bootstrap/Crypto). SLH-DSA's API is experimental in
-         .NET 11 (SYSLIB5006). -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <NoWarn>$(NoWarn);SYSLIB5006</NoWarn>
     </PropertyGroup>
-
 
     <ItemGroup>
         <ProjectReference Include="../../../bootstrap/Crypto/Crypto.csproj" />

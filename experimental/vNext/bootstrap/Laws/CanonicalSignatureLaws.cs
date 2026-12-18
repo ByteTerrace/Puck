@@ -1,4 +1,3 @@
-using System.Formats.Asn1;
 using System.Numerics;
 using System.Security.Cryptography;
 using Puck.Crypto;
@@ -16,72 +15,66 @@ public static class CanonicalSignatureLaws {
         Signatures.Verify(next, cert, Releases.Root, Now);
         Assert.Equal(Manifest.Outcome.Accept, next.Follows(first.Name, first.Sequence), "the signed pair links");
 
-        var high = first with { Signature = High(first.Signature, Schemes.SignerPqBytes) };
+        var high = first with { Signature = High(first.Signature) };
         Assert.True(high.Name != first.Name && high.SigningInput == first.SigningInput, "only the signature changes the name");
         Assert.Refuses("REL15", () => next.Follows(high.Name, high.Sequence), "the alternate name breaks the next link");
         Assert.Refuses("REL19", () => Signatures.Verify(Manifest.Parse(high.Text), cert, Releases.Root, Now),
             "high-S manifest-1 (manifest-2 then refuses its name with REL15)");
     }
 
-    [LawSource]
-    public static IEnumerable<Law> Refusals() {
-        foreach (var defect in new[] { "high-s", "nonminimal" }) {
-            yield return new Law($"release/certificate-{defect}", () => {
-                var c = Releases.Cert with { Signature = BadHex(Releases.Cert.Signature, Schemes.Root) };
-                Release(() => Certificate.Parse(c.Text), () => Signatures.Verify(c, Releases.Root, "test", Now));
-            });
-            yield return new Law($"release/manifest-{defect}", () => {
-                var m = Releases.First with { Signature = BadHex(Releases.First.Signature, Schemes.Signer) };
-                Release(() => Manifest.Parse(m.Text), () => Signatures.Verify(m, Releases.Cert, Releases.Root, Now));
-            });
-            yield return new Law($"release/build-{defect}", () => {
-                var b = Releases.Build with { Signature = BadHex(Releases.Build.Signature, Schemes.Signer) };
-                Release(() => BuildAssociation.Parse(b.Text), () => Signatures.Verify(b, Releases.Cert, Releases.Root, Now));
-            });
-            yield return new Law($"input/root-lease-{defect}", () => {
-                var (lease, signer, sig) = Lease.Decode(Vector("lease", "genesis"));
-                CheckLease(lease, signer, sig, Convert.FromHexString(Releases.Root));
-            });
-            yield return new Law($"input/node-lease-{defect}", () => {
-                var key = NodeKey();
-                var lease = Lease.DecodeBody(Vector("lease", "transfer-body")) with { Epoch = 2 };
-                CheckLease(lease, Digest.Of(key), Signatures.SignAsNode(lease.Body(), Releases.NodeSecret), key);
-            });
-            yield return new Law($"input/prepare-{defect}", () => {
-                var (p, sig) = Prepare.Decode(Vector("prepare", "ready-signed"));
-                var bad = sig with { Bytes = Bad(sig.Bytes, sig.Scheme) };
-                Input(() => Prepare.Decode(p.Signed(bad)), () => Signatures.VerifyRecord(p.Body(), bad, p.Node, NodeKey()));
-            });
-            yield return new Law($"input/report-{defect}", () => {
-                var (report, sig) = Report.Decode(File.ReadAllBytes(Path.Combine(Paths.Vectors, "report", "accepted.txt")));
-                var bad = Bad(sig, Schemes.Signer);
-                Input(() => Report.Decode(report.Text(bad)), () => Signatures.Verify(report, bad, NodeKey()));
-            });
+    [Law("release/certificate-high-s")]
+    public static void CertificateSignature() {
+        var c = Releases.Cert with { Signature = High(Releases.Cert.Signature) };
+        Release(() => Certificate.Parse(c.Text), () => Signatures.Verify(c, Releases.Root, "test", Now));
+    }
 
-            void CheckLease(Lease lease, Digest signer, TaggedSignature sig, byte[] key) {
-                Signatures.VerifyRecord(lease.Body(), sig, signer, key);
-                var bad = sig with { Bytes = Bad(sig.Bytes, sig.Scheme) };
-                Input(() => Lease.Decode(lease.Signed(signer, bad)), () => Signatures.VerifyRecord(lease.Body(), bad, signer, key));
-            }
+    [Law("release/manifest-high-s")]
+    public static void ManifestSignature() {
+        var m = Releases.First with { Signature = High(Releases.First.Signature) };
+        Release(() => Manifest.Parse(m.Text), () => Signatures.Verify(m, Releases.Cert, Releases.Root, Now));
+    }
 
-            string BadHex(string hex, string scheme) => Convert.ToHexStringLower(Bad(Convert.FromHexString(hex), scheme));
+    [Law("release/build-high-s")]
+    public static void BuildSignature() {
+        var b = Releases.Build with { Signature = High(Releases.Build.Signature) };
+        Release(() => BuildAssociation.Parse(b.Text), () => Signatures.Verify(b, Releases.Cert, Releases.Root, Now));
+    }
 
-            byte[] Bad(byte[] sig, string scheme) {
-                int pq = Schemes.PqBytes(scheme);
-                if (defect == "high-s") {
-                    return HighS(sig, pq);
-                }
-                // Redundant zero before r, with both lengths adjusted.
-                byte[] bad = [.. sig[..(pq + 4)], 0, .. sig[(pq + 4)..]];
-                bad[pq + 1]++;
-                bad[pq + 3]++;
-                return bad;
-            }
-        }
+    [Law("input/root-lease-high-s")]
+    public static void RootLease() {
+        var (lease, signer, sig) = Lease.Decode(Vector("lease", "genesis"));
+        CheckLease(lease, signer, sig, Convert.FromHexString(Releases.Root));
+    }
+
+    [Law("input/node-lease-high-s")]
+    public static void NodeLease() {
+        var key = NodeKey();
+        var lease = Lease.DecodeBody(Vector("lease", "transfer-body")) with { Epoch = 2 };
+        CheckLease(lease, Digest.Of(key), Signatures.SignRecord(lease.Body(), Releases.NodeSecret), key);
+    }
+
+    static void CheckLease(Lease lease, Digest signer, TaggedSignature sig, byte[] key) {
+        Signatures.VerifyRecord(lease.Body(), sig, signer, key);
+        var bad = sig with { Bytes = HighS(sig.Bytes) };
+        Input(() => Lease.Decode(lease.Signed(signer, bad)), () => Signatures.VerifyRecord(lease.Body(), bad, signer, key));
+    }
+
+    [Law("input/prepare-high-s")]
+    public static void PrepareSignature() {
+        var (p, sig) = Prepare.Decode(Vector("prepare", "ready-signed"));
+        var bad = sig with { Bytes = HighS(sig.Bytes) };
+        Input(() => Prepare.Decode(p.Signed(bad)), () => Signatures.VerifyRecord(p.Body(), bad, p.Node, NodeKey()));
+    }
+
+    [Law("input/report-high-s")]
+    public static void ReportSignature() {
+        var (report, sig) = Report.Decode(File.ReadAllBytes(Path.Combine(Paths.Vectors, "report", "accepted.txt")));
+        var bad = HighS(sig);
+        Input(() => Report.Decode(report.Text(bad)), () => Signatures.Verify(report, bad, NodeKey()));
     }
 
     static byte[] Vector(string dir, string name) => Hex.ReadVector(File.ReadAllText(Path.Combine(Paths.Vectors, dir, name + ".hex")));
-    static byte[] NodeKey() => MlDsa87EcdsaP384.PublicKey(Releases.NodeSecret);
+    static byte[] NodeKey() => EcdsaP384.PublicKey(Releases.NodeSecret);
 
     static void Release(Action parse, Action verify) {
         Assert.Refuses("REL19", parse, "release reader");
@@ -93,20 +86,14 @@ public static class CanonicalSignatureLaws {
         Assert.Refuses("INP19", verify, "input verifier");
     }
 
-    static string High(string hex, int pq) => Convert.ToHexStringLower(HighS(Convert.FromHexString(hex), pq));
+    internal static string High(string hex) => Convert.ToHexStringLower(HighS(Convert.FromHexString(hex)));
 
-    // Use the platform's explicit P-384 parameters independently of the wire reader.
-    static byte[] HighS(byte[] sig, int pq) {
+    // Read n from the provider independently of the wire implementation.
+    static byte[] HighS(byte[] sig) {
         using var ec = ECDsa.Create(ECCurve.NamedCurves.nistP384);
         var n = new BigInteger(ec.ExportExplicitParameters(false).Curve.Order!, isUnsigned: true, isBigEndian: true);
-        var der = new AsnReader(sig.AsMemory(pq), AsnEncodingRules.DER).ReadSequence();
-        var r = der.ReadInteger();
-        var s = der.ReadInteger();
-        var writer = new AsnWriter(AsnEncodingRules.DER);
-        using (writer.PushSequence()) {
-            writer.WriteInteger(r);
-            writer.WriteInteger(BigInteger.Max(s, n - s));
-        }
-        return [.. sig[..pq], .. writer.Encode()];
+        var s = new BigInteger(sig.AsSpan(48), isUnsigned: true, isBigEndian: true);
+        Assert.True(s > 0 && s <= n / 2, "a signed fixture has low S");
+        return [.. sig[..48], .. (n - s).ToByteArray(isUnsigned: true, isBigEndian: true)];
     }
 }
