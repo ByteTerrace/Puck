@@ -152,6 +152,23 @@ public sealed partial class SdfMeshPathBakeLawTests {
             if (recover) {
                 other.ReleaseReservation();
                 account.SetHostBar(null);
+            } else if (!warm) {
+                // The cheaper stored rung's read is refused too, and nothing cheaper is stored: the arrival waits for the
+                // room its read needed, pending, and says so, rather than settling with nothing drawn.
+                TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+                    _ = run.Dresser.Dress(frame);
+                    bake.ObserveResidency(rig.Engine);
+                    return bake.Describe().Contains("loads-declined=2 ", StringComparison.Ordinal) && bake.DescribeUnsettled().Contains("wait for host room", StringComparison.Ordinal);
+                });
+                for (var at = 0; at < 2 * SdfMeshTier.HandFrames; at++) {
+                    _ = run.Dresser.Dress(frame);
+                    bake.ObserveResidency(rig.Engine);
+                    Assert.True(bake.Pending, bake.DescribeUnsettled());
+                }
+                Assert.Contains("loaded=0 ", bake.Describe());
+                // The room returns: the stored rung loads, and still nothing bakes.
+                other.ReleaseReservation();
+                account.SetHostBar(null);
             }
 
             TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
@@ -163,7 +180,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Assert.Contains("reloads-held=0 ", report);
             Assert.Contains("dispatches=0 ", report);
             Assert.Contains(recover || warm ? "loads-declined=1 " : "loads-declined=2 ", report);
-            Assert.Contains(recover ? "loaded=1 " : "loaded=0 ", report);
+            Assert.Contains(warm ? "loaded=0 " : "loaded=1 ", report);
             if (warm) { Assert.Same(shared, run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh); }
             Assert.Equal(2, store.EntryPaths().Count);
             Assert.Equal(0L, run.Bake.Library.LostRevision);

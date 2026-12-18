@@ -541,10 +541,10 @@ public sealed partial class SdfMeshPathBake {
         if (fill.Generation == m_generation && fill.Tier == ladder.Next) {
             if (ladder.Advance(this, fill, fill.CpuOutcome)) {
                 Library.Cache.Count(kind: SdfMeshCache.RungsFilled);
-            } else if (fill.RoomPeak > 0L) {
+            } else if (fill.Room.Refused) {
                 // A rung the host refused room for is no attempt: the ladder holds it until the room returns.
                 ladder.AwaitRoom();
-                AwaitRoom(holder: replaced, ladder: ladder, peak: fill.RoomPeak, resume: RoomResume.Ladder);
+                AwaitRoom(holder: replaced, ladder: ladder, room: fill.Room, resume: RoomResume.Ladder);
             } else {
                 ladder.Miss(fill, fill.Outcome ?? $"{fill.CpuOutcome} without a stored result");
             }

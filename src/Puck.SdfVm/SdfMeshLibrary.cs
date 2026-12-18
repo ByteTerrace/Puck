@@ -196,16 +196,16 @@ public sealed class SdfMeshLibrary(SdfMeshStore? store = null, long? byteBudget 
     /// <param name="share">The share.</param>
     /// <param name="samples">The samples the leader dispatched for the geometry.</param>
     /// <param name="outcome">The attempt's CPU outcome.</param>
-    /// <param name="roomPeak">The host room the leader's product was refused for, which each waiter then waits for, or
-    /// zero.</param>
+    /// <param name="room">The host room the leader's product was refused for, which each waiter then waits for, or
+    /// none.</param>
     /// <returns>The groups that waited, each exactly once; empty for a share resolved before.</returns>
-    internal SdfMeshBakeShare.Waiter[] Resolve(SdfMeshBakeShare share, long samples, SdfProductOutcome outcome, long roomPeak) {
+    internal SdfMeshBakeShare.Waiter[] Resolve(SdfMeshBakeShare share, long samples, SdfProductOutcome outcome, SdfHostRoom room) {
         lock (m_gate) {
             if (share.Resolved) { return []; }
             share.Resolved = true;
             share.Samples = samples;
             share.Outcome = outcome;
-            share.RoomPeak = roomPeak;
+            share.Room = room;
             Unlist(share: share);
 
             var waiters = share.Waiters.ToArray();

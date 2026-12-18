@@ -456,9 +456,9 @@ public sealed partial class SdfMeshPathBake {
         group.Leader = null;
         if (leader.CpuOutcome is SdfProductOutcome.Empty or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
             // A leader the host refused room for leaves its followers waiting for the same room, each for its own rung.
-            group.RoomPeak = leader.RoomPeak;
+            group.Room = leader.Room;
             CompleteDraw(group, leader.CpuOutcome, reason: leader.Outcome);
-            if (group.RoomPeak > 0L) { AwaitRefusedRoom(group: group, stored: false); }
+            if (group.Room.Refused) { AwaitRefusedRoom(group: group, stored: false); }
             return;
         }
         // Renumbering the mesh for the follower's materials copies arrays as large as the mesh, so it runs on the
@@ -506,9 +506,9 @@ public sealed partial class SdfMeshPathBake {
         group.Waiter = null;
         if (!taken && share?.Outcome is SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed) {
             // A share whose leader the host refused room for leaves each waiter waiting for the same room.
-            group.RoomPeak = share.RoomPeak;
+            group.Room = share.Room;
             CompleteDraw(group, share.Outcome, reason: $"shared bake: {share.Outcome}");
-            if (group.RoomPeak > 0L) { AwaitRefusedRoom(group: group, stored: false); }
+            if (group.Room.Refused) { AwaitRefusedRoom(group: group, stored: false); }
             return;
         }
         var empty = (!taken && Library.HoldsEmpty(geometry: group.Sealed, identity: group.Identity));
@@ -928,7 +928,7 @@ public sealed partial class SdfMeshPathBake {
             if (!listed) { continue; }
             if (Retier(frame, group.Index, group, tier, delta: 0L, retry: true) != TierStart.None) {
                 started++;
-            } else if (group.RoomPeak > 0L) {
+            } else if (group.Room.Refused) {
                 // A slot no instance rides any more plans nothing (TierDecline.NoPlan): the next program drops the group.
             } else if (!group.Failed) {
                 group.SetDraw(DrawChange.RefusePlacement);
@@ -1312,7 +1312,7 @@ public sealed partial class SdfMeshPathBake {
                 near += (isNear ? 1 : 0);
                 if (group.Failed) { failed++; continue; }
                 // A product the host refused room for waits for that room (AwaitRoom): it is no refusal of the shape's.
-                if ((group.CpuOutcome == SdfProductOutcome.ShapeRefused) && (group.RoomPeak > 0L)) { roomRefused++; continue; }
+                if ((group.CpuOutcome == SdfProductOutcome.ShapeRefused) && group.Room.Refused) { roomRefused++; continue; }
                 if (group.CpuOutcome == SdfProductOutcome.ShapeRefused || group.PlacementRefused) { refused++; continue; }
                 if (group.Mesh is { } tiered) { tierTriangles[(group.Replaces ?? group).Tier] += tiered.TriangleCount; }
                 if (group.LandedAt != 0) {
@@ -1389,7 +1389,7 @@ public sealed partial class SdfMeshPathBake {
             // The rungs the host refused room for, those still waiting for it (the arrivals among them drawing nothing), and
             // those started again once the room held their peak (AwaitRoom), with the largest peak waited for and the room
             // the account left at the latest check.
-            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" room-refusals={m_roomRefusals} room-waits={m_roomWaits.Count} room-resumed={m_roomResumed} room-wait-arrivals={m_roomArrivals} room-wait-peak={RoomWaitPeak()}B room-read={m_roomRead}B");
+            _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" room-refusals={m_roomRefusals} room-waits={m_roomWaits.Count} room-resumed={m_roomResumed} room-wait-arrivals={m_roomArrivals} room-wait-peak={RoomWaitPeak()}B room-read=[authoring:{m_roomRead[(int)MemoryAllowance.Authoring]}B,play:{m_roomRead[(int)MemoryAllowance.Play]}B]");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-owed={m_tiersOwed} owed-error={m_owedError:0.00}px owed-frames={m_owedFrames} warmup-worst-owed-error={m_warmupWorstOwedError:0.00}px warmup-worst-owed-frames={m_warmupWorstOwedFrames} worst-owed-error={m_worstOwedError:0.00}px worst-owed-frames={m_worstOwedFrames} retiers={m_retiers} retiers-reused={m_retiersReused} watch-missed={m_watchMissed}");
             _ = line.Append(provider: CultureInfo.InvariantCulture, handler: $" tiers-dropped=[empty:{m_tiersDropped[(int)TierDecline.Empty]},failed:{m_tiersDropped[(int)TierDecline.Failed]},shape-refused:{m_tiersDropped[(int)TierDecline.ShapeRefused]},placement-refused:{m_tiersDropped[(int)TierDecline.PlacementRefused]},no-plan:{m_tiersDropped[(int)TierDecline.NoPlan]},evicted:{m_tiersDropped[(int)TierDecline.Evicted]},room:{m_tiersDropped[(int)TierDecline.Room]}]");
             // The residency's budget from its presentation's selector (Retier): the bytes the frame's draws name

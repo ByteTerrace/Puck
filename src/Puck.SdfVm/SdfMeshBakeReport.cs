@@ -1078,21 +1078,21 @@ internal static class SdfMeshBakeReport {
     /// <param name="residency">The residency's name.</param>
     /// <param name="selector">The group's selector.</param>
     /// <param name="tier">The rung refused.</param>
-    /// <param name="peak">The bytes of room the product needed.</param>
+    /// <param name="room">The room the product needed.</param>
     /// <param name="why">What the host refused.</param>
-    public static void RoomRefused(MemoryAccount account, string residency, int selector, int tier, long peak, string why) {
-        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] room-refused residency={residency} group={selector} tier={tier} peak={peak} why=\"{why}\" room={account.ReadWorkspaceRoom()} {RoomLimit(account: account)}"); }
+    internal static void RoomRefused(MemoryAccount account, string residency, int selector, int tier, SdfHostRoom room, string why) {
+        if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] room-refused residency={residency} group={selector} tier={tier} peak={room.Peak} allowance={room.Allowance} why=\"{why}\" room={account.ReadRoom(allowance: room.Allowance)} {RoomLimit(account: account)}"); }
     }
     /// <summary>Writes the line for a rung that waited for host room and starts again now the room holds its peak.</summary>
     /// <param name="residency">The residency's name.</param>
     /// <param name="selector">The selector of the group that waited.</param>
     /// <param name="tier">The group's rung.</param>
-    /// <param name="peak">The bytes of room it waited for.</param>
-    /// <param name="room">The room the account read.</param>
+    /// <param name="waitedFor">The room it waited for.</param>
+    /// <param name="room">The room the account read in that allowance.</param>
     /// <param name="waited">How long it waited.</param>
     /// <param name="what">What starts again.</param>
-    public static void RoomResumed(string residency, int selector, int tier, long peak, long room, TimeSpan waited, string what) {
-        if (Output is { } output) { Say(output: output, line: () => string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] room-resumed residency={residency} group={selector} tier={tier} what={what} peak={peak} room={room} waited={waited.TotalSeconds:0.000}s")); }
+    internal static void RoomResumed(string residency, int selector, int tier, SdfHostRoom waitedFor, long room, TimeSpan waited, string what) {
+        if (Output is { } output) { Say(output: output, line: () => string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] room-resumed residency={residency} group={selector} tier={tier} what={what} peak={waitedFor.Peak} allowance={waitedFor.Allowance} room={room} waited={waited.TotalSeconds:0.000}s")); }
     }
     /// <summary>Names what limits the room a bake's workspace reserves in: the machine's free memory (less the authoring
     /// margin apart from play), the authored host bar, or an operator's budget, with the figures the account read.</summary>

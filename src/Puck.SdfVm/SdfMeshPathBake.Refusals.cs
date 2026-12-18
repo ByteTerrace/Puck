@@ -120,6 +120,7 @@ public sealed partial class SdfMeshPathBake {
     // Gives up the product of a group whose `peak` bytes the account refused room for, and has the rung wait for that room
     // (AwaitRefusedRoom). The product ends refused, so its followers and its share's waiters finish (Follow, Took), each
     // waiting for the same room.
+    // The bake's workspace and readback window are authoring storage; a copy into the library and a stored read are play's.
     private void RefuseHostProduct(Group group, long peak, bool stored, bool workspace = false) {
         var why = (workspace ? "host refused bake workspace" : (stored ? "host refused stored mesh" : "host refused mesh publication"));
 
@@ -127,13 +128,13 @@ public sealed partial class SdfMeshPathBake {
         group.Joined = null;
         group.Waiter = null;
         // Set before the outcome, which counts the group by it (Group.ShapeRefused).
-        group.RoomPeak = Math.Max(val1: 1L, val2: peak);
+        group.Room = new SdfHostRoom(Allowance: (workspace ? MemoryAllowance.Authoring : MemoryAllowance.Play), Peak: Math.Max(val1: 1L, val2: peak));
         m_roomRefusals++;
-        SdfMeshBakeReport.RoomRefused(account: HostAccount, peak: group.RoomPeak, residency: Residency, selector: group.Selector, tier: group.Tier, why: why);
+        SdfMeshBakeReport.RoomRefused(account: HostAccount, room: group.Room, residency: Residency, selector: group.Selector, tier: group.Tier, why: why);
         CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: why);
         AwaitRefusedRoom(group: group, stored: stored);
     }
-    // What a group whose product the account refused room for (Group.RoomPeak) draws while the room is short, and how its
+    // What a group whose product the account refused room for (Group.Room) draws while the room is short, and how its
     // rung is asked again. A fill's rung, and a replacement whose predecessor draws, wait through FinishReplacements: the
     // predecessor keeps drawing and declines the rung until the room returns. An arrival with no coverage draws a cheaper
     // rung meanwhile, which declines the refused one until then (Retier), or, with none, waits for the room to bake the
@@ -146,14 +147,14 @@ public sealed partial class SdfMeshPathBake {
             QueueDrawRetry(group, m_preparedFrames, tier);
             return;
         }
-        AwaitRoom(holder: group, peak: group.RoomPeak, resume: RoomResume.Arrival);
+        AwaitRoom(holder: group, room: group.Room, resume: RoomResume.Arrival);
     }
 
     // What a room wait starts again once the room holds its peak: an arrival's own rung (Arrival, the group refused,
     // drawing nothing), a finer rung a drawing group declined (Decline), a drawing group's floor (Floor) or trace (Trace),
     // or a ladder's next rung (Ladder).
     private enum RoomResume : byte { Arrival, Decline, Floor, Trace, Ladder }
-    private readonly record struct RoomWait(Group Holder, long Peak, RoomResume Resume, long Since, Ladder? Ladder);
+    private readonly record struct RoomWait(Group Holder, SdfHostRoom Room, RoomResume Resume, long Since, Ladder? Ladder);
 
     // The rungs waiting for host room, oldest first, and how many of them are arrivals, which the bake owes (OwesWork).
     // Under the gate.
@@ -161,25 +162,25 @@ public sealed partial class SdfMeshPathBake {
     private int m_roomArrivals;
     private long m_roomRefusals;
     private long m_roomResumed;
-    // The workspace room the account read at the latest wait's check, for the reports.
-    private long m_roomRead;
+    // The room the account left each allowance at the latest check of a wait in it, by allowance, for the reports.
+    private readonly long[] m_roomRead = new long[2];
 
-    // Has a rung wait for `peak` bytes of host room. An arrival reads pending meanwhile (DrawOutcome), and no tier decision
-    // plans it (Decide). Under the gate.
-    private void AwaitRoom(Group holder, long peak, RoomResume resume, Ladder? ladder = null) {
+    // Has a rung wait for host room. An arrival reads pending meanwhile (DrawOutcome), and no tier decision plans it
+    // (Decide). Under the gate.
+    private void AwaitRoom(Group holder, SdfHostRoom room, RoomResume resume, Ladder? ladder = null) {
         if (resume == RoomResume.Arrival) {
             holder.RetryPending = true;
             m_roomArrivals++;
         }
-        m_roomWaits.Add(item: new RoomWait(Holder: holder, Ladder: ladder, Peak: peak, Resume: resume, Since: Stopwatch.GetTimestamp()));
+        m_roomWaits.Add(item: new RoomWait(Holder: holder, Ladder: ladder, Resume: resume, Room: room, Since: Stopwatch.GetTimestamp()));
     }
-    // Ends each wait whose peak the account's room now holds, starting its rung again, and drops each whose holder left
-    // the bake or no longer waits; the one place a room wait ends. One read of the account a frame, while any waits;
-    // none otherwise. Under the gate, on the frame's thread, before the frame's retries run.
+    // Ends each wait whose peak the room of its allowance now holds, starting its rung again, and drops each whose holder
+    // left the bake or no longer waits; the one place a room wait ends. One read of the account a frame for each allowance
+    // a wait is in; none while nothing waits. Under the gate, on the frame's thread, before the frame's retries run.
     private void ResumeRoomWaits() {
         if (m_roomWaits.Count == 0) { return; }
 
-        var room = (m_roomRead = HostAccount.ReadWorkspaceRoom());
+        Span<bool> read = [false, false];
         var kept = 0;
 
         for (var at = 0; (at < m_roomWaits.Count); at++) {
@@ -193,7 +194,15 @@ public sealed partial class SdfMeshPathBake {
                 _ => wait.Ladder!.WaitsForRoom,
             });
 
-            if (waits && (wait.Peak > room)) {
+            var allowance = (int)wait.Room.Allowance;
+
+            if (!read[allowance]) {
+                m_roomRead[allowance] = HostAccount.ReadRoom(allowance: wait.Room.Allowance);
+                read[allowance] = true;
+            }
+            var room = m_roomRead[allowance];
+
+            if (waits && (wait.Room.Peak > room)) {
                 m_roomWaits[kept++] = wait;
                 continue;
             }
@@ -205,7 +214,7 @@ public sealed partial class SdfMeshPathBake {
             if (wait.Resume == RoomResume.Ladder) { wait.Ladder!.RoomReturned(); }
             if (!waits) { continue; }
             m_roomResumed++;
-            SdfMeshBakeReport.RoomResumed(peak: wait.Peak, residency: Residency, room: room, selector: holder.Selector, tier: holder.Tier,
+            SdfMeshBakeReport.RoomResumed(residency: Residency, room: room, selector: holder.Selector, tier: holder.Tier, waitedFor: wait.Room,
                 waited: Stopwatch.GetElapsedTime(startingTimestamp: wait.Since), what: wait.Resume.ToString());
             switch (wait.Resume) {
                 case RoomResume.Arrival: QueueDrawRetry(group: holder, due: m_preparedFrames, tier: holder.Tier); break;
@@ -229,7 +238,7 @@ public sealed partial class SdfMeshPathBake {
     private long RoomWaitPeak() {
         var peak = 0L;
 
-        foreach (var wait in m_roomWaits) { peak = Math.Max(val1: peak, val2: wait.Peak); }
+        foreach (var wait in m_roomWaits) { peak = Math.Max(val1: peak, val2: wait.Room.Peak); }
         return peak;
     }
 
@@ -268,4 +277,14 @@ public sealed partial class SdfMeshPathBake {
     }
     private void SchedulePark(Group group, MemoryAccount.Owner room, Action work) =>
         ScheduleStage(group: group, work: work, release: room.Dispose);
+}
+
+/// <summary>Host room a mesh product was refused: the bytes it needed and the allowance they draw on; none where
+/// <see cref="Peak"/> is zero.</summary>
+/// <param name="Peak">The bytes the product needed at once.</param>
+/// <param name="Allowance">The allowance the refused storage draws on: authoring for a bake's workspace, play for a copy
+/// into the library or a stored read.</param>
+internal readonly record struct SdfHostRoom(long Peak, MemoryAllowance Allowance) {
+    /// <summary>Gets whether the host refused the room.</summary>
+    public bool Refused => (Peak > 0L);
 }

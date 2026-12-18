@@ -272,7 +272,7 @@ public sealed partial class SdfMeshPathBake {
                 if (group.FillingFloor || group.FillingTrace) {
                     if (group.FillingTrace && replaced.ProbeCandidate is null) { m_traceUnavailable++; }
                     // A floor or a trace the host refused room for is asked again once the room returns.
-                    if (group.RoomPeak > 0L) { AwaitRoom(holder: replaced, peak: group.RoomPeak, resume: (group.FillingFloor ? RoomResume.Floor : RoomResume.Trace)); }
+                    if (group.Room.Refused) { AwaitRoom(holder: replaced, room: group.Room, resume: (group.FillingFloor ? RoomResume.Floor : RoomResume.Trace)); }
                     GiveBack(group, replaced, index);
                 }
                 else { FinishFill(fill: group, index: index, replaced: replaced); }
@@ -293,10 +293,10 @@ public sealed partial class SdfMeshPathBake {
                 replaced.DeclinedTier = group.CpuOutcome switch {
                     SdfProductOutcome.Empty => TierDecline.Empty,
                     SdfProductOutcome.Failed => TierDecline.Failed,
-                    SdfProductOutcome.ShapeRefused => ((group.RoomPeak > 0L) ? TierDecline.Room : TierDecline.ShapeRefused),
+                    SdfProductOutcome.ShapeRefused => (group.Room.Refused ? TierDecline.Room : TierDecline.ShapeRefused),
                     _ => TierDecline.PlacementRefused,
                 };
-                if (replaced.DeclinedTier == TierDecline.Room) { AwaitRoom(holder: replaced, peak: group.RoomPeak, resume: RoomResume.Decline); }
+                if (replaced.DeclinedTier == TierDecline.Room) { AwaitRoom(holder: replaced, room: group.Room, resume: RoomResume.Decline); }
                 GiveBack(index: index, replaced: replaced, replacement: group);
                 continue;
             }
@@ -959,7 +959,7 @@ public sealed partial class SdfMeshPathBake {
         // A cheaper rung drawn for one the host refused room for declines the refused rung until that room returns; the
         // refused rung asked again declines nothing. A refused placement declines it until the demand moves.
         if (retry && !old.Failed) {
-            group.DeclinedTier = ((old.RoomPeak > 0L) ? ((tier == old.Tier) ? TierDecline.None : TierDecline.Room) : TierDecline.PlacementRefused);
+            group.DeclinedTier = (old.Room.Refused ? ((tier == old.Tier) ? TierDecline.None : TierDecline.Room) : TierDecline.PlacementRefused);
         }
         group.RetierDeltaBytes = delta;
         group.OwedFrames = old.OwedFrames;
@@ -969,7 +969,7 @@ public sealed partial class SdfMeshPathBake {
         var started = StartReplacement(group: group, index: index, old: old, pressed: pressed, retry: retry);
 
         if (started != TierStart.None && tier != old.Tier) { NoteRetierAfterSettle(from: old.Tier, tier: tier); }
-        if ((started != TierStart.None) && (group.DeclinedTier == TierDecline.Room)) { AwaitRoom(holder: group, peak: old.RoomPeak, resume: RoomResume.Decline); }
+        if ((started != TierStart.None) && (group.DeclinedTier == TierDecline.Room)) { AwaitRoom(holder: group, room: old.Room, resume: RoomResume.Decline); }
         return started;
     }
     // Starts a replacement planned for a landed group in that group's place: the library's mesh of its geometry is its
