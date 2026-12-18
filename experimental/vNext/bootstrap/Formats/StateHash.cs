@@ -89,7 +89,8 @@ public static class Restore {
                     } else if (b.Slice(slot, stride).IndexOfAnyExcept((byte)0) >= 0) {
                         Fail(slot, $"free pool slot {i} is not zeroed");
                     }
-                    Cover(covered, slot, stride);
+                    // A live value marks only its fields. Leave its internal and trailing
+                    // padding uncovered for the final zero check. Free slots are all zero.
                 }
                 for (var bit = p.Capacity; bit < 64 * words; bit++) {
                     var word = BinaryPrimitives.ReadUInt64LittleEndian(b[(at + 8 * (bit / 64))..]);

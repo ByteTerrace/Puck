@@ -171,7 +171,8 @@ A migration (`spec/plan.md` §6) is derived from the old and new descriptors, bl
 
 A block restored from a snapshot or a peer is checked against its descriptor before use (`LAY10`): every `bool` byte is
 `0` or `1`; no `fixed` or `fixed32` holds MIN; every `snorm16` is in `[-32767, 32767]` (the recorded range, `spec/input.md` `INP14`); every `stream` `inc` is odd (or the field is
-all zero); every pool bit `≥ N` is zero, every free slot's bytes are zero; every byte no field covers is zero.
+all zero). Every pool bit `≥ N` is zero, every free slot's bytes are zero, and every byte no field covers is zero,
+including padding inside live slots (`restore/live-pool-padding`).
 
 ## 9. The state hash
 
