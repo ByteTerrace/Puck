@@ -60,7 +60,6 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     private const uint WmRButtonUp = 0x0205;
     private const uint WmSetCursor = 0x0020;
     private const uint WmSetIcon = 0x0080;
-    private const uint WmShowWindow = 0x0018;
     private const uint WmSize = 0x0005;
     private const uint WmSysKeyDown = 0x0104;
     private const uint WmSysKeyUp = 0x0105;
@@ -132,8 +131,6 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
 
     private bool m_isOpen = true;
 
-    private bool m_isVisible;
-    private bool m_minimized;
     private bool m_locksPointer;
     // Where a pointer lock holds the cursor and where it returns the cursor to, in screen pixels.
     private Point m_lockCentre;
@@ -187,7 +184,9 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     public bool HasPainted => m_hasPainted;
     public uint Height { get; private set; }
     public bool IsOpen => (!m_disposed && m_isOpen);
-    public bool IsVisible => (m_isVisible && !m_minimized);
+    // SW_SHOWMAXIMIZED can expose a window without WM_SHOWWINDOW, and minimized clients may keep
+    // their extent. Read both native facts on the pump thread.
+    public bool IsVisible => IsOpen && User32.IsWindowVisible(windowHandle: m_windowHandle) && !User32.IsIconic(windowHandle: m_windowHandle);
     public ulong ResizeCount => m_resizeCount;
     public string Title => m_options.Title;
     public uint Width { get; private set; }
@@ -425,7 +424,6 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
         }
 
         m_isOpen = false;
-        m_isVisible = false;
         m_disposed = true;
     }
 
@@ -700,14 +698,10 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                 // mid-drag was held back, so re-arm unconditionally: a cursor now outside the client posts it again.
                 ArmPointerLeave(windowHandle: windowHandle);
                 return 0;
-            case WmShowWindow:
-                m_isVisible = (wParam != 0);
-                return 0;
             case WmGetMinMaxInfo:
                 RaiseTrackingLimit(lParam: lParam);
                 return 0;
             case WmSize:
-                m_minimized = (wParam == 1); // SIZE_MINIMIZED, even when the client extent survives.
                 var previousWidth = Width;
                 var previousHeight = Height;
                 Width = GetWidthFromSizeLParam(lParam: lParam);
@@ -819,12 +813,10 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                 return 0;
             case WmDestroy:
                 m_isOpen = false;
-                m_isVisible = false;
                 return 0;
             case WmNcDestroy:
                 m_windowHandle = 0;
                 m_isOpen = false;
-                m_isVisible = false;
                 return User32.DefWindowProc(
                     lParam: lParam,
                     message: message,
