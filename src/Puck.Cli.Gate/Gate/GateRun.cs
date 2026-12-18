@@ -17,7 +17,7 @@ public interface IGateRunner {
     /// <summary>Runs one verb of the running CLI against the checkout; <paramref name="progress"/>, when given, sees each
     /// line the verb writes as it writes it, so a long step can report while it runs.</summary>
     GateStepResult Puck(string repositoryRoot, IReadOnlyList<string> arguments, Action<string>? progress = null);
-    /// <summary>Waits for host capacity before a step; a step that opens a device (<see cref="GateStep.Gpu"/>) also waits
+    /// <summary>Waits for host capacity before a step; a step that opens a device also waits
     /// while the GPU is full beside another working device holder, and a heavy suite also waits for CPU headroom while another process's heavy hold runs.</summary>
     bool WaitForCapacity(string repositoryRoot, string step, bool device, bool heavySuite);
 }
@@ -120,7 +120,10 @@ public static class GateRun {
                 // The process runner acquires a heavy suite's lease before sampling its capacity.
                 var leasedSuite = ((step.Kind == GateStepKind.DeviceSuite) && HostProcesses.IsHeavyTestAssembly(assembly: step.Name));
 
-                if (step.Heavy && !leasedSuite && !runner.WaitForCapacity(device: step.Gpu, heavySuite: false, repositoryRoot: repositoryRoot, step: step.Name)) {
+                // vNext attempts device laws even when a missing GPU is allowed.
+                var device = (step.Gpu || (step.Kind == GateStepKind.VNextLaws));
+
+                if (step.Heavy && !leasedSuite && !runner.WaitForCapacity(device: device, heavySuite: false, repositoryRoot: repositoryRoot, step: step.Name)) {
                     refused = true;
                     Console.Error.WriteLine(value: $"gate: {step.Name} refused; host capacity did not return.");
                     break;
@@ -142,10 +145,17 @@ public static class GateRun {
                             result = new GateStepResult(ExitCode: locks.ExitCode, Output: string.Join(separator: '\n', values: [.. locks.Report, string.Empty, locks.RestoreOutput]));
                             break;
                         case GateStepKind.Build:
+                        case GateStepKind.VNextBuild:
                         case GateStepKind.Analysis:
                         case GateStepKind.FileApp:
                         case GateStepKind.DeviceSuite:
                             result = runner.Dotnet(repositoryRoot: repositoryRoot, arguments: step.Arguments);
+                            break;
+                        case GateStepKind.VNextLaws:
+                            result = runner.Dotnet(repositoryRoot: repositoryRoot, arguments: step.Arguments);
+                            // Keep individual passes in the log. Show every failure, skip and count, even
+                            // when many passing laws separate a failure from the summary.
+                            report = [.. CliText.Lines(text: result.Output).Where(predicate: static line => !line.StartsWith(comparisonType: StringComparison.Ordinal, value: "pass "))];
                             break;
                         case GateStepKind.Suites:
                             // The plan's suites run side by side on the build step's output, from this process.
@@ -171,12 +181,15 @@ public static class GateRun {
                 summary.WriteLine(value: $"{clock.GetUtcNow():O} exit {step.Name} exit={result.ExitCode} elapsed={elapsed}s");
                 Log(log: log, result: result, step: step.Name);
                 if (result.ExitCode == 0) {
+                    if ((step.Kind == GateStepKind.VNextLaws) && (report is not null)) {
+                        foreach (var line in report) { Console.Out.WriteLine(value: $"gate:   {line}"); }
+                    }
                     Console.Out.WriteLine(value: $"gate: {step.Name} passed ({elapsed}s)");
                     continue;
                 }
                 failed.Add(item: step.Name);
-                // The build restores nothing, so it cannot run past a failed locked restore.
-                var prerequisite = (step.Kind is GateStepKind.Locks or GateStepKind.Build);
+                // Neither solution may run stale binaries after a failed build.
+                var prerequisite = (step.Kind is GateStepKind.Locks or GateStepKind.Build or GateStepKind.VNextBuild);
 
                 Console.Out.WriteLine(value: $"gate: {step.Name} FAILED (exit {result.ExitCode}, {elapsed}s){(prerequisite ? "; nothing else ran." : string.Empty)}");
                 var lines = CliText.Lines(text: result.Output);

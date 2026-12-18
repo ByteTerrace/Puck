@@ -62,7 +62,8 @@ half of these rules on every command, with no exemptions.
 8. **Errors are named.** A refusal says what was refused and why, on one line on
    standard error. Standard output carries only results.
 9. **No dead reach.** A verb that drives quarantined `experimental/` code, or
-   duplicates another verb, is deleted along with every caller.
+   duplicates another verb, is deleted along with every caller. The live
+   `experimental/vNext/` tree has its own build and laws.
 10. **Startup is cheap.** `puck --help` and `puck <verb> --help` load no Roslyn
     (`Microsoft.CodeAnalysis*`), no MSBuild, no BenchmarkDotNet, and no GPU
     assembly; the law counts the assemblies help loads.
@@ -1363,14 +1364,18 @@ the target's tip would count them. `--since` and `--merge-base` each name the
 base, so passing both is refused. `--json` writes the plan as one JSON object
 per line: what was compared (`changed`, `against`, `everything`), then each
 chosen item's `kind` (suite, test, canary, canary-check, docs-check,
-baseline), `name` and the `command` the gate runs for it.
+vnext, baseline), `name` and the `command` the gate runs for it.
 
+- **vNext** owns every path under `experimental/vNext/`, including prose,
+  trivia-only edits and deletions. A change there selects `vnext build` and
+  `vnext laws` once, each followed by the full gate's `dotnet` command. The
+  rest of `experimental/` selects nothing. Paths outside it use the root rules below.
 - **Suites** follow the project graph. A changed project chooses its own suite
   and the suite of every project that references it, transitively, counting a
   build-order-only reference such as a test that launches `Puck.World`. A file
   no project owns, such as a test data directory under `tests/`, chooses the
   projects whose sources name that directory, spelled by its first two
-  segments such as `experimental/tests/Puck.World.Verdicts` or `worlds/parlor`. A file a
+  segments such as `tests/Puck.Counters` or `worlds/debug`. A file a
   project links into its own build from outside its directory, such as a shared
   fixture under `tests/Shared` or content copied from another project, chooses
   the projects whose project files include it as their own changes would, each
@@ -1390,7 +1395,7 @@ baseline), `name` and the `command` the gate runs for it.
   disclosure fixture (`<stem>.disclosure.json`), and the fixture beside a changed
   `.puck` world are each a [`puck test`](#puck-testproofs-on-the-real-world) path.
 - **Documentation**: a changed page of the documentation corpus, a C# change
-  under `src/` or `tests/` that is not trivia alone, or any deleted file
+  under `src/` or `tests/` that is not trivia alone, or a deletion outside `experimental/`
   prints a `docs-check` line and `puck docs check`, which the gate runs over the
   whole corpus ([`docs check`](#docs-checkthe-documentation-rot-check)).
 - **Canaries** follow what they exercise. A canary is chosen when a changed
@@ -1461,8 +1466,7 @@ baseline), `name` and the `command` the gate runs for it.
   chooses every canary, and its project's suites still run. Nothing reads a
   deleted file from disk.
 - Build infrastructure (`build/`, `Directory.Build.*`, `global.json`,
-  `Puck.slnx`) chooses every suite. Prose, `.claude/`, `editors/` and
-  `experimental/` choose nothing.
+  `Puck.slnx`) chooses every suite. Prose, `.claude/` and `editors/` choose no suites.
 
 The plan names each choice:
 
@@ -1485,7 +1489,10 @@ git or a manifest that cannot be read).
 
 ## `puck gate`—the change-scoped gate
 
-Use `--fast` for the affected CPU suites outside the heavy set, changed-source formatting and affected docs checks. It builds the selected suite projects under the build lease and releases the lease before tests.
+Use `--fast` for the affected CPU suites outside the heavy set, changed-source formatting,
+affected docs checks and the vNext build and fast laws when selected. Each build holds
+the build lease and releases it before tests. The fast gate used by `puck agents` takes
+the same steps. Choose either `--fast` or `--gpu` for a run, or omit both for the full gate.
 
 `puck gate` is the batch qualification for a branch. It reads the change
 against the merge base of `HEAD` and `--merge-base`, which is required:
@@ -1515,7 +1522,16 @@ steps run serially in this order:
    the compile CI runs over the Azure bootstrap [C# file app](../contributing.md).
    A file-based build reads `-nodeReuse:false` as its project, so it takes the
    SDK's switch instead, which leaves no build server behind.
-5. `suites`: the CPU tests (`--filter-not-trait Category=Gpu`) of every suite
+5. `vNext build` runs `dotnet build experimental/vNext/vNext.slnx -c Release -warnaserror -nodeReuse:false`
+   when the change touches `experimental/vNext/`. This solution uses its own build
+   properties, targets and restore. A warning or error stops the gate before laws run.
+6. `vNext laws` runs `dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build`
+   on that build. The full gate runs every law. With `--gpu` it appends `-- --require gpu/`,
+   so the group must exist and run. The fast gate appends `-- --fast` to skip laws
+   marked `Slow = true`. Both show each skip and missing prerequisite with separate
+   totals. A failed law or empty selection fails the gate. A law reporting `not run`
+   fails only under a required prefix.
+7. `suites`: the CPU tests (`--filter-not-trait Category=Gpu`) of every suite
    the plan chose, run by the gate itself side by side on the solution build's
    binaries (`dotnet test --project <suite> -c Release --no-build`, no second
    build), at most `--suite-jobs` at once (default: a quarter of the logical
@@ -1524,30 +1540,30 @@ steps run serially in this order:
    whole run. Each suite echoes one verdict line with its wall time as it ends;
    a failed one's whole report, each failed test with its message and stack,
    lands in `gate.log`.
-6. `tests`: `puck test <test-paths>`, every test path the plan chose in one run
+8. `tests`: `puck test <test-paths>`, every test path the plan chose in one run
    ([`puck test`](#puck-testproofs-on-the-real-world)).
-7. `canary manifests`: `puck test --plan <canaries>`, the strict load of each
+9. `canary manifests`: `puck test --plan <canaries>`, the strict load of each
    manifest whose prose alone changed.
-8. `docs check`: `puck docs check` when the change reaches the documentation
+10. `docs check`: `puck docs check` when the change reaches the documentation
    corpus.
-9. `format`: `puck format --check --file-list <file list>` over the changed
+11. `format`: `puck format --check --file-list <file list>` over the changed
    sources `pull-request format` would format (`FormatSources.SelectChanged`:
    C# other than generated sources, and `.puck`, in either case, outside
    `experimental/` and `.noformat` subtrees, without an `<auto-generated` header);
    skipped when no such source changed.
-10. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
+12. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
    `ledgers` job runs too.
-11. `architecture`: `puck architecture --check`.
-12. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
+13. `architecture`: `puck architecture --check`.
+14. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
     the catalog lacks, drops or records with another bindability or audience.
-13. `generate browser-parity`: `puck generate browser-parity --check` when reached.
-14. `canaries`: `puck test --gpu-jobs <n> <canaries>` for the canaries the plan chose, side by side, only with `--gpu`.
-15. `Puck.World.Tests`: device suite, only with `--gpu`.
-16. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
-17. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
-18. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
-19. `docs citations`: `puck docs citations`, only with `--gpu`.
-20. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
+15. `generate browser-parity`: `puck generate browser-parity --check` when reached.
+16. `canaries`: `puck test --gpu-jobs <n> <canaries>` for the canaries the plan chose, side by side, only with `--gpu`.
+17. `Puck.World.Tests`: device suite, only with `--gpu`.
+18. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
+19. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
+20. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
+21. `docs citations`: `puck docs citations`, only with `--gpu`.
+22. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
 
 The device suites run `dotnet test --project <suite> -c Release --no-build` over the
 solution build's binaries, as the suites step does, since Microsoft.Testing.Platform hands
@@ -1569,7 +1585,7 @@ same merge base as the suites. The gate runs each reached baseline once, after
 the repository checks and before the selected GPU commands. The completeness
 law requires every baseline check to have a baseline step.
 
-Before the solution build, the suites and tests steps, each baseline check, the canaries,
+Before each solution build, the vNext laws, the suites and tests steps, each baseline check, the canaries,
 each device suite, each counters
 workload and citations, admission uses
 the thresholds [`puck lease load`](#puck-lease-loadthe-load-admission-judges)
@@ -1579,7 +1595,7 @@ build or a heavy suite. Memory gates no step: a World's own memory account paces
 the memory it uses. CPU load only slows a step, so it is advisory: a step admitted while the
 CPU is over the capacity threshold (50%) runs, and the gate prints the load it
 ran under; the gate never waits or refuses for CPU alone. A step that opens a
-device (the canaries, each device suite, counters and citations, the steps that run only with `--gpu`) also waits while the GPU's video memory is full beside another working device holder; the
+device (including vNext laws even when the GPU is optional) also waits while the GPU's video memory is full beside another working device holder; the
 build, the suites and tests steps and the baseline checks run no `Gpu`-trait test and never wait
 on a GPU holder. A heavy suite (an assembly in `HostProcesses.HeavyTestAssemblies`, whatever its filter) also
 waits for admission before taking the same `heavy` lease as `puck lease heavy`
@@ -3142,7 +3158,7 @@ The check that keeps the hand-written pages from rotting
 ([the rules it holds](../contributing.md)).
 CI's `verify.yml` runs it on every push (`documents` job), and `puck affected`
 selects it when a change touches a corpus page, a C# source under `src/` or
-`tests/`, or deletes a file. With no document named it checks the whole corpus,
+`tests/`, or deletes a file outside `experimental/`. With no document named it checks the whole corpus,
 derived from the tree rather than listed: `AGENTS.md` and `README.md` at the
 root, every markdown file under `docs/` (not the image packs in the
 subdirectories of `docs/game/art/`), under `.claude/skills/` (not `evals/`) and

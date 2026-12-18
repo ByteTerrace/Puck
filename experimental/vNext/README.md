@@ -26,6 +26,7 @@ any package reference, any project reference and any source file outside `experi
 
 ```
 dotnet build experimental/vNext/vNext.slnx -c Release
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build -- --fast
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release              # every law; name filters may follow
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --list
 dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- gpu/ spirv/ --require gpu/
@@ -38,6 +39,18 @@ The summary counts these separately from passes and failures. A repeated `--requ
 groups. It leaves selection unchanged and makes a missing group or a selected law that cannot run under that
 prefix a failure. The example selects GPU and SPIR-V laws and requires GPU laws. Any failure or empty selection
 exits 1. Use `--write-vectors` alone.
+
+Mark a costly check with `[Law("group/check", Slow = true)]` or return
+`new Law("group/check", Check, Slow: true)` from a law source. The runner executes these by default.
+`--fast` names each slow law it skips and counts skips separately from missing prerequisites.
+A required prefix overrides the skip. A selection left empty by skipping slow laws exits 1.
+
+From a repository checkout, any change under `experimental/vNext/` selects this solution in both
+`puck gate --merge-base <base>` and its `--fast` form. Each builds vNext separately in Release with
+`-warnaserror`, then runs `dotnet run --project experimental/vNext/bootstrap/Laws -c Release --no-build`.
+The fast gate adds `-- --fast`. The full gate with `--gpu` adds `-- --require gpu/`.
+The gate shows failures, skips, laws that could not run and the totals. A build warning, failed law or
+empty selection fails the gate. Missing prerequisites are allowed unless required.
 
 `global.json` here applies when the current
 directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.
