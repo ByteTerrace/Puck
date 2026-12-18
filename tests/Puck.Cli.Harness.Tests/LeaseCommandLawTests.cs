@@ -155,8 +155,12 @@ public sealed class LeaseCommandLawTests : IDisposable {
             return record.RootElement.Clone();
         }
 
-        var idle = await Judge(sample: Reading(cpu: (capacity - 1)));
+        var idle = await Judge(sample: Reading(cpu: (capacity - 1)) with { DeviceTotalGb = 12, DeviceUsedGb = 1.37 });
 
+        Assert.Equal(expected: JsonValueKind.Null, actual: idle.GetProperty(propertyName: "gpuHolder").ValueKind);
+        Assert.Equal(expected: 12, actual: idle.GetProperty(propertyName: "deviceTotalGb").GetDouble());
+        Assert.Equal(expected: 1.4, actual: idle.GetProperty(propertyName: "deviceUsedGb").GetDouble());
+        Assert.Equal(expected: thresholds.DeviceFullPercent, actual: idle.GetProperty(propertyName: "thresholds").GetProperty(propertyName: "deviceFullPercent").GetDouble());
         Assert.Equal(expected: "CAPACITY", actual: idle.GetProperty(propertyName: "admission").GetString());
         Assert.Equal(expected: capacity, actual: idle.GetProperty(propertyName: "thresholds").GetProperty(propertyName: "capacityCpuPercent").GetDouble());
         Assert.Equal(expected: thresholds.PressureDiskGb, actual: idle.GetProperty(propertyName: "thresholds").GetProperty(propertyName: "pressureDiskGb").GetDouble());

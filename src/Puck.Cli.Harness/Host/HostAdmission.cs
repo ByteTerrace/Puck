@@ -5,15 +5,14 @@ namespace Puck.Cli.Host;
 /// <summary>Bounded admission by the machine's host-load thresholds (<see cref="HostLoadThresholds.For"/>), the one
 /// admission every heavy start passes: the gate and <c>affected</c> for their steps, <c>puck lease heavy</c> and
 /// <c>puck lease gpu</c> for their commands, and the MCP adapter for a World it starts. A step waits while free disk is
-/// under the pressure threshold, since running out of disk is what fails a build or a heavy suite. Memory is never judged: a
+/// under the pressure threshold, since running out of disk is what fails a build or a heavy suite. Free RAM is never judged: a
 /// start is admitted by what it would take from the other work on the machine, and a World's own memory account paces the
 /// memory it uses. A busy CPU only slows a step, so the CPU is advisory for a lone start: a step admitted over the CPU
 /// threshold runs, and the admission prints the load it ran under. A heavy start beside another process's running heavy hold
 /// also waits while the CPU is at or over the capacity threshold, since it would take the cores that work is using. A step
-/// that opens a device likewise waits only while another device holder (a device process or another process's hold for device
-/// work that has not gone idle) is working and the GPU's measured video memory in use is the whole of the device's
-/// (<see cref="HostLoadThresholds.DeviceHasHeadroom"/>), so devices share the GPU by measured headroom; any other step never
-/// waits on a GPU holder. A wait is the host's timed wait on the caller's token, never a spin.</summary>
+/// that opens a device waits for the GPU only while another device holder is working and dedicated usage is unmeasured
+/// or at or above the threshold (<see cref="HostLoadThresholds.DeviceHasHeadroom"/>). A wait is the host's timed wait
+/// on the caller's token, never a spin.</summary>
 public static class HostAdmission {
     /// <summary>How long a step waits before it is refused.</summary>
     public static readonly TimeSpan Timeout = TimeSpan.FromMinutes(minutes: 30);
@@ -60,7 +59,7 @@ public static class HostAdmission {
     /// <see cref="Timeout"/> (<see cref="CliLease.DefaultWait"/> for a heavy suite) when it is <see langword="null"/>.
     /// CPU load never holds a lone step back.</summary>
     /// <param name="step">The step's name, for the wait lines.</param>
-    /// <param name="device">Whether the step opens a GPU device, and so must also wait for the GPU to be idle.</param>
+    /// <param name="device">Whether the step opens a GPU device and needs headroom beside a working holder.</param>
     /// <param name="heavySuite">Whether the step runs heavy work, and so must also wait for CPU headroom while another
     /// process's heavy hold runs.</param>
     /// <param name="sample">Takes one reading.</param>

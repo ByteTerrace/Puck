@@ -18,10 +18,9 @@ namespace Puck.Cli.Host;
 /// <param name="Holds">The gpu and heavy holds other processes were admitted to (<see cref="CliLease.AdmittedHolds"/>), each with
 /// its holder's process tree's CPU time measured, or <see langword="null"/> when the reading lists none. The reading process's
 /// own holds and its ancestors' are left out: its own starts cover the first, and its work spends the second.</param>
-/// <param name="DeviceTotalGb">The dedicated video memory the GPU has, in gigabytes; NaN when the platform reports none
+/// <param name="DeviceTotalGb">The largest adapter's dedicated memory capacity in gigabytes, or NaN when unmeasured
 /// (<see cref="HostLoadThresholds.DeviceHasHeadroom"/>).</param>
-/// <param name="DeviceUsedGb">The dedicated video memory every process holds on the busiest adapter, in gigabytes; NaN when
-/// the platform reports none.</param>
+/// <param name="DeviceUsedGb">Dedicated memory in use on the busiest adapter in gigabytes, or NaN when unmeasured.</param>
 public readonly record struct HostSample(DateTimeOffset At, double CpuPercent, double FreeRamGb, double FreeDiskGb, string? GpuHolder, int ReuseNodes, string? HeavyTestHolder = null, IReadOnlyList<HostRunningStart>? Starts = null, IReadOnlyList<HostLeaseHold>? Holds = null, double DeviceTotalGb = double.NaN, double DeviceUsedGb = double.NaN);
 /// <summary>A running process the host tracks: a World, a test-batch worker or a heavy test run.</summary>
 /// <param name="Id">The process id.</param>
