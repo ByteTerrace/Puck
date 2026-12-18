@@ -201,7 +201,11 @@ XWayland on RADV, `VK_EXT_present_timing` is advertised by the device but the xc
 `presentTimingSupported = false`, and the wait returns about three refreshes after the present call with four images
 (49.8 ms median at 60 Hz, `design/probes-p2/wsi`). The slice stays on xcb. **Door, after the slice:**
 `VK_KHR_wayland_surface` with `VK_EXT_present_timing`'s `IMAGE_FIRST_PIXEL_OUT` stage, which the same GPU's Wayland
-surface reports, gives Linux scan-out timestamps.
+surface reports, gives Linux scan-out timestamps. **Under gamescope** (the compositor of SteamOS's Gaming Mode, where the
+Deck and the Steam Machine are played), `VK_LAYER_FROG_gamescope_wsi` wraps the xcb surface into a gamescope Wayland
+surface, which reports `presentTimingSupported = true` with `QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT`, and
+present_id2 and present_wait2: there the slice's xcb path gets scan-out timestamps (nested gamescope 3.16.30.2 on RADV,
+`design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure).
 
 ## Refusals
 
