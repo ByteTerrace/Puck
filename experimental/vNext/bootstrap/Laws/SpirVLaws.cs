@@ -306,7 +306,7 @@ public static class SpirVLaws {
         var rule = GpuRules.Rules.Single(r => r.Name == name);
         var r = Assert.Refuses("FRM01", () => GpuRules.Check(blob), $"a module planted with a {name} violation");
         Assert.True(r.Text.StartsWith($"SPIR-V {Digest.Of(blob)} fails the GPU rule {name}:", StringComparison.Ordinal)
-            && r.Text.Contains(rule.Source, StringComparison.Ordinal), $"the refusal names the rule and its source: {r.Text}");
+            && r.Text.EndsWith($"({rule.Source}); {rule.Fix}", StringComparison.Ordinal), $"the refusal names the rule, source and fix: {r.Text}");
     }
 
     [LawSource]

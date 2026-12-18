@@ -32,6 +32,8 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
 
 ## 2. The GPU subset
 
+The GPU subset checker refuses a violation with `FRM01`. It names the rule, explains the violation and gives
+the fix. A module can pass SPIR-V validation and still break a GPU rule, for example by calling a function.
 Every SPIR-V module the compiler emits is:
 
 - for target 1, **SPIR-V 1.6**, `Shader` capability, `Logical` addressing, `GLSL450` memory model, one entry point per module named
@@ -49,8 +51,9 @@ Every SPIR-V module the compiler emits is:
 - **Race-free:** a compute invocation writes only locations no other invocation reads or writes (writes proved disjoint
   from every access of other invocations), or reads only immutable inputs and writes separate outputs. Graphics stages
   write no storage. No atomics or subgroup operations in v1.
-- Validated: `spirv-val --target-env vulkan1.3` passes every blob before it is published (until our own checker covers
-  its rules), and the publisher refuses a blob that fails (`FRM01`).
+
+Before publication, each blob must also pass `spirv-val --target-env vulkan1.3` until our own checker covers its
+rules. A failure here carries the validator's message (`FRM08`).
 
 At prepare, on each device, the `gpu` module creates each pipeline on a worker and, where
 `VK_KHR_pipeline_executable_properties` exists, reads its statistics: a pipeline with a non-zero spill or scratch
@@ -150,13 +153,14 @@ thread's wait on frame `n - 2` gives the time it was presented: `present_ns`, th
 
 | Code | Text |
 |---|---|
-| `FRM01` | `SPIR-V {hash} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader` |
+| `FRM01` | `SPIR-V {hash} fails the GPU rule {name}: {reason}; {fix}` |
 | `FRM02` | `pipeline {pass} on {device} reports {statistic} = {value}: it spills, which ACO has miscompiled; simplify the pass or split it` |
 | `FRM03` | `push block of {size} bytes is over 128; move data to a uniform or storage buffer` |
 | `FRM04` | `frame program ends inside {field}; the bytes are truncated: fetch it again by hash` |
 | `FRM05` | `magic is not PUCKFRM version 1; this is not a frame program, or it is from a newer composer` |
 | `FRM06` | `pass {i}: {field} is {value}, which is not allowed: {why}; recompose the plan` |
 | `FRM07` | `pass {i}'s push source {k} reads {from}..{end} of a {size}-byte {place} or writes past the push block; recompose the plan` |
+| `FRM08` | `SPIR-V {hash} fails spirv-val: {message}; the back end emitted an invalid module, so fix the emitter, not the shader` |
 | `FRM99` | `frame program is not in canonical form at byte {offset}; recompose it` |
 
 ## Vectors
