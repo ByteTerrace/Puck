@@ -124,10 +124,10 @@ public static class FixedLaws {
     }
 
     static long Pick(Random rng, long max, int i) => (i % 4) switch {
-        0 => rng.NextInt64(-max, max + 1),
+        0 => rng.NextInt64(-max, max),
         1 => rng.NextInt64(-65536 * 4, 65536 * 4),                 // small values, where ties live
         2 => (rng.NextInt64(-1000, 1000) * 32768) + rng.Next(-1, 2), // multiples of half an ulp, ± 1
-        _ => (rng.Next(2) == 0 ? max : -max) - rng.Next(0, 3) * Math.Sign(rng.Next(2) - 0.5),
+        _ => (max - rng.Next(0, 3)) * (rng.Next(2) == 0 ? 1 : -1),        // the extremes, inward
     };
 
     static long Saturate(BigInteger n, long max) => n > max ? max : n < -max ? -max : (long)n;

@@ -54,7 +54,7 @@ public static class Fixed {
     public static long MaxOf(FixedType t, long a, long b) => Math.Max(Check(t, a), Check(t, b));
 
     public static long Mul(FixedType t, long a, long b) =>
-        Saturate(t, ((Int128)Check(t, a) * Check(t, b) + 0x8000) >> FractionBits);
+        Saturate(t, RoundDiv((Int128)Check(t, a) * Check(t, b), One));
 
     public static long Div(FixedType t, long a, long b) {
         Check(t, a);
@@ -160,11 +160,19 @@ public static class Fixed {
                 q = -q;
             }
             var text = Decimal(q, digits);
-            if (Literal(t, text) == raw) {
+            if (Maps(t, text, raw)) {
                 return text;
             }
         }
         throw new InvalidOperationException($"no decimal of five digits reaches raw {raw}");
+    }
+
+    static bool Maps(FixedType t, string text, long raw) {
+        try {
+            return Literal(t, text) == raw;
+        } catch (Refusal) {
+            return false;  // a nearer decimal past the range end; a longer one will do
+        }
     }
 
     static string Decimal(BigInteger q, int digits) {

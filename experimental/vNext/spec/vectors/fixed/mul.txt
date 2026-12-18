@@ -12,7 +12,7 @@ mul fixed -229376 1 = -4                      # -3.5 ulp: tie, to even -4
 mul fixed 32769 1 = 1                         # just above a tie rounds up
 mul fixed 32767 1 = 0                         # just below a tie rounds down
 mul fixed -32769 1 = -1
-mul fixed 58982 58982 = 53084                 # 0.9 × 0.9 (raw 58982 each): 3478876324 / 65536 = 53083.66 → 53084
+mul fixed 58982 58982 = 53083                 # 0.9 × 0.9 (raw 58982 each): 3478876324 / 65536 = 53083.44 → 53083
 mul fixed 262 65534 = 262                     # 0.004 × 0.99997: 17169908 / 65536 = 261.99 → 262
 mul fixed 1099511627776 1099511627776 = 9223372036854775807   # 2^24 × 2^24 = 2^48 saturates (wrapping would give 0)
 mul fixed -1099511627776 1099511627776 = -9223372036854775807 # saturates at the symmetric minimum
