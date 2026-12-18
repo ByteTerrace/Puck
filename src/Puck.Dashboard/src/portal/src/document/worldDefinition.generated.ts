@@ -8623,7 +8623,7 @@ export type WorldDeviceProfile = {
    */
   name: string;
   /**
-   * Substrings identifying the adapter in telemetry and driver names. Any one matches, ignoring case.
+   * Substrings identifying the adapter in the name its opened device reports. Any one matches, ignoring case.
    */
   match: (string | null)[];
   /**

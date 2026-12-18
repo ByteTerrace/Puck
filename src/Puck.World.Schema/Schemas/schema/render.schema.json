@@ -970,7 +970,7 @@
             "type": "string"
           },
           "match": {
-            "description": "Substrings identifying the adapter in telemetry and driver names. Any one matches, ignoring case.",
+            "description": "Substrings identifying the adapter in the name its opened device reports. Any one matches, ignoring case.",
             "type": "array",
             "items": {
               "type": [
