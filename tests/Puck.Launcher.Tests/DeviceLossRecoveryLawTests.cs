@@ -50,7 +50,7 @@ public sealed class DeviceLossRecoveryLawTests {
             rebuild: rig.Rebuild
         );
 
-        Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: recovered);
+        Assert.Equal(actual: recovered, expected: DeviceRecoveryStep.Rebuilt);
         Assert.False(condition: rig.Recovery.Pending);
         Assert.Equal(
             actual: rig.Log,
@@ -77,7 +77,7 @@ public sealed class DeviceLossRecoveryLawTests {
             rebuild: rig.Rebuild
         );
 
-        Assert.Equal(expected: DeviceRecoveryStep.Pending, actual: begun);
+        Assert.Equal(actual: begun, expected: DeviceRecoveryStep.Pending);
         Assert.True(condition: rig.Recovery.Pending);
         Assert.Equal(expected: (DeviceRecoveryStep.Rebuilt, 3), actual: PollToEnd(recovery: rig.Recovery, step: begun));
         Assert.False(condition: rig.Recovery.Pending);
@@ -116,7 +116,7 @@ public sealed class DeviceLossRecoveryLawTests {
             rebuild: rig.Rebuild
         ));
 
-        Assert.Equal(expected: DeviceRecoveryStep.GaveUp, actual: recovered);
+        Assert.Equal(actual: recovered, expected: DeviceRecoveryStep.GaveUp);
         Assert.False(condition: rig.Recovery.Pending);
         Assert.True(condition: (rig.Time.Slept >= DeviceLossRecovery.ReacquireBudget));
         Assert.True(condition: (rig.Time.Slept < (DeviceLossRecovery.ReacquireBudget + DeviceLossRecovery.ReacquireBackoff)));
@@ -169,7 +169,7 @@ public sealed class DeviceLossRecoveryLawTests {
             rebuild: null
         );
 
-        Assert.Equal(expected: DeviceRecoveryStep.GaveUp, actual: recovered);
+        Assert.Equal(actual: recovered, expected: DeviceRecoveryStep.GaveUp);
         Assert.Equal(
             actual: rig.Log,
             expected: ["drain", "release"]
@@ -230,7 +230,7 @@ public sealed class DeviceLossRecoveryLawTests {
             )
         );
 
-        Assert.Equal(expected: DeviceRecoveryStep.Rebuilt, actual: recovered);
+        Assert.Equal(actual: recovered, expected: DeviceRecoveryStep.Rebuilt);
         Assert.Equal(
             actual: rig.Log,
             expected: ["drain", "release", "recover 800x600"]
@@ -244,15 +244,15 @@ public sealed class DeviceLossRecoveryLawTests {
         var time = new ManualTime();
         var rebuild = new ScriptedRebuild(
             absentRebuilds: 0,
-            time: time,
-            log: log
+            log: log,
+            time: time
         );
         var builder = Host.CreateApplicationBuilder(settings: new HostApplicationBuilderSettings {
             DisableDefaults = true,
         });
 
         builder.Logging.ClearProviders();
-        builder.Services.AddSingleton<TimeProvider>(time);
+        builder.Services.AddSingleton<TimeProvider>(implementationInstance: time);
         builder.Services.AddSingleton(implementationInstance: new OffscreenRenderOptions(
             height: 32U,
             width: 32U
@@ -260,9 +260,10 @@ public sealed class DeviceLossRecoveryLawTests {
         builder.Services.AddSingleton<IRenderRoot>(implementationInstance: root);
         builder.Services.AddSingleton<IDeviceRebuild>(implementationInstance: rebuild);
         builder.Services.AddLauncherOffscreenTerminal();
-        builder.Services.AddSingleton(HostPacing.Unpaced);
+        builder.Services.AddSingleton(implementationInstance: HostPacing.Unpaced);
 
         using var host = builder.Build();
+
         root.Terminal = host.Services.GetRequiredService<TerminalControl>();
         var pump = host.Services.GetServices<IHostedService>().OfType<OffscreenTickHostedService>().Single();
 
@@ -297,8 +298,8 @@ public sealed class DeviceLossRecoveryLawTests {
         var time = new ManualTime();
         var rebuild = new ScriptedRebuild(
             absentRebuilds: 0,
-            time: time,
-            log: log
+            log: log,
+            time: time
         );
         var faults = new GpuCreationFaults();
         var builder = Host.CreateApplicationBuilder(settings: new HostApplicationBuilderSettings {
@@ -306,7 +307,7 @@ public sealed class DeviceLossRecoveryLawTests {
         });
 
         faults.ArmLoss(nth: 2);
-        builder.Services.AddSingleton<TimeProvider>(time);
+        builder.Services.AddSingleton<TimeProvider>(implementationInstance: time);
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton(implementationInstance: new OffscreenRenderOptions(
             height: 32U,
@@ -316,9 +317,10 @@ public sealed class DeviceLossRecoveryLawTests {
         builder.Services.AddSingleton<IDeviceRebuild>(implementationInstance: rebuild);
         builder.Services.AddSingleton(implementationInstance: faults);
         builder.Services.AddLauncherOffscreenTerminal();
-        builder.Services.AddSingleton(HostPacing.Unpaced);
+        builder.Services.AddSingleton(implementationInstance: HostPacing.Unpaced);
 
         using var host = builder.Build();
+
         root.Terminal = host.Services.GetRequiredService<TerminalControl>();
         var pump = host.Services.GetServices<IHostedService>().OfType<OffscreenTickHostedService>().Single();
 
@@ -337,7 +339,6 @@ public sealed class DeviceLossRecoveryLawTests {
             expected: CaptureRequestSlot.DeviceLostReason
         );
     }
-
     /// <summary>The operator's <c>gpu.faults remove</c>: a host's frame count removes the device its context publishes
     /// for real, throwing nothing itself, when that device can be removed, and loses it as a synthetic loss naming why
     /// when it cannot (a device that is no <see cref="IGpuDeviceRemoval"/>, or no device at all).</summary>
@@ -418,7 +419,7 @@ public sealed class DeviceLossRecoveryLawTests {
             Calls++;
             log.Add(item: "rebuild");
             // The pump can lose a whole second to rebuilding before it gets to the next frame.
-            time?.Sleep(TimeSpan.FromSeconds(1));
+            time?.Sleep(duration: TimeSpan.FromSeconds(seconds: 1));
 
             if (m_absent > 0) {
                 m_absent--;
@@ -434,9 +435,11 @@ public sealed class DeviceLossRecoveryLawTests {
     // A render root holding one capture slot, as a capture-capable node does, and refusing it on a loss.
     private sealed class ArmedRoot(List<string> log, bool loseFirstFrame = false) : IRenderRoot {
         private readonly CaptureRequestSlot m_slot = new();
+
         private bool m_released;
 
         public int FramesAfterLoss { get; private set; }
+
         public TerminalControl Terminal { get; set; } = null!;
 
         public FrameCaptureRequest Arm() {
@@ -484,7 +487,9 @@ public sealed class DeviceLossRecoveryLawTests {
         public GpuDeviceIdentity? Identity => null;
         public GpuMemoryProfile MemoryProfile => default;
         public GpuMemoryReading MemoryReading => GpuMemoryReading.Absent;
+
         public void RefreshMemoryReading() { }
+
         // An empty retirement, which the loss drains; every other service refuses.
         public GpuDeviceServices Services { get; } = new RefusingGpuDevice().Services;
 
@@ -502,7 +507,9 @@ public sealed class DeviceLossRecoveryLawTests {
         public GpuDeviceIdentity? Identity => null;
         public GpuMemoryProfile MemoryProfile => default;
         public GpuMemoryReading MemoryReading => GpuMemoryReading.Absent;
+
         public void RefreshMemoryReading() { }
+
         // An empty retirement, which the loss drains; every other service refuses.
         public GpuDeviceServices Services { get; } = new RefusingGpuDevice().Services;
 

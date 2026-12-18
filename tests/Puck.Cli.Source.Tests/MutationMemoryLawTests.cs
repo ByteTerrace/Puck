@@ -45,7 +45,7 @@ public sealed class MutationMemoryLawTests {
         Assert.Single(collection: measured.Executed);
         Assert.Empty(collection: measured.Failed);
         Assert.NotNull(@object: measured.PeakCommitMb);
-        Assert.True(measured.PeakCommitMb.Value >= PayloadMebibytes);
+        Assert.True(condition: (measured.PeakCommitMb.Value >= PayloadMebibytes));
         var limit = MutateCommand.MemoryLimitFor(peakCommitMb: measured.PeakCommitMb);
 
         _ = await Assert.ThrowsAsync<MutationMemoryLimitException>(testCode: () => RunChildAsync(memoryLimitBytes: limit, method: nameof(RunawayManagedAllocatorChild)));

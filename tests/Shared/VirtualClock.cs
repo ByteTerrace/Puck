@@ -23,7 +23,6 @@ internal sealed class VirtualClock : TimeProvider {
         second: 0,
         year: 2026
     );
-
     private readonly Lock m_lock = new();
 
     private readonly DateTimeOffset m_start;
@@ -31,10 +30,10 @@ internal sealed class VirtualClock : TimeProvider {
     private readonly TimeProvider? m_present;
 
     private readonly List<VirtualTimer> m_timers = [];
+
     // Created when a law first waits for a change (WhenArmedAsync), so a clock nobody waits on allocates nothing as it
     // advances.
     private TaskCompletionSource? m_changed;
-
     private long m_now;
     private long m_sequence;
 
@@ -62,6 +61,7 @@ internal sealed class VirtualClock : TimeProvider {
     public VirtualClock(DateTimeOffset start) {
         m_start = start;
     }
+
     private VirtualClock(TimeProvider present) {
         m_present = present;
     }
@@ -260,13 +260,14 @@ internal sealed class VirtualClock : TimeProvider {
     /// <param name="ct">The test's own cancellation.</param>
     /// <returns>The wait.</returns>
     public Task WhenArmedAsync(TimeSpan dueTime, int count, CancellationToken ct) =>
-        WhenTimersAsync(dueTime, armed => armed >= count, ct);
+        WhenTimersAsync(ct: ct, dueTime: dueTime, ready: armed => (armed >= count));
     /// <summary>Waits until no timer with this due time remains armed.</summary>
     /// <param name="dueTime">The due time the timers were armed with.</param>
     /// <param name="ct">The test's own cancellation.</param>
     /// <returns>The wait.</returns>
     public Task WhenDisarmedAsync(TimeSpan dueTime, CancellationToken ct) =>
-        WhenTimersAsync(dueTime, static armed => armed == 0, ct);
+        WhenTimersAsync(ct: ct, dueTime: dueTime, ready: static armed => (armed == 0));
+
     private async Task WhenTimersAsync(TimeSpan dueTime, Func<int, bool> ready, CancellationToken ct) {
         while (true) {
             Task changed;

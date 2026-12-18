@@ -88,33 +88,38 @@ internal sealed partial class RunDirectory : IDisposable {
         }
 
         var owned = $"{kind}{Environment.ProcessId.ToString(provider: CultureInfo.InvariantCulture)}-";
+
         try {
             using var parent = ConfinedDirectory.OpenAnchor(path: System.IO.Path.GetTempPath(), create: true)!;
-            return CreateHeld(parent: parent, owned: owned);
+
+            return CreateHeld(owned: owned, parent: parent);
         } catch (PlatformNotSupportedException) {
             // Confined removal is unavailable on this platform.
             return Directory.CreateTempSubdirectory(prefix: owned).FullName;
         }
     }
+
     private static string CreateHeld(ConfinedDirectory parent, string owned) {
-        for (var attempt = 0; attempt < DeleteAttempts; attempt++) {
+        for (var attempt = 0; (attempt < DeleteAttempts); attempt++) {
             // A sweep may have claimed this empty directory between creation and the hold. Publish only a held path.
             var directory = Directory.CreateTempSubdirectory(prefix: owned);
             ConfinedDirectory? held = null;
+
             try {
                 held = parent.Child(name: directory.Name);
-                if (held is not null && held.TryHoldShared() && Directory.Exists(directory.FullName) && Held.TryAdd(directory.FullName, held)) {
+                if ((held is not null) && held.TryHoldShared() && Directory.Exists(path: directory.FullName) && Held.TryAdd(key: directory.FullName, value: held)) {
                     held = null;
                     return directory.FullName;
                 }
-            } catch (IOException error) when (error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 32 or 33 } || !Directory.Exists(directory.FullName)) {
+            } catch (IOException error) when (((error.InnerException is System.ComponentModel.Win32Exception { NativeErrorCode: 32 or 33 }) || !Directory.Exists(path: directory.FullName))) {
                 // A competing sweep has the removal handle or has already removed the directory.
             } finally {
                 held?.Dispose();
             }
         }
-        throw new IOException($"Could not hold a temporary directory for {owned}.");
+        throw new IOException(message: $"Could not hold a temporary directory for {owned}.");
     }
+
     /// <summary>The kind a prefix names: the prefix itself, with <see cref="Family"/> prepended when it lacks it and a
     /// hyphen appended when it does not end in one, so the owner that follows is always its own name segment.</summary>
     /// <param name="prefix">The directory-name prefix.</param>
@@ -211,7 +216,7 @@ internal sealed partial class RunDirectory : IDisposable {
     /// <param name="path">The directory the caller owns.</param>
     /// <param name="removeLinks">Whether to unlink descendant links instead of refusing them.</param>
     public static void Remove(string path, bool removeLinks = false) {
-        if (Held.TryRemove(path, out var held)) { held.Dispose(); }
+        if (Held.TryRemove(key: path, value: out var held)) { held.Dispose(); }
         ConfinedDirectory.RemoveTree(path: path, removeLinks: removeLinks);
     }
     /// <summary>Removes, best-effort, the run directories of every kind under the temporary root whose owners have
@@ -240,12 +245,13 @@ internal sealed partial class RunDirectory : IDisposable {
 
         try {
             root ??= System.IO.Path.GetTempPath();
-            using var parent = ConfinedDirectory.OpenAnchor(path: root, create: false);
+            using var parent = ConfinedDirectory.OpenAnchor(create: false, path: root);
+
             if (parent is null) { return 0; }
             foreach (var directory in Directory.EnumerateDirectories(
                 path: root,
-                searchPattern: $"{(kind ?? Family)}*",
-                searchOption: SearchOption.TopDirectoryOnly
+                searchOption: SearchOption.TopDirectoryOnly,
+                searchPattern: $"{(kind ?? Family)}*"
             )) {
                 // The pattern also matches 8.3 short names; only a long name of a run directory's shape counts.
                 var name = System.IO.Path.GetFileName(path: directory);
@@ -260,6 +266,7 @@ internal sealed partial class RunDirectory : IDisposable {
                             // A hidden owner must neither lose its tree nor displace a kept run. Removal itself
                             // takes the same exclusive hold again before reaching any descendant.
                             using var free = parent.TryOpenChildForRemoval(name: name);
+
                             if (free is null) { continue; }
                             if (!finished.TryGetValue(key: group, value: out var list)) {
                                 finished[group] = list = [];
@@ -276,7 +283,7 @@ internal sealed partial class RunDirectory : IDisposable {
                     // A directory that vanished or cannot be read is left to a later sweep.
                 }
             }
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or PlatformNotSupportedException)) {
             // Enumerating the temporary root is best-effort: a sweep never fails the run that started it.
         }
 
