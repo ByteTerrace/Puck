@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Puck.Assets;
+using Puck.Attestation;
 using Puck.Confinement;
 using Puck.Launcher.Release;
 using Puck.Launcher.Setup;
@@ -111,7 +112,10 @@ public sealed class InstalledCheckLawTests {
         InstallSeed.Install(install, "1.0.0");
         new ChannelSubscription(feed, "test", chain.TrustAnchor, Test: true).Write(install);
         File.WriteAllBytes(Path.Combine(install, InstallLayout.StubConfigFileName), SetupInstall.Configure(install, "test", SetupArguments.DefaultStart, root).Serialize());
-        File.WriteAllText(Path.Combine(install, InstallLayout.StateDirectoryName, InstallLayout.SequenceMarkFileName), "puck.release.sequence.v1\n");
+        using (var transaction = InstallTransaction.Begin(installRoot: install, cancellationToken: TestContext.Current.CancellationToken, timeout: TimeSpan.FromSeconds(60))) {
+            var previous = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: stamp - 120, RetainThroughUnixSeconds: stamp + 3600, Sequence: 1);
+            Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(previous, transaction));
+        }
         var version = Path.Combine(install, InstallLayout.VersionsDirectoryName, "1.0.0");
         File.WriteAllText(Path.Combine(version, PlayerBuildLayout.RecordName), """{"complete":true}""");
         File.Copy(OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "hostname.exe") : "/bin/true", SetupInstall.StubOf(install));
@@ -140,6 +144,7 @@ public sealed class InstalledCheckLawTests {
         Assert.Equal(expected: "Check", actual: SetupArguments.Parse(args: ["--check"]).Action.ToString());
         Assert.Throws<ArgumentException>(testCode: () => SetupArguments.Parse(args: ["--check", "--uninstall"]));
         Assert.Throws<ArgumentException>(testCode: () => SetupArguments.Parse(args: ["--uninstall", "--check"]));
+        Assert.Throws<ArgumentException>(() => SetupArguments.Parse(["--check", "--help", "--uninstall"]));
     }
 
     [Fact]
