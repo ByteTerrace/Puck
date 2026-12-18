@@ -26,6 +26,7 @@ public sealed class LawFailure(string message) : Exception(message) {
 public static class Runner {
     /// <summary>
     /// Runs every law whose name contains any filter argument (all laws without one).
+    /// <c>--fast</c> reports and skips slow laws unless a required prefix covers them.
     /// <c>--require prefix</c> demands that selected laws under that prefix exist and run.
     /// <c>--list</c> prints the names only.
     /// <c>--write-vectors</c> rewrites the generated positive vectors under spec/vectors (see Vectors.cs).
@@ -40,12 +41,15 @@ public static class Runner {
     }
 
     internal static int Run(string[] args, IEnumerable<Law> discovered, TextWriter output) {
+        var fast = false;
         var list = false;
         var filters = new List<string>();
         var required = new List<string>();
         for (var i = 0; i < args.Length; i++) {
             var arg = args[i];
-            if (arg == "--list") {
+            if (arg == "--fast") {
+                fast = true;
+            } else if (arg == "--list") {
                 list = true;
             } else if (arg == "--require") {
                 if (++i == args.Length || string.IsNullOrWhiteSpace(args[i]) || args[i].StartsWith("--", StringComparison.Ordinal)) {
@@ -54,7 +58,7 @@ public static class Runner {
                 }
                 required.Add(args[i]);
             } else if (arg.StartsWith("--", StringComparison.Ordinal)) {
-                output.WriteLine($"FAIL unexpected option {arg}; use --list, --require prefix or --write-vectors alone");
+                output.WriteLine($"FAIL unexpected option {arg}; use --fast, --list, --require prefix or --write-vectors alone");
                 return 1;
             } else {
                 filters.Add(arg);
@@ -87,13 +91,20 @@ public static class Runner {
         }
         var failed = 0;
         var notRun = 0;
+        var skipped = 0;
         var total = Stopwatch.StartNew();
         foreach (var law in laws) {
+            var mustRun = required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal));
+            if (fast && law.Slow && !mustRun) {
+                skipped++;
+                output.WriteLine($"skip {law.Name} (slow)");
+                continue;
+            }
             var clock = Stopwatch.StartNew();
             try {
                 law.Check();
                 output.WriteLine($"pass {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms)");
-            } catch (LawFailure e) when (e.NotRun && !required.Any(p => law.Name.StartsWith(p, StringComparison.Ordinal))) {
+            } catch (LawFailure e) when (e.NotRun && !mustRun) {
                 notRun++;
                 output.WriteLine($"{law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {e.Message.ReplaceLineEndings(" | ")}");
             } catch (Exception e) {
@@ -102,7 +113,12 @@ public static class Runner {
                 output.WriteLine($"FAIL {law.Name} ({clock.Elapsed.TotalMilliseconds:0.0} ms): {failure.ReplaceLineEndings(" | ")}");
             }
         }
-        output.WriteLine($"{laws.Count - failed - notRun} of {laws.Count} laws hold, {failed} failed, {notRun} not run ({total.Elapsed.TotalMilliseconds:0} ms)");
+        var passed = laws.Count - failed - notRun - skipped;
+        output.WriteLine($"{passed} of {laws.Count} laws hold, {failed} failed, {notRun} not run, {skipped} skipped ({total.Elapsed.TotalMilliseconds:0} ms)");
+        if (skipped == laws.Count) {
+            output.WriteLine("FAIL no law left after skipping slow laws; run without --fast");
+            return 1;
+        }
         return failed == 0 ? 0 : 1;
     }
 
