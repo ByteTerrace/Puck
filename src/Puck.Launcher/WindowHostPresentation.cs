@@ -249,7 +249,7 @@ public sealed class WindowHostPresentation {
                 }
 
                 // The extent the frame is composed at: the window's client area, or while the window has none (minimized,
-                // where WM_SIZE reports 0x0) the last one it had, so a World nobody can see still renders (see the frame
+                // where WM_SIZE reports 0x0) the last one it had, for occasional offscreen frames (see the frame
                 // body below). Read before Show, which a launch that starts minimized makes 0x0 at once.
                 var renderWidth = window.Width;
                 var renderHeight = window.Height;
@@ -262,7 +262,12 @@ public sealed class WindowHostPresentation {
                 m_windowPlacement.Attach(window: window);
                 // The window's first frame is the wait screen, before the root produces one, which on a first start waits
                 // for its pipelines and shapes; a device lost meanwhile is found and recovered by the first frame below.
-                if (window.IsOpen && (window.Width > 0) && (window.Height > 0)) {
+                bool CanPresent() => (window.IsOpen && window.IsVisible && (window.Width > 0) && (window.Height > 0));
+
+                var opened = false;
+                void PresentOpening() {
+                    if (opened || !CanPresent()) { return; }
+                    opened = true;
                     try {
                         m_presenter.BeginFrame(height: window.Height, width: window.Width);
                         var first = m_waitScreen.Open(height: window.Height, openedAt: openedAt, root: m_root, width: window.Width);
@@ -272,7 +277,12 @@ public sealed class WindowHostPresentation {
                     }
                 }
 
+                PresentOpening();
+
                 var frequency = m_time.TimestampFrequency;
+                var nextHiddenFrame = 0L;
+                var skippedSteps = 0UL;
+                var skippedTicks = 0UL;
                 // Display-aware presentation pacing. Active signal timing and explicit VRR capabilities are independent
                 // facts. Refresh the signal and range when the window reports a display or topology change.
                 // The window knows its monitor's signal on Windows; under Gamescope only the presenter's presentation
@@ -365,6 +375,7 @@ public sealed class WindowHostPresentation {
                         // A pending step can keep this iteration from reaching produce.
                         presented = false;
                         window.PollEvents();
+                        if (!opened) { PresentOpening(); }
 
                         // PollEvents may have processed a display change. Immediately discard both old-monitor facts, then
                         // make bounded retries because Windows topology queries can be transiently unavailable mid-change.
@@ -515,17 +526,20 @@ public sealed class WindowHostPresentation {
                     produce: iteration => {
                         var tickLocked = iteration.TickLocked;
                         var stepTicks = iteration.StepTicks;
-                        var fixedSteps = ((ulong)iteration.Steps);
-                        var deltaTicks = iteration.IntervalTicks;
                         var holdingTick = false;
-                        // A minimized window has no client area and nothing to present into, but the World behind it keeps
-                        // running: its frame is still composed, at the last extent the window had, so readiness, bakes and
-                        // captures progress whether or not anyone can see it. Only the presenter is skipped, and the timer
-                        // paces the iteration, since nothing was presented for the swap chain to pace.
-                        var presents = (
-                            (window.Width > 0) &&
-                            (window.Height > 0)
-                        );
+                        var presents = CanPresent();
+                        var fixedSteps = (skippedSteps + ((ulong)iteration.Steps));
+                        var deltaTicks = (skippedTicks + iteration.IntervalTicks);
+
+                        // Keep the control and simulation pump at its ordinary cadence. Two offscreen frames per
+                        // second keep bakes, captures and readiness progressing. A locked tick still owes its frame.
+                        if (!presents && !deviceLoss.Pending && (m_time.GetTimestamp() < nextHiddenFrame)) {
+                            skippedSteps = fixedSteps;
+                            skippedTicks = deltaTicks;
+                            return (tickLocked && iteration.HasSimulation);
+                        }
+                        skippedSteps = skippedTicks = 0UL;
+                        nextHiddenFrame = (presents ? 0L : (m_time.GetTimestamp() + (frequency / 2L)));
 
                         // A command or a measured play can switch the mode during this iteration. Latch the same decision for
                         // the frame's rate sources and the wait, restarting the grid as soon as pacing resumes.

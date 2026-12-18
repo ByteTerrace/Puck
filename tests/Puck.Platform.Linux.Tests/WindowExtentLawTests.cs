@@ -7,6 +7,14 @@ public sealed class WindowExtentLawTests {
         name => variables.FirstOrDefault(predicate: variable => (variable.Name == name)).Value;
 
     [Fact]
+    public void Wayland_suspension_is_independent_of_activation_and_clears_with_the_next_state_list() {
+        Assert.True(condition: WaylandNativeWindow.Suspended(states: [1, 4, 9]));
+        Assert.True(condition: WaylandNativeWindow.Suspended(states: [9]));
+        Assert.False(condition: WaylandNativeWindow.Suspended(states: [1]));
+        Assert.False(condition: WaylandNativeWindow.Suspended(states: []));
+    }
+
+    [Fact]
     public void Under_Gamescope_a_window_takes_its_screen() =>
         Assert.Equal(expected: (1280U, 800U), actual: LinuxWindowExtent.Fit(fills: LinuxWindowExtent.InGamescope(environment: Environment(("XDG_CURRENT_DESKTOP", "gamescope"))), height: 900U, screenHeight: 800U, screenWidth: 1280U, width: 1280U));
     [Fact]

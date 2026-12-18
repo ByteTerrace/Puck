@@ -349,20 +349,14 @@ brought forward stays composed at the signal until its swap chain is recreated
 (a resize recreates it). Direct3D 12 engages it whenever the window comes to
 the front.
 
-A World runs the same whether anyone can see its window, because agents' Worlds
-almost always run behind other windows. A window behind others, fully
-occluded, never activated or never shown keeps presenting into its swap chain,
-and the composed refresh paces it. A minimized window has no client area
-(`WM_SIZE` reports 0×0) and nothing to present into, so the windowed host
-composes each frame at the last extent the window had, skips the presenter's
-`BeginFrame` and `Present`, and the timer paces the iteration. The render root
-keeps its own frames in flight, as it does on the offscreen host, so readiness,
-bakes and captures (settled, presented and scheduled) progress while minimized
-exactly as in front: the simulation steps at its full rate in every state,
-a World booted minimized becomes ready, settles its bakes (a cold store
-included) and serves settled and presented captures without ever being
-shown, and `host.frames` reads the same frame time in each state, the
-minimized ones with a present phase of zero.
+A hidden or minimized window skips the swap chain. The host continues polling,
+servicing commands and stepping simulation. It composes at most two offscreen
+frames a second at the last visible extent so bakes, captures and readiness
+can still advance. A tick-locked capture still holds each tick for its frame.
+Restoring the window allows the next pump to present immediately. Windows
+reports hiding and minimization, X11 reports unmapping and the window manager's
+hidden state, and Wayland can report suspension starting with xdg-shell v6.
+Losing focus by itself leaves the window running normally.
 
 The window's size and place change while the World runs. `world.window`
 (`WorldWindowCommandModule`) sizes the client area to a size or to a device

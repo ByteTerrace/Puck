@@ -238,8 +238,10 @@ public sealed class HostWaitScreenLawTests {
 
     // The windowed host's own loop: its first present is the wait screen, before the root has produced a frame, and the
     // root's first image replaces it.
-    [Fact]
-    public async Task AWindowOpensOnTheWaitScreenBeforeTheRootsFirstFrame() {
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task AWindowOpensOnTheWaitScreenBeforeTheRootsFirstFrame(bool hide) {
         var events = new List<string>();
         var presenter = new RecordingPresenter(events: events);
         var root = new FirstImageRoot(events: events, waitingFrames: 3);
@@ -247,7 +249,7 @@ public sealed class HostWaitScreenLawTests {
 
         builder.Logging.ClearProviders();
         builder.Services.AddSingleton<ISurfacePresenter>(implementationInstance: presenter);
-        builder.Services.AddSingleton<INativeWindowFactory>(implementationInstance: new OpenWindowFactory(polls: 12));
+        builder.Services.AddSingleton<INativeWindowFactory>(implementationInstance: new OpenWindowFactory(polls: 15, visibility: poll => !hide || (poll < 6) || (poll >= 12), events: events));
         builder.Services.AddSingleton<IRenderRoot>(implementationInstance: root);
         builder.Services.AddSingleton(implementationInstance: new HostCapabilityContribution(CapabilityType: typeof(IGpuDeviceContext), Instance: new WindowedHostFixture.NeverInitializedDeviceContext(services: new Puck.Testing.RefusingGpuDevice().Services), IsHeld: false));
         builder.Services.AddLauncherTerminal();
@@ -257,6 +259,13 @@ public sealed class HostWaitScreenLawTests {
 
         await WindowedHostFixture.RunAsync(host: host);
 
+        if (hide) {
+            var hidden = events.SkipWhile(item => item != "hidden").TakeWhile(item => item != "restored").ToArray();
+            Assert.Contains(expected: "hidden", collection: hidden);
+            Assert.Single(collection: hidden, predicate: item => item == "produce");
+            Assert.DoesNotContain(collection: hidden, filter: item => item.StartsWith(value: "present:", comparisonType: StringComparison.Ordinal));
+            Assert.Contains(expected: "present:image", collection: events.SkipWhile(item => item != "restored"));
+        }
         Assert.Equal(expected: "present:pixels", actual: events[0]);
         Assert.False(condition: presenter.FirstReplaced);
         Assert.Contains(expected: "present:image", collection: events);
@@ -294,18 +303,18 @@ public sealed class HostWaitScreenLawTests {
             return true;
         }
     }
-    private sealed class OpenWindowFactory(int polls) : INativeWindowFactory {
-        public INativeWindow Create() => new OpenWindow(polls: polls);
+    private sealed class OpenWindowFactory(int polls, Func<int, bool> visibility, List<string> events) : INativeWindowFactory {
+        public INativeWindow Create() => new OpenWindow(polls: polls, visibility: visibility, events: events);
     }
     // A window that stays open for a number of event polls, then closes.
-    private sealed class OpenWindow(int polls) : INativeWindow, IWindowInputSource {
+    private sealed class OpenWindow(int polls, Func<int, bool> visibility, List<string> events) : INativeWindow, IWindowInputSource {
         private int m_polls;
 
         public NativeDisplayKind DisplayKind => default;
         public bool HasPainted => true;
         public uint Height => HostWaitScreenLawTests.Height;
         public bool IsOpen => (m_polls < polls);
-        public bool IsVisible => true;
+        public bool IsVisible => visibility(m_polls);
         public ulong ResizeCount => 0UL;
         public string Title => "wait screen law";
         public uint Width => HostWaitScreenLawTests.Width;
@@ -313,7 +322,11 @@ public sealed class HostWaitScreenLawTests {
         public void Close() => m_polls = polls;
         public NativeSurfaceBinding CreateSurfaceBinding() => default;
         public void Dispose() { }
-        public void PollEvents() => m_polls++;
+        public void PollEvents() {
+            var visible = IsVisible;
+            m_polls++;
+            if (visible != IsVisible) { events.Add(item: IsVisible ? "restored" : "hidden"); }
+        }
         public void Show() { }
         public bool TryDequeueInput(out WindowInputEvent inputEvent) {
             inputEvent = default;

@@ -41,6 +41,10 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
     private const uint XcbCwBackPixel = 2;
     private const uint XcbCwEventMask = 2048;
     private const byte XcbDestroyNotify = 17;
+    private const byte XcbUnmapNotify = 18;
+    private const byte XcbMapNotify = 19;
+    private const byte XcbPropertyNotify = 28;
+    private const uint XcbEventMaskPropertyChange = (1U << 22);
     private const uint XcbEventMaskButtonPress = 4;
     private const uint XcbEventMaskButtonRelease = 8;
     private const uint XcbEventMaskExposure = 32768;
@@ -67,6 +71,9 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
 
     private readonly nint m_connection;
     private readonly uint m_deleteWindowAtom;
+    private readonly uint m_stateAtom;
+    private readonly uint m_hiddenAtom;
+    private bool m_hidden;
     private readonly NativeWindowOptions m_options;
     private readonly uint m_rootWindow;
     // The root screen's size (xcb_screen_t's width_in_pixels and height_in_pixels), the area TryCenter centres in.
@@ -140,7 +147,7 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             depth: XcbCopyFromParent,
             height: ((ushort)Height),
             parent: rootWindow,
-            valueList: [0u, (XcbEventMaskExposure | XcbEventMaskKeyPress | XcbEventMaskKeyRelease | XcbEventMaskButtonPress | XcbEventMaskButtonRelease | XcbEventMaskPointerMotion | XcbEventMaskStructureNotify | XcbEventMaskFocusChange)],
+            valueList: [0u, (XcbEventMaskExposure | XcbEventMaskKeyPress | XcbEventMaskKeyRelease | XcbEventMaskButtonPress | XcbEventMaskButtonRelease | XcbEventMaskPointerMotion | XcbEventMaskStructureNotify | XcbEventMaskPropertyChange | XcbEventMaskFocusChange)],
             valueMask: XcbCwBackPixel | XcbCwEventMask,
             visual: rootVisual,
             width: ((ushort)Width),
@@ -151,6 +158,8 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         );
 
         ApplyTitle();
+        m_stateAtom = InternAtom(name: "_NET_WM_STATE");
+        m_hiddenAtom = InternAtom(name: "_NET_WM_STATE_HIDDEN");
         if (fills) { RequestFullscreen(); }
         m_deleteWindowAtom = RegisterDeleteWindowProtocol();
         SelectTouch();
@@ -161,7 +170,7 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
     public bool HasPainted => m_hasPainted;
     public uint Height { get; private set; }
     public bool IsOpen => (!m_disposed && m_isOpen);
-    public bool IsVisible => m_isVisible;
+    public bool IsVisible => (m_isVisible && !m_hidden);
     public ulong ResizeCount { get; private set; }
     public string Title => m_options.Title;
     public uint Width { get; private set; }
@@ -314,6 +323,16 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         }
 
         switch (responseType) {
+            case XcbUnmapNotify:
+            case XcbMapNotify:
+                m_isVisible = (responseType == XcbMapNotify);
+                return;
+            case XcbPropertyNotify:
+                // KWin may leave a minimized client mapped to provide a live preview.
+                if ((uint)Marshal.ReadInt32(ptr: eventPointer, ofs: 8) == m_stateAtom) {
+                    m_hidden = ReadHidden();
+                }
+                return;
             case XcbExpose:
                 m_hasPainted = true;
                 return;
@@ -493,13 +512,35 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
 
         EmitKey(isDown: false, keycode: pendingKeycode, state: 0);
     }
+    // Read the ATOM list only when it changes. xcb_get_property_reply_t has a 32-byte header,
+    // format at byte 1 and value_len (items) at byte 16. A deleted property clears the state.
+    private bool ReadHidden() {
+        const uint Limit = 256;
+        var cookie = Xcb.xcb_get_property(connection: m_connection, delete: 0, window: m_window, property: m_stateAtom,
+            type: XcbAtomAtom, offset: 0, length: Limit);
+        var reply = Xcb.xcb_get_property_reply(connection: m_connection, cookie: cookie, error: 0);
+
+        if (reply == 0) { return false; }
+        try {
+            if (Marshal.ReadByte(ptr: reply, ofs: 1) != 32) { return false; }
+            var words = Marshal.ReadInt32(ptr: reply, ofs: 4);
+            var count = Marshal.ReadInt32(ptr: reply, ofs: 16);
+
+            if ((count <= 0) || (count > words) || (count > Limit)) { return false; }
+            for (var index = 0; index < count; index++) {
+                if ((uint)Marshal.ReadInt32(ptr: reply, ofs: (32 + index * 4)) == m_hiddenAtom) { return true; }
+            }
+            return false;
+        } finally {
+            Libc.free(pointer: reply);
+        }
+    }
     // Asks the window manager, before the window maps, to show it fullscreen (EWMH's _NET_WM_STATE_FULLSCREEN), which
     // Gamescope answers by sizing a game's window to its screen.
     private void RequestFullscreen() {
-        var stateAtom = InternAtom(name: "_NET_WM_STATE");
         var fullscreenAtom = InternAtom(name: "_NET_WM_STATE_FULLSCREEN");
 
-        if ((stateAtom == 0) || (fullscreenAtom == 0)) {
+        if ((m_stateAtom == 0) || (fullscreenAtom == 0)) {
             return;
         }
 
@@ -509,7 +550,7 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             dataLength: 1,
             format: 32,
             mode: XcbPropModeReplace,
-            property: stateAtom,
+            property: m_stateAtom,
             type: XcbAtomAtom,
             windowId: m_window
         );

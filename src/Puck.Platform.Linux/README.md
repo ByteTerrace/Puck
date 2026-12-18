@@ -25,7 +25,10 @@ The Linux concrete backends behind `Puck.Platform`'s contracts.
   position to set. The X11 window opens within its screen, and at its screen's
   size, asking for EWMH fullscreen, when it starts fullscreen or runs under
   Gamescope (`LinuxWindowExtent`), where a window of another size is scaled
-  down between bars; the Wayland window has no fullscreen mode.
+  down between bars. X11 tracks map and unmap events and the window manager's
+  `_NET_WM_STATE_HIDDEN` flag, including mapped previews. Wayland takes the
+  suspended state from xdg-shell v6 where offered. Earlier versions have no
+  such state. Losing focus alone leaves either window visible.
 - **Gamepads**—`LinuxInputTransports` builds the gamepad manager over two
   sources: `LinuxHidDeviceSource` (`hidraw`, for the engine's own parsers) and
   `EvdevGamepadSource` (Xbox pads, Steam's virtual pads and any pad the kernel maps

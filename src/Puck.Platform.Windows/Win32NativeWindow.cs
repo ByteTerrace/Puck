@@ -132,6 +132,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     private bool m_isOpen = true;
 
     private bool m_isVisible;
+    private bool m_minimized;
     private bool m_locksPointer;
     // Where a pointer lock holds the cursor and where it returns the cursor to, in screen pixels.
     private Point m_lockCentre;
@@ -185,7 +186,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
     public bool HasPainted => m_hasPainted;
     public uint Height { get; private set; }
     public bool IsOpen => (!m_disposed && m_isOpen);
-    public bool IsVisible => m_isVisible;
+    public bool IsVisible => (m_isVisible && !m_minimized);
     public ulong ResizeCount => m_resizeCount;
     public string Title => m_options.Title;
     public uint Width { get; private set; }
@@ -687,6 +688,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                 RaiseTrackingLimit(lParam: lParam);
                 return 0;
             case WmSize:
+                m_minimized = (wParam == 1); // SIZE_MINIMIZED, even when the client extent survives.
                 var previousWidth = Width;
                 var previousHeight = Height;
                 Width = GetWidthFromSizeLParam(lParam: lParam);

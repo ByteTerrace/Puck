@@ -24,6 +24,15 @@ internal static partial class Xcb {
         public uint Sequence;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GetPropertyCookie {
+        public uint Sequence;
+    }
+
+    [LibraryImport("libxcb.so.1")]
+    public static partial GetPropertyCookie xcb_get_property(nint connection, byte delete, uint window, uint property, uint type, uint offset, uint length);
+    [LibraryImport("libxcb.so.1")]
+    public static partial nint xcb_get_property_reply(nint connection, GetPropertyCookie cookie, nint error);
     [LibraryImport("libxcb.so.1")]
     public static partial nint xcb_connect(nint displayName, out int screenNumber);
     [LibraryImport("libxcb.so.1")]
