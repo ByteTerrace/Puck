@@ -196,6 +196,109 @@ public sealed class InstalledCheckLawTests {
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: install, path2: InstallLayout.VersionsDirectoryName, path3: "1.0.2")));
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: root, path2: "saves")));
     }
+    // A played install's version folder holds what its runs wrote: shade-set hints, pipeline caches and compiled worlds.
+    // A first start that inherits them is not a first start, and a damaged shipped file is not the release.
+    [Fact]
+    public void ThePrivateCopyHoldsOnlyTheFilesTheReleaseShipped() {
+        using var temp = new TempStagingRoot();
+        var install = Path.Combine(path1: temp.RootPath, path2: "player");
+        var version = Path.Combine(path1: install, path2: InstallLayout.VersionsDirectoryName, path3: "1.0.0");
+        var shipped = new Dictionary<string, string> {
+            [InstallLayout.ExecutableFileName(name: SetupArguments.DefaultStart)] = "engine",
+            [PlayerBuildLayout.RecordName] = """{"complete":true}""",
+            ["worlds/official/official.puckb"] = "world",
+            ["worlds/official/damaged.puckb"] = "as shipped",
+            ["cache/meshes/set/shipped.bin"] = "baked",
+        };
+
+        foreach (var (path, text) in shipped) {
+            Directory.CreateDirectory(path: Path.GetDirectoryName(path: Path.Combine(path1: version, path2: path))!);
+            File.WriteAllText(Path.Combine(path1: version, path2: path), text);
+        }
+        var chain = new ReleaseChainFixture();
+
+        using (var transaction = InstallTransaction.TryBegin(installRoot: install)!) {
+            Assert.Null(transaction.CommitApply(files: [.. shipped.Values.Select(selector: text => ContentPin.Compute(content: System.Text.Encoding.UTF8.GetBytes(s: text)).ToString())],
+                payloadPin: InstallSeed.Pin(label: "1.0.0"), precedence: ReleaseVersion.TryCompare, record: out _, recovering: false, rid: UpdateService.CurrentRid(), stateGeneration: 1, version: "1.0.0"));
+            Assert.True(condition: transaction.RecordHealthy(version: "1.0.0"));
+            var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+            var mark = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: 0, RetainThroughUnixSeconds: (stamp + 3600), Sequence: 1);
+
+            Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(requirement: mark, transaction: transaction));
+        }
+        var written = new[] { "cache/shaders/shade-sets.txt", "cache/pipelines/vulkan/device/cache.bin", "cache/compiled-worlds/input.puckb" };
+
+        foreach (var path in written) {
+            Directory.CreateDirectory(path: Path.GetDirectoryName(path: Path.Combine(path1: version, path2: path))!);
+            File.WriteAllText(Path.Combine(path1: version, path2: path), "written by a run");
+        }
+        File.WriteAllText(Path.Combine(path1: version, path2: "worlds/official/damaged.puckb"), "damaged");
+        new ChannelSubscription(Path.Combine(path1: temp.RootPath, path2: "feed"), "test", chain.TrustAnchor, Test: true).Write(installRoot: install);
+        File.WriteAllBytes(Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName), SetupInstall.Configure(channel: "test", data: temp.RootPath, installRoot: install, start: SetupArguments.DefaultStart).Serialize());
+        File.WriteAllText(SetupInstall.StubOf(installRoot: install), "stub");
+        var scratch = Directory.CreateDirectory(path: Path.Combine(path1: temp.RootPath, path2: "scratch")).FullName;
+        var copy = CheckInstallation.Copy(source: install, scratch: scratch);
+        var folder = copy.Folder(version: "1.0.0");
+
+        foreach (var path in shipped.Keys.Where(predicate: path => !path.Contains(comparisonType: StringComparison.Ordinal, value: "damaged"))) {
+            Assert.Equal(shipped[path], File.ReadAllText(Path.Combine(path1: folder, path2: path)));
+        }
+        Assert.True(condition: File.Exists(path: Path.Combine(path1: folder, path2: InstallRecord.FileName)));
+        foreach (var path in written.Append(element: "worlds/official/damaged.puckb")) {
+            Assert.False(condition: File.Exists(path: Path.Combine(path1: folder, path2: path)), userMessage: $"{path} was copied");
+        }
+    }
+    // player.signal routes on the simulation and folds into the next tick; world.view.pointer answers at once from the
+    // last composed frame. A read in the same drain as the signal sees the state before it.
+    [Fact]
+    public async Task PointerReadsWaitForTheTickThatCarriesTheSignal() {
+        var report = new CheckReport();
+        var player = new RoutedPlayer();
+
+        await CheckInput.ProbePointersAsync(ask: player.AskAsync, report: report);
+        Assert.Equal("pass", report.Checks["touch"].Status);
+        Assert.Equal("pass", report.Checks["mouse"].Status);
+        Assert.Contains(" buttons=L ", report.Checks["mouse"].Detail);
+    }
+
+    private sealed class RoutedPlayer {
+        private readonly List<string> m_queued = [];
+        private string m_buttons = "-";
+        private string m_contact = "no contact down";
+
+        public Task<string> AskAsync(string script, string prefix) {
+            var answers = new List<string>();
+
+            foreach (var line in script.Split('\n')) {
+                var words = line.Split(' ');
+
+                switch (words[0]) {
+                    case "player.signal":
+                        m_queued.Add(item: words[2]);
+                        answers.Add(item: $"[player.signal: p1 {words[1]} {words[2]}]");
+                        break;
+                    case "world.wait":
+                        foreach (var sample in m_queued) { m_buttons = ((sample == "press") ? "L" : "-"); }
+                        m_queued.Clear();
+                        answers.Add(item: $"[world.wait: {words[1]} ticks]");
+                        break;
+                    case "world.view.pointer":
+                        answers.Add(item: $"[world.view.pointer: player=1 buttons={m_buttons} hover=none]");
+                        break;
+                    case "world.view.touch" when (words.Length == 5):
+                        m_contact = ((words[2] == "down") ? $"p1 touch{words[1]} at {words[3]},{words[4]}" : "no contact down");
+                        answers.Add(item: $"[world.view.touch: {words[1]} {words[2]}]");
+                        break;
+                    case "world.view.touch":
+                        answers.Add(item: $"[world.view.touch: {m_contact}]");
+                        break;
+                    default:
+                        throw new InvalidOperationException(message: $"The model player does not know '{line}'.");
+                }
+            }
+            return Task.FromResult(result: answers.First(predicate: answer => answer.StartsWith(comparisonType: StringComparison.Ordinal, value: prefix)));
+        }
+    }
     [Fact]
     public void CheckIsNeverAnInstallOrRemoval() {
         Assert.Equal(expected: "Check", actual: SetupArguments.Parse(args: ["--check"]).Action.ToString());

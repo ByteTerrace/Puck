@@ -3,19 +3,12 @@ using System.Text.RegularExpressions;
 
 namespace Puck.Launcher.Setup;
 
-internal static class CheckInput {
-    public static async Task ExerciseAsync(CheckPlayer player, CheckReport report, CancellationToken token) {
+/// <summary>Drives the private input world: its controllers, pointers, virtual pad and the wake probe.</summary>
+public static class CheckInput {
+    internal static async Task ExerciseAsync(CheckPlayer player, CheckReport report, CancellationToken token) {
         await player.AskAsync(prefix: "[world.devices:", script: "world.devices");
         await player.AskAsync(prefix: "[world.players:", script: "player.signal gamepad.leftStick 0 0\nworld.wait 10\nplayer.identity check 1\nworld.wait 10\nworld.players");
-        await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch 1 down 37 39");
-        var touch = await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch");
-
-        await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch 1 up 37 39");
-        var up = await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch");
-        var press = await player.AskAsync(prefix: "[world.view.pointer:", script: "player.signal mouse.button1 press\nworld.view.pointer");
-        var release = await player.AskAsync(prefix: "[world.view.pointer:", script: "player.signal mouse.button1 release\nworld.view.pointer");
-
-        report.MeasurePointers(down: touch, press: press, release: release, up: up);
+        await ProbePointersAsync(ask: player.AskAsync, report: report);
 
         if (OperatingSystem.IsLinux() && !UinputPad.IsAvailable) {
             report.Block(name: "pad", reason: "No write access to /dev/uinput.");
@@ -57,6 +50,25 @@ internal static class CheckInput {
         if (slept is null) { report.Block(name: "resume", reason: reason); return; }
         if (slept <= 0) { report.Record("resume", false, reason); return; }
         await DriveAsync(pad: pad, player: player, report: report, sleptSeconds: slept, transport: transport);
+    }
+
+    /// <summary>Lays a finger on the view and lifts it, then presses and releases the first mouse button, reading the
+    /// contacts and the pointer after each, and records both pointer checks.</summary>
+    /// <param name="ask">Sends a script to the player and answers its first line with the prefix.</param>
+    /// <param name="report">Receives the touch and mouse results.</param>
+    /// <returns>A task that completes when both are recorded.</returns>
+    public static async Task ProbePointersAsync(Func<string, string, Task<string>> ask, CheckReport report) {
+        ArgumentNullException.ThrowIfNull(argument: ask);
+        ArgumentNullException.ThrowIfNull(argument: report);
+        await ask("world.view.touch 1 down 37 39", "[world.view.touch:");
+        var touch = await ask("world.view.touch", "[world.view.touch:");
+
+        await ask("world.view.touch 1 up 37 39", "[world.view.touch:");
+        var up = await ask("world.view.touch", "[world.view.touch:");
+        var press = await ask("player.signal mouse.button1 press\nworld.view.pointer", "[world.view.pointer:");
+        var release = await ask("player.signal mouse.button1 release\nworld.view.pointer", "[world.view.pointer:");
+
+        report.MeasurePointers(down: touch, press: press, release: release, up: up);
     }
 
     private static async Task DriveAsync(CheckPlayer player, UinputPad? pad, CheckReport report, string transport, double? sleptSeconds = null) {

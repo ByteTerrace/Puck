@@ -6,8 +6,20 @@ namespace Puck.Launcher.Setup;
 
 // Nothing runs against the owner's root, even for the first launch. A stub writes launch attempts, and
 // a player can change its own folder. Copy bytes, retaining the executable bit, never links.
-internal sealed record CheckInstallation(string Root, string Version, ChannelSubscription Channel) {
+/// <summary>A private copy of an installed release that the check runs, updates and removes.</summary>
+/// <param name="Root">The private install root.</param>
+/// <param name="Version">The version the copy starts.</param>
+/// <param name="Channel">The installed channel subscription, whose source the update probe reads.</param>
+public sealed record CheckInstallation(string Root, string Version, ChannelSubscription Channel) {
+    /// <summary>Returns a version's folder in the private root.</summary>
+    /// <param name="version">The version.</param>
+    /// <returns>The folder's path.</returns>
     public string Folder(string version) => Path.Combine(path1: Root, path2: InstallLayout.VersionsDirectoryName, path3: version);
+    /// <summary>Copies the installed release at <paramref name="source"/> into <c>player</c> under <paramref name="scratch"/>.</summary>
+    /// <param name="source">The installed root, which is only read.</param>
+    /// <param name="scratch">The empty directory the copy and its data go in.</param>
+    /// <returns>The copy.</returns>
+    /// <exception cref="InvalidDataException">The root holds no complete current player.</exception>
     public static CheckInstallation Copy(string source, string scratch) {
         if (!ChannelSubscription.TryLoad(error: out var error, installRoot: source, subscription: out var channel) || !InstallLayout.IsPlainName(name: channel!.Channel)) {
             throw new InvalidDataException(message: (error ?? "No installed channel found."));
@@ -72,6 +84,10 @@ internal sealed record CheckInstallation(string Root, string Version, ChannelSub
         }
     }
 
+    /// <summary>Asks the installed channel for a verified offer and applies it to the private root.</summary>
+    /// <param name="report">Receives a blocked update when nothing newer is offered.</param>
+    /// <param name="token">Ends the probe.</param>
+    /// <returns>The version now current in the private root, or <see langword="null"/> when none was offered.</returns>
     public async Task<string?> UpdateAsync(CheckReport report, CancellationToken token) {
         var services = new ServiceCollection();
 
