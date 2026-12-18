@@ -44,6 +44,21 @@ public sealed class ShaderToolchainLawTests {
         }
     }
 
+    // A player build compiles under the toolchain that finds nothing: a dxc the machine holds (a developer's PATH or
+    // PUCK_DXC_BIN, as release 4 found on a Deck, compiling 96 s of variants while the player played) is never run, and
+    // the compiler keys its cache as a machine with no dxc does, which is how the release's prepared variants are found.
+    [Fact]
+    public void TheToolchainThatFindsNothingIgnoresADxcAtHandAndKeysAsNone() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-toolchain-");
+        var bin = Install(compiler: 6, root: scratch.RootPath, validator: 7, written: DateTime.UtcNow);
+        var empty = Directory.CreateDirectory(path: Path.Combine(path1: scratch.RootPath, path2: "empty")).FullName;
+
+        Assert.NotNull(@object: new ShaderToolchain(directory: bin).Locate(name: "dxc"));
+        Assert.Null(@object: ShaderToolchain.None.Locate(name: "dxc"));
+        Assert.Throws<ShaderToolMissingException>(testCode: static () => ShaderToolchain.None.Resolve(name: "dxc"));
+        Assert.Equal(expected: new ShaderToolchain(directory: empty).Identity, actual: ShaderToolchain.None.Identity);
+        Assert.NotEqual(expected: new ShaderToolchain(directory: bin).Identity, actual: ShaderToolchain.None.Identity);
+    }
     [InlineData("dxc")]
     [InlineData("compiler")]
     [InlineData("validator")]

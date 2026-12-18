@@ -436,6 +436,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         shaders: devices.Shaders
     ) {
         Glyphs = devices.Glyphs,
+        // A player build shades with what its release prepared and compiles nothing on the device.
+        CompilesShaders = !runsAsPlayer,
         PackageMeshes = meshes.Package,
         // A player's build starts from the meshes its channel shipped and bakes what they lack. A producer or a check
         // boot of a folder not yet marked complete names its policy.
