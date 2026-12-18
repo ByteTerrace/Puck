@@ -131,12 +131,12 @@ public sealed class SetupCommandLawTests {
         _ = Directory.CreateDirectory(path: Path.Combine(path1: root, path2: ".claude", path3: "skills"));
         _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: hook)!);
         File.WriteAllText(contents: "#!/no/such/puck-law-interpreter\n", path: hook);
-        if (!OperatingSystem.IsWindows()) { File.SetUnixFileMode(mode: (UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute), path: hook); }
+        if (!OperatingSystem.IsWindows()) { File.SetUnixFileMode(mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute, path: hook); }
         try {
             foreach (var check in new[] { false, true }) {
                 var (exit, _, error) = await ConsoleCapture.RunSplitAsync(run: () => SetupCommand.RunAsync(cancellationToken: Token, check: check, root: root, trust: null));
 
-                Assert.Equal(expected: (check ? CliExit.Failed : CliExit.Refused), actual: exit);
+                Assert.Equal(actual: exit, expected: (check ? CliExit.Failed : CliExit.Refused));
                 Assert.Contains(actualString: error, expectedSubstring: ".githooks/commit-msg cannot run");
             }
             File.Copy(destFileName: hook, overwrite: true, sourceFileName: Path.Combine(path1: RepositoryPaths.RequireRoot(), path2: SetupCommand.HooksPath, path3: "commit-msg"));
