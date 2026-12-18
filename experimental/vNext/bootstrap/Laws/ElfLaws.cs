@@ -182,6 +182,16 @@ public static class ElfLaws {
         }
     }
 
+    // The same inputs on every host, including hosts that cannot execute ELF. An intentional layout change
+    // updates these content names after comparing the two products across hosts.
+    [Law("elf/image-digests")]
+    public static void ImageDigests() {
+        Assert.Equal("a76ceaff5e203ea2177d540bf1c0bf247d8a15c1c401c1ed37545d2ba10f73ec",
+            Formats.Digest.Of(ElfWriter.Write(Hello())).ToString(), "hello ELF SHA-256");
+        Assert.Equal("6141df0740b47c086dca7c697d8eb3fc3d6f2a705b962bbad1c9d4e477eebf73",
+            Formats.Digest.Of(ElfWriter.Write(Traced())).ToString(), "traced ELF SHA-256");
+    }
+
     [Law("elf/hello-runs")]
     public static unsafe void HelloRuns() {
         LinuxOnly();

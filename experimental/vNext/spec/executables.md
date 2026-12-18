@@ -67,9 +67,12 @@ P3's writer; its refusals start at `EXE40`.
 
 ## Laws
 
+`elf/image-digests` checks the SHA-256 of both hand-built images on every host. `elf/empty-data` writes an
+exit-only image without a writable data section. `elf/refuse-*` exercises each refusal case on every host.
+
+Linux also runs
 `elf/hello-runs` (a hand-built image writes through libc, dlopens `libvulkan.so.1` and reads the instance version),
 `elf/readelf` and `elf/sections` (every property above, through `readelf`), `elf/relro-holds` and
 `elf/stack-not-executable` (the loader and kernel enforce RELRO and NX), `elf/traced-runs`, `elf/gdb-backtrace` (gdb
 stops in a callback by name and walks compare → libc's qsort → inner → outer → `_start`), `elf/perf-report` (perf
-attributes samples to our functions and unwinds the same chain from `.eh_frame`), and `elf/refuse-*`, one per
-refusal case.
+attributes samples to our functions and unwinds the same chain from `.eh_frame`).
