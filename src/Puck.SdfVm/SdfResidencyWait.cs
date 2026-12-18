@@ -24,7 +24,12 @@ public enum SdfResidencyWaitKind {
 /// <param name="Owed">For <see cref="SdfResidencyWaitKind.Shapes"/>, how many mesh groups still owe the frame
 /// (<see cref="SdfMeshPathBake.OwedGroups"/>).</param>
 public readonly record struct SdfResidencyWait(SdfResidencyWaitKind Kind, int Built = 0, int Total = 0, int Owed = 0) {
-    internal static SdfResidencyWait ForShapes(int owed, SdfProductOutcome geometry, SdfProductOutcome placement) {
+    /// <summary>Describes a shape wait, including an unavailable product at either milestone.</summary>
+    /// <param name="owed">Groups still owed by the bake.</param>
+    /// <param name="geometry">The bake's outcome.</param>
+    /// <param name="placement">The device table's outcome.</param>
+    /// <returns>The wait to report to the player.</returns>
+    public static SdfResidencyWait ForShapes(int owed, SdfProductOutcome geometry, SdfProductOutcome placement) {
         static bool Unavailable(SdfProductOutcome outcome) => outcome is SdfProductOutcome.Refused or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed;
 
         return (Unavailable(outcome: geometry) || Unavailable(outcome: placement))
