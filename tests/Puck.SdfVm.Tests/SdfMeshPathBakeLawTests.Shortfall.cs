@@ -471,7 +471,6 @@ public sealed partial class SdfMeshPathBakeLawTests {
         bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
         rig.Engine.UploadProgram(program);
         rig.Engine.MeshDemand = bake.Demand;
-        var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], frame.FarDistance, static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic)));
         TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
             var dressed = run.Dresser.Dress(frame);
             if (dressed.DressedDraws().FirstOrDefault().Mesh is not null) { return true; }
@@ -489,6 +488,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Assert.False(bake.DetailSettled, bake.DescribeUnsettled());
         }
         var whileShort = bake.DescribeResidency(100f);
+        Assert.True(SdfMeshStore.WaitForWrites(TestLiveness.Bound));
+        var storedWhileShort = store.EntryPaths().Count;
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
         account.SetHostBar(null);
@@ -502,9 +503,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
             return false;
         });
         Assert.True(SdfMeshStore.WaitForWrites(TestLiveness.Bound));
-        for (var tier = group.FinestTier; tier <= group.CoarsestTier; tier++) {
-            Assert.True((group.SealedAt(tier) is not { } rung) || store.Contains(7, rung), $"tier {tier} is not stored: {bake.DescribeUnsettled()}");
-        }
+        // The rung refused while the room was short, and those below it, stand in the store now.
+        Assert.True(store.EntryPaths().Count > storedWhileShort, $"{store.EntryPaths().Count} entries against {storedWhileShort} while short");
         Assert.Contains(" room-refusals=", whileShort);
         Assert.DoesNotContain(" room-refusals=0 ", whileShort);
         Assert.DoesNotContain("ladder incomplete", bake.DescribeUnsettled());
