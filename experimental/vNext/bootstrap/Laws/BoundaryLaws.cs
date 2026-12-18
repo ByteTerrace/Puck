@@ -34,8 +34,9 @@ static class BoundaryLaws {
 
     [Law("report/one-ascii-line")]
     static void Reason() {
-        var r = new Report(Slice.World, Slice.World, 1, Digest.Zero, Plans.Spin.Hash, false, 2, "missed\rdeadline");
-        Assert.Refuses("INP12", () => Report.Decode(r.SigningInput() + $"signature {new string('0', 128)}\n"), "CR in reason");
+        var r = new Report(Slice.World, Slice.World, 1, Digest.Zero, Plans.Spin.Hash, false, 2, "missed deadline");
+        var text = r.SigningInput().Replace("missed deadline", "missed\rdeadline", StringComparison.Ordinal);
+        Assert.Refuses("INP12", () => Report.Decode(text + $"signature {new string('0', 128)}\n"), "CR in reason");
     }
 
     [Law("plan/unsigned-sections")]

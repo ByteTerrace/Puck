@@ -183,6 +183,9 @@ signature <128 hex>              Ed25519 by the node over every byte above this 
 ```
 
 ASCII, LF line endings, exactly these lines in this order, decimals without leading zeros, hex lowercase.
+The refusal reason is one or more printable ASCII bytes (0x20–0x7e). Use the diagnostic code and an ASCII
+description when the local detail contains other characters. Check the wire alphabet before decoding text
+so replacement characters cannot change the bytes being verified (`INP12`).
 
 ## Refusals
 

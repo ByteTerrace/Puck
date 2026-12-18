@@ -100,7 +100,7 @@ public static partial class VectorFiles {
             return [V("status", p.Status), V("reason", p.Reason.Length == 0 ? "none" : p.Reason)];
         });
         Reader("report", b => {
-            var (r, _) = Report.Decode(Encoding.ASCII.GetString(b));
+            var (r, _) = Report.Decode(b);
             return [V("outcome", r.Accepted ? $"accepted {r.Tick}" : $"refused {(r.Tick?.ToString() ?? "prepare")}")];
         });
         Reader("state", (b, e) => {
@@ -196,6 +196,9 @@ public static partial class VectorFiles {
         var zeroSig = new string('0', 128);
         yield return new Vector("report", "accepted", Encoding.ASCII.GetBytes(accepted.SigningInput() + $"signature {zeroSig}\n"), "the slice's report: slice-constant accepted at tick 301; the signature is a zero placeholder, P3's law signs the signing input (every line above it)", "accept", Text: true) { Values = [V("outcome", "accepted 301")] };
         var refusedReport = accepted with { Accepted = false, Tick = 4120, Reason = "the pool at 64 would shrink to 4 but slot 5 is live" };
+        var invalid = Encoding.ASCII.GetBytes(refusedReport.SigningInput() + $"signature {zeroSig}\n");
+        invalid[invalid.AsSpan().IndexOf("the pool"u8)] = 0xff;
+        yield return RefusedBytes("report", "refuse-nonascii", invalid, "INP12", "a byte outside the report alphabet", "0xff in the reason");
         yield return new Vector("report", "refused", Encoding.ASCII.GetBytes(refusedReport.SigningInput() + $"signature {zeroSig}\n"), "a switch refused at tick 4120 with the migration's reason", "accept", Text: true) { Values = [V("outcome", "refused 4120")] };
         yield return new Vector("report", "refuse-order", Encoding.ASCII.GetBytes(accepted.SigningInput().Replace("epoch 0\n", "") + $"epoch 0\nsignature {zeroSig}\n"), "the epoch line moved after outcome", "refuse INP12", Text: true) { Defect = "line order" };
 

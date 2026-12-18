@@ -273,8 +273,17 @@ public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Prede
 /// <summary>The per-release report (spec/input.md §6), text; the signature line is P3's.</summary>
 public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Release, Digest Plan, bool Accepted, ulong? Tick, string Reason) {
     public string SigningInput() {
+        Require.That(Accepted ? Tick.HasValue && Reason.Length == 0
+            : Reason.Length > 0 && Reason.All(c => c is >= ' ' and <= '~'), "INP12",
+            "report line 7 must give an accepted tick or a refusal with one printable ASCII reason; write the report as spec/input.md §6 does");
         var outcome = Accepted ? $"accepted {Tick}" : $"refused {(Tick is { } t ? t.ToString(CultureInfo.InvariantCulture) : "prepare")} {Reason}";
         return $"puck-report 1\nworld {World}\nnode {Node}\nepoch {Epoch}\nrelease {Release}\nplan {Plan}\noutcome {outcome}\n";
+    }
+
+    public static (Report Report, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
+        Require.That(!bytes.ContainsAnyInRange((byte)128, byte.MaxValue), "INP12",
+            "report contains non-ASCII bytes; write the report as spec/input.md §6 does");
+        return Decode(Encoding.ASCII.GetString(bytes));
     }
 
     /// <summary>Reads a report (the signing input, then 'signature' and 128 hex digits), giving the report and the signature.</summary>
