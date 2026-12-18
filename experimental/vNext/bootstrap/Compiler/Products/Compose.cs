@@ -203,7 +203,7 @@ public static class Composer {
     // ---- refusals, pointed at the source
 
     /// <summary>
-    /// A layout change the deriver refuses (spec/layout.md §7), at the field, with the old version's type or the retired
+    /// A layout change the deriver refuses (spec/layout.md §7), at the field, with a proposed migration or the retired
     /// name as its fix. The running plan is untouched.
     /// </summary>
     static void Refused(Refusal r, WorldSymbol world, IReadOnlyDictionary<string, ModuleProduct> modules, WorldProduct old, Diagnostics diagnostics) {
@@ -221,8 +221,7 @@ public static class Composer {
         var field = symbol.Fields.FirstOrDefault(f => path.Length > 1 && f.Variable.Name == path[1]);
         var before = old.Plan.Blocks.First(b => b.Key == instance.Key || instance.Was.Contains(b.Key));
         if (r.Code == "LAY08" && field is not null) {
-            var was = old.Layout(before.Layout).Root.Fields.First(f => f.Key == field.Variable.Name || field.Was.Contains(f.Key));
-            diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, new Edit(field.Type, Ty.FromLayout(was.Type).ToString()));
+            diagnostics.Add(r.Code, symbol.Source, field.Type, r.Text, Checker.SuggestMigration(symbol, old.Layout(before.Layout)));
             return;
         }
         // A name that vanished is retired; a lineage that was cut is given back.

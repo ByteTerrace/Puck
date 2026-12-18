@@ -53,19 +53,43 @@ public sealed partial class Checker {
         Code(f, b, Where.Migrate);
         var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead).ToList();
         if (missing.Count > 0) {
-            var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m)}"));
+            var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
             Error("A002", s.Operator!.Value.Span, $"a migrate assigns every field once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
         }
     }
 
     /// <summary>How a field most plainly comes from its predecessor: what a fix writes in a migrate.</summary>
-    string Carried(FieldSymbol f) {
-        var old = module.Previous?.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
+    static string Carried(FieldSymbol f, ModuleSymbol symbol, LayoutDescriptor? previous) {
+        var old = previous?.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
         if (old is null) {
-            return module.Previous is null ? $"old.{f.Variable.Name}" : Text(f.All).Contains('=') ? Zero(f.Variable.Type) : "0";
+            if (previous is null) {
+                return $"old.{f.Variable.Name}";
+            }
+            var field = symbol.Syntax.Child(SyntaxKind.State)!.Value.All(SyntaxKind.Field).First(s => s.Span == f.All);
+            return field.Nodes.Skip(1).FirstOrDefault(n => n.Kind != SyntaxKind.Lineage) is { Tree: not null } value ? value.Text : Zero(f.Variable.Type);
         }
         var type = Ty.FromLayout(old.Type);
-        return Same(type, f.Variable.Type) ? $"old.{old.Key}" : (type.Pir, f.Variable.Type.Pir) is ({ IsFixed: true }, { IsInt: true } to) && to.Kind != Kind.I64 ? $"sat(round(old.{old.Key}))" : ConvertText(type, f.Variable.Type, $"old.{old.Key}");
+        var read = $"old.{old.Key}";
+        if (Same(type, f.Variable.Type)) {
+            return read;
+        }
+        if (type.Pir is { } a && f.Variable.Type.Pir is { } b && a.Lanes == b.Lanes) {
+            if (a.IsFixed && b.IsInt) {
+                return b.Kind == Kind.I64 ? $"round({read})" : $"sat(round({read}))";
+            }
+            if (a.IsInt && b.IsInt) {
+                var cast = $"{Ty.Spell(b.Element)}({read})";
+                return Range.Of(a).Within(Range.Of(b)) ? cast : $"sat({cast})";
+            }
+        }
+        return ConvertText(type, f.Variable.Type, read);
+    }
+
+    /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
+    internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
+        var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
+        var lines = symbol.Fields.Select(f => $"  {f.Variable.Name} = {Carried(f, symbol, previous)}");
+        return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
     }
 
     /// <summary>The flow at the end of the last block of code.</summary>

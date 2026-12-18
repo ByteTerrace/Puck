@@ -184,6 +184,8 @@ Two instances of a module have their own names, `left: Lift(lever = pad)`, and a
 make the program check, a zero for an unknown name or a statement removed: those are marked as stand-ins, and `--fix`
 applies the others and leaves them to the author.
 What the composer refuses keeps its spec's code and text (`LAY08`, `BUD01`, ...), with a place and a fix.
+For `LAY08` the fix proposes a complete `migrate` block. Review its conversions before applying it.
+For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and saturates to the new integer width.
 
 | Codes | About |
 |---|---|
