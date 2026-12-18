@@ -3,3 +3,4 @@ defect: sample x is -32768
 expect: refuse INP14
 in.plan: ports
 in.port-state: 0:3:0 1:2:6
+in.peer: 1e9c5a3e957836241d5895cd3fb9575ae0a053851051d972bd9b2e773c182d9e
