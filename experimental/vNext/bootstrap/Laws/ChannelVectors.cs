@@ -44,12 +44,13 @@ public static partial class VectorFiles {
         yield return Ok("head-get", HttpMessage.Request("GET", "/c/test/head", [("Host", Host)]), "a node asks for channel test's head");
         yield return Ok("head-200", HttpMessage.Response(200, "OK", [plain, ("ETag", etag1)], text(m1.Text)), "the head: release/manifest-1, its name as the ETag");
         yield return Ok("head-poll", HttpMessage.Request("GET", "/c/test/head", [("Host", Host), ("If-None-Match", etag1), ("Prefer", "wait=25")]), "the long-poll: 'tell me when the head is not manifest-1', waiting up to 25 s (RFC 9110 §13.1.2, RFC 7240 §4.3)");
-        yield return Ok("head-304", HttpMessage.Response(304, "Not Modified", [("ETag", etag1), ("Preference-Applied", "wait=25"), ("Content-Length", "0")]), "the wait passed with no new head");
+        yield return Ok("head-304", new HttpMessage("HTTP/1.1 304 Not Modified", new[] { ("ETag", etag1), ("Preference-Applied", "wait=25") }, []), "the wait passed with no new head; a 304 carries no Content-Length (RFC 9110 §8.6)");
         yield return Ok("head-200-new", HttpMessage.Response(200, "OK", [plain, ("ETag", etag2)], text(m2.Text)), "the long-poll woken by release/manifest-2");
         yield return Ok("head-put", HttpMessage.Request("PUT", "/c/test/head", [("Host", Host), plain, ("If-Match", etag1)], text(m2.Text)), "publishing manifest-2 by compare-and-swap on manifest-1 (RFC 9110 §13.1.1)");
         yield return Ok("head-put-200", HttpMessage.Response(200, "OK", [("ETag", etag2), ("Content-Length", "0")]), "the swap succeeded: manifest-2 is the head");
         yield return Ok("head-put-412", HttpMessage.Response(412, "Precondition Failed", [("ETag", etag2), ("Content-Length", "0")]), "another publisher got there first: the head is manifest-2, so recompose and retry");
         yield return Ok("head-put-first", HttpMessage.Request("PUT", "/c/test/head", [("Host", Host), plain, ("If-None-Match", "*")], text(m1.Text)), "the channel's first release: only if it has no head");
+        yield return Ok("head-put-201", HttpMessage.Response(201, "Created", [("ETag", etag1), ("Content-Length", "0")]), "the first release created the channel's head (RFC 9110 §9.3.4)");
         yield return Ok("object-get", HttpMessage.Request("GET", $"/o/{imageHash}", [("Host", Host)]), "fetching image/hello by its hash");
         yield return Ok("object-200", HttpMessage.Response(200, "OK", [octet, ("ETag", $"\"{imageHash}\""), ("Cache-Control", "public, max-age=31536000, immutable")], image), "the object's bytes, immutable (RFC 8246)");
         yield return Ok("object-range", HttpMessage.Request("GET", $"/o/{imageHash}", [("Host", Host), ("Range", "bytes=0-127")]), "the first 128 bytes: the image's header");
@@ -61,7 +62,7 @@ public static partial class VectorFiles {
         var build = Releases.Build;
         yield return Ok("build-get", HttpMessage.Request("GET", $"/d/{build.Key}", [("Host", Host)]), "asking whether a build_key's outputs exist");
         yield return Ok("build-200", HttpMessage.Response(200, "OK", [plain], text(build.Text)), "the signed build association (release/build)");
-        var report = Encoding.ASCII.GetBytes(new Report(Slice.World, new Digest(Enumerable.Repeat((byte)2, 32).ToArray()), 0, m2.Name, Plans.Constant.Hash, true, 301, "").SigningInput() + $"signature {new string('0', 128)}\n");
+        var report = AcceptedReport.Value;
         yield return Ok("report-post", HttpMessage.Request("POST", "/r/test", [("Host", Host), plain], report), "the slice's authority reports slice-constant accepted at tick 301");
         yield return Ok("report-201", HttpMessage.Response(201, "Created", [("Location", "/r/test/1"), ("Content-Length", "0")]), "report number 1");
         yield return Ok("report-get", HttpMessage.Request("GET", "/r/test?after=0", [("Host", Host), ("Prefer", "wait=25")]), "a joiner reads the reports after 0, waiting for one if none");

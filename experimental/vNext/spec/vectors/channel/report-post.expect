@@ -1,6 +1,6 @@
 meaning: the slice's authority reports slice-constant accepted at tick 301
 expect: accept
-sha256: 84a55210fe49a57b76de5d57a95d4a42499f119bf65fc3ff30ad7832624b1a08
+sha256: c0af4ab93316523166a5107a9aa91548e5e5cfa53a678492d8ba458b68953c48
 start: POST /r/test HTTP/1.1
 route: reports test
-body-length: 466
+body-length: 9602

@@ -1,6 +1,6 @@
-meaning: full prepare record, with zero signature for P3
+meaning: the ready acknowledgement signed by the test node with ML-DSA-87
 expect: accept
-sha256: c1c2d798adfd4936a012adad9b517d2dcb49de115fbc3189507ce6a00e2cf7b2
+sha256: 6294fa779cc20906a7e2113847691a28a6f36324aa84c8e327e637df86a07d87
 in.record: signed
 status: 1
 reason: none

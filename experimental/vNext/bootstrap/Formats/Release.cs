@@ -35,9 +35,13 @@ static partial class Lines {
         return ulong.Parse(text, CultureInfo.InvariantCulture);
     }
 
-    public static string Signature(string text) {
-        Require.That(text.Length == 128 && Hex.IsLower(text), "REL03", $"'{(text.Length > 80 ? text[..80] + "..." : text)}' is not 128 lowercase hex digits (an Ed25519 signature); write it as hex");
-        return text;
+    /// <summary>A line's two fields, a scheme and its bytes in hex: the scheme must be the one the line takes (REL18),
+    /// the hex exactly its size (REL03).</summary>
+    public static string Keyed(string[] fields, string scheme, int bytes, string what) {
+        Require.That(fields[0] == scheme, "REL18", $"{what} names the scheme '{fields[0]}', but v1 uses {scheme} there; write the scheme spec/release.md names");
+        var hex = fields[1];
+        Require.That(hex.Length == 2 * bytes && Hex.IsLower(hex), "REL03", $"'{(hex.Length > 80 ? hex[..80] + "..." : hex)}' is not {2 * bytes} lowercase hex digits ({bytes} bytes of {scheme}); write it as hex");
+        return hex;
     }
 
     public sealed class Cursor(List<string> lines, string kind) {
@@ -70,7 +74,21 @@ static partial class Lines {
     }
 }
 
-/// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: Ed25519 is P3's.</summary>
+/// <summary>The signature schemes (spec/release.md): ML-DSA-87 (FIPS 204) for every publishing machine's key, SLH-DSA-SHA2-128s
+/// (FIPS 205) for the owner's root; each signed text names its scheme.</summary>
+public static class Schemes {
+    public const string Signer = "ml-dsa-87";
+    public const int SignerKeyBytes = 2592;
+    public const int SignerSignatureBytes = 4627;
+    public const string Root = "slh-dsa-sha2-128s";
+    public const int RootKeyBytes = 32;
+    public const int RootSignatureBytes = 7856;
+
+    /// <summary>A placeholder signature of zeros, for a text not yet signed.</summary>
+    public static string Unsigned(int bytes) => new('0', 2 * bytes);
+}
+
+/// <summary>A release manifest (spec/release.md §1). The signature is carried, not checked: bootstrap/Crypto checks it.</summary>
 public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq<Role> Stubs, Seq<Role> Nodes, Seq<Role> Worlds, Seq<Product> Objects, Digest Signer, string Signature) {
     public static readonly string[] Platforms = ["linux", "win"];
 
@@ -88,7 +106,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         }
     }
 
-    public string Text => SigningInput + $"signature {Signature}\n";
+    public string Text => SigningInput + $"signature {Schemes.Signer} {Signature}\n";
     public Digest Name => Digest.Of(Encoding.ASCII.GetBytes(Text));
 
     public static Manifest Parse(string text) {
@@ -121,7 +139,7 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
         }
         Lines.Sorted(objects.Select(o => o.Hash.ToString()), "object");
         var signer = Lines.Hash(c.Take("signer", 1)[0]);
-        var signature = Lines.Signature(c.Take("signature", 1)[0]);
+        var signature = Lines.Keyed(c.Take("signature", 2), Schemes.Signer, Schemes.SignerSignatureBytes, "the manifest's signature");
         c.End();
         var m = new Manifest(channel, sequence, parent, stubs.ToArray(), nodes.ToArray(), worlds.ToArray(), objects.ToArray(), signer, signature);
         var roles = m.Stubs.Concat(m.Nodes).Concat(m.Worlds).Select(r => r.Hash.ToString()).ToHashSet();
@@ -152,23 +170,24 @@ public sealed record Manifest(string Channel, ulong Sequence, Digest Parent, Seq
 }
 
 /// <summary>A signer certificate (spec/release.md §2).</summary>
-public sealed record Certificate(Digest Key, Seq<string> Channels, ulong NotAfter, Digest Root, string Signature) {
-    public string SigningInput => $"puck-cert 1\nkey {Key}\nchannels {string.Join(',', Channels)}\nnot-after {NotAfter}\nroot {Root}\n";
-    public string Text => SigningInput + $"signature {Signature}\n";
+/// <summary>A signer certificate (spec/release.md §2): an ML-DSA-87 key (hex) the SLH-DSA-SHA2-128s root vouches for.</summary>
+public sealed record Certificate(string Key, Seq<string> Channels, ulong NotAfter, Digest Root, string Signature) {
+    public string SigningInput => $"puck-cert 1\nkey {Schemes.Signer} {Key}\nchannels {string.Join(',', Channels)}\nnot-after {NotAfter}\nroot {Schemes.Root} {Root}\n";
+    public string Text => SigningInput + $"signature {Schemes.Root} {Signature}\n";
     public Digest Name => Digest.Of(Encoding.ASCII.GetBytes(Text));
 
     public static Certificate Parse(string text) {
         var c = new Lines.Cursor(Lines.Split(text, "certificate"), "certificate");
         c.Exact("puck-cert 1");
-        var key = Lines.Hash(c.Take("key", 1)[0]);
+        var key = Lines.Keyed(c.Take("key", 2), Schemes.Signer, Schemes.SignerKeyBytes, "the certificate's key");
         var channels = c.Take("channels", 1)[0].Split(',');
         foreach (var ch in channels) {
             Require.That(Lines.Channel().IsMatch(ch), "REL05", $"channel name '{ch}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
         }
         Lines.Sorted(channels, "channels");
         var notAfter = Lines.Number(c.Take("not-after", 1)[0]);
-        var root = Lines.Hash(c.Take("root", 1)[0]);
-        var signature = Lines.Signature(c.Take("signature", 1)[0]);
+        var root = Lines.Hash(Lines.Keyed(c.Take("root", 2), Schemes.Root, Schemes.RootKeyBytes, "the certificate's root"));
+        var signature = Lines.Keyed(c.Take("signature", 2), Schemes.Root, Schemes.RootSignatureBytes, "the certificate's signature");
         c.End();
         var cert = new Certificate(key, channels, notAfter, root, signature);
         Require.That(cert.Text == text, "REL01", "certificate line 1 is not canonical; write the certificate as spec/release.md shows");

@@ -19,9 +19,9 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   `VK_KHR_swapchain`.
 - Optional, used when present: `VK_KHR_present_id2` and `VK_KHR_present_wait2` where the surface reports them
   (`VkSurfaceCapabilitiesPresentId2KHR`, `VkSurfaceCapabilitiesPresentWait2KHR`; the swapchain is created with
-  `PRESENT_ID_2 | PRESENT_WAIT_2`), else `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6). Only the
-  second pair's `vkWaitForPresent2KHR` may wait on a retired swapchain; `vkWaitForPresentKHR` may not
-  (`VUID-vkWaitForPresentKHR-swapchain-04997`), so with the first pair the frames still queued on a replaced swapchain
+  `PRESENT_ID_2 | PRESENT_WAIT_2`), else `VK_KHR_present_id` and `VK_KHR_present_wait` (present timing, §6). Only
+  `vkWaitForPresent2KHR` (present_wait2) may wait on a retired swapchain; `vkWaitForPresentKHR` (present_wait) may not
+  (`VUID-vkWaitForPresentKHR-swapchain-04997`), so with present_wait the frames still queued on a replaced swapchain
   go unpaced;
   `VK_EXT_swapchain_maintenance1` with the instance extensions it requires (`VK_EXT_surface_maintenance1`,
   `VK_KHR_get_surface_capabilities2`; the attack on X 7 measured the validation error without them), for present
@@ -35,9 +35,11 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
 - Swapchain: FIFO; format `B8G8R8A8_SRGB`, else `R8G8B8A8_SRGB`, else `B8G8R8A8_UNORM`; colour space `SRGB_NONLINEAR`;
   usage `COLOR_ATTACHMENT`. Request `minImageCount + 1` images capped at a nonzero `maxImageCount`
   ([VkSwapchainCreateInfoKHR](https://docs.vulkan.org/refpages/latest/refpages/source/VkSwapchainCreateInfoKHR.html)).
-- **Swapchain replacement is never the frame thread's.** The platform thread sees the resize (a `ConfigureNotify` of a
-  new size on xcb), or the frame thread sees `VK_SUBOPTIMAL_KHR` or `VK_ERROR_OUT_OF_DATE_KHR` from acquire or present,
-  and either asks a worker. The worker builds the new swapchain with `oldSwapchain`, its views and its present wait
+- **Swapchain replacement is never the frame thread's.** A replacement is asked when the surface's current extent
+  differs from the swapchain's (the platform thread checks it on a `ConfigureNotify` on xcb, which alone proves nothing:
+  under gamescope a fullscreen game's window is resized back to the output at once, so a game never gets a size of its
+  choosing), or when the frame thread sees `VK_SUBOPTIMAL_KHR` or `VK_ERROR_OUT_OF_DATE_KHR` from acquire or present;
+  either asks a worker. The worker builds the new swapchain with `oldSwapchain`, its views and its present wait
   semaphores. `vkCreateSwapchainKHR` needs `oldSwapchain` externally synchronized, so the frame thread hands the
   current swapchain over after that frame's pacing wait and does not touch it until the build is done; it switches to
   the new swapchain at its next frame boundary. The old swapchain, its views and semaphores retire by
@@ -50,7 +52,11 @@ names one frame program per code target (`spec/plan.md` §2), so it stays one pl
   resize, the second time on the swapchain built for the new size, so a resize costs two builds.
 - **Minimize** under KWin's XWayland unmaps the window but keeps its surface extent, and FIFO presents keep completing
   at the refresh rate (17.3 ms median): nothing blocks and the 100 ms timeout does not fire; minimize and restore each
-  report `SUBOPTIMAL` once. gamescope and native Wayland are untested.
+  report `SUBOPTIMAL` once. Under gamescope (nested, `design/probes-p2/wsi` "Gaming Mode") there is no window manager:
+  minimize does nothing and presents continue; through `VK_LAYER_FROG_gamescope_wsi` each resize returns
+  `OUT_OF_DATE` once (one build, 0.65 to 0.90 ms), the frame thread is paced at acquire, and no frame is shown twice.
+  Gaming Mode itself (gamescope as the session's DRM master, Steam's overlay, refresh and frame-limit settings) and native
+  Wayland are untested.
 - On an xcb surface (XWayland, RADV) the formats are `B8G8R8A8_SRGB` and `B8G8R8A8_UNORM`; the first is taken.
 - One graphics queue for the slice; background work (pipeline creation, uploads) on worker threads and other queues
   where they exist. A queue is used from one thread at a time.
@@ -201,7 +207,11 @@ XWayland on RADV, `VK_EXT_present_timing` is advertised by the device but the xc
 `presentTimingSupported = false`, and the wait returns about three refreshes after the present call with four images
 (49.8 ms median at 60 Hz, `design/probes-p2/wsi`). The slice stays on xcb. **Door, after the slice:**
 `VK_KHR_wayland_surface` with `VK_EXT_present_timing`'s `IMAGE_FIRST_PIXEL_OUT` stage, which the same GPU's Wayland
-surface reports, gives Linux scan-out timestamps.
+surface reports, gives Linux scan-out timestamps. **Under gamescope** (the compositor of SteamOS's Gaming Mode, where the
+Deck and the Steam Machine are played), `VK_LAYER_FROG_gamescope_wsi` wraps the xcb surface into a gamescope Wayland
+surface, which reports `presentTimingSupported = true` with `QUEUE_OPERATIONS_END | IMAGE_FIRST_PIXEL_OUT`, and
+present_id2 and present_wait2: there the slice's xcb path gets scan-out timestamps (nested gamescope 3.16.30.2 on RADV,
+`design/probes-p2/wsi` "Gaming Mode"; gamescope as the session compositor is still to measure).
 
 ## Refusals
 

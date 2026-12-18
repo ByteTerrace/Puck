@@ -230,6 +230,10 @@ public static class AffectedCommand {
     /// break a citation in any page.</summary>
     public static readonly string[] DocsCheckArguments = ["docs", "check"];
 
+    // The independent build restores its own solution. Promote MSBuild warnings as well as compiler warnings.
+    internal static readonly string[] VNextBuildArguments = ["build", $"{AffectedSelection.VNextRoot}/vNext.slnx", "-c", CliOptions.DefaultConfiguration, "-warnaserror", CliOptions.NoNodeReuse];
+    internal static readonly string[] VNextLawArguments = ["run", "--project", $"{AffectedSelection.VNextRoot}/bootstrap/Laws", "-c", CliOptions.DefaultConfiguration, "--no-build"];
+
     /// <summary>The strict manifest check's printed and executed arguments: <c>puck test --plan</c> loads every named
     /// canary strictly and boots nothing.</summary>
     /// <param name="directories">The canary directories, repository-relative.</param>
@@ -295,6 +299,12 @@ public static class AffectedCommand {
             into.WriteLine(value: "docs-check");
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: DocsCheckArguments)}");
         }
+        if (plan.VNext) {
+            into.WriteLine(value: "vnext build");
+            into.WriteLine(value: $"dotnet {string.Join(separator: ' ', value: VNextBuildArguments)}");
+            into.WriteLine(value: "vnext laws");
+            into.WriteLine(value: $"dotnet {string.Join(separator: ' ', value: VNextLawArguments)}");
+        }
         foreach (var baseline in plan.Baselines) {
             into.WriteLine(value: $"baseline {baseline.Name}");
             into.WriteLine(value: $"puck {string.Join(separator: ' ', value: baseline.CheckArguments())}");
@@ -302,16 +312,16 @@ public static class AffectedCommand {
     }
     /// <summary>Writes a plan as <c>puck affected --json</c> does: one record of what was compared, then one per chosen item
     /// in <see cref="Describe"/>'s order, each its <c>kind</c> (suite, test, canary, canary-check, docs-check,
-    /// baseline), its <c>name</c> and, where the gate runs a command for it, that <c>command</c>.</summary>
+    /// vnext, baseline), its <c>name</c> and, where the gate runs a command for it, that <c>command</c>.</summary>
     /// <param name="plan">The plan.</param>
     /// <param name="changed">The changed files the plan was read from.</param>
     /// <param name="against">The revision the working tree was compared against.</param>
     /// <param name="output">The JSON-lines output.</param>
     public static void WriteRecords(AffectedPlan plan, int changed, string against, CliJsonLines output) {
-        static System.Text.Json.Nodes.JsonObject Item(string kind, string? name, IEnumerable<string>? command = null) => new() {
+        static System.Text.Json.Nodes.JsonObject Item(string kind, string? name, IEnumerable<string>? command = null, string tool = "puck") => new() {
             ["kind"] = kind,
             ["name"] = name,
-            ["command"] = ((command is null) ? null : $"puck {string.Join(separator: ' ', values: command)}"),
+            ["command"] = ((command is null) ? null : $"{tool} {string.Join(separator: ' ', values: command)}"),
         };
 
         output.Write(record: new System.Text.Json.Nodes.JsonObject { ["changed"] = changed, ["against"] = against, ["everything"] = plan.Everything });
@@ -320,6 +330,10 @@ public static class AffectedCommand {
         foreach (var canary in plan.Canaries) { output.Write(record: Item(command: ["test", canary], kind: "canary", name: canary)); }
         foreach (var canary in plan.CanaryChecks) { output.Write(record: Item(kind: "canary-check", name: canary, command: CanaryCheckArguments(directories: plan.CanaryChecks))); }
         if (plan.DocsCheck) { output.Write(record: Item(command: DocsCheckArguments, kind: "docs-check", name: null)); }
+        if (plan.VNext) {
+            output.Write(record: Item(command: VNextBuildArguments, kind: "vnext", name: "build", tool: "dotnet"));
+            output.Write(record: Item(command: VNextLawArguments, kind: "vnext", name: "laws", tool: "dotnet"));
+        }
         foreach (var baseline in plan.Baselines) { output.Write(record: Item(kind: "baseline", name: baseline.Name, command: baseline.CheckArguments())); }
     }
 
@@ -364,7 +378,7 @@ public static class AffectedCommand {
         var mergeBaseOption = MergeBase(description: "Compare the working tree against the merge base of HEAD and this revision, so what the target gained after the branch left it is not the branch's change. Excludes --since.");
         var jsonOption = CliOptions.Json(description: "Write the plan as one JSON object per line: what was compared (changed, against, everything), then each chosen item's kind, name and gate command; every text line goes to standard error.");
         var command = new Command(
-            description: "Say what a change reaches (suites, test paths, canaries, baselines, docs check), as text or --json; plan only.",
+            description: "Say what a change reaches (suites, test paths, canaries, baselines, docs check, vNext), as text or --json; plan only.",
             name: Verb
         ) { sinceOption, mergeBaseOption, jsonOption };
 
@@ -381,12 +395,15 @@ public static class AffectedCommand {
                 canary-check <dir>   a manifest edit confined to its title and binding, checked by
                                      puck test --plan <dir...>, which loads it strictly and boots nothing
                 docs-check           a changed documentation page, non-trivia C# under src/ or tests/, or a
-                                     deleted file, checked by puck docs check
+                                     deleted file outside experimental/, checked by puck docs check
+                vnext build          any change under experimental/vNext/ builds its independent solution
+                vnext laws           run its laws on that build
                 baseline <artifact>  a baseline whose owning suite or declared inputs a change reaches, checked by
                                      puck generate <artifact> --check
 
-              Build infrastructure reaches every suite; trivia-only C# edits and shipped worlds that compile to
-              the same document reach nothing they would execute. docs/reference/cli.md#puck-affectedthe-checks-a-change-needs
+              Only vNext is active under experimental/. In the root tree, build infrastructure reaches every
+              suite. Trivia-only C# edits and shipped worlds that compile to the same document reach nothing
+              they would execute. docs/reference/cli.md#puck-affectedthe-checks-a-change-needs
               states every selection rule. puck gate runs the plan; affected runs nothing.
 
               Exit codes: 0 planned, 2 refused (no repository, a base that does not resolve, git or a manifest

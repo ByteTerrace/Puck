@@ -12,6 +12,31 @@ public sealed record Vector(string Dir, string Name, byte[] Bytes, string Meanin
 }
 
 /// <summary>
+/// Hedged signatures change on every signing. Keep a complete record (and thus its content address)
+/// only when its canonical signing input still matches the model and its signature verifies.
+/// Ordinary vector laws still compare the file with the result. Only --write-vectors writes it.
+/// </summary>
+public sealed record SignedVector(string Dir, string Name, bool Text, byte[] Input, Func<byte[], byte[]> Verify, Func<byte[]> Sign) {
+    public byte[] Bytes() {
+        var path = Path.Combine(Paths.Vectors, Dir, Name + (Text ? ".txt" : ".hex"));
+        if (File.Exists(path)) {
+            try {
+                var bytes = Text ? File.ReadAllBytes(path) : Hex.ReadVector(File.ReadAllText(path));
+                // Skip obsolete records before looking up the signer named by the new model.
+                if (bytes.AsSpan().StartsWith(Input) && Verify(bytes).AsSpan().SequenceEqual(Input)) {
+                    return bytes;
+                }
+            } catch (Refusal) {
+                // Invalid record or signature. Regenerate from the model.
+            }
+        }
+        var signed = Sign();
+        Assert.Bytes(Input, Verify(signed), $"{Dir}/{Name} signing input");
+        return signed;
+    }
+}
+
+/// <summary>
 /// The byte vectors: generated from models by the writers in bootstrap/Formats, written with --write-vectors, and
 /// checked by one law each. Each format contributes its vectors and its reader (<see cref="Readers"/>).
 /// </summary>

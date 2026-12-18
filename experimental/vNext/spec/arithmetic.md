@@ -61,7 +61,7 @@ Vectors of fixed types (`vec2<fixed>`, `vec3<fixed32>`, ...) apply each operatio
 | integer `i` → `fixed32` | `S_31(i × 2^16)` |
 | `fixed` or `fixed32` → integer, `round` | `RNE(raw / 2^16)`, as `i64` (always in range for `fixed`) |
 | `fixed` or `fixed32` → integer, `floor` | `floor(raw / 2^16)`, as `i64` |
-| `snorm16` `v` → `fixed` or `fixed32` | `RNE(v × 2^16 / 32767)`, with `-32768` read as `-32767`: Vulkan's SNORM rule (`value = max(v / 32767, -1)`, Vulkan 1.3 §3.9.2), so full deflection is exactly ±1 |
+| `snorm16` `v` → `fixed` or `fixed32` | `RNE(v × 2^16 / 32767)`, with `-32768` read as `-32767`: Vulkan's SNORM rule (`value = max(v / 32767, -1)`, Vulkan 1.3, "Fixed-Point Data Conversions"), so full deflection is exactly ±1 |
 | decimal literal `d` → `fixed` | `RNE(d × 2^16)` on the exact decimal; a result outside the raw range is refused (`FIX03`) |
 | decimal literal `d` → `fixed32` | the same, against `fixed32`'s range |
 | `fixed` → `f32` (presentation only) | the `f32` nearest `value`; not hashed, so not normative across machines |
