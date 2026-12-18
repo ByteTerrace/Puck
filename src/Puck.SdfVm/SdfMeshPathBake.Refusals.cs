@@ -132,10 +132,13 @@ public sealed partial class SdfMeshPathBake {
         group.Waiter = null;
         // Set before the outcome, which counts the group by it (Group.ShapeRefused).
         group.Room = room;
-        m_roomRefusals++;
-        SdfMeshBakeReport.RoomRefused(account: HostAccount, room: group.Room, residency: Residency, selector: group.Selector, tier: group.Tier, why: why);
+        NoteRoomRefusal(group, why);
         CompleteDraw(group, SdfProductOutcome.ShapeRefused, reason: why);
         AwaitRefusedRoom(group);
+    }
+    private void NoteRoomRefusal(Group group, string why) {
+        m_roomRefusals++;
+        SdfMeshBakeReport.RoomRefused(account: HostAccount, room: group.Room, residency: Residency, selector: group.Selector, tier: group.Tier, why: why);
     }
     // What a group whose product the account refused room for (Group.Room) draws while the room is short, and how its
     // rung is asked again. A fill's rung, and a replacement whose predecessor draws, wait through FinishReplacements: the
@@ -159,7 +162,7 @@ public sealed partial class SdfMeshPathBake {
     // What a room wait starts again once the room holds its peak: an arrival's own rung (Arrival, the group refused,
     // drawing nothing), a finer rung a drawing group declined (Decline), a drawing group's floor (Floor) or trace (Trace),
     // or a ladder's next rung (Ladder).
-    private enum RoomResume : byte { Arrival, Decline, Floor, Trace, Ladder }
+    private enum RoomResume : byte { Arrival, Landing, Decline, Floor, Trace, Ladder }
     private readonly record struct RoomWait(Group Holder, SdfHostRoom Room, RoomResume Resume, long Since, Ladder? Ladder);
 
     // The rungs waiting for host room, oldest first, and how many of them are arrivals, which the bake owes (OwesWork).
@@ -172,8 +175,8 @@ public sealed partial class SdfMeshPathBake {
     // Has a rung wait for host room. An arrival reads pending meanwhile (DrawOutcome), and no tier decision plans it
     // (Decide). Under the gate.
     private void AwaitRoom(Group holder, SdfHostRoom room, RoomResume resume, Ladder? ladder = null) {
-        if (resume == RoomResume.Arrival) {
-            holder.RetryPending = true;
+        if (resume is RoomResume.Arrival or RoomResume.Landing) {
+            if (resume == RoomResume.Arrival) { holder.RetryPending = true; }
             m_roomArrivals++;
         }
         m_roomWaits.Add(item: new RoomWait(Holder: holder, Ladder: ladder, Resume: resume, Room: room, Since: Stopwatch.GetTimestamp()));
@@ -192,6 +195,7 @@ public sealed partial class SdfMeshPathBake {
             var holder = wait.Holder;
             var waits = (!holder.Retired && wait.Resume switch {
                 RoomResume.Arrival => holder.RetryPending && holder.ShapeRefused,
+                RoomResume.Landing => holder.PlacementRefused,
                 RoomResume.Decline => (holder.DeclinedTier == TierDecline.Room),
                 RoomResume.Floor => (holder.FloorOutcome == SdfProductOutcome.ShapeRefused),
                 RoomResume.Trace => holder.TraceTried,
@@ -204,9 +208,9 @@ public sealed partial class SdfMeshPathBake {
                 m_roomWaits[kept++] = wait;
                 continue;
             }
-            if (wait.Resume == RoomResume.Arrival) {
+            if (wait.Resume is RoomResume.Arrival or RoomResume.Landing) {
                 m_roomArrivals--;
-                holder.RetryPending = false;
+                if (wait.Resume == RoomResume.Arrival) { holder.RetryPending = false; }
             }
             // A ladder whose holder left asks its rung again of whichever group draws its geometry next.
             if (wait.Resume == RoomResume.Ladder) { wait.Ladder!.RoomReturned(); }
@@ -216,6 +220,7 @@ public sealed partial class SdfMeshPathBake {
                 waited: Stopwatch.GetElapsedTime(startingTimestamp: wait.Since), what: wait.Resume.ToString());
             switch (wait.Resume) {
                 case RoomResume.Arrival: QueueDrawRetry(group: holder, due: m_preparedFrames, tier: holder.Tier); break;
+                case RoomResume.Landing: break; // ServeAhead publishes the same mesh when its words stand.
                 case RoomResume.Decline:
                     holder.DeclinedTier = TierDecline.None;
                     Attend(group: holder);
@@ -298,7 +303,7 @@ public sealed partial class SdfMeshPathBake {
         ScheduleStage(group: group, work: work, release: room.Dispose);
 }
 
-internal enum SdfHostRequest : byte { None, Readback, Workspace, Publication, StoredRead }
+internal enum SdfHostRequest : byte { None, Readback, Workspace, Publication, StoredRead, Landing }
 
 // Keep the actual request. An admitted lattice holds its slot alongside the bake's shared
 // readback window. A stored read can reserve its scratch alone but must also fit its output.
@@ -308,11 +313,13 @@ internal readonly record struct SdfHostRoom(long Bytes, int Tier, SdfHostRequest
     public long Peak => Bytes + Destination + (AlongsideReadback ? SdfMeshPathBake.ReadbackBytes : 0);
 
     public long? Capacity(in HostMemoryRoom host) => Request switch {
+        SdfHostRequest.Landing => host.PlayCapacity,
         SdfHostRequest.Publication => host.Bar,
         SdfHostRequest.StoredRead when Destination != 0 => host.Bar,
         _ => host.AuthoringOnPlayBar ? host.Bar : null,
     };
     public long Available(in HostMemoryRoom host, bool window) => Request switch {
+        SdfHostRequest.Landing => host.Play,
         // A new publication charges elastic mesh planes directly (Owner.TryAcquire).
         // Only a parked copy still holding its source reserves a play workspace.
         SdfHostRequest.Publication => host.BarRoom,

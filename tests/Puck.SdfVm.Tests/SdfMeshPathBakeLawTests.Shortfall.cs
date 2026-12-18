@@ -382,11 +382,18 @@ public sealed partial class SdfMeshPathBakeLawTests {
         // Even a bar below the usual 512 MiB headroom admits this pair alone.
         if (exceedsCapacity) { account.SetHostBar(256L << 20, includeAuthoring: true); }
         else { other.ReleaseReservation(); }
+        var staged = !exceedsCapacity;
         var frames = 0;
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             var seen = SdfMeshPathBake.Progress;
             Step();
-            if (bake.DrawsOwn && !bake.Pending) { return true; }
+            if (!staged && bake.DescribeResidency(100f).Contains("request=Landing", StringComparison.Ordinal)) {
+                Assert.Contains("allowance=Play need=4B capacity=0B", bake.DescribeResidency(100f));
+                Assert.True(bake.Pending);
+                account.SetHostBar(null);
+                staged = true;
+            }
+            if (staged && bake.DrawsOwn && !bake.Pending) { return true; }
             Assert.True(++frames < 8 * MostAhead, $"No mesh within {frames} frames of the room's return: {bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}");
             // A stage on the pool publishes at a later frame: wait for it rather than count frames past it.
             if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
@@ -396,7 +403,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
         LandRootCut(rig, landed);
         bake.ObserveResidency(rig.Engine);
         Assert.True(rig.Engine.MeshStands(landed.DressedDraws().Single(draw => draw.Mesh is not null).Mesh));
-        Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
+        Assert.Contains($"room-waits=0 room-resumed={(exceedsCapacity ? 2 : 1)} ", bake.DescribeResidency(100f));
         Assert.Contains("capacity-refused=0 ", bake.DescribeResidency(100f));
 
         void Step() {
@@ -455,9 +462,16 @@ public sealed partial class SdfMeshPathBakeLawTests {
         // The room returns. Nothing else changes: no demand, program or camera moves.
         account.SetHostBar(256L << 20, includeAuthoring: includeAuthoring);
         var frames = 0;
+        var stagingRefused = false;
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
             var seen = SdfMeshPathBake.Progress;
             Step();
+            if (!stagingRefused && bake.DescribeResidency(100f).Contains("request=Landing", StringComparison.Ordinal)) {
+                Assert.True(rig.Engine.MeshStands(floor));
+                Assert.Contains("allowance=Play need=4B capacity=0B", bake.DescribeResidency(100f));
+                account.SetHostBar(null);
+                stagingRefused = true;
+            }
             // The detail draws beside the floor it keeps, so some dressed mesh is not the floor.
             var detail = run.Dresser.Dress(frame).DressedDraws().Any(draw => (draw.Mesh is { } mesh) && !ReferenceEquals(mesh, floor));
             if (detail && !bake.Pending && bake.DetailSettled) { return true; }
@@ -467,7 +481,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
         });
         Assert.Contains(includeAuthoring ? "request=Readback" : "request=Publication", refused);
         Assert.Contains("capacity-refused=1 ", refused);
-        Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
+        Assert.True(stagingRefused);
+        Assert.Contains("room-waits=0 room-resumed=2 ", bake.DescribeResidency(100f));
 
         void Step() {
             var dressed = run.Dresser.Dress(frame);

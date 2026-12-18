@@ -970,6 +970,20 @@ public sealed partial class SdfMeshPathBake {
         if (group.PlacementRefused || group.RetryPending || !group.Done) { return; }
         group.RefusedFrames = state == AheadState.Refused ? group.RefusedFrames + 1 : 0;
         if (group.RefusedFrames < MostAheadFrames) { return; }
+        // Even a coarser product needs the same minimum staging word. Keep an arrival
+        // named for the region to land in place. A standing predecessor can take the
+        // draws back, but its replacement must be requested again when staging fits.
+        var staging = tables.MeshStore.HostLandingRequest;
+        if (LandsAhead && staging > 0 && group.Mesh is { } mesh &&
+            AnyPiece(mesh, tables, static (region, piece) => region.MeshStore.WaitsForStaging(piece))) {
+            group.Room = new(staging, group.Tier, SdfHostRequest.Landing);
+            NoteRoomRefusal(group, "host refused mesh staging");
+            group.SetDraw(DrawChange.RefusePlacement);
+            if (group.Replaces is not { DrawsOwn: true, Shown: { } prior } || PlacementOf(tables, prior) != AheadState.Stands) {
+                AwaitRoom(group, group.Room, RoomResume.Landing);
+            }
+            return;
+        }
         if (LandsAhead && group.Tier < group.CoarsestTier && !(group.Replaces is { DrawsOwn: true, Shown: { } previous } &&
             PlacementOf(tables, previous) == AheadState.Stands)) {
             QueueDrawRetry(group, m_preparedFrames);

@@ -293,7 +293,8 @@ public sealed partial class SdfMeshPathBake {
                 replaced.DeclinedTier = group.CpuOutcome switch {
                     SdfProductOutcome.Empty => TierDecline.Empty,
                     SdfProductOutcome.Failed => TierDecline.Failed,
-                    SdfProductOutcome.ShapeRefused => (group.Room.Refused ? TierDecline.Room : TierDecline.ShapeRefused),
+                    _ when group.Room.Refused => TierDecline.Room,
+                    SdfProductOutcome.ShapeRefused => TierDecline.ShapeRefused,
                     _ => TierDecline.PlacementRefused,
                 };
                 if (replaced.DeclinedTier == TierDecline.Room) { AwaitRoom(holder: replaced, room: group.Room, resume: RoomResume.Decline); }

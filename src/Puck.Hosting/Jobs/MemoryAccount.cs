@@ -42,6 +42,7 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// Capacity is the upper bound even with an empty pool under the current settings.</summary>
 /// <param name="Authoring">Room for authoring before any last-job exception.</param>
 /// <param name="Play">Room for an ordinary play reservation.</param>
+/// <param name="PlayCapacity">The most an ordinary reservation could take even if the pool were empty.</param>
 /// <param name="Bar">The effective resident bar, or null without a bar.</param>
 /// <param name="BarRoom">Bytes left under the bar, including headroom, or unbounded without a bar.</param>
 /// <param name="AuthoringOnPlayBar">Whether authoring also pays against the bar.</param>
@@ -49,7 +50,7 @@ public readonly record struct MemoryReading(long Live, long Reserved, long Cache
 /// <param name="LowMemory">Whether the machine has signalled low memory.</param>
 /// <param name="Slots">Authoring slots currently taken.</param>
 /// <param name="Standing">Slots held for the lifetime of other jobs.</param>
-public readonly record struct HostMemoryRoom(long Authoring, long Play, long? Bar, long BarRoom,
+public readonly record struct HostMemoryRoom(long Authoring, long Play, long PlayCapacity, long? Bar, long BarRoom,
     bool AuthoringOnPlayBar, bool ReadAlone, bool LowMemory, int Slots, int Standing) {
     /// <summary>Room to restart a producer that needs a standing slot and one job.
     /// TakeSlotLocked admits the pair for progress when the pool is otherwise idle.
@@ -867,7 +868,7 @@ public sealed class MemoryAccount {
         lock (m_gate) {
             var play = RoomOf(PhysicalMemory.Host) ?? long.MaxValue;
             var authoring = AuthoringOnPlayBar ? play : AuthoringRoomLocked();
-            return new(authoring, play, EffectiveHostBar, HostBarRoom, AuthoringOnPlayBar,
+            return new(authoring, play, Math.Max(0L, HostBudget - Headroom), EffectiveHostBar, HostBarRoom, AuthoringOnPlayBar,
                 m_reserved == 0, m_lowMemory, m_slotsHeld, m_standing);
         }
     }

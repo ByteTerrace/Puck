@@ -774,7 +774,15 @@ public sealed partial class SdfMeshRegionStore : IDisposable {
         lock (m_gate) { return RefusesOne(mesh) || (mesh.GeometrySource is { } source && RefusesOne(source)); }
     }
     private bool RefusesOne(SdfMesh mesh) => m_arena.Refused.Contains(mesh) || m_owed.IsSetAside(mesh) || HasNoBacking(mesh) ||
-        (HostLandingRequest > 0 && LandsOne(mesh) && mesh.Resident);
+        (HostLandingRequest > 0 && NeedsStaging(mesh));
+    private bool NeedsStaging(SdfMesh mesh) => LandsOne(mesh) && mesh.Resident;
+    // The minimum transfer the store could not stage for this mesh. A global shortage
+    // alone says nothing about meshes refused a place in the arena.
+    internal bool WaitsForStaging(SdfMesh mesh) {
+        lock (m_gate) {
+            return HostLandingRequest > 0 && (NeedsStaging(mesh) || (mesh.GeometrySource is { } source && NeedsStaging(source)));
+        }
+    }
 
     // Whether the latest fit was refused memory, not only deferred to the provisioning thread (m_backingDeferred).
     private bool MemoryRefused => m_backingRefused && !m_backingDeferred;
