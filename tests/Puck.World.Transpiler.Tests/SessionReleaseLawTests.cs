@@ -7,6 +7,10 @@ namespace Puck.World.Transpiler.Tests;
 /// none of its compiles, kept evaluations or parses, so a process that compiles once and then runs for hours (a player
 /// after its boot, a release driving its bakes) holds none of them meanwhile. A later compile reads them again, from
 /// the persistent directory where it has them.</summary>
+/// <remarks>A session persisting into a law's own directory writes its kept evaluations after its compile returns, so the
+/// law waits for those writes (<see cref="WorldCompileSession.PublishKeptAtCommandEnd"/>, as a command does) before the
+/// directory is removed. That wait is the process's, so these laws run with no other law's compiles beside them.</remarks>
+[Collection(name: nameof(ComposedDocumentsCollection))]
 public sealed class SessionReleaseLawTests {
     [Fact]
     public void ReleaseAlsoDropsTheLastUnsavedDocument() {
@@ -39,6 +43,8 @@ public sealed class SessionReleaseLawTests {
             import "library"
             metadata { start() }
             """));
+        // Disposed before `files`: the session's kept writes land before their directory is removed.
+        using var published = WorldCompileSession.PublishKeptAtCommandEnd();
         var session = new WorldCompileSession(directory: files.PathOf(name: "compiled"));
         var cancellation = TestContext.Current.CancellationToken;
         var first = session.CompileFile(path: root, cancellationToken: cancellation);
