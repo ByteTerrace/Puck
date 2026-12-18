@@ -33,6 +33,21 @@ public sealed class SetupLawTests : IDisposable {
         Assert.Null(@object: refusal);
         Assert.Equal(actual: subscription, expected: new ChannelSubscription(Channel: "player", Source: "https://puck.byteterrace.com/official/releases", TrustAnchor: OfficialRelease.Current.TrustAnchor));
     }
+    // Everything an install writes is under its data folder: an install with --data baked its meshes into the shared Puck
+    // folder once, where nothing of its own should go. Its versions share the store, and none of another install's.
+    [Fact]
+    public void AnInstallsBakesGoIntoItsOwnDataFolder() {
+        var data = Path.Combine(path1: m_root.RootPath, path2: "data");
+        var configured = SetupInstall.Configure(channel: "test", data: data, installRoot: Install, start: SetupArguments.DefaultStart);
+        var version = Directory.CreateDirectory(path: Path.Combine(path1: Install, path2: "versions", path3: "1.0.0")).FullName;
+
+        File.WriteAllText(contents: """{"complete":true}""", path: Path.Combine(path1: version, path2: PlayerBuildLayout.RecordName));
+        var (writable, package) = PlayerBuildLayout.MeshDirectories(cacheRoot: Path.Combine(path1: version, path2: PlayerBuildLayout.CacheDirectoryName), installCaches: configured.CachesDirectory, userMeshes: Path.Combine(path1: m_root.RootPath, path2: "shared"));
+
+        Assert.Equal(expected: Path.Combine(path1: data, path2: "caches", path3: "test"), actual: configured.CachesDirectory);
+        Assert.Equal(expected: Path.Combine(path1: data, path2: "caches", path3: "test", path4: PlayerBuildLayout.MeshesDirectoryName), actual: writable);
+        Assert.Equal(expected: Path.Combine(path1: version, path2: PlayerBuildLayout.CacheDirectoryName, path3: PlayerBuildLayout.MeshesDirectoryName), actual: package);
+    }
     // A person who opened the installer plays when it is done; a script that told it where, or to start nothing, does not.
     [InlineData(true)]
     [InlineData(false, "--to", "elsewhere")]

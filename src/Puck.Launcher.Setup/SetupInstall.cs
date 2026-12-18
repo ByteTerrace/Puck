@@ -49,6 +49,7 @@ public static class SetupInstall {
 
         return new StubConfiguration(
             AppExecutableFileName: InstallLayout.ExecutableFileName(name: start),
+            CachesDirectory: (laid?.CachesDirectory ?? (player ? PlayerBuildLayout.CachesDirectory(channel: channel, data: data) : null)),
             LogsDirectory: (laid?.LogsDirectory ?? (player ? PlayerBuildLayout.RunLogsDirectory(channel: channel, data: data) : null)),
             SavesDirectory: (laid?.SavesDirectory ?? (player ? PlayerBuildLayout.SavesDirectory(channel: channel, data: data) : null))
         );

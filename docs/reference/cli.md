@@ -553,10 +553,12 @@ the backend the platform's players draw with, whose bake identity must be the
 same in both builds. Windows makes both platforms. Linux cannot make the Windows
 one, since only Windows compiles Direct3D 12 shaders.
 
-A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
-`bench scene` first look for a replacement under the user's
-`Puck/meshes-players/<version>/meshes`, then in the package. The version key
-covers both the installation path and the player record. Pins, cleanup, access
+A completed player's `cache/meshes` is read-only. An installed release (or an
+unpacked player folder) writes what it bakes beyond that into its install's own
+`caches/<channel>/meshes`, in the Puck folder or under the installer's `--data`,
+shared by the install's versions and removed by uninstalling; `mesh audit` and
+`bench scene`, which run a folder no install names, use the user's
+`Puck/meshes-players/<version>/meshes`, keyed by the folder's path and record. Pins, cleanup, access
 stamps, intermediate work and repairs stay in the writable store. A producer
 still fills the incomplete player folder directly. A separate `--cache-dir`
 continues to give an isolated run a private store.

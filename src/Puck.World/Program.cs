@@ -422,7 +422,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // A player's build keeps every one of them with its own version, so it and a local build never read each other's.
     var cacheRoot = (parseResult.GetValue(option: cacheDirOption) ?? playerBuild.CacheDirectory);
     var runsAsPlayer = playerBuild.IsPlayer;
-    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot, PuckUserDirectory.Resolve(name: "meshes"));
+    // A player's install keeps its bakes in its own data folder; --cache-dir names a store of its own.
+    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot, PuckUserDirectory.Resolve(name: "meshes"), installCaches: ((parseResult.GetValue(option: cacheDirOption) is null) ? playerBuild.InstallCaches : null));
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
     PrepareCodeIdentities();

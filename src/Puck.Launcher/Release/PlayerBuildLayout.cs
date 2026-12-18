@@ -27,12 +27,21 @@ public static class PlayerBuildLayout {
     /// <param name="data">The folder that holds them, or <see langword="null"/> for the per-user Puck folder.</param>
     /// <returns>The folder's path.</returns>
     public static string RunLogsDirectory(string channel, string? data = null) => Path.Join(path1: (data ?? Puck.Abstractions.PuckUserDirectory.Root), path2: "logs", path3: channel.ToLowerInvariant());
+    /// <summary>The folder an install of a channel keeps what its versions make on the player's machine: the meshes they bake
+    /// beyond the shipped set, shared by every version of the install, since a store keys each mesh by the code that baked
+    /// it. It lies in the install's data folder with its saves and logs, so <c>--data</c> holds all an install writes.</summary>
+    /// <param name="channel">The channel's name.</param>
+    /// <param name="data">The folder that holds it, or <see langword="null"/> for the per-user Puck folder.</param>
+    /// <returns>The folder's path.</returns>
+    public static string CachesDirectory(string channel, string? data = null) => Path.Join(path1: (data ?? Puck.Abstractions.PuckUserDirectory.Root), path2: "caches", path3: channel.ToLowerInvariant());
     /// <summary>Resolves the two mesh roots shared by player boots, scene queries and audits. A complete player
     /// ships immutable sets. A producer filling an incomplete player and a private benchmark store write directly.</summary>
     /// <param name="cacheRoot">The device cache root, or null for the default user store.</param>
     /// <param name="userMeshes">The host's default writable store.</param>
+    /// <param name="installCaches">For an install's or a player folder's own run, its <see cref="CachesDirectory"/>: the
+    /// writable store is its <c>meshes</c>, beside nothing of any other install's.</param>
     /// <returns>The writable store and optional package store, as absolute paths.</returns>
-    public static (string Writable, string? Package) MeshDirectories(string? cacheRoot, string userMeshes) {
+    public static (string Writable, string? Package) MeshDirectories(string? cacheRoot, string userMeshes, string? installCaches = null) {
         if (cacheRoot is null) { return (Path.GetFullPath(userMeshes), null); }
         var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(cacheRoot));
         var meshes = Path.Join(root, MeshesDirectoryName);
@@ -40,7 +49,9 @@ public static class PlayerBuildLayout {
             Path.GetDirectoryName(root) is not { } folder || !TryReadComplete(folder, out var record, out _)) {
             return (meshes, null);
         }
-        // An installed version owns a directory. A detached player folder may be replaced in place, so include
+        if (installCaches is not null) { return (Path.Join(Path.GetFullPath(installCaches), MeshesDirectoryName), meshes); }
+        // A folder a tool runs (a benchmark, an audit) names no install: each such folder writes its own store. One may be
+        // replaced in place, so include
         // its build record too. Put each writable store beside the author's store, outside its eviction scope.
         var version = Puck.Maths.IdentityKeyBuilder.HexOfText(Puck.Abstractions.PuckPaths.Key(folder) + "\n" + record.ToJsonString());
         var installs = Path.TrimEndingDirectorySeparator(Path.GetFullPath(userMeshes)) + "-players";

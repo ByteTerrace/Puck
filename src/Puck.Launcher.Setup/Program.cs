@@ -57,6 +57,8 @@ int Uninstall() {
         return 1;
     }
     if (arguments.Shortcuts) { SetupShortcuts.Remove(installRoot: root, name: name); }
+    // What the install made on this machine goes with it: the next install makes it again.
+    if ((configuration.CachesDirectory is { } caches) && Directory.Exists(path: caches)) { Puck.Confinement.ConfinedDirectory.RemoveTree(path: caches); }
     Console.Out.WriteLine(value: $"setup: {name} is removed from {root}.");
     if (configuration.SavesDirectory is { } saves) { Console.Out.WriteLine(value: $"setup: your characters, worlds and settings are still in {saves}; a new install of the same channel finds them there. Delete that folder to remove them too."); }
     return 0;
