@@ -1,0 +1,334 @@
+using Puck.Formats;
+using Puck.Pir;
+using Binding = Puck.Pir.Binding;
+
+namespace Puck.SpirV;
+
+/// <summary>An entry's interface after lowering: its stage, inputs, outputs, push block and workgroup size.</summary>
+public sealed record EntryInterface(Stage Stage, IReadOnlyList<(Binding Binding, PType Type)> Inputs, IReadOnlyList<(Binding Binding, PType Type)> Outputs, PushBlock? Push, IReadOnlyList<int> LocalSize);
+
+/// <summary>
+/// Lowers one verified PIR stage entry to a structured <see cref="Cfg"/> (spec/pir.md §6): regions become blocks,
+/// region parameters φs, <c>if</c> a selection construct, <c>loop</c> a loop construct whose continue target tests
+/// whether the next index is below the bound and the <c>while</c> holds, and every call is inlined (choice 17; spec/frame.md §2). It refuses what the GPU
+/// subset forbids and the verifier cannot see (<c>PIR11</c>): an integer division or remainder whose divisor is not
+/// a constant it can prove non-zero (and, signed, not -1), a shift by a count not a constant in [0, 31], saturating
+/// integer arithmetic and <c>f16</c>, which v1 does not lower.
+/// </summary>
+sealed class Lowering {
+    readonly Cfg cfg = new();
+    readonly Dictionary<string, Function> functions;
+    readonly Function entry;
+    readonly PushBlock? push;
+    Block current;
+
+    Lowering(Module module, Function entry) {
+        functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
+        this.entry = entry;
+        push = entry.Push is null ? null : module.PushBlocks.Single(p => p.Name == entry.Push);
+        current = cfg.Entry;
+    }
+
+    public static (Cfg Graph, EntryInterface Interface) Lower(Module module, Function entry) {
+        var l = new Lowering(module, entry);
+        var iface = new EntryInterface(entry.Stage,
+            [.. entry.Params.Select((p, i) => (entry.ParamBindings[i]!, p.Type))],
+            [.. entry.Results.Select((t, i) => (entry.ResultBindings[i]!, t))],
+            l.push, [.. entry.LocalSize]);
+        foreach (var t in iface.Inputs.Select(x => x.Type).Concat(iface.Outputs.Select(x => x.Type)).Concat(l.push?.Members.Select(m => m.Type) ?? [])) {
+            l.Subset(t, "an interface or push value");
+            Require.That(t.Kind != Kind.Bool, "PIR11", $"@{entry.Name}: a bool cannot cross a shader interface or sit in a push block (SPIR-V gives bool no size); pass a u32");
+        }
+        var env = new Dictionary<string, Val>(StringComparer.Ordinal);
+        for (var i = 0; i < entry.Params.Count; i++) {
+            var v = l.cfg.NewVal(entry.Params[i].Type);
+            l.current.Body.Add(new LoadInput(v, i));
+            env[entry.Params[i].Name] = v;
+        }
+        var results = l.Body(entry.Body.Body, env, entry);
+        for (var i = 0; i < results.Count; i++) {
+            l.current.Body.Add(new StoreOutput(i, results[i]));
+        }
+        l.current.Exit = new Ret();
+        return (l.cfg, iface);
+    }
+
+    void Subset(PType t, string what) =>
+        Require.That(t.Kind is Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32, "PIR11", $"@{entry.Name}: {what} is {t}; the GPU back end lowers bool, i32, u32 and f32 and their vectors (f16 is a door: it needs the Float16 capability and a device feature)");
+
+    /// <summary>Lowers a region's instructions in <see cref="current"/>; returns the values its terminator gives.</summary>
+    List<Val> Body(Seq<Instr> body, Dictionary<string, Val> env, Function f) {
+        foreach (var instr in body) {
+            foreach (var d in instr.Defines) {
+                Subset(d.Type, d.ToString());
+            }
+            switch (instr) {
+                case Pir.Return r:
+                    return [.. r.Values.Select(v => env[v.Name])];
+                case Yield y:
+                    return [.. y.Values.Select(v => env[v.Name])];
+                case Next n:
+                    return [.. n.Values.Select(v => env[v.Name]), .. n.While is null ? [] : new[] { env[n.While.Name] }];
+                default:
+                    Instruction(instr, env, f);
+                    break;
+            }
+        }
+        throw new BackEndDefect($"@{f.Name}: a region ended without its terminator; the verifier should have refused it");
+    }
+
+    Val Emit(PType type, ushort op, params Val[] args) {
+        var v = cfg.NewVal(type);
+        current.Body.Add(new Compute(v, op, args, []));
+        return v;
+    }
+
+    Val Ext(PType type, uint instruction, params Val[] args) {
+        var v = cfg.NewVal(type);
+        current.Body.Add(new Glsl(v, instruction, args));
+        return v;
+    }
+
+    /// <summary>A vector of <paramref name="lanes"/> copies of a scalar: a constant composite when it is constant.</summary>
+    Val Splat(Val s, int lanes) {
+        var t = PType.Vec(s.Type.Kind, lanes);
+        if (s.IsConstant) {
+            return cfg.Constant(t, [.. Enumerable.Repeat(s.Lanes![0], lanes)]);
+        }
+        var v = cfg.NewVal(t);
+        current.Body.Add(new Compute(v, Ops.CompositeConstruct, [.. Enumerable.Repeat(s, lanes)], []));
+        return v;
+    }
+
+    (Val, Val) Broadcast(Val a, Val b) =>
+        a.Type.IsVector && !b.Type.IsVector ? (a, Splat(b, a.Type.Lanes))
+        : b.Type.IsVector && !a.Type.IsVector ? (Splat(a, b.Type.Lanes), b)
+        : (a, b);
+
+    static uint Lane32(ulong bits) => (uint)bits;
+
+    void Instruction(Instr instr, Dictionary<string, Val> env, Function f) {
+        Val Get(Value v) => env[v.Name];
+        string where = $"@{f.Name}";
+        switch (instr) {
+            case Const c:
+                env[c.Result.Name] = cfg.Constant(c.Result.Type, [.. c.Lanes.Select(b => c.Result.Type.Kind == Kind.Bool ? (b != 0 ? 1UL : 0UL) : Lane32(b))]);
+                break;
+            case Binary b: {
+                var (x, y) = Broadcast(Get(b.A), Get(b.B));
+                var t = b.Result.Type;
+                var e = t.Element;
+                Require.That(b.Mode != Mode.Sat, "PIR11", $"{where}: {b.Result} = {b.Op.ToString().ToLowerInvariant()}.sat has no GPU lowering in v1; prove the result in range and write it plain, or .wrap");
+                if (b.Op is Arith.Div or Arith.Rem && e.IsInt) {
+                    ProvedDivisor(y, e, b.Op, where, b.Result);
+                }
+                if (b.Op is Arith.Shl or Arith.Shr) {
+                    var ok = y.IsConstant && y.Lanes!.All(l => l < 32);
+                    Require.That(ok, "PIR11", $"{where}: {b.Result} shifts by {b.B}, which is not a constant count in [0, 31]; a shift by 32 or more is undefined in SPIR-V, so shift by a constant or mask the count first");
+                }
+                env[b.Result.Name] = b.Op switch {
+                    Arith.Add => Emit(t, e.IsFloat ? Ops.FAdd : Ops.IAdd, x, y),
+                    Arith.Sub => Emit(t, e.IsFloat ? Ops.FSub : Ops.ISub, x, y),
+                    Arith.Mul => Emit(t, e.IsFloat ? Ops.FMul : Ops.IMul, x, y),
+                    Arith.Div => Emit(t, e.IsFloat ? Ops.FDiv : e.IsSigned ? Ops.SDiv : Ops.UDiv, x, y),
+                    Arith.Rem => Emit(t, Ops.UMod, x, y),
+                    Arith.Min => Ext(t, e.IsFloat ? Glsl450.FMin : e.IsSigned ? Glsl450.SMin : Glsl450.UMin, x, y),
+                    Arith.Max => Ext(t, e.IsFloat ? Glsl450.FMax : e.IsSigned ? Glsl450.SMax : Glsl450.UMax, x, y),
+                    Arith.And => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalAnd : Ops.BitwiseAnd, x, y),
+                    Arith.Or => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalOr : Ops.BitwiseOr, x, y),
+                    Arith.Xor => Emit(t, e.Kind == Kind.Bool ? Ops.LogicalNotEqual : Ops.BitwiseXor, x, y),
+                    Arith.Shl => Emit(t, Ops.ShiftLeftLogical, x, y),
+                    Arith.Shr => Emit(t, e.IsSigned ? Ops.ShiftRightArithmetic : Ops.ShiftRightLogical, x, y),
+                    _ => throw new BackEndDefect($"{where}: no lowering for {b.Op}"),
+                };
+                break;
+            }
+            case Unary u: {
+                var a = Get(u.A);
+                var e = u.A.Type.Element;
+                env[u.Result.Name] = u.Op switch {
+                    UnaryOp.Neg => Emit(u.Result.Type, e.IsFloat ? Ops.FNegate : Ops.SNegate, a),
+                    UnaryOp.Abs => Ext(u.Result.Type, e.IsFloat ? Glsl450.FAbs : Glsl450.SAbs, a),
+                    UnaryOp.Not => Emit(u.Result.Type, e.Kind == Kind.Bool ? Ops.LogicalNot : Ops.Not, a),
+                    _ => throw new BackEndDefect($"{where}: no lowering for {u.Op}"),
+                };
+                break;
+            }
+            case Compare c: {
+                var t = c.A.Type;
+                var op = t.Kind == Kind.Bool
+                    ? c.Op switch { Cmp.Eq => Ops.LogicalEqual, Cmp.Ne => Ops.LogicalNotEqual, _ => (ushort)0 }
+                    : t.IsFloat
+                    ? c.Op switch { Cmp.Eq => Ops.FOrdEqual, Cmp.Ne => Ops.FUnordNotEqual, Cmp.Lt => Ops.FOrdLessThan, Cmp.Le => Ops.FOrdLessThanEqual, Cmp.Gt => Ops.FOrdGreaterThan, _ => Ops.FOrdGreaterThanEqual }
+                    : t.IsSigned
+                    ? c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.SLessThan, Cmp.Le => Ops.SLessThanEqual, Cmp.Gt => Ops.SGreaterThan, _ => Ops.SGreaterThanEqual }
+                    : c.Op switch { Cmp.Eq => Ops.IEqual, Cmp.Ne => Ops.INotEqual, Cmp.Lt => Ops.ULessThan, Cmp.Le => Ops.ULessThanEqual, Cmp.Gt => Ops.UGreaterThan, _ => Ops.UGreaterThanEqual };
+                Require.That(op != 0, "PIR11", $"{where}: {c.Result} orders two bools; bools compare by eq and ne only");
+                env[c.Result.Name] = Emit(PType.Bool, op, Get(c.A), Get(c.B));
+                break;
+            }
+            case Pir.Select s:
+                env[s.Result.Name] = Emit(s.Result.Type, Ops.Select, Get(s.Cond), Get(s.A), Get(s.B));
+                break;
+            case Clamp c: {
+                var e = c.X.Type.Element;
+                env[c.Result.Name] = Ext(c.Result.Type, e.IsFloat ? Glsl450.FClamp : e.IsSigned ? Glsl450.SClamp : Glsl450.UClamp, Get(c.X), Get(c.Lo), Get(c.Hi));
+                break;
+            }
+            case Conversion c:
+                env[c.Result.Name] = Convert(c, Get(c.A), where);
+                break;
+            case Construct c:
+                env[c.Result.Name] = Emit(c.Result.Type, Ops.CompositeConstruct, [.. c.Parts.Select(Get)]);
+                break;
+            case Extract x: {
+                var v = cfg.NewVal(x.Result.Type);
+                current.Body.Add(new Compute(v, Ops.CompositeExtract, [Get(x.Vector)], [(uint)x.Lane]));
+                env[x.Result.Name] = v;
+                break;
+            }
+            case Insert x: {
+                var v = cfg.NewVal(x.Result.Type);
+                current.Body.Add(new Compute(v, Ops.CompositeInsert, [Get(x.Part), Get(x.Vector)], [(uint)x.Lane]));
+                env[x.Result.Name] = v;
+                break;
+            }
+            case PushLoad p: {
+                var member = push!.Members.Select((m, i) => (m, i)).Single(x => x.m.Name == p.Member).i;
+                var v = cfg.NewVal(p.Result.Type);
+                current.Body.Add(new LoadPush(v, member));
+                env[p.Result.Name] = v;
+                break;
+            }
+            case Call c: {
+                // inlined: the callee's body runs here with its parameters bound to the arguments
+                var g = functions[c.Callee];
+                var inner = new Dictionary<string, Val>(StringComparer.Ordinal);
+                for (var i = 0; i < g.Params.Count; i++) {
+                    inner[g.Params[i].Name] = Get(c.Args[i]);
+                }
+                var results = Body(g.Body.Body, inner, g);
+                for (var i = 0; i < c.Results.Count; i++) {
+                    env[c.Results[i].Name] = results[i];
+                }
+                break;
+            }
+            case If i:
+                LowerIf(i, env, f);
+                break;
+            case Loop l:
+                LowerLoop(l, env, f);
+                break;
+            default:
+                throw new Refusal("PIR11", $"{where}: {instr.GetType().Name.ToLowerInvariant()} has no GPU lowering; gpu code has no CPU memory");
+        }
+    }
+
+    void ProvedDivisor(Val y, PType e, Arith op, string where, Value result) {
+        var proved = y.IsConstant && y.Lanes!.All(l => (uint)l != 0 && !(e.IsSigned && (uint)l == uint.MaxValue));
+        Require.That(proved, "PIR11", $"{where}: {result} = {op.ToString().ToLowerInvariant()} by a divisor the GPU back end cannot prove {(e.IsSigned ? "non-zero and not -1" : "non-zero")}; PIR carries that proof only as a constant divisor yet, so divide by a constant or select a safe divisor first");
+    }
+
+    Val Convert(Conversion c, Val a, string where) {
+        var from = c.A.Type.Element;
+        var to = c.Result.Type.Element;
+        var t = c.Result.Type;
+        switch (c.Op) {
+            case ConvertOp.Convert when from.IsInt && to.IsFloat:
+                return Emit(t, from.IsSigned ? Ops.ConvertSToF : Ops.ConvertUToF, a);
+            case ConvertOp.Wrap when from.IsInt && to.IsInt:
+                return Emit(t, Ops.Bitcast, a);
+            case ConvertOp.Narrow when from.Kind == Kind.I32 && to.Kind == Kind.U32: {
+                var zero = cfg.Constant(c.A.Type, [.. Enumerable.Repeat(0UL, t.Lanes)]);
+                return Emit(t, Ops.Bitcast, Ext(c.A.Type, Glsl450.SMax, a, zero));
+            }
+            case ConvertOp.Narrow when from.Kind == Kind.U32 && to.Kind == Kind.I32: {
+                var max = cfg.Constant(c.A.Type, [.. Enumerable.Repeat((ulong)int.MaxValue, t.Lanes)]);
+                return Emit(t, Ops.Bitcast, Ext(c.A.Type, Glsl450.UMin, a, max));
+            }
+            default:
+                throw new Refusal("PIR11", $"{where}: {c.Op.ToString().ToLowerInvariant()} {c.A.Type} to {c.Result.Type} has no GPU lowering in v1");
+        }
+    }
+
+    void LowerIf(If i, Dictionary<string, Val> env, Function f) {
+        var header = current;
+        var then = cfg.NewBlock();
+        var otherwise = i.Else is null ? null : cfg.NewBlock();
+        var merge = cfg.NewBlock();
+        header.Merge = new SelectionMerge(merge);
+        header.Exit = new Branch(env[i.Cond.Name], then, otherwise ?? merge);
+        current = then;
+        var a = Body(i.Then.Body, env, f);
+        var thenEnd = current;
+        thenEnd.Exit = new Jump(merge);
+        List<Val> b = [];
+        var elseEnd = header;
+        if (i.Else is not null) {
+            current = otherwise!;
+            b = Body(i.Else.Body, env, f);
+            elseEnd = current;
+            elseEnd.Exit = new Jump(merge);
+        }
+        current = merge;
+        for (var k = 0; k < i.Results.Count; k++) {
+            var phi = new Phi(cfg.NewVal(i.Results[k].Type));
+            phi.Incoming.Add((a[k], thenEnd));
+            phi.Incoming.Add((b[k], elseEnd));
+            merge.Phis.Add(phi);
+            env[i.Results[k].Name] = phi.Result;
+        }
+    }
+
+    void LowerLoop(Loop l, Dictionary<string, Val> env, Function f) {
+        var pre = current;
+        var header = cfg.NewBlock();
+        var body = cfg.NewBlock();
+        var cont = cfg.NewBlock();
+        var merge = cfg.NewBlock();
+        pre.Exit = new Jump(header);
+        header.Merge = new LoopMerge(merge, cont);
+        header.Exit = new Jump(body);
+        // the iteration index (always kept: it enforces the bound) and the carried values
+        var index = new Phi(cfg.NewVal(PType.U32));
+        header.Phis.Add(index);
+        var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
+        var phis = carried.Select(p => new Phi(cfg.NewVal(p.Type))).ToList();
+        header.Phis.AddRange(phis);
+        if (l.Index) {
+            env[l.Body.Params[0].Name] = index.Result;
+        }
+        for (var k = 0; k < carried.Count; k++) {
+            env[carried[k].Name] = phis[k].Result;
+        }
+        current = body;
+        var next = Body(l.Body.Body, env, f);
+        var bodyEnd = current;
+        bodyEnd.Exit = new Jump(cont);
+        var values = next.Take(carried.Count).ToList();
+        var more = next.Count > carried.Count ? next[^1] : null;
+        // continue target: i + 1 < bound (&& while)
+        current = cont;
+        var one = cfg.Constant(PType.U32, [1]);
+        var bound = cfg.Constant(PType.U32, [(ulong)l.Bound]);
+        var i1 = Emit(PType.U32, Ops.IAdd, index.Result, one);
+        var inBound = Emit(PType.Bool, Ops.ULessThan, i1, bound);
+        var go = more is null ? inBound : Emit(PType.Bool, Ops.LogicalAnd, inBound, more);
+        cont.Exit = new Branch(go, header, merge);
+        index.Incoming.Add((cfg.Constant(PType.U32, [0]), pre));
+        index.Incoming.Add((i1, cont));
+        for (var k = 0; k < carried.Count; k++) {
+            phis[k].Incoming.Add((env[l.Inits[k].Name], pre));
+            phis[k].Incoming.Add((values[k], cont));
+        }
+        current = merge;
+        for (var k = 0; k < l.Results.Count; k++) {
+            env[l.Results[k].Name] = values[k];
+        }
+    }
+}
+
+/// <summary>GLSL.std.450's instruction numbers (Khronos, GLSL.std.450 rev. 9, table 1).</summary>
+public static class Glsl450 {
+    public const uint FAbs = 4, SAbs = 5, FMin = 37, UMin = 38, SMin = 39, FMax = 40, UMax = 41, SMax = 42, FClamp = 43, UClamp = 44, SClamp = 45;
+}
