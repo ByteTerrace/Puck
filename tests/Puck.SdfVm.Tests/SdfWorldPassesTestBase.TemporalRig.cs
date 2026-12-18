@@ -25,6 +25,7 @@ public abstract partial class SdfWorldPassesTestBase {
         // The most uploads one shadow redraw is spread over (SdfMeshOcclusion.MaxSlices), which bounds a first redraw.
         private const int MostShadowShares = 256;
         private readonly UploadModelGpu m_gpu;
+        private readonly SdfWorldResidency m_first;
 
         private readonly FrameContext m_context;
         private readonly TaintingFeed? m_feed;
@@ -57,7 +58,8 @@ public abstract partial class SdfWorldPassesTestBase {
                 frame = frame with { Views = [.. Enumerable.Repeat(element: frame.Views[0], count: views)] };
                 sky?.Invoke(obj: frame.Sky);
                 m_sourceFrame = frame;
-                Selected = Residency(name: "first");
+                m_first = Residency(name: "first");
+                Selected = m_first;
                 Second = (secondResidency ? Residency(name: "second") : null);
                 Passes = new SdfWorldPasses(resolve: _ => new SdfWorldView(Residency: Selected, View: ViewIndex));
                 var packages = new RenderGraphPackageRecorders(regionCopy: pipelines.RegionCopy);
@@ -236,7 +238,7 @@ public abstract partial class SdfWorldPassesTestBase {
             Runtime?.Dispose();
             m_feed?.Dispose();
             m_environment?.Dispose();
-            Selected?.Dispose();
+            m_first?.Dispose();
             Second?.Dispose();
             // A released residency's tables wait in the device's retirement until the host's teardown drains it, as the
             // windowed host's does.
