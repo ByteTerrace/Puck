@@ -24,12 +24,16 @@ public sealed class CompiledWorldCache {
     /// <param name="chunks">The derivations a compiled world stores, or <see langword="null"/> for
     /// <see cref="CompiledWorldChunks.Standard"/>.</param>
     /// <exception cref="ArgumentException"><paramref name="directory"/> is empty or white space.</exception>
-    public CompiledWorldCache(string directory, CompiledWorldChunks? chunks = null) {
+    /// <param name="trust">The host's engine location and folder policy. Defaults to this process.</param>
+    public CompiledWorldCache(string directory, CompiledWorldChunks? chunks = null, WorldFolderTrust? trust = null) {
+        Trust = trust ?? WorldFolderTrust.Process;
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: directory);
 
         Chunks = (chunks ?? CompiledWorldChunks.Standard);
         Directory = Path.GetFullPath(path: directory);
     }
+
+    internal WorldFolderTrust Trust { get; }
 
     /// <summary>Gets the derivations a compiled world stores.</summary>
     public CompiledWorldChunks Chunks { get; }
@@ -96,7 +100,7 @@ public sealed record CompiledWorldResolution(string? LoadedFrom, IReadOnlyList<C
 /// <summary>One boot's use of a <see cref="CompiledWorldCache"/>: resolves the drawn definition for a document from
 /// the compiled world that holds for it, deriving what does not hold, and records what happened in
 /// <see cref="Resolution"/>.</summary>
-public sealed class CompiledWorldRequest {
+public sealed partial class CompiledWorldRequest {
     internal WorldDrawSampler? DrawKeys { get; set; }
     private readonly CompiledWorldCache m_cache;
 

@@ -305,6 +305,20 @@ public static partial class WorldDefinitionLoader {
         admission = null;
         contentHash = string.Empty;
         try {
+            if (documents is null && catalog is not null && catalog.CompositionFingerprint == catalogFingerprint &&
+                compiled?.ReadRelease(path, instanceIdentity, catalogFingerprint, keys) is { } release) {
+                var directory = WorldDocumentPaths.DirectoryOf(path);
+                if (!TrySettleBootValues(release.Drawn, directory, shown, out var prepared, out reason, overrides)) { return false; }
+                var changes = overrides is null ? WorldDocumentInputs.None :
+                    WorldDocumentInputs.Changed(WorldStateSettlement.SettleBeforeAdmission(release.Drawn), prepared!);
+                var plan = WorldDefinitionValidator.PlanRelease(release.Passed, changes);
+                if (!WorldDefinitionValidator.TryAdmitCore(prepared!, catalog, neighbours, proveNeighbours, out admission, out var refusal, plan)) {
+                    reason = $"{shown} document validation refused: {refusal}";
+                    return false;
+                }
+                admission.SourceContentHash = contentHash = release.ContentPin;
+                return true;
+            }
             var source = new WorldEditSource(instanceIdentity);
             if (!WorldDefinitionFileSource.TryLoadParsed(source: source, catalog: catalog, catalogFingerprint: catalogFingerprint, contentHash: out var parsedHash,
                     definition: out var parsed, displayName: displayName, documents: documents, path: path, reason: out reason) ||
