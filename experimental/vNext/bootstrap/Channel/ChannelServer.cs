@@ -162,13 +162,7 @@ public sealed partial class ChannelServer(Store store, Digest root, Func<ulong> 
         }
         await publishing.WaitAsync(stop.Token);
         try {
-            Manifest m;
-            try {
-                m = Manifest.Parse(Encoding.Latin1.GetString(body));
-            } catch (Refusal r) {
-                await Text(c, 422, r.Message);
-                return true;
-            }
+            var m = Manifest.Parse(Encoding.Latin1.GetString(body));
             if (m.Channel != channel) {
                 await Text(c, 422, $"the manifest is for channel {m.Channel}, not {channel}; PUT it to /c/{m.Channel}/head");
                 return true;
@@ -206,16 +200,15 @@ public sealed partial class ChannelServer(Store store, Digest root, Func<ulong> 
                     return true;
                 }
             }
-            try {
-                Signatures.Verify(m, Certificate.Parse(Encoding.Latin1.GetString(store.Read(m.Signer)!)), root, now());
-            } catch (Refusal r) {
-                await Text(c, 422, r.Message);
-                return true;
-            }
+            Signatures.Verify(m, Certificate.Parse(Encoding.Latin1.GetString(store.Read(m.Signer)!)), root, now());
             await store.PutAsync(body, stop.Token);
             store.WriteRecord($"heads/{channel}", Ascii($"{m.Name}\n"), replace: true);
             SignalOf(heads, channel).Fire();
             await Reply(c, current is null ? 201 : 200, [("ETag", Tag(m.Name))]);  // a first head is created (RFC 9110 §9.3.4)
+            return true;
+        } catch (Refusal r) when (r.Code.StartsWith("REL", StringComparison.Ordinal)) {
+            // Parsing, the parent walk (REL15/REL16) and signature checks all refuse the submitted manifest.
+            await Text(c, 422, r.Message);
             return true;
         } finally {
             publishing.Release();
