@@ -1,0 +1,6 @@
+# An archive of HEAD:experimental/vNext does not inherit the checkout's root attributes.
+# Preserve compiler inputs and byte-exact signing examples even with core.autocrlf=true.
+*.cs text eol=lf
+*.pir text eol=lf
+*.puck text eol=lf
+spec/vectors/** text eol=lf

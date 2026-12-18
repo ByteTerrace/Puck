@@ -9,8 +9,15 @@ namespace Puck.Laws;
 /// on Windows through a Win64 → Puck thunk and on Linux directly (the Puck ABI is System V's registers).
 /// </summary>
 public static unsafe partial class ImageRunLaws {
+    static void RequireHost() {
+        if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !(OperatingSystem.IsWindows() || OperatingSystem.IsLinux())) {
+            throw new LawFailure("not run: the fixture images require x86-64 Windows or Linux");
+        }
+    }
+
     [Law("image/run-answer-caller")]
     public static void AnswerCaller() {
+        RequireHost();
         using var answer = Mapped.Map(Images.Answer, []);
         using var caller = Mapped.Map(Images.Caller, [answer.Base + (nint)Images.Answer.Exports[0].Offset]);
         Assert.Equal(42u, Call0(answer.Base), "answer()");
@@ -19,6 +26,7 @@ public static unsafe partial class ImageRunLaws {
 
     [Law("image/run-hello")]
     public static void Hello() {
+        RequireHost();
         // host.log, as a Puck-ABI function: store (rdi, rsi) into a cell and return.
         using var cell = Mapped.Data(64);
         var log = new List<byte> { 0x48, 0xB8 };

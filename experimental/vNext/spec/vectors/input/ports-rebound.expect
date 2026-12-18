@@ -1,0 +1,9 @@
+meaning: changing the source resets its floor before delivery
+expect: accept
+sha256: 198eab2a2ee1a271fd8a834f8eb5f4b3ced318a02830d76582f64c9dcaed55c2
+in.plan: ports
+in.port-state: 0:3:0 1:2:6
+in.peer: 1e9c5a3e957836241d5895cd3fb9575ae0a053851051d972bd9b2e773c182d9e
+tick: 9
+switch: none
+records: routes 1 commands 1 samples 1 events 1 acks 1

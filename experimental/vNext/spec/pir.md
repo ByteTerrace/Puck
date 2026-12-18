@@ -40,6 +40,28 @@ A value's layout in memory is `spec/layout.md`'s; `load` and `store` read and wr
 
 ## 3. Instructions and the text form
 
+Start with `module name` (no braces). Write push blocks and functions at top level. Offsets precede member names,
+in bytes, with no separators between members. Every function has parenthesized parameter and result lists, even
+when empty, followed by `effect`, then an optional `stage`, then an optional `push`. Parameters are named, results
+are positional. Bindings follow their types. A compute stage takes `local(x, y, z)` immediately after `compute`.
+
+```text
+module paint
+
+push draw size 16 {
+  0 color: vec4<f32>
+}
+
+fn @tick(%self: ptr, %env: ptr) -> () effect sim {
+  return
+}
+
+fn @paint() -> (vec4<f32> @location(0)) effect gpu stage fragment push draw {
+  %rgba = push draw.color : vec4<f32>
+  return %rgba
+}
+```
+
 One instruction per line; values are `%name`, functions `@name`; `#` starts a comment to the end of the line. The
 printer writes two spaces per region depth, one blank line between items, and no comments; the parser accepts any
 whitespace. Literals: integers in decimal; `fixed` and `fixed32` as decimals rounded to nearest, ties to even
@@ -62,7 +84,7 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 | `%x = load T, %p + 16` / `store %x, %p + 16` / `%q = offset %p + 24` | `Load` / `Store` / `Offset` | CPU memory at a constant byte offset |
 | `%x = push block.member : T` | `PushLoad` | a member of the entry's push block |
 | `%r = call @f(%a) -> (T)` | `Call` | a call; the GPU back end inlines every call (spec/frame.md §2) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | the results are the taken arm's yields: the merge |
+| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | `%c` must be a scalar `bool`. The results are the taken arm's yields |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | `Loop` | §3.1 |
 | `yield`, `next`, `return` | terminators | end a region |
 
@@ -145,14 +167,14 @@ A foreign external is callable from `node` only; a Puck external carries its exp
 | `PIR01` | the text parses (the parser's refusal, with line and column) |
 | `PIR02` | each value is defined once in its function |
 | `PIR03` | each use is reached by its definition: earlier in its region or an enclosing one |
-| `PIR04` | operand and result types fit each instruction |
+| `PIR04` | operand and result types fit each instruction. Each use has the type of its definition, including in directly constructed records |
 | `PIR05` | each region ends in its one terminator of the right kind, and nothing follows it |
 | `PIR06` | `yield`, `next`, `return` and calls give the right number and types of values |
 | `PIR07` | every loop has a static bound, between 1 and 2^32 − 1 |
 | `PIR08` | the effect allows each type and memory access, and a `sim` function calls no `pure` function that uses floats |
 | `PIR09` | calls name a defined, non-entry function of an effect the caller's allows (§4's table), and nothing recurses |
 | `PIR10` | stage entries: effect `gpu`, every parameter and result bound as §5 allows, the push block declared and read by its members' names and types, its offsets those of the gpu layout rule |
-| `PIR11` | the GPU subset: no signed `rem`, no type outside it |
+| `PIR11` | the GPU subset, including every transitively called `pure` helper: no signed `rem`, no type outside it |
 | `PIR12` | names of functions and push blocks are unique in the module |
 | `PIR13` | each divisor, shift count and table index is a constant or proved in range (§3.3) |
 
@@ -172,18 +194,19 @@ A GPU entry is a function of effect `gpu` with a stage. Its parameters are its i
 | `fragment` | `vec4<f32> @frag_coord`, `T @location(n)` | `T @location(n)` (colour attachment n) |
 | `compute local(x, y, z)` | `vec3<u32> @global_id`, `@local_id`, `@group_id` | none |
 
+Each builtin and each location number occurs at most once per direction (`PIR10`). Inputs and outputs may reuse
+the same location number.
+
 A **push block** is declared at module level with each member's offset, which must be the gpu layout rule's (std430,
 spec/layout.md §2), and its size; an entry names the one it reads (`push draw`) and reads members by name. Its
 descriptor is the one the frame program names (spec/frame.md §3), so the CPU writes the same offsets the shader reads.
 
 ## 6. Lowering to SPIR-V or to Shokado IR
 
-P2 lowers the GPU subset either directly to SPIR-V 1.6 or to Shokado IR (https://shokado.org/,
-https://github.com/shokado/shokado, MIT, alpha 0.1.1, under evaluation as the GPU back end), whose SPIR-V generator then
-emits the blob; either way `spirv-val` gates it (spec/frame.md §2), and nothing of Shokado runs on a player's machine,
-only its output. Shokado's IR documentation pages did not render for us; the mapping below is read from its source
-tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h` at
-`main`, 2026-12-18), and what those do not settle is marked open.
+The wire target is SPIR-V 1.6, checked by `spirv-val` (frame.md §2). The [Shokado evaluation](../design/shokado/report.md)
+recommends direct emission for P2. The comparison below uses [Shokado at 6eceee0](https://github.com/shokado/shokado/tree/6eceee0bb121da408050d79a5162bf80756bf925),
+its source tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h`)
+and the builder probe. It introduces no build or runtime dependency.
 
 | PIR | SPIR-V | Shokado IR |
 |---|---|---|
@@ -194,21 +217,29 @@ tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
 | `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` | `select`, `fclamp`/`iclamp`/`uclamp` |
 | `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` | `convert`, `construct`, `extract`, `insert` |
-| `call` | inlined (no `OpFunctionCall` in the output) | `call`, then Shokado's inliner |
+| `call` | inlined (no `OpFunctionCall` in the output) | inline in PIR before lowering. Shokado's inliner can decline a call |
 | entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` | a stage entry (`Vertex`, `Fragment`, `Compute`) with bound inputs and outputs; builtins `position` and friends (`ir_builtin.inl`) |
 | push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member | an immediate (`SKDIRImmediate {offset, type}`; Bento's `[[immediate]]`), layout `Std430` |
 
-Open, settled by P2's evaluation of Shokado (build the slice's two shaders from `fixtures/shape.pir` through Shokado's
-builder, then `spirv-val` and run them on RADV and the 2060): whether Shokado's input builtins include
-`vertex_index`, `instance_index` and `frag_coord` under those names (its builtin table shows outputs only); whether its
-builder accepts a client's structured SSA as PIR gives it or wants φs placed by its own `mem2reg`; whether its SPIR-V
-generator emits no `OpFunctionCall` and no `OpSRem`; and which SPIR-V version it emits for Vulkan 1.3.
+The [builder probe](../design/shokado/bridge.c) binds vertex index through `SKD_IR_CONTEXT_VERTEXID` and
+global invocation ID through `SKD_IR_CONTEXT_DISPATCHTHREADID`. Its three optimized fixtures have version word
+`0x00010600` at byte 4. The evaluation describes explicit PHI placement. It does not establish that every lowering
+emits legal code. P2 checks the emitted words for calls and signed remainder, validates the two stages, then runs
+them on RADV and the 2060. A future second shader target would reopen the comparison, including `instance_index`
+and `frag_coord` tests.
 
 ## 7. Fixtures
 
+The fixture tick takes `(%self: ptr, %env: ptr) -> () effect sim`. Load the pad pointer at `%env + 24`
+(`TickEnv.read[0]`, abi.md §1), then its two `snorm16` lanes at offset 0. Convert both to `fixed`.
+Load and store `pos` and `vel` as `vec2<fixed>` at offsets 0 and 16 of `%self`. Use drag 0.9 and accel 0.004.
+The draw block has size 32 with `0 at: vec2<f32>`, `8 size: f32`, `16 color: vec4<f32>`.
+The fragment entry returns the colour at location 0. See also `design/probes-spec/hand.pir` (law `probe/pir-hand`).
+
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
-clamp(pos + vel, −1, 1)`, reading the seat through `TickEnv.read[0]`), `@draw_vertex` and `@draw_fragment` with the
-push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with merged results inside a counted loop, proved facts,
+clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
+push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with
+merged results inside a counted loop, proved facts,
 an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 

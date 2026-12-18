@@ -1,0 +1,3 @@
+meaning: a byte outside the report alphabet
+defect: 0xff in the reason
+expect: refuse INP12

@@ -42,14 +42,19 @@ public static class Verifier {
             new FunctionCheck(f, functions, pushes, externals, symbols, tables).Run();
         }
         Acyclic(m, functions);
-        // A pure function that uses floats may not be called from sim code (spec/pir.md §4, effects).
-        foreach (var f in m.Functions.Where(f => f.Effect == Effect.Sim)) {
-            foreach (var callee in Calls(f.Body)) {
-                if (functions.TryGetValue(callee, out var g) && g.Effect == Effect.Pure && UsesFloat(g, functions)) {
-                    throw new Refusal("PIR08", $"@{f.Name} (sim) calls @{g.Name}, a pure function that uses floats; simulation must give the same bits on every machine, so compute in fixed point or move the call into present code");
-                }
+        // Pure helpers still have to be legal at each inlining site. Check once per target
+        // effect even when many paths through the call graph reach the same helper.
+        var seen = new HashSet<(string, Effect)>();
+        void CheckHelpers(Function caller, Effect effect) {
+            foreach (var name in Calls(caller.Body)) {
+                // Another module's export was checked there, against the effect its interface states.
+                if (!functions.TryGetValue(name, out var helper) || helper.Effect != Effect.Pure || !seen.Add((name, effect))) continue;
+                new FunctionCheck(helper with { Effect = effect }, functions, pushes, externals, symbols, tables).Run();
+                CheckHelpers(helper, effect);
             }
         }
+        foreach (var f in m.Functions.Where(f => f.Effect is Effect.Sim or Effect.Gpu))
+            CheckHelpers(f, f.Effect);
     }
 
     static void CheckPushLayout(PushBlock p) {
@@ -91,11 +96,6 @@ public static class Verifier {
         }
     }
 
-    static bool UsesFloat(Function f, Dictionary<string, Function> all) {
-        static bool In(Region r) => r.Params.Any(p => p.Type.IsFloat) || r.Body.Any(i => i.Defines.Any(v => v.Type.IsFloat) || i.Regions.Any(In));
-        return f.Results.Any(t => t.IsFloat) || In(f.Body) || Calls(f.Body).Any(c => all.TryGetValue(c, out var g) && g != f && UsesFloat(g, all));
-    }
-
     static void Acyclic(Module m, Dictionary<string, Function> functions) {
         var state = new Dictionary<string, int>(StringComparer.Ordinal);
         void Visit(string name, List<string> path) {
@@ -121,7 +121,7 @@ public static class Verifier {
     }
 
     sealed class FunctionCheck(Function f, Dictionary<string, Function> functions, Dictionary<string, PushBlock> pushes, Dictionary<string, External> externals, Dictionary<string, PType?> symbols, Dictionary<string, Table> tables) {
-        readonly HashSet<string> names = new(StringComparer.Ordinal);
+        readonly Dictionary<string, PType> names = new(StringComparer.Ordinal);
         readonly List<HashSet<string>> scopes = [];
         /// <summary>What is proved of a value (spec/pir.md §3.3): a constant's own lanes, or a prove's range.</summary>
         readonly Dictionary<string, (Int128 Low, Int128 High, bool NotZero)> facts = new(StringComparer.Ordinal);
@@ -155,8 +155,11 @@ public static class Verifier {
             }
             Require.That(f.Stage == Stage.Compute ? f.LocalSize.Count == 3 && f.LocalSize.All(n => n >= 1) : f.LocalSize.Count == 0, "PIR10", $"{Where}: a compute entry declares local(x, y, z), each at least 1, and only a compute entry does");
             var locations = new HashSet<int>();
+            var builtins = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < f.Params.Count; i++) {
                 var b = f.ParamBindings[i]!;
+                Require.That(b.Builtin == "location" || builtins.Add(b.Builtin), "PIR10",
+                    $"{Where}: @{b.Builtin} is bound twice; bind it once and reuse the parameter");
                 var t = f.Params[i].Type;
                 var ok = (f.Stage, b.Builtin) switch {
                     (Stage.Vertex, "vertex_index" or "instance_index") => t == PType.I32,
@@ -197,13 +200,14 @@ public static class Verifier {
         }
 
         void Define(Value v) {
-            Require.That(names.Add(v.Name), "PIR02", $"{Where}: {v} is defined twice; SSA values are defined once per function, so rename one");
+            Require.That(names.TryAdd(v.Name, v.Type), "PIR02", $"{Where}: {v} is defined twice; SSA values are defined once per function, so rename one");
             scopes[^1].Add(v.Name);
             TypeAllowed(v.Type, v.ToString());
         }
 
         void Use(Value v) {
             Require.That(scopes.Any(s => s.Contains(v.Name)), "PIR03", $"{Where}: {v} is used where no definition reaches it (undefined, defined later, or inside another region); define it before this use in this region or an enclosing one");
+            Require.That(names[v.Name] == v.Type, "PIR04", $"{Where}: {v} is defined as {names[v.Name]} but used as {v.Type}; use its declared type or insert a conversion");
         }
 
         /// <summary>Checks a region whose terminator must be of <paramref name="kind"/>; returns the terminator.</summary>
@@ -231,6 +235,7 @@ public static class Verifier {
             Facts(instr);
             switch (instr) {
                 case If i: {
+                    Require.That(i.Cond.Type == PType.Bool, "PIR04", $"{Where}: if needs a bool condition; compare {i.Cond} with a value first");
                     Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"{Where}: an if with results needs an else region that yields them; add 'else {{ yield ... }}'");
                     foreach (var r in i.Regions) {
                         scopes.Add([]);
@@ -379,15 +384,18 @@ public static class Verifier {
                     break;
                 }
                 case Unary u:
+                    Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
                     Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");
                     break;
                 case Compare c:
+                    Is(c.Result.Type == PType.Bool, "must return bool");
                     Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"compares {c.A.Type} with {c.B.Type}; compare two scalars of one type");
                     break;
                 case Select s:
                     Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"needs a bool and two values of one type, not {s.Cond.Type}, {s.A.Type}, {s.B.Type}");
                     break;
                 case Clamp c:
+                    Is(c.Result.Type == c.X.Type, $"must return the clamped type {c.X.Type}");
                     Is(c.X.Type == c.Lo.Type && c.X.Type == c.Hi.Type && c.X.Type.IsNumeric, $"needs three values of one numeric type, not {c.X.Type}, {c.Lo.Type}, {c.Hi.Type}");
                     break;
                 case Conversion c:
@@ -400,9 +408,11 @@ public static class Verifier {
                     Is(c.Result.Type.IsVector && c.Parts.Count == c.Result.Type.Lanes && c.Parts.All(p => p.Type == c.Result.Type.Element), $"builds {c.Result.Type} from {c.Parts.Count} parts of types {string.Join(", ", c.Parts.Select(p => p.Type))}; give one {c.Result.Type.Element} per lane");
                     break;
                 case Extract e:
+                    Is(e.Result.Type == e.Vector.Type.Element, $"must return one {e.Vector.Type.Element} lane");
                     Is(e.Vector.Type.IsVector && e.Lane >= 0 && e.Lane < e.Vector.Type.Lanes, $"lane {e.Lane} of {e.Vector.Type}");
                     break;
                 case Insert x:
+                    Is(x.Result.Type == x.Vector.Type, $"must return the vector type {x.Vector.Type}");
                     Is(x.Vector.Type.IsVector && x.Lane >= 0 && x.Lane < x.Vector.Type.Lanes && x.Part.Type == x.Vector.Type.Element, $"lane {x.Lane} of {x.Vector.Type} with a {x.Part.Type}");
                     break;
                 case Load l:
@@ -412,6 +422,7 @@ public static class Verifier {
                     Is(s.Address.Type == PType.Ptr && s.Offset >= 0, "needs a ptr and a non-negative offset");
                     break;
                 case Offset o:
+                    Is(o.Result.Type == PType.Ptr, "must return ptr");
                     Is(o.Address.Type == PType.Ptr, "needs a ptr");
                     break;
                 case Lookup l:

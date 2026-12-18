@@ -44,6 +44,8 @@ public static partial class VectorFiles {
         yield return Accepted(D, "rich", Slice.Rich.Encode(), "a pool of 3 structs, a handle into it, a stream, an i16 array, a bool defaulting to true, a fixed defaulting to 0.5 renamed from 'velocity', and a retired key", ReadLayout);
         yield return Accepted(D, "slice-shape-renamed", Slice.ShapeRenamed.Encode(), "the shape block after 'position: vec2 = (0, 0) from pos': key position, was [pos] (form A's lineage)", ReadLayout);
         yield return Accepted(D, "slice-shape-spin", Slice.ShapeWithSpin.Encode(), "the layout edit: shape with spin: fixed added, 40 bytes", ReadLayout);
+        yield return Accepted(D, "ports-world", Plans.PortsWorldBlock.Encode(), "plan/ports: seat, arrivals, departures and visitor, with next_seq initially 1", ReadLayout);
+        yield return Accepted(D, "position", Plans.Position.Encode(), "plan/ports: pos exports only the position pair, 16 bytes", ReadLayout);
 
         // slice-shape: header 0..32, type 0 (fixed) 32..36, type 1 (vec2: kind, 3 zeros, u32 element at 40, u32 width) 36..48, type 2 (the struct) from 48.
         var velOffset = OffsetOfFieldOffset(shape, "vel");
