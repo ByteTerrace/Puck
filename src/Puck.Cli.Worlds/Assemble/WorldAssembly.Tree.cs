@@ -154,7 +154,7 @@ public static partial class WorldAssembly {
             return copied;
         }
 
-        var pipelines = WritePipelinePackages(
+        var pipelines = BindWorldsAndWritePipelinePackages(
             directory: directory,
             root: root,
             written: written
@@ -307,7 +307,7 @@ public static partial class WorldAssembly {
     // World's packager loads in place of compiling it. A row naming a package directory ships that package as it
     // stands. A source that is missing, does not fit a package or does not compile fails the run, and a package in the
     // store that no row of this run names is removed.
-    private static int WritePipelinePackages(string root, string directory, Dictionary<string, string> written) {
+    private static int BindWorldsAndWritePipelinePackages(string root, string directory, Dictionary<string, string> written) {
         var store = Path.Combine(
             path1: directory,
             path2: ShaderPackager.StoreDirectoryName
@@ -333,7 +333,7 @@ public static partial class WorldAssembly {
                 definition: out var definition,
                 reason: out var reason
             )) {
-                Console.Error.WriteLine(value: $"error: the compiled world '{CliPaths.ToDisplay(fullPath: compiledWorld)}' of '{CliPaths.ToDisplay(fullPath: owner)}' cannot be read for its pipelines: {reason}");
+                Console.Error.WriteLine(value: $"error: the compiled world '{CliPaths.ToDisplay(fullPath: compiledWorld)}' of '{CliPaths.ToDisplay(fullPath: owner)}' cannot be bound to its shipped documents: {reason}");
 
                 return 2;
             }
@@ -435,7 +435,6 @@ public static partial class WorldAssembly {
 
         return 0;
     }
-    // The drawn definition a compiled world carries in its DEFN chunk: the rows the World runs.
     private static int ShipDocument(string source, string relative, string destination, IReadOnlyDictionary<string, string> carrierOf, Dictionary<string, string> written) {
         var target = Path.GetFullPath(path: destination);
         var name = WorldDocumentName.OfDocumentFile(path: Puck.Abstractions.PuckPaths.Slashed(path: relative));

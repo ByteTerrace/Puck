@@ -43,11 +43,14 @@ public static partial class WorldDefinitionFileSource {
                 return false;
             }
             var composed = image ?? (tree is null ? bytes : Compact(tree, out _));
-            if (header.SourceHash != AssetContentHash.Compute(composed)) {
+            var sourceHash = AssetContentHash.Compute(composed);
+            if (header.SourceHash != sourceHash) {
                 reason = "the shipped documents compose to different bytes than the compiled world's source";
                 return false;
             }
             var writer = new ArrayBufferWriter<byte>();
+            writer.WriteUInt64(sourceHash.Value);
+            writer.WriteUInt64(product.Hash.Value);
             chain ??= [new WorldComposedLink(path, bytes)];
             writer.WriteVarUInt(checked((uint)chain.Count));
             foreach (var link in chain) {
@@ -111,10 +114,12 @@ public sealed partial class CompiledWorldRequest {
             var sidecar = CompiledWorld.Beside(DocumentPath);
             var bytes = release.Read(sidecar);
             if (bytes.IsEmpty || !CompiledWorld.TryDecode(bytes, out var header, out var container, out _) ||
-                header.SourceHash is null || !header.SharesBuild(new(CompiledWorld.EngineBuild, fingerprint, default, instance)) ||
+                header.SourceHash is not { } sourceHash || !header.SharesBuild(new(CompiledWorld.EngineBuild, fingerprint, default, instance)) ||
                 !container.TryFind(CompiledWorldRelease.Code, out var evidence) || evidence.Version != 1) { return null; }
             var directory = WorldDocumentPaths.DirectoryOf(DocumentPath);
             var reader = new CanonicalBinaryReader(evidence.Payload.Span);
+            if (reader.ReadUInt64() != sourceHash.Value ||
+                !container.TryFind(DefinitionChunk.Instance.Code, out var product) || reader.ReadUInt64() != product.Hash.Value) { return null; }
             var count = reader.ReadBoundedInt(65536);
             if (count == 0) { return null; }
             var digests = new byte[count][];

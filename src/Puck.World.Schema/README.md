@@ -2059,6 +2059,22 @@ definition or catalog, even when catalog metadata fingerprints match. Embedded
 checkpoint loads use `DeserializeForAdmission` to carry this proof into construction
 and restoration; a distinct journal base still needs its own validation.
 
+Full validation runs state expansion first. Independent sections and the
+rule compiler can then share the job pool. Each section collects its own
+reads, errors and deferred notices. The caller joins them in table order
+before the document checks that depend on an empty error list. A narrow
+edit can reach just one unit and runs inline.
+
+An assembled PWLD carries an `ADMT` chunk with the source graph's ordered
+digests, reusable member digests and the names of portable validation
+partitions that passed on its settled DEFN. A [verified installation](../../docs/reference/world-folder-trust.md#installed-world-admission)
+reads DEFN directly after checking the graph. This still decodes the compact
+definition. It skips parsing and composing the authored JSON. Private draws
+get fresh validation, and an override reruns the partitions that read
+changed inputs. The document partition always runs, so every admission
+gets its own programs and current host checks. A missing or stale proof
+takes the ordinary file path.
+
 File and composed-byte loaders expose `TryLoadForAdmission` and
 `TryLoadFileForAdmission` to retain the final document's programs through boot, local
 instance construction, and `world.load`/`world.reload` with the replay drive's re-read; the asynchronous entry returns the same receipt to a

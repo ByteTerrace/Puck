@@ -92,8 +92,11 @@ public sealed class WorldFolderTrust {
             return null;
         }
         var version = Path.GetFileName(m_engineDirectory);
+        var registration = InstallRegistration.Process;
+        if (ReferenceEquals(this, Process) && registration?.Version != version) { return null; }
         using var install = InstallTransaction.TryBegin(root);
         if (install?.ReadRecord(version) is not { } record ||
+            (ReferenceEquals(this, Process) && registration?.Root != install.Root.Identity) ||
             (!string.Equals(install.Policy.Current, version, InstallLayout.NameComparison) && !install.IsProven(version, record)) ||
             install.Policy.Refusal(version, record.StateGeneration, [record.PayloadPin]) is not null) {
             return null;

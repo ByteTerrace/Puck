@@ -29,9 +29,13 @@ public sealed class ReleaseAdmissionLawTests {
                 Catalog.CompositionFingerprint, Catalog), reason);
             File.WriteAllBytes(file, bytes);
             Assert.True(WorldDefinitionFileSource.TryBindRelease(Path, Catalog, out _, out reason), reason);
-            if (replace is "build" or "catalog") {
+            if (replace is "build" or "catalog" or "source") {
                 Assert.True(CompiledWorld.TryDecode(File.ReadAllBytes(file), out var header, out var container, out reason), reason);
-                var other = replace == "build" ? header with { EngineBuild = "another" } : header with { CatalogFingerprint = "another" };
+                var other = replace switch {
+                    "build" => header with { EngineBuild = "another" },
+                    "source" => header with { SourceHash = Puck.Assets.AssetContentHash.OfText("other") },
+                    _ => header with { CatalogFingerprint = "another" },
+                };
                 File.WriteAllBytes(file, CompiledWorld.Encode(other, container.Chunks));
             }
             string[] pins = [.. new[] { Path, Basis, file, patch }.Select(static name => "sha256/" + ContentDigest.HexOf(File.ReadAllBytes(name)))];
@@ -93,12 +97,14 @@ public sealed class ReleaseAdmissionLawTests {
     [InlineData("product")]
     [InlineData("build")]
     [InlineData("catalog")]
+    [InlineData("source")]
     [InlineData("unverified")]
     public void OnlyTheInstalledInputsCanReuseEvidence(string changed) {
         using var install = new Installation(changed);
         var boot = Boot(install.Path, install.Cache);
         Assert.DoesNotContain(boot.Resolution.Kept, static code => code.ToString() == "ADMT");
         Assert.Equal(1L, boot.Work.Read(WorldBootWork.Parses));
+        Assert.True(WorldDefinitionLoader.IsFileAdmission(boot.Admission.Definition));
         Assert.Equal(WorldDefinitionValidator.UnitsIn(boot.Admission.Definition), boot.Work.Read(WorldBootWork.Validations));
     }
 
