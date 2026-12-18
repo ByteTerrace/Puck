@@ -33,6 +33,10 @@ For every form × model × task list first errors, attempts to ok, attempts spen
 
 For each additive measure compare **per-model means** of the form totals (total divided by four) on the same scale as the four run values. For each pair report the absolute gap, the two within-form ranges (maximum minus minimum across models) and whether the gap strictly exceeds the larger range. Use only complete comparable measures. Also show the four matched model differences so reversals are visible. A single session per cell does not estimate repeatability. Leave the choice to the lead.
 
+## Frozen materials
+
+Every trial ran on pages, tasks, checker and staging at `0052d199661e800642234836bb2348bd65833508`. Before that revision, leg 2 made three changes. B now carries tags only where Codex's design puts them. A missing B tag's repair is inserted after its name. Staging refuses folders inside a repository. See the [README](README.md#what-the-comparison-holds-constant). These judging rules were unchanged by that commit.
+
 ## Observations
 
-Pending leg 2. No trials have started.
+Pending. No trials have started.
