@@ -1,0 +1,42 @@
+<Project>
+
+    <!--
+        vNext's build, and its firewall. MSBuild imports the nearest Directory.Build.props above a project and stops
+        there, so this file is the top of every vNext project's build: nothing of the repository root's (its
+        analyzers, locked restore, packaging, architecture gate) reaches vNext. Do not import the root's file from
+        here. MSBuild searches for Directory.Build.targets separately; the companion file beside this one stops that
+        second search, and one half alone is a firewall with a door in it (the old Puck's own firewall says the same,
+        experimental/Puck.Post/Directory.Build.props). Directory.Build.rsp, .editorconfig, nuget.config and
+        global.json beside this file stop the four other upward searches.
+    -->
+
+    <PropertyGroup>
+        <VNextRoot>$([MSBuild]::EnsureTrailingSlash('$(MSBuildThisFileDirectory)'))</VNextRoot>
+        <!-- A build that names no configuration is Release. -->
+        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+        <TargetFramework>net11.0</TargetFramework>
+        <LangVersion>latest</LangVersion>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <TreatWarningsAsErrors>true</TreatWarningsAsErrors>
+        <AnalysisLevel>latest</AnalysisLevel>
+        <InvariantGlobalization>true</InvariantGlobalization>
+        <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+        <IsPackable>false</IsPackable>
+        <!-- Deterministic output: the same sources give the same bytes on every machine and in every checkout. The
+             compiler's identity (compiler_id, spec/plan.md) is the SHA-256 of its build, so nothing that varies by
+             commit or path may reach an output: the commit suffix of the informational version and SourceLink's
+             commit-bearing JSON are off, and the checkout path maps to one fixed prefix. -->
+        <Deterministic>true</Deterministic>
+        <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
+        <EnableSourceLink>false</EnableSourceLink>
+        <PathMap>$(VNextRoot)=/vnext/</PathMap>
+        <!-- No NuGet packages at all (Directory.Build.targets refuses any). Restore still runs and finds nothing to
+             fetch; nuget.config beside this file lists no source, so a package could not be fetched even by accident. -->
+        <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
+        <ManagePackageVersionsCentrally>false</ManagePackageVersionsCentrally>
+        <NuGetAudit>false</NuGetAudit>
+        <DisableImplicitLibraryPacksFolder>true</DisableImplicitLibraryPacksFolder>
+    </PropertyGroup>
+
+</Project>

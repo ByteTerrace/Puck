@@ -1,0 +1,5 @@
+# PCG32 streams (spec/arithmetic.md §4).
+#   seed <initstate> <initseq> = <state> <inc>      pcg32_srandom_r's result, in hex
+#   draws <initstate> <initseq> = <hex u32>...      the first draws after seeding
+#   field <world hex> <instance key> <field path> = <state> <inc>   the seed rule for a stream field
+draws 42 54 = a15c02b7 7b47f409 ba1d3330 83d2f293 bfa4784b cbed606e   # the PCG reference demo's first six

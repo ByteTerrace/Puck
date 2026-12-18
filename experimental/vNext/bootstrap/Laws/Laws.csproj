@@ -1,0 +1,16 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The law runner: finds every law in this assembly, runs it, prints one line per law, exits non-zero on any
+         failure. `dotnet run --project experimental/vNext/bootstrap/Laws [-- <filter>]`. -->
+    <PropertyGroup>
+        <OutputType>Exe</OutputType>
+        <RootNamespace>Puck.Laws</RootNamespace>
+        <AssemblyName>Puck.Laws</AssemblyName>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Pir/Pir.csproj" />
+        <ProjectReference Include="../Formats/Formats.csproj" />
+    </ItemGroup>
+
+</Project>

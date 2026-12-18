@@ -1,0 +1,22 @@
+# Refusals (spec/arithmetic.md, "Refusals"): `<op> <type> <operands...> = refuse <CODE>`.
+add fixed -9223372036854775808 0 = refuse FIX01      # MIN is not a fixed value
+mul fixed -9223372036854775808 65536 = refuse FIX01
+neg fixed32 -2147483648 = refuse FIX01
+div fixed 65536 0 = refuse FIX02
+div fixed32 0 0 = refuse FIX02
+div i32 1 0 = refuse FIX02
+rem u8 1 0 = refuse FIX02
+literal fixed 140737488355328 = refuse FIX03          # 2^47 × 2^16 = 2^63 is past MAX
+literal fixed32 32768 = refuse FIX03
+literal fixed -140737488355328 = refuse FIX03
+clamp fixed 0 65536 -65536 = refuse FIX04
+snorm16 -32768 = refuse FIX05
+add i32 2147483647 1 = refuse FIX06                   # a plain add is a proved one: overflow is a compiler defect
+mul u8 16 16 = refuse FIX06
+sub u32 0 1 = refuse FIX06
+div i32 -2147483648 -1 = refuse FIX07
+rem i64 -9223372036854775808 -1 = refuse FIX07
+div i8 -128 -1 = refuse FIX07
+shl i32 1 32 = refuse FIX08
+shr u8 1 8 = refuse FIX08
+shl i64 1 -1 = refuse FIX08

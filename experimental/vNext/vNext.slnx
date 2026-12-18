@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/bootstrap/">
+    <Project Path="bootstrap/Formats/Formats.csproj" />
+    <Project Path="bootstrap/Laws/Laws.csproj" />
+    <Project Path="bootstrap/Pir/Pir.csproj" />
+  </Folder>
+</Solution>
