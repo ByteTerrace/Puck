@@ -1,6 +1,9 @@
 using System.Text.Json;
+using System.Text.Encodings.Web;
 
 sealed partial class Parser(char form, int task, string source) {
+    // Terminal edits should display q48<m> and -> verbatim.
+    private static readonly JsonSerializerOptions Edits = new() { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
     private readonly Token[] m_tokens = Lexer.Scan(source).ToArray();
     private readonly List<string> m_errors = [];
     private readonly Dictionary<string, HashSet<int>> m_tags = [];
@@ -74,7 +77,7 @@ sealed partial class Parser(char form, int task, string source) {
 
     private void Error(Token token, string code, string message, string fix, Token? through = null) {
         var end = (through ?? token).After;
-        m_errors.Add($"slice.puck:{token}: {code} {message} fix {token}-{end} = {JsonSerializer.Serialize(fix)}");
+        m_errors.Add($"slice.puck:{token}: {code} {message} fix {token}-{end} = {JsonSerializer.Serialize(fix, Edits)}");
     }
 
     private bool Take(string text) {

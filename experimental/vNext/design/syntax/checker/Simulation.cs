@@ -179,6 +179,11 @@ sealed partial class Parser {
         var start = Here;
         var small = Atom(migrating, depth);
         while (true) {
+            if (Here.Text == "as" && m_tokens[m_index + 1].Text is "f32" or "f16") {
+                var cast = Here;
+                m_index += 2;
+                Error(cast, "FLOAT", "Remove the floating conversion from simulation.", "", Last);
+            }
             var precedence = Here.Text switch { "*" => 2, "+" or "-" => 1, _ => 0 };
             if (precedence < minimum) {
                 return small;
@@ -211,8 +216,12 @@ sealed partial class Parser {
             return small;
         }
         if (Here.Text is "f32" or "float" or "float2" or "shown" or "f32x2" or "f32x4") {
-            Error(Here, "FLOAT", "Keep floating conversions in the pass.", "wide");
-            throw new SyntaxFailure();
+            Error(Here, "FLOAT", "Remove the floating conversion from simulation.", "");
+            ++m_index;
+            Expect("(");
+            var value = Nested();
+            Expect(")");
+            return value;
         }
         if (Take("clamp")) {
             Expect("(");

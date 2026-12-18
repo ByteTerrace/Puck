@@ -21,6 +21,20 @@ function Test-Snapshot($form, $task, $source, $law, $code = '', $fix = '') {
         if ($line -cnotmatch '^slice\.puck:\d+:\d+: [A-Z]+ .+ fix \d+:\d+-\d+:\d+ = ".*"$') { throw $why }
     }
     if ($fix -and !(($lines -match " $code ") -match "fix .+ = .*${fix}")) { throw $why }
+    if ($law.StartsWith('repair ')) {
+        if ($lines.Count -ne 1 -or $lines[0] -notmatch ' fix (\d+):(\d+)-(\d+):(\d+) = (".*")$') { throw $why }
+        $parts = $source.Split([char]10)
+        $start = [int]$Matches[2] - 1
+        $end = [int]$Matches[4] - 1
+        for ($i = 1; $i -lt [int]$Matches[3]; ++$i) {
+            $width = $parts[$i - 1].Length + 1
+            if ($i -lt [int]$Matches[1]) { $start += $width }
+            $end += $width
+        }
+        $text = ConvertFrom-Json -InputObject $Matches[5]
+        $corrected = $source.Remove($start, $end - $start).Insert($start, $text)
+        Test-Snapshot $form $task $corrected "applied $law"
+    }
 }
 
 function Test-Edit($task, $before, $after, $code, $fix = '') {
@@ -56,13 +70,19 @@ foreach ($form in 'a','b','c') {
     Test-Edit 1 'step' 'pace' NAME 'step'
     Test-Edit 1 'stick' 'pad2' NAME 'stick'
     Test-Edit 1 'Zone' 'Here' NAME 'Zone'
+    Test-Snapshot $form 1 ($examples[1].Replace('Zone','Here')) 'repair world name' NAME
+    Test-Snapshot $form 4 ($examples[4] -replace ' *y = old\.y,?', '') 'repair missing migration field' COVER
+    Test-Snapshot $form 1 ($examples[1].Replace('fragment','pixel')) 'repair fragment' SYNTAX
+    $floating = [regex]::new('0\.8(fx|m)?,').Replace($examples[1], '0.8f,', 1)
+    Test-Snapshot $form 1 $floating 'repair float' FLOAT
+    Test-Snapshot $form 1 ($examples[1].Replace('corner(i)','corner(missing)')) 'repair vertex parameter' NAME
     Test-Edit 1 'vertex(' 'vertex[' SYNTAX '\('
     Test-Edit 1 'fragment' 'pixel' SYNTAX 'fragment'
     Test-Edit 1 'push' 'pushed' SYNTAX 'push'
     Test-Edit 1 'budget {' 'cost {' SYNTAX 'budget'
     Test-Edit 1 'clamp(' 'clamp(,' SYNTAX
     Test-Edit 1 'corner(i)' 'corner(unknown)' NAME 'i'
-    Test-Edit 1 'clamp(' 'f32(' FLOAT
+    Test-Snapshot $form 1 ($examples[1].Replace('* step', '* f32(step)')) 'float conversion' FLOAT
     Test-Edit 1 '0.02' '0.03' '' # Changing the value is for the judge.
     Test-Edit 4 'x = old.x' 'x = old.ghost' NAME
     Test-Edit 4 'travel = narrow(old.travel)' 'x = old.x' COVER 'travel'
@@ -101,6 +121,7 @@ foreach ($form in 'a','b','c') {
             Test-Edit 6 'bind visitor' 'bind pad' NAME 'visitor'
         }
         c {
+            Test-Edit 1 'q48::from_q15(stick.x)' '(s.x as f32)' FLOAT
             Test-Edit 1 's.x = clamp' 'stick.x = clamp' WRITE
             Test-Edit 1 '0.8m, 0.8m' '0.8m, 0.8f' FLOAT '0.8m'
             Test-Edit 1 'x: q48<m> = 0m' 'x: q48<m>' DEFAULT

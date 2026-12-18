@@ -2,22 +2,25 @@ sealed partial class Parser {
     private void Worlds() {
         var zone = false;
         var player = false;
-        m_names.Clear();
         while (Take("world")) {
-            var name = Declare("world");
-            var producer = name == "Player";
-            if (producer) {
-                player = true;
-            } else if (name == "Zone") {
-                zone = true;
-            } else {
-                Error(Last, "NAME", "Expected a world for this task.", task == 6 && !player ? "Player" : "Zone");
+            var start = Last;
+            var name = Identifier("Zone");
+            if (B) {
+                Tag("world");
             }
+            m_names.Clear();
             Expect(C ? "(rate:" : "{ rate");
             Integer("60");
             if (C) {
                 Expect("Hz) {");
             }
+            var producer = name.Text == "Player" || (task == 6 && name.Text != "Zone" && Here.Text == "seat");
+            var expected = producer ? "Player" : "Zone";
+            if (name.Text != expected) {
+                Error(name, "NAME", $"Expected world '{expected}'.", expected);
+            }
+            var duplicate = producer ? player || task != 6 : zone;
+            var link = Here;
             if (producer || Here.Text == "seat") {
                 Expect("seat");
                 var seat = Declare("seat");
@@ -28,11 +31,10 @@ sealed partial class Parser {
                     Expect(": Stick =");
                     Reference(seat);
                 } else {
-                    if (task == 6) {
-                        Error(Last.After, "NAME", "Zone needs a sampled link to Player.",
-                            B ? " import visitor#1: Stick from Player.intent" : " port visitor: Stick from Player.intent");
-                    }
                     Bind(seat);
+                    if (task == 6) {
+                        Error(link, "NAME", "Zone needs a sampled link to Player.", Link(true), Last);
+                    }
                 }
             } else {
                 Expect(B ? "import" : "port");
@@ -43,19 +45,22 @@ sealed partial class Parser {
                 Reference("intent");
                 Bind("visitor");
                 if (task != 6) {
-                    Error(Last.After, "NAME", "Use a local seat in this edit.", B ? " seat visitor#1: Stick" : " seat visitor: Stick");
+                    Error(link, "NAME", "Use a local seat in this edit.", Link(false), Last);
                 }
             }
             Budget();
             Expect("}");
+            if (duplicate) {
+                Error(start, "NAME", $"Remove the extra world '{expected}'.", "", Last);
+            }
+            player |= producer;
+            zone |= !producer;
         }
         if (!zone) {
             Error(Here.Before, "NAME", "Declare Zone.", WorldExample(false));
         }
         if (task == 6 && !player) {
             Error(Here.Before, "NAME", "Declare Player and export its seat.", WorldExample(true));
-        } else if (task != 6 && player) {
-            Error(Here.Before, "NAME", "Only Zone belongs in this edit.", WorldExample(false));
         }
     }
 
@@ -65,9 +70,18 @@ sealed partial class Parser {
         var budget = A ? "budget { cpu 64 KiB, gpu 1 MiB }" : B ? "budget { cpu 64KiB gpu 1MiB }"
             : "budget { cpu: 64 KiB, gpu: 1 MiB }";
         var body = player ? (B ? "seat pad#1: Stick export intent#1: Stick = pad" : "seat pad: Stick export intent: Stick = pad")
-            : A ? "seat pad: Stick Mover(stick = pad)" : B ? "seat pad#1: Stick use Mover as dot#1 bind pad -> dot.stick"
-            : "seat pad: Stick use dot = Mover bind dot.stick = pad";
+            : Link(task == 6);
         return $"world {header}{rate}{body} {budget} }}";
+    }
+
+    private string Link(bool remote) {
+        var declaration = remote
+            ? (B ? "import visitor#1: Stick from Player.intent" : "port visitor: Stick from Player.intent")
+            : (B ? "seat pad#1: Stick" : "seat pad: Stick");
+        var sourceName = remote ? "visitor" : "pad";
+        var bind = A ? $"Mover(stick = {sourceName})" : B ? $"use Mover as dot#1 bind {sourceName} -> dot.stick"
+            : $"use dot = Mover bind dot.stick = {sourceName}";
+        return $"{declaration} {bind}";
     }
 
     private void Bind(string sourceName) {
