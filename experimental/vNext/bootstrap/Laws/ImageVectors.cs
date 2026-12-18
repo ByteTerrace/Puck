@@ -119,5 +119,6 @@ public static partial class VectorFiles {
         PutU32(hugeBytes, 92, 0x7FFFF000);
         PutU32(hugeBytes, 100, 0x7FFFF000);
         yield return RefusedBytes(D, "refuse-extent", hugeBytes, "PKM12", "an image whose text would extend to 2^31 - 4096", "text size, const RVA and binding RVA 0x7ffff000 (the bytes then end early, but the extent is checked first)");
+        yield return Refused(D, "refuse-import-extent", hello, b => PutU32(b, 104, uint.MaxValue), "PKM12", "the binding slots alone exceed the image extent", "import count 0xffffffff");
     }
 }

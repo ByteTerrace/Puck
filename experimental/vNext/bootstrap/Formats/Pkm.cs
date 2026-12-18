@@ -29,10 +29,10 @@ public sealed record Pkm(
     public const int ExportSize = 48;
     public static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x50, 0x4B, 0x4D, 0x01];
 
-    static uint Round(uint x, uint a) => (x + a - 1) / a * a;
-    public uint ConstRva => Round((uint)Text.Length, Page);
-    public uint BindingRva => ConstRva + Round((uint)Const.Length, Page);
-    public ulong Extent => BindingRva + Round((uint)(8 * Imports.Count), Page);
+    static ulong Pages(ulong bytes) => (bytes + Page - 1) / Page * Page;
+    public uint ConstRva => checked((uint)Pages((uint)Text.Length));
+    public uint BindingRva => checked((uint)(ConstRva + Pages((uint)Const.Length)));
+    public ulong Extent => BindingRva + Pages(8UL * (uint)Imports.Count);
 
     public byte[] Encode() {
         var w = new ByteWriter().Bytes(Magic).U32(HeaderSize).U32(0).U32(1).U32(Page)
@@ -68,11 +68,12 @@ public sealed record Pkm(
         var unwindRva = r.U32("unwind RVA");
         var unwindCount = r.U32("unwind count");
         r.Zeros(8, "header bytes 120..128", "PKM10");
-        Rva("const RVA", constRva, Round(textSize, Page));
-        Rva("binding RVA", bindRva, constRva + Round(constSize, Page));
-        var extent = (ulong)bindRva + Round(checked(8 * importCount), Page);
+        Rva("const RVA", constRva, Pages(textSize));
+        Rva("binding RVA", bindRva, constRva + Pages(constSize));
+        var extent = bindRva + Pages(8UL * importCount);
         Require.That(extent < (1UL << 31) - Page, "PKM12", $"the image's mapped extent {extent} is not below 2^31 - 4096, so rip-relative references would not reach; split the module");
-        Require.That(importCount <= 1 << 20 && exportCount <= 1 << 20, "PKM01", $"image ends inside its tables: {importCount} imports and {exportCount} exports cannot fit; fetch the image again by hash");
+        Require.That((ulong)importCount * ImportSize + (ulong)exportCount * ExportSize <= (ulong)r.Remaining,
+            "PKM01", $"image ends inside its tables: {importCount} imports and {exportCount} exports cannot fit; fetch the image again by hash");
         var imports = new List<PkmImport>();
         for (var i = 0; i < importCount; i++) {
             var ii = r.D("import interface");
@@ -127,7 +128,7 @@ public sealed record Pkm(
     static void Header(uint value, uint expected, string field) =>
         Require.That(value == expected, "PKM03", $"header {field} is {value} but must be {expected}; rebuild the image with the current compiler");
 
-    static void Rva(string field, uint value, uint expected) =>
+    static void Rva(string field, uint value, ulong expected) =>
         Require.That(value == expected, "PKM04", $"{field} is {value} but the layout gives {expected}: const starts at the page after text and binding at the page after const; rebuild the image");
 
     public IEnumerable<UnwindRow> Unwind() {

@@ -58,7 +58,8 @@ and 4-aligned, the `UNWIND_INFO` it names in Microsoft's version-1 format. Every
 ETW and crash dumps walk through our frames. On Linux the stub registers nothing (frame pointers serve `perf`).
 
 **Check order.** A reader checks, and refuses at the first failure: the magic; the header's fields in offset order; the
-derived RVAs; the extent (`PKM12`, before any table is read, so a huge extent never makes the reader read far); each
+derived RVAs; the extent (`PKM12`, before any table is read); whether both tables fit in the remaining file
+(`PKM01`); each
 import record; each export record; the padding before text; text; the padding before const; const; trailing bytes; the
 unwind rows.
 
@@ -70,7 +71,8 @@ unwind rows.
 | `[const RVA, binding RVA)` | const, zero-filled to the page | R |
 | `[binding RVA, binding RVA + round(8m, 4096))` | the binding slots, one `u64` each | R |
 
-The **extent** is `binding RVA + round(8m, 4096)`, and must stay below 2^31 − 4096 so every `rip`-relative reference
+Compute all derived RVAs, table lengths and the **extent** `binding RVA + round(8m, 4096)` in u64, rounding up
+without wrapping. The extent must stay below 2^31 − 4096 so every `rip`-relative reference
 reaches (`PKM12`). Code reaches its own const and its slots `rip`-relative, and calls another module as
 `call [rip + slot]`: there are no relocations, so mapping never patches text or const. No page is ever writable and
 executable at once.
