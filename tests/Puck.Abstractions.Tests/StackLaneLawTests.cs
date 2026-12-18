@@ -12,6 +12,46 @@ public sealed class StackLaneLawTests {
     private static readonly WaitReason Reason = new(Subsystem: "law", WaitsFor: "a stack lane's call");
 
     [Fact]
+    public void TheFirstCallDoesNotSetTheThreadsAmbientContext() {
+        using var lane = new StackLane(name: "context lane", stackBytes: (1 << 20));
+        var local = new AsyncLocal<byte[]>();
+        var first = WithContext(lane, local);
+
+        GC.Collect();
+        Assert.False(first.TryGetTarget(out _), "the idle worker kept its first caller's AsyncLocal");
+        using (ExecutionContext.SuppressFlow()) {
+            Assert.Null(lane.Run(local, static slot => slot.Value, in Reason));
+        }
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<byte[]> WithContext(StackLane lane, AsyncLocal<byte[]> local) {
+        local.Value = new byte[1024];
+        var value = lane.Run(local, static slot => slot.Value, in Reason);
+        Assert.Same(local.Value, value);
+        local.Value = null;
+        return new(value!);
+    }
+
+    [Fact]
+    public void AnIdleLaneDoesNotKeepAFailedCallsException() {
+        using var lane = new StackLane(name: "fault lane", stackBytes: (1 << 20));
+        var fault = FailOnce(lane);
+
+        GC.Collect();
+        Assert.False(fault.TryGetTarget(out _), "the idle worker kept the fault");
+    }
+
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    private static WeakReference<Exception> FailOnce(StackLane lane) {
+        var failure = new InvalidOperationException();
+        var caught = Assert.Throws<InvalidOperationException>(() =>
+            lane.Run<Exception, int>(failure, static error => throw error, in Reason));
+        Assert.Same(failure, caught);
+        return new(caught);
+    }
+
+    [Fact]
     public void AnIdleLaneThreadHoldsNothingOfItsLastCall() {
         using var lane = new StackLane(name: "law lane", stackBytes: (1 << 20));
         var (state, result) = RunOnce(lane: lane);
