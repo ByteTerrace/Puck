@@ -109,6 +109,18 @@ network.
 48  entries[c]             this tick's deliveries in order: {u64 seq, u32 length, u32 0, bytes[m]}
 ```
 
+**Applying a `TickInput`** (`spec/plan.md` §4 step 3), in this order, to the world block of the plan the tick runs
+under:
+
+1. **Clear** every seat's command and every inbound event port's `count` and entries.
+2. **Routes:** set the port's world. An inbound port whose source changes resets its `floor` to 0. An outbound port may
+   change destination only with nothing pending (`acked = next seq - 1`, else `INP15`); it then resets `next seq` to 1
+   and `acked` to 0, so the new pair starts at seq 1 on both sides.
+3. **Commands:** each into its seat.
+4. **Samples:** `sender world`, `sender tick` and the record bytes into the port.
+5. **Events:** each port's events, in seq order, into its entries; `count` and `floor` follow.
+6. **Acknowledgements**, as below.
+
 Rules, all deterministic because each acts only on hashed state and recorded input:
 
 - **Emit** (by an instance's tick, through its `write` pointer): refused, and the tick told so, when `next seq - acked
@@ -118,7 +130,7 @@ Rules, all deterministic because each acts only on hashed state and recorded inp
 - **Retransmit:** the sender's node sends every pending entry (`acked < seq < next seq`) to the destination's authority
   until an acknowledgement arrives; this is transport, not state.
 - **Deliver** (step 3 of a tick): an inbound port's entries and count are cleared, then its recorded events copied in;
-  each must come from `source world` with `seq = floor + 1, floor + 2, …`; `floor` becomes the last. The receiving
+  each must come from `source world` (`INP16` otherwise) with `seq = floor + 1, floor + 2, …`; `floor` becomes the last. The receiving
   authority records only the next seqs it lacks, so a duplicate is never recorded (deduplication by
   `(source, port, seq)`, the event's token).
 - **Acknowledge:** after the receiver's tick commits, its authority sends its `floor` to the sender's authority, which
@@ -146,7 +158,8 @@ set and rejoins by snapshot; a refusal from any replica, or the deadline passing
 aborts: no switch is written, and A continues with nothing to undo.
 
 **At T**, every node runs the migration (`spec/plan.md` §6). A data-dependent refusal is the same on every node: tick
-`T` runs under A, `plan_T = A`, the refusal's text is reported, and A's arena was never written. Rollback is a forward
+`T` runs under A with neutral input (its records index B's tables, so they are dropped), `plan_T = A`, the refusal's
+text is reported, and A's arena was never written. Rollback is a forward
 switch to a plan whose migration from the running one exists.
 
 **Report:** each world's authority posts one report per release to the channel (`spec/channel.md` §6). The channel's
@@ -181,6 +194,9 @@ ASCII, LF line endings, exactly these lines in this order, decimals without lead
 | `INP10` | `TickInput has {n} bytes after its end; nothing follows the acknowledgements` |
 | `INP11` | `the stream's tick {tick} does not follow {previous}; ticks are consecutive from 1` |
 | `INP12` | `report line {n} is '{line}' but must be '{expected}'; write the report as spec/input.md §6 does` |
+| `INP14` | `{what} is not a value of its type ({reason}); quantize it to the type (an axis to [-32767, 32767]) before recording it` |
+| `INP15` | `port {port} changes destination with {n} events pending; wait for their acknowledgement before re-routing` |
+| `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
 | `INP13` | `prepare status {status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does` |
 
 ## Vectors

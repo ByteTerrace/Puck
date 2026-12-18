@@ -113,6 +113,15 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), events.ToArray(), acks.ToArray());
     }
 
+    /// <summary>Recorded bytes are values of their type (INP14): no snorm16 -32768, no bool 2, zero padding.</summary>
+    static void Value(LayoutDescriptor layout, byte[] bytes, string what) {
+        try {
+            Restore.Check(layout, bytes);
+        } catch (Refusal r) when (r.Code == "LAY10") {
+            throw new Refusal("INP14", $"{what} is not a value of its type ({r.Text[..r.Text.IndexOf(';')]}); quantize it to the type (an axis to [-32767, 32767]) before recording it");
+        }
+    }
+
     static void Increasing(string list, IEnumerable<ulong> keys, string key) {
         ulong? prev = null;
         foreach (var k in keys) {
@@ -130,6 +139,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
             Require.That(c.Seat < plan.Seats.Count, "INP06", $"a command names port {c.Seat}, which is not a seat port of the plan; record it against the right port");
             var size = seatLayout(c.Seat).Size;
             Require.That(c.Bytes.Length == size, "INP04", $"seat {c.Seat} has {c.Bytes.Length} command bytes but its layout is {size}; quantize the command to the seat's type");
+            Value(seatLayout(c.Seat), c.Bytes, $"seat {c.Seat}'s command");
         }
         Port PortOf(ushort port, PortKind kind, string what) {
             var ok = port < plan.Ports.Count && plan.Ports[port].Kind == kind;

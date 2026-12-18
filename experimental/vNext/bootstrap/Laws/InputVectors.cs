@@ -133,6 +133,7 @@ public static partial class VectorFiles {
         yield return Bad("refuse-flags", Set(r, b => b[8] = 2), "INP02", "flags with bit 1 set", "byte 8 is 2");
         yield return Bad("refuse-unsorted", (all with { Events = new[] { all.Events[1], all.Events[0] } }).Encode(), "INP03", "events out of seq order", "seq 5 before seq 4");
         yield return Bad("refuse-length", (right with { Commands = new[] { new Command(0, [1, 0, 0, 0]) } }).Encode(), "INP04", "a 4-byte command for a 6-byte Stick", "command length 4", ("in.plan", "slice"));
+        yield return Bad("refuse-snorm", (right with { Commands = new[] { new Command(0, [0x00, 0x80, 0, 0, 0, 0]) } }).Encode(), "INP14", "x = -32768, which a quantizer never records (the axis is clamped to -32767)", "command x is 0x8000", ("in.plan", "slice"));
         yield return Bad("refuse-zero", (right with { Commands = new[] { new Command(0, new byte[6]) } }).Encode(), "INP05", "an all-zero command, which must be omitted", "command bytes all zero");
         yield return Bad("refuse-port", (all with { Samples = new[] { all.Samples[0] with { Port = 0 } } }).Encode(), "INP06", "a sample on port 0 (arrivals), an event port", "sample port 0", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
         yield return Bad("refuse-sample-length", (all with { Samples = new[] { all.Samples[0] with { Bytes = [1, 2] } } }).Encode(), "INP07", "a 2-byte sample for a 6-byte record", "sample length 2", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));

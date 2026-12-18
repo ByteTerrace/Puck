@@ -1,6 +1,6 @@
 meaning: after the field edit (spin: fixed added): a derived migration from the slice's arena digest copies the world block, pos and vel
 expect: accept
-sha256: 9093d8174565578dddd25cb8e9d93aea1eebf77286763ddfefdc43b8b608d40a
+sha256: 87f821cb492da89c52b2ae88140688316fafbc25670044c7ee9062d36b6411fc
 kind: world
 os: any
 family: slice
@@ -10,4 +10,4 @@ arena-digest: f2d7866debb5344fd0c14b20c13578eab08904ca9a6cfff4a630df17b851259f
 code: 1:2f8e5f88[]
 blocks: _world@0+6 shape@64+40
 migrations: bffae41e:CopyBytes { From = 0, To = 0, Length = 6 },CopyBytes { From = 64, To = 64, Length = 16 },CopyBytes { From = 80, To = 80, Length = 16 }
-cpu-need: 12652
+cpu-need: 12780

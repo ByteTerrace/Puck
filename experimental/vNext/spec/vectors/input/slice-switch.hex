@@ -1,6 +1,6 @@
 # the trace's tick 301: the switch to plan/slice-constant by its full hash, then the stick
 # 61 bytes; the comment after each line is the offset of its first byte
-2d 01 00 00 00 00 00 00 01 cf 64 d7 a3 fc ad 01 # 0000
-8a e8 4d 97 65 be c3 46 5a 0b 57 8b 7e 46 2d f5 # 0010
-b9 13 87 c2 65 b4 c1 89 b4 00 00 01 00 00 00 06 # 0020
+2d 01 00 00 00 00 00 00 01 a5 98 4b 58 dd a2 e9 # 0000
+58 6a 88 26 6a 84 f4 ed 3d ca 3a 13 8f 4a 31 a1 # 0010
+8d 9e c2 d4 7f ab 1c 85 45 00 00 01 00 00 00 06 # 0020
 00 00 00 ff 7f 00 00 00 00 00 00 00 00          # 0030

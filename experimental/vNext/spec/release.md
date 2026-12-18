@@ -23,8 +23,8 @@ puck-release 1
 channel <name>                    1 to 32 of [a-z0-9-]
 sequence <n>                      decimal, no leading zeros, ≥ 1
 parent <hash>                     the previous manifest's hash; 64 zeros at sequence 1
-stub <platform> <hash> <size>     one per platform, sorted by platform: win, linux (efi and the consoles are doors)
-node <platform> <hash> <size>     the node plan per platform (spec/plan.md §2), sorted
+stub <platform> <hash> <size>     one per platform, sorted bytewise: linux, win (efi and the consoles are doors)
+node <platform> <hash> <size>     the node plan per platform (spec/plan.md §2), sorted bytewise
 world <family> <hash> <size>      each world plan, sorted by family
 object <hash> <size>              every other product the stubs and plans name, sorted by hash, each once
 signer <hash>                     the signer certificate's hash (§2)

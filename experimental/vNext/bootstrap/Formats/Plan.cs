@@ -393,6 +393,10 @@ public sealed record Plan(
         foreach (var c in PresentFields) {
             Require.That((ulong)c.From + c.Length <= ArenaSize && (ulong)c.To + c.Length <= PresentSize, "PLN08", $"present field offset {c.From} (length {c.Length}) is outside the arena or the world block; recompose the plan");
         }
+        foreach (var p in Ports) {
+            Require.That(p.Kind != PortKind.SampledIn || p.Capacity == 1, "PLN16", $"sampled port '{p.Key}' has capacity {p.Capacity}; a sampled port holds one record: capacity 1 and max bytes its record's size");
+            Require.That(p.Kind == PortKind.SampledIn || p.Capacity >= 1, "PLN16", $"event port '{p.Key}' has capacity 0; give it room for at least one event");
+        }
         Sorted("seats", Seats.Select(s => s.Key));
         Sorted("ports", Ports.Select(p => p.Key));
         Sorted("exports", Exports.Select(e => e.Key));

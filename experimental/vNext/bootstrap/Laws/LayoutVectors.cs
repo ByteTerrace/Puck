@@ -66,6 +66,8 @@ public static partial class VectorFiles {
         yield return RefusedBytes(D, "refuse-trailing", [.. shape, 0], "LAY99", "slice-shape with one byte after its end", "one zero byte appended");
         yield return Refused(D, "refuse-kind", shape, b => b[32] = 15, "LAY99", "a type record of kind 15, which no type has", "byte 32 (the first type's kind) is 15");
         yield return Refused(D, "refuse-default-run", withDefault, b => PutU32(b, withDefault.Length - 9, 0), "LAY12", "rich with its last default run moved to offset 0, out of order", $"the u32 at {withDefault.Length - 9} (the last run's offset) is 0");
+        yield return RefusedBytes(D, "refuse-stream-array", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
+            new StructType(new Field("rngs", new ArrayType(new StreamType(), 2)))), "LAY14", "an array of streams, which would share one seed", "field rngs is [stream; 2]");
         yield return RefusedBytes(D, "refuse-handle", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
             new StructType(new Field("count", LType.Of(Scalar.U32)), new Field("h", new HandleType("count")))), "LAY13", "a handle naming a u32 field, not a pool", "field h is handle<count> and count is a u32");
     }

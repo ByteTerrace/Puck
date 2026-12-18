@@ -1,0 +1,5 @@
+# x = -32768, which a quantizer never records (the axis is clamped to -32767)
+# defect: command x is 0x8000
+# 29 bytes; the comment after each line is the offset of its first byte
+01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 06 # 0000
+00 00 80 00 00 00 00 00 00 00 00 00 00          # 0010

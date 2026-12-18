@@ -88,7 +88,7 @@ public static partial class ChannelRoute {
     [GeneratedRegex("^/c/([a-z0-9-]{1,32})/head$")] private static partial Regex Head();
     [GeneratedRegex("^/o/([0-9a-f]{64})$")] private static partial Regex Object();
     [GeneratedRegex("^/d/([0-9a-f]{64})$")] private static partial Regex Build();
-    [GeneratedRegex("^/r/([a-z0-9-]{1,32})(\\?after=(0|[1-9][0-9]*))?$")] private static partial Regex Reports();
+    [GeneratedRegex("^/r/([a-z0-9-]{1,32})(\\?after=(0|[1-9][0-9]*)|/[1-9][0-9]*)?$")] private static partial Regex Reports();
 
     public static Route Of(HttpMessage request) {
         var t = request.Target;
@@ -110,10 +110,10 @@ public static partial class ChannelRoute {
 }
 
 /// <summary>A build association (spec/channel.md §5). Its signature is P3's to check.</summary>
-public sealed record BuildAssociation(Digest Key, Product Image, Product Interface, Seq<Product> Shaders, Digest Signer, string Signature) {
+public sealed record BuildAssociation(string Channel, Digest Key, Product Image, Product Interface, Seq<Product> Shaders, Digest Signer, string Signature) {
     public string SigningInput {
         get {
-            var sb = new StringBuilder($"puck-build 1\nkey {Key}\nimage {Image.Hash} {Image.Size}\ninterface {Interface.Hash} {Interface.Size}\n");
+            var sb = new StringBuilder($"puck-build 1\nchannel {Channel}\nkey {Key}\nimage {Image.Hash} {Image.Size}\ninterface {Interface.Hash} {Interface.Size}\n");
             foreach (var s in Shaders) {
                 sb.Append($"shader {s.Hash} {s.Size}\n");
             }
@@ -126,6 +126,8 @@ public sealed record BuildAssociation(Digest Key, Product Image, Product Interfa
     public static BuildAssociation Parse(string text) {
         var c = new Lines.Cursor(Lines.Split(text, "build association"), "build association");
         c.Exact("puck-build 1");
+        var channel = c.Take("channel", 1)[0];
+        Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
         var key = Lines.Hash(c.Take("key", 1)[0]);
         var image = c.Take("image", 2);
         var iface = c.Take("interface", 2);
@@ -135,7 +137,7 @@ public sealed record BuildAssociation(Digest Key, Product Image, Product Interfa
             shaders.Add(new Product(Lines.Hash(f[0]), Lines.Number(f[1])));
         }
         Lines.Sorted(shaders.Select(s => s.Hash.ToString()), "shader");
-        var b = new BuildAssociation(key, new Product(Lines.Hash(image[0]), Lines.Number(image[1])), new Product(Lines.Hash(iface[0]), Lines.Number(iface[1])),
+        var b = new BuildAssociation(channel, key, new Product(Lines.Hash(image[0]), Lines.Number(image[1])), new Product(Lines.Hash(iface[0]), Lines.Number(iface[1])),
             shaders.ToArray(), Lines.Hash(c.Take("signer", 1)[0]), Lines.Signature(c.Take("signature", 1)[0]));
         c.End();
         Require.That(b.Text == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");

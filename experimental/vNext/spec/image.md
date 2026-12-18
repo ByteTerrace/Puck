@@ -49,12 +49,18 @@ signature and ordinal are zero, and the slot will hold the address of a stub-own
 `i`, at `binding RVA + 8i`.
 
 **Export record** (48 bytes): `u32 ordinal` (equal to its index: ordinals are dense from 0, in the interface's order),
-`u32 kind = 1` (function), `u32 offset` (its RVA in text, a multiple of 16), `u32 size` (its bytes), `signature[32]`.
+`u32 kind = 1` (function; any other kind is `PKM03`), `u32 offset` (its RVA in text, a multiple of 16), `u32 size` (its
+bytes, at least 1, `offset + size ≤ text size`), `signature[32]`.
 
-**Unwind rows** are Windows x64 `RUNTIME_FUNCTION` records, `{u32 begin, u32 end, u32 unwind info}`, RVAs relative to
+**Unwind rows** start at the unwind RVA, which is 4-aligned and inside const, and are Windows x64 `RUNTIME_FUNCTION` records, `{u32 begin, u32 end, u32 unwind info}`, RVAs relative to
 the mapped base, sorted by `begin`, non-overlapping, each `begin < end ≤ text size`, each unwind-info RVA inside const
 and 4-aligned, the `UNWIND_INFO` it names in Microsoft's version-1 format. Every function that is not a leaf has one, so
 ETW and crash dumps walk through our frames. On Linux the stub registers nothing (frame pointers serve `perf`).
+
+**Check order.** A reader checks, and refuses at the first failure: the magic; the header's fields in offset order; the
+derived RVAs; the extent (`PKM12`, before any table is read, so a huge extent never makes the reader read far); each
+import record; each export record; the padding before text; text; the padding before const; const; trailing bytes; the
+unwind rows.
 
 ## 3. Mapped layout
 
@@ -81,9 +87,12 @@ the same entry; distinct bindings of one image are distinct copies, each charged
 `map(plan)` is the only door to executable memory. The plan's bytes and every image it names must already be in the
 local store, verified against the hashes a verified manifest lists (`spec/release.md`).
 
-1. **Check.** Read the plan (`spec/plan.md`) and each image's header and tables; refuse anything below.
+1. **Check.** Read the plan (`spec/plan.md`) and, for each code entry, the image of the node's ISA; refuse anything
+   below. Each entry has exactly one slot per import of its image, in import order; a function import's slot names a
+   code entry and the same ordinal as the import, a data-cell import's slot is the cell (`0xFFFFFFFF`, ordinal 0); any
+   other pairing is `PKM21`.
 2. **Assign bases.** For each code-table entry in order, take `extent` bytes, page-aligned, from the image pool (one
-   region reserved at node start near the stub, `spec/budget.md` §3); commit them RW; copy text and const in. Every
+   region reserved at node start near the stub, `spec/budget.md` §5); commit them RW; copy text and const in. Every
    entry now has a base, so every export's address is known.
 3. **Seal bindings.** For each entry, write each slot: a function slot gets `target base + export offset`, after
    checking that the target image's interface hash equals the import's, that the ordinal exists, and that the export's
@@ -95,8 +104,8 @@ local store, verified against the hashes a verified manifest lists (`spec/releas
 ## 6. What the stub refuses
 
 Every `PKM` code below, plus: bytes whose SHA-256 is not the name the plan gives (`PKM20`); a slot whose target is
-missing or out of range (`PKM21`), of another interface (`PKM22`), or of another signature (`PKM23`); a plan whose code
-does not fit the image pool (`PKM24`, a budget refusal at prepare).
+missing or out of range (`PKM21`), of another interface (`PKM22`), or of another signature (`PKM23`). A plan whose code
+does not fit the image pool is refused at prepare by admission (`BUD04`, `spec/budget.md` §5), before `map` is called.
 
 ## 7. Retirement
 
@@ -138,12 +147,11 @@ New CPU code (a changed tick) needs a new executable. v1 builds none of this.
 | `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |
 | `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
 | `PKM25` | `this platform cannot make code executable at run time, and plan {plan} was not linked into the executable; link it ahead of time or ship a new executable` |
-| `PKM24` | `the plan's code needs {need} bytes of the image pool and {free} are free; retire a plan or raise the node's code pool at the next start` |
 
 ## Vectors
 
 `spec/vectors/image/`: `hello` (one export, `run`, which logs "hello, puck" through `host.log` and returns 0: slice step
 1's image), `answer` (one export returning 42) and `caller` (imports `answer` and returns its result plus 1000 through
 `call [rip + slot]` and a const), all three with unwind rows and real x86-64 code a mapper can run; then refusals for each
-of `PKM01`–`PKM12`. The binding refusals `PKM21`–`PKM23` are plan vectors (`spec/vectors/plan/`), since they need two
-images and a code table.
+of `PKM01`–`PKM12`. Law `image/bindings` seals plan/two-bindings against its images (`Binding.Check`) and refuses a
+wrong ordinal (`PKM21`), interface (`PKM22`) and signature (`PKM23`).

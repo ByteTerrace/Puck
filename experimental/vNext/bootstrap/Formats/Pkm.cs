@@ -137,3 +137,28 @@ public sealed record Pkm(
         }
     }
 }
+
+/// <summary>The checks of the seal phase (spec/image.md §5 step 3): each slot against its import and its target.</summary>
+public static class Binding {
+    public static void Check(Plan plan, Func<Digest, Pkm> images) {
+        for (var e = 0; e < plan.Code.Count; e++) {
+            var entry = plan.Code[e];
+            var image = images(entry.Image);
+            Require.That(entry.Slots.Count == image.Imports.Count, "PKM21", $"slot {entry.Slots.Count} of code entry {e} names nothing, which is not in the plan or has no export {image.Imports.Count}: the entry has {entry.Slots.Count} slots and its image {image.Imports.Count} imports; recompose the plan");
+            for (var s = 0; s < entry.Slots.Count; s++) {
+                var slot = entry.Slots[s];
+                var import = image.Imports[s];
+                if (import.Kind == ImportKind.DataCell || slot.Target == CodeSlot.Cell) {
+                    Require.That(import.Kind == ImportKind.DataCell && slot.Target == CodeSlot.Cell && slot.Ordinal == 0, "PKM21", $"slot {s} of code entry {e} names {(slot.Target == CodeSlot.Cell ? "a data cell" : $"entry {slot.Target}")}, which is not in the plan or has no export {slot.Ordinal}: a data-cell import and a data-cell slot go together; recompose the plan");
+                    continue;
+                }
+                Require.That(slot.Target < plan.Code.Count && slot.Ordinal == import.Ordinal, "PKM21", $"slot {s} of code entry {e} names entry {slot.Target}, which is not in the plan or has no export {slot.Ordinal}: the import asks for ordinal {import.Ordinal}; recompose the plan");
+                var target = images(plan.Code[(int)slot.Target].Image);
+                Require.That(target.Interface == import.Interface, "PKM22", $"slot {s} of code entry {e} imports interface {import.Interface} but its target has interface {target.Interface}; recompose against the locked interface");
+                Require.That(slot.Ordinal < target.Exports.Count, "PKM21", $"slot {s} of code entry {e} names entry {slot.Target}, which is not in the plan or has no export {slot.Ordinal}; recompose the plan");
+                var export = target.Exports[(int)slot.Ordinal];
+                Require.That(export.Signature == import.Signature, "PKM23", $"slot {s} of code entry {e} expects signature {import.Signature} but export {slot.Ordinal} has {export.Signature}; recompile the importer against the interface");
+            }
+        }
+    }
+}

@@ -233,11 +233,13 @@ static partial class LayoutCheck {
                 break;
             case ArrayType a:
                 Require.That(a.Count >= 1, "LAY05", $"array length is {a.Count} but the layout rules give at least 1; recompute offsets with spec/layout.md §2");
+                NoStream(a.Element, "an array");
                 Types(rule, a.Element);
                 break;
             case PoolType p:
                 StateOnly(rule, t);
                 Require.That(p.Capacity >= 1, "LAY05", $"pool capacity is {p.Capacity} but the layout rules give at least 1; recompute offsets with spec/layout.md §2");
+                NoStream(p.Element, "a pool");
                 Types(rule, p.Element);
                 break;
             case HandleType:
@@ -260,6 +262,25 @@ static partial class LayoutCheck {
                 foreach (var r in st.Retired) {
                     Use(r);
                 }
+                break;
+        }
+    }
+
+    /// <summary>A stream is seeded by its field path, which array elements and pool slots share (LAY14).</summary>
+    static void NoStream(LType t, string where) {
+        switch (t) {
+            case StreamType:
+                throw new Refusal("LAY14", $"a stream inside {where} would share one seed with its neighbours; give each stream its own field");
+            case StructType st:
+                foreach (var f in st.Fields) {
+                    NoStream(f.Type, where);
+                }
+                break;
+            case ArrayType a:
+                NoStream(a.Element, where);
+                break;
+            case PoolType p:
+                NoStream(p.Element, where);
                 break;
         }
     }

@@ -1,6 +1,6 @@
 meaning: two instances of the caller image, bound to two different answer images: two code entries, two mapped bindings
 expect: accept
-sha256: c4d7add63875cdc22e1bde567e6cfb6f43ad51959aa63e8f6571b09e578f7396
+sha256: 0d9807e21cd8c3e6065d5479e4c2a1e9d61f47055dbca65032e4e469ff9c3c5d
 kind: world
 os: any
 family: pair
@@ -10,4 +10,4 @@ arena-digest: 4411ccf772003aaf7afb1e78262c198d4194191074e7d6b8a399e0c508e7f658
 code: 1:26d2a2ce[] 1:4e805c26[] 1:6085c691[0#0] 1:6085c691[1#0]
 blocks: _world@0+6 left@64+32 right@128+32
 migrations: 
-cpu-need: 8012
+cpu-need: 8076

@@ -67,7 +67,7 @@ Vectors of fixed types (`vec2<fixed>`, `vec3<fixed32>`, ...) apply each operatio
 | `fixed` → `f32` (presentation only) | the `f32` nearest `value`; not hashed, so not normative across machines |
 
 A device axis is quantized to `snorm16` by the `os` module at the tick boundary, clamped to `[-32767, 32767]` so that one
-value has one encoding in `TickInput`; form A's "stick components normalized to −1 through 1" are these values. The literal
+value has one encoding in `TickInput`: `-32768` is never recorded (`INP14`) and never held in state (`LAY10`); form A's "stick components normalized to −1 through 1" are these values. The literal
 grammar is `-?[0-9]+(\.[0-9]+)?`; `0.004` is raw 262 (`262.144` rounds down) and `0.9` is raw 58982.
 
 ## 3. Integers

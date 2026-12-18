@@ -47,13 +47,20 @@ public static class Plans {
     static StructType Entry => new(new Field("seq", U(Scalar.U64)), new Field("length", U(Scalar.U32)), new Field("zero", U(Scalar.U32)), new Field("bytes", new ArrayType(U(Scalar.U8), 32)));
 
     /// <summary>The zone's world block: the seat, then each port's state laid out as spec/input.md §5 gives it.</summary>
-    public static LayoutDescriptor PortsWorldBlock { get; } = new(LayoutRule.State, new StructType(
+    public static LayoutDescriptor PortsWorldBlock { get; } = WithNextSeq(new(LayoutRule.State, new StructType(
         new Field("seat_pad", "pad", Puck.Laws.Slice.Stick, Seq<string>.Empty),
         new Field("port_arrivals", "arrivals", new StructType(new Field("source", Digest32), new Field("floor", U(Scalar.U64)), new Field("count", U(Scalar.U32)),
             new Field("zero", U(Scalar.U32)), new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
         new Field("port_departures", "departures", new StructType(new Field("next_seq", U(Scalar.U64)), new Field("acked", U(Scalar.U64)), new Field("destination", Digest32),
             new Field("entries", new ArrayType(Entry, 4))), Seq<string>.Empty),
-        new Field("port_visitor", "visitor", new StructType(new Field("sender", Digest32), new Field("sender_tick", U(Scalar.U64)), new Field("record", Puck.Laws.Slice.Stick)), Seq<string>.Empty)));
+        new Field("port_visitor", "visitor", new StructType(new Field("sender", Digest32), new Field("sender_tick", U(Scalar.U64)), new Field("record", Puck.Laws.Slice.Stick)), Seq<string>.Empty))));
+
+    /// <summary>The composer's default image for port states: an outbound port's next seq starts at 1 (spec/input.md §5).</summary>
+    static LayoutDescriptor WithNextSeq(LayoutDescriptor d) {
+        var image = (byte[])d.Defaults.Clone();
+        image[d.Locate("port_departures/next_seq").Offset] = 1;
+        return new LayoutDescriptor(d.Rule, d.Root, image);
+    }
 
     /// <summary>A plan with every port kind and an export: the zone of design/claude/core.md §1.</summary>
     public static Plan Ports { get; } = MakePorts();
@@ -171,6 +178,7 @@ public static partial class VectorFiles {
         yield return RefusedBytes(D, "refuse-present", (slice with { PresentFields = new[] { new Copy(4090, 0, 16) } }).Encode(), "PLN08", "a present field reading past the arena", "present field from 4090, 16 bytes");
         var ports = Plans.Ports;
         yield return RefusedBytes(D, "refuse-unsorted", (ports with { Ports = new[] { ports.Ports[1], ports.Ports[0], ports.Ports[2] } }).Encode(), "PLN09", "ports out of key order", "departures before arrivals");
+        yield return RefusedBytes(D, "refuse-sampled", (ports with { Ports = new[] { ports.Ports[0], ports.Ports[1], ports.Ports[2] with { Capacity = 2 } } }).Encode(), "PLN16", "a sampled port with capacity 2: a sampled port holds one record", "visitor's capacity is 2");
         var spin = Plans.Spin;
         var badOps = spin.Migrations[0].Program.Append(new MigrationOp.CopyBytes(0, 8190, 16)).ToArray();
         yield return RefusedBytes(D, "refuse-op", (spin with { Migrations = new[] { new MigrationEntry(spin.Migrations[0].From, badOps) } }).Encode(), "PLN11", "a migration op writing past the new arena", "a copy to 8190 of 16 bytes in a 4096-byte arena");

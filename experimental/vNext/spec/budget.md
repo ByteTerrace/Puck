@@ -44,7 +44,7 @@ For plan `B` composed against predecessors `P` (the plans its migrations come fr
 cpu need(B) = max over A in P ∪ {none} of (arena(A) + slots(A))      the plan being replaced, during the swap
             + arena(B) + slots(B) + envs(B) + inputs(B)
 arena(X)    = X's arena size (a multiple of 4096)
-slots(X)    = 3 × round(64 + 2 × round(P_X, 8), 64)                   the three present slots (spec/layout.md §10)
+slots(X)    = 64 + 3 × round(64 + round(P_X, 8) + P_X, 64)           the present region (spec/layout.md §10)
 envs(B)     = Σ over instance blocks of round(24 + 8 × (reads + writes), 8)    each TickEnv (spec/abi.md §1)
 inputs(B)   = rate(B) × max TickInput(B)                              one second of retained inputs
 max TickInput(B) = 8 + 1 + 32                                          tick, flags, switch
@@ -55,9 +55,9 @@ max TickInput(B) = 8 + 1 + 32                                          tick, fla
                  + 2 + 10 × (outbound event ports)
 ```
 
-Older inputs go to the store (durable, on disk), never to memory. The slice, with no predecessor: arena 4096, slots 3 ×
-128 = 384, one `TickEnv` of 32, inputs 60 × 61 = 3660: **8172 bytes**, against 64 KiB declared. After an edit
-(predecessor of the same shape) the need is 12652. The composer refuses a plan whose need exceeds its declaration
+Older inputs go to the store (durable, on disk), never to memory. The slice, with no predecessor: arena 4096, present
+region 64 + 3 × 128 = 448, one `TickEnv` of 32, inputs 60 × 61 = 3660: **8236 bytes**, against 64 KiB declared. After an
+edit (a predecessor of the same shape) the need is 12780. The composer refuses a plan whose need exceeds its declaration
 (`BUD01`), naming the largest terms.
 
 ## 4. The GPU need and the driver's check

@@ -251,7 +251,8 @@ public static class Derive {
                 var f = n.Fields[i];
                 var j = Enumerable.Range(0, o.Fields.Count).FirstOrDefault(k => o.Fields[k].Key == f.Key || f.Was.Contains(o.Fields[k].Key), -1);
                 if (j < 0) {
-                    continue;  // added: the default is already in place
+                    SeedAdded(f.Type, nAt + nOff[i], Join(path, f.Key));  // added: its default is in place; new streams are seeded
+                    continue;
                 }
                 used.Add(j);
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key));
@@ -263,6 +264,17 @@ public static class Derive {
                 var key = o.Fields[j].Key;
                 Require.That(n.Retired.Contains(key), "LAY07", $"field '{Join(path, key)}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field");
                 dropped.Add($"{instance}/{Join(path, key)}");
+            }
+        }
+
+        void SeedAdded(LType t, int at, string path) {
+            if (t is StreamType) {
+                ops.Add(new MigrationOp.Seed((uint)at, instance, path));
+            } else if (t is StructType st) {
+                var (_, _, off) = Measure.Struct(st, rule);
+                for (var k = 0; k < st.Fields.Count; k++) {
+                    SeedAdded(st.Fields[k].Type, at + off[k], Join(path, st.Fields[k].Key));
+                }
             }
         }
 

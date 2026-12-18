@@ -57,6 +57,7 @@ A client streams an object into its store while hashing it and keeps it only if 
 
 ```
 puck-build 1
+channel <name>                    the channel whose signers may vouch for it
 key <build_key>
 image <hash> <size>
 interface <hash> <size>
@@ -65,13 +66,13 @@ signer <hash>                     a certificate (spec/release.md §2)
 signature <128 hex>               Ed25519 by its key over every byte above this line
 ```
 
-A node accepts an association only from a certificate its root allows, for the build_key it computed itself from
-trusted inputs (`spec/plan.md` §1), so a forged one cannot substitute outputs (the attack on C 4).
+A node accepts an association only from a certificate its root allows for the association's channel (`REL11`–`REL13`),
+for the build_key it computed itself from trusted inputs (`spec/plan.md` §1), so a forged one cannot substitute outputs (the attack on C 4).
 
 ## 6. Reports: `/r/<channel>`
 
 `POST` with one report (`spec/input.md` §6) gives `201` and the report's number, assigned in arrival order from 1, in
-`Location: /r/<channel>/<n>`. `GET /r/<channel>?after=<n>` gives `200` with every report numbered after `n`, each as a
+`Location: /r/<channel>/<n>`; `GET /r/<channel>/<n>` gives that one report. `GET /r/<channel>?after=<n>` gives `200` with every report numbered after `n`, each as a
 line `report <number> <length>` and then `<length>` bytes of report; with `Prefer: wait=25` and none newer, the server
 holds the request and gives `204` after the wait. A joiner reads the reports to find the plan its world accepted.
 
@@ -93,7 +94,7 @@ The server's refusals are HTTP statuses with the texts above; the message reader
 | `CHN02` | `'{line}' is not an HTTP/1.1 {kind} line; write '{expected}'` |
 | `CHN03` | `header line '{line}' is not 'Name: value'; write one header per line` |
 | `CHN04` | `the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length` |
-| `CHN05` | `{target} is not a channel path (/c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>); fix the path` |
+| `CHN05` | `{target} is not a channel path (/c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>, /r/<channel>/<n>); fix the path` |
 | `CHN06` | `{method} is not allowed on {target}; use {allow}` |
 | `CHN07` | `the header block is over 8 KiB; send fewer or shorter headers` |
 

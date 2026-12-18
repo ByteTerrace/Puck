@@ -91,9 +91,10 @@ u32 n   prev copies         {u32 from, u32 to, u32 length}: arena copies made at
 u32 n   seats               {str key, D command layout, u32 offset in the world block}
 u32 n   ports               {str key, u32 kind (1 sampled in, 2 event in, 3 event out), D record layout,
                              u32 offset of its state (spec/input.md §5), u32 capacity, u32 max bytes,
-                             str source ('family.export' for an inbound port, '' for outbound)}
+                             str source ('family.export' for an inbound port, '' for outbound)};
+                             a sampled port has capacity 1 and max bytes its record's size (PLN16)
 u32 n   exports             {str key, u32 kind (1 sampled, 2 event), D record layout, u32 offset, u32 size}
-u32 n   migrations          {D from: a predecessor's arena digest (§6), program}
+u32 n   migrations          {D from: a predecessor's arena digest (§6), program: u32 n, ops[n] (§6)}
 ```
 
 Lists are sorted: seats, ports and exports by key (bytewise), migrations by `from`; blocks and the code table are in
@@ -133,10 +134,13 @@ once per plan.
 For world `W` at tick `t` (the node's scheduler, P1):
 
 1. If `TickInput_t` carries a switch to plan `B`: run the migration (§6) from the running plan's arena into a fresh
-   arena for `B`; on a refusal, record it and continue under the old plan (`spec/input.md` §6). `B` is now the plan.
-2. Make the plan's `prev` copies (they hold tick `t - 1`'s values for every `prev` read).
-3. Apply `TickInput_t`: seat commands into their offsets (zero where absent), sampled deliveries, event deliveries and
-   acknowledgements into port state (`spec/input.md` §5).
+   arena for `B`, and `B` is now the plan. On a refusal, tick `t` runs under the old plan with neutral input: the
+   tick's records were sealed against `B`'s seat and port tables, so all of them are dropped, and the refusal is
+   reported (`spec/input.md` §6).
+2. Make the plan's `prev` copies (they hold tick `t - 1`'s values for every `prev` read), into the world block's
+   `prev_<i>` fields (`spec/layout.md` §6).
+3. Apply `TickInput_t` to the world block, in `spec/input.md` §5's order (routes, commands, samples, events,
+   acknowledgements).
 4. Call each scheduled instance's `tick(self, env)` in schedule order.
 5. Hash the arena (`spec/layout.md` §9) and extend the chain (`spec/input.md` §3).
 6. Publish the present block (`spec/layout.md` §10) and the sampled exports' records.
@@ -152,7 +156,7 @@ those some presentation code reads through `shown(...)`, so the frame reads noth
 ## 6. Migration programs
 
 A migration takes the old arena (read-only) and a new arena that starts as the new plan's default images (every
-block's descriptor's defaults, gaps zero), and runs its ops in order. Ops are records of `u8 op`, three zero bytes, then:
+block's descriptor's defaults, gaps zero), and runs its ops in order. A program is `u32 n`, then `n` ops; each op is `u8 op`, three zero bytes, then:
 
 | Op | Payload | Effect |
 |---|---|---|
@@ -197,6 +201,7 @@ The composer refuses, before anything is published, with the language's diagnost
 | `PLN13` | `'{module}' imports {name}@{want} but the plan binds it to {got}; run 'puckc lock update {name}' or pin the older interface` |
 | `PLN14` | `the export key '{key}' is declared twice; rename one` |
 | `PLN15` | `port '{port}' expects {want} but '{source}' exports {got}; make both sides use the same record type` |
+| `PLN16` | `sampled port '{port}' has capacity {c}; a sampled port holds one record: capacity 1 and max bytes its record's size` |
 | `PLN99` | `plan is not in canonical form at byte {offset}; recompose it` |
 
 At the switch tick, a migration's data-dependent refusal uses `PLN20`: `the switch to {plan} was refused at tick {tick}:

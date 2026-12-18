@@ -40,7 +40,7 @@ Composites, where `s` and `a` are the element's size and alignment and `round(x,
 | struct | fields in declaration order, each at `round(end of previous, its alignment)`; size `round(end, alignment)` | the largest field alignment (1 if empty) |
 | `pool<T, N>` (state only) | §3 | 8 |
 | `handle<pool>` (state only) | 8: `u32 index`, `u32 generation` | 4 |
-| `stream` (state only) | 16: `u64 state`, `u64 inc` (`spec/arithmetic.md` §4) | 8 |
+| `stream` (state only; never inside an array or pool, whose elements would share one seed: `LAY14`) | 16: `u64 state`, `u64 inc` (`spec/arithmetic.md` §4) | 8 |
 
 The `gpu` rule is Vulkan's std430 rule restricted to these types, so a push block's CPU bytes and its SPIR-V `Offset`
 decorations come from one descriptor (`spec/frame.md` §3). Nothing in the `state` rule depends on the machine, so a
@@ -129,9 +129,18 @@ An instance is identified the same way by its key in the plan (`spec/plan.md` §
 
 A world's state is one **arena** (choice 6), laid out by the plan (`spec/plan.md` §3):
 
-- the **world block**, key `_world`, at offset 0: each seat's command for the current tick (zero when absent), each
-  port's state (`spec/input.md` §5) and every `prev` shadow (`spec/plan.md` §3), laid out by the `state` rule as one
-  struct whose descriptor the composer writes;
+- the **world block**, key `_world`, at offset 0, whose descriptor the composer writes exactly so (it feeds the arena
+  digest, `sim_plan` and every state hash): one struct, by the `state` rule, with these fields in this order:
+  1. per seat, sorted by seat key: key `seat_<key>`, name `<key>`, the seat's command type (the tick's command, zero
+     when absent);
+  2. per port, sorted by port key: key `port_<key>`, name `<key>`, a struct of `spec/input.md` §5's fields with its
+     keys (`sender`, `sender_tick`, `record`; `source`, `floor`, `count`, `zero`, `entries`; `next_seq`, `acked`,
+     `destination`, `entries`), each digest an `[u8; 32]`, each entry a struct `{seq: u64, length: u32, zero: u32,
+     bytes: [u8; max bytes]}`;
+  3. per `prev` copy, in the plan's order: key `prev_<i>` (its index), name the field path it shadows, the source
+     field's type.
+
+  Its default image is zero except each outbound port's `next_seq`, which is 1;
 - each instance's block, in plan order, each at a 64-byte-aligned offset;
 - the arena's size rounded up to a multiple of 4096, the gap bytes zero.
 
@@ -149,7 +158,7 @@ A migration (`spec/plan.md` §6) is derived from the old and new descriptors, bl
 | Change | Derived step |
 |---|---|
 | unchanged, moved or reordered field | byte copy |
-| added field | its default (already in the new arena's default image) |
+| added field | its default (already in the new arena's default image); each stream in it is seeded (`seed`, `spec/plan.md` §6) |
 | removed field | dropped and listed in the switch report; its key must be in `retired` (`LAY07`) |
 | renamed field | copy, matched through `was` |
 | `i8 → i16 → i32 → i64`, `u8 → … → u64`, `u8/u16/u32 → wider signed`, `fixed32 → fixed` | exact widening (sign- or zero-extension) |
@@ -161,7 +170,7 @@ A migration (`spec/plan.md` §6) is derived from the old and new descriptors, bl
 ## 8. Restore
 
 A block restored from a snapshot or a peer is checked against its descriptor before use (`LAY10`): every `bool` byte is
-`0` or `1`; no `fixed` or `fixed32` holds MIN; every `snorm16` is in range; every `stream` `inc` is odd (or the field is
+`0` or `1`; no `fixed` or `fixed32` holds MIN; every `snorm16` is in `[-32767, 32767]` (the recorded range, `spec/input.md` `INP14`); every `stream` `inc` is odd (or the field is
 all zero); every pool bit `≥ N` is zero, every free slot's bytes are zero; every byte no field covers is zero.
 
 ## 9. The state hash
@@ -188,7 +197,7 @@ The frame reads a world's state only through its **present block** (choice 9): t
 off   size  field
 0     8     publication: the publication number this slot holds (0 = being written or never written)
 8     8     tick: the tick of the current half
-16    32    schema: the plan's present-section hash, the bytes' meaning
+16    32    schema: the plan's present schema (spec/plan.md §2), the bytes' meaning
 48    4     pins: frame readers holding the slot (atomic)
 52    4     flags: bit 0 set when the previous half is valid; all other bits zero
 56    8     zero
@@ -196,15 +205,19 @@ off   size  field
 64+round(P, 8)   P   current: the present fields after tick
 ```
 
-with one shared `u64 latest = (publication << 2) | slot`. Each slot holds both halves, so interpolation never mixes two
+The **present region** of a world is `64 + 3 × stride` bytes, 64-aligned, with `stride = round(64 + round(P, 8) + P,
+64)`: a `u64 latest = (publication << 2) | slot` at offset 0 (the rest of that first 64 bytes zero), then slots 0, 1 and 2
+at `64 + k × stride`. It starts all zero: `latest = 0`, every `publication = 0`, which means nothing is published yet;
+a reader that finds `latest >> 2 = 0` draws nothing. Each slot holds both halves, so interpolation never mixes two
 publications, and a switch tick that changes the schema writes `flags = 0` (draw the current half alone): a frame never
 interpolates across schemas.
 
-- **Publish** (the world's tick thread, after tick `t`): take a slot `s` other than `latest`'s; store `publication = 0`;
+- **Publish** (the world's tick thread, after tick `t`), with `n = latest >> 2` (0 before the first publication): take a
+  slot `s` other than `latest`'s (any slot, before the first); store `publication = 0`;
   then read `pins` (both sequentially consistent); if `pins ≠ 0` try the other non-latest slot, and if both are pinned
   skip this publication. Write `tick`, `schema`, `flags` and both halves; store `publication = n + 1` with release; then
   `latest = ((n + 1) << 2) | s` with release. Simulation never waits for the frame.
-- **Read** (the frame thread): load `latest` with acquire to get `s` and `n`; increment `pins[s]`; then load
+- **Read** (the frame thread): load `latest` with acquire to get `s` and `n` (stop if `n = 0`); increment `pins[s]`; then load
   `publication[s]` (both sequentially consistent); if it is not `n`, decrement and retry (at most three times, then keep
   the previous frame's values). Read the halves, check `schema` against the frame program's, then decrement `pins[s]`
   with release.
@@ -226,6 +239,7 @@ interpolates across schemas.
 | `LAY11` | `key '{key}' is not 1 to 64 characters of A-Z, a-z, 0-9 and _; rename it` |
 | `LAY12` | `default run at {offset} is not canonical (runs are maximal stretches of non-zero bytes, sorted, inside the block); rewrite it with the descriptor writer` |
 | `LAY13` | `a handle names '{pool}', which is not a pool in this block; name the field path of the pool it indexes` |
+| `LAY14` | `a stream inside {where} would share one seed with its neighbours; give each stream its own field` |
 | `LAY99` | `layout descriptor is not in canonical form at byte {offset}; rewrite it with the descriptor writer` |
 
 ## Vectors

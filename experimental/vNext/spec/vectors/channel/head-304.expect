@@ -1,6 +1,6 @@
 meaning: the wait passed with no new head
 expect: accept
-sha256: f23e0fca2ed8705f3d275b01ed42563045ec23da8fc1fa8c53f470ada05061b8
+sha256: 6e3a4b1dd9cbc65d4d45389be5212177eb1c420b8256df993379f76ee9a56a98
 start: HTTP/1.1 304 Not Modified
-etag: "13d45bc084beec3bfb1e5bde042e226b34adfb2510cfb516e2989aec481b74a1"
+etag: "ee506a107dd1d664d4374efb97cea05ba9a1021f4f51636d4f29b0253f2eacd9"
 body-length: 0

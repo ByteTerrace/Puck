@@ -33,7 +33,7 @@ public static class Releases {
             closure.ToArray(), Cert.Name, Zero);
     }
 
-    public static BuildAssociation Build { get; } = new(
+    public static BuildAssociation Build { get; } = new("test",
         BuildKey.Of(BuildKey.Source([("shape.pk", Encoding.ASCII.GetBytes("module shape\n"))]), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
         new Product(Digest.Of(Images.Hello.Encode()), (ulong)Images.Hello.Encode().Length), new Product(Images.Interface("hello"), 0),
         Seq<Product>.Empty, Cert.Name, Zero);

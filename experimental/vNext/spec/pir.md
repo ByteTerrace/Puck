@@ -100,8 +100,8 @@ allows:
 | `PIR05` | each region ends in its one terminator of the right kind, and nothing follows it |
 | `PIR06` | `yield`, `next`, `return` and calls give the right number and types of values |
 | `PIR07` | every loop has a static bound, between 1 and 2^32 − 1 |
-| `PIR08` | the effect allows each type, memory access and call |
-| `PIR09` | calls name a defined, non-entry function of an allowed effect, and nothing recurses |
+| `PIR08` | the effect allows each type and memory access, and a `sim` function calls no `pure` function that uses floats |
+| `PIR09` | calls name a defined, non-entry function of an effect the caller's allows (§4's table), and nothing recurses |
 | `PIR10` | stage entries: effect `gpu`, every parameter and result bound as §5 allows, the push block declared and read by its members' names and types, its offsets those of the gpu layout rule |
 | `PIR11` | the GPU subset: no signed `rem`, no type outside it |
 | `PIR12` | names of functions and push blocks are unique in the module |

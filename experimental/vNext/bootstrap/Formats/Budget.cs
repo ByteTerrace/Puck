@@ -4,7 +4,7 @@ namespace Puck.Formats;
 public static class Budgets {
     static ulong Round(ulong x, ulong a) => (x + a - 1) / a * a;
 
-    public static ulong Slots(Plan p) => 3 * Round(64 + 2 * Round(p.PresentSize, 8), 64);
+    public static ulong Slots(Plan p) => (ulong)PresentSlot.Region((int)p.PresentSize);
 
     public static ulong Envs(Plan p) => p.Blocks.Skip(1).Aggregate(0UL, (sum, b) => sum + Round(24 + 8UL * (ulong)(b.Reads.Count + b.Writes.Count), 8));
 

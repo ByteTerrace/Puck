@@ -164,5 +164,5 @@ thread's wait on frame `n - 2` gives the time it was presented: `present_ns`, th
 `spec/vectors/frame/`: the slice's frame program (one graphics pass to the swapchain, clear `(0.05, 0.05, 0.08, 1)`,
 three vertices, the push block of `spec/vectors/layout/push-draw`, `at` interpolated from the present block, `size` and
 `color` constants), the same after the colour edit, and refusals for `FRM03`–`FRM07` and `FRM99`. The slice's two
-shaders as PIR text are `bootstrap/Pir/fixtures/draw.pir` (`spec/pir.md`); their SPIR-V is P2's to emit, so the frame
+shaders as PIR text are in `bootstrap/Pir/fixtures/shape.pir` (`spec/pir.md` §7); their SPIR-V is P2's to emit, so the frame
 program vectors name them by stand-in digests until P2's back end publishes real ones.

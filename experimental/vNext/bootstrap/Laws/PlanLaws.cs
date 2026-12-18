@@ -16,6 +16,11 @@ public static class PlanLaws {
         Assert.Equal(3, program.Count, "the field edit's derived program: the world block, pos, vel");
         var refusal = Assert.Refuses("LAY08", () => Derive.Program(Plans.Slice, Plans.IntPos, Slice.Layout), "pos: vec2<fixed> to vec2<i32>");
         Assert.Equal("'shape/pos' changes from vec2<fixed> to vec2<i32>, which cannot be derived; keep the type, or add a migrate that assigns it", refusal.Text, "the refused edit's wording");
+        var rng = new LayoutDescriptor(LayoutRule.State, new StructType(
+            new Field("pos", new VecType(Scalar.Fixed, 2)), new Field("vel", new VecType(Scalar.Fixed, 2)), new Field("rng", new StreamType())));
+        var withRng = Plans.Slice with { Blocks = new[] { Plans.Slice.Blocks[0], Plans.Slice.Blocks[1] with { Layout = rng.Hash, Size = (uint)rng.Size } } };
+        var seeded = Derive.Program(Plans.Slice, withRng, d => d == rng.Hash ? rng : Slice.Layout(d));
+        Assert.True(seeded.Program.Any(op => op is MigrationOp.Seed { Instance: "shape", Path: "rng", To: 96 }), "a stream added by an edit is seeded at its offset from its instance and path");
         var withMigrate = Plans.IntPos with { Blocks = new[] { Plans.IntPos.Blocks[0], Plans.IntPos.Blocks[1] with { Migrate = 1 } } };
         var authored = Derive.Program(Plans.Slice, withMigrate, Slice.Layout);
         Assert.True(authored.Program[^1] is MigrationOp.Call, "with an authored migrate, the program ends with its call");
@@ -62,8 +67,8 @@ public static class PlanLaws {
 
     [Law("budget/need")]
     public static void Need() {
-        Assert.Equal(8172UL, Budgets.CpuNeed(Plans.Slice, [], Slice.Layout), "the slice's cpu need, spec/budget.md §3");
-        Assert.Equal(12652UL, Budgets.CpuNeed(Plans.Constant, [Plans.Slice], Slice.Layout), "after an edit, with the slice as predecessor");
+        Assert.Equal(8236UL, Budgets.CpuNeed(Plans.Slice, [], Slice.Layout), "the slice's cpu need, spec/budget.md §3");
+        Assert.Equal(12780UL, Budgets.CpuNeed(Plans.Constant, [Plans.Slice], Slice.Layout), "after an edit, with the slice as predecessor");
         Assert.Equal(61UL, Budgets.MaxTickInput(Plans.Slice, Slice.Layout), "the slice's largest TickInput");
         var tight = Plans.Slice with { Budget = Plans.Slice.Budget with { CpuDeclared = 8000 } };
         Assert.Refuses("BUD01", () => Budgets.CheckCpu("slice", tight, [], Slice.Layout), "a cpu declaration under the need");
@@ -105,5 +110,23 @@ public static class SourceLaws {
             n++;
         }
         Assert.True(n == 6 && seen[1] == seen[2] && seen[3] != seen[4] && seen[3] != seen[5], "file order does not matter; swapped imports and another compiler change the key");
+    }
+}
+
+public static class BindingLaws {
+    /// <summary>spec/image.md §5 step 3: two-bindings seals; a wrong ordinal, interface or signature is refused.</summary>
+    [Law("image/bindings")]
+    public static void Bindings() {
+        var answer2 = Images.Answer with { Text = [0xB8, 0x2B, 0x00, 0x00, 0x00, 0xC3] };
+        var other = Images.Answer with { Interface = Images.Interface("not answer") };
+        var badSig = Images.Answer with { Exports = new[] { Images.Answer.Exports[0] with { Signature = Signature.Puck(AbiType.U64).Hash } } };
+        var all = new[] { Images.Answer, answer2, Images.Caller, other, badSig }.ToDictionary(p => Digest.Of(p.Encode()));
+        Pkm Look(Digest d) => all[d];
+        var plan = Plans.TwoBindings;
+        Binding.Check(plan, Look);
+        Plan WithTarget(Pkm target, uint ordinal = 0) => plan with { Code = new[] { new CodeEntry(Digest.Of(target.Encode()), Seq<CodeSlot>.Empty), plan.Code[1], plan.Code[2] with { Slots = new[] { new CodeSlot(0, ordinal) } }, plan.Code[3] } };
+        Assert.Refuses("PKM21", () => Binding.Check(WithTarget(Images.Answer, 1), Look), "a slot whose ordinal is not its import's");
+        Assert.Refuses("PKM22", () => Binding.Check(WithTarget(other), Look), "a slot bound to an image of another interface");
+        Assert.Refuses("PKM23", () => Binding.Check(WithTarget(badSig), Look), "a slot bound to an export of another signature");
     }
 }

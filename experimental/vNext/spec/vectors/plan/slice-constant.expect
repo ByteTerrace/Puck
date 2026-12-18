@@ -1,6 +1,6 @@
 meaning: after the constant edit (accel 0.006): only shape's image differs; the arena digest is the slice's, so the switch carries state by identity
 expect: accept
-sha256: cf64d7a3fcad018ae84d9765bec3465a0b578b7e462df5b91387c265b4c189b4
+sha256: a5984b58dda2e9586a88266a84f4ed3dca3a138f4a31a18d9ec2d47fab1c8545
 kind: world
 os: any
 family: slice
@@ -10,4 +10,4 @@ arena-digest: bffae41e54b36516351a7f65780bf30d241d02d96e47f64af343f7681b0292e5
 code: 1:35b3dd59[]
 blocks: _world@0+6 shape@64+32
 migrations: 
-cpu-need: 12652
+cpu-need: 12780

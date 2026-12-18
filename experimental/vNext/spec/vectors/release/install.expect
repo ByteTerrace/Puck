@@ -1,5 +1,5 @@
 meaning: an install record with a trial stub not yet attempted: the selector launches the trial with --trial
 expect: accept
-sha256: d36e53a554c620430d7e586711bd8836832bf00dd9417ee1e78a1426909ce685
+sha256: 113b6120e593f5f284570c5ed3737e36f4c85dfd21ecba657a13d15c160028a1
 in.kind: install
 launches: 64116d91 --trial

@@ -139,6 +139,12 @@ public sealed record PresentSlot(ulong Publication, ulong Tick, Digest Schema, u
     public const uint PreviousValid = 1;
     public static int Size(int presentSize) => 64 + (presentSize + 7) / 8 * 8 + presentSize;
 
+    /// <summary>A slot's stride in the present region: its size rounded up to 64.</summary>
+    public static int Stride(int presentSize) => (Size(presentSize) + 63) / 64 * 64;
+
+    /// <summary>The present region: the u64 'latest' word padded to 64, then three slots (spec/layout.md §10).</summary>
+    public static int Region(int presentSize) => 64 + 3 * Stride(presentSize);
+
     public byte[] Encode() {
         if (Previous.Length != Current.Length) {
             throw new ArgumentException("both halves have the present block's size");
