@@ -86,7 +86,7 @@ off       field
 92        u32 0
 96        n world entries, 168 bytes each, sorted by family (bytewise) then identity, each world once:
   0       D   plan                the world plan a new world starts from: the manifest's for its family
-  32      D   world               its WorldId (spec/input.md §1)
+  32      D   world               its WorldId (spec/input.md §1): the install record's, or the recording's
   64      D   recording           what its seats play (spec/input.md §2), or zero: its seats are devices
   96      u32 family length       1 to 64
   100     bytes[64] family        UTF-8, zero-padded
