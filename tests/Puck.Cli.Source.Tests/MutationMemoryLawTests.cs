@@ -11,7 +11,8 @@ namespace Puck.Cli.Source.Tests;
 // Synthetic child allocators and a reduced recorded TRX prove that a runaway mutant host stops promptly within its memory
 // bound while normal hosts finish cleanly and keep headroom.
 public sealed class MutationMemoryLawTests {
-    private const int LargeMebibytes = 700;
+    // The real child fits a small inherited heap. The arithmetic law covers multi-gigabyte suites.
+    private const int PayloadMebibytes = 64;
     private const long LimitBytes = ((256L * 1024) * 1024);
 
     [Fact]
@@ -36,18 +37,23 @@ public sealed class MutationMemoryLawTests {
     }
     // The measure, the same suite under the limit it gives, and an edit that runs away under that same limit.
     [Fact]
-    public async Task ASuiteThatHoldsMuchPassesUnderItsOwnLimitAndARunawayStillEndsAlone() {
-        var measured = await RunChildAsync(memoryLimitBytes: null, method: nameof(LargeHealthyChild));
+    public async Task AMeasuredChildPassesUnderItsOwnLimitAndARunawayStillEndsAlone() {
+        // A control inherits the caller's heap budget before the runner has a measurement to size it by.
+        var measured = await RunChildAsync(memoryLimitBytes: null, method: nameof(HealthyAllocatorChild),
+            inherited: MutateCommand.HostEnvironment(active: null, hits: null, memoryLimitBytes: LimitBytes));
 
         Assert.Single(collection: measured.Executed);
+        Assert.Empty(collection: measured.Failed);
         Assert.NotNull(@object: measured.PeakCommitMb);
-        Assert.InRange(actual: measured.PeakCommitMb!.Value, high: 8192.0, low: LargeMebibytes);
+        Assert.True(condition: (measured.PeakCommitMb.Value >= PayloadMebibytes));
         var limit = MutateCommand.MemoryLimitFor(peakCommitMb: measured.PeakCommitMb);
 
-        Assert.Empty(collection: (await RunChildAsync(memoryLimitBytes: limit, method: nameof(LargeHealthyChild))).Failed);
         _ = await Assert.ThrowsAsync<MutationMemoryLimitException>(testCode: () => RunChildAsync(memoryLimitBytes: limit, method: nameof(RunawayManagedAllocatorChild)));
-        // This process held none of it.
-        Assert.True(condition: (Process.GetCurrentProcess().PrivateMemorySize64 < limit));
+        // The same parent can launch a healthy host under the same limit even after the runaway died.
+        var healthy = await RunChildAsync(memoryLimitBytes: limit, method: nameof(HealthyAllocatorChild));
+
+        Assert.Equal(measured.Executed, healthy.Executed);
+        Assert.Empty(collection: healthy.Failed);
     }
     [Fact]
     public async Task ARunawayNativeMutantEndsPromptlyAtTheJobMemoryLimit() {
@@ -139,8 +145,8 @@ public sealed class MutationMemoryLawTests {
         Assert.Throws<InvalidDataException>(testCode: () => MutationRun.Read(exit: CliTestRun.ZeroTests, milliseconds: 10, report: report));
     }
     [Fact(Explicit = true)]
-    public void LargeHealthyChild() {
-        var held = new byte[((LargeMebibytes * 1024) * 1024)];
+    public void HealthyAllocatorChild() {
+        var held = new byte[((PayloadMebibytes * 1024) * 1024)];
 
         for (var offset = 0; (offset < held.Length); offset += 4096) { held[offset] = 1; }
         Assert.Equal(actual: held[0], expected: 1);

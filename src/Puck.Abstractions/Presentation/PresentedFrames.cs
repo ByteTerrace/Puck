@@ -285,8 +285,9 @@ public static class PresentedFrameReport {
     /// <param name="measurementStamp">The host's settled-state stamp (<see cref="Counting.MeasurementState.Stamp"/>)
     /// when the capture was taken, or <see langword="null"/> when none was recorded.</param>
     /// <param name="range">The burst's per-pixel luma range, or <see langword="null"/> when none was measured.</param>
+    /// <param name="includePaths">Whether the caller keeps the files for the reader.</param>
     /// <returns>The report, lines separated by <c>\n</c>.</returns>
-    public static string Format(IReadOnlyList<PresentedFrame> frames, FrameCaptureRegion? region, string? measurementStamp = null, PresentedFrameRange? range = null) {
+    public static string Format(IReadOnlyList<PresentedFrame> frames, FrameCaptureRegion? region, string? measurementStamp = null, PresentedFrameRange? range = null, bool includePaths = true) {
         ArgumentNullException.ThrowIfNull(argument: frames);
 
         var text = new StringBuilder();
@@ -329,12 +330,12 @@ public static class PresentedFrameReport {
                 gaps += Math.Max(val1: 0L, val2: (frame.Presentation - frames[(frame.Index - 1)].Presentation - 1L));
             }
 
-            _ = text.Append(value: ' ').Append(value: frame.Path);
+            if (includePaths) { _ = text.Append(value: ' ').Append(value: frame.Path); }
         }
 
         _ = text.Append(culture, $"\n[capture: {pairs} pair{((pairs == 1) ? "" : "s")} compared, {changedFrames} changed, most changed {maximumChanged} px, largest mean |dY| {maximumMean:0.####}; {repeats} standing frame{((repeats == 1) ? "" : "s")}; {gaps} presentation{((gaps == 1) ? "" : "s")} skipped]");
         if (range is not null) {
-            _ = text.Append(culture, $"\n[capture: luma range over {range.Frames} frames of {range.Pixels} px, more than {string.Join(separator: '/', values: PresentedFrameRange.Thresholds)}: {string.Join(separator: '/', values: range.Over)} px{((range.MapPath is null) ? "" : $"; map {range.MapPath}")}]");
+            _ = text.Append(culture, $"\n[capture: luma range over {range.Frames} frames of {range.Pixels} px, more than {string.Join(separator: '/', values: PresentedFrameRange.Thresholds)}: {string.Join(separator: '/', values: range.Over)} px{((!includePaths || range.MapPath is null) ? "" : $"; map {range.MapPath}")}]");
         }
 
         return text.ToString();

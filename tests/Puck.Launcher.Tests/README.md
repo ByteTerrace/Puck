@@ -38,6 +38,10 @@ device handle, and a throwing teardown step neither replaces the fault nor
 skips the steps after it. A hosted service whose construction finds no device
 also exits 2.
 
+The offscreen device loss laws advance a manual clock during rebuild and
+request terminal exit on the first frame produced after the loss. The host
+fixture's timeout only guards against a hang.
+
 ## Verification
 
 From the repository root, run in PowerShell or another shell:
