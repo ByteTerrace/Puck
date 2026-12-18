@@ -542,7 +542,9 @@ is per adapter and is not shipped. A player boot keeps it, the shader
 compiler's outputs and the overlay's glyph packs in the install's data folder
 (`PlayerBuildLayout.DeviceCacheDirectories`), never in the installed version's,
 so an update keeps them: each is keyed by what it was made from (backend,
-adapter, driver and kernel set; source closure; font, code and repertoire). On
+adapter, driver and kernel set; source closure; font, code and repertoire).
+The same folder holds `derived/code`, the memo of code walks. Each walk checks
+the module identities it read before reusing its answer. On
 the Steam Machine's RADV that pipeline cache alone (6.9 MB) turns a 64.8 s cold
 first view into 16.0 s, as Mesa's own disk cache alone does; a release does not
 ship one for a device, which would make every release candidate run on that

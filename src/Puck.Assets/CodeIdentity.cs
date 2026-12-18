@@ -17,10 +17,14 @@ namespace Puck.Assets;
 /// read keeps the record (deterministic builds give an unchanged assembly the same identity), and an edit to an assembly
 /// it read walks again. The walk itself runs only when the hash is not remembered or a caller asks what the
 /// closure reads (<see cref="Reads"/>, which a hot-reloaded process asks to fold <see cref="CodeRevision.AppliedTo"/>).
-/// The entries are derived products in a content-addressed store (<see cref="DerivedBytes.DefaultDirectory"/>, else the
+/// The entries are derived products in a content-addressed store (<see cref="MemoDirectory"/>, else code under the
 /// per-user derived directory); an absent, damaged or stale entry is an ordinary miss.
 /// </summary>
 public sealed class CodeIdentity {
+    /// <summary>Gets or sets the host-selected store for code walks. Set before starting any walks. A player
+    /// reads packaged derived products but remembers its walks outside the package.</summary>
+    public static string? MemoDirectory { get; set; }
+
     // The kind an entry is set under in the store.
     private const string Kind = "code-identity";
 
@@ -103,7 +107,7 @@ public sealed class CodeIdentity {
         string[] records = [];
 
         try {
-            store = new ContentAddressedStore(root: Path.Combine(path1: (DerivedBytes.DefaultDirectory ?? PuckUserDirectory.Resolve(name: "derived")), path2: "code"), retention: new CacheBound(MaxBytes: 4L << 20, MaxEntries: 4096));
+            store = new ContentAddressedStore(root: (MemoDirectory ?? Path.Join(path1: PuckUserDirectory.Resolve(name: "derived"), path2: "code")), retention: new CacheBound(MaxBytes: 4L << 20, MaxEntries: 4096));
             if (store.TryResolveDerived(kind: Kind, inputHash: input, hash: out var pin) && store.TryGet(pin: pin, content: out var entry)) {
                 records = Encoding.UTF8.GetString(bytes: entry).Split(separator: RecordSeparator, options: StringSplitOptions.RemoveEmptyEntries);
                 foreach (var record in records) {

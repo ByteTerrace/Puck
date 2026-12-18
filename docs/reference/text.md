@@ -364,7 +364,7 @@ vendored at `Assets/Fonts/source/`—OFL-1.1 requires the license notice to
 travel with the font data. Nothing derived from it is committed:
 `Puck.Overlays`' `OverlayGlyphAtlasSet` generates the overlay glyph pack from the
 font with `ManagedFontAtlasGenerator` and caches it where its host names (the
-World: the person's `Puck/glyphs`, never an installed version's folder; beside
+World: `glyphs` in the install's cache directory or the local user cache, beside
 the font when none is named), keyed by the font's bytes, the generating code and
 the icon repertoire.
 

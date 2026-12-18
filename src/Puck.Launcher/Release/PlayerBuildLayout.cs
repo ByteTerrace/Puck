@@ -67,25 +67,18 @@ public static class PlayerBuildLayout {
         return (Puck.Abstractions.PuckPaths.Comparer.Equals(x: Path.GetFileName(path: root), y: CacheDirectoryName) &&
             (Path.GetDirectoryName(path: root) is { } folder) && TryReadComplete(folder: folder, record: out _, why: out _));
     }
-    /// <summary>Resolves the directories a boot's device caches write: the driver's pipeline caches, the shader
-    /// compiler's outputs and the overlay's glyph packs. Under a cache root of the boot's own (a producer filling a
-    /// build, an isolated run) each is inside it; with none, or under a complete player build's, each is the person's own
-    /// (<see cref="Puck.Abstractions.PuckUserDirectory"/>), outside every version's folder: what the device makes there
-    /// is keyed by what it was made from (a pipeline cache by backend, adapter, driver and kernel set; bytecode by its
-    /// source closure; a glyph pack by font, code and repertoire), so it outlives an update and is never written into an
-    /// installed version.</summary>
+    /// <summary>Resolves writable device caches. Producers and isolated runs fill their own root.
+    /// Versions of a complete player share the install's caches, outside the package.</summary>
     /// <param name="cacheRoot">The device cache root (<c>--cache-dir</c>), or <see langword="null"/>.</param>
-    /// <param name="perUser">Resolves a per-user directory by name; <see cref="Puck.Abstractions.PuckUserDirectory.Resolve"/>
-    /// when <see langword="null"/>.</param>
+    /// <param name="installCaches">The install's data cache directory, or null for the per-user default.</param>
     /// <returns>The directories, as absolute paths.</returns>
-    public static (string Pipelines, string Shaders, string Glyphs) DeviceCacheDirectories(string? cacheRoot, Func<string, string>? perUser = null) {
-        perUser ??= static name => Puck.Abstractions.PuckUserDirectory.Resolve(name: name);
-        if ((cacheRoot is null) || IsCompletePlayerCache(cacheRoot: cacheRoot)) {
-            return (Path.GetFullPath(path: perUser("pipelines")), Path.GetFullPath(path: perUser("shaders")), Path.GetFullPath(path: perUser("glyphs")));
-        }
-        var root = Path.GetFullPath(path: cacheRoot);
+    public static (string Pipelines, string Shaders, string Glyphs, string Code) DeviceCacheDirectories(string? cacheRoot, string? installCaches = null) {
+        var root = Path.GetFullPath(path: (((cacheRoot is null) || IsCompletePlayerCache(cacheRoot: cacheRoot))
+            ? (installCaches ?? Puck.Abstractions.PuckUserDirectory.Root)
+            : cacheRoot));
 
-        return (Path.Join(path1: root, path2: "pipelines"), Path.Join(path1: root, path2: "shaders"), Path.Join(path1: root, path2: "glyphs"));
+        return (Path.Join(path1: root, path2: "pipelines"), Path.Join(path1: root, path2: "shaders"),
+            Path.Join(path1: root, path2: "glyphs"), Path.Join(path1: root, path2: "derived", path3: "code"));
     }
 
     /// <summary>The launcher: the stub and the installer, each one self-contained file, which the installer lays beside

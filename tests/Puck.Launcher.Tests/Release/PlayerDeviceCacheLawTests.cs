@@ -23,20 +23,19 @@ public sealed class PlayerDeviceCacheLawTests {
         File.WriteAllText(path: Path.Join(path1: folder, path2: PlayerBuildLayout.RecordName), contents: """{"complete":false}""");
 
         // A producer filling the build, or an isolated run, keeps its caches under its own root.
-        var producing = PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, perUser: PerUser);
+        var producing = PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, installCaches: person);
 
-        Assert.All(collection: ((string[])[producing.Pipelines, producing.Shaders, producing.Glyphs]), action: path => Assert.True(condition: Puck.Abstractions.PuckPaths.IsWithin(path: path, root: cache), userMessage: path));
+        Assert.All(collection: ((string[])[producing.Pipelines, producing.Shaders, producing.Glyphs, producing.Code]), action: path => Assert.True(condition: Puck.Abstractions.PuckPaths.IsWithin(path: path, root: cache), userMessage: path));
 
         // The complete build an install holds is read, never written: every device cache is the person's own, the same
         // for every version.
         File.WriteAllText(path: Path.Join(path1: folder, path2: PlayerBuildLayout.RecordName), contents: """{"complete":true,"version":"one"}""");
-        var first = PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, perUser: PerUser);
+        var first = PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, installCaches: person);
 
-        Assert.Equal(expected: (PerUser(name: "pipelines"), PerUser(name: "shaders"), PerUser(name: "glyphs")), actual: first);
+        Assert.Equal(expected: (PerUser(name: "pipelines"), PerUser(name: "shaders"), PerUser(name: "glyphs"), Path.Join(path1: PerUser(name: "derived"), path2: "code")), actual: first);
         File.WriteAllText(path: Path.Join(path1: folder, path2: PlayerBuildLayout.RecordName), contents: """{"complete":true,"version":"two"}""");
-        Assert.Equal(expected: first, actual: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, perUser: PerUser));
-        // A boot with no cache root uses the person's own.
-        Assert.Equal(expected: first, actual: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: null, perUser: PerUser));
+        Assert.Equal(expected: first, actual: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache, installCaches: person));
+        Assert.Equal(expected: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: null), actual: PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cache));
     }
     [Fact]
     public void AGlyphPackIsCachedWhereItsHostNamesNeverBesideAnInstalledFont() {
