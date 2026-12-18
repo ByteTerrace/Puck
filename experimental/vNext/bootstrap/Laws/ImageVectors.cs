@@ -103,6 +103,7 @@ public static partial class VectorFiles {
         // hello: header 0..128, no imports, export 0 at 128..176, text at 176.
         yield return Refused(D, "refuse-magic", hello, b => b[0] = (byte)'Q', "PKM02", "an image whose magic starts with Q", "byte 0 is 'Q'");
         yield return RefusedBytes(D, "refuse-truncated", hello[..100], "PKM01", "hello cut inside its header", "only the first 100 bytes");
+        yield return RefusedBytes(D, "refuse-short-magic", hello[..7], "PKM01", "hello cut before the version", "only the first seven bytes");
         yield return Refused(D, "refuse-target", hello, b => PutU32(b, 16, 2), "PKM03", "target 2, which no image has", "the u32 at 16 is 2");
         yield return Refused(D, "refuse-const-rva", hello, b => PutU32(b, 92, 8192), "PKM04", "const placed two pages past text", "the u32 at 92 (const RVA) is 8192");
         yield return Refused(D, "refuse-ordinal", hello, b => PutU32(b, 128, 1), "PKM05", "export 0 numbered 1", "the u32 at 128 (export 0's ordinal) is 1");

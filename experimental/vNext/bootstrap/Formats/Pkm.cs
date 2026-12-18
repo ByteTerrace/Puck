@@ -51,8 +51,7 @@ public sealed record Pkm(
 
     public static Pkm Decode(ReadOnlySpan<byte> bytes) {
         var r = new ByteReader(bytes, "PKM01", "image");
-        Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "PKM02", "magic is not PUCKPKM version 1; this is not a PKM image, or it is from a newer compiler");
-        r.Position = 8;
+        Require.That(r.Bytes(8, "magic").SequenceEqual(Magic), "PKM02", "magic is not PUCKPKM version 1; this is not a PKM image, or it is from a newer compiler");
         Header(r.U32("header size"), HeaderSize, "header size");
         Header(r.U32("flags"), 0, "flags");
         Header(r.U32("isa"), 1, "isa");
