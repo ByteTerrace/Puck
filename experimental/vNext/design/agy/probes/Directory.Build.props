@@ -8,6 +8,6 @@
     <PlatformTarget>x64</PlatformTarget>
     <Deterministic>true</Deterministic>
     <RestorePackagesWithLockFile>false</RestorePackagesWithLockFile>
-    <RestoreConfigFile>$(MSBuildThisFileDirectory)..\..\..\..\nuget.config</RestoreConfigFile>
+    <RestoreConfigFile>$(MSBuildThisFileDirectory)..\..\..\..\..\nuget.config</RestoreConfigFile>
   </PropertyGroup>
 </Project>
