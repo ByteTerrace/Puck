@@ -291,6 +291,7 @@
     { "name": "world.machines", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.map", "bindable": false, "audience": "local", "valueKind": "digital", "wireArgs": true, "forms": ["[\u003Cfile.png\u003E] [pixels:\u003C16..4096\u003E] [field:\u003Crow\u003E] [bounds:\u003CminX,minZ,maxX,maxZ\u003E] [scatter:off]", "status", "trail on|off"] },
     { "name": "world.match", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["\u003Cpattern\u003E \u003Crow\u003E [\u003Cattribute\u003E]", "\u003Cpattern\u003E \u003Cboard-row\u003E \u003Corigin-cell\u003E \u003Cdirection|any\u003E"] },
+    { "name": "world.mesh.posed", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true, "forms": ["[on [identity-filter]|off]"], "rendered": true },
     { "name": "world.metadata", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
     { "name": "world.navigation", "bindable": false, "audience": "operator", "valueKind": "digital", "wireArgs": true, "forms": ["[route \u003Cfrom\u003E \u003Cto\u003E [path] [profile:\u003Cname\u003E]] [instance:\u003Cname\u003E]", "map \u003Cdomain\u003E [\u003Ccolumn\u003E \u003Crow\u003E \u003Ccolumns\u003E \u003Crows\u003E] [instance:\u003Cname\u003E]"] },
     { "name": "world.nesting", "bindable": false, "audience": "anyone", "valueKind": "digital", "wireArgs": true },
