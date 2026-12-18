@@ -34,7 +34,6 @@ public sealed class AgentDefaultsLawTests {
     public void A_Claude_Code_family_is_its_own_alias() => Assert.Equal(expected: ("opus", "xhigh"), actual: AgentCli.Claude.ResolveFamily(catalog: [], effort: "xhigh", family: "opus"));
     [Fact]
     public void A_family_the_CLI_does_not_list_resolves_to_nothing() => Assert.Null(@object: AgentCli.Codex.ResolveFamily(catalog: Slugs("gpt-6.2-sol"), effort: "xhigh", family: "astra").Model);
-
     [Fact]
     public async Task What_a_run_names_is_kept_and_what_it_leaves_unset_comes_from_its_checkout() {
         var checkout = Checkout(json: """{ "defaults": { "claude": { "family": "opus", "effort": "xhigh" } } }""");
@@ -63,7 +62,7 @@ public sealed class AgentDefaultsLawTests {
         try {
             var refused = await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: null, model: null, worktree: checkout);
 
-            Assert.Null(refused.Model);
+            Assert.Null(@object: refused.Model);
             Assert.StartsWith(expectedStartString: "the repository's defaults (", actualString: refused.Refusal, comparisonType: StringComparison.Ordinal);
             Assert.Equal(expected: new AgentAsk(Defaulted: false, Effort: "low", Model: "sonnet"), actual: await AgentDefaults.ResolveAsync(cancellationToken: TestContext.Current.CancellationToken, cli: AgentCli.Claude, effort: "low", model: "sonnet", worktree: checkout));
             Assert.Throws<InvalidDataException>(testCode: () => AgentDefaults.Read(cli: AgentCli.Claude, worktree: checkout));
@@ -82,7 +81,7 @@ public sealed class AgentDefaultsLawTests {
         var checkout = Checkout(json: json);
 
         try {
-            Assert.Null(AgentDefaults.Read(cli: AgentCli.Claude, worktree: checkout));
+            Assert.Null(@object: AgentDefaults.Read(cli: AgentCli.Claude, worktree: checkout));
         } finally {
             Directory.Delete(path: checkout, recursive: true);
         }
@@ -102,7 +101,6 @@ public sealed class AgentDefaultsLawTests {
             Directory.Delete(path: outer, recursive: true);
         }
     }
-
     [Fact]
     public async Task Starting_and_relaying_resolve_the_checkouts_defaults_unless_explicitly_named() {
         using var checkout = new GitScratchCheckout();
@@ -112,8 +110,8 @@ public sealed class AgentDefaultsLawTests {
 
         checkout.Write(name: ".agents/puck-agents.json", text: """{ "defaults": { "claude": { "family": "opus", "effort": "xhigh" } } }""");
         checkout.Commit(message: "configure defaults");
-        var defaulted = StandInLauncher.Status(await runs.StartAsync(cancellationToken: TestContext.Current.CancellationToken, request: new AgentStartRequest(Cli: "claude", Id: "one", Prompt: "Defaulted run.", Worktree: checkout.Root)));
-        var explicitRun = StandInLauncher.Status(await runs.StartAsync(cancellationToken: TestContext.Current.CancellationToken, request: new AgentStartRequest(Cli: "claude", Effort: "low", Id: "explicit", Model: "sonnet", Prompt: "Explicit run.", Worktree: checkout.Root)));
+        var defaulted = StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: TestContext.Current.CancellationToken, request: new AgentStartRequest(Cli: "claude", Id: "one", Prompt: "Defaulted run.", Worktree: checkout.Root)));
+        var explicitRun = StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: TestContext.Current.CancellationToken, request: new AgentStartRequest(Cli: "claude", Effort: "low", Id: "explicit", Model: "sonnet", Prompt: "Explicit run.", Worktree: checkout.Root)));
         var one = store.Run(id: "one")!;
         var named = store.Run(id: "explicit")!;
 
@@ -122,7 +120,7 @@ public sealed class AgentDefaultsLawTests {
         Assert.Equal(expected: ("sonnet", "low", false), actual: (named.Model, named.Effort, named.Defaulted));
         Assert.Equal(expected: ("sonnet", "low"), actual: (explicitRun.Model, explicitRun.Effort));
         StandInLauncher.End(store: store, id: "one");
-        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: TestContext.Current.CancellationToken, id: "one", request: new AgentRelayRequest(Cli: "claude", Id: "two")));
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: TestContext.Current.CancellationToken, id: "one", request: new AgentRelayRequest(Cli: "claude", Id: "two")));
         var two = store.Run(id: "two")!;
 
         Assert.Equal(expected: ("opus", "xhigh", true, "one"), actual: (two.Model, two.Effort, two.Defaulted, two.RelayOf));

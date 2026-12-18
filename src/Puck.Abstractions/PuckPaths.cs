@@ -26,6 +26,16 @@ public static class PuckPaths {
             path.StartsWith(value: prefix, comparisonType: Comparison));
     }
 
+    /// <summary>Returns whether a path names another computer, or a device, rather than a file on one of this machine's
+    /// drives: on Windows, any path that begins with two separators. Elsewhere no path does.</summary>
+    /// <param name="path">The path as written, with either separator.</param>
+    /// <returns><see langword="true"/> for a network or device path.</returns>
+    public static bool IsNetwork(string path) {
+        ArgumentNullException.ThrowIfNull(argument: path);
+
+        return (OperatingSystem.IsWindows() && (path.TrimStart() is ['/' or '\\', '/' or '\\', ..]));
+    }
+
     /// <summary>Gets whether this platform's file system ignores case in a path. <see langword="true"/> on Windows,
     /// <see langword="false"/> everywhere else.</summary>
     public static bool FoldsCase => FileSystemCase.Folds;

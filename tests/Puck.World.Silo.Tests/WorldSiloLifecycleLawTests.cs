@@ -137,7 +137,8 @@ public sealed class WorldSiloLifecycleLawTests {
             [new(
                     identity.Owner,
                     identity.World,
-                    new(KeyFile: keyFile)
+                    new(KeyFile: keyFile),
+                    Listen: endpoint
                 )]
         );
         using var instances = host.Instances;
@@ -734,6 +735,31 @@ public sealed class WorldSiloLifecycleLawTests {
             restored.Server.Definition.Metadata!.Title
         );
     }
+    // Before: a published world opened whatever endpoint its own document named.
+    [Fact]
+    public async Task AHostedWorldsListenerOpensOnlyWhenTheSiloDocumentAllowsIt() {
+        using var directory = new TemporaryDirectory();
+        using var output = new BufferedConsoleOutput();
+        using var key = ECDsa.Create(curve: ECCurve.NamedCurves.nistP256);
+        var keyFile = directory.PathOf(name: "world.key");
+
+        File.WriteAllBytes(bytes: key.ExportPkcs8PrivateKey(), path: keyFile);
+        var identity = new WorldAuthorityIdentity(Owner: Guid.NewGuid(), World: SafeName.Parse(candidate: "row"));
+        var host = Host(
+            directory: directory.RootPath,
+            output: output,
+            store: PuckStorageTestComposition.BuildStore(),
+            worlds: [new(Federation: new(KeyFile: keyFile), Owner: identity.Owner, World: identity.World)]
+        );
+        using var instances = host.Instances;
+
+        // It also names no advertised endpoint, which only a row that listens needs.
+        await PublishAsync(definition: (Fixtures.BuildDocument() with { HostRaw = Fixtures.StandardHost with { Authority = null, Listen = "127.0.0.1:0", Presentation = WorldHostPresentation.None } }), host: host, identity: identity);
+        await PumpAsync(host: host, operation: host.ActivateAsync(identity, TestContext.Current.CancellationToken));
+        Assert.True(condition: host.Instances.TryGet(instance: out var row, name: identity.World.Value));
+        Assert.Null(@object: row!.Door!.ListenEndpoint);
+        Assert.Contains(actualString: row.ListenWithheld, expectedSubstring: "give world 'row' \"listen\": \"127.0.0.1:0\" in the silo document");
+    }
     [InlineData(false)]
     [InlineData(true)]
     [Theory]
@@ -814,7 +840,8 @@ public sealed class WorldSiloLifecycleLawTests {
             [new(
                     identity.Owner,
                     identity.World,
-                    new(KeyFile: keyFile)
+                    new(KeyFile: keyFile),
+                    Listen: endpoint
                 )]
         );
         using var replacementInstances = replacement.Instances;

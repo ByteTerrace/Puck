@@ -104,9 +104,12 @@ public sealed class HostWaitScreenLawTests {
         Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.NotYetRenderable), root: root, width: Width)).IsCpuPixels);
         clock.Advance(seconds: 40);
 
-        var shown = Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width));
+        // Choosing the image does not draw the world; the presenter accepting it does.
+        var shown = screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width);
 
-        Assert.Equal(expected: Image, actual: shown);
+        Assert.False(condition: screen.WorldShown.IsCompleted);
+        Assert.Equal(expected: Image, actual: Accept(screen, shown));
+        Assert.True(condition: screen.WorldShown.IsCompletedSuccessfully);
         Assert.False(condition: screen.IsShowing);
         Assert.DoesNotContain(expectedSubstring: "world drawn", actualString: lines.ToString());
     }
@@ -128,6 +131,8 @@ public sealed class HostWaitScreenLawTests {
             screen.Presented(surface: chosen);
             Assert.True(condition: screen.IsShowing);
         }
+        // Neither a placeholder over an empty scene nor an incomplete image draws the world.
+        Assert.False(condition: screen.WorldShown.IsCompleted);
     }
     [Fact]
     public void AnImageStandingStillPastTheGraceBringsTheScreenBack() {

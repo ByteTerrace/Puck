@@ -122,13 +122,14 @@
       },
       "Microsoft.Azure.StackExchangeRedis": {
         "type": "Direct",
-        "requested": "[3.*, 4.0.0)",
-        "resolved": "3.3.1",
-        "contentHash": "2knqrO3yCDX3oerrBfLOYJjgqPTK1BAwBC4oUB2OIJU4R9xFAeIO4SW3SfXsCuD9M+wjtn229wOFpV9A+H0nbg==",
+        "requested": "[4.*, 5.0.0)",
+        "resolved": "4.0.0",
+        "contentHash": "K0N/mx3lRRt2MSTNFQTOsXn+WYSVTYOeiD2g85d3OWQoqDTopqPjmh11stSgii36SAFs7Yv9JwNrLARe2VCZ/A==",
         "dependencies": {
-          "Microsoft.Extensions.Azure": "1.13.1",
-          "Microsoft.IdentityModel.JsonWebTokens": "8.15.0",
-          "StackExchange.Redis": "2.10.1"
+          "Microsoft.Bcl.Cryptography": "10.0.16",
+          "Microsoft.Extensions.Azure": "1.14.1",
+          "Microsoft.IdentityModel.JsonWebTokens": "8.23.0",
+          "StackExchange.Redis": "3.5.0"
         }
       },
       "Microsoft.Bcl.Cryptography": {
@@ -161,8 +162,8 @@
       "Microsoft.Graph": {
         "type": "Direct",
         "requested": "[6.*, 7.0.0)",
-        "resolved": "6.12.0",
-        "contentHash": "zyUHvEGB+igX8V2iyPg2UGbQ1ZMOAm/R5lmzC3PKUftDbJdvoPgmX0NxolN9eRQs/5isTR/kSPvitkzbfN2uhw==",
+        "resolved": "6.13.0",
+        "contentHash": "2e1M6dS5Zp8A5ksqN5ASPXsZUIBkoCiVrhq98TJXRKKYs7+AwNa+8ZYhxYCNiaQcDVDsVWMTYgLDaSJQPMDoIg==",
         "dependencies": {
           "Microsoft.Graph.Core": "4.0.1"
         }
@@ -422,23 +423,23 @@
       },
       "Microsoft.IdentityModel.Abstractions": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "HJbo/lnSfNHUfphPRT910poQc4T2/9+8svFLvzuaYHGAOJ2Tu+oEDqpX0BVP3BJ4OuUM1kylEKyaiX2fCAK3Cw=="
+        "resolved": "8.23.0",
+        "contentHash": "JjiBkKj12OKvuWr+kB5sQwb7fmWW5bi03Mq/rd2Fu/7YwZ1RWQO9KhI9lBxki4o1VvY0wzqny8c7nwx1uuZzVg=="
       },
       "Microsoft.IdentityModel.JsonWebTokens": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "ui3fuBT4fs8kdKfBthI4NzLYIBIneEVS8UrL1JVBzAn80UiKmngBBi0BEByE7n/9c+EElcfFlCMFFTqpkBSLNA==",
+        "resolved": "8.23.0",
+        "contentHash": "ePEm+mv5iswzckE3mygh52uFUeQpVlHa1B10nS4jpEyNV5tL1mLgRS9U5sMaRlhsPRsZ1DJP0+FhxSrOIfMGIg==",
         "dependencies": {
-          "Microsoft.IdentityModel.Tokens": "8.19.2"
+          "Microsoft.IdentityModel.Tokens": "8.23.0"
         }
       },
       "Microsoft.IdentityModel.Logging": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "r5YLDIxGOnkVJHrqXv/iD1FM1CgGrQOdriXuvuWvTPmKbnGANhEysq9XKmN6IHjf2a+9bAGEpnoRBsAQlvJU5w==",
+        "resolved": "8.23.0",
+        "contentHash": "wSXXOoV4b4hhRcC492jyNBZkO0LWrcWtWP5Cl5ujrON3vTMlufXDT39gTZfBhFAZCV2XJtNU6DLHMDR6E9YpUg==",
         "dependencies": {
-          "Microsoft.IdentityModel.Abstractions": "8.19.2"
+          "Microsoft.IdentityModel.Abstractions": "8.23.0"
         }
       },
       "Microsoft.IdentityModel.Protocols": {
@@ -460,11 +461,11 @@
       },
       "Microsoft.IdentityModel.Tokens": {
         "type": "Transitive",
-        "resolved": "8.19.2",
-        "contentHash": "GtPC1S02uH1gOO4fQ+zRysIicKmEXaYFP8PIkdJYXqMyruYhopre4ozVHp0XiDSA0+GJvOZH9prxCPvgBMg4Ww==",
+        "resolved": "8.23.0",
+        "contentHash": "PUowLq8gqICt+oepHWmKBOJmnVmWoQ5dOVn2CgwFMBZZOAEMHgCQLWs8ONYdsjAyjhDHaFy+AAx0OMG/oV06Zw==",
         "dependencies": {
           "Microsoft.Bcl.Cryptography": "10.0.2",
-          "Microsoft.IdentityModel.Logging": "8.19.2"
+          "Microsoft.IdentityModel.Logging": "8.23.0"
         }
       },
       "Microsoft.IdentityModel.Validators": {
@@ -586,18 +587,18 @@
           "OpenTelemetry.PersistentStorage.Abstractions": "1.1.1"
         }
       },
-      "Pipelines.Sockets.Unofficial": {
+      "RESPite": {
         "type": "Transitive",
-        "resolved": "2.2.8",
-        "contentHash": "zG2FApP5zxSx6OcdJQLbZDk2AVlN2BNQD6MorwIfV6gVj0RRxWPEp2LXAxqDGZqeNV1Zp0BNPcNaey/GXmTdvQ=="
+        "resolved": "3.5.0",
+        "contentHash": "HQmC+mk4ZAPUSyHMDQzdS4unUFrTc4QyR8DV7j7AaXlJIWFgSvv9UErzuvKOtchWTRV1eWfrSMLanUk8SyNUaQ=="
       },
       "StackExchange.Redis": {
         "type": "Transitive",
-        "resolved": "2.10.1",
-        "contentHash": "se08WZvD42H3bV4XBW07pupTiE2/72qStKyi/lRqqcijksFWfRtwLTuhFtZ4OX19f4+we/2qruFZBXYJBFc8PQ==",
+        "resolved": "3.5.0",
+        "contentHash": "PGforovh/NLV4ibZfnNzZpQJc/0il3zgnZGqjhdutpHEobFUvJm5ZnpX8NMyLxFHrNSPIhVmw3qudPdY90fUvQ==",
         "dependencies": {
-          "Pipelines.Sockets.Unofficial": "2.2.8",
-          "System.IO.Hashing": "9.0.10"
+          "RESPite": "3.5.0",
+          "System.IO.Hashing": "10.0.13"
         }
       },
       "Std.UriTemplate": {

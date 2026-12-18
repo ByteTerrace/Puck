@@ -556,6 +556,20 @@ public sealed class McpAdversarialTests {
         Assert.False(condition: result.TryGetProperty(propertyName: "structuredContent", value: out _));
         Assert.Contains(expectedSubstring: "Invalid argument", actualString: result.GetProperty(propertyName: "content")[0].GetProperty(propertyName: "text").GetString());
     }
+    // Law: what a World withholds from whoever attaches, such as an account another engine holds, is in the Operator's own
+    // answer, before any line is run; a World that withholds nothing says nothing.
+    [InlineData("[identity: this account is read-only here]")]
+    [InlineData(null)]
+    [Theory]
+    public async Task ListedWorldsCarryWhatTheyWithhold(string? notice) {
+        if (!OperatingSystem.IsWindows() && !OperatingSystem.IsLinux()) { Assert.Skip(reason: "Local control supports Windows and Linux x64."); return; }
+        using var scratch = new TemporaryDirectory(prefix: "puck-notice-");
+        await using var adapter = new InProcessAdapter(createSession: () => new ScriptedSession(entered: null), directory: scratch.RootPath, notice: notice);
+        using var listing = await adapter.RequestAsync(id: 2, method: "tools/call", parameters: """{"name":"puck_worlds","arguments":{}}""");
+        var world = Assert.Single(collection: listing.RootElement.GetProperty(propertyName: "result").GetProperty(propertyName: "structuredContent").GetProperty(propertyName: "worlds").EnumerateArray());
+
+        Assert.Equal(actual: (world.TryGetProperty(propertyName: "notice", value: out var listed) ? listed.GetString() : null), expected: notice);
+    }
     // Law: puck_worlds lists a pending start with its stage and the adapter that answered; puck_world_stop naming the
     // start cancels it, the stop answering stopped and the start's own wait answering its cancelled end.
     [Fact]
@@ -743,11 +757,12 @@ public sealed class McpAdversarialTests {
 
         private int m_attachments;
 
-        internal InProcessAdapter(Func<IControlSession> createSession, string? directory = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null) {
+        internal InProcessAdapter(Func<IControlSession> createSession, string? directory = null, OperatorWorldLaunch? launch = null, OperatorLanguage? language = null, string? notice = null) {
             Host = new LocalControlServer(
                 clock: HostClock,
                 createSession: () => { Interlocked.Increment(location: ref m_attachments); return createSession(); },
-                directory: directory
+                directory: directory,
+                notice: notice
             );
             Run = OperatorMcpServer.RunAsync(
                 (directory ?? Host.AttachmentPath),

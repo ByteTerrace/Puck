@@ -33,16 +33,11 @@ internal sealed class AgentLauncher(AgentRunStore store, TimeProvider clock) : I
         }
     }
     public async Task LaunchAsync(AgentRunRecord run, int turn) {
-        var host = Environment.ProcessPath;
-        var dotnet = (((host is not null) && Path.GetFileNameWithoutExtension(path: host).Equals(
-            comparisonType: StringComparison.OrdinalIgnoreCase,
-            value: "dotnet"
-        )) ? host : ChildProcess.FindExecutable(name: "dotnet"));
         var launch = await ChildProcess.RunAsync(
             arguments: [CliPaths.Tool, .. AgentSupervisor.Arguments(id: run.Id, store: store, turn: turn), "--launch"],
             // A launcher ended mid-launch would leave a supervisor it never recorded: the launch is not the caller's to cancel.
             cancellationToken: CancellationToken.None,
-            fileName: dotnet,
+            fileName: CliProcess.DotnetHost(),
             input: string.Empty,
             workingDirectory: run.Worktree
         ).ConfigureAwait(continueOnCapturedContext: false);
@@ -57,7 +52,7 @@ internal sealed class AgentLauncher(AgentRunStore store, TimeProvider clock) : I
         var start = clock.GetTimestamp();
 
         while (!File.Exists(path: log)) {
-            if (!AgentProcesses.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks) ||
+            if (!RecordedProcess.IsAlive(processId: supervisor.ProcessId, startTicks: supervisor.StartTicks) ||
                 (clock.GetElapsedTime(startingTimestamp: start) >= AgentRuns.LaunchGrace)) {
                 if (File.Exists(path: log) || (store.End(id: run.Id, turn: turn) is not null)) { return; }
                 throw new IOException(message: $"supervisor {supervisor.ProcessId} did not open {log}.");

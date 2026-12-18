@@ -10,7 +10,7 @@ public static partial class WorldDefinitionValidator {
     private static readonly WorldDocumentInputs PlacementRowInputs = WorldDocumentInputs.Of(
         WorldDocumentInput.PlacementRows, WorldDocumentInput.Prototypes);
 
-    // The one table of validation partitions, in the order a whole-document validation runs them. The state expansion
+    // The one table of validation partitions, in diagnostic order. The state expansion
     // runs first, since every reader of the state rows reads them expanded; the document partition runs last, so the
     // checks it gates on a clean collection (the rule work budget, the census proofs) see every partition's refusals.
     // Every part a document holds is owned by exactly one partition (VerifyPartitions).
@@ -241,7 +241,7 @@ public static partial class WorldDefinitionValidator {
 
     private static readonly Lazy<WorldValidationPartition[]> VerifiedPartitions = new(valueFactory: VerifyPartitions, mode: LazyThreadSafetyMode.ExecutionAndPublication);
 
-    /// <summary>Gets the validation partitions, in the order a whole-document validation runs them. Every part of a
+    /// <summary>Gets the validation partitions, in diagnostic order. Every part of a
     /// document is owned by exactly one of them; the last, <c>document</c>, owns every part no other partition owns.</summary>
     /// <exception cref="InvalidOperationException">The table leaves a part without an owner or gives one two.</exception>
     public static IReadOnlyList<WorldValidationPartition> Partitions => VerifiedPartitions.Value;
@@ -354,25 +354,52 @@ public static partial class WorldDefinitionValidator {
     }
     private static readonly int[] WholePartition = [];
 
-    // Runs the planned units of every partition in table order (every unit of every partition for a null plan),
-    // recording each run's reads and refusing one that read past its partition's declared parts.
-    private static void RunPartitions(WorldValidationRun run, IReadOnlyList<int>?[]? plan) {
+    // Expansion can stop the entire walk. The document's final checks depend on earlier errors and
+    // use the caller's neighbour resolver. Compile its independent rules alongside the other sections,
+    // then join in declaration order before running those dependent checks.
+    private static void RunPartitions(WorldValidationRun run, IReadOnlyList<int>?[]? plan, bool parallel = true) {
         var table = Partitions;
-
-        for (var index = 0; ((index < table.Count) && !run.Stopped); index++) {
+        bool Selected(int index) => plan is null || plan[index] is not null;
+        void Judge(int index, WorldValidationRun target) {
             var partition = table[index];
-            IReadOnlyList<int>? rows;
-
-            if (plan is null) {
-                rows = null;
-            } else if (plan[index] is not { } planned) {
-                continue;
-            } else {
-                rows = ((planned.Count == 0) ? null : planned);
-            }
-
-            RunPartition(partition, run, rows, rows?.Count ?? partition.UnitsIn(definition: run.Definition));
+            var rows = plan?[index] is { Count: > 0 } selected ? selected : null;
+            RunPartition(partition, target, rows, rows?.Count ?? partition.UnitsIn(target.Definition));
         }
+
+        if (Selected(0)) { Judge(0, run); }
+        if (run.Stopped) { return; }
+        var last = table.Count - 1;
+        var sections = new List<int>();
+        for (var index = 1; index < last; index++) {
+            if (Selected(index)) { sections.Add(index); }
+        }
+        if (!parallel || sections.Count < 2) {
+            foreach (var index in sections) { Judge(index, run); }
+        } else {
+            var results = new WorldValidationRun[sections.Count];
+            var work = WorldBootWork.Current;
+            WorldRuleBatch? batch = null;
+            var compile = Selected(last) && !run.Delivered && run.Before is null && run.Definition.Rules is { Count: > 0 };
+            Puck.Abstractions.Jobs.PoolFork.Run(partitions: sections.Count + (compile ? 1 : 0), body: slot => {
+                using var attribution = WorldBootWork.Attribute(work);
+                if (slot == sections.Count) {
+                    batch = CompileRuleBatch(run.Definition);
+                    return;
+                }
+                var local = run.Fork();
+                Judge(sections[slot], local);
+                results[slot] = local;
+            });
+            run.Rules = batch;
+            foreach (var local in results) {
+                WorldDocumentReads.Note(local.Reads);
+                run.Errors.AddRange(local.Errors);
+                if (local.Deferred is { } deferred) {
+                    foreach (var notice in deferred) { run.Deferred!.Add(notice); }
+                }
+            }
+        }
+        if (Selected(last)) { Judge(last, run); }
     }
 
     private static void RunPartition(WorldValidationPartition partition, WorldValidationRun run, IReadOnlyList<int>? rows, int units) {
@@ -383,6 +410,7 @@ public static partial class WorldDefinitionValidator {
         try { partition.Validate(arg1: run, arg2: rows); }
         finally { read = recording.End(); }
 
+        run.Reads |= read;
         var undeclared = read.Except(other: partition.Reads);
 
         if (!undeclared.IsEmpty) {

@@ -51,6 +51,7 @@ public sealed class HostWaitScreen {
     private readonly long m_processStart;
     private readonly TextWriter? m_writer;
     private readonly Task<FontAtlas?> m_glyphs;
+    private readonly TaskCompletionSource m_worldShown = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
     private byte[] m_pixels = [];
     private uint m_width;
@@ -94,6 +95,12 @@ public sealed class HostWaitScreen {
     public bool IsShowing => m_shown;
     /// <summary>Gets how many times the wait screen has taken the display.</summary>
     public int Waits => m_waits;
+    /// <summary>Gets a task that completes when the world is first drawn: the presenter accepted the root's first current
+    /// image, one that is rendered, not empty and no placeholder (<see cref="RootFrame.IsPlaceholder"/>), in place of the
+    /// wait screen. It is the one moment a person waiting at the start first sees the world, which the run log names
+    /// (<c>[run: world drawn …]</c>); the world showing whole is the boot's own later stage. Never completes on a window
+    /// whose root shows no image.</summary>
+    public Task WorldShown => m_worldShown.Task;
 
     private double Seconds(long from, long to) => m_time.GetElapsedTime(startingTimestamp: from, endingTimestamp: to).TotalSeconds;
     private void Note(string line) => EngineDiagnostics.For(source: DiagnosticSource, writer: m_writer)?.WriteLine(value: line);
@@ -175,6 +182,7 @@ public sealed class HostWaitScreen {
         if (m_current) {
             m_stillSince = 0L;
             m_rootShown = true;
+            _ = m_worldShown.TrySetResult();
             if (m_active) {
                 m_shown = m_active = false;
                 m_pixels = [];

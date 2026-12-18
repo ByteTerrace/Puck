@@ -10,7 +10,7 @@ description: >-
 
 ## Toolchain & commands
 
-Requires Node `26.14.0` (`.node-version`) and npm `12.2.3`. Run workspace commands from `src/Puck.Dashboard/src`:
+Requires Node `26.15.1` (`.node-version`) and npm `12.2.3`. Run workspace commands from `src/Puck.Dashboard/src`:
 
 ```text
 npm ci

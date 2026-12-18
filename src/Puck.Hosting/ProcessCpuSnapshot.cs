@@ -34,7 +34,6 @@ public sealed record HostCompetitor(string Name, int Processes, double CpuSecond
     /// <returns>The spelling.</returns>
     public override string ToString() => string.Create(provider: CultureInfo.InvariantCulture, handler: $"{Name} x{Processes} {CpuSeconds:0.0} s");
 }
-
 /// <summary>
 /// Every process's CPU time at one moment, keyed by process id and start ticks so a recycled id never joins another
 /// process's time. Two snapshots name who used the machine between them (<see cref="Between"/>). Taking one walks the
@@ -64,6 +63,8 @@ public sealed partial class ProcessCpuSnapshot {
 
     /// <summary>Gets the <see cref="Stopwatch"/> timestamp the snapshot was taken at.</summary>
     public long Timestamp { get; }
+    /// <summary>Gets how many processes the snapshot read.</summary>
+    public int Count => m_processes.Count;
 
     /// <summary>Takes a snapshot of every process this process may read, except this process itself.</summary>
     /// <returns>The snapshot; a process the system will not let this one read is left out.</returns>
@@ -72,14 +73,20 @@ public sealed partial class ProcessCpuSnapshot {
             var snapshot = new Dictionary<(int Id, long Started), (string Name, double CpuSeconds)>();
             var latest = long.MinValue;
 
-            foreach (var directory in Directory.EnumerateDirectories(path: "/proc")) {
-                if (!int.TryParse(s: Path.GetFileName(path: directory.AsSpan()), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var id) || (id == Environment.ProcessId)) { continue; }
+            // Each process directory's id, parsed from its name without building its path.
+            var ids = new System.IO.Enumeration.FileSystemEnumerable<int>(
+                directory: "/proc",
+                transform: static (ref entry) => (int.TryParse(s: entry.FileName, style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var parsed) ? parsed : 0)
+            ) { ShouldIncludePredicate = static (ref entry) => entry.IsDirectory };
+
+            foreach (var id in ids) {
+                if ((id <= 0) || (id == Environment.ProcessId)) { continue; }
                 try {
-                    var stat = ProcessInspection.LinuxStat(processId: id, includeName: true);
+                    var stat = ProcessInspection.LinuxStat(includeName: true, processId: id);
 
                     snapshot[(id, stat.Started)] = (stat.Name!, stat.CpuSeconds);
                     if (stat.Started > latest) { latest = stat.Started; }
-                } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or FormatException or OverflowException) { }
+                } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or FormatException or OverflowException)) { }
             }
             return new ProcessCpuSnapshot(processes: snapshot, timestamp: Stopwatch.GetTimestamp(), latestStart: latest);
         }
@@ -120,7 +127,7 @@ public sealed partial class ProcessCpuSnapshot {
 
         lock (WindowsSnapshotLock) {
             if (WindowsSnapshotBuffer.Length == 0) {
-                WindowsSnapshotBuffer.Resize(length: (256 * 1024), clear: false, preserve: false);
+                WindowsSnapshotBuffer.Resize(clear: false, length: (256 * 1024), preserve: false);
             }
 
             var status = StatusInfoLengthMismatch;
@@ -142,7 +149,7 @@ public sealed partial class ProcessCpuSnapshot {
 
                 var nextCapacity = Math.Max(val1: checked((WindowsSnapshotBuffer.Length * 2)), val2: checked((((int)returned) + (64 * 1024))));
 
-                WindowsSnapshotBuffer.Resize(length: nextCapacity, clear: false, preserve: false);
+                WindowsSnapshotBuffer.Resize(clear: false, length: nextCapacity, preserve: false);
             }
 
             if (status == 0) {
@@ -164,9 +171,9 @@ public sealed partial class ProcessCpuSnapshot {
                             var imageBuffer = *((char**)(entry + 0x40));
 
                             if ((imageBuffer is not null) && (imageLengthBytes >= sizeof(char))) {
-                                var chars = new ReadOnlySpan<char>(pointer: imageBuffer, length: (imageLengthBytes / sizeof(char)));
+                                var chars = new ReadOnlySpan<char>(length: (imageLengthBytes / sizeof(char)), pointer: imageBuffer);
 
-                                if (chars.EndsWith(value: ".exe", comparisonType: StringComparison.OrdinalIgnoreCase)) {
+                                if (chars.EndsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: ".exe")) {
                                     chars = chars[..^4];
                                 }
 
@@ -194,7 +201,7 @@ public sealed partial class ProcessCpuSnapshot {
                         if (nextOffset == 0u) {
                             break;
                         }
-                        offset += (int)nextOffset;
+                        offset += ((int)nextOffset);
                     }
                 }
             }
@@ -219,7 +226,6 @@ public sealed partial class ProcessCpuSnapshot {
         cpuSeconds = 0.0;
         return false;
     }
-
     /// <summary>Names the programs that used most CPU between two snapshots of the same machine. A process in both counts
     /// what it used between them; one only in the later that started after every process the earlier saw began inside the
     /// window and counts all its time; any other process only in the later is left out, since its time before the window is
@@ -238,9 +244,10 @@ public sealed partial class ProcessCpuSnapshot {
     /// <returns>The CPU seconds.</returns>
     public static double CpuSecondsBetween(ProcessCpuSnapshot before, ProcessCpuSnapshot after) =>
         Uses(after: after, before: before).Sum(selector: static use => use.CpuSeconds);
+
     private static IEnumerable<(string Name, double CpuSeconds)> Uses(ProcessCpuSnapshot before, ProcessCpuSnapshot after) =>
         after.m_processes.Select(selector: entry => (entry.Value.Name,
-            before.m_processes.TryGetValue(key: entry.Key, value: out var opening)
+            (before.m_processes.TryGetValue(key: entry.Key, value: out var opening)
                 ? Math.Max(val1: 0.0, val2: (entry.Value.CpuSeconds - opening.CpuSeconds))
-                : ((entry.Key.Started > before.m_latestStart) ? entry.Value.CpuSeconds : 0.0)));
+                : ((entry.Key.Started > before.m_latestStart) ? entry.Value.CpuSeconds : 0.0))));
 }

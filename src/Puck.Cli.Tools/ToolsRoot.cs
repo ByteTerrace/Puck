@@ -19,6 +19,7 @@ public static class ToolsRoot {
         var verbs = schemaBootstrap ? engine : [
             AgentsCommand.Create(clock: clock),
             ArchitectureCommand.Create(),
+            AnalysisCommand.Create(),
             AnatomyCommand.Create(),
             DeclarationsCommand.Create(),
             DocsCommand.Create(),

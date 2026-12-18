@@ -81,7 +81,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     };
     var worldOption = new Option<string?>(name: "--world") {
         DefaultValueFactory = static _ => null,
-        Description = "The world to boot (required): an asset package folder (or its manifest.json), whose puck.asset-package.v1 manifest names the entry document beside it; a .puck source compiled in memory; or a .world.json document (puck.world.definition.v1). A .puck source that declares several worlds boots its entry world (see --entry). A missing or invalid world FAILS the boot with a named reason and exit 1, and so does a boot without --world: the engine has no default world.",
+        Description = "The world to boot: an asset package folder (or its manifest.json), whose puck.asset-package.v1 manifest names the entry document beside it; a .puck source compiled in memory; or a .world.json document (puck.world.definition.v1). A .puck source that declares several worlds boots its entry world (see --entry). A missing or invalid world FAILS the boot with a named reason and exit 1, and so does a local build's boot without --world: the engine has no default world. A player's build boots the world it was made for when none is named.",
     };
     var entryOption = new Option<string?>(name: "--entry") {
         DefaultValueFactory = static _ => null,
@@ -192,12 +192,11 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "Override the world's boot shape: a bare flag (or 'true') boots headless (no window/GPU/swapchain/audio device — the authoritative server, console, and tape only); 'false' forces windowed. Absent uses the world document's host.presentation.",
     };
-    // A DEVELOPER REFLECTION of the document's host.listen field (the QUIC socket door), not a separate product: absent
-    // lets the document decide (null = loopback-only, never opens a socket); an explicit value binds a QUIC listener for
-    // this run only.
+    // The person's own choice, never the document's: a document's host.listen is a request, which a boot without this
+    // option reports and does not open (WorldFolderTrust.Listener).
     var listenOption = new Option<string?>(name: "--listen") {
         DefaultValueFactory = static _ => null,
-        Description = "Override the QUIC listen endpoint (an \"ip:port\" pair, e.g. 127.0.0.1:7777). Absent uses the world document's host.listen (null = loopback-only, never opens a socket).",
+        Description = "Listen for peers on this endpoint (an \"ip:port\" pair, e.g. 127.0.0.1:7777). Absent, no socket opens: a world that asks for one (host.listen) runs without it, and standard error says which endpoint to pass here to allow it.",
     };
     // NOT a host.* reflection — connecting is inherently this one run's initial transport target. It selects the
     // remote authority beneath the normal boot composition; rendering, commands, input, and routing remain unchanged.
@@ -267,6 +266,12 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         DefaultValueFactory = static _ => null,
         Description = "A test/ops-only override for the release-source directory and the trust anchor (ReleaseSourceDirectory/TrustAnchor*) — see Puck.Launcher.Release.SelfUpdateConfigFile. Absent, self-update runs against an empty release source and the refusing build-time placeholder trust anchor.",
     };
+    // Native code runs with this process's full rights, so only the person names where it loads from.
+    var extensionsDirOption = new Option<string[]>(name: "--extensions-dir") {
+        Arity = ArgumentArity.OneOrMore,
+        DefaultValueFactory = static _ => [],
+        Description = "A directory of native extensions to load, each as <name>/<name>.dll, in place of the ones beside this program and in the checkout it was built in. Repeat it for several. Neither the current directory nor a world's folder is ever searched.",
+    };
     // Deployment authority, like the federation key and update trust configuration; never world-authored input.
     var extensionsConfigFileOption = new Option<string?>(name: "--extensions-config-file") {
         Description = "Host-approved service extension composition (puck.world.extensions.v1). Absent disables external services. The file selects installed provider types, bindings, grants, and state connections; it never loads executable code.",
@@ -284,12 +289,20 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     };
 
     devicesOption.AcceptOnlyFromAmong(values: ["all", "none"]);
+    var allowCameraOption = new Option<bool>(name: "--allow-camera") {
+        Description = "Allow this run to enumerate and open physical cameras for live image sources.",
+    };
+    var allowDesktopOption = new Option<bool>(name: "--allow-desktop-capture") {
+        Description = "Allow this run to capture windows and whole monitors for live image sources.",
+    };
     // A developer diagnostic, never world-authored: native heap misuse otherwise faults later, inside the allocator, on
     // whichever thread next allocates.
     var debugAllocatorOption = new Option<bool>(name: "--debug-allocator") {
         Description = "Guard every native block the engine allocates (GuardedAllocator): a double free, a write past a block's end, a free of a foreign pointer and a write into a freed block (held poisoned in a 1 GiB quarantine) end the process with [memory.guard] naming the block and the stack that freed it. Costs a stack walk per free.",
     };
     var launchCommand = new RootCommand(description: "Puck World") {
+        allowCameraOption,
+        allowDesktopOption,
         backendOption,
         debugAllocatorOption,
         connectOption,
@@ -329,6 +342,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         storageConfigFileOption,
         updateConfigFileOption,
         extensionsConfigFileOption,
+        extensionsDirOption,
         userIdOption,
         widthOption,
         worldOption,
@@ -349,8 +363,11 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     if (parseResult.Action is not null) {
         return await parseResult.InvokeAsync();
     }
-    // The engine names no world of its own: a boot runs the world it is handed, so one without --world ends here.
-    if (parseResult.GetValue(option: worldOption) is not { Length: > 0 } worldPath) {
+    // The engine names no world of its own: a boot runs the world it is handed, on the command line or by the player's build
+    // it runs from, whose icon passes no arguments. A boot handed none ends here.
+    var playerBuild = WorldPlayerBuild.OfProcess();
+
+    if ((parseResult.GetValue(option: worldOption) ?? playerBuild.World) is not { Length: > 0 } worldPath) {
         Console.Error.WriteLine(value: "[world] definition refused: no --world. Puck.World boots the world it is handed: pass --world with an asset package folder (a folder whose manifest.json names its entry document), a .puck source, or a .world.json document.");
 
         return 1;
@@ -398,14 +415,14 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     }
     // The per-user default is resolved here and nowhere else: every consumer below takes this root from the service
     // collection, so a host or fixture that composes World services carries its own.
-    stateRoot = new Puck.World.Server.WorldStateRoot(path: (parseResult.GetValue(option: stateDirOption) ?? PuckUserDirectory.Resolve(name: "world")));
+    stateRoot = new Puck.World.Server.WorldStateRoot(path: (parseResult.GetValue(option: stateDirOption) ?? playerBuild.SavesDirectory));
+    Console.Error.WriteLine(value: $"[run: {playerBuild.Description}; world {worldPath}; saves in {stateRoot.FullPath}{((parseResult.GetValue(option: stateDirOption) is null) ? string.Empty : " (--state-dir)")}]");
     // The device caches are per user rather than under the state root, since each holds a pure function of its inputs and
     // the build, never of a run's state. Their per-user defaults are named here and nowhere else, like the state root's.
-    var cacheRoot = parseResult.GetValue(option: cacheDirOption);
-    var runsAsPlayer = Puck.Launcher.Release.PlayerBuildLayout.ProcessRunsAsPlayer();
-    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(
-        cacheRoot ?? (runsAsPlayer ? Path.Join(AppContext.BaseDirectory, Puck.Launcher.Release.PlayerBuildLayout.CacheDirectoryName) : null),
-        PuckUserDirectory.Resolve(name: "meshes"));
+    // A player's build keeps every one of them with its own version, so it and a local build never read each other's.
+    var cacheRoot = (parseResult.GetValue(option: cacheDirOption) ?? playerBuild.CacheDirectory);
+    var runsAsPlayer = playerBuild.IsPlayer;
+    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot, PuckUserDirectory.Resolve(name: "meshes"));
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
     PrepareCodeIdentities();
@@ -471,9 +488,15 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     // immutable machine catalog that runtime machine construction receives, including optional installed extensions.
     PuckExtensionSet extensions;
     WorldMachineCatalog machineCatalog;
+    var namedExtensions = (parseResult.GetValue(option: extensionsDirOption) ?? []);
 
+    if (namedExtensions.FirstOrDefault(predicate: static directory => !Directory.Exists(path: directory)) is { } absentExtensions) {
+        Console.Error.WriteLine(value: $"--extensions-dir '{absentExtensions}' does not exist.");
+
+        return 1;
+    }
     try {
-        extensions = WorldBootComposition.ComposeExtensions(directories: PuckExtensionDiscovery.DefaultDirectories());
+        extensions = WorldBootComposition.ComposeExtensions(directories: WorldFolderTrust.Process.ExtensionDirectories(named: namedExtensions));
         machineCatalog = WorldMachineCatalog.From(extensions: extensions);
     } catch (Exception error) when ((error is PuckExtensionException or ArgumentException)) {
         Console.Error.WriteLine(value: $"[world.extensions: refused: {error.Message}]");
@@ -624,7 +647,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             ? named
             : Puck.World.WorldDefinitionLoader.FederationSubject(definition: worldSource.Definition)
         );
-        var clientSession = (((connectTarget is not null) && ((parseResult.GetValue(option: listenOption) ?? worldSource.Definition.Host.Listen) is null))
+        var clientSession = (((connectTarget is not null) && (parseResult.GetValue(option: listenOption) is null))
             ? Guid.NewGuid()
             : (Guid?)null
         );
@@ -715,7 +738,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         exitAfterSecondsOverride: parseResult.GetValue(option: exitAfterSecondsOption),
         presentModeOverride: presentModeOverride,
         presentationOverride: presentationOverride,
-        listenOverride: parseResult.GetValue(option: listenOption)
+        allowedListen: parseResult.GetValue(option: listenOption)
     );
     // A window opens on its wait screen (HostWaitScreen), whose glyphs are made while the services and the render root
     // compose, so they are ready when it opens.
@@ -750,8 +773,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
 
         return 1;
     }
-    // The document validates host.listen's shape only, and --listen not at all, so the endpoint is parsed here: an
-    // endpoint the peer host cannot parse refuses the boot as configuration, before any host exists to bind it.
+    // --listen is validated nowhere else, so the endpoint is parsed here: one the peer host cannot parse refuses the boot
+    // as configuration, before any host exists to bind it.
     if (
         (hostSettings.Listen is { } listenEndpoint) &&
         !System.Net.IPEndPoint.TryParse(
@@ -819,7 +842,10 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     if (parseResult.GetResult(option: workersOption) is { Implicit: false }) {
         Console.Error.WriteLine(value: $"[world.host] workers={workers.Count} (--workers {workers.Requested}){(workers.Serial ? "; every partition runs on the frame thread" : string.Empty)}");
     }
-    var builder = Host.CreateApplicationBuilder(args: args);
+    var builder = Host.CreateApplicationBuilder(settings: new HostApplicationBuilderSettings {
+        Args = args,
+        ContentRootPath = WorldFolderTrust.Process.HostContentRoot,
+    });
     // Standard output carries the console's read-back answers, which a script parses; every log line, whatever its level
     // and whichever thread writes it, goes to standard error beside the narration.
     builder.Logging.AddConsole(configure: static options => options.LogToStandardErrorThreshold = LogLevel.Trace);
@@ -862,6 +888,10 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     ) {
         CaptureDirectory = parseResult.GetValue(option: captureDirOption),
         CaptureTool = captureTool,
+        LiveCapture = new WorldFolderTrust.LiveCapture(
+            Camera: parseResult.GetValue(option: allowCameraOption),
+            Desktop: parseResult.GetValue(option: allowDesktopOption)
+        ),
         ConnectAuthority = connectAuthority,
         ConnectEndpoint = connectTarget,
         ConnectionSubject = connectionSubject,
@@ -916,6 +946,8 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             releaseSource = subscription.ToReleaseSource(httpClient: Puck.Launcher.Release.HttpReleaseSource.SharedClient);
             updateCacheRoot = installRoot;
             updateChannel = subscription.Channel;
+            // An installed release keeps itself up to date unless its world says otherwise (0 turns it off).
+            if (updateSection?.CheckIntervalSeconds is null) { updateCheckInterval = Puck.Launcher.Release.AddSelfUpdateDefaults.CheckInterval; }
         } else if (subscriptionError is not null) {
             Console.Error.WriteLine(value: $"[update: the install's {Puck.Launcher.Release.ChannelSubscription.FileName} could not be read, so this World does not update: {subscriptionError}]");
         }
@@ -1019,6 +1051,17 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
         _ = host.Services.GetRequiredService<WorldIterationClock>().FirstFrame.ContinueWith(
             continuationAction: static _ => WorldCodeWarmer.Start(entry: typeof(WorldCodeWarmer).Assembly, error: Console.Error),
             scheduler: TaskScheduler.Default
+        );
+    }
+    if (runsAsPlayer && (batchHost is null)) {
+        _ = WorldRunReport.Start(
+            device: (hostSettings.Headless ? null : host.Services.GetService<IGpuDeviceContext>()),
+            firstFrame: ((hostSettings.Presentation == WorldHostPresentation.None) ? new TaskCompletionSource().Task : host.Services.GetRequiredService<WorldIterationClock>().FirstFrame),
+            // The world is drawn when the window's wait screen gives way to its image; a host with no window has none.
+            worldDrawn: ((hostSettings.Presentation == WorldHostPresentation.Windowed) ? host.Services.GetRequiredService<HostWaitScreen>().WorldShown : new TaskCompletionSource().Task),
+            frames: host.Services.GetService<HostFrameTimeline>(),
+            output: Console.Error,
+            stopping: host.Services.GetRequiredService<IHostApplicationLifetime>().ApplicationStopping
         );
     }
     if (script is not null) {

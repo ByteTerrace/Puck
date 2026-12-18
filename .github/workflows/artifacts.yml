@@ -27,7 +27,8 @@ jobs:
         with:
           cache: "true"
       - name: Install WebAssembly tools
-        run: dotnet workload install wasm-tools
+        # The workload the pinned SDK shipped with; without the switch each run takes whatever Microsoft published last.
+        run: dotnet workload install wasm-tools --skip-manifest-update
       - name: Install pinned DXC
         uses: ./.github/actions/setup-dxc
       - name: Install firmware and addon toolchains

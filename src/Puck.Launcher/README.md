@@ -66,6 +66,10 @@ presenters wait for their encode as their swap chain is made, so it never queues
 behind a first start's builds. It redraws at most ten times a second, and while
 the root's frames show it reads and draws nothing. The first accepted screen emits
 `[run: wait screen shown …]` with the time since process start and window show.
+The first accepted present of the root's own current image, rendered, not empty
+and no placeholder, is the moment the world is drawn (`HostWaitScreen.WorldShown`,
+a player's `[run: world drawn …]`): the one moment a person at the start first sees
+the world. The world showing whole is the boot loop's later `shown` stage.
 Only accepted presents change the standing image or report an activity
 (`[host.wait]`). A refusal or withdrawn image bypasses the grace period.
 `HostWaitScreenLawTests` holds it, including a window whose first present is the
@@ -146,7 +150,12 @@ address, name and the root anchor pinned at first install. The installer
 ([Puck.Launcher.Setup](../Puck.Launcher.Setup/README.md)) writes it, and a
 `Puck.World` running from that install reads it to update from the same channel
 through `HttpReleaseSource` (or `DirectoryReleaseSource` for a directory
-address). `PlayerBuildLayout` names the parts of a player build its producer,
+address). `SelfUpdateHostedService` does that by itself: the first look comes a
+minute after the start, the next ones every `UpdateOptions` interval, and what it
+finds is installed beside the running version for the next start. A download goes
+on where it stopped, across a sleep or a lost connection, and is given up only
+after minutes without a byte (`HttpReleaseSource`). `OfficialRelease` is the
+address, channel and root key an installer trusts by itself. `PlayerBuildLayout` names the parts of a player build its producer,
 publisher and installer share. `SelfUpdateConfigFile.Channel` can select a local development
 channel alongside its explicit source, trust anchor and install root.
 The [local Operator](../Puck.Mcp/README.md) uses the checkout's CLI

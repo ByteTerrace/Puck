@@ -134,11 +134,11 @@ public sealed class WorldOwnedWorlds : IDisposable {
             Narrate(text: $"[identity] no character can be minted: {m_templateRefusal}");
         }
         if (exclusive) {
-            m_accountLock = TryLockAccount(directory: directory, reason: out var lockReason);
+            m_accountLock = TryLockAccount(detail: out var lockDetail, directory: directory, reason: out var lockReason);
             if (m_accountLock is null) {
                 m_persist = false;
-                ReadOnly = true;
-                Narrate(text: $"[identity] the account is open read-only: {lockReason}, so this process saves no character");
+                ReadOnlyReason = lockReason;
+                Narrate(text: $"[identity] the account is open read-only ({lockDetail}), so this process saves no character");
             }
         }
 
@@ -260,8 +260,12 @@ public sealed class WorldOwnedWorlds : IDisposable {
         }
     }
 
-    /// <summary>Gets a value indicating whether another process holds this account, so this catalog saves nothing.</summary>
-    public bool ReadOnly { get; }
+    /// <summary>Gets a value indicating whether this account could not be opened for writing, so this catalog saves
+    /// nothing.</summary>
+    public bool ReadOnly => (ReadOnlyReason is not null);
+    /// <summary>Gets why this account is read-only and what the person can do about it, or <see langword="null"/> when this
+    /// catalog saves.</summary>
+    public string? ReadOnlyReason { get; }
 
     /// <summary>Releases the account's cross-process lock, when this catalog took one, so another catalog over the same
     /// directory (the next host in this process, or another process) can become its writer. Every save this catalog
@@ -302,9 +306,11 @@ public sealed class WorldOwnedWorlds : IDisposable {
         return document;
     }
     // Takes the account's cross-process lock: a file in the account directory opened for exclusive use and held for this
-    // catalog's lifetime, which the OS releases when the process ends however it ends.
-    private static FileStream? TryLockAccount(string directory, out string reason) {
+    // catalog's lifetime, which the OS releases when the process ends however it ends. `reason` is for the person, with what
+    // they can do; `detail` is the failure itself, for the log.
+    private static FileStream? TryLockAccount(string directory, out string reason, out string detail) {
         try {
+            detail = string.Empty;
             reason = string.Empty;
             return new FileStream(
                 access: FileAccess.ReadWrite,
@@ -313,10 +319,12 @@ public sealed class WorldOwnedWorlds : IDisposable {
                 share: FileShare.None
             );
         } catch (IOException exception) {
-            reason = $"another process holds it ({WorldDocumentLabel.Failure(exception: exception)})";
+            detail = WorldDocumentLabel.Failure(exception: exception);
+            reason = "another running Puck has this account open; close it and start this one again";
             return null;
         } catch (UnauthorizedAccessException exception) {
-            reason = $"its lock cannot be taken ({WorldDocumentLabel.Failure(exception: exception)})";
+            detail = WorldDocumentLabel.Failure(exception: exception);
+            reason = "this account's folder cannot be written";
             return null;
         }
     }

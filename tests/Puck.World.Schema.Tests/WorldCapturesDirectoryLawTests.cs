@@ -79,6 +79,17 @@ public sealed class WorldCapturesDirectoryLawTests {
             path: authored
         ));
     }
+    // Captures are written by a running world that nobody asked for one, so a document's folder never leaves its own: each of
+    // these once wrote PNGs, and replaced a manifest.json, wherever it pointed.
+    [Fact]
+    public void ADirectoryOutsideTheDocumentsOwnIsRefused() {
+        const string Refusal = "leaves the world's own folder";
+
+        foreach (var directory in new[] { "..", "../elsewhere", "captures/../../elsewhere", "//example.invalid/share", Path.Combine(path1: Path.GetTempPath(), path2: "elsewhere") }) {
+            Assert.Contains(collection: Validate(captures: Section(directory: directory)), filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: Refusal));
+        }
+        Assert.DoesNotContain(collection: Validate(captures: Section(directory: "captures/evening")), filter: static line => line.Contains(comparisonType: StringComparison.Ordinal, value: Refusal));
+    }
     [Fact]
     public void AnAbsentDirectoryValidatesAndABlankOneIsRefusedByName() {
         Assert.DoesNotContain(

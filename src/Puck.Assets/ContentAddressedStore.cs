@@ -91,7 +91,7 @@ public sealed class ContentAddressedStore {
     }
     // Whether the object at a pin's path exists and hashes to that pin; a corrupt object does not count.
     private static bool Holds(string objectPath, ContentPin pin) =>
-        (File.Exists(path: objectPath) && (ContentPin.Compute(content: File.ReadAllBytes(path: objectPath)) == pin));
+        (File.Exists(path: objectPath) && (ContentPin.OfFile(path: objectPath) == pin));
 
     /// <summary>Returns the path of <paramref name="pin"/>'s object under a store rooted at <paramref name="root"/>:
     /// <c>&lt;root&gt;/objects/sha256/&lt;hex[0..2]&gt;/&lt;hex64&gt;</c>.</summary>
@@ -183,6 +183,22 @@ public sealed class ContentAddressedStore {
         }
 
         return pin;
+    }
+    /// <summary>Takes into the store a file the caller has verified hashes to <paramref name="pin"/>, by moving it there, so a
+    /// large object is written once and never read into memory. The file must stand on the store's volume.</summary>
+    /// <param name="path">The file; it is gone afterwards.</param>
+    /// <param name="pin">Its content's pin.</param>
+    public void Adopt(string path, ContentPin pin) {
+        var objectPath = ObjectPath(pin: pin);
+
+        _ = Directory.CreateDirectory(path: Path.GetDirectoryName(path: objectPath)!);
+        if (Holds(objectPath: objectPath, pin: pin)) {
+            File.Delete(path: path);
+            Used(path: objectPath);
+            return;
+        }
+        File.Move(destFileName: objectPath, overwrite: true, sourceFileName: path);
+        Retain(isRef: false, written: objectPath);
     }
     /// <summary>Records a derived-cache entry: points <c>derived/&lt;kind&gt;/&lt;inputHash&gt;</c> at
     /// <paramref name="outputHash"/>, atomically.</summary>

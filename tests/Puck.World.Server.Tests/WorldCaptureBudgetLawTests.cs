@@ -18,7 +18,7 @@ public sealed class WorldCaptureBudgetLawTests {
     public async Task EachAcceptedCaptureGetsItsOwnBudgetAndTheWorkCounterKeepsTheRunTotal(bool scheduled, bool building, bool firstServed) {
         using var directory = new TemporaryDirectory();
         using var row = HostRow.Build(name: "boot", definition: Fixtures.BuildDocument() with {
-            Captures = new WorldCapturesSection(Directory: directory.RootPath, Rows: (scheduled
+            Captures = new WorldCapturesSection(Directory: null, Rows: (scheduled
                 ? [new WorldCaptureRow(Station: CellName.Parse(candidate: "sample"), Ticks: [1, 2],
                     Palette: [new WorldCapturePaletteEntry(Color: "#000000", Material: 0)])] : [])),
         });

@@ -6,7 +6,7 @@ namespace Puck.Confinement;
 /// version that was current.</param>
 /// <param name="Refusal">Why nothing may launch, naming the current version's disqualification and each rollback
 /// candidate's, or <see langword="null"/> when <paramref name="Version"/> launches.</param>
-/// <param name="Notes">What selection recorded on the way: a rejection, a rollback.</param>
+/// <param name="Notes">What selection recorded on the way: a rejection, a rollback, what happened to the saves.</param>
 public sealed record LaunchDecision(string? Version, string? RolledBackFrom, string? Refusal, IReadOnlyList<string> Notes);
 /// <summary>One proven install as rollback selection judged it.</summary>
 /// <param name="Proof">The proof of health.</param>
@@ -233,13 +233,20 @@ public sealed class InstallTransaction : IDisposable {
     /// state generation floor or without a valid install record is replaced by the highest-sequence allowed proven install
     /// (<see cref="RollbackCandidates"/>), or launch is refused naming every disqualification. The floor is raised to the
     /// chosen version's generation, one attempt is counted under its payload and <see cref="ReleasePolicy.Current"/> names
-    /// it, all in one commit made before the caller starts the process.</summary>
+    /// it, all in one commit made before the caller starts the process.
+    /// <para>With <paramref name="savesDirectory"/>, an unproven version of a later state generation starts only once the saves
+    /// have been copied, and when it is disqualified without ever proving healthy the copy is put back and the floor returns
+    /// to the copy's generation, so the version before it runs on saves the failed one never touched. While the copy cannot
+    /// be made (another version still runs on the saves, or the disk is full) the proven version starts instead and the new
+    /// one waits for the next launch.</para></summary>
     /// <param name="maxAttempts">The stub's startup attempt budget per payload; at least 1.</param>
+    /// <param name="savesDirectory">The folder the launched version keeps the person's saves in, or <see langword="null"/>
+    /// when the caller cannot say; the floor then never falls.</param>
     /// <returns>The decision.</returns>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxAttempts"/> is below 1.</exception>
     /// <exception cref="InvalidDataException">The release record does not validate.</exception>
     /// <exception cref="IOException">A record cannot be read or the release record cannot be written.</exception>
-    public LaunchDecision SelectLaunch(int maxAttempts) {
+    public LaunchDecision SelectLaunch(int maxAttempts, string? savesDirectory = null) {
         ArgumentOutOfRangeException.ThrowIfLessThan(other: 1, value: maxAttempts);
         var policy = Policy;
         var notes = new List<string>();
@@ -270,6 +277,15 @@ public sealed class InstallTransaction : IDisposable {
         var chosenProven = currentProven;
 
         if (disqualified is not null) {
+            if ((savesDirectory is not null) && !currentProven && (record is not null) && (next.KeptSaves is { } kept) &&
+                Candidates(policy: (next with { StateGenerationFloor = kept.StateGeneration })).Any(predicate: static candidate => (candidate.Disqualification is null))) {
+                if (InstallSaves.PutBack(kept: kept, saves: savesDirectory, sequence: record.Sequence)) {
+                    next = (next with { KeptSaves = null, StateGenerationFloor = kept.StateGeneration });
+                    notes.Add(item: $"version {current} never started, so the saves are as they were before it; what it wrote is in {InstallSaves.AsideOf(saves: savesDirectory, sequence: record.Sequence)}");
+                } else {
+                    notes.Add(item: $"the saves kept before version {current} first started are gone, so no earlier version may open the ones it left");
+                }
+            }
             var candidates = Candidates(policy: next);
 
             if (candidates.FirstOrDefault(predicate: static candidate => (candidate.Disqualification is null)) is not { } target) {
@@ -285,6 +301,17 @@ public sealed class InstallTransaction : IDisposable {
             chosenProven = true;
             notes.Add(item: $"version {current} cannot launch ({disqualified}); rolling back to proven {chosen}");
         }
+        if ((savesDirectory is not null) && !chosenProven && (chosenRecord!.StateGeneration > next.StateGenerationFloor) && (next.KeptSaves is null) &&
+            (Candidates(policy: next).FirstOrDefault(predicate: static candidate => (candidate.Disqualification is null)) is { } previous)) {
+            try {
+                if (OtherRunning(version: chosen) is { } running) { throw new IOException(message: $"version {running} is still running"); }
+                next = (next with { KeptSaves = new KeptSaves(Held: InstallSaves.Keep(saves: savesDirectory), StateGeneration: next.StateGenerationFloor) });
+            } catch (Exception error) when ((error is IOException or UnauthorizedAccessException)) {
+                Commit(next: next);
+                notes.Add(item: $"version {chosen} changes how saves are written and they could not be copied first ({error.Message}), so it waits for the next start");
+                return new LaunchDecision(Notes: notes, Refusal: null, RolledBackFrom: null, Version: previous.Proof.Version);
+            }
+        }
         // Only an unproven install's launch is counted. The applier admits a new install only while the payload history
         // has room for one more entry, and only that install is ever unproven and launched, so a launch adds at most the
         // one entry the bound reserves for it, however many rollbacks follow.
@@ -292,6 +319,7 @@ public sealed class InstallTransaction : IDisposable {
             Current = chosen,
             LaunchAttempts = (chosenProven ? next.LaunchAttempts : Count(attempts: next.LaunchAttempts, payloadPin: chosenRecord.PayloadPin)),
         }));
+        if ((savesDirectory is not null) && (Policy.KeptSaves is null)) { InstallSaves.Forget(saves: savesDirectory); }
         return new LaunchDecision(Notes: notes, Refusal: null, RolledBackFrom: (string.Equals(a: chosen, b: current, comparisonType: InstallLayout.NameComparison) ? null : current),
             Version: chosen);
     }
@@ -312,7 +340,8 @@ public sealed class InstallTransaction : IDisposable {
         var next = WithoutAttempts(payloadPin: record.PayloadPin, policy: policy);
 
         if (policy.Refusal(payloadPins: [record.PayloadPin], stateGeneration: record.StateGeneration, version: current) is null) {
-            next = RaiseFloor(policy: next, stateGeneration: record.StateGeneration);
+            // A proven version's saves are the person's own from here on: no rollback goes back behind them.
+            next = (RaiseFloor(policy: next, stateGeneration: record.StateGeneration) with { KeptSaves = null });
             if (!next.ProvenInstalls.Any(predicate: proof => Matches(proof: proof, record: record, version: current))) {
                 // At the bound the oldest proof gives way: losing one only loses a rollback target, never admits anything.
                 var kept = ((next.ProvenInstalls.Count < ReleasePolicy.MaximumProvenInstalls)
@@ -394,6 +423,18 @@ public sealed class InstallTransaction : IDisposable {
             candidates.Add(item: new RollbackCandidate(Disqualification: disqualification, Proof: proof, Record: record));
         }
         return candidates;
+    }
+    // A version directory another process holds: the engine running from it may be writing the saves. Opening a directory for
+    // removal is refused while any process holds it, and changes nothing.
+    private string? OtherRunning(string version) {
+        using var versions = Root.Child(name: InstallLayout.VersionsDirectoryName);
+
+        foreach (var name in InstalledVersions().Where(predicate: name => !string.Equals(a: name, b: version, comparisonType: InstallLayout.NameComparison))) {
+            using var free = versions!.TryOpenChildForRemoval(name: name);
+
+            if (free is null) { return name; }
+        }
+        return null;
     }
     private List<string> InstalledVersions() {
         using var versions = Root.Child(name: InstallLayout.VersionsDirectoryName);

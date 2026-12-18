@@ -47,7 +47,7 @@ public static class AgentWorktree {
         if (move.ExitCode != 0) { return (null, $"git worktree move exited {move.ExitCode}. Branch {name} remains at {staging}. {move.Stderr.Trim()}"); }
         // Keep setup's progress off the caller's JSON or MCP stream.
         using var diagnostics = CliConsole.Bind(output: CliConsole.Error, error: CliConsole.Error);
-        var setup = await SetupCommand.RunAsync(cancellationToken: cancellationToken, check: false, root: path).ConfigureAwait(continueOnCapturedContext: false);
+        var setup = await SetupCommand.RunAsync(cancellationToken: cancellationToken, check: false, root: path, trust: null).ConfigureAwait(continueOnCapturedContext: false);
 
         return ((setup == CliExit.Success) ? (path, null) : (null, $"puck setup in {path} exited {setup}."));
     }

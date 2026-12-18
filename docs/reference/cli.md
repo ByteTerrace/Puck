@@ -96,6 +96,7 @@ The index below links each verb to the section that explains what help cannot
 |---|
 | [`puck affected`](#puck-affectedthe-checks-a-change-needs) |
 | [`puck agents`](#puck-agentscoding-agent-clis-and-runs) |
+| [`puck analysis`](#puck-analysiswhat-keeps-code-questions-quick) |
 | [`puck anatomy`](#puck-anatomytype-anatomy) |
 | [`puck architecture`](../project-map.md) |
 | [`puck artifacts`](#puck-artifactsthe-build-once-archive) |
@@ -203,7 +204,10 @@ same command. An agent needs no preparation beyond `puck setup` in a new
 worktree.
 
 Once per machine, install the native launcher from a trusted checkout with
-the pinned .NET SDK and Native AOT compiler prerequisites. Choose a dedicated
+the pinned .NET SDK and Native AOT compiler prerequisites. On Linux, Native
+AOT links with clang or gcc on PATH; without either, setup refuses before it
+publishes and names what to install, including a container route for a
+read-only system image such as SteamOS's. Choose a dedicated
 directory on PATH, ahead of any older .NET global tool. For example, in
 PowerShell:
 
@@ -218,6 +222,8 @@ command once on each machine upgrading to **launcher protocol 3**. Setup
 publishes the checkout tools and installs a helper beside the native launcher.
 Outside a checkout the launcher runs that helper. A running command can finish
 from its existing image and helper during an upgrade.
+On Windows setup lets local users read and run the launcher directory.
+Rerun setup if a sandbox reports access denied on an older installation.
 
 The launcher follows the project graph of `Puck.Cli.Tools`. It serves source
 queries, docs checks, agents, leases, worktrees, setup, lock repair and Operator
@@ -285,13 +291,6 @@ under the build lease. If a locked restore blocks publication with NU1004,
 the requested restore under the lease. Its `--check` and `--update` options
 retain their usual meanings. Neither repair publishes a partial build.
 Other commands report the build failure.
-
-The publish layout carries a `BuildHost-netcore/` directory (and its `net472`
-sibling) beside the executable. That is the out-of-process build host
-`references` launches to load the project graph; it arrives as package
-`contentFiles` copied to the output. Adding `ExcludeAssets` or
-`PrivateAssets=contentfiles` to either workspace package reference would silently
-remove it and break every `references` run.
 
 ---
 
@@ -363,7 +362,7 @@ nothing, 2 an archive of another commit or platform, or `--shard` with
 
 ```sh
 puck assemble worlds [<entry>...] --output <folder> [--tree <directory>] [--hosted] [--check] [--wait <seconds>]
-puck assemble player <package|entry> --output <directory> [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--no-bake] [--worlds-only] [--bake-seconds <seconds>] [--direct3d-agility] [--readme-channel <url> [--readme-channel-name <name>]] [--wait <seconds>]
+puck assemble player <package|entry> --output <directory> [--rid <runtime> --from <player folder>] [--extension <project>...] [--sign-in <file>] [--backend directx vulkan] [--target [profile@]WIDTHxHEIGHT...] [--worlds-only] [--no-bake] [--bake-seconds <n>] [--direct3d-agility] [--wait <seconds>]
 puck assemble host <package> --output <directory> [--extension <project>...] [--tls-front] [--wait <seconds>]
 puck assemble browser [--wait <seconds>]
 ```
@@ -537,17 +536,25 @@ stored tiers under a memory budget. With `--no-bake` (a machine without a GPU)
 one headless boot fills the device-free caches instead, and the mesh store
 stays empty until `channel caches fetch` fills it. The mesh store keys by the
 bake's code and kernel bytecode, never the adapter. The driver's pipeline cache
-is per adapter and is not shipped. A consumer starts the folder with
-`--world worlds/<package> --cache-dir cache`. The verb writes `player.json` at
+is per adapter and is not shipped. The folder's `Puck.World` started with no
+arguments opens the world `player.json` names. The verb writes `player.json` at
 its first write (incomplete) and again at its end, and rebuilds only a folder
 that holds one: everything but `cache/` is replaced, and the caches stay, since
 each entry is keyed by its inputs and the code that derives it, so a rerun bakes
-only what changed or was never baked. It prints each part's size and keeps each
-boot's logs in `player-logs/`. Its `README.md` names how to install the build from
-its channel: with `--readme-channel <url>`, the one command that downloads the
-installer from `<url>/<readme-channel-name>/<rid>/` and installs the channel's
-newest release; the two options change only the README, never what is built or
-published.
+only what changed or was never baked. `player.json` names the commit and, under
+`sources`, the commit with the fingerprint of any uncommitted build input; a
+folder whose sources changed while it was assembled is not complete. It prints
+each part's size and keeps each boot's logs in `player-logs/`. Its `README.md`
+is written for the person who plays.
+
+`--rid` makes the folder for the other platform (`win-x64` or `linux-x64`) with
+`--from` naming the folder assembled for this machine's runtime from the same
+sources. The engine, the launcher and the extensions are published again from the
+assemblies that folder was published from, which are portable; the worlds, the
+shipping cache and the device-free caches are copied; and the meshes are those of
+the backend the platform's players draw with, whose bake identity must be the
+same in both builds. Windows makes both platforms. Linux cannot make the Windows
+one, since only Windows compiles Direct3D 12 shaders.
 
 A completed player's `cache/meshes` is read-only. The World, `mesh audit` and
 `bench scene` first look for a replacement under the user's
@@ -621,10 +628,13 @@ pinned-row and delta staging serves `bench route --remote` (`FederationStaging`)
 ## `puck channel`—release-channel trees
 
 ```sh
-puck channel publish --app <id> --channel <name> --release-version <semver> --rid <rid> --input <assembled folder> --output <tree> [--minimum-supported <semver>] [--notes <text>] [--rollout-percent <percent>] [--state-generation <n>] [--exclude <path>...] [--bootstrap <directory>]
+puck channel release <package|entry> --output <directory> (--test | --channel <name> --release-version <semver>) [--sequence <n>] [--signing-key <file>] [--no-bake [--caches <url|directory>]] [--extension <project>...] [--sign-in <file>] [--target [profile@]WIDTHxHEIGHT...] [--state-generation <n>] [--minimum-supported <semver>] [--notes <text>]
+puck channel rehearse <tree> --output <directory> [--on <command>] [--reach <address>] [--port <n>]
+puck channel publish --app <id> --channel <name> --release-version <semver> (--rid <rid> --input <assembled folder>)... --output <tree> [--minimum-supported <semver>] [--notes <text>] [--rollout-percent <percent>] [--state-generation <n>] [--exclude <path>...]
 puck channel push --tree <tree> --channel <name> --sequence <n> [--host <installed-host> | --to <directory> --signing-key <file>] [--validity-days <days>]
+puck channel key [--host <installed-host> | --signing-key <file>]
 puck channel install <signed tree> --to <install root> [--source <url|directory>]
-puck channel serve --tree <dir> [--port 61102]
+puck channel serve --tree <dir> [--lan] [--port 61102] [--limit-mbit <n>]
 puck channel caches produce <player folder> [--output <directory>] [--host <installed-host> | --to <directory>]
 puck channel caches status <world> --store <url|directory> [--backend directx vulkan] [--build <directory>]
 puck channel caches fetch <player folder> --store <url|directory> [--notes <file>] [--wait <seconds>]
@@ -634,31 +644,88 @@ puck channel caches fetch <player folder> --store <url|directory> [--notes <file
 `puck.release.manifest.v1` tree a channel host serves, each channel a
 `<channel>/manifest.json` over `objects/sha256/…`.
 
-`channel publish` walks one runtime identifier's assembled folder (a player
-build, a host release) into such a tree. It writes `<tree>/<channel>/manifest.json`, canonical and unsigned,
-and every payload file under `<tree>/objects/sha256/<hex[0..2]>/<hex64>`.
-`Puck.Launcher.Release.DirectoryReleaseSource` rooted at `<tree>` reads it as
-written. `--exclude` leaves a file or directory under the input out of the
-payload (a player build's `player-logs`, `cache/meshes-intermediates` and
-`player-caches`). `--bootstrap` also copies one input directory's files to
-`<tree>/<channel>/<rid>/`, the stable path a first install downloads its
-installer from (a player build's `launcher`). Signing and upload belong to
-`channel push`. An unreadable input, an unwritable output or a manifest that does
-not validate exits 2.
+`channel release` makes a whole player release from this checkout, on a person's
+machine and in the [player pipeline](../contributing.md) alike. It assembles every
+platform a player release is made for (`PlayerBuildLayout.Platforms`) into
+`<output>/builds/<runtime>/`, writes them as one tree in `<output>/channel/`,
+checks that they are one release, and signs it when it has a key. Without one the
+tree stays unsigned for `channel push`, which the pipeline runs once it may reach
+the official key.
 
-`channel push` signs the release a `channel publish` tree holds and writes the tree
-through a channel host: a deployment provider's installed host (`--host`, which
-also keeps the root key), or a local mirror directory (`--to`, signed by the
-`--signing-key` file, created on first use). It signs
-`<tree>/<channel>/manifest.json` with a fresh issuing and application key vouched
-for by the root, valid for `--validity-days` (at most the consumers' replay
-horizon), signing the tree in place: it replaces the manifest with the signed one,
-writes it as an object of its own, and writes the root's anchor as
-`<tree>/<channel>/trust.json` (to keep an unsigned tree, push a copy). It then writes
-every object the host lacks, the channel directory's other files, and the
-manifest last. `--sequence` must exceed every sequence the root signed for the
-application before. Exit 0 pushed, 1 the host failed, 2 an unreadable tree or
-usage error.
+```sh
+puck channel release worlds/official --test --output .tmp/release
+puck channel serve --tree .tmp/release/channel --lan
+```
+
+`--test` is for your own machines: channel `test`, your own key (created on first
+use in your Puck folder's `channel-keys/`), and a version and a sequence that
+count minutes, so the next one is always newer. `--state-generation` is one more
+than the last release's when an older release could not read the saves this one
+writes; see [what happens to the saves](install-record.md#the-persons-saves).
+
+A player release is refused, where it is written and again where it is signed,
+when a platform is missing, when its platforms were built from different sources
+or ship different worlds, or when a platform's build is not complete
+(`PlayerRelease`). Each platform ships the baked meshes of the backend its players
+draw with and of no other: Direct3D 12 on Windows, Vulkan on Linux. A file that
+shrinks by a tenth or more is held compressed and the signed manifest names both
+forms.
+
+`channel serve` serves a tree over HTTP until Ctrl+C: to this machine alone, or
+with `--lan` to the machines on its network. For each signed release it offers a
+page, `<address>/<channel>/`, with one file for each platform. Opened, the file
+installs that channel with nothing to type. A tester, or a machine without a
+desktop, types the line the verb prints instead. An interrupted download goes on
+where it stopped. `--limit-mbit` holds the line to a speed. Windows asks once
+whether `dotnet` may accept connections; until someone allows it, other machines
+cannot reach the server. It also serves cache sets and the official tree `official
+build` writes, takes an object's `Content-Type` from an official manifest that
+names it, marks objects immutable and everything else `max-age=60`, and allows any
+origin, so the portal's development server can fetch across origins.
+
+`channel rehearse` takes a release through what happens to one on a person's
+machine: install, start, start without a network, update, an update cut off
+halfway, a machine that sleeps during a download and during play, a damaged
+download, an update of a later state generation that does not start, a killed
+game, a report and an uninstall. It signs the release again under a key and a
+channel of its own and runs the release's own installer and launcher, with the
+engine headless. After every scenario a version must start, and the saves must be
+as they were, the player's and those of a developer on the same machine. `--on`
+names a command that runs a shell on a clean Linux machine
+(`--on "wsl -d clean --"`); without it the verb uses this Windows machine, gives
+the programs none of its environment, and writes only under `--output`. `--reach`
+names the address that machine reaches this one at when something in between
+carries it.
+
+`channel key` reads the fingerprint of a channel's root key from where the key is
+kept and compares it with the official one
+([`official-release.json`](../../src/Puck.Launcher/Release/official-release.json)).
+It creates nothing and prints no private key. The official channel (`player`) is
+published only under that key, and only once someone has compared the two and said
+so under `confirmed` in that file. A test channel needs neither.
+
+`channel publish` walks assembled folders (a host release, or every platform's
+player folder) into such a tree: pass `--rid` and `--input` once for each runtime,
+in the same order. It writes `<tree>/<channel>/manifest.json`, canonical and
+unsigned, and every payload object under `<tree>/objects/sha256/<hex[0..2]>/<hex64>`.
+`Puck.Launcher.Release.DirectoryReleaseSource` rooted at `<tree>` reads it as
+written. A player folder's logs, bake intermediates and driver caches never ship;
+`--exclude` leaves out more. Exit 1 the player folders are not one release, 2 an
+unreadable input, an unwritable output or a manifest that does not validate.
+
+`channel push` signs the release a tree holds and writes the tree through a
+channel host: a deployment provider's installed host (`--host`, which also keeps
+the root key), or a local mirror directory (`--to`, signed by the `--signing-key`
+file, created on first use). It signs `<tree>/<channel>/manifest.json` with a fresh
+issuing and application key vouched for by the root, valid for `--validity-days`
+(at most the consumers' replay horizon), signing the tree in place: it replaces the
+manifest with the signed one, writes it as an object of its own, and writes the
+root's anchor as `<tree>/<channel>/trust.json` (to keep an unsigned tree, push a
+copy). For the official channel it also writes the download page and the files it
+offers beside the manifest. It then writes every object the host lacks, the channel
+directory's other files, and the manifest last. `--sequence` must exceed every
+sequence the root signed for the application before. Exit 0 pushed, 1 the host
+failed, 2 an unreadable tree, a release that is not whole, or a usage error.
 
 `channel install <signed tree> --to <install root>` installs the tree's payload
 for this runtime exactly as a hosting machine does: the installer the payload
@@ -667,13 +734,6 @@ manifest by its pin; it prints the installed version's directory. Exit 0
 installed, 1 the release did not verify (unsigned, no trust anchor, no payload
 for this runtime, an installer that does not match its pin) or the installer
 failed, 2 the tree or the source could not be read.
-
-`channel serve --tree <dir>` serves any channel tree over local HTTP until Ctrl+C:
-release channels, cache sets, and the official tree `official build` writes. It
-answers requests concurrently, takes an object's `Content-Type` from an official
-manifest that names it (`application/octet-stream` otherwise), marks objects
-immutable and a `manifest.json` `max-age=60`, and allows any origin, so the
-portal's Vite dev server can fetch across origins.
 
 `channel caches` carries a baked mesh store from a machine with a GPU to a release
 built without one.
@@ -698,7 +758,7 @@ channel tree, or a directory): it computes each backend's identity from
 `--build` (absent, the tool's own build), plans the world argument offline,
 reads only each matching manifest and compares its plan. It names each backend
 that lacks a whole set and what to run in the job summary and as a warning
-annotation, and exits 1; CI runs it on every Azure run, holding nothing. `fetch`
+annotation, and exits 1; the player pipeline runs it every time, holding nothing. `fetch`
 computes the same identities for a folder built with `--no-bake`, reads each
 matching manifest from `--store`, refuses one that names another backend or
 identity or lists an entry that is not one mesh file of the set, plans the
@@ -707,11 +767,11 @@ taking any mesh. It then keeps each mesh `cache/meshes/<identity>/` already hold
 with its pin's bytes and fetches the rest, many at a time, each verified against
 its pin; only when all have verified do they move in, and the files the set does
 not list leave. A backend with no matching set, a set whose manifest holds no
-plan, or a set produced for other groups holds the channel's publish; `--wait
-<seconds>` first looks again each minute until that long has passed, so a set
-the GPU machine is still producing is taken when it lands. A held publish writes
-why and what to run into the job summary, `--notes` and the folder's
-`README.md`, and exits 1. It records each backend's outcome under `caches` in
+plan, or a set produced for other groups is reported in the job summary and
+`--notes` with what to run, and exits 1; `channel release` then ships without it,
+and a player's machine bakes what it needs. `--wait <seconds>` first looks again
+each minute until that long has passed, so a set the GPU machine is still producing
+is taken when it lands. It records each backend's outcome under `caches` in
 `player.json`; when every backend is whole, `--notes` writes a release-notes
 line naming each set. Exit 0 every backend whole, 1 a set was held, a manifest
 was damaged or a mesh could not be fetched, 2 an invalid folder.
@@ -1427,11 +1487,17 @@ steps run serially in this order:
    A failed build stops the gate before it can use stale binaries. The build
    restores nothing, so no unlocked restore can rewrite a lock file the first
    step passed; CI pairs the same locked restore with a `--no-restore` build.
-3. `bootstrap`: `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release --disable-build-servers -v q -nologo`,
+3. `trim analysis`: `dotnet build build/AotAnalysis.proj -nodeReuse:false -v q -nologo`,
+   which compiles every AOT-compatible project under `src/` with the AOT, trim
+   and single-file analyzers CI builds with. A local build leaves them off
+   (`PuckAotAnalysis` in `Directory.Build.props`), so a call a trimmed publish
+   refuses would otherwise first fail in CI. It compiles against the solution
+   build's binaries into `obj/aot` and changes no other output.
+4. `bootstrap`: `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release --disable-build-servers -v q -nologo`,
    the compile CI runs over the Azure bootstrap [C# file app](../contributing.md).
    A file-based build reads `-nodeReuse:false` as its project, so it takes the
    SDK's switch instead, which leaves no build server behind.
-4. `suites`: the CPU tests (`--filter-not-trait Category=Gpu`) of every suite
+5. `suites`: the CPU tests (`--filter-not-trait Category=Gpu`) of every suite
    the plan chose, run by the gate itself side by side on the solution build's
    binaries (`dotnet test --project <suite> -c Release --no-build`, no second
    build), at most `--suite-jobs` at once (default: a quarter of the logical
@@ -1440,30 +1506,30 @@ steps run serially in this order:
    whole run. Each suite echoes one verdict line with its wall time as it ends;
    a failed one's whole report, each failed test with its message and stack,
    lands in `gate.log`.
-5. `tests`: `puck test <test-paths>`, every test path the plan chose in one run
+6. `tests`: `puck test <test-paths>`, every test path the plan chose in one run
    ([`puck test`](#puck-testproofs-on-the-real-world)).
-6. `canary manifests`: `puck test --plan <canaries>`, the strict load of each
+7. `canary manifests`: `puck test --plan <canaries>`, the strict load of each
    manifest whose prose alone changed.
-7. `docs check`: `puck docs check` when the change reaches the documentation
+8. `docs check`: `puck docs check` when the change reaches the documentation
    corpus.
-8. `format`: `puck format --check --file-list <file list>` over the changed
+9. `format`: `puck format --check --file-list <file list>` over the changed
    sources `pull-request format` would format (`FormatSources.SelectChanged`:
    C# other than generated sources, and `.puck`, in either case, outside
    `experimental/` and `.noformat` subtrees, without an `<auto-generated` header);
    skipped when no such source changed.
-9. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
+10. `generate`: `puck generate --check`, every generated product that builds nothing, the list CI's
    `ledgers` job runs too.
-10. `architecture`: `puck architecture --check`.
-11. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
+11. `architecture`: `puck architecture --check`.
+12. `verbs`: `puck generate verbs --check --headless-only`, which boots the headless World and fails on a console verb
     the catalog lacks, drops or records with another bindability or audience.
-12. `generate browser-parity`: `puck generate browser-parity --check` when reached.
-13. `canaries`: `puck test --gpu-jobs <n> <canaries>` for the canaries the plan chose, side by side, only with `--gpu`.
-14. `Puck.World.Tests`: device suite, only with `--gpu`.
-15. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
-16. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
-17. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
-18. `docs citations`: `puck docs citations`, only with `--gpu`.
-19. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
+13. `generate browser-parity`: `puck generate browser-parity --check` when reached.
+14. `canaries`: `puck test --gpu-jobs <n> <canaries>` for the canaries the plan chose, side by side, only with `--gpu`.
+15. `Puck.World.Tests`: device suite, only with `--gpu`.
+16. `Puck.DirectX.Tests`: device suite, only with `--gpu`.
+17. `Puck.Vulkan.Tests`: device suite, only with `--gpu`.
+18. `Puck.Platform.Windows.Tests`: device suite, only with `--gpu`.
+19. `docs citations`: `puck docs citations`, only with `--gpu`.
+20. `verbs windowed`: `puck generate verbs --check`, the full catalog check over a headless and a windowed World, only with `--gpu`.
 
 The device suites run `dotnet test --project <suite> -c Release --no-build` over the
 solution build's binaries, as the suites step does, since Microsoft.Testing.Platform hands
@@ -2468,9 +2534,10 @@ suites named. Other suites exercise much of a shared project, so name every suit
 calling its code untested. Each control must pass. A failure of a case the control passed detects the edit whatever
 else ran. Without one, a run survives only if it executed the same cases as the control did for its tests, and any
 other run is a host error. A reach recorded by a test the control
-never ran (a helper another test starts in a child process) also runs the whole suite. Each test host and its child
-processes are bounded by `--memory-limit-mb` (default 2048 MiB, enforced through `DOTNET_GCHeapHardLimit` and, on
-Windows, a job-wide commit limit). A run that exceeds its deadline (default four times the slowest control plus a
+never ran (a helper another test starts in a child process) also runs the whole suite. The controls measure what the
+healthy suite holds, unbounded, and each edit's test host and its child processes may then hold twice the most a control
+did, plus 256 MiB, through `DOTNET_GCHeapHardLimit` and, on Windows, a job-wide commit limit. `--memory-limit-mb` gives
+another bound, refused when it is less than the healthy suite needs. A run that exceeds its deadline (default four times the slowest control plus a
 minute, or `--timeout-seconds`), exceeds its memory limit, or whose host the operating system ends (a stack overflow)
 counts as detected: the change stopped the suite. A hung run is laid at the tests xUnit names as still running. An
 edit that makes a test start a build can reach the memory limit before any test fails, so repeat an `oom` that names
@@ -5467,14 +5534,90 @@ token from the environment.
 
 ---
 
+## `puck analysis`—what keeps code questions quick
+
+`puck references`, `puck anatomy` and `puck declarations` ask one thing,
+`CodeQueries.AskAsync`, which any other caller can ask too. It sends the question
+to a process that keeps this checkout's projects compiled. The first question
+starts that process, and nothing needs it: when there is none, or it dies, falls
+silent or cannot be reached, the same code answers in the asking process and
+says so. `--in-process` on each verb does not look for it.
+
+```text
+puck analysis status    its process, what it has answered, the memory it holds
+puck analysis stop      end it; the next question starts another
+```
+
+**What an answer describes.** Every question lists the tree before and after, so
+files from two states never mix, and reads and hashes any file that changed,
+moved commits, or was written within the racy-clean window (reusing previously
+read bytes on the same commit when size and write time are unchanged outside
+that window). While git rewrites the tree, the question waits. Standard error names what was covered:
+
+```text
+references: 161 projects, source state 3f9a1c2b4d5e on 5050c4df3f.
+```
+
+Equal state names mean the same files with the same bytes; the commit is the one
+checked out, and the state holds the edits since. A project that did not load is
+named, and the answer is refused unless `--allow-partial` accepts it, in which
+case it says `only 160 of 161 projects, incomplete`. `CodeAnalysisLawTests` holds
+an analysis that followed the tree through edits to the answers of one that never
+saw it.
+
+**How projects are read.** One MSBuild run evaluates them up to the compiler call
+and keeps each command line, with the digests of the files it came from, in
+`puck-analysis` under the worktree's own git directory, which goes when the
+worktree does. Later questions, with or without the process, read again only the
+projects a change can reach: a project file or its restore output reaches that
+project, a file added or removed reaches the projects whose directory or
+wildcards cover it, and a shared `.props` or `.targets` file reaches all of them.
+The run writes its own files to `obj/puck-analysis` in each project, so it neither
+waits for a build nor disturbs one. It needs the tree restored, not built.
+Source generators run here too, one that a project here builds compiled from the
+same state first, so generated code never comes from an older build. What they
+made is kept beside the command lines, and one runs again only when its
+project's own files or a declaration it can see in another project changed.
+
+**The process** serves one checkout for one build of the CLI. It keeps no file of
+the checkout open and takes no lock. When there is room, after an answer it
+compiles projects under `src` on a quarter of the processors, yielding immediately
+when a question arrives and stopping once private memory reaches three-quarters
+of the idle budget. Queries still cover the entire solution, including tests.
+The idle budget is a quarter of available memory plus the process's own private
+bytes, added before division. When private memory exceeds that budget after an
+answer, the process schedules a background collection. It drops the entire
+Roslyn workspace and keeps project facts and generator results when private
+memory stays above budget, the host signals pressure or two minutes pass
+without a question. It ends after fifteen minutes without a question, after one
+on a machine short of memory, when the checkout is gone, and when a service of
+another build takes its place. `puck analysis status` reports managed memory
+after the last idle collection, GC commit at the last collection and current
+and peak process private memory. Answering a question can temporarily take more
+than the idle budget.
+
+**A sandboxed session** asks the running process when it can reach the pipe.
+On Windows the pipe admits app containers to connect. Before answering, the
+process checks that the session has the same Windows user and, for a confined
+session, can read the fresh value in this worktree's Git service record.
+Confined clients can also be served for `declarations` when every requested path
+resolves within the checkout root; paths outside the checkout fall back to
+reading locally. Reading projects runs what their files say, so the service
+never does that for a session with fewer rights than its own. Such a session
+then reads them itself if its sandbox allows, and otherwise says which command
+to run outside the sandbox. A sandboxed session starts no process, and no
+session believes one that has fewer rights than itself. A denied pipe and a
+missing process are reported separately by `puck analysis status`. A denied file
+names the path immediately. If the fallback cannot read it, repeat the original
+command from the same directory outside the sandbox.
+
 ## `puck anatomy`—type anatomy
 
 Describes what a type holds, which members use it whole, and which of its state
-works together, reading the whole project graph with the compiler, so a type
-split across many files is measured as one. Name types by simple name or
-`Outer.Nested`; `--output <file>` writes every type in the graph as JSON, one
-per line, with groups and every piece of state for the types holding at least
-`--detail` of them.
+works together, as the compiler resolves it, so a type split across many files is
+measured as one. Name types by simple name or `Outer.Nested`; `--output <file>`
+writes every type as JSON, one per line, with groups and every piece of state for
+the types holding at least `--detail` of them.
 
 ```text
 puck anatomy <type>...                 describe the named types
@@ -5482,12 +5625,20 @@ puck anatomy --output types.json       write every type, one JSON record per lin
 puck anatomy --project <csproj>        read one project instead of everything under src
 ```
 
+Each file is read once, whether several projects compile it or one reaches it
+through a directory link. A name the compiler cannot settle on one member (a
+method group in `nameof`, a call no overload fits) counts for the type that
+declares every candidate, or for nothing, and the number of such names is
+reported. `var` names no type.
+
 Exit codes: **0** every named type was found, **1** one was not, **2** a usage
-error or a workspace load failure (unless `--allow-partial`).
+error, a path given for a name, or projects that did not load (unless
+`--allow-partial`).
 
 ## `puck references`—semantic symbol queries
 
-Loads the project graph and asks the compiler what each name means, so the
+Asks the compiler what each name means across the
+[projects it reads](#puck-analysiswhat-keeps-code-questions-quick), so the
 answer survives extension methods, `using` aliases, overload resolution, generic
 instantiation and name collisions—the five places a text search is wrong.
 
@@ -5528,8 +5679,17 @@ Each matched declaration prints its `decl` lines, then the lines of the
 `--kind` share one vocabulary with `puck declarations`, so a query moves between
 the tiers unchanged. Records are grouped by resolved definition (display string,
 then documentation comment id) and sorted by position within a group, so two
-runs over an unchanged tree are byte-identical. Exit codes: **0** a declaration matched, **1** none did,
-**2** usage error or workspace load failure.
+runs over an unchanged tree are byte-identical. A source file that several
+projects compile declares one thing in each, and they are reported as one. A
+place in generated code reads `<project>/obj/generated/<generator>/<name>`, where no
+file is. Exit codes:
+**0** a declaration matched, **1** none did, **2** a usage error, a path given
+for a name, or projects that did not load.
+
+A name that matches nothing says so, names up to three declared names near it,
+and says when the name is declared but `--kind` or `--containing` left it out. A
+path is refused at once with the command that takes it. `--quiet` prints only
+refusals.
 
 The declaration search runs at the widest symbol filter and applies `--kind`
 afterwards, and it matches an exact name with the same walk `--contains` uses,
@@ -5538,8 +5698,7 @@ only removes records. Each project's entry point is asked for directly, because
 the declaration index that backs the search is built from what the files spell
 and does not carry the `Program` type a top-level-statements file gets.
 
-Four behaviors decide whether a result means what it looks like, and all four
-are documented at length in the `symbol-analysis` skill:
+Four behaviors decide whether a result means what it looks like:
 
 - **The symbol on a `ref` line is the resolved definition**, not the query.
   `new T(…)` reports under `T`'s constructor and an interface-dispatched call
@@ -5551,30 +5710,23 @@ are documented at length in the `symbol-analysis` skill:
 - **Only what the project system compiles is visible.** Files removed from
   compilation (`<Compile Remove="…" />`) and files in no project
   cannot be seen; `puck search` and `puck declarations` see them.
-- **A workspace load failure is fatal.** A partly loaded solution answers "no
-  references" indistinguishably from a true zero, so any `Failure` diagnostic
-  prints and exits 2 unless `--allow-partial` is passed. The commonest cause is
-  an unrestored tree (a fresh worktree): the design-time build resolves an
-  incomplete reference closure and the architecture gate's lane profiles trip
-  on the missing edges. The refusal counts the projects carrying no
-  `obj/project.assets.json`, and the remedy there is `dotnet restore` at the
-  tree's root—never `--allow-partial`.
+- **A project that does not load is fatal.** An answer without it says "no
+  references" just as a true zero does, so it is refused unless
+  `--allow-partial` is passed. The commonest cause is a tree that is not
+  restored (a fresh worktree); the refusal says so, and the remedy is
+  `dotnet restore` at the tree's root, never `--allow-partial`.
 
-An analyzer or source generator whose file does not exist—a project-built
-analyzer not yet built in the loaded configuration—contributes nothing to any
-compilation. The load reports it as unresolved, and the verb drops it and names
-it once on stderr rather than failing the search; build it in that
-configuration to include what it generates.
-
-Loading is not a pure read: it runs a design-time build, which writes generated
-files into each project's `obj/<Configuration>/`.
+An analyzer whose file does not exist and that no project here builds contributes
+nothing to any compilation. It is left out and named once on standard error.
 
 ---
 
 ## `puck declarations`—declaration inventory
 
 The syntax tier: parse each file and report what it declares. No build, no
-restore, no project system—so it covers files no project compiles.
+restore, no project system—so it covers files no project compiles. It shares
+[the checkout's analysis process](#puck-analysiswhat-keeps-code-questions-quick),
+which reads what a file declares once for its bytes.
 
 ```text
 puck declarations [path ...]   declaration inventory, parse-only (default path: cwd)
@@ -6195,12 +6347,18 @@ push to `main`, a force push and `Co-Authored-By` trailers. Git keeps the settin
 in the repository's configuration, which every worktree shares, and each worktree
 resolves the relative path against itself.
 
-Repeated runs leave a correct link and setting alone. `--check` inspects both
+It also [enrolls](world-folder-trust.md#enrolled-checkouts) the repository for
+your user account, so any Puck engine you run may build the Rust guests of its
+worktrees and load the extensions installed in them. An engine built in a
+checkout trusts that checkout without this. `--withdraw` takes the enrolment back
+and does nothing else.
+
+Repeated runs leave a correct link and setting alone. `--check` inspects all three
 without writing. An ordinary file or directory at `.agents/skills`, a link aimed
 elsewhere, a local `core.hooksPath` naming another directory, or a checkout with
 no `.claude/skills` or `.githooks` is refused without replacement. The verb never
 edits home configuration, global git configuration or hook trust. Exit 0 means
-both are set up, exit 1 means `--check` found either missing or wrong, and exit 2
+all are set up, exit 1 means `--check` found one missing or wrong, and exit 2
 means setting up was refused or git could not be asked.
 
 ## `puck agents`—coding-agent CLIs and runs

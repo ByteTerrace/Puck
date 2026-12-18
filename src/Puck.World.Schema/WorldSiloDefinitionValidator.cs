@@ -248,6 +248,11 @@ public static class WorldSiloDefinitionValidator {
 
             keyFiles[keyFileFull] = world.World;
 
+            if ((world.Listen is { } listen) && !System.Net.IPEndPoint.TryParse(result: out _, s: listen)) {
+                reason = $"world '{world.World}' listen '{listen}' is not an ip:port endpoint";
+
+                return false;
+            }
             if (world.Extensions is { } extensions) {
                 if (string.IsNullOrWhiteSpace(value: extensions)) {
                     reason = $"world '{world.World}' names a blank extensions path";

@@ -177,6 +177,7 @@ public static partial class WorldDefinitionLoader {
             return false;
         }
 
+        if (definition.ReadFromFile && !drawn!.ReadFromFile) { drawn = drawn with { ReadFromFile = true }; }
         return TrySettleBootValues(documentDirectory: definition.DocumentDirectory, drawn: drawn!, overrides: overrides, reason: out reason, resolved: out resolved, sourceName: sourceName);
     }
 

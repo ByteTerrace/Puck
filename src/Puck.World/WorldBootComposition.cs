@@ -197,8 +197,9 @@ public static class WorldBootComposition {
     /// </summary>
     /// <param name="services">The service collection.</param>
     /// <param name="scenario">Whether the process hosts an isolated deterministic scenario.</param>
+    /// <param name="liveCapture">The live image sources allowed by the launch options.</param>
     /// <returns>The same service collection, for chaining.</returns>
-    public static IServiceCollection AddWorldAuthoritativeCore(this IServiceCollection services, bool scenario = false) {
+    public static IServiceCollection AddWorldAuthoritativeCore(this IServiceCollection services, WorldFolderTrust.LiveCapture liveCapture, bool scenario) {
         ArgumentNullException.ThrowIfNull(argument: services);
         Puck.Memory.PuckMemoryServiceRegistration.AddPuckAllocator(services: services);
 
@@ -481,13 +482,10 @@ public static class WorldBootComposition {
         // What the world.rates levers held: the bodies, views, screens and far cascades that updated less often.
         services.AddSingleton<Puck.Abstractions.Counting.IWorkCounterSource>(implementationFactory: static sp => sp.GetRequiredService<WorldRenderSettings>().RateCounts);
 
-        // The live-content platform seams the screen binder pulls CPU pixels through: the webcam (Media Foundation
-        // on Windows, the CPU tier) and compositor-owned desktop-window capture. Registered here (not presentation)
-        // because WorldScreenBinder's constructor needs them regardless of boot shape — see below. Puck.World
-        // references both Puck.Platform.Windows and Puck.Platform.Linux directly (it stays one universal build, per
-        // AGENTS.md rule 3), so this OperatingSystem.IsWindows() branch is the one composition-time choice between
-        // them; it is not a falsifier target itself — that property belongs to Puck.Launcher.Linux/.Headless, which
-        // touch neither package.
+        // Both platforms TryAdd their backends. Supply the inert ones first so even discovery, a late rebind,
+        // a probe and a HUD source can only reach devices the person allowed at launch.
+        if (!liveCapture.Camera) { services.AddSingleton<ICameraCaptureService, NullCameraCaptureService>(); }
+        if (!liveCapture.Desktop) { services.AddSingleton<INativeImageCaptureService, NullNativeImageCaptureService>(); }
         if (OperatingSystem.IsWindows()) {
             services.AddWindowsCameraCapture();
         } else {
@@ -1046,10 +1044,11 @@ public static class WorldBootComposition {
             ) {
                 ConsoleLink = sp.GetRequiredService<WorldConsoleServerLink>(),
                 // The boot row's door is the process's one peer endpoint, which WorldPeerListenerService binds to the
-                // resolved listen (--listen over host.listen): world.peers and a transfer's source endpoint read the
-                // live listener through it.
+                // endpoint --listen allowed: world.peers and a transfer's source endpoint read the live listener through
+                // it.
                 Door = sp.GetRequiredService<WorldPeerHost>(),
                 ListenEndpoint = sp.GetRequiredService<WorldHostSettings>().Listen,
+                ListenWithheld = sp.GetRequiredService<WorldHostSettings>().ListenWithheld,
                 Tape = sp.GetRequiredService<WorldReplayTape>(),
                 History = sp.GetRequiredService<WorldHistory>(),
             };
@@ -1130,7 +1129,8 @@ public static class WorldBootComposition {
             sp.GetRequiredService<WorldCaptureScheduler>(),
             sp.GetService<WorldRenderProbe>(),
             () => Path.GetFullPath(path: sp.GetRequiredService<WorldDefinitionSource>().SourcePath),
-            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>()
+            measurement: sp.GetService<Puck.Abstractions.Counting.IMeasurementState>(),
+            notices: () => sp.GetRequiredService<WorldHostNotices>().Lines
         ));
         services.AddSingleton<ICommandModule>(implementationFactory: static sp => sp.GetRequiredService<WorldControlCommandModule>());
 
@@ -1397,7 +1397,7 @@ public static class WorldBootComposition {
         // The authoritative core registers in every shape; the GPU host, render root, overlays, audio device,
         // screens/machines, gamepads, and editor register only when presentation is composed. WorldPostBuildWiring
         // holds the shared every-shape wiring that runs once the container is built.
-        services.AddWorldAuthoritativeCore(scenario: inputs.Scenario);
+        services.AddWorldAuthoritativeCore(liveCapture: inputs.LiveCapture, scenario: inputs.Scenario);
         if (inputs.Scenario || inputs.ConnectionSubject is not null) {
             object[] arguments = inputs.ConnectionSubject is { } connectionSubject
                 ? [connectionSubject, inputs.Scenario]
@@ -1624,14 +1624,14 @@ public static class WorldBootComposition {
         services.AddSingleton<ICommandModule, WorldOffscreenCommandModule>();
         services.AddSingleton<ICommandModule, WorldShaderReloadCommandModule>();
 
-        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource>(configureOptions: static (options, hostSettings, source) => {
+        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource, WorldHostNotices>(configureOptions: static (options, hostSettings, source, notices) => {
             options.Height = ((uint)hostSettings.Height);
             options.IconPath = ResolveAuthoredIcon(
                 icon: hostSettings.Icon,
                 documentPath: source.SourcePath
             );
             options.Mode = NativeWindowMode.PlatformWindow;
-            options.Title = (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle);
+            options.Title = notices.TitleOf(title: (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle));
             options.Width = ((uint)hostSettings.Width);
         });
 
@@ -1751,7 +1751,7 @@ public static class WorldBootComposition {
     public static IServiceCollection AddWorldPresentation(this IServiceCollection services, bool hostsOnDirectX, bool physicalDevices) {
         ArgumentNullException.ThrowIfNull(argument: services);
 
-        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource>(configureOptions: static (options, hostSettings, source) => {
+        services.AddOptions<NativeWindowOptions>().Configure<WorldHostSettings, WorldDefinitionSource, WorldHostNotices>(configureOptions: static (options, hostSettings, source, notices) => {
             options.Height = ((uint)hostSettings.Height);
             // The world draws its own pointer (CursorWriter); the OS cursor stays hidden over the client area.
             options.HideMouseCursor = true;
@@ -1760,9 +1760,10 @@ public static class WorldBootComposition {
                 documentPath: source.SourcePath
             );
             options.Mode = NativeWindowMode.PlatformWindow;
-            options.StartFullscreen = hostSettings.Fullscreen;
+            // A document may draw no toasts. Keep the title visible at launch until the person chooses fullscreen.
+            options.StartFullscreen = (hostSettings.Fullscreen && (notices.Account is null));
             options.StartMaximized = hostSettings.StartMaximized;
-            options.Title = (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle);
+            options.Title = notices.TitleOf(title: (hostSettings.Title ?? WorldApplicationDefaults.WindowTitle));
             options.Width = ((uint)hostSettings.Width);
         });
         services.AddSingleton(implementationFactory: static sp => new PresentationOptions {
@@ -2166,6 +2167,9 @@ public static class WorldBootComposition {
                 var cursorFeed = sp.GetRequiredService<WorldCursorFeed>();
                 var inspector = sp.GetRequiredService<WorldInspector>();
                 var wheelFeed = sp.GetRequiredService<WorldWheelFeed>();
+                var hostNotices = sp.GetRequiredService<WorldHostNotices>();
+                var engineReadiness = sp.GetRequiredService<IWorldEngineReadiness>();
+                var toastStore = sp.GetRequiredService<OverlayToastStore>();
 
                 overlay = new OverlayPackage(
                     // The seat count and HUD/marker ceilings cross from Schema to Overlays here, as data.
@@ -2186,6 +2190,7 @@ public static class WorldBootComposition {
                             // The radial menu orders against the cursor feed the same way: its hub anchor and hover
                             // derive from the status the feed just published.
                             wheelFeed.Tick();
+                            hostNotices.Raise(readiness: engineReadiness, toasts: toastStore);
                             // Live retheme: the theme resolve is revision-gated (a no-op most frames), and a fresh value
                             // is republished to every recorder, which refills its token slab on its next frame — the only
                             // way a state.<row> bind reaches pixels the next produced frame after the write lands.
@@ -2196,7 +2201,7 @@ public static class WorldBootComposition {
                             ));
                         },
                         Markers: sp.GetRequiredService<MarkerStore>(),
-                        Toast: sp.GetRequiredService<OverlayToastStore>(),
+                        Toast: toastStore,
                         Hud: sp.GetRequiredService<HudStore>(),
                         HudBindings: sp.GetRequiredService<IHudBindingResolver>(),
                         Cursor: sp.GetRequiredService<CursorStore>(),

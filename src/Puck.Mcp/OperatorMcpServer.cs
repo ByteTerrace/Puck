@@ -244,6 +244,7 @@ public static class OperatorMcpServer {
     internal static OperatorMcpWorld Describe(LocalEndpointInfo info) => new(
         AttachmentId: info.Id,
         Document: info.World,
+        Notice: info.Notice,
         ProcessId: info.ProcessId,
         StartedUtc: info.StartedUtc
     );
@@ -257,7 +258,7 @@ public static class OperatorMcpServer {
     internal static Tool WorldsTool() => new() {
         Name = "puck_worlds",
         Title = "List Worlds and pending starts",
-        Description = "List the running Worlds (attachmentId, processId and document; current is the default target, unreachable says why), this session's operations with the operationId puck_wait takes, and the adapter's build and event log.",
+        Description = "List the running Worlds (attachmentId, processId and document; current is the default target, unreachable says why, and notice what a World withholds, such as a read-only account), this session's operations with the operationId puck_wait takes, and the adapter's build and event log.",
         InputSchema = EmptyInput,
         OutputSchema = WorldsOutput,
         Annotations = new() { DestructiveHint = false, IdempotentHint = true, OpenWorldHint = false, ReadOnlyHint = true },
@@ -554,7 +555,7 @@ public static class OperatorMcpServer {
             ),
             Operations: listedOperations,
             Worlds: [
-                .. reachable.Select(selector: entry => new OperatorMcpListedWorld(AttachmentId: entry.Info.Id, Current: entry.Current, Document: entry.Info.World,
+                .. reachable.Select(selector: entry => new OperatorMcpListedWorld(AttachmentId: entry.Info.Id, Current: entry.Current, Document: entry.Info.World, Notice: entry.Info.Notice,
                     ProcessId: entry.Info.ProcessId, Started: worlds.Owns(processId: entry.Info.ProcessId), StartedUtc: entry.Info.StartedUtc, Unreachable: false)),
                 .. owned.Where(predicate: world => !answering.Contains(item: world.ProcessId)).Select(selector: static world => new OperatorMcpListedWorld(
                     AttachmentId: world.AttachmentId, Current: false, Document: PuckPaths.Slashed(path: world.Document), ProcessId: world.ProcessId, Started: true, StartedUtc: null, Unreachable: true)),

@@ -4,8 +4,8 @@ using Puck.World.Server;
 namespace Puck.World;
 
 /// <summary>
-/// Binds the boot row's QUIC peer endpoint while the host starts, when <c>host.listen</c>/<c>--listen</c> names one; a
-/// world with no listen endpoint never opens a socket. Binding inside the host's start is what lets a bind this host
+/// Binds the boot row's QUIC peer endpoint while the host starts, when <c>--listen</c> names one; without it no socket
+/// opens, whatever the world document asks for, and <see cref="WorldHostNotices"/> says what it asked. Binding inside the host's start is what lets a bind this host
 /// cannot make (<see cref="Puck.Abstractions.ListenEndpointUnavailableException"/>) end the run the way every other
 /// unsupported environment does: <c>LauncherHostRun</c> reports one <c>[world.host: unsupported: …]</c> line and exits
 /// with its unsupported code, and the host tears down normally. Registered ahead of every pump, so a refused bind

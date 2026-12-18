@@ -1,5 +1,5 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- The source and repository verbs: search, scan, references, declarations, anatomy, architecture and the docs checks. -->
+    <!-- The source and repository verbs: search, scan, references, declarations, anatomy and the process behind them, mutate, architecture and the docs checks. -->
     <PropertyGroup>
         <AssemblyName>Puck.Cli.Source</AssemblyName>
         <IsAotCompatible>false</IsAotCompatible>
@@ -10,9 +10,9 @@
         <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
     </PropertyGroup>
     <ItemGroup>
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.*, )" />
-        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="[5.*, )" />
-        <PackageReference Include="Microsoft.CodeAnalysis.Workspaces.MSBuild" Version="[5.*, )" />
+        <!-- The shipped CLI images share one Roslyn: move the whole image closure to the next Roslyn together. -->
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp" Version="[5.12.0]" />
+        <PackageReference Include="Microsoft.CodeAnalysis.CSharp.Workspaces" Version="[5.12.0]" />
         <!-- Metadata the docs check reads, never code it runs: a page that cites a package's types by the names Puck also
              uses (`Store`, `Module`) is judged against the assemblies beside the CLI, and the tools image carries no
              engine project to bring this one. Keep Puck.Scripting's pin. -->

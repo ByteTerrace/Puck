@@ -252,11 +252,12 @@ public sealed class WorldDocumentOutputLawTests {
 
             derived.Add(item: file);
             Assert.True(condition: shipped.Contains(item: file), userMessage: $"{document.Origin} derives a compiled world the catalog does not carry as {file}");
-            Assert.True(
-                condition: File.ReadAllBytes(path: Path.Combine(path1: catalog, path2: file)).AsSpan().SequenceEqual(other: fresh),
-                userMessage: $"{file} in the catalog is not what {document.Origin} derives fresh"
-            );
-            Assert.True(condition: CompiledWorld.TryDecode(container: out _, content: fresh, header: out _, reason: out var reason), userMessage: reason);
+            var shippedBytes = File.ReadAllBytes(Path.Combine(catalog, file));
+            Assert.True(CompiledWorld.TryDecode(shippedBytes, out var header, out var container, out var reason), reason);
+            var evidence = Assert.Single(container.Chunks, static chunk => chunk.Code.ToString() == "ADMT");
+            Assert.Equal(fresh, CompiledWorld.Encode(header, [.. container.Chunks.Where(chunk => chunk != evidence)]));
+            Assert.True(WorldDefinitionFileSource.TryBindRelease(Path.Combine(catalog, document.Relative), machines, out _, out reason), reason);
+            Assert.Equal(shippedBytes, File.ReadAllBytes(Path.Combine(catalog, file)));
         }
 
         Assert.Empty(collection: shipped.Except(second: derived, comparer: StringComparer.OrdinalIgnoreCase));

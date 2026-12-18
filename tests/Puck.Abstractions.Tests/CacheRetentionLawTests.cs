@@ -111,9 +111,10 @@ public sealed class CacheRetentionLawTests {
         Assert.False(condition: File.Exists(path: oldest));
         Assert.True(condition: File.Exists(path: other));
 
-        // Windows refuses to delete a file a reader holds without sharing deletion; other platforms delete it.
-        Assert.Equal(actual: File.Exists(path: held), expected: OperatingSystem.IsWindows());
-        Assert.Equal(actual: result.Removed, expected: (OperatingSystem.IsWindows() ? 1 : 2));
+        // A file a reader holds stays: Windows refuses to delete a file opened without sharing deletion, and on Linux a
+        // .NET reader holds a shared flock on the file, so a confined removal cannot take its exclusive one.
+        Assert.True(condition: File.Exists(path: held));
+        Assert.Equal(actual: result.Removed, expected: 1);
         Assert.Equal(actual: (result.Removed + result.Kept), expected: 3);
     }
     // A set a running process holds (HoldSet) is never evicted or trimmed, by this process's enforcement or a writer
@@ -203,13 +204,13 @@ public sealed class CacheRetentionLawTests {
         Assert.False(condition: (File.Exists(path: second) || File.Exists(path: fresh.Item1) || File.Exists(path: fresh.Item2)));
         Assert.Equal(expected: 3, actual: trimmed.Removed);
 
-        // A set a reader holds an entry of keeps what it cannot delete, and its directory with it, on Windows.
+        // A set a reader holds an entry of keeps what it cannot delete, and its directory with it.
         var held = Write(minutesAgo: 50, name: "held/a.bin");
 
         using (new FileStream(access: FileAccess.Read, mode: FileMode.Open, path: held, share: FileShare.Read)) {
             _ = CacheRetention.EnforceSets(bound: new CacheBound(MaxBytes: 2, MaxEntries: 10), directory: cache.RootPath, inUse: used, isEntry: static name => (Path.GetExtension(path: name) == ".bin"));
         }
-        Assert.Equal(actual: File.Exists(path: held), expected: OperatingSystem.IsWindows());
+        Assert.True(condition: File.Exists(path: held));
 
         // A missing directory holds nothing.
         var other = cache.PathOf(name: "other");

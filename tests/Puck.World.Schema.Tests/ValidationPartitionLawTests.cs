@@ -46,6 +46,40 @@ public sealed class ValidationPartitionLawTests {
 
     private long Units() => m_work.Read(kind: WorldBootWork.Validations);
 
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public void ConcurrentChecksPreserveTheSerialVerdictAndOrderedFindings(bool valid) {
+        var definition = new WorldDefinition(Simulation: new WorldSimulationDefaults(RateHz: 240)) {
+            StateRaw = new WorldStateSection(World: [new WorldStateRow(CellName.Parse("hp"), CellKind.Int)]),
+            Rules = [new WorldRule(CellName.Parse("tick"), [new ActionEffect.SetState(
+                State: valid ? "hp" : "missing", Expression: ExpressionProgram.Parse("1"))])],
+        };
+        if (!valid) {
+            definition = definition with {
+                CreationsRaw = [Creation("bad", "state.nowhere")],
+                Metadata = new WorldMetadataSection(Title: "Bad]"),
+                PlacementRowsRaw = [new WorldPlacement("one", "absent", Vector3.Zero, 0f, 1f)],
+            };
+        }
+        var errors = new List<string>();
+        var notices = new List<string>();
+        var accepted = WorldDefinitionValidator.TryValidateLocally(definition, null, errors, notices, out var serial, parallel: false);
+        Assert.True(accepted == valid, string.Join(Environment.NewLine, errors));
+        if (!valid) { Assert.True(errors.Count >= 3); }
+        for (var attempt = 0; attempt < 8; attempt++) {
+            var actual = new List<string>();
+            var deferred = new List<string>();
+            using var attribution = WorldBootWork.Attribute(m_work);
+            var start = Units();
+            Assert.Equal(accepted, WorldDefinitionValidator.TryValidateLocally(definition, null, actual, deferred, out var concurrent));
+            Assert.Equal(errors, actual);
+            Assert.Equal(notices, deferred);
+            Assert.Same(serial?.Definition, concurrent?.Definition);
+            Assert.Equal(WorldDefinitionValidator.UnitsIn(definition), Units() - start);
+        }
+    }
+
     [Fact]
     public void ReplacingOrRemovingMetadataValidatesOneSectionWithoutCompilingRules() {
         var before = WithBrokenNeighbour(Creation("lamp", "#D8D2C4"));

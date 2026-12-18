@@ -8,11 +8,11 @@ Puck is a greenfield, general-purpose world and game engine. This guide covers l
 |---|---|---|
 | Core C# / .NET | `.NET SDK 11.0.101` (`rollForward: disable`) | [`global.json`](../global.json) |
 | Shaders (HLSL → DXIL / SPIR-V) | DirectX Shader Compiler (`dxc` `v1.9.2609`) on `PATH` | `.github/actions/setup-dxc` |
-| Web dashboard (`src/Puck.Dashboard/`) | Node `26.14.0`, npm `12.2.3` | [`.node-version`](../.node-version) |
+| Web dashboard (`src/Puck.Dashboard/`) | Node `26.15.1`, npm `12.2.3` | [`.node-version`](../.node-version) |
 | WASM addons (`wasm/`) | Rust `1.96.0` + target `wasm32-unknown-unknown` | `wasm/Cargo.toml`, `wasm/.cargo/config.toml` |
-| Browser WASM engine (`src/Puck.World.Browser/`) | `.NET wasm-tools` workload (`dotnet workload install wasm-tools`) | `src/Puck.World.Browser/README.md` |
+| Browser WASM engine (`src/Puck.World.Browser/`) | `.NET wasm-tools` workload (`dotnet workload install wasm-tools --skip-manifest-update`, which takes the version the pinned SDK names) | `src/Puck.World.Browser/README.md` |
 | GBA firmware (`src/Puck.AdvancedGamingBrick/Firmware/`) | LLVM `19.1.6` (`clang`, `ld.lld`) | `.github/actions/setup-toolchains` |
-| Azure IaC (`src/Puck.Azure.Resources/`) | Azure CLI + Bicep `v0.48.1` | `.github/workflows/azure.yml` |
+| Azure IaC (`src/Puck.Azure.Resources/`) | Azure CLI + Bicep `v0.50.24` | `.github/workflows/azure.yml` |
 | API docs (`docs/api/`) | DocFX (`dotnet tool restore`) | `.config/dotnet-tools.json` |
 
 ## One-time checkout setup
@@ -24,10 +24,11 @@ once per machine. Run the following once per clone and once per linked worktree:
 puck setup
 ```
 
-[`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does both halves of a checkout's setup:
+[`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does the whole of a checkout's setup:
 
 - **`core.hooksPath`** points at the tracked `.githooks/`, which blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
 - **`.agents/skills`** becomes the gitignored link to `.claude/skills`, so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
+- **The repository is [enrolled](reference/world-folder-trust.md#enrolled-checkouts)** for your user account, so an installed engine may build its Rust guests and load its extensions too. Engines built in the repository need no enrolment.
 
 Use `puck` for every checkout, including after edits, pulls and branch switches.
 The launcher and MCP front share immutable builds under the common Git directory.
@@ -64,6 +65,31 @@ Machines that run peer coding agents through [`puck agents`](reference/cli.md#pu
 | Azure Bicep (`src/Puck.Azure.Resources/`) | `puck azure build-infrastructure`, `dotnet build src/Puck.Azure.Resources/bootstrap.cs -c Release -p:PublishAot=false` |
 | VS Code extension (`editors/vscode/`) | From `editors/vscode`: `npm ci`, `npm run build`, `npm test` |
 | Managed hot paths / AOT | `dotnet build <proj> -c Release -p:PuckAotAnalysis=true`, `puck bench world` |
+
+## Releases
+
+A release is made by `puck` verbs, the same ones on your machine and in CI. No step needs a tool the verbs do not name.
+
+| What | Made and published by |
+|---|---|
+| The player, for Windows and Linux | [`player.yml`](../.github/workflows/player.yml): `puck channel release`, `puck channel rehearse` on both platforms, then `puck channel push`. It waits for no deployment. |
+| The hosted services, the website and the hosting machines' engine | [`azure.yml`](../.github/workflows/azure.yml) |
+| The NuGet packages and the command-line tool | [`publish.yml`](../.github/workflows/publish.yml) |
+
+**A release for your own machines.** One command makes it and another offers it to your network. Nothing leaves your network, and what it installs says that it is a test:
+
+```powershell
+puck channel release worlds/official --test --output .tmp/release
+puck channel serve --tree .tmp/release/channel --lan
+```
+
+`serve` prints an address to open on the other machine. Run both again with another `--output` and that machine updates itself. [`puck channel`](reference/cli.md#puck-channelrelease-channel-trees) describes the verbs, and `puck channel rehearse .tmp/release/channel --output .tmp/rehearsal` takes the release through install, update, interruption, damage, rollback and uninstall first.
+
+**The official player channel.** Installers trust one root key, whose fingerprint is in [`official-release.json`](../src/Puck.Launcher/Release/official-release.json). `puck channel push` publishes to that channel only with that key, and only once a person has compared the fingerprint with the vault's (`puck channel key --host azure`) and recorded it under `confirmed`.
+
+**Baked meshes.** CI has no GPU. Run `puck channel caches produce` on a machine that has one before a release whose bakes changed; without it a player's machine bakes them on its first start.
+
+**When saves change.** Raise `--state-generation` when an older release cannot read what this one writes. [What happens to the saves](reference/install-record.md#the-persons-saves) explains what that protects.
 
 ## Documentation & archive rules
 

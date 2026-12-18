@@ -41,7 +41,7 @@ namespace Puck.World;
 public readonly record struct WorldScreenState(bool Assigned, string? Engine, nint Handle, long FramesStepped,
     long PendingSteps, int MaximumPendingSteps, long BackpressureEvents, string? Fault, WorldMachineCartridge? Cartridge = null,
     string? Content = null);
-internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, WorldServer server, IServerLink link, WorldDeferredVerbEchoes echoes, WorldMachineCatalog machines) : ICommandModule {
+internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, WorldServer server, IServerLink link, WorldDeferredVerbEchoes echoes, WorldMachineCatalog machines, WorldBootInputs boot) : ICommandModule {
     private const string CameraSourceForm = "<index> camera [color|infrared] [seat N]";
     private const string IndexForm = "<index>";
     private const string PeekForm = "<index> <addr>";
@@ -447,6 +447,7 @@ internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, Worl
             return CommandResult.Error(output: "[screen.source: camera expects [color|infrared] [seat N]]");
         }
 
+        if (boot.LiveCapture.CameraRefusal is { } refusal) { return CommandResult.Error(output: $"[screen.source: {refusal}]"); }
         var (ok, message) = m_binder.TryCamera(
             index: index,
             seat: seat,
@@ -477,6 +478,7 @@ internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, Worl
             _ = titleBuilder.Append(value: args[token].ToString());
         }
 
+        if (boot.LiveCapture.DesktopRefusal is { } refusal) { return CommandResult.Error(output: $"[screen.source: {refusal}]"); }
         var (ok, message) = m_binder.TryCapture(
             index: index,
             windowTitle: titleBuilder.ToString()
@@ -507,6 +509,7 @@ internal sealed partial class ScreenCommandModule(WorldScreenBinder binder, Worl
             return CommandResult.Error(output: $"[screen.source: monitorIndex '{args[2].ToString()}' must be an integer]");
         }
 
+        if (boot.LiveCapture.DesktopRefusal is { } refusal) { return CommandResult.Error(output: $"[screen.source: {refusal}]"); }
         var (ok, message) = m_binder.TryDesktop(
             index: index,
             monitorIndex: monitorIndex

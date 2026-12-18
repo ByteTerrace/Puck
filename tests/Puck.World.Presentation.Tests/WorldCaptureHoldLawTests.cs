@@ -129,7 +129,7 @@ public sealed class WorldCaptureHoldLawTests : IDisposable {
             m_row = HostRow.Build(
                 definition: (Fixtures.BuildDocument() with {
                     Captures = new WorldCapturesSection(
-                        Directory: directory,
+                        Directory: null,
                         Rows: (scheduled
                             ? [
                                 Row(

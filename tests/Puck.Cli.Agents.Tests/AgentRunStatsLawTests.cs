@@ -12,13 +12,13 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentRunStatsLawTests {
     private static CancellationToken Token => TestContext.Current.CancellationToken;
 
-    private static AgentStatsRun Row(AgentStatsReport report, string id) => report.Runs.Single(row => (row.Id == id));
-    private static AgentStatsGroup Group(AgentStatsReport report, string cli) => report.Groups.Single(group => (group.Cli.Name == cli));
+    private static AgentStatsRun Row(AgentStatsReport report, string id) => report.Runs.Single(predicate: row => (row.Id == id));
+    private static AgentStatsGroup Group(AgentStatsReport report, string cli) => report.Groups.Single(predicate: group => (group.Cli.Name == cli));
 
-    [Theory]
     [InlineData(false, false)]
     [InlineData(false, true)]
     [InlineData(true, false)]
+    [Theory]
     public async Task Imported_history_neither_credits_the_leg_nor_fires_the_plan(bool fastForward, bool edits) {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
@@ -33,31 +33,31 @@ public sealed class AgentRunStatsLawTests {
         checkout.Write(name: "other", text: "three\n");
         checkout.Commit(message: "another model");
         checkout.Git("switch", "main");
-        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
         StandInLauncher.End(store: store, id: "one");
-        StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: AgentCli.Claude)]), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two", Then: [new AgentLegSpec(Cli: AgentCli.Claude)]), cancellationToken: Token));
         if (edits) {
             checkout.Write(name: "file", text: "mine");
             checkout.Commit(message: "before");
         }
-        checkout.Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", fastForward ? "--ff-only" : "--no-ff", "--no-edit", "shared");
+        checkout.Git("-c", "user.name=law", "-c", "user.email=law@example.invalid", "merge", (fastForward ? "--ff-only" : "--no-ff"), "--no-edit", "shared");
         if (edits) {
             checkout.Write(name: "more", text: "mine");
             checkout.Commit(message: "after");
         }
         var head = checkout.Git("rev-parse", "HEAD").Trim();
+
         StandInLauncher.End(store: store, id: "two", endCommit: head);
         var next = await runs.SettleAsync(id: "two", cancellationToken: Token);
         var status = await runs.StatusAsync(id: "two", cancellationToken: Token);
         var row = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "two");
 
-        Assert.Equal(edits, next is not null);
-        Assert.Equal(edits ? null : AgentHoldReason.Converged, status!.Relay!.Held);
-        Assert.Equal(edits ? ["before", "after"] : Array.Empty<string>(), status.Commits!.Select(commit => commit.Subject));
-        Assert.Equal(edits ? (2, 3) : (0, 0), (row.Commits, row.LinesChanged));
+        Assert.Equal(actual: (next is not null), expected: edits);
+        Assert.Equal((edits ? null : AgentHoldReason.Converged), status!.Relay!.Held);
+        Assert.Equal((edits ? ["before", "after"] : Array.Empty<string>()), status.Commits!.Select(selector: commit => commit.Subject));
+        Assert.Equal((edits ? (2, 3) : (0, 0)), (row.Commits, row.LinesChanged));
         Assert.Equal(!edits, row.Converged);
     }
-
     [Fact]
     public async Task A_lost_turn_counts_only_until_its_last_beat_and_does_not_overlap_later_work() {
         using var scratch = new ScratchStore();
@@ -78,10 +78,9 @@ public sealed class AgentRunStatsLawTests {
             Assert.Equal(AgentRunState.Lost, lost.State);
             Assert.Equal(10, lost.Minutes);
             Assert.Equal("later", lost.FollowedBy?.Id);
-            Assert.Equal(0, Assert.Single(report.Groups).SharedWorktreeRuns);
+            Assert.Equal(0, Assert.Single(collection: report.Groups).SharedWorktreeRuns);
         }
     }
-
     [Fact]
     public async Task Overlaps_follow_the_longest_active_run_and_successors_follow_end_order() {
         using var scratch = new ScratchStore();
@@ -93,19 +92,18 @@ public sealed class AgentRunStatsLawTests {
         }
         var report = await runs.StatsAsync(cancellationToken: Token);
 
-        Assert.Equal(["next", "b", "c", "next", null], report.Runs.Select(static row => row.FollowedBy?.Id));
-        Assert.Equal([true, true, true, true, false], report.Runs.Select(static row => row.SharedWorktree));
+        Assert.Equal(["next", "b", "c", "next", null], report.Runs.Select(selector: static row => row.FollowedBy?.Id));
+        Assert.Equal([true, true, true, true, false], report.Runs.Select(selector: static row => row.SharedWorktree));
     }
-
     // A resumed session's recorded streams, a third turn stopped without usage. Claude Code's per-turn reports add class by
     // class; Codex's and Antigravity's session totals replace the turn before's, so adding them would count the first turn
     // twice. Codex's input_tokens holds its cached reads, which fresh input leaves out; Antigravity's leaves them out
     // already and it reports no cache writes. The recorded Codex stream has zero reasoning tokens, so give it a nonzero
     // count, which output_tokens already includes. A status reports what stats does.
     [Theory]
-    [InlineData("claude", 6L + 2, 16297L + 114, 89919L + 35741, 486L + 29)]
+    [InlineData("claude", (6L + 2), (16297L + 114), (89919L + 35741), (486L + 29))]
     [InlineData("agy", 24760L, null, 58230L, 647L)]
-    [InlineData("codex", 89393L - 84395, 0L, 84395L, 360L)]
+    [InlineData("codex", (89393L - 84395), 0L, 84395L, 360L)]
     public async Task Stats_report_each_token_class_apart_across_a_resumed_session(string cli, long? fresh, long? writes, long? reads, long? output) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
@@ -115,6 +113,7 @@ public sealed class AgentRunStatsLawTests {
         StandInLauncher.End(id: "lane", store: scratch.Store);
         scratch.Claim(id: "lane", turn: 2);
         var resumed = AgentStreams.Lines(cli: cli, name: "resumed");
+
         if (cli == "codex") {
             resumed[^1] = """{"type":"turn.completed","usage":{"input_tokens":89393,"cached_input_tokens":84395,"cache_write_input_tokens":0,"output_tokens":360,"reasoning_output_tokens":80}}""";
         }
@@ -124,12 +123,12 @@ public sealed class AgentRunStatsLawTests {
         scratch.End(id: "lane", reason: AgentEndReason.Stopped, turn: 3);
 
         var report = await runs.StatsAsync(cancellationToken: Token);
-        var group = Assert.Single(report.Groups);
+        var group = Assert.Single(collection: report.Groups);
 
-        Assert.Equal(expected, Assert.Single(report.Runs).Tokens);
+        Assert.Equal(expected, Assert.Single(collection: report.Runs).Tokens);
         Assert.Equal((expected, 0), (group.Tokens, group.UnreportedUsageRuns));
         Assert.Equal(expected, (await runs.StatusAsync(cancellationToken: Token, id: "lane"))?.Tokens);
-        Assert.Equal(expected, Assert.Single(runs.List(cancellationToken: Token, running: false)).Tokens);
+        Assert.Equal(expected, Assert.Single(collection: runs.List(cancellationToken: Token, running: false)).Tokens);
     }
     // One end-of-turn report each. The Claude Code and Antigravity reports are recorded runs' (first-guess-codex-claude,
     // agents-docs), where cache reads outgrow fresh input many times over. Codex's are SYNTHETIC: no recorded report has
@@ -149,7 +148,7 @@ public sealed class AgentRunStatsLawTests {
         scratch.Claim(cli: cli, id: "one", turn: 1);
         scratch.Events(id: "one", lines: [line], turn: 1);
         scratch.End(id: "one", reason: AgentEndReason.Exited, turn: 1);
-        var row = Assert.Single((await runs.StatsAsync(cancellationToken: Token)).Runs);
+        var row = Assert.Single(collection: (await runs.StatsAsync(cancellationToken: Token)).Runs);
 
         Assert.Equal(new AgentTokens(CacheReads: reads, CacheWrites: writes, FreshInput: fresh, Output: output), row.Tokens);
     }
@@ -170,27 +169,27 @@ public sealed class AgentRunStatsLawTests {
         scratch.Events(id: "silent", lines: AgentStreams.Lines(cli: "claude", name: "first")[..^1], turn: 1);
         scratch.End(id: "silent", reason: AgentEndReason.Stopped, turn: 1);
         var report = await runs.StatsAsync(cancellationToken: Token);
-        var claude = Group(report: report, cli: "claude");
-        var agy = Group(report: report, cli: "agy");
+        var claude = Group(cli: "claude", report: report);
+        var agy = Group(cli: "agy", report: report);
 
         Assert.Equal(default(AgentTokens), Row(id: "silent", report: report).Tokens);
-        Assert.Equal((new AgentTokens(CacheReads: 89919 + 35741, CacheWrites: 16297 + 114, FreshInput: 6 + 2, Output: 486 + 29), 1), (claude.Tokens, claude.UnreportedUsageRuns));
-        Assert.Equal((new AgentTokens(CacheReads: 46234 + 58230, CacheWrites: null, FreshInput: 22443 + 24760, Output: 487 + 647), 0), (agy.Tokens, agy.UnreportedUsageRuns));
+        Assert.Equal((new AgentTokens(CacheReads: (89919 + 35741), CacheWrites: (16297 + 114), FreshInput: (6 + 2), Output: (486 + 29)), 1), (claude.Tokens, claude.UnreportedUsageRuns));
+        Assert.Equal((new AgentTokens(CacheReads: (46234 + 58230), CacheWrites: null, FreshInput: (22443 + 24760), Output: (487 + 647)), 0), (agy.Tokens, agy.UnreportedUsageRuns));
         var text = $"{AgentText.Describe(stats: report.Summary())}\n{AgentText.Describe(stats: report.Page())}";
 
-        Assert.Contains("8 fresh in / 16411 cache writes / 125660 cache reads / 515 out tokens (1 reported no usage), ", text);
-        Assert.Contains("47203 fresh in / ? cache writes / 104464 cache reads / 1134 out tokens, ", text);
-        Assert.Contains("  no token usage reported", text);
-        Assert.Contains("  6 fresh in / 16297 cache writes / 89919 cache reads / 486 out tokens", text);
+        Assert.Contains(actualString: text, expectedSubstring: "8 fresh in / 16411 cache writes / 125660 cache reads / 515 out tokens (1 reported no usage), ");
+        Assert.Contains(actualString: text, expectedSubstring: "47203 fresh in / ? cache writes / 104464 cache reads / 1134 out tokens, ");
+        Assert.Contains(actualString: text, expectedSubstring: "  no token usage reported");
+        Assert.Contains(actualString: text, expectedSubstring: "  6 fresh in / 16297 cache writes / 89919 cache reads / 486 out tokens");
     }
-
     [Fact]
     public async Task The_first_report_after_worktree_removal_counts_the_recorded_range_in_the_shared_repository() {
         using var checkout = new GitScratchCheckout();
+
         checkout.Write(name: "file", text: "base");
         var baseline = checkout.Commit(message: "baseline");
         var worktree = checkout.AddWorktree(detached: true, name: "leg", revision: baseline);
-        var store = Assert.IsType<AgentRunStore>(AgentRunStore.Of(checkout: worktree));
+        var store = Assert.IsType<AgentRunStore>(@object: AgentRunStore.Of(checkout: worktree));
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
 
         StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(
@@ -202,12 +201,12 @@ public sealed class AgentRunStatsLawTests {
 
         StandInLauncher.End(endCommit: end, id: "leg", store: store);
         checkout.Git("worktree", "remove", worktree);
-        Assert.Null(store.Change(id: "leg"));
+        Assert.Null(@object: store.Change(id: "leg"));
         Assert.Equal(baseline, checkout.Git("rev-parse", "HEAD").Trim());
 
         var report = await runs.StatsAsync(cancellationToken: Token);
-        var row = Assert.Single(report.Runs);
-        var group = Assert.Single(report.Groups);
+        var row = Assert.Single(collection: report.Runs);
+        var group = Assert.Single(collection: report.Groups);
 
         Assert.Equal((1, 3), (row.Commits, row.LinesChanged));
         Assert.Equal((1, 3), (group.Commits, group.LinesChanged));
@@ -216,11 +215,11 @@ public sealed class AgentRunStatsLawTests {
         // A continuation in the missing directory would mask the last recorded end with a new turn
         // whose HEAD can never be read.
         var refused = await runs.SendAsync(cancellationToken: Token, id: "leg", prompt: "Continue.");
+
         Assert.Contains("does not exist", refused.Refusal);
         Assert.Equal(1, store.LastTurn(id: "leg"));
-        Assert.Equal(row, Assert.Single((await runs.StatsAsync(cancellationToken: Token)).Runs));
+        Assert.Equal(row, Assert.Single(collection: (await runs.StatsAsync(cancellationToken: Token)).Runs));
     }
-
     [Fact]
     public async Task Stats_count_each_run_under_its_model_and_effort_with_what_it_and_its_successor_changed() {
         using var checkout = new GitScratchCheckout();
@@ -230,18 +229,18 @@ public sealed class AgentRunStatsLawTests {
 
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "baseline");
-        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Model: "opus", Effort: "high", Worktree: checkout.Root, Prompt: "Parse empty input."), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Model: "opus", Effort: "high", Worktree: checkout.Root, Prompt: "Parse empty input."), cancellationToken: Token));
         checkout.Write(name: "file", text: "parsed");
         checkout.Commit(message: "parse empty input");
         StandInLauncher.End(store: store, id: "one");
-        StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
         // A run started in the same worktree while two works cannot be told apart from it in git.
-        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "side", Worktree: checkout.Root, Prompt: "Look around."), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "side", Worktree: checkout.Root, Prompt: "Look around."), cancellationToken: Token));
         StandInLauncher.End(store: store, id: "two");
         var report = await runs.StatsAsync(cancellationToken: Token);
-        var one = Row(report: report, id: "one");
-        var two = Row(report: report, id: "two");
-        var side = Row(report: report, id: "side");
+        var one = Row(id: "one", report: report);
+        var two = Row(id: "two", report: report);
+        var side = Row(id: "side", report: report);
 
         Assert.Equal(store.Root, report.Store);
         Assert.Equal(("claude-haiku-5-5", "opus", "high"), (one.Model, one.ModelAsked, one.Effort));
@@ -250,14 +249,14 @@ public sealed class AgentRunStatsLawTests {
         Assert.Equal(486, one.Tokens.Output);
         Assert.Equal(329, two.Tokens.Output);
         Assert.Equal(("two", AgentCli.Codex, 0), (one.FollowedBy?.Id, one.FollowedBy?.Cli, one.FollowedBy?.Commits));
-        Assert.False(one.Converged);
-        Assert.True(two.Converged);
+        Assert.False(condition: one.Converged);
+        Assert.True(condition: two.Converged);
         Assert.Equal("one", two.RelayOf);
         Assert.Equal((false, true, true), (one.SharedWorktree, two.SharedWorktree, side.SharedWorktree));
         Assert.Equal(AgentRunState.Running, side.State);
-        Assert.Equal(["agy", "claude", "codex"], report.Groups.Select(group => group.Cli.Name));
-        var claude = Group(report: report, cli: "claude");
-        var codex = Group(report: report, cli: "codex");
+        Assert.Equal(["agy", "claude", "codex"], report.Groups.Select(selector: group => group.Cli.Name));
+        var claude = Group(cli: "claude", report: report);
+        var codex = Group(cli: "codex", report: report);
 
         Assert.Equal((1, 1, 2, 1, 0), (claude.Runs, claude.Commits, claude.LinesChanged, claude.FollowedRuns, claude.LinesChangedAfter));
         Assert.Equal(1, claude.States[AgentRunState.Succeeded]);
@@ -265,11 +264,10 @@ public sealed class AgentRunStatsLawTests {
         Assert.Contains("\"succeeded\": 1", AgentJson.Write(stats: report.Summary()));
         var text = $"{AgentText.Describe(stats: report.Summary())}\n{AgentText.Describe(stats: report.Page())}";
 
-        Assert.Contains("claude claude-haiku-5-5 effort high: 1 runs (1 succeeded)", text);
-        Assert.Contains("(not counting 1 that shared a worktree)", text);
-        Assert.Contains("then two (codex): 0 commits 0 lines", text);
+        Assert.Contains(actualString: text, expectedSubstring: "claude claude-haiku-5-5 effort high: 1 runs (1 succeeded)");
+        Assert.Contains(actualString: text, expectedSubstring: "(not counting 1 that shared a worktree)");
+        Assert.Contains(actualString: text, expectedSubstring: "then two (codex): 0 commits 0 lines");
     }
-
     [Fact]
     public async Task A_run_counts_what_it_changed_up_to_the_commit_its_last_turn_ended_on() {
         using var checkout = new GitScratchCheckout();
@@ -279,25 +277,24 @@ public sealed class AgentRunStatsLawTests {
 
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "baseline");
-        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
         checkout.Write(name: "file", text: "fixed");
         var ended = checkout.Commit(message: "fix it");
 
         File.WriteAllText(path: store.EventsOf(id: "one", turn: 1), contents: AgentStreams.Text(cli: "codex", name: "first"));
-        Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: ended)));
+        Assert.True(condition: store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: ended)));
         // Committed by hand after the run ended: not the run's.
         checkout.Write(name: "other", text: "later");
         checkout.Commit(message: "by hand");
         var one = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");
 
         Assert.Equal((1, 2), (one.Commits, one.LinesChanged));
-        Assert.Null(one.FollowedBy);
+        Assert.Null(@object: one.FollowedBy);
     }
-
-    [Theory]
     [InlineData(null)]
     [InlineData("one")]
     [InlineData("two")]
+    [Theory]
     public async Task FollowedBy_reports_the_successors_changes_but_totals_exclude_either_run_sharing_the_worktree(string? shared) {
         using var checkout = new GitScratchCheckout();
         using var scratch = new ScratchStore();
@@ -305,40 +302,39 @@ public sealed class AgentRunStatsLawTests {
         var runs = new AgentRuns(store: store, clock: TimeProvider.System, launcher: new StandInLauncher(store: store));
 
         async Task ShareWorktreeAsync() {
-            StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "side", Worktree: checkout.Root, Prompt: "Look around."), cancellationToken: Token));
+            StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "agy", Id: "side", Worktree: checkout.Root, Prompt: "Look around."), cancellationToken: Token));
             StandInLauncher.End(store: store, id: "side");
         }
 
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "baseline");
-        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "claude", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
         if (shared == "one") { await ShareWorktreeAsync(); }
         checkout.Write(name: "file", text: "fixed");
         var firstEnd = checkout.Commit(message: "fix it");
 
         File.WriteAllText(path: store.EventsOf(id: "one", turn: 1), contents: AgentStreams.Text(cli: "claude", name: "first"));
-        Assert.True(store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: firstEnd)));
-        StandInLauncher.Status(await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
+        Assert.True(condition: store.TryWriteEnd(id: "one", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: firstEnd)));
+        StandInLauncher.Status(answer: await runs.RelayAsync(id: "one", request: new AgentRelayRequest(Cli: "codex", Id: "two"), cancellationToken: Token));
         if (shared == "two") { await ShareWorktreeAsync(); }
         checkout.Write(name: "file", text: "refined");
         var secondEnd = checkout.Commit(message: "refine it");
 
         File.WriteAllText(path: store.EventsOf(id: "two", turn: 1), contents: AgentStreams.Text(cli: "codex", name: "first"));
-        Assert.True(store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: secondEnd)));
+        Assert.True(condition: store.TryWriteEnd(id: "two", turn: 1, end: new AgentEndRecord(EndedUtc: DateTimeOffset.UtcNow, Reason: AgentEndReason.Exited, ExitCode: 0, Detail: null, EndCommit: secondEnd)));
         // Committed by hand after the successor ended: neither run's.
         checkout.Write(name: "other", text: "later");
         checkout.Commit(message: "by hand");
         var report = await runs.StatsAsync(cancellationToken: Token);
-        var one = Row(report: report, id: "one");
-        var two = Row(report: report, id: "two");
-        var claude = Group(report: report, cli: "claude");
+        var one = Row(id: "one", report: report);
+        var two = Row(id: "two", report: report);
+        var claude = Group(cli: "claude", report: report);
 
         Assert.Equal((1, 2), (two.Commits, two.LinesChanged));
         Assert.Equal(("two", 1, 2), (one.FollowedBy?.Id, one.FollowedBy?.Commits, one.FollowedBy?.LinesChanged));
         Assert.Equal(1, claude.FollowedRuns);
-        Assert.Equal((shared is null) ? 2 : 0, claude.LinesChangedAfter);
+        Assert.Equal(((shared is null) ? 2 : 0), claude.LinesChangedAfter);
     }
-
     [Fact]
     public async Task The_group_median_interpolates_the_two_middle_durations() {
         using var scratch = new ScratchStore();
@@ -356,7 +352,6 @@ public sealed class AgentRunStatsLawTests {
 
         Assert.Equal(3.5, group.MedianMinutes);
     }
-
     // A turn's changes are facts of the turn: whoever records its end (its supervisor, then settling the run; or stop) keeps
     // them while the repository still answers, so a report made once no Git can answer for the worktree, its branch or its
     // commits still counts them.
@@ -372,15 +367,16 @@ public sealed class AgentRunStatsLawTests {
 
         checkout.Write(name: "file", text: "base");
         var baseline = checkout.Commit(message: "baseline");
-        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
         checkout.Write(name: "file", text: "fixed\ncovered\n");
         var end = checkout.Commit(message: "fix it");
 
         if (stopped) {
-            StandInLauncher.Status(await runs.StopAsync(id: "one", cancellationToken: Token));
+            StandInLauncher.Status(answer: await runs.StopAsync(id: "one", cancellationToken: Token));
         } else {
             StandInLauncher.End(endCommit: end, id: "one", store: store);
-            Assert.Null(await runs.SettleAsync(id: "one", cancellationToken: Token));
+            Assert.Null(@object: await runs.SettleAsync(id: "one", cancellationToken: Token));
         }
         Directory.Move(destDirName: $"{git}-gone", sourceDirName: git);
         try {
@@ -392,7 +388,6 @@ public sealed class AgentRunStatsLawTests {
             Directory.Move(destDirName: git, sourceDirName: $"{git}-gone");
         }
     }
-
     // A range between two commits never changes, so a run's figures for it are computed once and kept: Git asked again
     // could not answer (its repository gone), and the ended run still reports what it changed.
     [Fact]
@@ -404,7 +399,7 @@ public sealed class AgentRunStatsLawTests {
 
         checkout.Write(name: "file", text: "base");
         checkout.Commit(message: "baseline");
-        StandInLauncher.Status(await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
+        StandInLauncher.Status(answer: await runs.StartAsync(request: new AgentStartRequest(Cli: "codex", Id: "one", Worktree: checkout.Root, Prompt: "Fix it."), cancellationToken: Token));
         checkout.Write(name: "file", text: "fixed");
         StandInLauncher.End(endCommit: checkout.Commit(message: "fix it"), id: "one", store: store);
         var first = Row(report: await runs.StatsAsync(cancellationToken: Token), id: "one");

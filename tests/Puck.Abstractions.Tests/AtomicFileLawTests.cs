@@ -52,6 +52,35 @@ public sealed class AtomicFileLawTests : IDisposable {
         Assert.Equal(expected: "winner", actual: File.ReadAllText(path: path));
         Assert.Equal(expected: new[] { "winner" }, actual: Entries());
     }
+    // Racing create-only commits to one name publish exactly one writer's bytes, and every other writer is refused: on
+    // Linux File.Move without replacement checks for the name and then renames, which replaces, so nearly every round of
+    // racers had several winners and the last rename's bytes, not the first's, stood.
+    [Fact]
+    public void RacingCreateOnlyCommitsPublishExactlyOneWinner() {
+        const int Writers = 16;
+
+        for (var round = 0; (round < 50); round++) {
+            var path = PathOf(name: $"race-{round}");
+            var pending = Enumerable.Range(count: Writers, start: 0).Select(selector: writer => AtomicFile.StageAllText(contents: $"{writer}", path: path)).ToArray();
+            var won = new bool[Writers];
+            using var start = new Barrier(participantCount: Writers);
+            var threads = Enumerable.Range(count: Writers, start: 0).Select(selector: writer => new Thread(start: () => {
+                start.SignalAndWait();
+                try {
+                    pending[writer].Commit(overwrite: false);
+                    won[writer] = true;
+                } catch (IOException) {
+                }
+            })).ToArray();
+
+            foreach (var thread in threads) { thread.Start(); }
+            foreach (var thread in threads) { thread.Join(); }
+            foreach (var write in pending) { write.Dispose(); }
+            Assert.Equal(expected: 1, actual: won.Count(predicate: static w => w));
+            Assert.Equal(expected: $"{Array.IndexOf(array: won, value: true)}", actual: File.ReadAllText(path: path));
+        }
+        Assert.Equal(expected: 50, actual: Entries().Length);
+    }
     [Fact]
     public void EqualBytesDoNotAttemptReplacementAndComparisonsReachBeyondOneBuffer() {
         var path = PathOf(name: "large");

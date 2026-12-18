@@ -73,13 +73,21 @@ public static class CliOptions {
     /// <see cref="DefaultJobs"/>.</param>
     /// <param name="maximum">The largest value the verb accepts, or <see langword="null"/> for no bound.</param>
     /// <returns>The option.</returns>
-    public static Option<int> Jobs(string description, int? defaultValue = null, int? maximum = null) => Count(
-        defaultValue: (defaultValue ?? DefaultJobs),
-        description: description,
-        maximum: maximum,
-        minimum: 1,
-        name: "--jobs"
-    );
+    public static Option<int> Jobs(string description, int? defaultValue = null, int? maximum = null) {
+        var option = Count(
+            defaultValue: (defaultValue ?? DefaultJobs),
+            description: description,
+            maximum: maximum,
+            minimum: 1,
+            name: "--jobs"
+        );
+
+        return ((defaultValue is null) ? option.DescribedDefault(description: DefaultJobsDescription) : option);
+    }
+
+    /// <summary>The words for <see cref="DefaultJobs"/>, which the machine decides.</summary>
+    public const string DefaultJobsDescription = "half the logical processors, from 1 to 8";
+
     /// <summary>Creates a whole-number option: a count, a size, a duration in the unit its name or description states.
     /// The value is parsed and bounded in one place at parse time, so a token that is not a whole number, or one outside
     /// the bounds, is a usage error naming the option, never an exception. A positive count passes a

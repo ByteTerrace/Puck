@@ -220,6 +220,9 @@ public sealed partial class WorldSliceCommandModule(WorldServer server, WorldRen
                     path2: FolderName,
                     path3: $"{placement}-{axis}.png"
                 );
+                if (!Puck.Abstractions.WorldFolderTrust.Process.MayWrite(path: tokens[2], refusal: out var installed)) {
+                    return CommandResult.Error(output: $"[{SaveVerb}: {installed}]");
+                }
                 for (var index = 2; (index < args.Count); index++) { tokens[(index + 1)] = args[index].ToString(); }
                 if (!TryParse(args: tokens, definition: server.ReadView(context).Definition, refusal: out var refusal, request: out var request)) {
                     return refusal;

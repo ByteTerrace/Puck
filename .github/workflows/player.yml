@@ -1,0 +1,218 @@
+name: Release the player
+run-name: Player ${{ (github.event_name == 'push' || inputs.publish) && 'release' || 'validation' }} — ${{ github.ref_name }}
+
+# The player release: the engine and the official world for Windows and Linux, made by the one command a person runs on
+# their own machine (`puck channel release`), taken through every player scenario on both platforms (`puck channel
+# rehearse`), then signed and published to the official channel. It is a pipeline of its own: no deployment has to succeed,
+# or exist, for it to run, and nothing here waits for one. The deployment's sign-in configuration ships when one has been
+# published; a release without it plays offline.
+#
+# A hosted runner has no GPU, so the release is made without baking boots and takes its baked meshes from the cache sets a
+# GPU machine wrote into the channel's own store for the same bake identity (`puck channel caches produce --host azure`). A
+# missing set is a warning: a player's machine bakes what the release lacks.
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      publish:
+        default: false
+        description: Sign the release and publish it to the official player channel (main only)
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ${{ github.event_name == 'pull_request' && format('player-pr-{0}', github.event.pull_request.number) || format('player-run-{0}', github.run_id) }}
+
+env:
+  CI: true
+  DOTNET_NOLOGO: true
+  PLAYER_CHANNEL_URL: https://puck.byteterrace.com/official/releases
+
+jobs:
+  release:
+    name: Make the release for Windows and Linux
+    permissions:
+      actions: read
+      contents: read
+    runs-on: windows-2025
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned .NET SDK
+        uses: ./.github/actions/setup-dotnet
+        with:
+          cache: "true"
+      - name: Install pinned DXC
+        uses: ./.github/actions/setup-dxc
+      - name: Restore the shader compiler cache
+        uses: ./.github/actions/shader-cache
+        with:
+          mode: restore
+      # Packs this checkout's CLI, which the jobs below install from the same package.
+      - name: Install Puck CLI
+        uses: ./.github/actions/setup-puck
+      - name: Build the Azure release host the publishing job installs
+        run: dotnet publish src/Puck.Cli.Azure -c Release -o artifacts/cli-extensions/Puck.Cli.Azure
+      # The deployment's last published sign-in, when there is one. Its absence, an expired artifact included, is no
+      # failure.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        name: Look for the deployment's sign-in configuration
+        run: |
+          run="$(gh run list --workflow azure.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId // empty')"
+          if [ -n "$run" ] && gh run download "$run" --name azure-production-release --dir artifacts/deployment && [ -f artifacts/deployment/world-authentication.json ]; then
+            echo "SIGN_IN=--extension src/Puck.World.Azure --sign-in artifacts/deployment/world-authentication.json" >> "$GITHUB_ENV"
+          else
+            echo "::notice::No deployment has published a sign-in configuration that is still kept; this release plays offline."
+          fi
+        shell: bash
+      # The version is 0.2.<run>: this workflow counts its runs from one, and the releases before it were 0.1.<run>. The
+      # commit checked out is the one under test, so the release is measured against itself.
+      - name: Make the release
+        run: >-
+          puck channel release worlds/official --channel player --release-version "0.2.$GITHUB_RUN_NUMBER" --output artifacts/player --base HEAD
+          --no-bake --caches "$PLAYER_CHANNEL_URL" $SIGN_IN
+        shell: bash
+      - name: Upload the release
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          compression-level: 0
+          if-no-files-found: error
+          name: player-release
+          path: artifacts/player/channel
+      - name: Upload the CLI package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          compression-level: 0
+          if-no-files-found: error
+          name: nuget-packages
+          path: .tmp/puck-pack/*.*nupkg
+      - name: Upload the Azure CLI release-host extension
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: error
+          name: cli-azure-extension
+          path: artifacts/cli-extensions
+    timeout-minutes: 120
+  # Reports, early and on every run, whether the GPU machine has produced this build's mesh cache sets. Holds nothing.
+  caches:
+    continue-on-error: true
+    name: Check the channel's mesh cache sets
+    needs: release
+    runs-on: windows-2025
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned .NET SDK
+        uses: ./.github/actions/setup-dotnet
+      - name: Install Puck CLI
+        uses: ./.github/actions/setup-puck
+        with:
+          artifact: nuget-packages
+      - name: Look for a whole cache set for this build's bake identity and world
+        run: puck channel caches status worlds/official --store "$PLAYER_CHANNEL_URL"
+        shell: bash
+    timeout-minutes: 15
+  # Every player scenario with the release's own installer and launcher: on this runner's Windows with none of its
+  # environment, and in a Linux container that has no .NET, no source and no tools.
+  rehearse:
+    name: Rehearse the player scenarios (${{ matrix.platform }})
+    needs: release
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned .NET SDK
+        uses: ./.github/actions/setup-dotnet
+      - name: Install Puck CLI
+        uses: ./.github/actions/setup-puck
+        with:
+          artifact: nuget-packages
+      - name: Download the release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: player-release
+          path: artifacts/player
+      - if: matrix.platform == 'Linux'
+        name: Start a clean Linux
+        run: |
+          docker run --detach --name clean ubuntu:26.04 sleep infinity
+          docker exec clean sh -c 'apt-get update -q && apt-get install -qy ca-certificates curl iproute2 procps'
+      - name: Rehearse
+        run: puck channel rehearse artifacts/player --output artifacts/rehearsal ${{ matrix.on }}
+        shell: bash
+      - if: always()
+        name: Upload the rehearsal's record
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          if-no-files-found: warn
+          name: rehearsal-${{ matrix.platform }}
+          path: artifacts/rehearsal/rehearsal.json
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: Windows
+            runner: windows-2025
+            on: ""
+          - platform: Linux
+            runner: ubuntu-24.04
+            on: --on "docker exec -i clean"
+    timeout-minutes: 60
+  # The signing key is the deployment vault's, so this job alone signs in, and only while it signs. `puck channel push`
+  # refuses the official channel until a person has confirmed its root key (src/Puck.Launcher/Release/official-release.json).
+  publish:
+    concurrency:
+      cancel-in-progress: false
+      group: player-channel
+    environment: Puck
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || inputs.publish)
+    name: Sign and publish the player channel
+    needs: [release, rehearse]
+    permissions:
+      contents: read
+      id-token: write
+    runs-on: windows-2025
+    steps:
+      - name: Check out source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the pinned .NET SDK
+        uses: ./.github/actions/setup-dotnet
+      - name: Install Puck CLI
+        uses: ./.github/actions/setup-puck
+        with:
+          artifact: nuget-packages
+          azure: "true"
+      - name: Download the release
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: player-release
+          path: artifacts/player
+      - name: Sign in to Azure with OIDC
+        uses: ./.github/actions/azure-login
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+      - id: vault
+        name: Admit the runner to the signing-key vault
+        run: puck azure vault-access
+        shell: bash
+      # The sequence only has to grow: the run's id does, across every workflow, and the attempt makes a re-run newer.
+      - env:
+          AZCOPY_CONCURRENCY_VALUE: AUTO
+          AZCOPY_TENANT_ID: ${{ vars.AZURE_TENANT_ID }}
+        name: Sign the release and push the player channel
+        run: puck channel push --tree artifacts/player --channel player --sequence "$(( GITHUB_RUN_ID * 10 + GITHUB_RUN_ATTEMPT ))" --host azure
+        shell: bash
+      - if: always() && steps.vault.outcome != 'skipped'
+        name: Restore signing-key vault restrictions
+        run: puck azure vault-access --restore
+        shell: bash
+    timeout-minutes: 60

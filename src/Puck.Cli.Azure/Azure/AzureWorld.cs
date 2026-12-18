@@ -334,6 +334,8 @@ public static partial class AzureCommand {
                 identity: identity,
                 primaryIdentity: primaryIdentity
             );
+            // The deployment, not the published document, opens the primary's door, on the port its load balancer forwards.
+            if (identity == primaryIdentity) { row["listen"] = $"{DeploymentListenAddress}:{(int)configuration["port"]!}"; }
             worlds.Add(item: row);
         }
         silo["release"] = new JsonObject {

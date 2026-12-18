@@ -37,12 +37,16 @@ public sealed record WorldIssuerConfiguration(string KeyFile, WorldSiloExtension
 /// (<c>puck.world.extensions.v1</c>) — the same document a local World reads through <c>--extensions-config-file</c> —
 /// or <see langword="null"/> when the row runs no configured operations, connections, observations, embeddings, or
 /// participants. Host state, never published inside a document; no two rows share one file.</param>
+/// <param name="Listen">The <c>ip:port</c> this row's door may listen on, or <see langword="null"/> for a row that
+/// listens nowhere. The world document's own <c>host.listen</c> is a request: a silo reports one this row does not allow,
+/// and activates the world without it.</param>
 public sealed record WorldSiloWorldRow(
     Guid Owner,
     SafeName World,
     WorldSiloFederation Federation,
     bool Pinned = false,
-    string? Extensions = null
+    string? Extensions = null,
+    string? Listen = null
 ) {
     /// <summary>Gets the key this world's checkpoint and recovery root is held under: the owner's UUID and the world id.</summary>
     public string RootKey => RootKeyOf(owner: Owner, world: World);

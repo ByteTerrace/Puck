@@ -33,7 +33,9 @@ for machine setup and launcher protocol changes.
 | Build identity & stamps | `AssemblyReach`, `SourceTreeStamp`, `BuildStamp`, `MeshBuildIdentity` (include shared `build/` task sources in compile/cache inputs). |
 | CLI verbs & generated artifacts | `PuckRootCommand`, `CliGuidance`, `PuckRetiredVerbs`, `SchemaCommand`, `DepsCommand`, `LockFiles`, `CliGeneratedSection`, `CliGeneratedFile`, `CandidateCliInstall`, `AssemblePlayerCommand`, `ReleaseChannelHost`. |
 | Host admission & leases | `WorldLaunch`, `WorldAdmission`, `LeasedAdmission`, `HostAdmission`, `HostIdleness`, and `LeaseCommand` (`puck lease`; `lease list`/`lease status` inspect holders and queues, `lease load` reads what admission judges, and `--holder` defaults to the checkout name). |
-| Checkout setup | `SetupCommand` (`puck setup`: the `.agents/skills` link and `core.hooksPath`). |
+| Code questions (`puck references`, `anatomy`, `declarations`) | `CodeQueries` is the one way to ask; `CodeAnalysis`, `CodeWorkspace`, `ProjectFactsSet` and `CodeService` answer ([README](../../../src/Puck.Cli.Source/README.md#code-questions)). `puck analysis status` says what the checkout's process holds. |
+| Checkout setup | `SetupCommand` (`puck setup`: the `.agents/skills` link, `core.hooksPath` and the repository's enrolment). |
+| What a folder may run, build or write | `WorldFolderTrust` ([reference](../../../docs/reference/world-folder-trust.md)). Ask it before loading native code, building a folder's sources or saving; start a child by name only through `ChildProcess`. |
 | Confined I/O, atomic writes, Git/Markdown | `ConfinedDirectory`, `AtomicFile`, `PuckPaths`, `CliGit`, `MarkdownFence`; see [file and process helpers](references/file-helpers.md). |
 
 ## Hazards that bite
@@ -43,6 +45,7 @@ for machine setup and launcher protocol changes.
 - **Junction-safe traversal:** `Directory.EnumerateFiles(..., AllDirectories)` follows junctions and symlinks—never feed its output into deletion (`ConfinedDirectory.RemoveTree` is link-refusing).
 - **Hard-linked build outputs:** Root `Directory.Build.props` enables hard links on copy; never mutate copied build/output files in place—stage and replace atomically (`AtomicFile`).
 - **Launcher keys are frozen per protocol:** Installed launchers compile `CliSources`, `ProjectClosure` and `SourceTreeStamp.IsBuildInput`. A change to the key they compute for an existing protocol makes those launchers miss on every call. Keep that computation and raise the protocol in `build/cli.inputs` and `CliSources.Protocol`.
+- **A kept answer must follow everything it was read from:** a new input to a project's compiler command line belongs in `ProjectFactsSet.Stale`, and a new kind of edit in `CodeAnalysisLawTests`, or a warm answer parts from a cold one.
 - **Resolver fixes need a higher capability:** A machine serves misses with the live build its lease record names. Raise `CliSources.ResolverCapability` with a resolver fix. A published tools build offers its resolver at startup even when the command takes no lease. Only lease acquisition can raise the lease protocol.
 - **Locked NuGet restores:** `RestoreLockedMode=true` fails with `NU1004` on graph drift; refresh lockfiles via `puck locks`.
 

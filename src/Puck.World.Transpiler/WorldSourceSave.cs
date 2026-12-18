@@ -16,8 +16,8 @@ namespace Puck.World.Transpiler;
 /// <see cref="WorldSourceEdits"/> rewrites only the changed nodes, so every <c>let</c>, <c>template</c>, <c>for</c>
 /// and comment outside them stays as written, and a node a generator writes refuses by name. A source holds the world
 /// as it starts. A private draw world also saves its live rows together beside the source so a deck and the hands
-/// dealt from it share one save. Nothing is written unless every edited source compiles to the document the save asked of it and the whole
-/// tree composes to the snapshot.</remarks>
+/// dealt from it share one save. Nothing is written unless every edited source compiles to the document the save asked of it, the whole
+/// tree composes to the snapshot, and every file the save would write may be written (<see cref="WorldFolderTrust.MayWrite"/>).</remarks>
 public static class WorldSourceSave {
     // One source of the tree: its text and its own lowered document, which the save edits.
     private sealed class Source {
@@ -77,6 +77,9 @@ public static class WorldSourceSave {
         ArgumentException.ThrowIfNullOrWhiteSpace(argument: path);
         bytesWritten = 0;
         written = [];
+
+        // The saved source and the snapshot beside it share a directory, so one answer covers both.
+        if (!WorldFolderTrust.Process.MayWrite(path: path, refusal: out reason)) { return false; }
 
         var snapshot = WorldDefinitionSerialization.SerializeBeside(definition, path);
 
@@ -160,6 +163,9 @@ public static class WorldSourceSave {
             return false;
         }
 
+        foreach (var source in edited) {
+            if (!WorldFolderTrust.Process.MayWrite(path: source.Path, refusal: out reason)) { return false; }
+        }
         if (privateDraws) {
             Puck.Confinement.AtomicFile.WriteAllBytesDurably(save, snapshot);
             bytesWritten = snapshot.Length;

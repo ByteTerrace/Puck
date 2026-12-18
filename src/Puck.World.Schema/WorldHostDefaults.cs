@@ -242,9 +242,9 @@ public enum WorldHostPresentation : byte {
 /// <param name="Genlock">The external-clock election policy, consumed at boot by the clock registry (which tolerates an
 /// unknown source id): <see langword="null"/> for the launcher's automatic election, or a non-whitespace source id /
 /// <c>off</c>. Shape-only validation (null or non-whitespace); the registry, not the validator, interprets the id.</param>
-/// <param name="Listen">The QUIC listen endpoint (<c>host:port</c>) the authoritative host binds for remote peer
-/// admission, or <see langword="null"/> to stay loopback-only (no socket ever opens). Durable configuration per the
-/// unification contract — the <c>--listen</c> CLI flag reflects it for a single run without editing the document.
+/// <param name="Listen">The QUIC listen endpoint (<c>ip:port</c>) this world asks the authoritative host to bind for remote peer
+/// admission, or <see langword="null"/> to ask for none. It is a request: the person allows one with <c>--listen</c>, or
+/// a silo document's row does, and a host nobody allowed one runs the world with no socket and says what it asked.
 /// Shape-only validation (null or a non-whitespace <c>host:port</c> pair with a port 0..65535, where 0 binds any free
 /// port and the <c>[world.listen: bound …]</c> narration names the one bound); <c>Server.WorldPeerHost</c> is what
 /// actually parses and binds it.</param>

@@ -171,6 +171,14 @@
         </ItemGroup>
     </Target>
 
+    <!-- The AOT and trim analysis of one project (build/AotAnalysis.proj, which the gate runs). A local build leaves those
+         analyzers off (Directory.Build.props, PuckAotAnalysis), so a call a trimmed publish refuses would first be seen in
+         CI. Compiling into an intermediate directory of its own leaves the ordinary build's outputs current. -->
+    <Target Name="PuckAnalyzeAot" DependsOnTargets="$(PuckAnalyzeAotDependsOn)" />
+    <PropertyGroup Condition="'$(IsAotCompatible)' == 'true'">
+        <PuckAnalyzeAotDependsOn>Compile</PuckAnalyzeAotDependsOn>
+    </PropertyGroup>
+
     <!-- The artifact producer records evaluated test outputs, including any future test projects or TFMs.
          Consumers run these assemblies directly and do not need to evaluate the solution or install workloads. -->
     <Target Name="PuckRecordTestAssembly" AfterTargets="Build"
