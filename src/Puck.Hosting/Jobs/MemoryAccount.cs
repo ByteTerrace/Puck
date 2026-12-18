@@ -1174,6 +1174,10 @@ public sealed class MemoryAccount {
     // total capacity for progress, so readback and small starters can still share the other half.
     // A player spends the same bar as play and keeps the full reserve.
     private const long MaxProgressBytes = 1L << 30;
+    /// <summary>The most workspace the account keeps for one runnable job's progress while others hold the room: a job
+    /// whose peak is under it always runs, so work sized to it (a source tile's bake at its finest tier) is never
+    /// refused for want of room alone.</summary>
+    public const long ProgressReserveBytes = MaxProgressBytes;
     private long ProgressBytes => AuthoringOnPlayBar ? MaxProgressBytes : Math.Min(MaxProgressBytes, m_poolBudget / 2);
     private bool m_poolCarved;
     private long m_poolBudget;

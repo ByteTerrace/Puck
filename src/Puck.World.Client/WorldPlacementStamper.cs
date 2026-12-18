@@ -718,10 +718,10 @@ public static partial class WorldPlacementStamper {
                 textLayouts: textLayouts
             );
         }
-        // One source tile: an instance bounded by the tile's box whose scope holds the shapes reaching it and the relief,
+        // One source tile: an instance bounded by the tile's box whose scope holds the shapes reaching it and any relief,
         // cut by the box (an intersection inside the scope, so it cuts nothing outside it). The closing face lies inside
         // the neighbour's solid, so it takes the material of the tile's first solid shape and is never seen.
-        private void EmitSourceTile(CreationNoiseDocument relief, CreationStampTransform stampTransform, SourceTile tile, SdfSolidCore? core) {
+        private void EmitSourceTile(CreationNoiseDocument? relief, CreationStampTransform stampTransform, SourceTile tile, SdfSolidCore? core) {
             var center = ((tile.Low + tile.High) * 0.5f);
             var half = ((tile.High - tile.Low) * 0.5f);
 
@@ -745,7 +745,7 @@ public static partial class WorldPlacementStamper {
                 placementRotation: rotation,
                 reflectionNormal: stampTransform.ReflectionNormal
             );
-            CreationStampEmitter.EmitNoise(builder: builder, noise: relief, transform: stampTransform);
+            if (relief is not null) { CreationStampEmitter.EmitNoise(builder: builder, noise: relief, transform: stampTransform); }
             _ = builder.EndBoxedInstance(material: paletteIds[Math.Clamp(value: tile.Material, max: (paletteIds.Length - 1), min: 0)],
                 siblingFaces: tile.SiblingFaces.Span);
         }
@@ -879,12 +879,12 @@ public static partial class WorldPlacementStamper {
                 );
                 var bound = ((instance.Origin - new Vector3(value: reach)), (instance.Origin + new Vector3(value: reach)));
 
-                // A relieved creation larger than one tile, with no text among its shapes, bakes as source tiles
-                // (SourceTilesOf), each its own group with its own tiers.
-                if (scoped && !(hasText && !textApart) && (creation.Noise is { } relief) &&
+                // A scoped creation whose one bake would pass one job's workspace, with no text among its shapes, bakes as
+                // source tiles (SourceTilesOf), each its own group with its own tiers.
+                if (scoped && !(hasText && !textApart) &&
                     (SourceTilesOf(cancellation: cancellation, document: creation, hidden: hiddenOpaque, jobs: jobs, transform: stampTransform) is { } tiling)) {
                     for (var index = 0; (index < tiling.Tiles.Count); index++) {
-                        EmitSourceTile(core: ((index == 0) ? tiling.Core : null), relief: relief, stampTransform: stampTransform, tile: tiling.Tiles[index]);
+                        EmitSourceTile(core: ((index == 0) ? tiling.Core : null), relief: creation.Noise, stampTransform: stampTransform, tile: tiling.Tiles[index]);
                     }
                 } else {
                     // Text that stays among the shapes declares its detail through its glyphs (SdfInstanceRange.Glyphs), so it
