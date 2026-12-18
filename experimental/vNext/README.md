@@ -31,3 +31,6 @@ dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vec
 
 The runner prints one line per law and exits non-zero when any fails. `global.json` here applies when the current
 directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.
+
+When exporting the standalone tree, include its `.gitattributes`. This keeps C# and language sources and all text
+vectors LF even on Windows. A changed line ending changes a signed message or a compiler input.
