@@ -12,7 +12,7 @@ public sealed record Vector(string Dir, string Name, byte[] Bytes, string Meanin
 }
 
 /// <summary>
-/// Hedged signatures change on every signing. Keep a complete record (and thus its content address)
+/// Randomized signatures change on every signing. Keep a complete record (and thus its content address)
 /// only when its canonical signing input still matches the model and its signature verifies.
 /// Ordinary vector laws still compare the file with the result. Only --write-vectors writes it.
 /// </summary>
@@ -80,7 +80,7 @@ public static partial class VectorFiles {
         foreach (var v in All) {
             var dir = Path.Combine(Paths.Vectors, v.Dir);
             Directory.CreateDirectory(dir);
-            var data = v.Text ? v.Bytes : Encoding.ASCII.GetBytes(HexText(v));
+            var data = v.Text ? v.Bytes : new UTF8Encoding(false).GetBytes(HexText(v));
             File.WriteAllBytes(Path.Combine(dir, v.Name + (v.Text ? ".txt" : ".hex")), data);
             File.WriteAllText(Path.Combine(dir, v.Name + ".expect"), ExpectText(v), new UTF8Encoding(false));
             n += 2;
