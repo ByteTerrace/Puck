@@ -4,7 +4,11 @@ using Puck.Abstractions;
 namespace Puck.Cli.Agents;
 
 internal static class AgentChecks {
-    internal static async Task<AgentEndRecord> FinishAsync(AgentRunStore store, AgentRunRecord run, AgentEndRecord end, AgentTurnReading reading,
+    private const string Unchanged = "Unchanged since the gate failed at ";
+
+    /// <summary>Checks a turn's hand-off: a clean tree, and the fast gate when the leg changed Puck. A retry whose commit
+    /// the gate already failed (<paramref name="previous"/>) keeps that verdict rather than running it again.</summary>
+    internal static async Task<AgentEndRecord> FinishAsync(AgentRunStore store, AgentRunRecord run, AgentEndRecord end, AgentTurnReading reading, AgentEndRecord? previous,
         Action<string> activity, Func<long?> available, TimeProvider clock, CancellationToken cancellationToken) {
         var head = await AgentGit.HeadAsync(worktree: run.Worktree, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
 
@@ -17,6 +21,10 @@ internal static class AgentChecks {
         var changed = (head != run.BaseCommit);
 
         if (changed && File.Exists(path: Path.Combine(path1: run.Worktree, path2: "Puck.slnx"))) {
+            if ((previous is { Reason: AgentEndReason.ChecksFailed, Check: { } failed, Detail: { } output }) && (failed == GateFailed(head: head))) {
+                activity(obj: $"gate not run again: nothing changed since it failed at {head}");
+                return Failed(check: failed, end: end, detail: $"{Unchanged}{head}; it was not run again.\n{(output.StartsWith(value: Unchanged, comparisonType: StringComparison.Ordinal) ? output[(output.IndexOf(value: '\n') + 1)..] : output)}");
+            }
             while (available() is < (10L << 30)) {
                 activity(obj: "queued for gate: waiting for 10 GiB free");
                 await Task.Delay(cancellationToken: cancellationToken, delay: AgentSupervisor.Publish, timeProvider: clock).ConfigureAwait(continueOnCapturedContext: false);
@@ -32,7 +40,7 @@ internal static class AgentChecks {
                 if (result.ExitCode != 0) {
                     var tail = string.Join(separator: '\n', values: ((result.Stderr + "\n") + result.Stdout).Split(separator: '\n').TakeLast(count: 30));
 
-                    return Failed(end: end, detail: $"puck gate --fast exited {result.ExitCode}\n{tail[Math.Max(val1: 0, val2: (tail.Length - 6000))..]}");
+                    return Failed(check: GateFailed(head: head), end: end, detail: $"puck gate --fast exited {result.ExitCode}\n{tail[Math.Max(val1: 0, val2: (tail.Length - 6000))..]}");
                 }
                 if ((head != await AgentGit.HeadAsync(worktree: run.Worktree, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false)) ||
                     (await AgentGit.UncommittedFilesAsync(worktree: run.Worktree, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false) != 0)) {
@@ -49,5 +57,6 @@ internal static class AgentChecks {
         };
     }
 
-    private static AgentEndRecord Failed(AgentEndRecord end, string detail) => end with { Reason = AgentEndReason.ChecksFailed, Detail = detail, Check = "failed" };
+    private static string GateFailed(string head) => $"puck gate --fast failed at {head}";
+    private static AgentEndRecord Failed(AgentEndRecord end, string detail, string check = "failed") => end with { Reason = AgentEndReason.ChecksFailed, Detail = detail, Check = check };
 }

@@ -149,6 +149,7 @@ public static class AgentSupervisor {
                     m_stop.Token.ThrowIfCancellationRequested();
                     end = await RunTurnAsync(launch: launch, run: run).ConfigureAwait(continueOnCapturedContext: false);
                     end = await AgentChecks.FinishAsync(store: store, run: run, end: end, reading: m_reading, activity: Activity, available: available,
+                        previous: ((launch.Attempt > 1) ? store.End(id: id, turn: (turn - 1)) : null),
                         clock: clock, cancellationToken: m_stop.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (OperationCanceledException) when (m_stop.IsCancellationRequested) {
                     return null;
