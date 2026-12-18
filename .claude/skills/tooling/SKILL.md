@@ -46,7 +46,10 @@ for machine setup and launcher protocol changes.
   Git for Windows takes the name after the last slash and resolves native
   `node.exe` on PATH. Using `sh`, `grep` or even `env` there would start MSYS, which cannot
   create its shared directory under `\BaseNamedObjects` in the Windows sandboxes.
-  `pre-push` still guards landing and refuses linked agent trees. For Codex
+  `pre-push` checks the messages of the commits the remote lacks, because
+  `--no-verify`, `commit-tree` and `cherry-pick` skip `commit-msg`. It also guards
+  `main` and refuses linked agent trees. `puck setup --check` runs the commit hook
+  and says when its interpreter is missing. For Codex
   index permissions see the [agents skill](../agents/SKILL.md#turn-and-host-hazards).
 - **No module-initializer exits:** Never run a stale-binary refusal inside a module initializer—process exit from a module initializer hangs on earlier initializers' teardown work (`tests/Shared/TestHostAdmission.cs` runs after module initializers).
 - **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline. Admission judges disk, CPU and GPU room. Free RAM is informational. `HostIdleness` is the single idle observer.

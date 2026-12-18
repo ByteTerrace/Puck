@@ -214,7 +214,9 @@ After three attempts, or if there is no session to continue, it reports
   writable roots if Git cannot create `index.lock`. A moved tree can keep its
   old registration name. See [machine setup](../../../docs/contributing.md#coding-agent-clis).
 - Use ordinary `git add` and `git commit`. The tracked message hook uses native
-  Node on Windows and `sh` with `grep` on Linux. Keep verification enabled.
+  Node on Windows and `sh` with `grep` on Linux. Keep verification enabled: the
+  push hook refuses a trailer that `--no-verify` let into a commit, and the lead
+  then has to rewrite the branch.
   On Windows the low-integrity sandboxes
   deny MSYS shared object creation and WSL access. Send Linux checks to the
   lead on the Steam Machine. Linked agent worktrees cannot push.
