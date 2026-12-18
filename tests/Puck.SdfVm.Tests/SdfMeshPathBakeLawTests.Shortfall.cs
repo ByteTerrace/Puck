@@ -334,16 +334,24 @@ public sealed partial class SdfMeshPathBakeLawTests {
         });
         for (var at = 0; at < MostAhead; at++) { Step(); }
         Assert.False(bake.DrawsOwn);
+        // While the room is short the arrival reads pending, never a finished bake with a hole in it.
+        var pendingWhileShort = bake.Pending;
         var waiting = bake.DescribeUnsettled();
 
         // The room returns. Nothing else changes: no demand, program or camera moves.
         account.SetHostBar(null);
-        TestLiveness.Within(frames: 8 * MostAhead, building: () => bake.WorkingGroups > 0,
-            reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
-                Step();
-                return bake.DrawsOwn && !bake.Pending;
-            });
+        var frames = 0;
+        TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
+            var seen = SdfMeshPathBake.Progress;
+            Step();
+            if (bake.DrawsOwn && !bake.Pending) { return true; }
+            Assert.True(++frames < 8 * MostAhead, $"No mesh within {frames} frames of the room's return: {bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}");
+            // A stage on the pool publishes at a later frame: wait for it rather than count frames past it.
+            if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
+            return false;
+        });
         Assert.True(rig.Engine.MeshStands(run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh));
+        Assert.True(pendingWhileShort);
         Assert.Contains("wait for host room", waiting);
         Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
 
