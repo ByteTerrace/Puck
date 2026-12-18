@@ -143,6 +143,9 @@ A GPU entry is a function of effect `gpu` with a stage. Its parameters are its i
 | `fragment` | `vec4<f32> @frag_coord`, `T @location(n)` | `T @location(n)` (colour attachment n) |
 | `compute local(x, y, z)` | `vec3<u32> @global_id`, `@local_id`, `@group_id` | none |
 
+Each builtin and each location number occurs at most once per direction (`PIR10`). Inputs and outputs may reuse
+the same location number.
+
 A **push block** is declared at module level with each member's offset, which must be the gpu layout rule's (std430,
 spec/layout.md §2), and its size; an entry names the one it reads (`push draw`) and reads members by name. Its
 descriptor is the one the frame program names (spec/frame.md §3), so the CPU writes the same offsets the shader reads.

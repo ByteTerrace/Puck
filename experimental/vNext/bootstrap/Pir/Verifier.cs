@@ -132,8 +132,11 @@ public static class Verifier {
             }
             Require.That(f.Stage == Stage.Compute ? f.LocalSize.Count == 3 && f.LocalSize.All(n => n >= 1) : f.LocalSize.Count == 0, "PIR10", $"{Where}: a compute entry declares local(x, y, z), each at least 1, and only a compute entry does");
             var locations = new HashSet<int>();
+            var builtins = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < f.Params.Count; i++) {
                 var b = f.ParamBindings[i]!;
+                Require.That(b.Builtin == "location" || builtins.Add(b.Builtin), "PIR10",
+                    $"{Where}: @{b.Builtin} is bound twice; bind it once and reuse the parameter");
                 var t = f.Params[i].Type;
                 var ok = (f.Stage, b.Builtin) switch {
                     (Stage.Vertex, "vertex_index" or "instance_index") => t == PType.I32,
