@@ -19,7 +19,7 @@ internal sealed record CheckInstallation(string Root, string Version, ChannelSub
         if (configuration.AppExecutableFileName != InstallLayout.ExecutableFileName(SetupArguments.DefaultStart)) {
             throw new InvalidDataException("This installation does not start the player.");
         }
-        using var root = ConfinedDirectory.Open(source, false) ?? throw new DirectoryNotFoundException(source);
+        using var root = ConfinedDirectory.OpenAnchor(source, false) ?? throw new DirectoryNotFoundException(source);
         using var versions = root.Child(InstallLayout.VersionsDirectoryName);
         using var current = versions?.Child(version) ?? throw new InvalidDataException($"Missing version {version}.");
         if (!current.TryHoldShared() || InstallRecord.TryRead(current) is null) {

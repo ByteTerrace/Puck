@@ -10,7 +10,7 @@ public sealed record CheckRow(string Status, string Detail, object? Numbers = nu
 
 /// <summary>The measurements and limits of one installed-player check.</summary>
 public sealed class CheckReport {
-    private static readonly string[] Names = ["install", "first", "repeat", "window", "frames", "memory", "controllers", "pad", "mouse", "touch", "captures", "update", "resume", "cleanup"];
+    private static readonly string[] Names = ["install", "first", "repeat", "window", "frames", "memory", "input", "controllers", "pad", "mouse", "touch", "captures", "update", "resume", "cleanup"];
     private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
 
     /// <summary>Gets the document format.</summary>
@@ -54,8 +54,30 @@ public sealed class CheckReport {
     /// <summary>Names a missing prerequisite.</summary>
     public void Block(string name, string reason) => Checks[name] = new CheckRow("blocked", reason);
 
-    /// <summary>Evaluates a Gallery launch.</summary>
+    /// <summary>Checks both pointer transitions, including the absence of a contact after lift.</summary>
+    public void MeasurePointers(string down, string up, string press, string release) {
+        Record("touch", down == "[world.view.touch: p1 touch1 at 37,39]" && up == "[world.view.touch: no contact down]",
+            $"{down} {up}", new { x = 37, y = 39 });
+        Record("mouse", press.Contains(" buttons=L ", StringComparison.Ordinal) && release.Contains(" buttons=- ", StringComparison.Ordinal),
+            $"{press} {release}", new { button = 1 });
+    }
+
+    /// <summary>Checks the player's response to separate trials of both sticks before or after a measured sleep.</summary>
+    public void MeasureMotion(string initial, string moved, string camera, string turned, string transport, double? sleptSeconds = null) {
+        var (metres, yawDegrees) = CheckInput.Delta(initial, moved, camera, turned);
+        Record(sleptSeconds.HasValue ? "resume" : "pad", metres > 0.1 && yawDegrees > 2 && (sleptSeconds is null or > 1),
+            transport, new { metres, yawDegrees, sleptSeconds });
+    }
+
+    /// <summary>Evaluates a Gallery or input launch.</summary>
     public void Measure(StartEvidence evidence) {
+        if (evidence.Name == "input") {
+            var complete = evidence.Failure is null && evidence.ExitCode == 0 && evidence.Summaries.Count == 2 &&
+                Checks["controllers"].Status == "pass" && Checks["mouse"].Status == "pass" && Checks["touch"].Status == "pass";
+            Record("input", complete, evidence.Failure ?? "Controller inventory and pointer probes in the private input world. Pad and sleep have separate results.",
+                new { evidence.ExitCode, summaries = evidence.Summaries.Count });
+            return;
+        }
         var first = evidence.Name == "first";
         var limit = first ? 30 : 15;
         var active = evidence.Settings.Any(line => line.StartsWith("[world.players: p1 ", StringComparison.Ordinal) && line.Contains(" active(", StringComparison.Ordinal));

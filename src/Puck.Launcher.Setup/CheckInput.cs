@@ -11,13 +11,13 @@ internal static class CheckInput {
             inventory, new { connected = Regex.Count(inventory, @"gamepad\d+ '"), decisions = controllers.ToArray() });
 
         await player.AskAsync("player.signal gamepad.leftStick 0 0\nworld.wait 10\nplayer.identity check 1\nworld.wait 10\nworld.players", "[world.players:");
-        var touch = await player.AskAsync("world.view.touch 1 down 37 39\nworld.view.touch", "[world.view.touch: p1 touch");
-        var up = await player.AskAsync("world.view.touch 1 up 37 39\nworld.view.touch", "[world.view.touch: no contact");
-        report.Record("touch", touch.Contains("touch1 at 37,39", StringComparison.Ordinal), $"{touch} {up}", new { x = 37, y = 39 });
+        await player.AskAsync("world.view.touch 1 down 37 39", "[world.view.touch:");
+        var touch = await player.AskAsync("world.view.touch", "[world.view.touch:");
+        await player.AskAsync("world.view.touch 1 up 37 39", "[world.view.touch:");
+        var up = await player.AskAsync("world.view.touch", "[world.view.touch:");
         var press = await player.AskAsync("player.signal mouse.button1 press\nworld.view.pointer", "[world.view.pointer:");
         var release = await player.AskAsync("player.signal mouse.button1 release\nworld.view.pointer", "[world.view.pointer:");
-        report.Record("mouse", press.Contains("buttons=L", StringComparison.Ordinal) && !release.Contains("buttons=L", StringComparison.Ordinal),
-            $"{press} {release}", new { button = 1 });
+        report.MeasurePointers(touch, up, press, release);
 
         if (OperatingSystem.IsLinux() && !UinputPad.IsAvailable) {
             report.Block("pad", "No write access to /dev/uinput.");
@@ -47,16 +47,14 @@ internal static class CheckInput {
             }
         }
 
-        var (distance, yaw) = await DriveAsync(player, pad);
-        report.Record("pad", distance > 0.1 && yaw > 2, transport, new { metres = distance, yawDegrees = yaw });
+        await DriveAsync(player, pad, report, transport);
         var (slept, reason) = await WakeAlarm.TrySleepAsync(token);
         if (slept is null) { report.Block("resume", reason); return; }
         if (slept <= 0) { report.Record("resume", false, reason); return; }
-        var (after, turned) = await DriveAsync(player, pad);
-        report.Record("resume", after > 0.1 && turned > 2, "Same running player after wake.", new { sleptSeconds = slept, metres = after, yawDegrees = turned });
+        await DriveAsync(player, pad, report, transport, slept);
     }
 
-    private static async Task<(double Distance, double Yaw)> DriveAsync(CheckPlayer player, UinputPad? pad) {
+    private static async Task DriveAsync(CheckPlayer player, UinputPad? pad, CheckReport report, string transport, double? sleptSeconds = null) {
         async Task<string> ReadAsync(string command, string prefix, int ticks) =>
             await player.AskAsync($"world.wait {ticks}\n{command}", prefix);
 
@@ -76,7 +74,7 @@ internal static class CheckInput {
         await StickAsync(0, 1);
         var turned = await ReadAsync("world.view.camera", "[world.view.camera:", 100);
         await StickAsync(0, 0);
-        return Delta(initial, moved, camera, turned);
+        report.MeasureMotion(initial, moved, camera, turned, transport, sleptSeconds);
     }
 
     internal static (double Distance, double Yaw) Delta(string initial, string moved, string camera, string turned) {

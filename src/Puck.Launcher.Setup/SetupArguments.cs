@@ -109,9 +109,9 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
                 case "--no-shortcuts": shortcuts = false; break;
                 case "--no-start": noStart = true; break;
                 case "--check" when action == SetupAction.Install && source is null: action = SetupAction.Check; break;
-                case "--uninstall" when action != SetupAction.Check: action = SetupAction.Uninstall; break;
-                case "--report" when action != SetupAction.Check: action = SetupAction.Report; break;
-                case "--help" or "-h" or "-?": action = SetupAction.Help; break;
+                case "--uninstall" when action == SetupAction.Install: action = SetupAction.Uninstall; break;
+                case "--report" when action == SetupAction.Install: action = SetupAction.Report; break;
+                case "--help" or "-h" or "-?" when action == SetupAction.Install: action = SetupAction.Help; break;
                 case { } argument when (!argument.StartsWith(value: '-') && (action is SetupAction.Report or SetupAction.Check) && (output is null)): output = Path.GetFullPath(path: argument); break;
                 case { } argument when (!argument.StartsWith(value: '-') && (action == SetupAction.Install) && (source is null)): source = argument; break;
                 case { } argument: throw new ArgumentException(message: $"'{argument}' is not an argument this installer takes.");

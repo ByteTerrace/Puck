@@ -93,6 +93,37 @@ public sealed class InstalledCheckLawTests {
     }
 
     [Fact]
+    public void AcknowledgementsWithoutBothPointerEdgesFail() {
+        var report = new CheckReport();
+        const string press = "[world.view.pointer: player=1 buttons=L hover=none]";
+        const string touch = "[world.view.touch: p1 touch1 at 37,39]";
+        report.MeasurePointers(touch, touch, press, "[world.view.pointer: requires a GPU presentation]");
+        Assert.Equal("fail", report.Checks["mouse"].Status);
+        Assert.Equal("fail", report.Checks["touch"].Status);
+        report.MeasurePointers(touch, "[world.view.touch: no contact down]", press, "[world.view.pointer: player=1 buttons=- hover=none]");
+        Assert.Equal("pass", report.Checks["mouse"].Status);
+        Assert.Equal("pass", report.Checks["touch"].Status);
+    }
+
+    [Fact]
+    public void AJumpOrYawWrapDoesNotProveFreshStickInputAfterResume() {
+        var report = new CheckReport();
+        const string initial = "body:0 pos=(0, 1, 0)";
+        const string moved = "body:0 pos=(0, 1, 2)";
+        const string camera = "camera yaw=179";
+        report.MeasureMotion(initial, moved, camera, "camera yaw=-151", "sticks");
+        Assert.Equal("pass", report.Checks["pad"].Status);
+        report.MeasureMotion(initial, "body:0 pos=(0, 2, 0)", camera, "camera yaw=-151", "sticks", 24);
+        Assert.Equal("fail", report.Checks["resume"].Status);
+        report.MeasureMotion(initial, moved, camera, "camera yaw=-180", "sticks", 24);
+        Assert.Equal("fail", report.Checks["resume"].Status);
+        report.MeasureMotion(initial, moved, camera, "camera yaw=-151", "sticks", 0);
+        Assert.Equal("fail", report.Checks["resume"].Status);
+        report.MeasureMotion(initial, moved, camera, "camera yaw=-151", "sticks", 24);
+        Assert.Equal("pass", report.Checks["resume"].Status);
+    }
+
+    [Fact]
     public async Task AnAppliedOfferWithoutARunningPlayerFailsAndTheRealRootStaysPut() {
         using var temp = new TempStagingRoot();
         var root = temp.RootPath;
@@ -113,7 +144,7 @@ public sealed class InstalledCheckLawTests {
         new ChannelSubscription(feed, "test", chain.TrustAnchor, Test: true).Write(install);
         File.WriteAllBytes(Path.Combine(install, InstallLayout.StubConfigFileName), SetupInstall.Configure(install, "test", SetupArguments.DefaultStart, root).Serialize());
         using (var transaction = InstallTransaction.Begin(installRoot: install, cancellationToken: TestContext.Current.CancellationToken, timeout: TimeSpan.FromSeconds(60))) {
-            var previous = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: stamp - 120, RetainThroughUnixSeconds: stamp + 3600, Sequence: 1);
+            var previous = new ReplayCommitRequirement(Domain: chain.RootId.Domain, Subject: chain.Subject, EpochStartUnixSeconds: 0, RetainThroughUnixSeconds: stamp + 3600, Sequence: 1);
             Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(previous, transaction));
         }
         var version = Path.Combine(install, InstallLayout.VersionsDirectoryName, "1.0.0");

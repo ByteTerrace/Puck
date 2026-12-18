@@ -18,7 +18,11 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
             cancel.Cancel();
         }
         Console.CancelKeyPress += Stop;
-        var directory = Directory.CreateTempSubdirectory("puck-check-");
+        // A Deck's /tmp may be RAM-backed. Keep the player and staged update on the install volume.
+        var parent = Directory.GetParent(arguments.InstallRoot);
+        var directory = OperatingSystem.IsLinux() && parent is { Exists: true }
+            ? Directory.CreateDirectory(Path.Combine(parent.FullName, $"puck-check-{Guid.NewGuid():N}"), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute)
+            : Directory.CreateTempSubdirectory("puck-check-");
         var check = new InstalledCheck(path, cancel.Token);
         try {
             var install = CheckInstallation.Copy(arguments.InstallRoot, directory.FullName);
@@ -44,7 +48,7 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
         foreach (var name in new[] { "first", "repeat", "input" }) {
             if (stop.IsCancellationRequested) { return; }
             var start = await StartAsync(install, name, install.Version);
-            if (name != "input") { m_report.Measure(start); }
+            m_report.Measure(start);
         }
         m_report.Record("captures", m_images.Count == 2, "Presented Gallery images at two moments.", m_images);
         if (stop.IsCancellationRequested) { return; }
