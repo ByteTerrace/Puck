@@ -66,6 +66,8 @@ internal sealed class UploadModelGpu :
 
     /// <summary>Gets the pipeline the most recent bind selected.</summary>
     public string BoundPipelineName => m_pipelineNames[m_boundPipeline];
+    /// <summary>Gets the name of every compute pipeline the device has created, in no order.</summary>
+    public IReadOnlyCollection<string> CreatedPipelineNames => [.. m_pipelineNames.Values];
 
     /// <summary>Initializes a new instance of the <see cref="UploadModelGpu"/> class.</summary>
     /// <param name="clock">The clock the device hands its background work (<see cref="IGpuDeviceContext.Time"/>), which a

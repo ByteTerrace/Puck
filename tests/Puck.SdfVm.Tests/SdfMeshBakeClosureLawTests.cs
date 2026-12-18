@@ -35,6 +35,22 @@ public sealed class SdfMeshBakeClosureLawTests {
         _ = Assert.Throws<ArgumentNullException>(testCode: static () => SdfMeshBakeClosure.Of(directory: AppContext.BaseDirectory, roots: null!));
     }
 
+    // The bake identity names the stored meshes a build reads, so it follows only code that can change a mesh. What the
+    // bake reports (its long-step lines, the diagnostics they are written through) and counts changes no mesh: a change
+    // there that moved the identity once orphaned every stored bake. The identity's walk stops at it.
+    [Fact]
+    public void TheBakeIdentityFollowsNothingTheBakeOnlyReportsOrCounts() {
+        var closure = SdfMeshBakeClosure.Of(directory: AppContext.BaseDirectory, reportUnlisted: false);
+        string[] observation = [
+            "Puck.Abstractions!Puck.Abstractions.LongSteps",
+            "Puck.Abstractions!Puck.Abstractions.EngineDiagnostics",
+            "Puck.Abstractions!Puck.Abstractions.Counting.ShardedWorkCounterSet",
+            "Puck.Abstractions!Puck.Abstractions.Counting.ForwardingWorkCounterSource",
+        ];
+
+        Assert.DoesNotContain(collection: closure.Members.Keys, filter: member => observation.Any(predicate: prefix => (member.StartsWith(value: (prefix + "."), comparisonType: StringComparison.Ordinal) || member.StartsWith(value: (prefix + "/"), comparisonType: StringComparison.Ordinal) || (member == prefix))));
+    }
+
     [Fact]
     public void EveryMemberTheBakeReachesOnlyThroughABoundaryIsClassified() {
         // A member the walks reach only through a marked boundary (a job, a queue, a price) and that no neutrality reason
