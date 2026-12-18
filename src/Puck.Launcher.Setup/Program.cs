@@ -164,8 +164,10 @@ async Task<int> InstallAsync() {
     Say(line: $"Something wrong? \"{SetupInstall.InstallerOf(installRoot: root)}\" --report packs the logs into one file to send.");
     if (!window.IsWindow) { return 0; }
     // On a machine that plays through Steam the library is where the person goes next; anywhere else the game opens.
-    window.Finish(text: (inSteam ? $"{name} is installed and in your Steam library, under Non-Steam. Go back to Gaming Mode and play it there." : null));
-    if (!inSteam) { Play(); }
+    window.Finish(text: (inSteam
+        ? $"{name} is installed and in your Steam library, under Non-Steam. Go back to Gaming Mode and play it there."
+        : (arguments.Plays ? null : $"{name} is installed in {root}.")));
+    if (!inSteam && arguments.Plays) { Play(); }
     return 0;
 }
 void Play() {

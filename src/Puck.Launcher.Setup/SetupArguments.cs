@@ -36,8 +36,11 @@ public enum SetupAction {
 /// <param name="Window">Whether the install shows itself in a window although a script started it.</param>
 /// <param name="Output">The file a report is written to, or <see langword="null"/> for a new one in the home
 /// folder.</param>
+/// <param name="Plays">Whether a windowed install starts the game when it is done: only a person's, who opened the
+/// installer and named nothing. One told where to install, to make no icons or to start nothing is a script's, which
+/// expects the installer to end and nothing to run after it.</param>
 public sealed record SetupArguments(SetupAction Action, string? Source, string? Channel, string InstallRoot, string? Trust, bool Test, string App, string? Data,
-    ContentPin? Release, long ReleaseSize, string Start, bool Shortcuts, bool Window, string? Output) {
+    ContentPin? Release, long ReleaseSize, string Start, bool Shortcuts, bool Window, string? Output, bool Plays = true) {
     /// <summary>The application a channel's manifests name when none is given.</summary>
     public const string DefaultApp = "puck.world";
     /// <summary>The executable the stub starts when none is named.</summary>
@@ -57,6 +60,10 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
           --test             the channel is a test channel: plain http is accepted, and the install says it is a test
           --window           show a window, as a click does, although a script started this
           --no-shortcuts     make no icons and no Steam entry
+          --no-start         start nothing when done
+
+        Opened by clicking, it starts the game when it is done, or on SteamOS says where in Steam's library it is. It
+        starts nothing when it was told where to install (--to, --data), to make no icons, or --no-start: a script's way.
           --app <id>, --start <executable>, --release <manifest pin> --release-size <bytes>
                              for hosting machines: the application, the executable the stub starts, one exact release
 
@@ -81,7 +88,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
         var action = SetupAction.Install;
         var app = DefaultApp;
         var start = DefaultStart;
-        bool test = false, shortcuts = true, window = false;
+        bool test = false, shortcuts = true, window = false, noStart = false;
 
         for (var index = 0; (index < args.Count); index++) {
             string Value() => (((index + 1) < args.Count) ? args[++index] : throw new ArgumentException(message: $"{args[index]} needs a value."));
@@ -98,6 +105,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
                 case "--start": start = Value(); break;
                 case "--window": window = true; break;
                 case "--no-shortcuts": shortcuts = false; break;
+                case "--no-start": noStart = true; break;
                 case "--uninstall": action = SetupAction.Uninstall; break;
                 case "--report": action = SetupAction.Report; break;
                 case "--help" or "-h" or "-?": action = SetupAction.Help; break;
@@ -127,6 +135,6 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
         }
         if (!InstallLayout.IsPlainName(name: start)) { throw new ArgumentException(message: $"--start '{start}' is not an executable name."); }
         return new SetupArguments(Action: action, App: app, Channel: channel, Data: data, InstallRoot: root, Output: output, Release: pin, ReleaseSize: size, Shortcuts: shortcuts, Source: source,
-            Start: start, Test: test, Trust: trust, Window: window);
+            Start: start, Test: test, Trust: trust, Window: window, Plays: (!noStart && (to is null) && (data is null) && shortcuts));
     }
 }

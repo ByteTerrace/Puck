@@ -33,6 +33,17 @@ public sealed class SetupLawTests : IDisposable {
         Assert.Null(@object: refusal);
         Assert.Equal(actual: subscription, expected: new ChannelSubscription(Channel: "player", Source: "https://puck.byteterrace.com/official/releases", TrustAnchor: OfficialRelease.Current.TrustAnchor));
     }
+    // A person who opened the installer plays when it is done; a script that told it where, or to start nothing, does not.
+    [InlineData(true)]
+    [InlineData(false, "--to", "elsewhere")]
+    [InlineData(false, "--data", "elsewhere")]
+    [InlineData(false, "--no-shortcuts")]
+    [InlineData(false, "--no-start")]
+    [Theory]
+    public void OnlyAPersonsInstallStartsTheGame(bool plays, params string[] arguments) {
+        Assert.Equal(expected: plays, actual: SetupArguments.Parse(args: arguments).Plays);
+        Assert.Contains(actualString: SetupArguments.Usage, expectedSubstring: "--no-start");
+    }
     [Fact]
     public async Task AnUnconfirmedOfficialKeyInstallsNothing() =>
         Assert.Contains(actualString: (await Subscribe(official: (OfficialRelease.Current with { Confirmed = null }))).Refusal, expectedSubstring: "before anybody confirmed the official root key");
