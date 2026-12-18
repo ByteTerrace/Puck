@@ -1,0 +1,6 @@
+# a path the channel does not have
+# defect: a path the channel does not have
+# 48 bytes; the comment after each line is the offset of its first byte
+47 45 54 20 2f 6f 62 6a 65 63 74 73 2f 61 62 63 # 0000
+20 48 54 54 50 2f 31 2e 31 0d 0a 48 6f 73 74 3a # 0010
+20 63 68 61 6e 6e 65 6c 2e 6c 61 6e 0d 0a 0d 0a # 0020

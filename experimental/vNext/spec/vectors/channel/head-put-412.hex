@@ -1,0 +1,11 @@
+# another publisher got there first: the head is manifest-2, so recompose and retry
+# 129 bytes; the comment after each line is the offset of its first byte
+48 54 54 50 2f 31 2e 31 20 34 31 32 20 50 72 65 # 0000
+63 6f 6e 64 69 74 69 6f 6e 20 46 61 69 6c 65 64 # 0010
+0d 0a 45 54 61 67 3a 20 22 63 64 62 61 62 66 35 # 0020
+62 39 32 38 63 66 36 36 63 33 64 37 61 38 35 65 # 0030
+33 62 37 61 64 65 62 33 33 64 34 34 62 33 37 31 # 0040
+65 34 30 64 31 32 37 66 36 66 63 64 32 38 34 62 # 0050
+66 32 32 36 37 36 63 32 34 22 0d 0a 43 6f 6e 74 # 0060
+65 6e 74 2d 4c 65 6e 67 74 68 3a 20 30 0d 0a 0d # 0070
+0a                                              # 0080

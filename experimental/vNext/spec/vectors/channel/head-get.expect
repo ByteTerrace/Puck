@@ -1,0 +1,6 @@
+meaning: a node asks for channel test's head
+expect: accept
+sha256: 895fc6af07cc797be732e924533b21ef3f284733f291b47da6480d3bf1390480
+start: GET /c/test/head HTTP/1.1
+route: head test
+body-length: 0

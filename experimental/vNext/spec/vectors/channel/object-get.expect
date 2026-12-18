@@ -1,0 +1,6 @@
+meaning: fetching image/hello by its hash
+expect: accept
+sha256: 9dca4d11c127db9f32e3c6291abd4990f5b22fdadfa8a49a42c99424f11f1f0e
+start: GET /o/a2007a4f79695034d358c02d0984590da84e9da04e124c5292b871dc7087da00 HTTP/1.1
+route: object a2007a4f79695034d358c02d0984590da84e9da04e124c5292b871dc7087da00
+body-length: 0

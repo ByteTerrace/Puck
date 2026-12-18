@@ -1,0 +1,3 @@
+meaning: a request without its final blank line
+defect: a request without its final blank line
+expect: refuse CHN01

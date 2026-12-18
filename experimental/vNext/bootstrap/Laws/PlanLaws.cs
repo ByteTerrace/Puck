@@ -1,3 +1,4 @@
+using System.Text;
 using Puck.Formats;
 
 namespace Puck.Laws;
@@ -60,5 +61,42 @@ public static class PlanLaws {
         var tight = Plans.Slice with { Budget = Plans.Slice.Budget with { CpuDeclared = 8000 } };
         Assert.Refuses("BUD01", () => Budgets.CheckCpu("slice", tight, [], Slice.Layout), "a cpu declaration under the need");
         Budgets.CheckCpu("slice", Plans.Slice, [], Slice.Layout);
+    }
+}
+
+public static class SourceLaws {
+    static byte[] Unescape(string s) => Encoding.ASCII.GetBytes(s.Replace("\\s", " ").Replace("\\n", "\n"));
+    static Digest Text(string s) => Digest.Of(Encoding.ASCII.GetBytes(s));
+
+    static Digest Files(string spec) => BuildKey.Source(spec.Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(f => {
+        var eq = f.IndexOf('=');
+        return (f[..eq], Unescape(f[(eq + 1)..]));
+    }));
+
+    [Law("source/keys")]
+    public static void Keys() {
+        var seen = new List<string>();
+        var n = 0;
+        foreach (var raw in File.ReadAllLines(Path.Combine(Paths.Vectors, "source", "keys.txt"))) {
+            var line = raw.Split('#')[0].Trim();
+            if (line.Length == 0) {
+                continue;
+            }
+            var eq = line.LastIndexOf(" = ", StringComparison.Ordinal);
+            var lhs = line[..eq];
+            var want = line[(eq + 3)..].Trim();
+            string got;
+            if (lhs.StartsWith("source ", StringComparison.Ordinal)) {
+                got = Files(lhs[7..]).ToString();
+            } else {
+                var parts = lhs[6..].Split(" | ");
+                var imports = parts[4].Split(' ', StringSplitOptions.RemoveEmptyEntries).Select(p => (p[..p.IndexOf(':')], Text(p[(p.IndexOf(':') + 1)..])));
+                got = BuildKey.Of(Files(parts[0]), Text(parts[1]), parts[2], parts[3] == "-" ? "" : parts[3], imports).ToString();
+            }
+            Assert.Equal(want, got, $"source/keys.txt: {lhs}");
+            seen.Add(got);
+            n++;
+        }
+        Assert.True(n == 6 && seen[1] == seen[2] && seen[3] != seen[4] && seen[3] != seen[5], "file order does not matter; swapped imports and another compiler change the key");
     }
 }

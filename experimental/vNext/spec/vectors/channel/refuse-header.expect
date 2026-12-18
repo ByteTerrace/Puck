@@ -1,0 +1,3 @@
+meaning: a header line without its colon
+defect: a header line without its colon
+expect: refuse CHN03

@@ -1,0 +1,6 @@
+meaning: is the object present, and how big
+expect: accept
+sha256: 7b7c5a8bc7d22a058e772d2175eb98b0d091188ec22bfa76308205332b94d2f9
+start: HEAD /o/a2007a4f79695034d358c02d0984590da84e9da04e124c5292b871dc7087da00 HTTP/1.1
+route: object a2007a4f79695034d358c02d0984590da84e9da04e124c5292b871dc7087da00
+body-length: 0

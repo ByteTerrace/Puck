@@ -1,0 +1,6 @@
+meaning: asking whether a build_key's outputs exist
+expect: accept
+sha256: 45f0838c8783a70a0b944d71e733b0458b4a5b672f914174c0d4ca6876c78cf3
+start: GET /d/00ca4631a4a6ad1ac76dafbd02364ee13f58c03f729a0a261aba7f28cce0387f HTTP/1.1
+route: build 00ca4631a4a6ad1ac76dafbd02364ee13f58c03f729a0a261aba7f28cce0387f
+body-length: 0

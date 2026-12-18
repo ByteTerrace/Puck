@@ -33,6 +33,11 @@ public static class Releases {
             closure.ToArray(), Cert.Name, Zero);
     }
 
+    public static BuildAssociation Build { get; } = new(
+        BuildKey.Of(BuildKey.Source([("shape.pk", Encoding.ASCII.GetBytes("module shape\n"))]), Digest.Of(Encoding.ASCII.GetBytes("a compiler")), BuildKey.Target, "", []),
+        new Product(Digest.Of(Images.Hello.Encode()), (ulong)Images.Hello.Encode().Length), new Product(Images.Interface("hello"), 0),
+        Seq<Product>.Empty, Cert.Name, Zero);
+
     public static InstallRecord Install { get; } = new("test", Digest.Of(Encoding.ASCII.GetBytes("stand-in stub win")), Digest.Zero,
         Digest.Of(Encoding.ASCII.GetBytes("a newer stub win")), 0, First.Name, 1);
 }
@@ -54,6 +59,12 @@ public static partial class VectorFiles {
                 yield return V("channels", string.Join(',', c.Channels));
                 yield return V("signing-input-length", c.SigningInput.Length);
                 yield return V("signing-input-sha256", Digest.Of(Encoding.ASCII.GetBytes(c.SigningInput)));
+                break;
+            }
+            case "build": {
+                var b = BuildAssociation.Parse(text);
+                yield return V("key", b.Key);
+                yield return V("signing-input-sha256", Digest.Of(Encoding.ASCII.GetBytes(b.SigningInput)));
                 break;
             }
             default: {
@@ -85,6 +96,7 @@ public static partial class VectorFiles {
         yield return Ok("manifest-1", m1, "manifest", "the slice's first release on channel test: stand-in stubs for linux and win, both node plans, the slice's world plan, its closure; the signature is 64 zero bytes (P3 signs the signing input: every byte above the signature line)");
         yield return Ok("manifest-2", Releases.Second.Text, "manifest", "the constant edit's release: sequence 2, parent = manifest-1's name, the world line names plan/slice-constant");
         yield return Ok("certificate", Releases.Cert.Text, "certificate", "a signer certificate for channels main and test until 2028-01-01, signed by root 0a…0a (zero placeholder signature)");
+        yield return Ok("build", Releases.Build.Text, "build", "a build association for a one-file module: its image (image/hello as a stand-in) and interface; a zero placeholder signature");
         yield return Ok("install", Releases.Install.Text, "install", "an install record with a trial stub not yet attempted: the selector launches the trial with --trial");
 
         yield return Bad("refuse-header", m1.Replace("puck-release 1", "puck-release 2"), "manifest", "REL01", "the first line names version 2");

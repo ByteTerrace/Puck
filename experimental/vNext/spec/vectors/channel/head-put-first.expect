@@ -1,0 +1,7 @@
+meaning: the channel's first release: only if it has no head
+expect: accept
+sha256: 5ec086163f184d0d9fc6e26aae2a98d0d0f114491ce2903192dc613cb12c34a2
+start: PUT /c/test/head HTTP/1.1
+route: head test
+if-none-match: *
+body-length: 1247

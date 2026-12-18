@@ -1,0 +1,6 @@
+meaning: the range (RFC 9110 §14)
+expect: accept
+sha256: 2718571452ce3d40db77ced8e0209ae57dd50786115ebaf273b495edb0d7b4b2
+start: HTTP/1.1 206 Partial Content
+content-range: bytes 0-127/240
+body-length: 128

@@ -1,0 +1,6 @@
+meaning: pushing an object; the server re-hashes it
+expect: accept
+sha256: 55b8c081d06fad68655185f1093de347938af12f9b476e1925146b310e00475b
+start: PUT /o/a2007a4f79695034d358c02d0984590da84e9da04e124c5292b871dc7087da00 HTTP/1.1
+route: object a2007a4f79695034d358c02d0984590da84e9da04e124c5292b871dc7087da00
+body-length: 240
