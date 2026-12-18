@@ -6,8 +6,13 @@ unsafe class Program
 {
     static readonly bool Windows = OperatingSystem.IsWindows();
 
-    static void Main()
+    static void Main(string[] args)
     {
+        if (args is ["images"])
+        {
+            Images.Emit();
+            return;
+        }
         Console.WriteLine($"{RuntimeInformation.OSDescription} {RuntimeInformation.ProcessArchitecture} .NET {Environment.Version}");
         if (RuntimeInformation.ProcessArchitecture != Architecture.X64 || !(Windows || OperatingSystem.IsLinux()))
             throw new PlatformNotSupportedException();
