@@ -6,4 +6,9 @@
         <AssemblyName>Puck.Pir</AssemblyName>
     </PropertyGroup>
 
+    <ItemGroup>
+        <!-- Layout rules (push blocks) and the fixed-point literal rule come from the one truth in Formats. -->
+        <ProjectReference Include="../Formats/Formats.csproj" />
+    </ItemGroup>
+
 </Project>

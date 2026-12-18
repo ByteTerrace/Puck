@@ -87,14 +87,19 @@ public static class Fixed {
     public static long RoundToInt(FixedType t, long a) => (long)RoundDiv(Check(t, a), One);
     public static long FloorToInt(FixedType t, long a) => Check(t, a) >> FractionBits;
 
+    /// <summary>
+    /// snorm16 to a fixed raw value by Vulkan's SNORM rule (value = max(v / 32767, -1)): RNE(v × 65536 / 32767), so
+    /// ±32767 is exactly ±1 and -32768 is -1 too.
+    /// </summary>
     public static long FromSnorm16(int v) {
-        if (v == short.MinValue) {
-            throw new Refusal("FIX05", "-32768 is not a snorm16 value; clamp the axis to -32767 when quantizing it");
-        }
         if (v < short.MinValue || v > short.MaxValue) {
             throw new ArgumentOutOfRangeException(nameof(v), "a snorm16 is 16 bits");
         }
-        return 2L * v;
+        if (v == short.MinValue) {
+            v = -short.MaxValue;
+        }
+        var n = (Int128)v * One;
+        return (long)(n < 0 ? -RoundDiv(-n, short.MaxValue) : RoundDiv(n, short.MaxValue));
     }
 
     /// <summary>A decimal literal (<c>-?[0-9]+(\.[0-9]+)?</c>) as the nearest raw value, ties to even (FIX03 if out of range).</summary>

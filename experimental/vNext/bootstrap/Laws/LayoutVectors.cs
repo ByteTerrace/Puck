@@ -35,7 +35,7 @@ public static partial class VectorFiles {
         yield return Accepted(D, "stick", Slice.StickLayout.Encode(), "std.input's Stick seat type: x, y snorm16 and buttons u16, 6 bytes", ReadLayout);
         yield return Accepted(D, "push-draw", Slice.Push.Encode(), "the draw pass's push block by the gpu rule: at vec2<f32> @0, size f32 @8, color vec4<f32> @16 (std430), 32 bytes", ReadLayout);
         yield return Accepted(D, "rich", Slice.Rich.Encode(), "a pool of 3 structs, a handle into it, a stream, an i16 array, a bool defaulting to true, a fixed defaulting to 0.5 renamed from 'velocity', and a retired key", ReadLayout);
-        yield return Accepted(D, "slice-shape-tagged", Slice.ShapeTagged.Encode(), "the shape block with numeric tags as keys (pos#1, vel#2): the other spelling of field identity", ReadLayout);
+        yield return Accepted(D, "slice-shape-renamed", Slice.ShapeRenamed.Encode(), "the shape block after 'position: vec2 = (0, 0) from pos': key position, was [pos] (form A's lineage)", ReadLayout);
         yield return Accepted(D, "slice-shape-spin", Slice.ShapeWithSpin.Encode(), "the layout edit: shape with spin: fixed added, 40 bytes", ReadLayout);
 
         // slice-shape: header 0..32, type 0 (fixed) 32..36, type 1 (vec2: kind, 3 zeros, u32 element at 40, u32 width) 36..48, type 2 (the struct) from 48.

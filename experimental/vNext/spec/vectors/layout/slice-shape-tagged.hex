@@ -1,8 +1,0 @@
-# the shape block with numeric tags as keys (pos#1, vel#2): the other spelling of field identity
-# 94 bytes; the comment after each line is the offset of its first byte
-50 55 43 4b 4c 41 59 01 01 00 00 00 20 00 00 00 # 0000
-08 00 00 00 03 00 00 00 02 00 00 00 00 00 00 00 # 0010
-0a 00 00 00 10 00 00 00 00 00 00 00 02 00 00 00 # 0020
-12 00 00 00 02 00 00 00 01 00 31 03 00 70 6f 73 # 0030
-01 00 00 00 00 00 00 00 00 00 01 00 32 03 00 76 # 0040
-65 6c 01 00 00 00 10 00 00 00 00 00 00 00       # 0050

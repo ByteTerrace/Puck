@@ -58,13 +58,13 @@ Vectors of fixed types (`vec2<fixed>`, `vec3<fixed32>`, ...) apply each operatio
 | integer `i` → `fixed32` | `S_31(i × 2^16)` |
 | `fixed` or `fixed32` → integer, `round` | `RNE(raw / 2^16)`, as `i64` (always in range for `fixed`) |
 | `fixed` or `fixed32` → integer, `floor` | `floor(raw / 2^16)`, as `i64` |
-| `snorm16` `v` → `fixed` or `fixed32` | `raw = 2v` (exact: `snorm16` is Q0.15, `value = v / 2^15`) |
+| `snorm16` `v` → `fixed` or `fixed32` | `RNE(v × 2^16 / 32767)`, with `-32768` read as `-32767`: Vulkan's SNORM rule (`value = max(v / 32767, -1)`, Vulkan 1.3 §3.9.2), so full deflection is exactly ±1 |
 | decimal literal `d` → `fixed` | `RNE(d × 2^16)` on the exact decimal; a result outside the raw range is refused (`FIX03`) |
 | decimal literal `d` → `fixed32` | the same, against `fixed32`'s range |
 | `fixed` → `f32` (presentation only) | the `f32` nearest `value`; not hashed, so not normative across machines |
 
-`snorm16` holds `[-32767, 32767]`; the pattern `-32768` is not a value (`FIX05`). Whoever quantizes a device axis
-(the `os` module, at the tick boundary) clamps `-32768` to `-32767`, so `+1` and `-1` are symmetric. The literal
+A device axis is quantized to `snorm16` by the `os` module at the tick boundary, clamped to `[-32767, 32767]` so that one
+value has one encoding in `TickInput`; form A's "stick components normalized to −1 through 1" are these values. The literal
 grammar is `-?[0-9]+(\.[0-9]+)?`; `0.004` is raw 262 (`262.144` rounds down) and `0.9` is raw 58982.
 
 ## 3. Integers
@@ -129,7 +129,6 @@ This is the PCG reference's `pcg32_srandom_r` with those two numbers, so a strea
 | `FIX02` | `division by zero: the divisor of {op} must be proved non-zero; guard it with 'if b != 0' or divide by a constant` |
 | `FIX03` | `literal {text} is outside {type}'s range ±{max}; write a smaller literal or use 'fixed'` |
 | `FIX04` | `clamp's lower bound {lo} is above its upper bound {hi}; swap the bounds` |
-| `FIX05` | `-32768 is not a snorm16 value; clamp the axis to -32767 when quantizing it` |
 | `FIX06` | `{op} on {type} overflows: the exact result {n} is outside [{min}, {max}]; prove the range, or write {op}.wrap or {op}.sat` |
 | `FIX07` | `{type} MIN / -1 overflows; prove the divisor is not -1 or the dividend is not MIN, or use div.sat` |
 | `FIX08` | `shift count {n} is outside [0, {w - 1}] for {type}; mask the count or prove its range` |
@@ -139,7 +138,7 @@ This is the PCG reference's `pcg32_srandom_r` with those two numbers, so a strea
 `spec/vectors/fixed/*.txt`, one law per file (`fixed/<case>`), every line a case (`spec/vectors/README.md` gives the
 line grammar). They cover: ties in both directions and both signs for `mul` and `div`; saturation of `add`, `sub`,
 `mul` and `div` at both ends; division by `±1 ulp` and of the extremes; `fixed32` saturation; every conversion,
-`snorm16` extremes included; literals (`0.004`, `0.9`, `0.006` and ties); integer plain, wrap and sat forms at every
+`snorm16`'s Vulkan rule at its extremes and midpoints; literals (`0.004`, `0.9`, `0.006` and ties); integer plain, wrap and sat forms at every
 width's edges, truncating `div` and `rem` of negative operands, shifts; the PCG32 reference sequence and the seed rule;
 and one refusal file per code. A second law (`fixed/rational-agrees`) checks the evaluator against an independent
 exact-rational implementation over 200,000 seeded random operand pairs.

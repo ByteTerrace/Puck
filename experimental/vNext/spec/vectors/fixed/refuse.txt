@@ -10,7 +10,6 @@ literal fixed 140737488355328 = refuse FIX03          # 2^47 × 2^16 = 2^63 is p
 literal fixed32 32768 = refuse FIX03
 literal fixed -140737488355328 = refuse FIX03
 clamp fixed 0 65536 -65536 = refuse FIX04
-snorm16 -32768 = refuse FIX05
 add i32 2147483647 1 = refuse FIX06                   # a plain add is a proved one: overflow is a compiler defect
 mul u8 16 16 = refuse FIX06
 sub u32 0 1 = refuse FIX06

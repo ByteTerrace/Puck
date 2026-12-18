@@ -24,7 +24,7 @@ All multi-byte values are little-endian. Scalars have their natural size and ali
 |---|---|---|
 | `bool` | 1 | `0` or `1` only |
 | `u8 i8` | 1 | |
-| `u16 i16 snorm16 f16` | 2 | `snorm16` is Q0.15, `[-32767, 32767]` (`spec/arithmetic.md`) |
+| `u16 i16 snorm16 f16` | 2 | `snorm16` is Vulkan's SNORM (`value = max(v / 32767, -1)`, `spec/arithmetic.md` §2) |
 | `u32 i32 fixed32 f32` | 4 | `fixed32` is Q16.16 |
 | `u64 i64 fixed` | 8 | `fixed` is Q48.16 |
 
@@ -110,16 +110,16 @@ every type used (`LAY04`).
 
 ## 5. Field identity and lineage
 
-A field's **key** is its identity: 1 to 64 characters of `[A-Za-z0-9_]`, unique among its siblings. Its **name** is what
-diagnostics, reports and debuggers show. The syntax test (`lang.md`) chooses the spelling; both fit this one record:
+**Names carry identity** (the syntax test chose form A, `design/syntax/form-a.md` at `67d9bfa523`). A field's **key**
+is its name in the source: 1 to 64 characters of `[A-Za-z0-9_]`, unique among its siblings. The descriptor also keeps a
+display **name**, which for source fields equals the key; the composer's own fields (the world block's `seat_pad`,
+`port_link`) carry the source's name there (`pad`, `link`).
 
-- **Names as identity:** the key is the name. A rename lists the old key in the field's `was` (`pos: vec2 = (0, 0) from
-  position` gives key `pos`, was `[position]`).
-- **Numeric tags as identity:** the key is the tag's decimal digits (`pos#1` gives key `1`, name `pos`). Renames change
-  only the name; `was` stays empty.
-
-A struct's `retired` lists keys removed in its lineage, which may never be used again. Within one struct the keys, every
-`was` entry and every retired key are pairwise distinct (`LAY06`), so no key is ever reused for a different field.
+A rename is written `level: fixed = 0 from height`: the field's key is `level` and its **`was`** list holds `height`.
+The lineage stays on later edits (form A: "keep that lineage on later edits"), so a migration from any predecessor
+that still says `height` finds it. A struct's **`retired`** list holds keys removed in its lineage, which may never be
+used again. Within one struct the keys, every `was` entry and every retired key are pairwise distinct (`LAY06`), so a
+key is never reused for a different field, even across versions a migration skips.
 
 A **field path** is the keys from the block's root joined by `/` (`body/vel`); array elements share their array's path.
 An instance is identified the same way by its key in the plan (`spec/plan.md` §3), with its own `was`.
@@ -231,6 +231,6 @@ interpolates across schemas.
 
 `spec/vectors/layout/`: the slice's `shape` block (`pos`, `vel`: 32 bytes), the slice's world block (`pad: Stick`), a
 `Stick` seat type, a push block by the `gpu` rule (`vec2<f32>`, `f32`, `vec4<f32>`: 32 bytes), a block with a pool, a
-handle and a stream, a tags-as-keys block, and refusals for every code above. `spec/vectors/state/`: the slice's arena at
+handle, a stream and a renamed field, and refusals for every code above. `spec/vectors/state/`: the slice's arena at
 genesis and after one tick with its state hash, an arena with two blocks, and a restore refusal for each §8 check.
 `spec/vectors/present/`: a slot's bytes.

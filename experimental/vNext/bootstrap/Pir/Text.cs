@@ -1,0 +1,246 @@
+using System.Globalization;
+using System.Text;
+using Puck.Formats;
+
+namespace Puck.Pir;
+
+/// <summary>Literal bits to and from text, by type (spec/pir.md §3).</summary>
+static class Literals {
+    public static string Print(PType t, ulong bits) => t.Kind switch {
+        Kind.Bool => bits != 0 ? "true" : "false",
+        Kind.I8 => ((sbyte)bits).ToString(CultureInfo.InvariantCulture),
+        Kind.I16 or Kind.Snorm16 => ((short)bits).ToString(CultureInfo.InvariantCulture),
+        Kind.I32 => ((int)bits).ToString(CultureInfo.InvariantCulture),
+        Kind.I64 => ((long)bits).ToString(CultureInfo.InvariantCulture),
+        Kind.U8 => ((byte)bits).ToString(CultureInfo.InvariantCulture),
+        Kind.U16 => ((ushort)bits).ToString(CultureInfo.InvariantCulture),
+        Kind.U32 => ((uint)bits).ToString(CultureInfo.InvariantCulture),
+        Kind.U64 => bits.ToString(CultureInfo.InvariantCulture),
+        Kind.Fixed => Formats.Fixed.Shortest(FixedType.Fixed, (long)bits),
+        Kind.Fixed32 => Formats.Fixed.Shortest(FixedType.Fixed32, (int)bits),
+        Kind.F32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
+        Kind.F16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
+        _ => throw new ArgumentException($"no literal of type {t}"),
+    };
+
+    static string Float(float f) => float.IsPositiveInfinity(f) ? "inf" : float.IsNegativeInfinity(f) ? "-inf"
+        : f.ToString("R", CultureInfo.InvariantCulture).Replace("E", "e", StringComparison.Ordinal);
+
+    /// <summary>The bits of a literal of type <paramref name="t"/>, or null if the text is not one.</summary>
+    public static ulong? Parse(PType t, string text) {
+        var inv = CultureInfo.InvariantCulture;
+        switch (t.Kind) {
+            case Kind.Bool:
+                return text == "true" ? 1 : text == "false" ? 0 : null;
+            case Kind.Fixed or Kind.Fixed32:
+                if (!Formats.Fixed.IsLiteral(text)) {
+                    return null;
+                }
+                var raw = Formats.Fixed.Literal(t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32, text);
+                return t.Kind == Kind.Fixed ? (ulong)raw : (uint)(int)raw;
+            case Kind.F32 or Kind.F16:
+                float f;
+                if (text == "inf") { f = float.PositiveInfinity; }
+                else if (text == "-inf") { f = float.NegativeInfinity; }
+                else if (!float.TryParse(text, NumberStyles.Float, inv, out f) || text.Contains("nan", StringComparison.OrdinalIgnoreCase)) { return null; }
+                return t.Kind == Kind.F32 ? (uint)BitConverter.SingleToInt32Bits(f) : BitConverter.HalfToUInt16Bits((Half)f);
+            default:
+                if (!Int128.TryParse(text, NumberStyles.AllowLeadingSign, inv, out var n)) {
+                    return null;
+                }
+                var (lo, hi) = t.Kind switch {
+                    Kind.I8 => (sbyte.MinValue, (Int128)sbyte.MaxValue), Kind.I16 or Kind.Snorm16 => (short.MinValue, short.MaxValue),
+                    Kind.I32 => (int.MinValue, int.MaxValue), Kind.I64 => (long.MinValue, long.MaxValue),
+                    Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => ((Int128)0, ulong.MaxValue),
+                    _ => (Int128.Zero, Int128.Zero),
+                };
+                if (n < lo || n > hi || t.Kind == Kind.Ptr) {
+                    return null;
+                }
+                var w = PType.Name(t.Kind) switch { "i8" or "u8" => 8, "i16" or "u16" or "snorm16" => 16, "i32" or "u32" => 32, _ => 64 };
+                return (ulong)(n & (((Int128)1 << w) - 1));
+        }
+    }
+}
+
+/// <summary>Prints a module in PIR's canonical text form (spec/pir.md §3): two spaces per region, no comments.</summary>
+public static class Printer {
+    public static string Print(Module m) {
+        var sb = new StringBuilder();
+        sb.Append("module ").Append(m.Name).Append('\n');
+        foreach (var p in m.PushBlocks) {
+            sb.Append('\n').Append("push ").Append(p.Name).Append(" size ").Append(p.Size).Append(" {\n");
+            foreach (var x in p.Members) {
+                sb.Append("  ").Append(x.Offset).Append(' ').Append(x.Name).Append(": ").Append(x.Type).Append('\n');
+            }
+            sb.Append("}\n");
+        }
+        foreach (var f in m.Functions) {
+            sb.Append('\n');
+            Function(sb, f);
+        }
+        return sb.ToString();
+    }
+
+    static void Function(StringBuilder sb, Function f) {
+        sb.Append("fn @").Append(f.Name).Append('(');
+        for (var i = 0; i < f.Params.Count; i++) {
+            if (i > 0) {
+                sb.Append(", ");
+            }
+            sb.Append(f.Params[i]).Append(": ").Append(f.Params[i].Type);
+            if (f.ParamBindings[i] is { } b) {
+                sb.Append(' ').Append(b);
+            }
+        }
+        sb.Append(") -> (");
+        for (var i = 0; i < f.Results.Count; i++) {
+            if (i > 0) {
+                sb.Append(", ");
+            }
+            sb.Append(f.Results[i]);
+            if (f.ResultBindings[i] is { } b) {
+                sb.Append(' ').Append(b);
+            }
+        }
+        sb.Append(") effect ").Append(f.Effect.ToString().ToLowerInvariant());
+        if (f.Stage != Stage.None) {
+            sb.Append(" stage ").Append(f.Stage.ToString().ToLowerInvariant());
+            if (f.Stage == Stage.Compute) {
+                sb.Append(" local(").Append(string.Join(", ", f.LocalSize)).Append(')');
+            }
+        }
+        if (f.Push is { } push) {
+            sb.Append(" push ").Append(push);
+        }
+        sb.Append(" {\n");
+        Body(sb, f.Body.Body, 1);
+        sb.Append("}\n");
+    }
+
+    static void Body(StringBuilder sb, Seq<Instr> body, int depth) {
+        foreach (var i in body) {
+            Instr(sb, i, depth);
+        }
+    }
+
+    static string Names(IEnumerable<Value> vs) => string.Join(", ", vs);
+    static string Lower(Enum e) => e.ToString().ToLowerInvariant();
+
+    static void Instr(StringBuilder sb, Instr instr, int depth) {
+        var pad = new string(' ', 2 * depth);
+        sb.Append(pad);
+        switch (instr) {
+            case Const c:
+                sb.Append(c.Result).Append(" = const ").Append(c.Result.Type).Append(' ');
+                var el = c.Result.Type.Element;
+                sb.Append(c.Lanes.Count == 1 ? Literals.Print(el, c.Lanes[0]) : "(" + string.Join(", ", c.Lanes.Select(l => Literals.Print(el, l))) + ")");
+                break;
+            case Binary b:
+                sb.Append(b.Result).Append(" = ").Append(Lower(b.Op)).Append(b.Mode == Mode.Proved ? "" : "." + Lower(b.Mode)).Append(' ').Append(b.A).Append(", ").Append(b.B);
+                break;
+            case Unary u:
+                sb.Append(u.Result).Append(" = ").Append(Lower(u.Op)).Append(' ').Append(u.A);
+                break;
+            case Compare c:
+                sb.Append(c.Result).Append(" = ").Append(Lower(c.Op)).Append(' ').Append(c.A).Append(", ").Append(c.B);
+                break;
+            case Select s:
+                sb.Append(s.Result).Append(" = select ").Append(s.Cond).Append(", ").Append(s.A).Append(", ").Append(s.B);
+                break;
+            case Clamp c:
+                sb.Append(c.Result).Append(" = clamp ").Append(c.X).Append(", ").Append(c.Lo).Append(", ").Append(c.Hi);
+                break;
+            case Conversion c:
+                sb.Append(c.Result).Append(" = ").Append(Lower(c.Op)).Append(' ').Append(c.Result.Type).Append(", ").Append(c.A);
+                break;
+            case Construct c:
+                sb.Append(c.Result).Append(" = vec ").Append(c.Result.Type).Append(", ").Append(Names(c.Parts));
+                break;
+            case Extract e:
+                sb.Append(e.Result).Append(" = extract ").Append(e.Vector).Append(", ").Append(e.Lane);
+                break;
+            case Insert x:
+                sb.Append(x.Result).Append(" = insert ").Append(x.Vector).Append(", ").Append(x.Lane).Append(", ").Append(x.Part);
+                break;
+            case Load l:
+                sb.Append(l.Result).Append(" = load ").Append(l.Result.Type).Append(", ").Append(l.Address).Append(" + ").Append(l.Offset);
+                break;
+            case Store s:
+                sb.Append("store ").Append(s.Stored).Append(", ").Append(s.Address).Append(" + ").Append(s.Offset);
+                break;
+            case Offset o:
+                sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes);
+                break;
+            case PushLoad p:
+                sb.Append(p.Result).Append(" = push ").Append(p.Block).Append('.').Append(p.Member).Append(" : ").Append(p.Result.Type);
+                break;
+            case Call c:
+                if (c.Results.Count > 0) {
+                    sb.Append(Names(c.Results)).Append(" = ");
+                }
+                sb.Append("call @").Append(c.Callee).Append('(').Append(Names(c.Args)).Append(')');
+                if (c.Results.Count > 0) {
+                    sb.Append(" -> (").Append(string.Join(", ", c.Results.Select(r => r.Type))).Append(')');
+                }
+                break;
+            case If i:
+                if (i.Results.Count > 0) {
+                    sb.Append(Names(i.Results)).Append(" = ");
+                }
+                sb.Append("if ").Append(i.Cond);
+                if (i.Results.Count > 0) {
+                    sb.Append(" -> (").Append(string.Join(", ", i.Results.Select(r => r.Type))).Append(')');
+                }
+                sb.Append(" {\n");
+                Body(sb, i.Then.Body, depth + 1);
+                sb.Append(pad).Append('}');
+                if (i.Else is { } otherwise) {
+                    sb.Append(" else {\n");
+                    Body(sb, otherwise.Body, depth + 1);
+                    sb.Append(pad).Append('}');
+                }
+                break;
+            case Loop l:
+                if (l.Results.Count > 0) {
+                    sb.Append(Names(l.Results)).Append(" = ");
+                }
+                sb.Append("loop ");
+                var carried = l.Body.Params.Skip(l.Index ? 1 : 0).ToList();
+                if (l.Index) {
+                    sb.Append(l.Body.Params[0]).Append(' ');
+                }
+                sb.Append("bound ").Append(l.Bound);
+                if (carried.Count > 0) {
+                    sb.Append(" carry(").Append(string.Join(", ", carried.Select((c, k) => $"{c}: {c.Type} = {l.Inits[k]}"))).Append(')');
+                    sb.Append(" -> (").Append(string.Join(", ", l.Results.Select(r => r.Type))).Append(')');
+                }
+                sb.Append(" {\n");
+                Body(sb, l.Body.Body, depth + 1);
+                sb.Append(pad).Append('}');
+                break;
+            case Yield y:
+                sb.Append("yield");
+                if (y.Values.Count > 0) {
+                    sb.Append(' ').Append(Names(y.Values));
+                }
+                break;
+            case Next n:
+                sb.Append("next");
+                if (n.Values.Count > 0) {
+                    sb.Append(' ').Append(Names(n.Values));
+                }
+                if (n.While is { } w) {
+                    sb.Append(" while ").Append(w);
+                }
+                break;
+            case Return r:
+                sb.Append("return");
+                if (r.Values.Count > 0) {
+                    sb.Append(' ').Append(Names(r.Values));
+                }
+                break;
+        }
+        sb.Append('\n');
+    }
+}

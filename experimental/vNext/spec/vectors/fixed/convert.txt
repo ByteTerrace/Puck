@@ -4,7 +4,7 @@
 #   to-fixed <raw fixed32>           fixed32 → fixed, exact
 #   round <type> <raw>               → i64, RNE
 #   floor <type> <raw>               → i64, floor
-#   snorm16 <v>                      snorm16 → fixed raw (2v)
+#   snorm16 <v>                      snorm16 → fixed raw: RNE(v × 65536 / 32767), Vulkan's SNORM rule
 #   literal <type> <decimal>         decimal literal → raw, RNE
 from-int fixed 1 = 65536
 from-int fixed -1 = -65536
@@ -28,10 +28,14 @@ floor fixed -1 = -1                           # -1 ulp floors to -1
 floor fixed 65535 = 0
 floor fixed -65536 = -1
 floor fixed -9223372036854775807 = -140737488355328
-snorm16 32767 = 65534                         # full stick: 32767 / 32768 exactly
-snorm16 -32767 = -65534
+snorm16 32767 = 65536                         # full stick is exactly 1
+snorm16 -32767 = -65536
+snorm16 -32768 = -65536                       # Vulkan: max(v / 32767, -1)
 snorm16 0 = 0
-snorm16 1 = 2
+snorm16 1 = 2                                 # 65536 / 32767 = 2.00006 → 2
+snorm16 16384 = 32769                         # 1073741824 / 32767 = 32769.00003 → 32769
+snorm16 -16384 = -32769                       # rounding is symmetric
+snorm16 16383 = 32767                         # 1073676288 / 32767 = 32767.0000 (exact: 32767 × 32767 = 1073676289 - 1) → 32767
 literal fixed 0.004 = 262                     # 262.144 → 262 (the slice's accel)
 literal fixed 0.006 = 393                     # 393.216 → 393 (the constant edit)
 literal fixed 0.9 = 58982                     # 58982.4 → 58982 (the slice's drag)

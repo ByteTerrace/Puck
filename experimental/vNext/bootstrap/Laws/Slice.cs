@@ -67,16 +67,16 @@ public static class Slice {
         return new LayoutDescriptor(LayoutRule.State, root, image);
     }
 
-    /// <summary>The slice's shape block keyed by numeric tags (pos#1, vel#2): the other spelling of identity.</summary>
-    public static LayoutDescriptor ShapeTagged { get; } = new(LayoutRule.State, new StructType(
-        new Field("1", "pos", new VecType(Scalar.Fixed, 2), Seq<string>.Empty),
-        new Field("2", "vel", new VecType(Scalar.Fixed, 2), Seq<string>.Empty)));
+    /// <summary>The rename edit, form A's 'position: vec2 = (0, 0) from pos'.</summary>
+    public static LayoutDescriptor ShapeRenamed { get; } = new(LayoutRule.State, new StructType(
+        new Field("position", "position", new VecType(Scalar.Fixed, 2), new Seq<string>(["pos"])),
+        new Field("vel", new VecType(Scalar.Fixed, 2))));
 
     /// <summary>Every layout the slice's vectors name, by hash.</summary>
     public static LayoutDescriptor Layout(Digest hash) =>
         Layouts.TryGetValue(hash, out var d) ? d : throw new KeyNotFoundException($"no slice layout {hash}");
 
-    static readonly Dictionary<Digest, LayoutDescriptor> Layouts = new[] { StickLayout, Shape, WorldBlock, Push, ShapeWithSpin, ShapeIntPos, Rich, ShapeTagged }
+    static readonly Dictionary<Digest, LayoutDescriptor> Layouts = new[] { StickLayout, Shape, WorldBlock, Push, ShapeWithSpin, ShapeIntPos, Rich, ShapeRenamed }
         .ToDictionary(d => d.Hash);
 
     /// <summary>Stand-in product names for what P1 and P2 will compile (a real image or SPIR-V replaces each).</summary>
