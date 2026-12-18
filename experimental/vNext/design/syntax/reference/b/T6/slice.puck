@@ -1,0 +1,33 @@
+module Mover#1 {
+  command stick#1: Stick
+  state east#1: fx = 0fx
+  state y#2: fx = 0fx
+  state travel#3: fx32 = 0.25fx32
+  const step#1 = 0.04fx
+  tick move#1 prev(east, y, travel) read(stick) write(east, y, travel) {
+    east = clamp(prev.east + axis(stick).x * step, -0.8fx, 0.8fx)
+    y = clamp(prev.y + axis(stick).y * step, -0.8fx, 0.8fx)
+    travel = narrow(wide(prev.travel) + axis(stick).x * step)
+  }
+  view point#1 read(east, y) = float2(east, y)
+  pass paint#1 raster(vertices=3, samples=1)
+    read(point) write(surface.clear(0f, 0f, 0f, 1f)) {
+    push { at#1: f32x2 = point, ink#2: f32x4 = (1f, 0.5f, 0f, 1f) }
+    vertex(i) { return clip(corner(i) + at, 0f, 1f) }
+    fragment() = ink
+  }
+}
+
+world Player#2 {
+  rate 60
+  seat pad#1: Stick
+  export intent#1: Stick = pad
+  budget { cpu 64KiB gpu 1MiB }
+}
+world Zone#1 {
+  rate 60
+  import visitor#1: Stick from Player.intent
+  use Mover as dot#1
+  bind visitor -> dot.stick
+  budget { cpu 64KiB gpu 1MiB }
+}
