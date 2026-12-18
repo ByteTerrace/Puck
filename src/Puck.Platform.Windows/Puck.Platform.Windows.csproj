@@ -3,6 +3,7 @@
         <EmitCompilerGeneratedFiles>true</EmitCompilerGeneratedFiles>
         <IsAotCompatible>false</IsAotCompatible>
         <PuckKind>Production</PuckKind>
+        <PuckOperatingSystem>windows</PuckOperatingSystem>
         <PuckLayer>Shared substrate</PuckLayer>
         <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>

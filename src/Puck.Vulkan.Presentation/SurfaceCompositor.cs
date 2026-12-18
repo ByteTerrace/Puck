@@ -194,7 +194,10 @@ public sealed class SurfaceCompositor : IDisposable {
         // description in its format, compatible with the swapchain's own render pass (VulkanGpuRenderPass.PresentRequestOf).
         // A lease on the new key is taken before the old one is released, so a recreation that keeps the format keeps the
         // pipeline; the pool holds exactly one source image, one sampler and one block per ring set, the pass group's three
-        // bindings.
+        // bindings. The encode is waited for here, on this thread where no worker has started it: nothing reaches the window
+        // without it, and the window's first frame is its wait screen (Puck.Launcher.HostWaitScreen), which must not queue
+        // behind the pipelines and bakes a first start fills the pool with. A recreation that keeps the format joins the
+        // built pipeline and waits for nothing.
         var output = m_renderer.Swapchain.Output;
         var previousLease = m_encodeLease;
         var key = SurfaceEncoder.Key(
@@ -207,12 +210,13 @@ public sealed class SurfaceCompositor : IDisposable {
             key: key
         );
         previousLease?.Release();
+        _ = m_encodeLease.Wait(cancellationToken: CancellationToken.None);
         m_encodePipelineId = AssetContentHash.Compute(content: key.Secondary.Span);
         m_encodeReady = false;
     }
     // Builds the encode's block, pool, sets and draw commands for the presentation resources once the encode's pipeline
-    // has built, which the pool builds on the thread pool: a present never waits for it, and until it lands there is
-    // nothing to encode with.
+    // has built: a recreation waits for it (OnPresentationResourcesRecreated), and a build that failed there is polled
+    // again here, until it lands there is nothing to encode with.
     private bool EnsureEncode() {
         if (m_encodeReady) {
             return true;

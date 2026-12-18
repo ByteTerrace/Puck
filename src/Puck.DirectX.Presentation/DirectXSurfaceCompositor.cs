@@ -260,8 +260,8 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
         AcquireEncodePipeline(deviceContext: deviceContext);
         CreateCommandInfrastructure(device: device);
     }
-    // Builds the encode's sets and each slot's draw command once its pipeline has built, which the pool builds on the
-    // thread pool: a present never waits for it, and until it lands there is nothing to encode with.
+    // Builds the encode's sets and each slot's draw command once its pipeline has built: its acquisition waits for it
+    // (AcquireEncodePipeline), and until it lands there is nothing to encode with.
     private bool EnsureEncode(DirectXDeviceContext deviceContext) {
         if (m_encodeDrawCommands[0] is not null) {
             return true;
@@ -998,7 +998,9 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
     }
     // Takes the display encode from the device's pass pipelines, for a render pass of one color attachment in the swap
     // chain's format; its vertex stage draws the fullscreen triangle from SV_VertexID, so the pipeline reads no vertex
-    // input. The pool builds it, and the first present after it lands takes it (EnsureEncode).
+    // input. It is waited for here, on this thread where no worker has started it: nothing reaches the window without it,
+    // and the window's first frame is its wait screen (Puck.Launcher.HostWaitScreen), which must not queue behind the
+    // pipelines and bakes a first start fills the pool with. The first present after it takes it (EnsureEncode).
     private void AcquireEncodePipeline(DirectXDeviceContext deviceContext) {
         m_encodeLease = m_pipelines.Acquire(
             device: deviceContext,
@@ -1012,6 +1014,7 @@ public sealed unsafe class DirectXSurfaceCompositor : IDisposable {
                 )])
             )
         );
+        _ = m_encodeLease.Wait(cancellationToken: CancellationToken.None);
     }
     // Creates the encode group's pool as a range of the device's shader-visible heaps, admitted first like every other
     // owner's so a heap that cannot hold it refuses it by name, and allocates a set per ring slot, whose sampler and block

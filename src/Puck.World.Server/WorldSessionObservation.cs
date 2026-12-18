@@ -91,11 +91,23 @@ public sealed class WorldSessionObservation : IDisposable {
             tick: tick
         ));
         if (((previous?.SharesAuthority ?? !shares) != shares) || ((previous?.SharesContent ?? !content) != content)) {
-            m_server.Output.Narrate(channel: "world.session", text: (shares
-                ? $"[world.session: {Session.Describe()} is handed its world's whole scene; a window may draw it from that world's residency]"
-                : (content
-                    ? $"[world.session: {Session.Describe()} is handed its world's whole scene but the placements its disclosure varies ({WhyNotWhole()}); a window draws it from that world's residency with those placements as its session is dealt them]"
-                    : $"[world.session: {Session.Describe()} is handed less than its world's whole scene ({WhyNotWhole()}); a window draws it from the residency of the sessions handed scene {identity.Hex[..12]}]")));
+            // Every session of a world settles alike (each of a card room's stations), so the first of each standing
+            // prints in full and the rest are counted.
+            var standing = (shares ? "whole" : (content ? "placements" : "less"));
+
+            m_server.Output.NarrateFolded(
+                alike: (shares
+                    ? "sessions are handed their world's whole scene"
+                    : (content ? "sessions are handed their world's whole scene but the placements their disclosure varies" : "sessions are handed less than their world's whole scene")),
+                channel: "world.session",
+                kind: $"world.session:{standing}",
+                subject: Session.Describe(),
+                text: (shares
+                    ? $"[world.session: {Session.Describe()} is handed its world's whole scene; a window may draw it from that world's residency]"
+                    : (content
+                        ? $"[world.session: {Session.Describe()} is handed its world's whole scene but the placements its disclosure varies ({WhyNotWhole()}); a window draws it from that world's residency with those placements as its session is dealt them]"
+                        : $"[world.session: {Session.Describe()} is handed less than its world's whole scene ({WhyNotWhole()}); a window draws it from the residency of the sessions handed scene {identity.Hex[..12]}]"))
+            );
         }
     }
     // Ends the stream's proof: it stops observing, so nothing it was handed may be shared from now.

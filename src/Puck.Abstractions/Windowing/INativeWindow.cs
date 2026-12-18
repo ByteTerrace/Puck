@@ -46,5 +46,7 @@ public interface INativeWindow : IDisposable {
     /// <summary>Makes the window visible. On Win32 this is also where the best-effort
     /// <see cref="NativeWindowOptions.StartFullscreen"/> and <see cref="NativeWindowOptions.HideMouseCursor"/>
     /// preferences are applied.</summary>
-    void Show();
+    /// <param name="opening">Optional RGBA8 pixels for systems that expose the client before the swap chain's
+    /// first present. The window consumes them during this call.</param>
+    void Show(Puck.Abstractions.Presentation.Surface opening = default);
 }

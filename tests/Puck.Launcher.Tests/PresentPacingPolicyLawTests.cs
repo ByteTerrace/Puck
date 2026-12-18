@@ -121,6 +121,46 @@ public sealed class PresentPacingPolicyLawTests {
         _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => PresentPacingPolicy.Resolve(requestedHertz: double.NaN, timing: FixedSixty));
     }
 
+    // The Deck's release 2 in Desktop Mode paced 60 Hz with the steamdeck profile applied; a desktop that reports its
+    // panel's 90 Hz would have held the views to 9.5 ms. Automatic pacing holds the device's 45 Hz bar on whole refreshes instead.
+    [Theory]
+    [InlineData(45.0, 1U, 45.0)]     // Gamescope's 45 Hz panel
+    [InlineData(90.0, 2U, 45.0)]     // the OLED panel at 90 Hz in Desktop Mode
+    [InlineData(60.0, 1U, 60.0)]     // the LCD panel at 60 Hz: no whole number of refreshes gives 45, so every one
+    [InlineData(40.0, 1U, 40.0)]     // a display slower than the bar paces at its own rate
+    [InlineData(144.0, 3U, 48.0)]    // a 144 Hz desktop under the same bar
+    [InlineData(59.94, 1U, 59.94)]
+    public void AutomaticPacingHoldsTheDeviceFrameBarOnWholeRefreshes(double signal, uint refreshes, double target) {
+        var timing = new DisplayTimingSnapshot(Signal: new DisplaySignalTiming(hertz: signal), VariableRefresh: VariableRefreshCapabilities.Unsupported);
+        var decision = PresentPacingPolicy.Resolve(deviceHertz: 45.0, requestedHertz: 0.0, timing: timing);
+
+        Assert.Equal(expected: new PresentPacingDecision(Basis: PresentPacingBasis.DeviceFrameBar, RefreshesPerPresent: refreshes, TargetHertz: target, TimerBoundsSwapChain: false), actual: decision);
+        Assert.Equal(expected: signal, actual: PresentPacingPolicy.GridHertz(decision: decision, timing: timing));
+    }
+
+    [Fact]
+    public void TheDeviceBarYieldsToAnExplicitTargetAndHoldsWhereTheSignalIsUnknown() {
+        // An unknown signal paces the bar by the timer, not the fabricated 60 Hz fallback.
+        Assert.Equal(
+            actual: PresentPacingPolicy.Resolve(deviceHertz: 45.0, requestedHertz: 0.0, timing: DisplayTimingSnapshot.Unknown),
+            expected: new PresentPacingDecision(Basis: PresentPacingBasis.DeviceFrameBar, RefreshesPerPresent: 0U, TargetHertz: 45.0, TimerBoundsSwapChain: false)
+        );
+        // A 60 Hz bar on a 120 Hz panel presents every second refresh; inside a variable-refresh range it is the bar.
+        Assert.Equal(
+            actual: PresentPacingPolicy.Resolve(deviceHertz: 60.0, requestedHertz: 0.0, timing: new DisplayTimingSnapshot(Signal: new DisplaySignalTiming(hertz: 120.0), VariableRefresh: VariableRefreshCapabilities.Unsupported)),
+            expected: new PresentPacingDecision(Basis: PresentPacingBasis.DeviceFrameBar, RefreshesPerPresent: 2U, TargetHertz: 60.0, TimerBoundsSwapChain: false)
+        );
+        Assert.Equal(
+            actual: PresentPacingPolicy.Resolve(deviceHertz: 60.0, requestedHertz: 0.0, timing: VariableSixty),
+            expected: new PresentPacingDecision(Basis: PresentPacingBasis.DeviceFrameBar, RefreshesPerPresent: 1U, TargetHertz: 60.0, TimerBoundsSwapChain: true)
+        );
+        Assert.Equal(
+            actual: PresentPacingPolicy.Resolve(deviceHertz: 45.0, requestedHertz: 30.0, timing: FixedSixty),
+            expected: PresentPacingPolicy.Resolve(requestedHertz: 30.0, timing: FixedSixty)
+        );
+        _ = Assert.Throws<ArgumentOutOfRangeException>(testCode: () => PresentPacingPolicy.Resolve(deviceHertz: double.PositiveInfinity, requestedHertz: 0.0, timing: FixedSixty));
+    }
+
     // Frames land on whole refreshes of a fixed signal, and whenever they arrive on a verified variable-refresh display
     // or one whose signal is unknown.
     [Fact]

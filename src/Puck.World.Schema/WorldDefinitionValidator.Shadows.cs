@@ -37,8 +37,8 @@ public static partial class WorldDefinitionValidator {
             if (string.IsNullOrWhiteSpace(value: profile.Name) || !names.Add(item: profile.Name)) {
                 errors.Add(item: $"{path}: a device profile needs a name no other profile in the world carries.");
             }
-            if (string.IsNullOrWhiteSpace(value: profile.Match)) {
-                errors.Add(item: $"{path}.match must name text the adapter's name contains.");
+            if ((profile.Match is not { Count: > 0 }) || profile.Match.Any(predicate: string.IsNullOrWhiteSpace)) {
+                errors.Add(item: $"{path}.match needs one or more nonblank adapter name fragments.");
             }
             if (profile.Table is { } table) {
                 ValidatePreset(preset: table, path: $"{path}.table", errors: errors);

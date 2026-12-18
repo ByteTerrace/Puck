@@ -24,6 +24,25 @@ internal static partial class Xcb {
         public uint Sequence;
     }
 
+    [StructLayout(LayoutKind.Sequential)]
+    public struct GetPropertyCookie {
+        public uint Sequence;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    public struct QueryExtensionCookie {
+        public uint Sequence;
+    }
+
+    [LibraryImport("libxcb.so.1")]
+    public static partial QueryExtensionCookie xcb_query_extension(nint connection, ushort nameLength, [In] byte[] name);
+    [LibraryImport("libxcb.so.1")]
+    public static partial nint xcb_query_extension_reply(nint connection, QueryExtensionCookie cookie, nint error);
+
+    [LibraryImport("libxcb.so.1")]
+    public static partial GetPropertyCookie xcb_get_property(nint connection, byte delete, uint window, uint property, uint type, uint offset, uint length);
+    [LibraryImport("libxcb.so.1")]
+    public static partial nint xcb_get_property_reply(nint connection, GetPropertyCookie cookie, nint error);
     [LibraryImport("libxcb.so.1")]
     public static partial nint xcb_connect(nint displayName, out int screenNumber);
     [LibraryImport("libxcb.so.1")]
@@ -54,6 +73,19 @@ internal static partial class Xcb {
     );
     [LibraryImport("libxcb.so.1")]
     public static partial VoidCookie xcb_map_window(nint connection, uint windowId);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_create_pixmap(nint connection, byte depth, uint id, uint drawable, ushort width, ushort height);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_create_gc(nint connection, uint id, uint drawable, uint mask, nint values);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_put_image(nint connection, byte format, uint drawable, uint gc, ushort width, ushort height,
+        short x, short y, byte leftPad, byte depth, uint length, [In] uint[] pixels);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_change_window_attributes(nint connection, uint window, uint mask, in uint value);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_free_gc(nint connection, uint gc);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_free_pixmap(nint connection, uint pixmap);
     [LibraryImport("libxcb.so.1")]
     public static partial VoidCookie xcb_destroy_window(nint connection, uint windowId);
     [LibraryImport("libxcb.so.1")]

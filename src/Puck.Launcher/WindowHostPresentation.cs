@@ -32,6 +32,7 @@ public sealed class WindowHostPresentation {
     private readonly TerminalControl m_terminal;
     private readonly TimeProvider m_time;
     private readonly HostFrameTimeline m_timeline;
+    private readonly HostWaitScreen m_waitScreen;
     private readonly INativeWindowFactory m_windowFactory;
     private readonly HostWindowPlacement m_windowPlacement;
     // Whether a produced surface asked to replace what the display shows (Surface.ReplacesShown) and no presenter has yet
@@ -60,11 +61,13 @@ public sealed class WindowHostPresentation {
         IEnumerable<GpuCreationFaults> faults,
         IEnumerable<GpuFrameCapture> gpuCaptures,
         TimeProvider time,
-        HostFrameTimeline timeline
+        HostFrameTimeline timeline,
+        HostWaitScreen waitScreen
     ) {
         ArgumentNullException.ThrowIfNull(applicationLifetime);
         ArgumentNullException.ThrowIfNull(time);
         ArgumentNullException.ThrowIfNull(timeline);
+        ArgumentNullException.ThrowIfNull(waitScreen);
         ArgumentNullException.ThrowIfNull(bufferedOutput);
         ArgumentNullException.ThrowIfNull(captureControllers);
         ArgumentNullException.ThrowIfNull(externalClocks);
@@ -115,6 +118,7 @@ public sealed class WindowHostPresentation {
         m_rootHostContext = rootHostContext;
         m_time = time;
         m_timeline = timeline;
+        m_waitScreen = waitScreen;
         m_simulation = LauncherHostLoop.SingleOrDefault(
             items: simulations,
             name: nameof(IFixedStepSimulation),
@@ -156,20 +160,25 @@ public sealed class WindowHostPresentation {
     // present waits for when the swap chain paces the loop (zero when the timer does), whether the timer also paces
     // an iteration whose swap chain already had room, and the grid presented frames land on (zero for none).
     private (long Period, int Hertz, uint Refreshes, bool TimerBoundsSwapChain, double GridHertz) ResolveRenderPeriod(DisplayTimingSnapshot displayTiming, long frequency, double requestedHertz, bool unbounded) {
+        // Automatic pacing holds the frame bar of the device profile the process runs under, where one applies.
+        var deviceHertz = (m_presentPacing.DeviceBar?.Hertz ?? 0d);
         var decision = PresentPacingPolicy.Resolve(
+            deviceHertz: deviceHertz,
             requestedHertz: requestedHertz,
             timing: displayTiming,
             unbounded: unbounded
         );
         var grid = PresentPacingPolicy.GridHertz(decision: decision, timing: displayTiming);
         // A throughput run removes the wait. Keep the display's ordinary budget for lighting and render scale.
-        var budget = (unbounded
-            ? PresentPacingPolicy.Resolve(requestedHertz: requestedHertz, timing: displayTiming).TargetHertz
-            : decision.TargetHertz);
+        var paced = (unbounded
+            ? PresentPacingPolicy.Resolve(deviceHertz: deviceHertz, requestedHertz: requestedHertz, timing: displayTiming)
+            : decision);
+        var budget = paced.TargetHertz;
 
+        m_presentPacing.Publish(reading: new PresentPacingReading(Decision: paced, Timing: displayTiming));
         if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
             m_logger.LogInformation(
-                "Display pacing: signal {Signal}; VRR {Support}, range {Range}, source {Source}; target {Target:0.###} Hz ({Basis}); swap chain refreshes per present {Refreshes} (0 paces by timer); timer bounds the swap chain {TimerBounds}; rated updates hold by {Grid}.",
+                "Display pacing: signal {Signal}; VRR {Support}, range {Range}, source {Source}; device frame bar {Device}; target {Target:0.###} Hz ({Basis}); swap chain refreshes per present {Refreshes} (0 paces by timer); timer bounds the swap chain {TimerBounds}; rated updates hold by {Grid}.",
                 (displayTiming.Signal.IsKnown
                 ? $"{displayTiming.Signal.Hertz:0.###} Hz"
                 : "unknown"),
@@ -180,6 +189,7 @@ public sealed class WindowHostPresentation {
                     : "mode-max")} Hz"
                 : "unknown"),
                 displayTiming.VariableRefresh.Source,
+                ((m_presentPacing.DeviceBar is { } bar) ? $"{bar.Hertz:0.###} Hz ({bar.Profile})" : "none"),
                 decision.TargetHertz,
                 decision.Basis,
                 decision.RefreshesPerPresent,
@@ -235,30 +245,61 @@ public sealed class WindowHostPresentation {
                 activated = true;
                 Puck.Abstractions.ProcessClock.Mark(name: "presenter");
 
-                if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
-                    m_logger.LogInformation(
-                        "Opened native window \"{Title}\" ({Width}x{Height}); hosting the primary engine.",
-                        window.Title,
-                        window.Width,
-                        window.Height
-                    );
-                }
-
                 // The extent the frame is composed at: the window's client area, or while the window has none (minimized,
-                // where WM_SIZE reports 0x0) the last one it had, so a World nobody can see still renders (see the frame
+                // where WM_SIZE reports 0x0) the last one it had, for occasional offscreen frames (see the frame
                 // body below). Read before Show, which a launch that starts minimized makes 0x0 at once.
                 var renderWidth = window.Width;
                 var renderHeight = window.Height;
 
-                window.Show();
+                var openedAt = m_time.GetTimestamp();
+
+                // Mapping can expose a client before its swap chain's first present. Supply the same pixels
+                // for the native background, then present them normally at the final client size.
+                var opening = m_waitScreen.Open(height: renderHeight, openedAt: openedAt, root: m_root, width: renderWidth);
+                window.Show(opening: opening);
                 // Console lines drain on this thread, so a placement verb reaches the window through this door and its
                 // resize arrives in window.Width/Height below exactly as a drag of the window's edge does.
                 m_windowPlacement.Attach(window: window);
+                // The window's first frame is the wait screen, before the root produces one, which on a first start waits
+                // for its pipelines and shapes; a device lost meanwhile is found and recovered by the first frame below.
+                bool CanPresent() => (window.IsOpen && window.IsVisible && (window.Width > 0) && (window.Height > 0));
+
+                var opened = false;
+                void PresentOpening() {
+                    if (opened || !CanPresent()) { return; }
+                    opened = true;
+                    if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
+                        m_logger.LogInformation(
+                            "Opened native window \"{Title}\" ({Width}x{Height}); hosting the primary engine.",
+                            window.Title,
+                            window.Width,
+                            window.Height
+                        );
+                    }
+                    try {
+                        m_presenter.BeginFrame(height: window.Height, width: window.Width);
+                        var first = ((opening.Width == window.Width) && (opening.Height == window.Height))
+                            ? opening
+                            : m_waitScreen.Open(height: window.Height, openedAt: openedAt, root: m_root, width: window.Width);
+
+                        if (m_presenter.Present(surface: first)) { m_waitScreen.Presented(surface: first); }
+                    } catch (DeviceLostException) {
+                    } finally {
+                        opening = default;
+                    }
+                }
+
+                PresentOpening();
 
                 var frequency = m_time.TimestampFrequency;
+                var nextHiddenFrame = 0L;
+                var skippedSteps = 0UL;
+                var skippedTicks = 0UL;
                 // Display-aware presentation pacing. Active signal timing and explicit VRR capabilities are independent
                 // facts. Refresh the signal and range when the window reports a display or topology change.
-                var displayTimingInfo = (window as IDisplayTimingInfo);
+                // The window knows its monitor's signal on Windows; under Gamescope only the presenter's presentation
+                // engine knows the panel's (DisplayTimingSources).
+                var displayTimingInfo = DisplayTimingSources.Of(presenter: m_presenter, window: window);
                 var displayTiming = (displayTimingInfo?.QueryDisplayTiming() ?? DisplayTimingSnapshot.Unknown);
                 var displayConfigurationVersion = (displayTimingInfo?.DisplayConfigurationVersion ?? 0UL);
                 const int DisplayTimingRetryLimit = 8;
@@ -346,6 +387,7 @@ public sealed class WindowHostPresentation {
                         // A pending step can keep this iteration from reaching produce.
                         presented = false;
                         window.PollEvents();
+                        if (!opened) { PresentOpening(); }
 
                         // PollEvents may have processed a display change. Immediately discard both old-monitor facts, then
                         // make bounded retries because Windows topology queries can be transiently unavailable mid-change.
@@ -496,17 +538,20 @@ public sealed class WindowHostPresentation {
                     produce: iteration => {
                         var tickLocked = iteration.TickLocked;
                         var stepTicks = iteration.StepTicks;
-                        var fixedSteps = ((ulong)iteration.Steps);
-                        var deltaTicks = iteration.IntervalTicks;
                         var holdingTick = false;
-                        // A minimized window has no client area and nothing to present into, but the World behind it keeps
-                        // running: its frame is still composed, at the last extent the window had, so readiness, bakes and
-                        // captures progress whether or not anyone can see it. Only the presenter is skipped, and the timer
-                        // paces the iteration, since nothing was presented for the swap chain to pace.
-                        var presents = (
-                            (window.Width > 0) &&
-                            (window.Height > 0)
-                        );
+                        var presents = CanPresent();
+                        var fixedSteps = (skippedSteps + ((ulong)iteration.Steps));
+                        var deltaTicks = (skippedTicks + iteration.IntervalTicks);
+
+                        // Keep the control and simulation pump at its ordinary cadence. Two offscreen frames per
+                        // second keep bakes, captures and readiness progressing. A locked tick still owes its frame.
+                        if (!presents && !deviceLoss.Pending && (m_time.GetTimestamp() < nextHiddenFrame)) {
+                            skippedSteps = fixedSteps;
+                            skippedTicks = deltaTicks;
+                            return (tickLocked && iteration.HasSimulation);
+                        }
+                        skippedSteps = skippedTicks = 0UL;
+                        nextHiddenFrame = (presents ? 0L : (m_time.GetTimestamp() + (frequency / 2L)));
 
                         // A command or a measured play can switch the mode during this iteration. Latch the same decision for
                         // the frame's rate sources and the wait, restarting the grid as soon as pacing resumes.
@@ -585,9 +630,16 @@ public sealed class WindowHostPresentation {
                                 ) { UnboundedPresentation = unbounded };
                                 // A locked tick owes a rendered frame before the next tick may advance.
                                 var produced = m_timeline.Produce(root: m_root, context: in frameContext);
-                                var surface = (m_replacementOwed ? produced.Surface.ReplacingShown() : produced.Surface);
+                                // What the display shows: the root's surface while its frames show a current
+                                // image, else the wait screen (HostWaitScreen), which replaces whatever stood before it.
+                                // A replacement still owed redraws a standing wait screen at once.
+                                var owed = (m_replacementOwed || produced.Surface.ReplacesShown);
+                                var shown = (presents
+                                    ? m_waitScreen.Choose(height: height, produced: in produced, replace: owed, root: m_root, width: width)
+                                    : produced.Surface);
+                                var surface = (owed ? shown.ReplacingShown() : shown);
 
-                                m_replacementOwed = surface.ReplacesShown;
+                                m_replacementOwed = owed;
 
                                 holdingTick = (tickLocked && HostLoop.HoldsTick(hasSimulation: iteration.HasSimulation, completion: produced.Render.Completion));
 
@@ -599,14 +651,17 @@ public sealed class WindowHostPresentation {
                                 m_capture?.Capture(
                                     context: in renderedContext,
                                     readback: m_presentReadback,
-                                    surface: surface
+                                    surface: produced.Surface
                                 );
 
                                 // The presenter's one answer, whether a frame reached the swap chain, settles both the
                                 // replacement still owed and whether the swap chain has a present to pace (wait below).
                                 if (presents) {
                                     presented = m_presenter.Present(surface: surface);
-                                    if (presented) { m_replacementOwed = false; }
+                                    if (presented) {
+                                        m_replacementOwed = false;
+                                        m_waitScreen.Presented(surface: surface);
+                                    }
                                 }
 
                                 m_timeline.Mark(phase: HostFramePhase.Present);

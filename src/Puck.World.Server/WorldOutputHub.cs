@@ -310,6 +310,8 @@ public sealed partial class WorldOutputHub {
             return;
         }
 
+        SettleFolds(tick: snapshot.Tick);
+
         m_interest.Begin(snapshot.Entries);
         m_deliveryDepth++;
         var outer = BeginFanOut(lender: lender);

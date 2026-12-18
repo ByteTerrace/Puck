@@ -1,6 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <PuckKind>Production</PuckKind>
+        <PuckOperatingSystem>linux</PuckOperatingSystem>
         <PuckLayer>Shared substrate</PuckLayer>
         <PuckWaitRule>true</PuckWaitRule>
     </PropertyGroup>

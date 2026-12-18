@@ -151,28 +151,17 @@ internal sealed class WorldCommandModule(FrameRateMonitor frameRate, PresentPaci
 
         return new CommandResult(Output: builder.Append(value: ']').ToString());
     }
-    // The FPS-target readout: a set rate paces to that Hz; 0 is automatic display pacing.
-    private static string DescribeTarget(double target) {
-        return ((target > 0.0)
-            ? string.Create(
-                provider: CultureInfo.InvariantCulture,
-                handler: $"{target:0.###} Hz — the display-aware pacer targets this rate"
-            )
-            : "display (automatic — verified VRR capabilities or active signal timing)"
-        );
-    }
-
     /// <inheritdoc/>
     public IEnumerable<CommandDefinition> GetCommands() {
         yield return CommandDefinition.WithWireArgs(
             audience: CommandAudience.Anyone,
             bindability: CommandBindability.Unbindable,
             name: "world.target",
-            description: $"Sets the continuous presentation target live: {WorldTargetForms.Spelling}. <hz> is any positive finite number, capped by the effective display ceiling. 'display' (or 'vrr') uses verified VRR bounds when advertised and otherwise the active signal timing. Presentation only; present-mode switching remains a boot option.",
+            description: $"Sets the continuous presentation target live: {WorldTargetForms.Spelling}. <hz> is any positive finite number, capped by the effective display ceiling. 'display' (or 'vrr') returns to automatic pacing: the frame bar of the device profile the process runs under (world.device-profile), on the slowest whole number of a fixed signal's refreshes that still meets it, where the profile authors one; otherwise verified VRR bounds when advertised and else the active signal timing. The echo says what was asked and what the window paces now, on which display signal. Presentation only; present-mode switching remains a boot option.",
             forms: WorldTargetForms,
             handler: (context, args) => {
                 if (args.Count == 0) {
-                    return new CommandResult(Output: $"[world.target: {DescribeTarget(target: pacing.TargetHertz)}]");
+                    return new CommandResult(Output: $"[world.target: {pacing.Describe()}]");
                 }
 
                 if (
@@ -191,7 +180,7 @@ internal sealed class WorldCommandModule(FrameRateMonitor frameRate, PresentPaci
                         name: WorldSessionLevers.TargetHertz,
                         a: 0.0,
                         section: WorldSection.Host,
-                        formatEcho: () => new CommandResult(Output: $"[world.target: {DescribeTarget(target: pacing.TargetHertz)}]")
+                        formatEcho: () => new CommandResult(Output: $"[world.target: {pacing.Describe()}]")
                     );
                 }
 
@@ -215,7 +204,7 @@ internal sealed class WorldCommandModule(FrameRateMonitor frameRate, PresentPaci
                     name: WorldSessionLevers.TargetHertz,
                     a: hz,
                     section: WorldSection.Host,
-                    formatEcho: () => new CommandResult(Output: $"[world.target: {DescribeTarget(target: pacing.TargetHertz)}]")
+                    formatEcho: () => new CommandResult(Output: $"[world.target: {pacing.Describe()}]")
                 );
             }
         );
@@ -246,14 +235,7 @@ internal sealed class WorldCommandModule(FrameRateMonitor frameRate, PresentPaci
                     ));
                 }
 
-                var target = pacing.TargetHertz;
-                var pacer = ((target > 0.0)
-                    ? string.Create(
-                        provider: CultureInfo.InvariantCulture,
-                        handler: $"{target:0.###} Hz"
-                    )
-                    : "automatic (verified VRR range or active signal timing)"
-                );
+                var pacer = pacing.Describe();
 
                 var window = PresentPacingControl.Token(pacing: pacing.PacingSince(fromTimestamp: (System.Diagnostics.Stopwatch.GetTimestamp() - ((long)(summary.SpanSeconds * System.Diagnostics.Stopwatch.Frequency)))));
 

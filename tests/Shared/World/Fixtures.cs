@@ -316,7 +316,7 @@ internal static partial class Fixtures {
                 BodyContactsRaw = (collision.BodyContactsRaw ?? new WorldBodyContactPolicy(
                     RigidRestSpeed: 0.05f, RigidRestHoldSeconds: 0.25f, RigidPairRestitutionSpeed: 0.05f,
                     ContactHertz: 30f, ContactDampingRatio: 10f, ContactSpeed: 3f)),
-                EventsRaw = (collision.EventsRaw ?? new WorldCollisionEvents(CandidateBudget: 32, MaxPairsPerBody: 8, BeginBudget: 1024)),
+                EventsRaw = (collision.EventsRaw ?? new WorldCollisionEvents(BeginBudget: 1024, CandidateBudget: 32, MaxPairsPerBody: 8)),
             },
             HostRaw: StandardHost,
             // The engine ships no rig (Assets/worlds/standard.puck authors the standard one), and a nonzero
@@ -490,8 +490,10 @@ internal static partial class Fixtures {
             ),
         ]
     );
+
     /// <summary>The id of the inhabited placement <see cref="BuildCameraBodyDocument"/> adds.</summary>
     public const string CameraPlacementId = "fixture-camera-placement";
+
     /// <summary>Extends <see cref="BuildDocument"/> with the inhabited <see cref="CameraPlacementId"/> placement a
     /// camera-targeting <c>seatModes</c> state needs a body from — the coupling
     /// <c>WorldDefinitionValidator.ValidateSeatModes</c> refuses a document for missing.</summary>
@@ -774,14 +776,7 @@ internal static partial class Fixtures {
             Medium: new WorldLatticeMedium()
         )
     );
-    /// <summary>Serializes the code-built document and REMOVES <c>host.presentation</c>, returning the re-serialized
-    /// bytes. The member has no C# default, so the source-generated context requires it of a document — but a
-    /// generated schema marking a member <c>required</c> proves nothing about the LOADER, which is exactly the
-    /// disagreement this fixture exists to pin: before
-    /// <see cref="Puck.World.WorldJsonContext"/> respected required constructor parameters, an absent
-    /// <c>presentation</c> was silently filled with enum 0 and the document lost the argument. Starts from the
-    /// canonical writer's own output (<see cref="DefaultWorldBytes"/>), so the removal is the only thing that could
-    /// make it refuse.</summary>
+    /// <summary>Omits the presentation preference from an authored host, leaving its display defaults in effect.</summary>
     public static byte[] MissingHostPresentationBytes() => DefaultWorldBytesWithout(
         member: "presentation",
         section: "host"

@@ -46,7 +46,7 @@ internal sealed class ConfiguredNativeWindow(IOptions<NativeWindowOptions> optio
             instance: this
         );
     }
-    public void Show() {
+    public void Show(Puck.Abstractions.Presentation.Surface opening = default) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this

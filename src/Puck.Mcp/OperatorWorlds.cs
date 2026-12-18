@@ -55,7 +55,7 @@ public sealed record OperatorWorldLaunch(
 /// <param name="Width">The window's client width in pixels, or <see langword="null"/> for the document's.</param>
 /// <param name="Height">The window's client height in pixels, or <see langword="null"/> for the document's.</param>
 /// <param name="FrameBar">The device profile whose frame bar sizes the window (<c>--frame-bar</c>): a profile's name, or
-/// <c>auto</c> for the adapter's own; <see langword="null"/> for none.</param>
+/// <c>auto</c> for the profile its opened device selects; <see langword="null"/> for none.</param>
 /// <param name="WithheldGpu">The optional GPU capabilities the device is created without (<c>--withhold-gpu</c>), as
 /// <see cref="Puck.Abstractions.Gpu.GpuOptionalCapabilitiesSpelling"/> spells them; <see langword="null"/> for none.</param>
 /// <param name="DebugLayers">The validation the device is created with (<c>--debug-layers</c>), or

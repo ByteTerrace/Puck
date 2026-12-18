@@ -27,7 +27,7 @@ public sealed record AgentProbeReport(
 /// <param name="FreeDiskGb">The disk free under the checkout.</param>
 /// <param name="CpuPercent">How busy the processors are.</param>
 /// <param name="GpuMemoryGb">The GPU's memory, where it is measured.</param>
-/// <param name="GpuMemoryUsedGb">The GPU memory in use, where the reading is credible.</param>
+/// <param name="GpuMemoryUsedGb">Dedicated memory in use on the busiest adapter, where measured.</param>
 /// <param name="GpuHolder">Who holds the machine's GPU lease.</param>
 /// <param name="Leases">The leases held now.</param>
 public sealed record AgentMachineReport(string Name, string Os, int Cores, double MemoryGb, double FreeMemoryGb, double FreeDiskGb, double CpuPercent,
@@ -100,19 +100,16 @@ public static class AgentProbe {
         var reports = Task.WhenAll(tasks: (clis ?? AgentCli.All).Select(selector: cli => ReadAsync(cancellationToken: cancellationToken, checkout: checkout, cli: cli, report: models)));
         var host = await Task.Run(
             cancellationToken: cancellationToken,
-            function: () => new HostProbe(checkoutRoot: checkout).Sample(firstInterval: TimeSpan.FromMilliseconds(milliseconds: 250))
+            function: () => new HostProbe(checkoutRoot: checkout).Sample(firstInterval: TimeSpan.FromMilliseconds(milliseconds: 250), includeIdleDevice: true)
         ).ConfigureAwait(continueOnCapturedContext: false);
-        // The load sample reads device memory only while something holds the GPU; the meter reads it at any time.
-        var device = (double.IsFinite(d: host.DeviceTotalGb) ? new HostDeviceMemory(TotalGb: host.DeviceTotalGb, UsedGb: host.DeviceUsedGb) : new HostGpuMeter().Read());
         var machine = new AgentMachineReport(
             Cores: Environment.ProcessorCount,
             CpuPercent: Round(value: host.CpuPercent),
             FreeDiskGb: Round(value: host.FreeDiskGb),
             FreeMemoryGb: Round(value: host.FreeRamGb),
             GpuHolder: host.GpuHolder,
-            GpuMemoryGb: ((device is { TotalGb: var total } && double.IsFinite(d: total)) ? Round(value: total) : null),
-            // The meter sums every adapter's process counters, which can pass one adapter's total; such a reading says nothing.
-            GpuMemoryUsedGb: ((device is { UsedGb: var used, TotalGb: var all } && double.IsFinite(d: used) && (used <= all)) ? Round(value: used) : null),
+            GpuMemoryGb: (double.IsFinite(d: host.DeviceTotalGb) ? Round(value: host.DeviceTotalGb) : null),
+            GpuMemoryUsedGb: (double.IsFinite(d: host.DeviceUsedGb) ? Round(value: host.DeviceUsedGb) : null),
             Leases: [.. (host.Holds ?? []).Select(selector: static hold => new AgentLease(Holder: hold.Holder, Lease: hold.Lease, ProcessId: hold.Id))],
             MemoryGb: Round(value: (GC.GetGCMemoryInfo().TotalAvailableMemoryBytes / (1024.0 * 1024 * 1024))),
             Name: Environment.MachineName,

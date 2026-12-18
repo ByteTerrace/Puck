@@ -13,6 +13,11 @@ public interface IRenderRoot : IDisposable {
     /// <param name="context">The frame's fixed-step and presentation context.</param>
     /// <returns>The frame's surface, empty when the root has nothing to present yet, and its completion.</returns>
     RootFrame ProduceFrame(in FrameContext context);
+    /// <summary>Describes, in a player's words, what the root waits for while it has nothing current to show: the host's
+    /// wait screen reads it after a frame that was not <see cref="FrameCompletion.Rendered"/>, and never while the root's
+    /// frames render. The default knows nothing more than that the root is loading.</summary>
+    /// <returns>The wait.</returns>
+    HostWait DescribeWait() => HostWait.Loading;
     /// <summary>Releases the root's device-derived GPU resources after the graphics device was lost, so the next
     /// <see cref="ProduceFrame"/> rebuilds them against the replacement device. The default is a no-op (for a root that
     /// owns no device resources). A root that owns GPU resources releases them and clears any "resources built" latch

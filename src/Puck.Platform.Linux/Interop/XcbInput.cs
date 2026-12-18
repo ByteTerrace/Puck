@@ -12,10 +12,6 @@ internal static partial class XcbInput {
         public uint Sequence;
     }
 
-    [LibraryImport("libxcb.so.1")]
-    public static partial Cookie xcb_query_extension(nint connection, ushort nameLength, [In] byte[] name);
-    [LibraryImport("libxcb.so.1")]
-    public static partial nint xcb_query_extension_reply(nint connection, Cookie cookie, nint error);
     [LibraryImport("libxcb-xinput.so.0")]
     public static partial Cookie xcb_input_xi_query_version(nint connection, ushort majorVersion, ushort minorVersion);
     [LibraryImport("libxcb-xinput.so.0")]

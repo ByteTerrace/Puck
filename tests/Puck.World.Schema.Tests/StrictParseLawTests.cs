@@ -103,22 +103,28 @@ public sealed class StrictParseLawTests {
         );
     }
     [Fact]
+    public void OmittedPresentationUsesTheWindowedHostDefault() {
+        var definition = WorldDefinitionSerialization.Deserialize(utf8Json: Fixtures.MissingHostPresentationBytes());
+
+        Assert.Equal(expected: WorldHostPresentation.Windowed, actual: definition.Host.Presentation);
+    }
+    [Fact]
     public void MissingRequiredConstructorMember_RefusesByName_ControlParsesClean() {
+        // An omitted index would silently become zero if the loader stopped enforcing required parameters.
+        var control = Fixtures.DefaultWorldBytes();
+        var node = JsonNode.Parse(utf8Json: control)!.AsObject();
+        Assert.True(condition: node["screens"]![0]!.AsObject().Remove(propertyName: "index"));
+        var missing = Encoding.UTF8.GetBytes(s: node.ToJsonString());
+
         Laws.RefusalWithControl(
-            lawId: "strict-parse.host-missing-presentation",
-            deniedOutcome: static () => TryParse(bytes: Fixtures.MissingHostPresentationBytes()),
-            controlOutcome: static () => TryParse(bytes: Fixtures.DefaultWorldBytes())
+            lawId: "strict-parse.screen-missing-index",
+            deniedOutcome: () => TryParse(bytes: missing),
+            controlOutcome: () => TryParse(bytes: control)
         );
+        var exception = Assert.Throws<InvalidDataException>(testCode: () => WorldDefinitionSerialization.Deserialize(utf8Json: missing));
 
-        var exception = Assert.Throws<InvalidDataException>(testCode: () => WorldDefinitionSerialization.Deserialize(utf8Json: Fixtures.MissingHostPresentationBytes()));
-
-        // Named, not merely refused. This is the OTHER half of strict parse: unmapped members were always caught,
-        // missing ones were silently filled — an absent enum landing on 0 and answering with a value nobody authored.
-        Assert.Contains(
-            expectedSubstring: "presentation",
-            actualString: exception.Message,
-            comparisonType: StringComparison.Ordinal
-        );
+        Assert.IsType<JsonException>(@object: exception.InnerException);
+        Assert.Contains(expectedSubstring: "index", actualString: exception.Message, comparisonType: StringComparison.Ordinal);
     }
     [Fact]
     public void MissingSeatLook_ParsesCleanAndResolvesToTheInertDefault() {

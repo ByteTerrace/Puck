@@ -1,4 +1,5 @@
 using Puck.Abstractions.Gpu;
+using Puck.Abstractions.Pacing;
 using Puck.Abstractions.Presentation;
 using Puck.Abstractions.Windowing;
 using Puck.Shaders;
@@ -9,12 +10,23 @@ namespace Puck.Vulkan.Presentation;
 /// The Vulkan <see cref="ISurfacePresenter"/>: a thin facade over the <see cref="VulkanRenderer"/> (the
 /// window and swapchain owner plus the per-frame GPU gate) and its <see cref="SurfaceCompositor"/> (the
 /// fullscreen display encode), so the host loop drives Vulkan presentation through the backend-neutral seam
-/// without referencing either concrete type.
+/// without referencing either concrete type. It reports the display's cadence as the presentation engine shows its
+/// frames (<see cref="IDisplayTimingInfo"/>, <see cref="VulkanRenderer.RefreshCycle"/>) once the engine has reported one
+/// of its own, which under Gamescope is the one live source of a Steam Deck panel's rate and frame limit a game can
+/// read; a window that knows its display's timing itself is read first.
 /// </summary>
-public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceReadback, IPresentTimingFeedback, ISwapChainPacing, IDeviceLostRecoverable {
+public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceReadback, IPresentTimingFeedback, ISwapChainPacing, IDeviceLostRecoverable, IDisplayTimingInfo {
+    // How many presents pass between two readings of the refresh cycle: about a second at the rates a cycle changes
+    // between, which a panel's refresh setting or a frame limit moves by hand.
+    private const int RefreshReadPresents = 45;
+
     private readonly PresentationCapture m_capture;
     private readonly SurfaceCompositor m_compositor;
     private readonly VulkanRenderer m_renderer;
+    // The last observed cycle, its version and the presents since it was last read.
+    private DisplaySignalTiming m_refreshCycle;
+    private ulong m_displayVersion;
+    private int m_presentsSinceRefreshRead;
 
     /// <summary>Initializes a new instance of the <see cref="VulkanSurfacePresenter"/> class.</summary>
     /// <param name="renderer">The window and swapchain owner, whose device services create the lazily armed capture
@@ -90,7 +102,34 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
         Deactivate();
     }
     /// <inheritdoc/>
-    public bool Present(Surface surface) => m_compositor.Blit(surface: surface);
+    public ulong DisplayConfigurationVersion => m_displayVersion;
+
+    /// <inheritdoc/>
+    /// <remarks>Reads every <see cref="RefreshReadPresents"/>th present whether the refresh cycle moved, and moves
+    /// <see cref="DisplayConfigurationVersion"/> when it did.</remarks>
+    public bool Present(Surface surface) {
+        var presented = m_compositor.Blit(surface: surface);
+
+        if (++m_presentsSinceRefreshRead >= RefreshReadPresents) {
+            m_presentsSinceRefreshRead = 0;
+            // A window with a known signal never queries the presenter. Remember the sample here too, so
+            // a constant cycle cannot keep invalidating the window's timing every 45 frames.
+            var cycle = m_renderer.RefreshCycle;
+            if (cycle != m_refreshCycle) {
+                m_refreshCycle = cycle;
+                m_displayVersion++;
+            }
+        }
+
+        return presented;
+    }
+    /// <inheritdoc/>
+    /// <remarks>The signal is the refresh cycle; whether the display refreshes variably it cannot tell.</remarks>
+    public DisplayTimingSnapshot QueryDisplayTiming() {
+        m_refreshCycle = m_renderer.RefreshCycle;
+
+        return new DisplayTimingSnapshot(Signal: m_refreshCycle, VariableRefresh: VariableRefreshCapabilities.Unknown);
+    }
     /// <inheritdoc/>
     /// <remarks>Waits through <c>VK_KHR_present_wait</c> on a FIFO swapchain until the present before the last is
     /// visible, so one frame stays queued behind the display. FIFO presents on every vertical blank and has no sync
