@@ -40,6 +40,13 @@ for machine setup and launcher protocol changes.
 
 ## Hazards that bite
 
+- **Git hooks in agent worktrees:** `puck setup` sets the relative `.githooks`
+  path once per repository. `commit-msg` needs native `node.exe` on PATH on
+  Windows and `/usr/bin/node` on Linux. Git for Windows resolves the interpreter
+  basename. Using `sh`, `grep` or even `env` would start MSYS, which cannot
+  create its shared directory under `\BaseNamedObjects` in the Windows sandboxes.
+  `pre-push` still guards landing and refuses linked agent trees. For Codex
+  index permissions see the [agents skill](../agents/SKILL.md#turn-and-host-hazards).
 - **No module-initializer exits:** Never run a stale-binary refusal inside a module initializer—process exit from a module initializer hangs on earlier initializers' teardown work (`tests/Shared/TestHostAdmission.cs` runs after module initializers).
 - **Admission criteria:** Route heavy verbs through `WorldAdmission.HoldHeavy` within the start deadline. Admission judges disk, CPU and GPU room. Free RAM is informational. `HostIdleness` is the single idle observer.
 - **GPU headroom:** `puck lease load --json` shows `deviceUsedGb` and `deviceTotalGb` even when idle. On Windows use the adapter's dedicated usage. Shared surfaces appear under multiple processes. A busy holder can share below the threshold. An unmeasured GPU (including Linux) admits one holder at a time.

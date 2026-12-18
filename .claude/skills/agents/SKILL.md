@@ -206,9 +206,20 @@ After three attempts, or if there is no session to continue, it reports
 - Windows turn jobs keep nested processes in the job. An enclosing job can prevent detachment (`detached: false`). An Operator outside
   that sandbox can launch runs, or `--wait` keeps the caller alive. CLI turn
   waits print progress on stderr every 30 seconds.
-- Linked worktrees can need write access to the main checkout's common `.git`,
-  `.claude/agents` and `.claude/leases`. Runs acquire no build or GPU lease for
-  their work. A brief can capture the machine's permission and lease constraints.
+- A linked worktree needs the machine's write grant for the common `.git`
+  (objects and refs). Codex also protects the directory that the worktree's
+  `.git` file names. On each start and resume, `puck agents` adds that exact
+  registration to the `puck` profile after checking its link back to this
+  worktree. Compare `git rev-parse --absolute-git-dir` with the session's
+  writable roots if Git cannot create `index.lock`. A moved tree can keep its
+  old registration name. See [machine setup](../../../docs/contributing.md#coding-agent-clis).
+- Use ordinary `git add` and `git commit`. The tracked message hook runs with
+  Node. Keep verification enabled. On Windows the low-integrity sandboxes
+  deny MSYS shared object creation and WSL access. Send Linux checks to the
+  lead on the Steam Machine. Linked agent worktrees cannot push.
+- Starting runs also needs the shared `.claude/agents` store. Runs acquire no
+  build or GPU lease for their work. Allow writes to the shared `.claude/leases`
+  and take the appropriate lease for heavy work.
 - Every worktree shares one stash, and uncommitted work cannot be recovered, so
   the deny rules in `.claude/settings.json`, Codex's `.codex/rules/git.rules` and Antigravity's session settings
   refuse `git stash drop`, `pop` and `clear`, hard resets, `git clean`,

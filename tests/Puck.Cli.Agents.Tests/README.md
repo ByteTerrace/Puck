@@ -16,6 +16,10 @@ launched is never started. `send` accepts mail while a turn runs and refuses an 
 turn, and the prompt travels as stream JSON or an app-server turn on standard input. Codex and Antigravity model listings parse, and so does each CLI's
 sign-in report. An unreadable defaults file refuses a run that would use it.
 
+`AgentPermissionLawTests` checks Codex launch arguments after a linked
+worktree moves, rejects a copied Git pointer and exercises the tracked
+commit hook through real commits. It needs [Node](../../docs/contributing.md#one-time-checkout-setup).
+
 `AgentSupervisorLawTests` runs a fixture executable that never reads its
 large prompt. A virtual clock expires the explicit turn limit or the grace
 after a success event while the prompt pipe is full. A stop written after
@@ -67,7 +71,8 @@ session ids from Claude Code and Codex, a clipped message) are one-event shapes 
 Run the suite from the repository root:
 
 ```powershell
-puck lease build --holder <you> -- dotnet test --project tests/Puck.Cli.Agents.Tests/Puck.Cli.Agents.Tests.csproj -c Release
+puck lease build --holder <you> -- dotnet build tests/Puck.Cli.Agents.Tests/Puck.Cli.Agents.Tests.csproj -c Release
+dotnet test --project tests/Puck.Cli.Agents.Tests/Puck.Cli.Agents.Tests.csproj -c Release --no-build
 ```
 
 ## Documentation

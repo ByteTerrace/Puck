@@ -11,7 +11,7 @@ namespace Puck.Cli.Agents.Tests;
 public sealed class AgentTurnLaunchLawTests {
     private const string Worktree = "D:\\Source\\Puck\\.claude\\worktrees\\lane";
 
-    private static AgentTurnLaunch Launch(string? session = null, string? model = null, string? effort = null, string[]? extra = null) => new(Effort: effort, Extra: (extra ?? []), Model: model, Session: session, Worktree: Worktree);
+    private static AgentTurnLaunch Launch(string? session = null, string? model = null, string? effort = null, string[]? extra = null) => new(Effort: effort, Extra: (extra ?? []), MainCheckout: @"D:\Source\Puck", Model: model, Session: session, Worktree: Worktree);
 
     public static TheoryData<string> Prompts => new() {
         "Reply OK.",

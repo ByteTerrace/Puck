@@ -16,7 +16,7 @@ public sealed class AgentPermissionLawTests {
 
         checkout.Git("worktree", "move", original, tree);
         var directory = checkout.Git("-C", tree, "rev-parse", "--absolute-git-dir").Trim();
-        var launch = new AgentTurnLaunch(Effort: null, Extra: [], Model: null, Session: null, Worktree: tree);
+        var launch = new AgentTurnLaunch(Effort: null, Extra: [], MainCheckout: checkout.Root, Model: null, Session: null, Worktree: tree);
 
         Assert.EndsWith(expectedEndString: "/worktrees/private.index", actualString: directory);
         foreach (var session in new string?[] { null, AgentStreams.CodexSession }) {
@@ -27,6 +27,7 @@ public sealed class AgentPermissionLawTests {
         string[] ordinary = ["app-server", "--listen", "stdio://"];
 
         Assert.Equal(expected: ordinary, actual: AgentCli.Codex.TurnArguments(launch: launch with { Worktree = checkout.Root }));
+        Assert.Equal(expected: ordinary, actual: AgentCli.Codex.TurnArguments(launch: launch with { MainCheckout = tree }));
         // A copied gitfile can point at another worktree's index. Git still answers rev-parse there.
         var copy = Directory.CreateDirectory(path: Path.Combine(path1: checkout.Root, path2: "copy")).FullName;
 
@@ -105,7 +106,7 @@ public sealed class AgentPermissionLawTests {
 
         Assert.Contains(collection: codex, expected: "\"experimental\" = \"read\"");
         Assert.Contains(collection: codex, expected: "\"experimental/vNext\" = \"write\"");
-        var settings = AgentCli.Antigravity.TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], Model: null, Session: null, Worktree: root!));
+        var settings = AgentCli.Antigravity.TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], MainCheckout: root!, Model: null, Session: null, Worktree: root!));
         var antigravity = JsonNode.Parse(json: settings.SkipWhile(predicate: static word => (word != "--settings")).Skip(count: 1).First())!["permissions"]!["deny"]!.AsArray()
             .Select(selector: static node => node!.GetValue<string>())
             .Where(predicate: static rule => rule.StartsWith(comparisonType: StringComparison.Ordinal, value: "write_file("))
@@ -136,7 +137,7 @@ public sealed class AgentPermissionLawTests {
     [Fact]
     public void Antigravity_denies_the_prefixes_on_Windows_too() {
         Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
-        var settings = AgentCli.Antigravity.TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], Model: null, Session: null, Worktree: root!));
+        var settings = AgentCli.Antigravity.TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], MainCheckout: root!, Model: null, Session: null, Worktree: root!));
         var json = settings.SkipWhile(predicate: static word => (word != "--settings")).Skip(count: 1).First();
         var denied = JsonNode.Parse(json: json)!["permissions"]!["deny"]!.AsArray().Select(selector: static node => node!.GetValue<string>()).ToArray();
 

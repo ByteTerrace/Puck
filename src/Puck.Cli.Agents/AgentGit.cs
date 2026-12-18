@@ -1,10 +1,38 @@
 using System.Globalization;
 
+using Puck.Abstractions;
+using Puck.Confinement;
+
 namespace Puck.Cli.Agents;
 
 /// <summary>What runs ask Git of their worktrees: read-only queries that answer <see langword="null"/> where the
 /// worktree is gone or is no repository, rather than failing the status that asked.</summary>
 internal static class AgentGit {
+    // A gitfile is input from the workspace. Only accept a registration directly under the supervisor's
+    // own .git/worktrees that points back to this workspace. A move preserves the original registration name.
+    internal static string? RegisteredDirectory(AgentTurnLaunch launch) {
+        var gitfile = Path.Combine(path1: launch.Worktree, path2: ".git");
+
+        if (!File.Exists(path: gitfile)) { return null; }
+        var result = CliGit.Run(repository: launch.Worktree, arguments: ["rev-parse", "--absolute-git-dir"]);
+        var path = result.Stdout.TrimEnd('\r', '\n');
+
+        if ((result.ExitCode != 0) || !Path.IsPathFullyQualified(path: path)) { return null; }
+        var directory = Path.GetFullPath(path: path);
+        var registrations = Path.GetFullPath(path: ".git/worktrees", basePath: launch.MainCheckout);
+
+        if (!PuckPaths.Comparer.Equals(x: Path.GetDirectoryName(path: directory), y: registrations)) { return null; }
+        using var registration = ConfinedDirectory.Open(create: false, path: directory);
+        using var backlink = registration?.OpenRead(name: "gitdir");
+
+        if (backlink is null) { return null; }
+        using var reader = new StreamReader(stream: backlink);
+        var target = reader.ReadToEnd().TrimEnd('\r', '\n');
+
+        return ((target.Length > 0) && PuckPaths.Comparer.Equals(x: Path.GetFullPath(path: target, basePath: directory), y: Path.GetFullPath(path: gitfile))
+            ? PuckPaths.Normalize(path: directory) : null);
+    }
+
     /// <summary>The worktree's commit, or <see langword="null"/> outside a repository.</summary>
     public static async Task<string?> HeadAsync(string worktree, CancellationToken cancellationToken) {
         if (!Directory.Exists(path: worktree)) { return null; }

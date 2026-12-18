@@ -6379,7 +6379,8 @@ configurations remain tracked. It also sets the repository's local
 `core.hooksPath` to `.githooks`, so the tracked hooks run: they refuse a direct
 push to `main`, a force push and `Co-Authored-By` trailers. Git keeps the setting
 in the repository's configuration, which every worktree shares, and each worktree
-resolves the relative path against itself.
+resolves the relative path against itself. The commit hook uses native
+`node.exe` on PATH on Windows and `/usr/bin/node` on Linux.
 
 It also [enrolls](world-folder-trust.md#enrolled-checkouts) the repository for
 your user account, so any Puck engine you run may build the Rust guests of its
@@ -6470,7 +6471,7 @@ line). Malformed lines and lines not starting with `{` are skipped when parsing
 each CLI's event stream:
 
 - **`claude` (Claude Code)** uses `--print --input-format stream-json --output-format stream-json --verbose --replay-user-messages --permission-prompts none` and `--resume <session>` on continuation. A replay UUID acknowledges each live correction.
-- **`codex` (Codex)** uses `app-server --listen stdio://`, opens or resumes a thread in the worktree, starts the turn with the requested effort and steers with its expected turn id. A completed turn supplies the final result.
+- **`codex` (Codex)** uses `app-server --listen stdio://`, opens or resumes a thread in the worktree, starts the turn with the requested effort and steers with its expected turn id. For a linked worktree of this repository, the launch adds its registered Git directory to the [machine's permissions](../contributing.md#coding-agent-clis) for the turn. A completed turn supplies the final result.
 - **`agy` (`Antigravity`):** `--input-format stream-json --output-format
   stream-json`, `--conversation <session>` on continuations, one JSON user event
   line (`{"event":"user","message":{"content":"..."}}`) on stdin followed by

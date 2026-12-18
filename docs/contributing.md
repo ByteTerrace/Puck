@@ -26,7 +26,7 @@ puck setup
 
 [`puck setup`](reference/cli.md#puck-setuppreparing-a-checkout) (`--check` only inspects) does the whole of a checkout's setup:
 
-- **`core.hooksPath`** points at the tracked `.githooks/`, which blocks direct pushes to `main`, force-pushes, and `Co-Authored-By` commit trailers across all terminals and tools.
+- **`core.hooksPath`** points at the tracked `.githooks/`. The commit hook requires native `node.exe` on PATH on Windows or `/usr/bin/node` on Linux. It rejects any line beginning with `Co-Authored-By` and a colon or equals sign, ignoring case, indentation and whitespace before the separator. The push hook blocks direct pushes to `main`, force pushes and pushes from linked agent worktrees.
 - **`.agents/skills`** becomes the gitignored link to `.claude/skills`, so OpenAI Codex discovers workspace skills alongside Claude Code and Antigravity.
 - **The repository is [enrolled](reference/world-folder-trust.md#enrolled-checkouts)** for your user account, so an installed engine may build its Rust guests and load its extensions too. Engines built in the repository need no enrolment.
 
@@ -39,6 +39,14 @@ read-only session, run `puck --version` for the checkout tools and, if needed,
 ### Coding-agent CLIs
 
 Machines that run peer coding agents through [`puck agents`](reference/cli.md#puck-agentscoding-agent-clis-and-runs) need each CLI they intend to drive (`claude`, `codex`, `agy`) installed on `PATH` (as an `.exe` on Windows, since `ChildProcess.FindExecutable` resolves bare names to `.exe` rather than `.cmd`/`.ps1` shims) and signed in; run `puck agents probe` to verify what the machine offers. A sandboxed CLI that starts, continues, or stops runs needs write access to the main checkout's `.claude/agents` (the shared run store) in addition to `.claude/leases` and the common `.git` directory (`--new-worktree` also writes `.claude/worktrees`; read-only `probe`, `list`, `status`, and `wait` need no run-store writes). For Codex in linked worktrees, grant those absolute main-checkout paths under `[permissions.puck.filesystem]` in `~/.codex/config.toml` alongside a top-level `default_permissions = ":workspace"` (matching [`.codex/config.toml`](../.codex/config.toml)).
+
+Codex treats a linked worktree's resolved Git directory as a separate protected
+path even when the common Git directory is writable. For a worktree registered
+in the run store's repository, `puck agents` adds the exact directory from
+`git rev-parse --absolute-git-dir` to the `puck` profile on each launch.
+The machine grant for the common directory still covers objects and refs.
+This launch option applies only to supervised turns. A separately started Codex
+session needs the exact directory in its profile too.
 
 ## Repository build invariants
 

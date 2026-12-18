@@ -107,7 +107,7 @@ public sealed class TurnBoundaryLawTests {
     [InlineData("codex", "app-server", "--listen")]
     [Theory]
     public void Steerable_transports_are_opened(string cli, string option, string value) {
-        var args = AgentStreams.Cli(cli: cli).TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], Model: null, Session: null, Worktree: ".")).ToList();
+        var args = AgentStreams.Cli(cli: cli).TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], MainCheckout: Environment.CurrentDirectory, Model: null, Session: null, Worktree: ".")).ToList();
 
         Assert.Contains(collection: args, expected: option);
         Assert.Equal(expected: value, actual: args[(args.IndexOf(item: option) + 1)]);
