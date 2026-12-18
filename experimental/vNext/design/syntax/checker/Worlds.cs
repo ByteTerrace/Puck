@@ -6,7 +6,7 @@ sealed partial class Parser {
             var start = Last;
             var name = Identifier("Zone");
             if (B) {
-                Tag("world");
+                Untagged("world");
             }
             m_names.Clear();
             Expect(C ? "(rate:" : "{ rate");
@@ -66,10 +66,10 @@ sealed partial class Parser {
 
     private string WorldExample(bool player) {
         var header = player ? "Player" : "Zone";
-        var rate = A ? " { rate 60 " : B ? (player ? "#2" : "#1") + " { rate 60 " : "(rate: 60 Hz) { ";
+        var rate = C ? "(rate: 60 Hz) { " : " { rate 60 ";
         var budget = A ? "budget { cpu 64 KiB, gpu 1 MiB }" : B ? "budget { cpu 64KiB gpu 1MiB }"
             : "budget { cpu: 64 KiB, gpu: 1 MiB }";
-        var body = player ? (B ? "seat pad#1: Stick export intent#1: Stick = pad" : "seat pad: Stick export intent: Stick = pad")
+        var body = player ? (B ? "seat pad: Stick export intent#1: Stick = pad" : "seat pad: Stick export intent: Stick = pad")
             : Link(task == 6);
         return $"world {header}{rate}{body} {budget} }}";
     }
@@ -77,7 +77,7 @@ sealed partial class Parser {
     private string Link(bool remote) {
         var declaration = remote
             ? (B ? "import visitor#1: Stick from Player.intent" : "port visitor: Stick from Player.intent")
-            : (B ? "seat pad#1: Stick" : "seat pad: Stick");
+            : "seat pad: Stick";
         var sourceName = remote ? "visitor" : "pad";
         var bind = A ? $"Mover(stick = {sourceName})" : B ? $"use Mover as dot#1 bind {sourceName} -> dot.stick"
             : $"use dot = Mover bind dot.stick = {sourceName}";

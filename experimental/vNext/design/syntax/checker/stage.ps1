@@ -11,6 +11,11 @@ $files = 'Syntax.dll','Syntax.deps.json','Syntax.runtimeconfig.json'
 foreach ($name in $files) {
     if (!(Test-Path -LiteralPath "$release/$name")) { throw 'Build Syntax.csproj in Release first.' }
 }
+# Inside a repository an author's CLI would load its instructions and skills and could read the references.
+$ancestor = [IO.Path]::GetFullPath($Destination)
+while (!(Test-Path -LiteralPath $ancestor)) { $ancestor = Split-Path $ancestor }
+$null = git -C $ancestor rev-parse --git-dir 2>&1
+if ($LASTEXITCODE -eq 0) { throw "Stage outside every git repository: $ancestor is in one." }
 # New-Item without Force refuses to reuse another run's directory or log.
 $parent = (New-Item -ItemType Directory -Path $Destination).FullName
 $tool = (New-Item -ItemType Directory -Path "$parent/tool").FullName

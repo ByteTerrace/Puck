@@ -1,8 +1,8 @@
-module Mover#1 {
+module Mover {
   command stick#1: Stick
   state x#1: fx = 0fx
   state y#2: fx = 0fx
-  const step#1 = 0.04fx
+  const step = 0.04fx
   tick move#1 prev(x, y) read(stick) write(x, y) {
     x = clamp(prev.x + axis(stick).x * step, -0.8fx, 0.8fx)
     y = clamp(prev.y + axis(stick).y * step, -0.8fx, 0.8fx)
@@ -10,15 +10,15 @@ module Mover#1 {
   view point#1 read(x, y) = float2(x, y)
   pass paint#1 raster(vertices=3, samples=1)
     read(point) write(surface.clear(0f, 0f, 0f, 1f)) {
-    push { at#1: f32x2 = point, ink#2: f32x4 = (1f, 0.5f, 0f, 1f) }
+    push { at: f32x2 = point, ink: f32x4 = (1f, 0.5f, 0f, 1f) }
     vertex(i) { return clip(corner(i) + at, 0f, 1f) }
     fragment() = ink
   }
 }
 
-world Zone#1 {
+world Zone {
   rate 60
-  seat pad#1: Stick
+  seat pad: Stick
   use Mover as dot#1
   bind pad -> dot.stick
   budget { cpu 64KiB gpu 1MiB }

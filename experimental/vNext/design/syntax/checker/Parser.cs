@@ -120,8 +120,10 @@ sealed partial class Parser(char form, int task, string source) {
             Tag(kind);
         }
         var token = Identifier(required ?? kind);
-        if (B) {
+        if (B && Tagged.Contains(kind)) {
             Tag(kind);
+        } else if (B) {
+            Untagged(kind);
         }
         if (required != null && required != token.Text) {
             Error(token, "NAME", $"This edit requires {kind} '{required}'.", required);
@@ -130,6 +132,21 @@ sealed partial class Parser(char form, int task, string source) {
             Error(token, "NAME", $"Duplicate name '{token.Text}'.", token.Text + "2");
         }
         return token.Text;
+    }
+
+    // Codex's design tags these and leaves modules, constants, worlds, seats and push fields bare.
+    private static readonly HashSet<string> Tagged = ["command", "state", "tick", "view", "pass", "instance", "export", "port"];
+
+    private void Untagged(string kind) {
+        if (Here.Text != "#") {
+            return;
+        }
+        var start = Here;
+        ++m_index;
+        if (Here.IsNumber) {
+            ++m_index;
+        }
+        Error(start, "TAG", $"Remove the tag: a {kind} takes none.", "", Last);
     }
 
     private void Tag(string kind) {
@@ -142,7 +159,8 @@ sealed partial class Parser(char form, int task, string source) {
             ++fresh;
         }
         if (!Take(B ? "#" : "@")) {
-            Error(Here.Before, "TAG", $"Give the {kind} a stable id.", B ? $"#{fresh}" : $"@id({fresh}) ");
+            // B's tag ends the name it follows, even when the next token is on another line.
+            Error(B ? Last.After : Here.Before, "TAG", $"Give the {kind} a stable id.", B ? $"#{fresh}" : $"@id({fresh}) ");
             return;
         }
         if (C) {

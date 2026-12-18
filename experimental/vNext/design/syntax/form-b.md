@@ -1,29 +1,29 @@
 # B · One module and its worlds
 
-Use the order and punctuation shown. Whitespace is flexible. Names are case sensitive (ASCII letters, digits and underscore, no leading digit). Use distinct names. Built-ins need no imports. Tag declarations with positive numbers unique per kind in their enclosing scope. References omit tags.
+Use the order and punctuation shown. Whitespace is flexible. Names are case sensitive (ASCII letters, digits and underscore, no leading digit). Use distinct names. Built-ins need no imports. Tag each command, state, tick, view, pass, instance, export and import with a positive number unique per kind in its scope. Other declarations take none. References omit tags.
 
 ### 1 · Local lift
 
 ```puck
-module Lift#1 {
+module Lift {
   command lever#1: Stick
   state height#1: fx = 0fx
   state offset#2: fx = 0.1fx
-  const stride#1 = 0.01fx
+  const stride = 0.01fx
   tick rise#1 prev(height) read(lever) write(height) {
     height = clamp(prev.height + axis(lever).y * stride, -1fx, 1fx)
   }
   view point#1 read(offset, height) = float2(offset, height)
   pass paint#1 raster(vertices=3, samples=1)
     read(point) write(surface.clear(0f, 0f, 0f, 1f)) {
-    push { at#1: f32x2 = point, ink#2: f32x4 = (0f, 1f, 1f, 1f) }
+    push { at: f32x2 = point, ink: f32x4 = (0f, 1f, 1f, 1f) }
     vertex(i) { return clip(corner(i) + at, 0f, 1f) }
     fragment() = ink
   }
 }
-world Hall#1 {
+world Hall {
   rate 60
-  seat pad#1: Stick
+  seat pad: Stick
   use Lift as lift#1
   bind pad -> lift.lever
   budget { cpu 64KiB gpu 1MiB }
@@ -55,13 +55,13 @@ At the next edit remove that migration. Tags carry identity. To rename height, w
 Replace the local world with these two. Each declares ticks per second and CPU and GPU limits. Export the seat directly. Bind the input to a typed import sampling the newest completed export, at least one tick late.
 
 ```puck
-world Pilot#2 {
+world Pilot {
   rate 60
-  seat pad#1: Stick
+  seat pad: Stick
   export drive#1: Stick = pad
   budget { cpu 64KiB gpu 1MiB }
 }
-world Hall#1 {
+world Hall {
   rate 60
   import link#1: Stick from Pilot.drive
   use Lift as lift#1

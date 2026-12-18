@@ -4,6 +4,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 $checker = Join-Path $PSScriptRoot 'bin/Release/net11.0/Syntax.dll'
 $root = Split-Path $PSScriptRoot
 $temp = Join-Path $PSScriptRoot "obj/laws-$([guid]::NewGuid())"
+$outside = Join-Path ([IO.Path]::GetTempPath()) "puck-syntax-laws-$([guid]::NewGuid())"
 
 function Test-Snapshot($form, $task, $source, $law, $code = '', $fix = '') {
     $folder = Join-Path $temp "T$task"
@@ -62,8 +63,12 @@ foreach ($form in 'a','b','c') {
         Replace('Hall','Zone').Replace('height','x').Replace('offset','y')
     Test-Snapshot $form 1 $sample 'page with other names, state can be left unchanged'
     if ($IsWindows) {
+        # A folder inside a repository would hand the author its instructions, skills and the references.
+        $refused = $false
+        try { [void](& "$PSScriptRoot/stage.ps1" $form (Join-Path $temp "inside $form")) } catch { $refused = $true }
+        if (!$refused -or (Test-Path -LiteralPath (Join-Path $temp "inside $form"))) { throw "$form staged inside a repository" }
         # A fixture made from the page exercises exactly the command the author will see.
-        $work = & "$PSScriptRoot/stage.ps1" $form (Join-Path $temp "fixture $form")
+        $work = & "$PSScriptRoot/stage.ps1" $form (Join-Path $outside "fixture $form")
         if ((Get-ChildItem -Force -LiteralPath $work).Count -ne 3) { throw "unexpected fixture files" }
         Push-Location -LiteralPath $work
         try {
@@ -128,6 +133,7 @@ foreach ($form in 'a','b','c') {
     Test-Snapshot $form 3 $examples[2] 'missing new field' NAME 'travel'
     Test-Snapshot $form 6 $examples[5] 'missing player' NAME 'Player'
     Test-Snapshot $form 1 '' 'empty file' SYNTAX
+    Test-Edit 4 'wide(' '(' TYPE 'wide' # Arithmetic on narrow state.
     switch ($form) {
         a {
             Test-Edit 5 ' from x' '' '' # Missing rename lineage is judged across snapshots.
@@ -138,6 +144,9 @@ foreach ($form in 'a','b','c') {
             Test-Edit 4 '  y = old.y' '' COVER 'y'
             Test-Edit 6 'stick = visitor' 'stick = pad' NAME 'visitor'
             Test-Edit 1 'x: fixed = 0' 'x: fixed = 0 x: fixed = 0' NAME
+            Test-Edit 1 'x: fixed = 0' 'x: fixed32 = 0' TYPE 'fixed'
+            Test-Edit 1 'rate 60' 'rate 60.5' LITERAL '60'
+            Test-Edit 4 '  y = old.y' "  y = old.y`n  y = old.y" COVER
         }
         b {
             Test-Edit 5 'east#1' 'east#9' ''
@@ -153,6 +162,24 @@ foreach ($form in 'a','b','c') {
             Test-Edit 1 '0.02fx' '0.02' LITERAL '0.02fx'
             Test-Edit 4 '    y = old.y' '' COVER 'y'
             Test-Edit 6 'bind visitor' 'bind pad' NAME 'visitor'
+            # Tags sit where Codex's design puts them, never on the module, constants, worlds, seats or push fields.
+            Test-Edit 1 'module Mover {' 'module Mover#1 {' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('const step =', 'const step#1 =')) 'repair constant tag' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('world Zone {', 'world Zone#1 {')) 'repair world tag' TAG
+            Test-Edit 1 'seat pad:' 'seat pad#1:' TAG
+            Test-Edit 1 'at: f32x2' 'at#1: f32x2' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('command stick#1', 'command stick')) 'repair command tag' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('tick move#1', 'tick move')) 'repair tick tag' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('view point#1', 'view point')) 'repair view tag' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('pass paint#1', 'pass paint')) 'repair pass tag' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('as dot#1', 'as dot')) 'repair instance tag' TAG
+            Test-Snapshot $form 6 ($examples[6].Replace('intent#1', 'intent')) 'repair export tag' TAG
+            Test-Snapshot $form 6 ($examples[6].Replace('visitor#1', 'visitor')) 'repair import tag' TAG
+            Test-Snapshot $form 1 ($examples[1].Replace('y#2', 'y')) 'repair state tag' TAG
+            Test-Edit 1 'write(x, y) {' "write(x, y) {`n    x = prev.x" WRITE
+            Test-Edit 1 'x#1: fx = 0fx' 'x#1: fx32 = 0fx32' TYPE 'fx'
+            Test-Edit 1 'rate 60' 'rate 60.5' LITERAL '60'
+            Test-Edit 4 '    y = old.y' "    y = old.y`n    y = old.y" COVER
         }
         c {
             Test-Edit 5 '@id(1) east' '@id(9) east' ''
@@ -167,6 +194,10 @@ foreach ($form in 'a','b','c') {
             Test-Edit 1 'q48<m>' 'q48<s>' SYNTAX 'm'
             Test-Edit 4 '    y = old.y,' '' COVER 'y'
             Test-Edit 6 'stick = visitor' 'stick = pad' NAME 'visitor'
+            Test-Edit 1 'x: q48<m> = 0m' 'x: q16<m> = 0m' TYPE 'q48'
+            Test-Edit 1 'rate: 60 Hz' 'rate: 60.5 Hz' LITERAL '60'
+            Test-Edit 4 'y = old.y,' 'y = old.y, y = old.y,' COVER
+            Test-Snapshot $form 1 ($examples[1].Replace('@id(2) ', '')) 'repair state id' TAG
         }
     }
     Write-Output "$form passed references T1-T6, page and planted errors"
@@ -175,4 +206,5 @@ foreach ($metric in $words,$bytes) {
     $spread = $metric | Measure-Object -Minimum -Maximum
     if ($spread.Maximum -gt 1.1 * $spread.Minimum) { throw "unequal pages $metric" }
 }
+Remove-Item -Recurse -Force -LiteralPath $outside
 Write-Output "Three examples each. Words $words. Bytes $bytes."
