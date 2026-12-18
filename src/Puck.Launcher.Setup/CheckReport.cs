@@ -26,7 +26,7 @@ public sealed class CheckReport {
     public string Qualification => "withheld";
 
     /// <summary>Gets each basic check by name.</summary>
-    public Dictionary<string, CheckRow> Checks { get; } = Names.ToDictionary(name => name, _ => new CheckRow("blocked", "No installed player observation."));
+    public Dictionary<string, CheckRow> Checks { get; } = Names.ToDictionary(keySelector: name => name, elementSelector: _ => new CheckRow("blocked", "No installed player observation."));
     /// <summary>Gets the per-launch evidence in order.</summary>
     public List<StartEvidence> Starts { get; } = [];
     /// <summary>Gets the Steam Deck review checklist.</summary>
@@ -57,16 +57,16 @@ public sealed class CheckReport {
     public void Block(string name, string reason) => Checks[name] = new CheckRow("blocked", reason);
     /// <summary>Checks both pointer transitions, including the absence of a contact after lift.</summary>
     public void MeasurePointers(string down, string up, string press, string release) {
-        Record("touch", ((down == "[world.view.touch: p1 touch1 at 37,39]") && (up == "[world.view.touch: no contact down]")),
-            $"{down} {up}", new { x = 37, y = 39 });
-        Record("mouse", (press.Contains(comparisonType: StringComparison.Ordinal, value: " buttons=L ") && release.Contains(comparisonType: StringComparison.Ordinal, value: " buttons=- ")),
-            $"{press} {release}", new { button = 1 });
+        Record(name: "touch", passed: ((down == "[world.view.touch: p1 touch1 at 37,39]") && (up == "[world.view.touch: no contact down]")),
+            detail: $"{down} {up}", numbers: new { x = 37, y = 39 });
+        Record(name: "mouse", passed: (press.Contains(comparisonType: StringComparison.Ordinal, value: " buttons=L ") && release.Contains(comparisonType: StringComparison.Ordinal, value: " buttons=- ")),
+            detail: $"{press} {release}", numbers: new { button = 1 });
     }
     /// <summary>Checks the player's response to separate trials of both sticks before or after a measured sleep.</summary>
     public void MeasureMotion(string initial, string moved, string camera, string turned, string transport, double? sleptSeconds = null) {
         var (metres, yawDegrees) = CheckInput.Delta(camera: camera, initial: initial, moved: moved, turned: turned);
-        Record((sleptSeconds.HasValue ? "resume" : "pad"), ((metres > 0.1) && (yawDegrees > 2) && (sleptSeconds is null or > 1)),
-            transport, new { metres, yawDegrees, sleptSeconds });
+        Record(name: (sleptSeconds.HasValue ? "resume" : "pad"), passed: ((metres > 0.1) && (yawDegrees > 2) && (sleptSeconds is null or > 1)),
+            detail: transport, numbers: new { metres, yawDegrees, sleptSeconds });
     }
     /// <summary>Evaluates a Gallery or input launch.</summary>
     public void Measure(StartEvidence evidence) {
@@ -75,13 +75,13 @@ public sealed class CheckReport {
             var inventory = controllers.FirstOrDefault(predicate: line => line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.devices:"));
             var error = controllers.FirstOrDefault(predicate: line => line.Contains(comparisonType: StringComparison.Ordinal, value: "enumeration failed"));
 
-            Record("controllers", ((inventory is not null) && (error is null)), (error ?? (inventory ?? "Missing device inventory.")),
-                new { connected = Regex.Count(input: (inventory ?? ""), pattern: @"gamepad\d+ '"), decisions = controllers.ToArray() });
+            Record(name: "controllers", passed: ((inventory is not null) && (error is null)), detail: (error ?? (inventory ?? "Missing device inventory.")),
+                numbers: new { connected = Regex.Count(input: (inventory ?? ""), pattern: @"gamepad\d+ '"), decisions = controllers.ToArray() });
             var complete = ((evidence.Failure is null) && (evidence.ExitCode == 0) && (evidence.Summaries.Count == 2) &&
                 (Checks["controllers"].Status == "pass") && (Checks["mouse"].Status == "pass") && (Checks["touch"].Status == "pass"));
 
-            Record("input", complete, (evidence.Failure ?? "Controller inventory and pointer probes in the private input world. Pad and sleep have separate results."),
-                new { evidence.ExitCode, summaries = evidence.Summaries.Count });
+            Record(name: "input", passed: complete, detail: (evidence.Failure ?? "Controller inventory and pointer probes in the private input world. Pad and sleep have separate results."),
+                numbers: new { evidence.ExitCode, summaries = evidence.Summaries.Count });
             return;
         }
         var first = (evidence.Name == "first");
@@ -91,9 +91,9 @@ public sealed class CheckReport {
         var valid = ((evidence.WaitSeconds is >= 0 and <= 2) && (evidence.ResponsiveSeconds <= limit) && (evidence.DrawnSeconds <= limit));
         var cache = (first ? ((evidence.PipelineFiles == 0) && (evidence.MesaFiles == 0)) : (evidence.PipelineFiles > 0));
 
-        Record(evidence.Name, (booted && valid && cache), (evidence.Failure ?? (cache
+        Record(name: evidence.Name, passed: (booted && valid && cache), detail: (evidence.Failure ?? (cache
             ? "Wait image within 2 s of window open and responsive drawn world from stub launch. Two full minute summaries required."
-            : "Cache state does not demonstrate the requested start.")), new {
+            : "Cache state does not demonstrate the requested start.")), numbers: new {
                 active,
                 evidence.Compiled,
                 evidence.WaitSeconds,
@@ -110,7 +110,7 @@ public sealed class CheckReport {
         var opened = (windowed && vulkan && (evidence.FirstFrameSeconds >= 0));
 
         if (first || (Checks["window"].Status != "fail")) {
-            Record("window", opened, $"{evidence.Graphics} {evidence.Window}", new { evidence.FirstFrameSeconds });
+            Record(name: "window", passed: opened, detail: $"{evidence.Graphics} {evidence.Window}", numbers: new { evidence.FirstFrameSeconds });
         }
         if (first) {
             Deck["vulkan"] = new CheckRow((vulkan ? "pass" : "fail"), (evidence.Graphics ?? "No GPU reported."));
@@ -133,23 +133,23 @@ public sealed class CheckReport {
                 ok &= ((pool == "device") && (evidence.Profile?.Contains(comparisonType: StringComparison.Ordinal, value: "device-memory-cap=none") == true));
                 continue;
             }
-            var bar = (long.Parse(cap.Groups[1].Value, CultureInfo.InvariantCulture) << 20);
+            var bar = (long.Parse(s: cap.Groups[1].Value, provider: CultureInfo.InvariantCulture) << 20);
             var pattern = ((pool == "host") ? @"bar-held=(\d+) bar-peak=(\d+)" : @"held=(\d+) peak=(\d+)");
             var row = Regex.Match(input: (evidence.Memory ?? ""), pattern: ((("pool " + pool) + @" [^|]*?complete=yes [^|]*?") + pattern));
 
             if (!row.Success) { ok = false; continue; }
-            var held = long.Parse(row.Groups[1].Value, CultureInfo.InvariantCulture);
-            var peak = long.Parse(row.Groups[2].Value, CultureInfo.InvariantCulture);
+            var held = long.Parse(s: row.Groups[1].Value, provider: CultureInfo.InvariantCulture);
+            var peak = long.Parse(s: row.Groups[2].Value, provider: CultureInfo.InvariantCulture);
 
             pools.Add(item: new { pool, heldBytes = held, settledBytes = (evidence.Settled ? held : (long?)null), peakBytes = peak, barBytes = bar, evidence.Name });
             ok &= ((held > 0) && (peak >= held) && (peak <= bar));
         }
-        Record("memory", (ok && evidence.Settled && (pools.Count > 0)), (evidence.Settled
+        Record(name: "memory", passed: (ok && evidence.Settled && (pools.Count > 0)), detail: (evidence.Settled
             ? "Compare the settled and peak charges with all authored caps. Unified memory uses the host bar."
-            : $"No settled reading: {(evidence.Waiting ?? "no frame reading")}. Current charges and peak values are retained."), pools);
+            : $"No settled reading: {(evidence.Waiting ?? "no frame reading")}. Current charges and peak values are retained."), numbers: pools);
     }
 
-    internal static int Rate(string? bar) => (int.TryParse(Regex.Match(input: (bar ?? ""), pattern: @", (\d+) Hz").Groups[1].Value, CultureInfo.InvariantCulture, out var hz) ? hz : 0);
+    internal static int Rate(string? bar) => (int.TryParse(s: Regex.Match(input: (bar ?? ""), pattern: @", (\d+) Hz").Groups[1].Value, provider: CultureInfo.InvariantCulture, result: out var hz) ? hz : 0);
 
     private void FrameBar(StartEvidence evidence) {
         var hz = Rate(bar: evidence.Bar);
@@ -159,7 +159,7 @@ public sealed class CheckReport {
         if ((hz <= 0) || (size.Length == 0) || (samples.Length != 600) || samples.Any(predicate: value => (value <= 0)) ||
             ((evidence.Intervals.Keys.Last() - evidence.Intervals.Keys.First()) != 599) ||
             (evidence.Window?.Contains(comparisonType: StringComparison.Ordinal, value: $"size={size} ") != true)) {
-            Record("frames", false, "Need 600 consecutive host intervals at the profile's actual size.", new { hz, size, count = samples.Length, evidence.FrameSummary });
+            Record(name: "frames", passed: false, detail: "Need 600 consecutive host intervals at the profile's actual size.", numbers: new { hz, size, count = samples.Length, evidence.FrameSummary });
             return;
         }
         var missed = 0;
@@ -176,7 +176,7 @@ public sealed class CheckReport {
         Array.Sort(array: samples);
         var settled = evidence.Settled;
 
-        Record("frames", settled, ((settled ? "Sample complete." : $"Not settled when sampled: {evidence.Waiting}.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict."), new {
+        Record(name: "frames", passed: settled, detail: ((settled ? "Sample complete." : $"Not settled when sampled: {evidence.Waiting}.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict."), numbers: new {
             size,
             hz,
             count = samples.Length,

@@ -23,7 +23,7 @@ internal sealed class CheckPlayer : IAsyncDisposable {
     public StartEvidence Evidence { get; }
     public string Folder { get; }
 
-    private static int Files(string folder) => (Directory.Exists(path: folder) ? Directory.EnumerateFiles(folder, "*", new EnumerationOptions {
+    private static int Files(string folder) => (Directory.Exists(path: folder) ? Directory.EnumerateFiles(path: folder, searchPattern: "*", enumerationOptions: new EnumerationOptions {
         AttributesToSkip = FileAttributes.ReparsePoint,
         IgnoreInaccessible = false,
         RecurseSubdirectories = true,
@@ -114,7 +114,7 @@ internal sealed class CheckPlayer : IAsyncDisposable {
         if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[host.memory: process ")) { e.Memory = line; }
         if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[host.frames: ")) { e.FrameSummary = line; }
         if (line.StartsWith(value: '#') && (Regex.Match(input: line, pattern: @"^#(\d+) ([\d.]+) ms") is { Success: true } interval)) {
-            e.Intervals[long.Parse(interval.Groups[1].Value, CultureInfo.InvariantCulture)] = double.Parse(interval.Groups[2].Value, CultureInfo.InvariantCulture);
+            e.Intervals[long.Parse(s: interval.Groups[1].Value, provider: CultureInfo.InvariantCulture)] = double.Parse(s: interval.Groups[2].Value, provider: CultureInfo.InvariantCulture);
         }
         if (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[gamepad]") || line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.devices:")) {
             if ((e.Controllers.Count < 256) && !e.Controllers.Contains(item: line)) { e.Controllers.Add(item: line); }
@@ -123,7 +123,7 @@ internal sealed class CheckPlayer : IAsyncDisposable {
             line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[stub:")) {
             if (e.Stages.Count < 256) { e.Stages.Add(item: line); }
             if (Regex.IsMatch(input: line, pattern: @"^\[run: \d+ frames in ") && (e.Summaries.Count < 2)) { e.Summaries.Add(item: line); }
-            double? Seconds(string pattern) => (double.TryParse(Regex.Match(input: line, pattern: pattern).Groups[1].Value, CultureInfo.InvariantCulture, out var value) ? value : null);
+            double? Seconds(string pattern) => (double.TryParse(s: Regex.Match(input: line, pattern: pattern).Groups[1].Value, provider: CultureInfo.InvariantCulture, result: out var value) ? value : null);
             e.WaitSeconds ??= Seconds(pattern: @"wait screen shown .*?, ([\d.]+) s after the window");
             e.FirstFrameSeconds ??= (m_launch + Seconds(pattern: @"^\[run: first frame ([\d.]+) s"));
             e.DrawnSeconds ??= (m_launch + Seconds(pattern: @"^\[run: world drawn ([\d.]+) s"));

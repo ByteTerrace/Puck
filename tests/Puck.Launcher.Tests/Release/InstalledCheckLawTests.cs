@@ -23,13 +23,13 @@ public sealed class InstalledCheckLawTests {
         start.ResponsiveSeconds = ready;
         start.WaitSeconds = wait;
         report.Measure(evidence: start);
-        Assert.Equal(status, report.Checks[name].Status);
-        Assert.Equal("pass", report.Checks["window"].Status);
+        Assert.Equal(expected: status, actual: report.Checks[name].Status);
+        Assert.Equal(expected: "pass", actual: report.Checks["window"].Status);
         start.Graphics = "[run: graphics directx on test]";
         start.DrawnSeconds = null;
         report.Measure(evidence: start);
-        Assert.Equal("fail", report.Checks["window"].Status);
-        Assert.Equal("fail", report.Checks[name].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["window"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks[name].Status);
     }
 
     private static StartEvidence Gallery(string name) => new(name: name) {
@@ -58,15 +58,15 @@ public sealed class InstalledCheckLawTests {
         for (var index = 0; (index < 600); index++) { start.Intervals[index] = (1000d / 45); }
         start.Intervals[100] = 300;
         report.Measure(evidence: start);
-        Assert.Equal("pass", report.Checks["memory"].Status);
-        Assert.Equal("pass", report.Checks["frames"].Status);
-        Assert.Equal("withheld", report.Qualification);
-        Assert.Contains("300", JsonSerializer.Serialize(report.Checks["frames"].Numbers));
+        Assert.Equal(expected: "pass", actual: report.Checks["memory"].Status);
+        Assert.Equal(expected: "pass", actual: report.Checks["frames"].Status);
+        Assert.Equal(expected: "withheld", actual: report.Qualification);
+        Assert.Contains(expectedSubstring: "300", actualString: JsonSerializer.Serialize(report.Checks["frames"].Numbers));
         start.Memory = start.Memory!.Replace(comparisonType: StringComparison.Ordinal, newValue: "bar-peak=10737418241", oldValue: "bar-peak=120");
         start.Window = "[world.window: size=1280x720 fullscreen=off]";
         report.Measure(evidence: start);
-        Assert.Equal("fail", report.Checks["memory"].Status);
-        Assert.Equal("fail", report.Checks["frames"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["memory"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["frames"].Status);
     }
     [Fact]
     public void ACameraWithoutAnActivePlayerDoesNotProvePlayability() {
@@ -76,7 +76,7 @@ public sealed class InstalledCheckLawTests {
         run.Settings.Clear();
         run.Settings.Add(item: "[world.players: p1 pending | p2 Other active(none)]");
         report.Measure(evidence: run);
-        Assert.Equal("fail", report.Checks["first"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["first"].Status);
     }
     [Fact]
     public void FramesThatRepeatAStaleImageAreNotACompleteSample() {
@@ -86,10 +86,10 @@ public sealed class InstalledCheckLawTests {
         run.FrameSummary = "[host.frames: 600 iterations, partial(bakes: 1 mesh rung(s) wait for host room (limit=machine); lighting: worker), no verdict: shared machine | avg=22.22]";
         for (var index = 0; (index < 600); index++) { run.Intervals[index] = 22.22; }
         report.Measure(evidence: run);
-        Assert.Equal("fail", report.Checks["frames"].Status);
-        Assert.Equal("fail", report.Checks["memory"].Status);
-        Assert.Contains("bakes: 1 mesh rung(s) wait for host room (limit=machine).", report.Checks["frames"].Detail);
-        Assert.Contains("No settled reading: bakes: 1 mesh rung(s) wait for host room (limit=machine).", report.Checks["memory"].Detail);
+        Assert.Equal(expected: "fail", actual: report.Checks["frames"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["memory"].Status);
+        Assert.Contains(expectedSubstring: "bakes: 1 mesh rung(s) wait for host room (limit=machine).", actualString: report.Checks["frames"].Detail);
+        Assert.Contains(expectedSubstring: "No settled reading: bakes: 1 mesh rung(s) wait for host room (limit=machine).", actualString: report.Checks["memory"].Detail);
     }
     [Fact]
     public void AQuickInputWindowDoesNotProveThePadOrPostWakeInput() {
@@ -97,9 +97,9 @@ public sealed class InstalledCheckLawTests {
         var input = Gallery(name: "input");
 
         report.Measure(evidence: input);
-        Assert.Equal("fail", report.Checks["input"].Status);
-        Assert.Equal("blocked", report.Checks["pad"].Status);
-        Assert.Equal("blocked", report.Checks["resume"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["input"].Status);
+        Assert.Equal(expected: "blocked", actual: report.Checks["pad"].Status);
+        Assert.Equal(expected: "blocked", actual: report.Checks["resume"].Status);
     }
     [Fact]
     public void InventoryRetainsDecisionsEvenForUnassignedDevicesAndFailsOnEnumerationErrors() {
@@ -109,11 +109,11 @@ public sealed class InstalledCheckLawTests {
         input.Controllers.Add(item: "[gamepad] Deck held back while another connection streams");
         input.Controllers.Add(item: "[world.devices: gamepad1 'Deck'=unassigned]");
         report.Measure(evidence: input);
-        Assert.Equal("pass", report.Checks["controllers"].Status);
-        Assert.Contains("held back", JsonSerializer.Serialize(report.Checks["controllers"].Numbers));
+        Assert.Equal(expected: "pass", actual: report.Checks["controllers"].Status);
+        Assert.Contains(expectedSubstring: "held back", actualString: JsonSerializer.Serialize(report.Checks["controllers"].Numbers));
         input.Controllers.Add(item: "[gamepad] enumeration failed: directory missing");
         report.Measure(evidence: input);
-        Assert.Equal("fail", report.Checks["controllers"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["controllers"].Status);
     }
     [Fact]
     public void AcknowledgementsWithoutBothPointerEdgesFail() {
@@ -122,11 +122,11 @@ public sealed class InstalledCheckLawTests {
         var touch = "[world.view.touch: p1 touch1 at 37,39]";
 
         report.MeasurePointers(down: touch, press: press, release: "[world.view.pointer: requires a GPU presentation]", up: touch);
-        Assert.Equal("fail", report.Checks["mouse"].Status);
-        Assert.Equal("fail", report.Checks["touch"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["mouse"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["touch"].Status);
         report.MeasurePointers(down: touch, press: press, release: "[world.view.pointer: player=1 buttons=- hover=none]", up: "[world.view.touch: no contact down]");
-        Assert.Equal("pass", report.Checks["mouse"].Status);
-        Assert.Equal("pass", report.Checks["touch"].Status);
+        Assert.Equal(expected: "pass", actual: report.Checks["mouse"].Status);
+        Assert.Equal(expected: "pass", actual: report.Checks["touch"].Status);
     }
     [Fact]
     public void AJumpOrYawWrapDoesNotProveFreshStickInputAfterResume() {
@@ -136,15 +136,15 @@ public sealed class InstalledCheckLawTests {
         var camera = "camera yaw=179";
 
         report.MeasureMotion(initial, moved, camera, "camera yaw=-151", "sticks");
-        Assert.Equal("pass", report.Checks["pad"].Status);
+        Assert.Equal(expected: "pass", actual: report.Checks["pad"].Status);
         report.MeasureMotion(camera: camera, initial: initial, moved: "body:0 pos=(0, 2, 0)", sleptSeconds: 24, transport: "sticks", turned: "camera yaw=-151");
-        Assert.Equal("fail", report.Checks["resume"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["resume"].Status);
         report.MeasureMotion(camera: camera, initial: initial, moved: moved, sleptSeconds: 24, transport: "sticks", turned: "camera yaw=-180");
-        Assert.Equal("fail", report.Checks["resume"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["resume"].Status);
         report.MeasureMotion(camera: camera, initial: initial, moved: moved, sleptSeconds: 0, transport: "sticks", turned: "camera yaw=-151");
-        Assert.Equal("fail", report.Checks["resume"].Status);
+        Assert.Equal(expected: "fail", actual: report.Checks["resume"].Status);
         report.MeasureMotion(camera: camera, initial: initial, moved: moved, sleptSeconds: 24, transport: "sticks", turned: "camera yaw=-151");
-        Assert.Equal("pass", report.Checks["resume"].Status);
+        Assert.Equal(expected: "pass", actual: report.Checks["resume"].Status);
     }
     [Fact]
     public async Task AnAppliedOfferWithoutARunningPlayerFailsAndTheRealRootStaysPut() {
@@ -164,7 +164,7 @@ public sealed class InstalledCheckLawTests {
             Revoked: null, Rollout: new ReleaseRollout(Percent: 100), Schema: ReleaseManifest.CurrentSchema, Signature: null, StateGeneration: 1, Version: "1.0.2"),
             sequence: 2, notBefore: (stamp - 60), notAfter: (stamp + 3600));
 
-        File.WriteAllBytes(Path.Combine(path1: directory.FullName, path2: ChannelSubscription.ManifestFileName), ReleaseChainFixture.ToWireBytes(manifest: manifest));
+        File.WriteAllBytes(path: Path.Combine(path1: directory.FullName, path2: ChannelSubscription.ManifestFileName), bytes: ReleaseChainFixture.ToWireBytes(manifest: manifest));
         Seed(chain: chain, feed: feed, install: install, shipped: new Dictionary<string, string> { [PlayerBuildLayout.RecordName] = """{"complete":true}""" });
         var policy = InstallSeed.Policy(installRoot: install);
         var start = new ProcessStartInfo(fileName: "dotnet") {
@@ -174,16 +174,16 @@ public sealed class InstalledCheckLawTests {
         using var process = Process.Start(startInfo: start)!;
 
         await process.WaitForExitAsync(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(1, process.ExitCode);
+        Assert.Equal(expected: 1, actual: process.ExitCode);
         using var report = JsonDocument.Parse(File.ReadAllText(path: file));
         var rows = report.RootElement.GetProperty(propertyName: "checks");
         var update = rows.GetProperty(propertyName: "update");
 
-        Assert.Equal("fail", update.GetProperty(propertyName: "status").GetString());
-        Assert.Equal("1.0.2", update.GetProperty(propertyName: "numbers").GetProperty(propertyName: "offered").GetString());
-        Assert.Equal("pass", rows.GetProperty(propertyName: "cleanup").GetProperty(propertyName: "status").GetString());
-        Assert.Equal("fail", rows.GetProperty(propertyName: "captures").GetProperty(propertyName: "status").GetString());
-        Assert.Equal(policy.Current, InstallSeed.Current(installRoot: install));
+        Assert.Equal(expected: "fail", actual: update.GetProperty(propertyName: "status").GetString());
+        Assert.Equal(expected: "1.0.2", actual: update.GetProperty(propertyName: "numbers").GetProperty(propertyName: "offered").GetString());
+        Assert.Equal(expected: "pass", actual: rows.GetProperty(propertyName: "cleanup").GetProperty(propertyName: "status").GetString());
+        Assert.Equal(expected: "fail", actual: rows.GetProperty(propertyName: "captures").GetProperty(propertyName: "status").GetString());
+        Assert.Equal(expected: policy.Current, actual: InstallSeed.Current(installRoot: install));
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: install, path2: InstallLayout.VersionsDirectoryName, path3: "1.0.2")));
         Assert.False(condition: Directory.Exists(path: Path.Combine(path1: root, path2: "saves")));
     }
@@ -207,21 +207,21 @@ public sealed class InstalledCheckLawTests {
 
         foreach (var path in written) {
             Directory.CreateDirectory(path: Path.GetDirectoryName(path: Path.Combine(path1: version, path2: path))!);
-            File.WriteAllText(Path.Combine(path1: version, path2: path), "written by a run");
+            File.WriteAllText(path: Path.Combine(path1: version, path2: path), contents: "written by a run");
         }
-        File.WriteAllText(Path.Combine(path1: version, path2: "worlds/official/damaged.puckb"), "damaged");
+        File.WriteAllText(path: Path.Combine(path1: version, path2: "worlds/official/damaged.puckb"), contents: "damaged");
         var scratch = Directory.CreateDirectory(path: Path.Combine(path1: temp.RootPath, path2: "scratch")).FullName;
         var copy = CheckInstallation.Copy(scratch: scratch, source: install);
         var folder = copy.Folder(version: "1.0.0");
 
         foreach (var path in shipped.Keys.Where(predicate: path => !path.Contains(comparisonType: StringComparison.Ordinal, value: "damaged"))) {
-            Assert.Equal(shipped[path], File.ReadAllText(path: Path.Combine(path1: folder, path2: path)));
+            Assert.Equal(expected: shipped[path], actual: File.ReadAllText(path: Path.Combine(path1: folder, path2: path)));
         }
         Assert.True(condition: File.Exists(path: Path.Combine(path1: folder, path2: InstallRecord.FileName)));
         foreach (var path in written.Append(element: "worlds/official/damaged.puckb")) {
             Assert.False(condition: File.Exists(path: Path.Combine(path1: folder, path2: path)), userMessage: $"{path} was copied");
         }
-        Assert.Equal(written.Append(element: "worlds/official/damaged.puckb").Order(comparer: StringComparer.Ordinal), copy.LeftOut.Order(comparer: StringComparer.Ordinal));
+        Assert.Equal(expected: written.Append(element: "worlds/official/damaged.puckb").Order(comparer: StringComparer.Ordinal), actual: copy.LeftOut.Order(comparer: StringComparer.Ordinal));
     }
 
     // Installs version 1.0.0 of a player as the applier does: its files pinned in its install record, the channel's last
@@ -231,7 +231,7 @@ public sealed class InstalledCheckLawTests {
 
         foreach (var (path, text) in shipped) {
             Directory.CreateDirectory(path: Path.GetDirectoryName(path: Path.Combine(path1: version, path2: path))!);
-            File.WriteAllText(Path.Combine(path1: version, path2: path), text);
+            File.WriteAllText(path: Path.Combine(path1: version, path2: path), contents: text);
         }
         using (var transaction = InstallTransaction.TryBegin(installRoot: install)!) {
             var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
@@ -240,11 +240,11 @@ public sealed class InstalledCheckLawTests {
             Assert.Null(@object: transaction.CommitApply(files: [.. shipped.Values.Select(selector: text => ContentPin.Compute(content: System.Text.Encoding.UTF8.GetBytes(s: text)).ToString())],
                 payloadPin: InstallSeed.Pin(label: "1.0.0"), precedence: ReleaseVersion.TryCompare, record: out _, recovering: false, rid: UpdateService.CurrentRid(), stateGeneration: 1, version: "1.0.0"));
             Assert.True(condition: transaction.RecordHealthy(version: "1.0.0"));
-            Assert.Equal(ReleaseDecision.Accepted, new FileReleaseSequenceStore().TryAdvance(requirement: mark, transaction: transaction));
+            Assert.Equal(expected: ReleaseDecision.Accepted, actual: new FileReleaseSequenceStore().TryAdvance(requirement: mark, transaction: transaction));
         }
         new ChannelSubscription(feed, "test", chain.TrustAnchor, Test: true).Write(installRoot: install);
-        File.WriteAllBytes(Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName), SetupInstall.Configure(channel: "test", data: Path.GetDirectoryName(path: install), installRoot: install, start: SetupArguments.DefaultStart).Serialize());
-        File.WriteAllText(SetupInstall.StubOf(installRoot: install), "stub");
+        File.WriteAllBytes(path: Path.Combine(path1: install, path2: InstallLayout.StubConfigFileName), bytes: SetupInstall.Configure(channel: "test", data: Path.GetDirectoryName(path: install), installRoot: install, start: SetupArguments.DefaultStart).Serialize());
+        File.WriteAllText(path: SetupInstall.StubOf(installRoot: install), contents: "stub");
     }
 
     // player.signal routes on the simulation and folds into the next tick; world.view.pointer answers at once from the
@@ -255,9 +255,9 @@ public sealed class InstalledCheckLawTests {
         var player = new RoutedPlayer();
 
         await CheckInput.ProbePointersAsync(ask: player.AskAsync, report: report);
-        Assert.Equal("pass", report.Checks["touch"].Status);
-        Assert.Equal("pass", report.Checks["mouse"].Status);
-        Assert.Contains(" buttons=L ", report.Checks["mouse"].Detail);
+        Assert.Equal(expected: "pass", actual: report.Checks["touch"].Status);
+        Assert.Equal(expected: "pass", actual: report.Checks["mouse"].Status);
+        Assert.Contains(expectedSubstring: " buttons=L ", actualString: report.Checks["mouse"].Detail);
     }
 
     private sealed class RoutedPlayer {
@@ -319,7 +319,7 @@ public sealed class InstalledCheckLawTests {
         using var process = Process.Start(startInfo: start)!;
 
         await process.WaitForExitAsync(cancellationToken: TestContext.Current.CancellationToken);
-        Assert.Equal(1, process.ExitCode);
+        Assert.Equal(expected: 1, actual: process.ExitCode);
         Assert.False(condition: Directory.Exists(path: install));
         using var report = JsonDocument.Parse(File.ReadAllText(path: file));
         var checks = report.RootElement.GetProperty(propertyName: "checks");
@@ -327,10 +327,10 @@ public sealed class InstalledCheckLawTests {
         foreach (var name in new[] { "install", "first", "repeat", "window", "frames", "memory", "controllers", "pad", "mouse", "touch", "captures", "update", "resume" }) {
             var row = checks.GetProperty(propertyName: name);
 
-            Assert.Contains(row.GetProperty(propertyName: "status").GetString(), new[] { "fail", "blocked" });
+            Assert.Contains(expected: row.GetProperty(propertyName: "status").GetString(), collection: new[] { "fail", "blocked" });
             Assert.False(condition: string.IsNullOrWhiteSpace(value: row.GetProperty(propertyName: "detail").GetString()));
         }
-        Assert.Contains("Gaming Mode", report.RootElement.GetProperty(propertyName: "limits").GetRawText());
-        Assert.Equal("unknown", report.RootElement.GetProperty(propertyName: "delivery").GetString());
+        Assert.Contains(expectedSubstring: "Gaming Mode", actualString: report.RootElement.GetProperty(propertyName: "limits").GetRawText());
+        Assert.Equal(expected: "unknown", actual: report.RootElement.GetProperty(propertyName: "delivery").GetString());
     }
 }

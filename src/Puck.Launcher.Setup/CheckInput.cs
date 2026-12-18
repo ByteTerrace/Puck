@@ -100,7 +100,7 @@ public static class CheckInput {
     }
 
     internal static (double Distance, double Yaw) Delta(string initial, string moved, string camera, string turned) {
-        static double Number(Group group) => double.Parse(group.Value, CultureInfo.InvariantCulture);
+        static double Number(Group group) => double.Parse(s: group.Value, provider: CultureInfo.InvariantCulture);
         static (double X, double Z) Point(string line) {
             var position = Regex.Match(input: line, pattern: @"body:0 pos=\(\s*(-?[\d.]+),\s*-?[\d.]+,\s*(-?[\d.]+)\)");
 

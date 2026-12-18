@@ -31,7 +31,7 @@ public sealed record CheckInstallation(string Root, string Version, ChannelSubsc
         }
         var version = (ReleasePolicy.ReadUnlocked(installRoot: source).Current ?? throw new InvalidDataException(message: "No current version."));
         var leftOut = new List<string>();
-        var check = new CheckInstallation(Path.Combine(path1: scratch, path2: "player"), version, channel, leftOut);
+        var check = new CheckInstallation(Root: Path.Combine(path1: scratch, path2: "player"), Version: version, Channel: channel, LeftOut: leftOut);
         var configuration = StubConfiguration.Load(installRoot: source);
 
         if (configuration.AppExecutableFileName != InstallLayout.ExecutableFileName(name: SetupArguments.DefaultStart)) {
@@ -79,7 +79,7 @@ public sealed record CheckInstallation(string Root, string Version, ChannelSubsc
         var stub = SetupInstall.StubOf(installRoot: check.Root);
 
         CopyFile(from: root, name: Path.GetFileName(path: stub), path: stub);
-        var settings = SetupInstall.Configure(check.Root, channel.Channel, SetupArguments.DefaultStart, scratch) with { MaxAttempts = configuration.MaxAttempts };
+        var settings = SetupInstall.Configure(installRoot: check.Root, channel: channel.Channel, start: SetupArguments.DefaultStart, data: scratch) with { MaxAttempts = configuration.MaxAttempts };
 
         AtomicFile.WriteAllBytes(Path.Combine(path1: check.Root, path2: InstallLayout.StubConfigFileName), settings.Serialize());
         // Background update checks must not change the version between the two samples.
@@ -116,7 +116,7 @@ public sealed record CheckInstallation(string Root, string Version, ChannelSubsc
             releaseSource: Channel.ToReleaseSource(httpClient: HttpReleaseSource.SharedClient));
         await using var provider = services.BuildServiceProvider();
         var updater = provider.GetRequiredService<UpdateService>();
-        var check = await updater.CheckAsync(DateTimeOffset.UtcNow, token);
+        var check = await updater.CheckAsync(now: DateTimeOffset.UtcNow, cancellationToken: token);
 
         if (check.Outcome != UpdateCheckOutcome.Available) {
             // The normal verifier also rejects the installed manifest as a replay. No accepted offer

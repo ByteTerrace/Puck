@@ -28,10 +28,10 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
         var check = new InstalledCheck(output: path, stop: cancel.Token);
 
         try {
-            var install = CheckInstallation.Copy(arguments.InstallRoot, directory.FullName);
+            var install = CheckInstallation.Copy(source: arguments.InstallRoot, scratch: directory.FullName);
 
-            check.m_report.Record("install", true, $"Private copy of {install.Version} on {install.Channel.Channel}: the files its install record pins. Files the release did not ship are left out.",
-                new { leftOut = install.LeftOut });
+            check.m_report.Record(name: "install", passed: true, detail: $"Private copy of {install.Version} on {install.Channel.Channel}: the files its install record pins. Files the release did not ship are left out.",
+                numbers: new { leftOut = install.LeftOut });
             await check.ExerciseAsync(install: install);
         } catch (Exception exception) {
             check.m_report.Record("install", false, exception.Message);
@@ -57,7 +57,7 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
 
             m_report.Measure(evidence: start);
         }
-        m_report.Record("captures", (m_images.Count == 2), "Presented Gallery images at two moments.", m_images);
+        m_report.Record(name: "captures", passed: (m_images.Count == 2), detail: "Presented Gallery images at two moments.", numbers: m_images);
         if (stop.IsCancellationRequested) { return; }
         try {
             using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token: stop);
@@ -66,8 +66,8 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
             if (await install.UpdateAsync(report: m_report, token: timeout.Token) is { } offered) {
                 var run = await StartAsync(install: install, name: "updated", version: offered);
 
-                m_report.Record("update", ((run.Version == offered) && run.DrawnSeconds.HasValue && (run.ExitCode == 0) && (run.Failure is null)),
-                    (run.Failure ?? "Compared the next running player with the verified offer."), new { from = install.Version, offered, running = run.Version });
+                m_report.Record(name: "update", passed: ((run.Version == offered) && run.DrawnSeconds.HasValue && (run.ExitCode == 0) && (run.Failure is null)),
+                    detail: (run.Failure ?? "Compared the next running player with the verified offer."), numbers: new { from = install.Version, offered, running = run.Version });
             }
         } catch (Exception exception) {
             m_report.Record("update", false, exception.Message);
@@ -82,7 +82,7 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
 
         timeout.CancelAfter(delay: TimeSpan.FromMinutes(minutes: 5));
         try {
-            await using var player = new CheckPlayer(install, version, evidence, timeout.Token);
+            await using var player = new CheckPlayer(install: install, version: version, evidence: evidence, stop: timeout.Token);
 
             await player.ReadyAsync();
             if (evidence.Version != version) { throw new InvalidDataException(message: $"Expected {version}, running {evidence.Version}."); }
