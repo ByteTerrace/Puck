@@ -69,7 +69,7 @@ public sealed record SetupArguments(SetupAction Action, string? Source, string? 
           --app <id>, --start <executable>, --release <manifest pin> --release-size <bytes>
                              for hosting machines: the application, the executable the stub starts, one exact release
 
-        Exit codes: 0 done, 1 a check failed or could not finish, 1 nothing could be installed, removed or collected, 2 a usage error.
+        Exit codes: 0 done, 1 failed, 2 a usage error, 3 checks blocked by missing prerequisites.
         """;
 
     /// <summary>Returns the install root a channel gets when the person names none: <c>player</c> for the official release and

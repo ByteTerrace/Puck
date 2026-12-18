@@ -1,9 +1,8 @@
-using System.Text.RegularExpressions;
 using Puck.Confinement;
 
 namespace Puck.Launcher.Setup;
 
-internal sealed class InstalledCheck(string scratch, string output, CancellationToken stop) {
+internal sealed class InstalledCheck(string output, CancellationToken stop) {
     private readonly CheckReport m_report = new();
     private readonly List<string> m_images = [];
 
@@ -19,7 +18,7 @@ internal sealed class InstalledCheck(string scratch, string output, Cancellation
         }
         Console.CancelKeyPress += Stop;
         var directory = Directory.CreateTempSubdirectory("puck-check-");
-        var check = new InstalledCheck(directory.FullName, path, cancel.Token);
+        var check = new InstalledCheck(path, cancel.Token);
         try {
             var install = CheckInstallation.Copy(arguments.InstallRoot, directory.FullName);
             check.m_report.Record("install", true, $"Private copy of {install.Version} on {install.Channel.Channel}.");

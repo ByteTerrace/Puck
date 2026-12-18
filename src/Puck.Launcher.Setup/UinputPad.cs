@@ -2,6 +2,7 @@ using System.Buffers.Binary;
 using System.Runtime.InteropServices;
 using System.Text;
 using Microsoft.Win32.SafeHandles;
+using Puck.Platform.Linux.Gamepad;
 
 namespace Puck.Launcher.Setup;
 
@@ -10,7 +11,8 @@ namespace Puck.Launcher.Setup;
 internal sealed class UinputPad : IDisposable {
     public const string CheckName = "Puck check pad";
     public static UinputPad CreateCheckPad() => new(CheckName, 0xF055, 0x1001);
-    public void Sticks(int forward, int turn) => Send((3, 1, -32767 * forward), (3, 3, 32767 * turn));
+    public void Sticks(int forward, int turn) => Send((EvdevCodes.TypeAbsolute, EvdevCodes.AxisY, -32767 * forward), (EvdevCodes.TypeAbsolute, EvdevCodes.AxisRightX, 32767 * turn));
+    public void Confirm(bool down) => Send((EvdevCodes.TypeKey, EvdevCodes.ButtonSouth, down ? 1 : 0));
 
     private const int EffectBytes = 48;
     private const ushort TypeForceFeedback = 0x15;
@@ -26,7 +28,7 @@ internal sealed class UinputPad : IDisposable {
     public UinputPad(string name, ushort vendor, ushort product) {
         m_handle = new SafeFileHandle(ownsHandle: true, preexistingHandle: Native.Check(result: Native.Open(flags: 0x80002, path: "/dev/uinput")));
 
-        foreach (var type in (ushort[])[1, 3, TypeForceFeedback]) {
+        foreach (var type in (ushort[])[EvdevCodes.TypeKey, EvdevCodes.TypeAbsolute, TypeForceFeedback]) {
             Set(number: 100, value: type);
         }
 

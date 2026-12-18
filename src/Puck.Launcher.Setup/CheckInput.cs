@@ -34,9 +34,9 @@ internal static class CheckInput {
                 if (wait.Elapsed.TotalSeconds >= 15) { throw new IOException($"Controller did not appear. {devices}"); }
                 await Task.Delay(200, token);
             }
-            pad.Send((1, 0x130, 1));
+            pad.Confirm(true);
             await player.AskAsync("world.wait 36\nworld.devices", "[world.devices:");
-            pad.Send((1, 0x130, 0));
+            pad.Confirm(false);
             var seen = await player.AskAsync("world.wait 12\nworld.devices", "[world.devices:");
             var match = Regex.Match(seen, $@"(gamepad\d+) '{UinputPad.CheckName}'=");
             if (!match.Success) { throw new IOException($"Pad disappeared. {seen}"); }
