@@ -567,6 +567,12 @@ public sealed class Lowering {
                     var at = One(m.At);
                     return [Emit(v => new Load(v, at, 0), "t", m.Type.Pir!)];
                 }
+                case AtomicUpdate x: {
+                    var at = One(x.At);
+                    var expected = x.Expected is { } e2 ? One(e2) : null;
+                    var operand = One(x.Operand);
+                    return [Emit(v => new Atomic(v, x.Op, at, 0, expected, operand), "was", x.Type.Pir!)];
+                }
                 case Advance a: {
                     var from = One(a.From);
                     if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low <= int.MaxValue) {
@@ -698,6 +704,6 @@ public static class Optimizer {
         return r with { Body = kept.ToArray() };
     }
 
-    /// <summary>An instruction whose only effect is its results. A proved division cannot trap.</summary>
-    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Pir.Call or CallPointer) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
+    /// <summary>An instruction whose only effect is its results; an atomic's is also its write and its order. A proved division cannot trap.</summary>
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Atomic or Pir.Call or CallPointer) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
 }

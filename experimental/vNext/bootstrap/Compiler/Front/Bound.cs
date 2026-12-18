@@ -53,6 +53,8 @@ public sealed record Build(Ty Type, Seq<Expr> Parts) : Expr(Type) { public overr
 public sealed record Pick(Ty Type, Expr From, int Leaf, int Count, int Lane) : Expr(Type) { public override bool Eager => From.Eager; }
 public sealed record TableRead(Ty Type, string Table, Expr At) : Expr(Type) { public override bool Eager => false; }
 public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false; }
+/// <summary><c>exchange</c>, <c>add</c> and <c>swap_if</c>: a word read and written as one step.</summary>
+public sealed record AtomicUpdate(Ty Type, AtomicOp Op, Expr At, Expr? Expected, Expr Operand) : Expr(Type) { public override bool Eager => false; }
 public sealed record Advance(Expr From, Expr By) : Expr(Ty.Ptr) { public override bool Eager => From.Eager && By.Eager; }
 public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
 public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
@@ -84,6 +86,7 @@ public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : S
 public sealed record Leave(Expr? Value) : Statement;
 public sealed record Break : Statement;
 public sealed record Continue : Statement;
+/// <summary>What is run for its effect: a call, or an atomic whose word nobody wants.</summary>
 public sealed record Do(Expr Call) : Statement;
 public sealed record MemoryWrite(PType Type, Expr At, Expr Value) : Statement;
 

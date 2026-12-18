@@ -212,6 +212,15 @@ public sealed class Assembler {
         Int32(v);
     }
 
+    // ---- indivisible reads and writes of 4 or 8 bytes: each is a full barrier (Intel SDM vol. 3 §9.2.3.9)
+
+    /// <summary>r and the memory trade words; xchg with memory locks by itself.</summary>
+    public void Exchange(Mem m, Gpr r, int size) => Op(0, size == 8, 0, 0x87, (int)r, m);
+    /// <summary>The memory takes the sum, and r the word it held (lock xadd).</summary>
+    public void LockedAdd(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xC1, (int)r, m);
+    /// <summary>The memory takes r if it held rax's word; rax then holds the word it held (lock cmpxchg).</summary>
+    public void LockedSwapIfRax(Mem m, Gpr r, int size) => Op(0xF0, size == 8, 1, 0xB1, (int)r, m);
+
     public void Address(Gpr d, Mem m) => Op(0, true, 0, 0x8D, (int)d, m);
     public void Push(Gpr r) { Rex(false, 0, 0, (int)r); Byte(0x50 | ((int)r & 7)); }
     public void Pop(Gpr r) { Rex(false, 0, 0, (int)r); Byte(0x58 | ((int)r & 7)); }

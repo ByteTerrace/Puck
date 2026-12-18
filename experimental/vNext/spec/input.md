@@ -44,6 +44,12 @@ Seat and port numbers index the sorted `seats` and `ports` (`spec/plan.md` §2) 
 even if its migration later refuses (§6), and of the running plan otherwise. A switch names the plan by its full
 hash, and the chain names the plan of every tick (the attack on C 1's two readings of index 1 cannot arise).
 
+A **recording** is canonical `TickInput`s back to back, for ticks 1, 2, 3 and on. It is a product, so a boot record can name one
+for a world (`spec/abi.md` §1), and the world's authority then takes tick `t`'s commands from its record `t` where it
+would have read its seats' devices. It seals its own `TickInput_t` from them, with any switch it commits. Such a
+recording holds commands only: a record with a switch, route, sample, event or acknowledgement is refused at prepare.
+The world stops after the last one.
+
 ## 3. The chain
 
 ```

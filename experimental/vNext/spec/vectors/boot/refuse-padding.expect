@@ -1,0 +1,3 @@
+meaning: a byte after the family's name
+defect: byte 206 is 01
+expect: refuse ABI06

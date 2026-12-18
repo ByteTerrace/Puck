@@ -9,7 +9,7 @@ public static class Images {
     public static Digest Interface(string module) => Digest.Of(Encoding.ASCII.GetBytes($"puck-interface-fixture {module}"));
     public static Digest Key(string module) => Digest.Of(Encoding.ASCII.GetBytes($"puck-build-key-fixture {module}"));
 
-    public static readonly Signature RunSig = Signature.Puck(AbiType.U32, AbiType.Ptr, AbiType.Ptr);
+    public static readonly Signature RunSig = Signature.Puck(AbiType.U32, AbiType.Ptr, AbiType.Ptr, AbiType.Ptr);
     public static readonly Signature AnswerSig = Signature.Puck(AbiType.U32);
 
     static byte[] Disp(int target, int nextIp) => BitConverter.GetBytes(target - nextIp);
@@ -27,7 +27,7 @@ public static class Images {
         return c;
     }
 
-    /// <summary>run(host, arena): host.log("hello, puck", 11); return 0.</summary>
+    /// <summary>run(host, arena, boot): host.log("hello, puck", 11); return 0.</summary>
     public static Pkm Hello { get; } = MakeHello();
 
     static Pkm MakeHello() {
@@ -93,7 +93,7 @@ public static partial class VectorFiles {
     static IEnumerable<Vector> ImageVectors() {
         const string D = "image";
         var hello = Images.Hello.Encode();
-        yield return Accepted(D, "hello", hello, "slice step 1's image: export 0 is run(host, arena), which calls host.log(\"hello, puck\", 11) and returns 0", ReadImage);
+        yield return Accepted(D, "hello", hello, "slice step 1's image: export 0 is run(host, arena, boot), which calls host.log(\"hello, puck\", 11) and returns 0", ReadImage);
         yield return Accepted(D, "answer", Images.Answer.Encode(), "a leaf export returning 42 (mov eax, 42; ret)", ReadImage);
         var caller = Images.Caller.Encode();
         yield return Accepted(D, "caller", caller, "imports answer's export 0 into slot 0 and returns its result + 1000 (call [rip+slot]; add eax, [rip+const])", ReadImage);
