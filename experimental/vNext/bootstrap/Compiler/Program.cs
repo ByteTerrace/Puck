@@ -102,14 +102,11 @@ public static class Program {
         }
         try {
             var image = Builder.Executable(programs[0], result.Modules, platform);
-            if (platform == ExecutablePlatform.Windows) {
-                Console.Error.WriteLine("puckc: this build has no PE32+ writer yet, so it links for linux only");
-                return 1;
-            }
-            var bytes = ElfWriter.Write(image);
-            var path = output ?? programs[0].Name;
+            var windows = platform == ExecutablePlatform.Windows;
+            var bytes = windows ? PeWriter.Write(image) : ElfWriter.Write(image);
+            var path = output ?? (windows ? programs[0].Name + ".exe" : programs[0].Name);
             File.WriteAllBytes(path, bytes);
-            if (!OperatingSystem.IsWindows()) {
+            if (!windows && !OperatingSystem.IsWindows()) {
                 File.SetUnixFileMode(path, File.GetUnixFileMode(path) | UnixFileMode.UserExecute | UnixFileMode.GroupExecute | UnixFileMode.OtherExecute);
             }
             Console.WriteLine($"program {programs[0].Name} {Formats.Digest.Of(bytes)} {bytes.Length} bytes, {path}");

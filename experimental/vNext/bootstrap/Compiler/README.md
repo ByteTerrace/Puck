@@ -9,6 +9,9 @@ puckc check <path>... [--fix] [--json]    puckc build <path>... [--out dir]     
 puckc serve <path>... [--out dir]         puckc link <path>... --platform linux|windows [--out file]
 ```
 
+`link` takes one entry module and its imports. The default output is the module name on Linux (ELF64)
+or the module name with `.exe` on Windows (PE32+). The target follows `--platform` on either host.
+
 | Stage | Where | Method |
 |---|---|---|
 | lex, parse | `Front/Lexer.cs`, `Parser.cs`, `Syntax.cs` | hand-written; precedence climbing; recovery by one token in or out, then to the next item; a lossless tree in flat arrays |
