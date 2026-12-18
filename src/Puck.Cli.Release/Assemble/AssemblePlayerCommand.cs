@@ -319,6 +319,11 @@ public static class AssemblePlayerCommand {
             plan = null!;
             Puck.World.Transpiler.WorldCompileSession.Shared.ReleaseBetweenLoads();
             WorldDefinitionFileSource.ForgetComposedDocuments();
+            // What that frees stays committed until a collection runs, and a process waiting on its boots allocates too
+            // little to run one (a release held 3.0 GB for 0.9 GB live, half the large object heap free): compact once,
+            // the large object heap too, as a World does after loading.
+            System.Runtime.GCSettings.LargeObjectHeapCompactionMode = System.Runtime.GCLargeObjectHeapCompactionMode.CompactOnce;
+            GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive, blocking: true, compacting: true);
 
             var verified = new JsonObject();
             // Why the folder is not a build a player may run: a boot that did not settle, or a fill whose set is gone.
