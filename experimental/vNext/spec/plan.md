@@ -195,7 +195,7 @@ code, so a layout, constant-block, shader or frame edit stays hot there and a ti
 
 ## 7. What compose refuses
 
-The composer refuses, before anything is published, with the language's diagnostics (`lang.md`), the layout refusals
+The composer refuses, before anything is published, with the language's diagnostics (`lang.md` has those of the slice; the rest are constructs after the slice, not yet there), the layout refusals
 (`spec/layout.md`) and the budget refusals (`spec/budget.md`), and these:
 
 | Code | Text |

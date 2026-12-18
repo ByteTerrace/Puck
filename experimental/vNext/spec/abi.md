@@ -69,8 +69,8 @@ MigrateEnv, 8-aligned
 ## 2. Foreign thunks
 
 Code never calls an OS, a driver or the Vulkan loader directly. The compiler generates one thunk per declared foreign
-signature, in each direction, from its declaration (`lang.md` spells it; `os` modules are the only ones allowed to
-declare them, by the `node` effect), and from a **table of platform calling conventions**:
+signature, in each direction, from its declaration (a language construct after the slice, not yet in `lang.md`; `os` modules are the only ones allowed to
+declare them, by the `node` effect, also after the slice), and from a **table of platform calling conventions**:
 
 | Convention | ISA | Platforms | Status |
 |---|---|---|---|
