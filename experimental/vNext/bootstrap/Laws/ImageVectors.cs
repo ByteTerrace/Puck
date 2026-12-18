@@ -109,7 +109,7 @@ public static partial class VectorFiles {
         yield return Refused(D, "refuse-ordinal", hello, b => PutU32(b, 128, 1), "PKM05", "export 0 numbered 1", "the u32 at 128 (export 0's ordinal) is 1");
         yield return Refused(D, "refuse-export-offset", hello, b => PutU32(b, 136, 4), "PKM06", "export 0 at text offset 4, not 16-aligned", "the u32 at 136 (export 0's offset) is 4");
         var callerHeader = 128;
-        yield return Refused(D, "refuse-import-kind", caller, b => PutU32(b, callerHeader + 64, 3), "PKM07", "caller's import of kind 3", $"the u32 at {callerHeader + 64} (import 0's kind) is 3");
+        yield return Refused(D, "refuse-import-kind", caller, b => PutU32(b, callerHeader + 64, 4), "PKM07", "caller's import of kind 4", $"the u32 at {callerHeader + 64} (import 0's kind) is 4");
         yield return Refused(D, "refuse-cell-names", caller, b => PutU32(b, callerHeader + 64, 2), "PKM08", "caller's import made a data cell while it still names an interface", $"the u32 at {callerHeader + 64} is 2 and the interface is not zero");
         yield return Refused(D, "refuse-unwind", hello, b => PutU32(b, 116, 2), "PKM09", "hello claims two unwind rows where const holds one", "the u32 at 116 (unwind count) is 2");
         yield return Refused(D, "refuse-reserved", hello, b => b[121] = 1, "PKM10", "a reserved header byte set", "byte 121 is 1");

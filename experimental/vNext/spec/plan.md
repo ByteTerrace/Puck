@@ -89,7 +89,7 @@ u32 n   code table          n mapped bindings (spec/image.md §4):
           u32 k, {u32 isa, D image}[k]   one image per instruction set, sorted by ISA (v1: ISA 1 only), all
                                          implementing the same interface, so one world plan serves every ISA
           u32 m   slots, one per import of the image, in import order:
-                    u32 target   a code-table index, or 0xFFFFFFFF for a data cell
+                    u32 target   a code-table index, 0xFFFFFFFF for a data cell, or 0xFFFFFFFE for a platform import
                     u32 ordinal  the target's export ordinal (0 for a data cell)
 u32 n   blocks              block 0 is the world block, key '_world'; then one per instance, in arena order:
           str     key        the instance's key (spec/layout.md §5), '_world' for block 0

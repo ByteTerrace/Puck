@@ -5,7 +5,9 @@ namespace Puck.Formats;
 /// <summary>The types a signature can hold (spec/abi.md §4).</summary>
 public enum AbiType { I8, I16, I32, I64, U8, U16, U32, U64, Bool, F32, Ptr }
 
-public enum Convention { Puck, Win64, SysV }
+/// <summary>The conventions a call can take (spec/abi.md §2). <see cref="C"/> is the platform's C convention: an image holds
+/// a System V and a Win64 thunk for each such signature and the map selects the platform's (spec/image.md §2, kind 3).</summary>
+public enum Convention { Puck, Win64, SysV, C }
 
 /// <summary>A function signature in spec/abi.md §4's text form, with its hash.</summary>
 public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType? Result, bool Variadic = false) {
@@ -17,7 +19,7 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
         get {
             var sb = new StringBuilder();
             if (Convention != Convention.Puck) {
-                sb.Append(Convention == Convention.Win64 ? "win64 " : "sysv ");
+                sb.Append(Convention switch { Convention.Win64 => "win64 ", Convention.SysV => "sysv ", _ => "c " });
             }
             sb.Append("fn(").Append(string.Join(',', Args.Select(Name)));
             if (Variadic) {
@@ -33,6 +35,9 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
 
     public override string ToString() => Text;
 
+    /// <summary>A <c>c</c> signature on a platform: the same signature in that platform's convention.</summary>
+    public Signature On(Convention platform) => Convention == Convention.C ? this with { Convention = platform } : this;
+
     public static Signature Parse(string text) {
         Refusal Bad() => new("ABI02", $"signature '{text}' is not in the signature grammar (fn(types)->type, types i8..u64, bool, f32, ptr); write it as spec/abi.md §4 does");
         var conv = Convention.Puck;
@@ -43,6 +48,9 @@ public sealed record Signature(Convention Convention, Seq<AbiType> Args, AbiType
         } else if (rest.StartsWith("sysv ", StringComparison.Ordinal)) {
             conv = Convention.SysV;
             rest = rest[5..];
+        } else if (rest.StartsWith("c ", StringComparison.Ordinal)) {
+            conv = Convention.C;
+            rest = rest[2..];
         }
         if (!rest.StartsWith("fn(", StringComparison.Ordinal)) {
             throw Bad();
@@ -91,6 +99,9 @@ public static class Abi {
     /// at <c>[rsp]</c>), and the result's register (<c>-</c> for none).
     /// </summary>
     public static (string[] Args, string Result) Locate(Convention c, IReadOnlyList<AbiType> args, AbiType? result) {
+        if (c == Convention.C) {
+            throw new ArgumentException("c names the platform's convention, which has no locations of its own; locate On(platform)");
+        }
         var locs = new string[args.Count];
         if (c == Convention.Win64) {
             for (var i = 0; i < args.Count; i++) {

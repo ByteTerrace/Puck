@@ -42,11 +42,15 @@ off  size  field
            const bytes (const size); the file ends here
 ```
 
-**Import record** (80 bytes): `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 ordinal`, 8 zero
-bytes. Kind 1 is a **function**: the slot will hold the address of export `ordinal` of a module whose interface hash is
+**Import record** (80 bytes): `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 ordinal`, `u32
+alternate` (zero except for kind 3), 4 zero bytes. Kind 1 is a **function**: the slot will hold the address of export `ordinal` of a module whose interface hash is
 `interface`, whose signature hash must equal `signature`. Kind 2 is a **data cell** (`spec/abi.md` §7): interface,
-signature and ordinal are zero, and the slot will hold the address of a stub-owned 64-byte cell. Import `i` owns slot
-`i`, at `binding RVA + 8i`.
+signature and ordinal are zero, and the slot will hold the address of a stub-owned 64-byte cell. Kind 3 is a **platform
+import**: one `c` signature's two outbound thunks in this image's own text (`spec/abi.md` §2); interface is zero,
+signature is the `c` signature's hash, `ordinal` is the text offset of its System V thunk and `alternate` that of its Win64
+thunk, each a 16-aligned function inside text (`PKM13`); the slot will hold the address of the platform's. The compiler
+writes the function imports first, then the platform imports, then the data cells. Import `i` owns slot `i`, at
+`binding RVA + 8i`.
 
 **Export record** (48 bytes): `u32 ordinal` (equal to its index: ordinals are dense from 0, in the interface's order),
 `u32 kind = 1` (function; any other kind is `PKM03`), `u32 offset` (its RVA in text, a multiple of 16), `u32 size` (its
@@ -92,14 +96,15 @@ local store, verified against the hashes a verified manifest lists (`spec/releas
 
 1. **Check.** Read the plan (`spec/plan.md`) and, for each code entry, the image of the node's ISA; refuse anything
    below. Each entry has exactly one slot per import of its image, in import order; a function import's slot names a
-   code entry and the same ordinal as the import, a data-cell import's slot is the cell (`0xFFFFFFFF`, ordinal 0); any
-   other pairing is `PKM21`.
+   code entry and the same ordinal as the import, a data-cell import's slot is the cell (`0xFFFFFFFF`, ordinal 0), a platform import's slot is the
+   platform (`0xFFFFFFFE`, ordinal 0); any other pairing is `PKM21`.
 2. **Assign bases.** For each code-table entry in order, take `extent` bytes, page-aligned, from the image pool (one
    region reserved at node start near the stub, `spec/budget.md` §5); commit them RW; copy text and const in. Every
    entry now has a base, so every export's address is known.
 3. **Seal bindings.** For each entry, write each slot: a function slot gets `target base + export offset`, after
    checking that the target image's interface hash equals the import's, that the ordinal exists, and that the export's
-   signature hash equals the import's; a data-cell slot gets a fresh zeroed cell. Then protect text RX, const and
+   signature hash equals the import's; a data-cell slot gets a fresh zeroed cell; a platform slot gets `own base +
+   ordinal` on Linux (System V) and `own base + alternate` on Windows (Win64). Then protect text RX, const and
    slots R, call `FlushInstructionCache` (Windows), and register the unwind rows with `RtlAddFunctionTable(rows,
    count, base)` (Windows).
 4. A failure anywhere unmaps everything this call mapped: nothing of the plan ever ran, and the old plan is untouched.
@@ -139,12 +144,13 @@ New CPU code (a changed tick) needs a new executable. v1 builds none of this.
 | `PKM04` | `{rva} is {value} but the layout gives {expected}: const starts at the page after text and binding at the page after const; rebuild the image` |
 | `PKM05` | `export {i} has ordinal {ordinal}; ordinals are dense from 0 in the interface's order, so renumber them` |
 | `PKM06` | `export {i} at offset {offset} (size {size}) is not a 16-aligned function inside text; rebuild the image` |
-| `PKM07` | `import {i} has kind {kind}; kinds are 1 (function) and 2 (data cell)` |
+| `PKM07` | `import {i} has kind {kind}; kinds are 1 (function), 2 (data cell) and 3 (platform thunk)` |
 | `PKM08` | `data-cell import {i} has a non-zero interface, signature or ordinal; a data cell names nothing, so zero them` |
 | `PKM09` | `unwind row {i} is out of order, overlaps, leaves text or names unwind info outside const; rebuild the image` |
 | `PKM10` | `{what} is not zero; padding and reserved bytes are always zero` |
 | `PKM11` | `the image has {n} bytes after its const section; nothing follows const, so remove them` |
 | `PKM12` | `the image's mapped extent {extent} is not below 2^31 - 4096, so rip-relative references would not reach; split the module` |
+| `PKM13` | `platform import {i} names its System V thunk at {sysv} and its Win64 thunk at {win64}, which are not two 16-aligned functions inside text, or it names an interface or no signature; rebuild the image` |
 | `PKM20` | `the bytes of {name} hash to {actual}; they were not verified against the name the plan gives, so fetch them again` |
 | `PKM21` | `slot {slot} of code entry {entry} names {target}, which is not in the plan or has no export {ordinal}; recompose the plan` |
 | `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |

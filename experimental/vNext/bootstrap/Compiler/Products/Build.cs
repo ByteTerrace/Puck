@@ -254,9 +254,9 @@ public static class Builder {
         if (modules.SelectMany(m => m.Externals).All(e => e.Symbol != symbol)) {
             main = main with { Externals = main.Externals.Append(new External(symbol, convention, library, symbol, windows ? null : "GLIBC_2.2.5", new[] { windows ? PType.U32 : PType.I32 }, Seq<PType>.Empty, false, Effect.Node)).ToArray() };
         }
-        foreach (var e in modules.SelectMany(m => m.Externals).Where(e => e.Convention != Convention.Puck && e.Convention != convention)) {
+        foreach (var e in modules.SelectMany(m => m.Externals).Where(e => e.Convention is not (Convention.Puck or Convention.C) && e.Convention != convention)) {
             throw new Refusal("ABI03", $"'{e.Name}' is {e.Convention.ToString().ToLowerInvariant()}, and {platform} calls {convention.ToString().ToLowerInvariant()}; link the module written for this platform");
         }
-        return Linker.Executable(Linker.Compile([main, .. modules.Skip(1)], [Thunks.ProcessStart], true), platform);
+        return Linker.Executable(Linker.Compile([main, .. modules.Skip(1)], [Thunks.ProcessStart], true, platform: convention), platform);
     }
 }
