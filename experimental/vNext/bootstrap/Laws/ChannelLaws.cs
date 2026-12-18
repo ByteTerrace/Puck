@@ -128,6 +128,12 @@ public static class ChannelLaws {
         var rival = Signatures.Sign(publisher.Compose(R(9), m1), Releases.Cert, Releases.SignerSecret);
         var stale = await Put(rival, ("If-Match", Tag(m1.Name)));
         Assert.Equal((412, Tag(m2.Name)), (stale.Status, stale.ETag), "a stale parent is refused with the current head's ETag");
+        // With the correct HTTP precondition, the signed body must still follow this exact parent.
+        var fork = Signatures.Sign(publisher.Compose(R(3), m2) with { Parent = m1.Name }, Releases.Cert, Releases.SignerSecret);
+        foreach (var (body, code) in new[] { (fork, "REL15"), (m1, "REL16") }) {
+            var conflict = await Put(body, ("If-Match", Tag(m2.Name)));
+            Assert.True(conflict.Status == 422 && conflict.Text.StartsWith(code, StringComparison.Ordinal), $"expected 422 {code} for {body.Sequence} on 2");
+        }
         Assert.Equal(Tag(m2.Name), (await client.SendAsync("GET", "/c/test/head")).ETag, "the head did not move");
         Assert.Equal(412, (await Put(m1, ("If-None-Match", "*"))).Status, "a first manifest when the channel has a head");
         Assert.Equal(428, (await Put(rival)).Status, "a PUT with no precondition (RFC 6585 §3)");
