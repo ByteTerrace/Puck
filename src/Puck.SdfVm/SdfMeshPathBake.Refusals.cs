@@ -151,7 +151,7 @@ public sealed partial class SdfMeshPathBake {
         for (var tier = (group.Tier + 1); (tier <= group.CoarsestTier); tier++) {
             if (group.Room.Request == SdfHostRequest.StoredRead) {
                 if (Library.Policy == SdfMeshCachePolicy.Ladder) { break; }
-                if (StoresRung(group, tier, group.Identity) != true) { continue; }
+                if (StoresRung(planned: group, tier: tier, identity: group.Identity) != true) { continue; }
             }
             QueueDrawRetry(due: m_preparedFrames, group: group, tier: tier);
             return;
@@ -259,8 +259,8 @@ public sealed partial class SdfMeshPathBake {
 
             if ((room.Capacity(host: in host) is { } capacity) && (room.Peak > capacity)) {
                 refused++;
-                reason ??= string.Create(CultureInfo.InvariantCulture,
-                    $"group={wait.Holder.Selector} tier={room.Tier} request={room.Request} allowance={room.Allowance} need={room.Peak}B capacity={capacity}B");
+                reason ??= string.Create(provider: CultureInfo.InvariantCulture,
+                    handler: $"group={wait.Holder.Selector} tier={room.Tier} request={room.Request} allowance={room.Allowance} need={room.Peak}B capacity={capacity}B");
             } else {
                 peak = Math.Max(val1: peak, val2: room.Peak);
             }
@@ -270,14 +270,14 @@ public sealed partial class SdfMeshPathBake {
         if (residency) {
             var detail = ((reason is null) ? "" : $" capacity-reason=[exceeds host capacity {reason}]");
 
-            return string.Create(CultureInfo.InvariantCulture,
-                $"room-refusals={m_roomRefusals} room-waits={waiting} room-resumed={m_roomResumed} room-wait-arrivals={m_roomArrivals} room-wait-peak={peak}B room-read=[authoring:{host.Authoring}B,play:{host.Play}B] capacity-refused={refused}{detail}");
+            return string.Create(provider: CultureInfo.InvariantCulture,
+                handler: $"room-refusals={m_roomRefusals} room-waits={waiting} room-resumed={m_roomResumed} room-wait-arrivals={m_roomArrivals} room-wait-peak={peak}B room-read=[authoring:{host.Authoring}B,play:{host.Play}B] capacity-refused={refused}{detail}");
         }
         var status = ((reason is null) ? "" : $"{refused} mesh rung(s) refused, request exceeds host capacity ({reason}). ");
 
         if (waiting > 0) { status += $"{waiting} mesh rung(s) wait for host room, largest needs {peak} B. "; }
-        return string.Create(CultureInfo.InvariantCulture,
-            $"{status}{m_roomArrivals} drawing nothing, authoring {host.Authoring} B, play {host.Play} B ({SdfMeshBakeReport.RoomLimit(account: HostAccount, room: m_roomWaits[0].Room)})");
+        return string.Create(provider: CultureInfo.InvariantCulture,
+            handler: $"{status}{m_roomArrivals} drawing nothing, authoring {host.Authoring} B, play {host.Play} B ({SdfMeshBakeReport.RoomLimit(account: HostAccount, room: m_roomWaits[0].Room)})");
     }
     // Parks a group's copy into the library that the account refused, to run again as `work` once `bytes` can be
     // reserved; the group waits where it stands, neither offering a lattice nor done. A group the bake no longer holds
@@ -340,7 +340,7 @@ internal readonly record struct SdfHostRoom(long Bytes, int Tier, SdfHostRequest
         _ => host.ProducerRoom(holdsStanding: window),
     };
     public bool CanResume(in HostMemoryRoom host, bool window) => Request switch {
-        SdfHostRequest.StoredRead => host.CanRead(Bytes, Destination),
+        SdfHostRequest.StoredRead => host.CanRead(workspace: Bytes, elastic: Destination),
         SdfHostRequest.Readback when window => true,
         _ => (((window && AlongsideReadback) ? Bytes : Peak) <= Available(host: in host, window: window)),
     };
