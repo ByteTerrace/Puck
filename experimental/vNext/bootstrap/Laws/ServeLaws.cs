@@ -97,6 +97,33 @@ public static partial class ServeLaws {
         }
     }
 
+    /// <summary>An editor can truncate first and write later. An empty input set must not count as an
+    /// intervening successful rebuild. The watcher must remain able to see the finished save.</summary>
+    [Law("serve/truncate-then-write")]
+    public static void TruncateThenWrite() {
+        var dir = Directory.CreateTempSubdirectory("puckc-save-");
+        using var stop = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var log = new BlockingCollection<string>();
+        var file = Path.Combine(dir.FullName, "slice.puck");
+        var output = Path.Combine(dir.FullName, "out");
+        File.WriteAllText(file, FrontLaws.Fixture("slice"));
+        var worker = new Thread(() => new Serve([file], output, log.Add).Run(stop.Token));
+        worker.Start();
+        try {
+            while (!log.Take(stop.Token).StartsWith("watching", StringComparison.Ordinal)) { }
+            using (var stream = new FileStream(file, FileMode.Create, FileAccess.Write, FileShare.Read)) {
+                Assert.True(!log.TryTake(out var partial, 150), $"a truncated save was reported: {partial}");
+                stream.Write(System.Text.Encoding.UTF8.GetBytes(FrontLaws.Fixture("slice-constant")));
+            }
+            var saved = log.Take(stop.Token);
+            Assert.True(Rebuilt().IsMatch(saved), saved);
+        } finally {
+            stop.Cancel();
+            worker.Join();
+            dir.Delete(true);
+        }
+    }
+
     /// <summary>
     /// puckc serve over a real file: ten saves of the constant, each rebuilt with every stage's time in the log; an edit
     /// that is refused leaves the plan that runs; and the products on disk are the last plan's, each under its own hash.
