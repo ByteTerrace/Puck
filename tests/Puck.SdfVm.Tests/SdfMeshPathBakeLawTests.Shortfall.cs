@@ -448,6 +448,74 @@ public sealed partial class SdfMeshPathBakeLawTests {
             bake.ObserveResidency(rig.Engine);
         }
     }
+    // A ladder bake (a release's) spends no attempt on a rung the host refused room for: the ladder holds the rung, stays
+    // unsettled while the room is short, and fills it once the room returns, so every rung ends in the store.
+    [Fact]
+    public void ALadderRungRefusedRoomIsFilledOnceTheRoomReturns() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-room-ladder-", bestEffortDelete: true);
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        var store = new SdfMeshStore(scratch.PathOf("meshes"), time: clock,
+            readVolume: static _ => new HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: 64L << 30)) { Account = account };
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
+        using var rig = new Rig(slots: 1, selector: selector, clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account, Library = new SdfMeshLibrary(store, allocator: new SystemAllocator()) { Policy = SdfMeshCachePolicy.Ladder },
+            Identity = new(7), Residency = "room-ladder", PlannedTier = static group => group.CoarsestTier,
+        });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        Shape[] shapes = [Shapes[2] with { Half = new Vector3(0.125f) }];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, 2f))]) { FarDistance = 100f };
+        bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        var group = Assert.Single(SdfMeshBakeGroup.Plan(program, [], frame.FarDistance, static (selector, dynamic) => new SdfMeshBakeGroup(selector, dynamic)));
+        TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+            var dressed = run.Dresser.Dress(frame);
+            if (dressed.DressedDraws().FirstOrDefault().Mesh is not null) { return true; }
+            if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            return false;
+        });
+        // No room from the drawn rung on: the next rung the ladder fills is refused.
+        account.SetHostBar(1, includeAuthoring: true);
+        TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
+            Step();
+            return bake.DescribeUnsettled().Contains("host room", StringComparison.Ordinal);
+        });
+        for (var at = 0; at < 2 * MostAhead; at++) {
+            Step();
+            Assert.False(bake.DetailSettled, bake.DescribeUnsettled());
+        }
+        var whileShort = bake.DescribeResidency(100f);
+
+        // The room returns. Nothing else changes: no demand, program or camera moves.
+        account.SetHostBar(null);
+        var frames = 0;
+        TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
+            var seen = SdfMeshPathBake.Progress;
+            Step();
+            if (!bake.Pending && bake.DetailSettled && !bake.Filling) { return true; }
+            Assert.True(++frames < 64 * MostAhead, $"The ladder did not fill within {frames} frames of the room's return: {bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}");
+            if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
+            return false;
+        });
+        Assert.True(SdfMeshStore.WaitForWrites(TestLiveness.Bound));
+        for (var tier = group.FinestTier; tier <= group.CoarsestTier; tier++) {
+            Assert.True((group.SealedAt(tier) is not { } rung) || store.Contains(7, rung), $"tier {tier} is not stored: {bake.DescribeUnsettled()}");
+        }
+        Assert.Contains(" room-refusals=", whileShort);
+        Assert.DoesNotContain(" room-refusals=0 ", whileShort);
+        Assert.DoesNotContain("ladder incomplete", bake.DescribeUnsettled());
+
+        void Step() {
+            var dressed = run.Dresser.Dress(frame);
+            if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            RenderRootCut(rig, dressed);
+            bake.ObserveResidency(rig.Engine);
+        }
+    }
     // The frames a refused product waits in its exchange window before it gives its work up (SdfMeshPathBake.MostAheadFrames).
     private const int MostAhead = 4 * SdfMeshTier.HandFrames;
 
