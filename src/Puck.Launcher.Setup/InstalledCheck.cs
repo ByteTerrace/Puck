@@ -10,6 +10,7 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         var path = arguments.Output ?? Path.Combine(home, $"puck-check-{DateTime.Now:yyyyMMdd-HHmmss}.json");
         // Reserve the report before launching. Never replace a file supplied by the caller.
+        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
         await using var file = new FileStream(path, FileMode.CreateNew, FileAccess.Write, FileShare.Read);
         using var cancel = new CancellationTokenSource();
         void Stop(object? sender, ConsoleCancelEventArgs args) {
