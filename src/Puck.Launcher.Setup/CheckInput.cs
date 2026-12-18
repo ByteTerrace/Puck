@@ -5,87 +5,101 @@ namespace Puck.Launcher.Setup;
 
 internal static class CheckInput {
     public static async Task ExerciseAsync(CheckPlayer player, CheckReport report, CancellationToken token) {
-        var inventory = await player.AskAsync("world.devices", "[world.devices:");
+        var inventory = await player.AskAsync(prefix: "[world.devices:", script: "world.devices");
         var controllers = player.Evidence.Controllers;
-        report.Record("controllers", !controllers.Any(line => line.Contains("enumeration failed", StringComparison.Ordinal)),
-            inventory, new { connected = Regex.Count(inventory, @"gamepad\d+ '"), decisions = controllers.ToArray() });
 
-        await player.AskAsync("player.signal gamepad.leftStick 0 0\nworld.wait 10\nplayer.identity check 1\nworld.wait 10\nworld.players", "[world.players:");
-        await player.AskAsync("world.view.touch 1 down 37 39", "[world.view.touch:");
-        var touch = await player.AskAsync("world.view.touch", "[world.view.touch:");
-        await player.AskAsync("world.view.touch 1 up 37 39", "[world.view.touch:");
-        var up = await player.AskAsync("world.view.touch", "[world.view.touch:");
-        var press = await player.AskAsync("player.signal mouse.button1 press\nworld.view.pointer", "[world.view.pointer:");
-        var release = await player.AskAsync("player.signal mouse.button1 release\nworld.view.pointer", "[world.view.pointer:");
-        report.MeasurePointers(touch, up, press, release);
+        report.Record("controllers", !controllers.Any(predicate: line => line.Contains(comparisonType: StringComparison.Ordinal, value: "enumeration failed")),
+            inventory, new { connected = Regex.Count(input: inventory, pattern: @"gamepad\d+ '"), decisions = controllers.ToArray() });
+
+        await player.AskAsync(prefix: "[world.players:", script: "player.signal gamepad.leftStick 0 0\nworld.wait 10\nplayer.identity check 1\nworld.wait 10\nworld.players");
+        await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch 1 down 37 39");
+        var touch = await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch");
+
+        await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch 1 up 37 39");
+        var up = await player.AskAsync(prefix: "[world.view.touch:", script: "world.view.touch");
+        var press = await player.AskAsync(prefix: "[world.view.pointer:", script: "player.signal mouse.button1 press\nworld.view.pointer");
+        var release = await player.AskAsync(prefix: "[world.view.pointer:", script: "player.signal mouse.button1 release\nworld.view.pointer");
+
+        report.MeasurePointers(down: touch, press: press, release: release, up: up);
 
         if (OperatingSystem.IsLinux() && !UinputPad.IsAvailable) {
-            report.Block("pad", "No write access to /dev/uinput.");
-            report.Block("resume", "No virtual pad for the post-wake probe.");
+            report.Block(name: "pad", reason: "No write access to /dev/uinput.");
+            report.Block(name: "resume", reason: "No virtual pad for the post-wake probe.");
             return;
         }
-        using var pad = OperatingSystem.IsLinux() ? UinputPad.CreateCheckPad() : null;
-        var transport = pad is null ? "player.signal on Windows, no kernel pad" : "/dev/uinput";
+        using var pad = (OperatingSystem.IsLinux() ? UinputPad.CreateCheckPad() : null);
+        var transport = ((pad is null) ? "player.signal on Windows, no kernel pad" : "/dev/uinput");
+
         if (pad is not null) {
             var wait = System.Diagnostics.Stopwatch.StartNew();
+
             while (true) {
-                var devices = await player.AskAsync("world.devices", "[world.devices:");
-                if (devices.Contains($"'{UinputPad.CheckName}'=", StringComparison.Ordinal)) { break; }
-                if (wait.Elapsed.TotalSeconds >= 15) { throw new IOException($"Controller did not appear. {devices}"); }
-                await Task.Delay(200, token);
+                var devices = await player.AskAsync(prefix: "[world.devices:", script: "world.devices");
+
+                if (devices.Contains(comparisonType: StringComparison.Ordinal, value: $"'{UinputPad.CheckName}'=")) { break; }
+                if (wait.Elapsed.TotalSeconds >= 15) { throw new IOException(message: $"Controller did not appear. {devices}"); }
+                await Task.Delay(cancellationToken: token, millisecondsDelay: 200);
             }
-            pad.Confirm(true);
-            await player.AskAsync("world.wait 36\nworld.devices", "[world.devices:");
-            pad.Confirm(false);
-            var seen = await player.AskAsync("world.wait 12\nworld.devices", "[world.devices:");
-            var match = Regex.Match(seen, $@"(gamepad\d+) '{UinputPad.CheckName}'=");
-            if (!match.Success) { throw new IOException($"Pad disappeared. {seen}"); }
+            pad.Confirm(down: true);
+            await player.AskAsync(prefix: "[world.devices:", script: "world.wait 36\nworld.devices");
+            pad.Confirm(down: false);
+            var seen = await player.AskAsync(prefix: "[world.devices:", script: "world.wait 12\nworld.devices");
+            var match = Regex.Match(input: seen, pattern: $@"(gamepad\d+) '{UinputPad.CheckName}'=");
+
+            if (!match.Success) { throw new IOException(message: $"Pad disappeared. {seen}"); }
             var device = match.Groups[1].Value;
-            var seated = await player.AskAsync($"player.assign {device} 1\nworld.wait 24\nworld.devices", "[world.devices:");
-            if (!seated.Contains($"{device} '{UinputPad.CheckName}'=p1", StringComparison.Ordinal)) {
-                throw new IOException($"The check pad could not take seat one. {seated}");
+            var seated = await player.AskAsync(prefix: "[world.devices:", script: $"player.assign {device} 1\nworld.wait 24\nworld.devices");
+
+            if (!seated.Contains(comparisonType: StringComparison.Ordinal, value: $"{device} '{UinputPad.CheckName}'=p1")) {
+                throw new IOException(message: $"The check pad could not take seat one. {seated}");
             }
         }
 
         await DriveAsync(player, pad, report, transport);
-        var (slept, reason) = await WakeAlarm.TrySleepAsync(token);
-        if (slept is null) { report.Block("resume", reason); return; }
+        var (slept, reason) = await WakeAlarm.TrySleepAsync(token: token);
+        if (slept is null) { report.Block(name: "resume", reason: reason); return; }
         if (slept <= 0) { report.Record("resume", false, reason); return; }
-        await DriveAsync(player, pad, report, transport, slept);
+        await DriveAsync(pad: pad, player: player, report: report, sleptSeconds: slept, transport: transport);
     }
 
     private static async Task DriveAsync(CheckPlayer player, UinputPad? pad, CheckReport report, string transport, double? sleptSeconds = null) {
         async Task<string> ReadAsync(string command, string prefix, int ticks) =>
-            await player.AskAsync($"world.wait {ticks}\n{command}", prefix);
+            await player.AskAsync(prefix: prefix, script: $"world.wait {ticks}\n{command}");
 
         async Task StickAsync(int forward, int turn) {
             if (pad is null) {
-                await player.AskAsync($"player.signal gamepad.leftStick 0 {forward}\nplayer.signal gamepad.rightStick {turn} 0", "[player.signal: p1 gamepad.rightStick");
+                await player.AskAsync(prefix: "[player.signal: p1 gamepad.rightStick", script: $"player.signal gamepad.leftStick 0 {forward}\nplayer.signal gamepad.rightStick {turn} 0");
             } else {
-                pad.Sticks(forward, turn);
+                pad.Sticks(forward: forward, turn: turn);
             }
         }
 
-        var initial = await ReadAsync("body.where", "[body.where:", 48);
-        await StickAsync(1, 0);
-        var moved = await ReadAsync("body.where", "[body.where:", 120);
-        await StickAsync(0, 0);
-        var camera = await ReadAsync("world.view.camera", "[world.view.camera:", 72);
-        await StickAsync(0, 1);
-        var turned = await ReadAsync("world.view.camera", "[world.view.camera:", 100);
-        await StickAsync(0, 0);
-        report.MeasureMotion(initial, moved, camera, turned, transport, sleptSeconds);
+        var initial = await ReadAsync(command: "body.where", prefix: "[body.where:", ticks: 48);
+
+        await StickAsync(forward: 1, turn: 0);
+        var moved = await ReadAsync(command: "body.where", prefix: "[body.where:", ticks: 120);
+
+        await StickAsync(forward: 0, turn: 0);
+        var camera = await ReadAsync(command: "world.view.camera", prefix: "[world.view.camera:", ticks: 72);
+
+        await StickAsync(forward: 0, turn: 1);
+        var turned = await ReadAsync(command: "world.view.camera", prefix: "[world.view.camera:", ticks: 100);
+
+        await StickAsync(forward: 0, turn: 0);
+        report.MeasureMotion(camera: camera, initial: initial, moved: moved, sleptSeconds: sleptSeconds, transport: transport, turned: turned);
     }
 
     internal static (double Distance, double Yaw) Delta(string initial, string moved, string camera, string turned) {
         static double Number(Group group) => double.Parse(group.Value, CultureInfo.InvariantCulture);
         static (double X, double Z) Point(string line) {
-            var position = Regex.Match(line, @"body:0 pos=\(\s*(-?[\d.]+),\s*-?[\d.]+,\s*(-?[\d.]+)\)");
-            return (Number(position.Groups[1]), Number(position.Groups[2]));
+            var position = Regex.Match(input: line, pattern: @"body:0 pos=\(\s*(-?[\d.]+),\s*-?[\d.]+,\s*(-?[\d.]+)\)");
+
+            return (Number(group: position.Groups[1]), Number(group: position.Groups[2]));
         }
-        static double Heading(string line) => Number(Regex.Match(line, @" yaw=(-?[\d.]+)").Groups[1]);
-        var a = Point(initial);
-        var b = Point(moved);
-        return (double.Hypot(b.X - a.X, b.Z - a.Z), Math.Abs(Math.IEEERemainder(Heading(turned) - Heading(camera), 360)));
+        static double Heading(string line) => Number(group: Regex.Match(input: line, pattern: @" yaw=(-?[\d.]+)").Groups[1]);
+        var a = Point(line: initial);
+        var b = Point(line: moved);
+
+        return (double.Hypot(x: (b.X - a.X), y: (b.Z - a.Z)), Math.Abs(value: Math.IEEERemainder(x: (Heading(line: turned) - Heading(line: camera)), y: 360)));
     }
 }

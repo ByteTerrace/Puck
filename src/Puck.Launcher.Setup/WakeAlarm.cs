@@ -17,28 +17,33 @@ internal static class WakeAlarm {
     private static extern int Arm(SafeFileHandle fd, int flags, long[] value, nint previous);
     [DllImport("libc", EntryPoint = "clock_gettime", SetLastError = true)]
     private static extern int Read(int clock, long[] time);
-
     private static double Seconds(int clock) {
         var time = new long[2];
-        Native.Check(Read(clock, time));
-        return time[0] + time[1] / 1e9;
+
+        Native.Check(result: Read(clock: clock, time: time));
+        return (time[0] + (time[1] / 1e9));
     }
 
     public static async Task<(double? Seconds, string Reason)> TrySleepAsync(CancellationToken token) {
         if (!OperatingSystem.IsLinux()) { return (null, "No Linux wake alarm on this system."); }
-        if (!File.Exists("/usr/bin/systemctl")) { return (null, "No systemd suspend service."); }
-        var fd = Create(BootAlarm, 0x80000);
+        if (!File.Exists(path: "/usr/bin/systemctl")) { return (null, "No systemd suspend service."); }
+        var fd = Create(clock: BootAlarm, flags: 0x80000);
+
         if (fd < 0) { return (null, $"No unprivileged wake alarm (errno {Marshal.GetLastPInvokeError()}). No suspend attempted."); }
         using var alarm = new SafeFileHandle(fd, ownsHandle: true);
-        if (Arm(alarm, 0, [0, 0, 30, 0], 0) != 0) { return (null, $"Cannot arm automatic wake (errno {Marshal.GetLastPInvokeError()})."); }
-        var before = Seconds(BootTime) - Seconds(Monotonic);
-        var result = await ChildProcess.RunAsync("/usr/bin/systemctl", ["suspend", "--no-ask-password"], timeout: TimeSpan.FromSeconds(10), cancellationToken: token);
+
+        if (Arm(fd: alarm, flags: 0, previous: 0, value: [0, 0, 30, 0]) != 0) { return (null, $"Cannot arm automatic wake (errno {Marshal.GetLastPInvokeError()})."); }
+        var before = (Seconds(clock: BootTime) - Seconds(clock: Monotonic));
+        var result = await ChildProcess.RunAsync("/usr/bin/systemctl", ["suspend", "--no-ask-password"], timeout: TimeSpan.FromSeconds(seconds: 10), cancellationToken: token);
+
         if (result.ExitCode != 0) { return (null, $"Suspend unavailable without prompting. {result.Stderr}"); }
-        var deadline = Seconds(Monotonic) + 12;
-        while (Seconds(Monotonic) < deadline) {
-            var elapsed = Seconds(BootTime) - Seconds(Monotonic) - before;
+        var deadline = (Seconds(clock: Monotonic) + 12);
+
+        while (Seconds(clock: Monotonic) < deadline) {
+            var elapsed = ((Seconds(clock: BootTime) - Seconds(clock: Monotonic)) - before);
+
             if (elapsed > 1) { return (elapsed, "Resumed"); }
-            await Task.Delay(200, token);
+            await Task.Delay(cancellationToken: token, millisecondsDelay: 200);
         }
         return (0, "Suspend returned without a measured sleep.");
     }

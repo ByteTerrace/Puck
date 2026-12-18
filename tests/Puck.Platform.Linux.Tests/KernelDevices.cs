@@ -9,6 +9,7 @@ namespace Puck.Platform.Linux.Tests;
 /// (<c>linux/uhid.h</c>).</summary>
 internal sealed class UhidDevice : IDisposable {
     private const int DataBytes = 4096;
+    private const int EventBytes = (((((((4 + 128) + 64) + 64) + 2) + 2) + 16) + DataBytes);
     private const uint EventCreate = 11;
     private const uint EventGetReport = 9;
     private const uint EventGetReportReply = 10;
@@ -16,12 +17,11 @@ internal sealed class UhidDevice : IDisposable {
     private const uint EventOutput = 6;
     private const uint EventSetReport = 13;
     private const uint EventSetReportReply = 14;
-    private const int EventBytes = (4 + 128 + 64 + 64 + 2 + 2 + 16 + DataBytes);
 
     private readonly SafeFileHandle m_handle;
 
     /// <summary>Gets whether this process may make HID devices here.</summary>
-    public static bool IsAvailable => (OperatingSystem.IsLinux() && (Native.Access(path: "/dev/uhid", mode: 2) == 0));
+    public static bool IsAvailable => (OperatingSystem.IsLinux() && (Native.Access(mode: 2, path: "/dev/uhid") == 0));
 
     /// <summary>Makes a USB HID device.</summary>
     public UhidDevice(string name, ushort vendor, ushort product, ReadOnlySpan<byte> descriptor) {
@@ -50,7 +50,7 @@ internal sealed class UhidDevice : IDisposable {
     public void Dispose() => m_handle.Dispose();
     /// <summary>Sends an input report, as the wire carries it.</summary>
     public void Send(ReadOnlySpan<byte> report) {
-        var message = new byte[4 + 2 + report.Length];
+        var message = new byte[((4 + 2) + report.Length)];
 
         BinaryPrimitives.WriteUInt32LittleEndian(destination: message, value: EventInput);
         BinaryPrimitives.WriteUInt16LittleEndian(destination: message.AsSpan(start: 4), value: ((ushort)report.Length));
@@ -90,7 +90,7 @@ internal sealed class UhidDevice : IDisposable {
                     Write(message: reply);
                 }
             }
-        } catch (Exception exception) when (exception is IOException or ObjectDisposedException) {
+        } catch (Exception exception) when ((exception is IOException or ObjectDisposedException)) {
             // The device was destroyed.
         }
     }

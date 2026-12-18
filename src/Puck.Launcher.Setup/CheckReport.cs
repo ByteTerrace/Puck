@@ -7,22 +7,24 @@ namespace Puck.Launcher.Setup;
 
 /// <summary>A result and the observations that support it.</summary>
 public sealed record CheckRow(string Status, string Detail, object? Numbers = null);
-
 /// <summary>The measurements and limits of one installed-player check.</summary>
 public sealed class CheckReport {
     private static readonly string[] Names = ["install", "first", "repeat", "window", "frames", "memory", "input", "controllers", "pad", "mouse", "touch", "captures", "update", "resume", "cleanup"];
-    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { WriteIndented = true, Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+    private static readonly JsonSerializerOptions Json = new(defaults: JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping, WriteIndented = true };
 
     /// <summary>Gets the document format.</summary>
     public string Schema => "puck.installed-check.v1";
+
     /// <summary>Gets when the check started.</summary>
     public DateTimeOffset Started { get; } = DateTimeOffset.UtcNow;
+
     /// <summary>Gets the host operating system.</summary>
     public string SystemName => System.Runtime.InteropServices.RuntimeInformation.OSDescription;
     /// <summary>Gets whether display delivery was verified.</summary>
     public string Delivery => "unknown";
     /// <summary>Gets the disposition of the performance qualification.</summary>
     public string Qualification => "withheld";
+
     /// <summary>Gets each basic check by name.</summary>
     public Dictionary<string, CheckRow> Checks { get; } = Names.ToDictionary(name => name, _ => new CheckRow("blocked", "No installed player observation."));
     /// <summary>Gets the per-launch evidence in order.</summary>
@@ -40,6 +42,7 @@ public sealed class CheckReport {
         ["offline"] = new("manual", "The update feed is disconnected during starts. Test all single-player content offline with a fresh account."),
         ["performance"] = new("unverified", "Valve requires 30 fps at 800p by default. Host intervals cannot prove display delivery."),
     };
+
     /// <summary>Gets the limits on what these measurements establish.</summary>
     public string[] Limits => [
         "Desktop Mode cannot certify Steam's Gaming Mode layout, hardware touch or mouse, haptics, tilt, battery life, comfort or feel.",
@@ -49,119 +52,141 @@ public sealed class CheckReport {
 
     /// <summary>Records a measured result.</summary>
     public void Record(string name, bool passed, string detail, object? numbers = null) =>
-        Checks[name] = new CheckRow(passed ? "pass" : "fail", detail, numbers);
-
+        Checks[name] = new CheckRow(Detail: detail, Numbers: numbers, Status: (passed ? "pass" : "fail"));
     /// <summary>Names a missing prerequisite.</summary>
     public void Block(string name, string reason) => Checks[name] = new CheckRow("blocked", reason);
-
     /// <summary>Checks both pointer transitions, including the absence of a contact after lift.</summary>
     public void MeasurePointers(string down, string up, string press, string release) {
-        Record("touch", down == "[world.view.touch: p1 touch1 at 37,39]" && up == "[world.view.touch: no contact down]",
+        Record("touch", ((down == "[world.view.touch: p1 touch1 at 37,39]") && (up == "[world.view.touch: no contact down]")),
             $"{down} {up}", new { x = 37, y = 39 });
-        Record("mouse", press.Contains(" buttons=L ", StringComparison.Ordinal) && release.Contains(" buttons=- ", StringComparison.Ordinal),
+        Record("mouse", (press.Contains(comparisonType: StringComparison.Ordinal, value: " buttons=L ") && release.Contains(comparisonType: StringComparison.Ordinal, value: " buttons=- ")),
             $"{press} {release}", new { button = 1 });
     }
-
     /// <summary>Checks the player's response to separate trials of both sticks before or after a measured sleep.</summary>
     public void MeasureMotion(string initial, string moved, string camera, string turned, string transport, double? sleptSeconds = null) {
-        var (metres, yawDegrees) = CheckInput.Delta(initial, moved, camera, turned);
-        Record(sleptSeconds.HasValue ? "resume" : "pad", metres > 0.1 && yawDegrees > 2 && (sleptSeconds is null or > 1),
+        var (metres, yawDegrees) = CheckInput.Delta(camera: camera, initial: initial, moved: moved, turned: turned);
+        Record((sleptSeconds.HasValue ? "resume" : "pad"), ((metres > 0.1) && (yawDegrees > 2) && (sleptSeconds is null or > 1)),
             transport, new { metres, yawDegrees, sleptSeconds });
     }
-
     /// <summary>Evaluates a Gallery or input launch.</summary>
     public void Measure(StartEvidence evidence) {
         if (evidence.Name == "input") {
-            var complete = evidence.Failure is null && evidence.ExitCode == 0 && evidence.Summaries.Count == 2 &&
-                Checks["controllers"].Status == "pass" && Checks["mouse"].Status == "pass" && Checks["touch"].Status == "pass";
-            Record("input", complete, evidence.Failure ?? "Controller inventory and pointer probes in the private input world. Pad and sleep have separate results.",
+            var complete = ((evidence.Failure is null) && (evidence.ExitCode == 0) && (evidence.Summaries.Count == 2) &&
+                (Checks["controllers"].Status == "pass") && (Checks["mouse"].Status == "pass") && (Checks["touch"].Status == "pass"));
+
+            Record("input", complete, (evidence.Failure ?? "Controller inventory and pointer probes in the private input world. Pad and sleep have separate results."),
                 new { evidence.ExitCode, summaries = evidence.Summaries.Count });
             return;
         }
-        var first = evidence.Name == "first";
-        var limit = first ? 30 : 15;
-        var active = evidence.Settings.Any(line => line.StartsWith("[world.players: p1 ", StringComparison.Ordinal) && line.Contains(" active(", StringComparison.Ordinal));
-        var booted = active && !evidence.Compiled && evidence.Failure is null && evidence.ExitCode == 0 && evidence.Version is not null && evidence.Summaries.Count == 2;
-        var valid = evidence.WaitSeconds is >= 0 and <= 2 && evidence.ResponsiveSeconds <= limit && evidence.DrawnSeconds <= limit;
-        var cache = first ? evidence.PipelineFiles == 0 && evidence.MesaFiles == 0 : evidence.PipelineFiles > 0;
-        Record(evidence.Name, booted && valid && cache, evidence.Failure ?? (cache
+        var first = (evidence.Name == "first");
+        var limit = (first ? 30 : 15);
+        var active = evidence.Settings.Any(predicate: line => (line.StartsWith(comparisonType: StringComparison.Ordinal, value: "[world.players: p1 ") && line.Contains(comparisonType: StringComparison.Ordinal, value: " active(")));
+        var booted = (active && !evidence.Compiled && (evidence.Failure is null) && (evidence.ExitCode == 0) && (evidence.Version is not null) && (evidence.Summaries.Count == 2));
+        var valid = ((evidence.WaitSeconds is >= 0 and <= 2) && (evidence.ResponsiveSeconds <= limit) && (evidence.DrawnSeconds <= limit));
+        var cache = (first ? ((evidence.PipelineFiles == 0) && (evidence.MesaFiles == 0)) : (evidence.PipelineFiles > 0));
+
+        Record(evidence.Name, (booted && valid && cache), (evidence.Failure ?? (cache
             ? "Wait image within 2 s of window open and responsive drawn world from stub launch. Two full minute summaries required."
-            : "Cache state does not demonstrate the requested start."), new {
-                active, evidence.Compiled, evidence.WaitSeconds, evidence.ResponsiveSeconds, evidence.DrawnSeconds, limitSeconds = limit,
-                evidence.FirstFrameSeconds, evidence.PipelineFiles, evidence.MesaFiles, evidence.ExitCode
+            : "Cache state does not demonstrate the requested start.")), new {
+                active,
+                evidence.Compiled,
+                evidence.WaitSeconds,
+                evidence.ResponsiveSeconds,
+                evidence.DrawnSeconds,
+                limitSeconds = limit,
+                evidence.FirstFrameSeconds,
+                evidence.PipelineFiles,
+                evidence.MesaFiles,
+                evidence.ExitCode
             });
-        var vulkan = evidence.Graphics?.StartsWith("[run: graphics vulkan ", StringComparison.OrdinalIgnoreCase) == true;
-        var windowed = evidence.Window?.Contains("fullscreen=off", StringComparison.Ordinal) == true;
-        var opened = windowed && vulkan && evidence.FirstFrameSeconds >= 0;
-        if (first || Checks["window"].Status != "fail") {
+        var vulkan = (evidence.Graphics?.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "[run: graphics vulkan ") == true);
+        var windowed = (evidence.Window?.Contains(comparisonType: StringComparison.Ordinal, value: "fullscreen=off") == true);
+        var opened = (windowed && vulkan && (evidence.FirstFrameSeconds >= 0));
+
+        if (first || (Checks["window"].Status != "fail")) {
             Record("window", opened, $"{evidence.Graphics} {evidence.Window}", new { evidence.FirstFrameSeconds });
         }
         if (first) {
-            Deck["vulkan"] = new CheckRow(vulkan ? "pass" : "fail", evidence.Graphics ?? "No GPU reported.");
-            Deck["display"] = new CheckRow(Regex.IsMatch(evidence.Window ?? "", @"size=1280x(800|720) ") ? "pass" : "fail",
-                evidence.Window ?? "No default window measurement.");
+            Deck["vulkan"] = new CheckRow((vulkan ? "pass" : "fail"), (evidence.Graphics ?? "No GPU reported."));
+            Deck["display"] = new CheckRow((Regex.IsMatch(input: (evidence.Window ?? ""), pattern: @"size=1280x(800|720) ") ? "pass" : "fail"),
+                (evidence.Window ?? "No default window measurement."));
         }
-        if (!first) { MemoryBars(evidence); FrameBar(evidence); }
+        if (!first) { MemoryBars(evidence: evidence); FrameBar(evidence: evidence); }
     }
 
     private void MemoryBars(StartEvidence evidence) {
         var pools = new List<object>();
         var ok = true;
+
         foreach (var pool in new[] { "host", "device" }) {
-            var cap = Regex.Match(evidence.Profile ?? "", pool + @"-memory-cap=(\d+)MiB");
+            var cap = Regex.Match(input: (evidence.Profile ?? ""), pattern: (pool + @"-memory-cap=(\d+)MiB"));
+
             if (!cap.Success) {
-                ok &= pool == "device" && evidence.Profile?.Contains("device-memory-cap=none", StringComparison.Ordinal) == true;
+                ok &= ((pool == "device") && (evidence.Profile?.Contains(comparisonType: StringComparison.Ordinal, value: "device-memory-cap=none") == true));
                 continue;
             }
-            var bar = long.Parse(cap.Groups[1].Value, CultureInfo.InvariantCulture) << 20;
-            var pattern = pool == "host" ? @"bar-held=(\d+) bar-peak=(\d+)" : @"held=(\d+) peak=(\d+)";
-            var row = Regex.Match(evidence.Memory ?? "", "pool " + pool + @" [^|]*?complete=yes [^|]*?" + pattern);
+            var bar = (long.Parse(cap.Groups[1].Value, CultureInfo.InvariantCulture) << 20);
+            var pattern = ((pool == "host") ? @"bar-held=(\d+) bar-peak=(\d+)" : @"held=(\d+) peak=(\d+)");
+            var row = Regex.Match(input: (evidence.Memory ?? ""), pattern: ((("pool " + pool) + @" [^|]*?complete=yes [^|]*?") + pattern));
+
             if (!row.Success) { ok = false; continue; }
             var settled = long.Parse(row.Groups[1].Value, CultureInfo.InvariantCulture);
             var peak = long.Parse(row.Groups[2].Value, CultureInfo.InvariantCulture);
-            pools.Add(new { pool, settledBytes = settled, peakBytes = peak, barBytes = bar, evidence.Name });
-            ok &= settled > 0 && peak >= settled && peak <= bar;
+
+            pools.Add(item: new { pool, settledBytes = settled, peakBytes = peak, barBytes = bar, evidence.Name });
+            ok &= ((settled > 0) && (peak >= settled) && (peak <= bar));
         }
-        Record("memory", ok && pools.Count > 0, "Player memory pools at rest and their peaks against all authored caps. Unified memory uses the host bar.", pools);
+        Record("memory", (ok && (pools.Count > 0)), "Player memory pools at rest and their peaks against all authored caps. Unified memory uses the host bar.", pools);
     }
 
-    internal static int Rate(string? bar) => int.TryParse(Regex.Match(bar ?? "", @", (\d+) Hz").Groups[1].Value, CultureInfo.InvariantCulture, out var hz) ? hz : 0;
+    internal static int Rate(string? bar) => (int.TryParse(Regex.Match(input: (bar ?? ""), pattern: @", (\d+) Hz").Groups[1].Value, CultureInfo.InvariantCulture, out var hz) ? hz : 0);
 
     private void FrameBar(StartEvidence evidence) {
-        var hz = Rate(evidence.Bar);
-        var size = Regex.Match(evidence.Bar ?? "", @"(?:asked |window )(\d+x\d+)").Groups[1].Value;
+        var hz = Rate(bar: evidence.Bar);
+        var size = Regex.Match(input: (evidence.Bar ?? ""), pattern: @"(?:asked |window )(\d+x\d+)").Groups[1].Value;
         var samples = evidence.Intervals.Values.ToArray();
-        if (hz <= 0 || size.Length == 0 || samples.Length != 600 || samples.Any(value => value <= 0) ||
-            evidence.Intervals.Keys.Last() - evidence.Intervals.Keys.First() != 599 ||
-            evidence.Window?.Contains($"size={size} ", StringComparison.Ordinal) != true) {
+
+        if ((hz <= 0) || (size.Length == 0) || (samples.Length != 600) || samples.Any(predicate: value => (value <= 0)) ||
+            ((evidence.Intervals.Keys.Last() - evidence.Intervals.Keys.First()) != 599) ||
+            (evidence.Window?.Contains(comparisonType: StringComparison.Ordinal, value: $"size={size} ") != true)) {
             Record("frames", false, "Need 600 consecutive host intervals at the profile's actual size.", new { hz, size, count = samples.Length, evidence.FrameSummary });
             return;
         }
         var missed = 0;
         var longest = 0;
         var streak = 0;
+
         foreach (var ms in samples) {
-            var lost = Math.Max(0, (int)Math.Round(ms * hz / 1000) - 1);
+            var lost = Math.Max(val1: 0, val2: (((int)Math.Round(a: ((ms * hz) / 1000))) - 1));
+
             missed += lost;
-            streak = lost > 0 ? streak + lost : 0;
-            longest = Math.Max(longest, streak);
+            streak = ((lost > 0) ? (streak + lost) : 0);
+            longest = Math.Max(val1: longest, val2: streak);
         }
-        Array.Sort(samples);
-        var settled = evidence.FrameSummary?.StartsWith("[host.frames: 600 iterations, settled,", StringComparison.Ordinal) == true;
-        Record("frames", settled, (settled ? "Sample complete." : "Player did not report settled iterations.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict.", new {
-            size, hz, count = samples.Length, hostHz = 1000 / samples.Average(), p50Ms = samples[299], p99Ms = samples[593],
-            maximumMs = samples[^1], stallsOver250Ms = samples.Count(ms => ms > 250), estimatedMissedSlots = missed, longestMissedRun = longest,
-            raw = evidence.FrameSummary?[..Math.Min(800, evidence.FrameSummary.Length)]
+        Array.Sort(array: samples);
+        var settled = (evidence.FrameSummary?.StartsWith(comparisonType: StringComparison.Ordinal, value: "[host.frames: 600 iterations, settled,") == true);
+
+        Record("frames", settled, ((settled ? "Sample complete." : "Player did not report settled iterations.") + " Misses are estimates from host iterations rounded to target periods. No delivery or rate verdict."), new {
+            size,
+            hz,
+            count = samples.Length,
+            hostHz = (1000 / samples.Average()),
+            p50Ms = samples[299],
+            p99Ms = samples[593],
+            maximumMs = samples[^1],
+            stallsOver250Ms = samples.Count(predicate: ms => (ms > 250)),
+            estimatedMissedSlots = missed,
+            longestMissedRun = longest,
+            raw = evidence.FrameSummary?[..Math.Min(val1: 800, val2: evidence.FrameSummary.Length)]
         });
     }
 
     /// <summary>Writes one JSON report and returns its exit code.</summary>
     public int Write(Stream output) {
-        JsonSerializer.Serialize(output, this, Json);
-        return Checks.Values.Any(row => row.Status == "fail") ? 1 : Checks.Values.Any(row => row.Status == "blocked") ? 3 : 0;
+        JsonSerializer.Serialize(options: Json, utf8Json: output, value: this);
+        return (Checks.Values.Any(predicate: row => (row.Status == "fail")) ? 1 : (Checks.Values.Any(predicate: row => (row.Status == "blocked")) ? 3 : 0));
     }
 }
-
 /// <summary>The observations of one launch from the stub.</summary>
 public sealed class StartEvidence(string name) {
     /// <summary>Gets the purpose of this launch.</summary>
@@ -176,6 +201,7 @@ public sealed class StartEvidence(string name) {
     public List<string> Settings { get; } = [];
     /// <summary>Gets the tail of a failed run.</summary>
     public List<string> Errors { get; } = [];
+
     /// <summary>Gets or sets whether the player logged a device-side shader compile.</summary>
     public bool Compiled { get; set; }
     /// <summary>Gets or sets the prior pipeline file count.</summary>
@@ -210,6 +236,7 @@ public sealed class StartEvidence(string name) {
     /// <summary>Gets or sets the host memory census.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public string? Memory { get; set; }
+
     /// <summary>Gets the host intervals in milliseconds, ordered by iteration.</summary>
     [System.Text.Json.Serialization.JsonIgnore]
     public SortedDictionary<long, double> Intervals { get; } = [];
