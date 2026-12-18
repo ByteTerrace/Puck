@@ -89,7 +89,7 @@ public sealed class CodeIdentity {
         return ((applied.Length == 0) ? hash : $"{hash}.{applied}");
     }
 
-    private CodeClosure Walk() => CodeClosure.Of(directory: m_directory, roots: m_roots, stopTypes: m_stopTypes, neutralHidden: m_neutralHidden);
+    private CodeClosure Walk() => CodeClosure.Of(directory: m_directory, neutralHidden: m_neutralHidden, roots: m_roots, stopTypes: m_stopTypes);
 
     // The module version of the assembly that walks and records closures (CodeClosure, and this type), which every record
     // is a product of.
@@ -107,14 +107,14 @@ public sealed class CodeIdentity {
         string[] records = [];
 
         try {
-            store = new ContentAddressedStore(root: (MemoDirectory ?? Path.Join(path1: PuckUserDirectory.Resolve(name: "derived"), path2: "code")), retention: new CacheBound(MaxBytes: 4L << 20, MaxEntries: 4096));
+            store = new ContentAddressedStore(root: (MemoDirectory ?? Path.Join(path1: PuckUserDirectory.Resolve(name: "derived"), path2: "code")), retention: new CacheBound(MaxBytes: (4L << 20), MaxEntries: 4096));
             if (store.TryResolveDerived(kind: Kind, inputHash: input, hash: out var pin) && store.TryGet(pin: pin, content: out var entry)) {
-                records = Encoding.UTF8.GetString(bytes: entry).Split(separator: RecordSeparator, options: StringSplitOptions.RemoveEmptyEntries);
+                records = Encoding.UTF8.GetString(bytes: entry).Split(options: StringSplitOptions.RemoveEmptyEntries, separator: RecordSeparator);
                 foreach (var record in records) {
                     if (TryStand(record: record, hash: out var held)) { return held; }
                 }
             }
-        } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+        } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
             store = null;
         } catch (BadImageFormatException) {
             // An assembly the record names is not a readable image (half written by a build): the record cannot stand, and
@@ -122,23 +122,23 @@ public sealed class CodeIdentity {
         }
 
         var closure = Closure;
-        var unlisted = closure.Hidden.Where(static entry => entry.Value.Reason is null)
-            .Select(static entry => $"{entry.Key}\t{entry.Value.Chain}").ToArray();
-        ReportUnlisted(unlisted);
+        var unlisted = closure.Hidden.Where(predicate: static entry => (entry.Value.Reason is null))
+            .Select(selector: static entry => $"{entry.Key}\t{entry.Value.Chain}").ToArray();
+
+        ReportUnlisted(lines: unlisted);
 
         if (store is not null) {
             try {
-                var walked = Record(closure, unlisted);
+                var walked = Record(closure: closure, unlisted: unlisted);
                 var kept = string.Join(separator: RecordSeparator, values: records.Where(predicate: record => !string.Equals(a: record, b: walked, comparisonType: StringComparison.Ordinal)).Prepend(element: walked).Take(count: KeptRecords));
 
                 store.SetDerived(inputHash: input, kind: Kind, outputHash: store.Put(content: Encoding.UTF8.GetBytes(s: kept)));
-            } catch (Exception exception) when (exception is IOException or UnauthorizedAccessException) {
+            } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException)) {
                 // A refused write only costs the next process a walk.
             }
         }
         return closure.Hash;
     }
-
     // What the walk is asked: the roots, stop types and neutrality policy, each delimited by length. The build directory
     // is not asked: a closure's hash is a function of the code it reads, which its record pins by module version, so
     // every build on the machine (a checkout's bin, each World artifact, a worktree's) that carries the same assemblies
@@ -156,7 +156,7 @@ public sealed class CodeIdentity {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"s{stop.Length}:{stop}");
         }
         if (m_neutralHidden is not null) {
-            foreach (var (member, reason) in m_neutralHidden.OrderBy(static pair => pair.Key, StringComparer.Ordinal)) {
+            foreach (var (member, reason) in m_neutralHidden.OrderBy(keySelector: static pair => pair.Key, comparer: StringComparer.Ordinal)) {
                 _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"n{member.Length}:{member}{reason.Length}:{reason}");
             }
         }
@@ -174,44 +174,45 @@ public sealed class CodeIdentity {
         foreach (var (assembly, version) in closure.Assemblies) {
             _ = text.Append(provider: CultureInfo.InvariantCulture, handler: $"\n{assembly} {version:N}");
         }
-        foreach (var line in unlisted) { _ = text.Append('\n').Append(line); }
+        foreach (var line in unlisted) { _ = text.Append(value: '\n').Append(value: line); }
         return text.ToString();
     }
-
     // Whether a record stands in this build: every assembly it names carries the module version it names, or is still
     // absent when it names none.
     private bool TryStand(string record, out UInt128 hash) {
         hash = default;
 
-        var lines = record.Split(separator: '\n', options: StringSplitOptions.RemoveEmptyEntries);
+        var lines = record.Split(options: StringSplitOptions.RemoveEmptyEntries, separator: '\n');
 
         if ((lines.Length == 0) || !UInt128.TryParse(s: lines[0], style: NumberStyles.HexNumber, provider: CultureInfo.InvariantCulture, result: out var held)) { return false; }
         var index = 1;
-        for (; (index < lines.Length) && !lines[index].Contains('\t'); index++) {
+
+        for (; ((index < lines.Length) && !lines[index].Contains(value: '\t')); index++) {
             var parts = lines[index].Split(separator: ' ');
 
             if ((parts.Length != 2) || !Guid.TryParseExact(input: parts[1], format: "N", result: out var version) || (VersionOf(assembly: parts[0]) != version)) { return false; }
         }
-        ReportUnlisted(lines.AsSpan(index));
+        ReportUnlisted(lines: lines.AsSpan(start: index));
         hash = held;
         return true;
     }
 
     // A member can be hidden in several identities. Report the first chain once per process, even on a warm start.
-    private static readonly ConcurrentDictionary<string, byte> Reported = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, byte> Reported = new(comparer: StringComparer.Ordinal);
 
     private void ReportUnlisted(ReadOnlySpan<string> lines) {
-        if (lines.IsEmpty || !m_reportUnlisted || EngineDiagnostics.For(source: "Puck.Assets") is not { } diagnostics) { return; }
+        if (lines.IsEmpty || !m_reportUnlisted || (EngineDiagnostics.For(source: "Puck.Assets") is not { } diagnostics)) { return; }
         foreach (var line in lines) {
-            var tab = line.IndexOf('\t');
+            var tab = line.IndexOf(value: '\t');
+
             if (tab <= 0) { continue; }
             var member = line[..tab];
-            if (Reported.TryAdd(member, 0)) {
-                diagnostics.WriteLine($"[code identity] Unlisted hidden member folded into the identity. {CodeClosure.UnlistedGuidance}\n  {member} <- {line[(tab + 1)..]}");
+
+            if (Reported.TryAdd(key: member, value: 0)) {
+                diagnostics.WriteLine(value: $"[code identity] Unlisted hidden member folded into the identity. {CodeClosure.UnlistedGuidance}\n  {member} <- {line[(tab + 1)..]}");
             }
         }
     }
-
     // An assembly's module version identity in the build, or the empty identity when the build holds no such assembly.
     // Read from the image each time: it is a header read, and no file fact (a length, a write time) stands in for it.
     private Guid VersionOf(string assembly) {
