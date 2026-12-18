@@ -1,4 +1,6 @@
+using System.Security.Cryptography;
 using Microsoft.Extensions.DependencyInjection;
+using Puck.Assets;
 using Puck.Confinement;
 using Puck.Launcher.Release;
 
@@ -6,11 +8,14 @@ namespace Puck.Launcher.Setup;
 
 // Nothing runs against the owner's root, even for the first launch. A stub writes launch attempts, and
 // a player can change its own folder. Copy bytes, retaining the executable bit, never links.
-/// <summary>A private copy of an installed release that the check runs, updates and removes.</summary>
+/// <summary>A private copy of an installed release that the check runs, updates and removes: the files the version's
+/// install record pins, byte for byte, and nothing its runs wrote beside them.</summary>
 /// <param name="Root">The private install root.</param>
 /// <param name="Version">The version the copy starts.</param>
 /// <param name="Channel">The installed channel subscription, whose source the update probe reads.</param>
-public sealed record CheckInstallation(string Root, string Version, ChannelSubscription Channel) {
+/// <param name="LeftOut">The version's files, relative to its folder, whose bytes the release did not ship: caches and
+/// hints its runs wrote, or shipped files that changed since.</param>
+public sealed record CheckInstallation(string Root, string Version, ChannelSubscription Channel, IReadOnlyList<string> LeftOut) {
     /// <summary>Returns a version's folder in the private root.</summary>
     /// <param name="version">The version.</param>
     /// <returns>The folder's path.</returns>
@@ -25,7 +30,8 @@ public sealed record CheckInstallation(string Root, string Version, ChannelSubsc
             throw new InvalidDataException(message: (error ?? "No installed channel found."));
         }
         var version = (ReleasePolicy.ReadUnlocked(installRoot: source).Current ?? throw new InvalidDataException(message: "No current version."));
-        var check = new CheckInstallation(Path.Combine(path1: scratch, path2: "player"), version, channel);
+        var leftOut = new List<string>();
+        var check = new CheckInstallation(Path.Combine(path1: scratch, path2: "player"), version, channel, leftOut);
         var configuration = StubConfiguration.Load(installRoot: source);
 
         if (configuration.AppExecutableFileName != InstallLayout.ExecutableFileName(name: SetupArguments.DefaultStart)) {
@@ -35,19 +41,26 @@ public sealed record CheckInstallation(string Root, string Version, ChannelSubsc
         using var versions = root.Child(InstallLayout.VersionsDirectoryName);
         using var current = (versions?.Child(version) ?? throw new InvalidDataException(message: $"Missing version {version}."));
 
-        if (!current.TryHoldShared() || (InstallRecord.TryRead(version: current) is null)) {
+        if (!current.TryHoldShared() || (InstallRecord.TryRead(version: current) is not { } record)) {
             throw new InvalidDataException(message: $"Cannot hold installed version {version}.");
         }
         var folder = check.Folder(version: version);
+        var pins = record.Files.ToHashSet(comparer: StringComparer.Ordinal);
 
         Directory.CreateDirectory(path: folder);
         foreach (var item in current.Walk()) {
-            if (item.Path.StartsWith(comparisonType: StringComparison.OrdinalIgnoreCase, value: "cache/pipelines/")) { continue; }
             var destination = Path.Combine(path1: folder, path2: item.Path);
 
             switch (item.Entry.Kind) {
                 case ConfinedEntryKind.Directory: Directory.CreateDirectory(path: destination); break;
-                case ConfinedEntryKind.File: CopyFile(from: item.Directory, name: item.Entry.Name, path: destination); break;
+                case ConfinedEntryKind.File:
+                    var pin = CopyFile(from: item.Directory, name: item.Entry.Name, path: destination);
+
+                    if ((item.Path != InstallRecord.FileName) && !pins.Contains(item: pin.ToString())) {
+                        File.Delete(path: destination);
+                        leftOut.Add(item: item.Path);
+                    }
+                    break;
                 default: throw new InvalidDataException(message: $"Unexpected entry {item.Path}.");
             }
         }
@@ -74,14 +87,21 @@ public sealed record CheckInstallation(string Root, string Version, ChannelSubsc
         return check;
     }
 
-    private static void CopyFile(ConfinedDirectory from, string name, string path) {
+    // Returns the pin of the bytes copied, read once.
+    private static ContentPin CopyFile(ConfinedDirectory from, string name, string path) {
         using var source = (from.OpenRead(name: name) ?? throw new FileNotFoundException(message: name));
         using var copy = new FileStream(access: FileAccess.Write, mode: FileMode.CreateNew, path: path);
+        using var hash = IncrementalHash.CreateHash(hashAlgorithm: HashAlgorithmName.SHA256);
+        var buffer = new byte[(1 << 20)];
 
-        source.CopyTo(destination: copy);
+        while (source.Read(buffer: buffer) is (> 0) and var count) {
+            hash.AppendData(data: buffer.AsSpan(length: count, start: 0));
+            copy.Write(buffer: buffer.AsSpan(length: count, start: 0));
+        }
         if (!OperatingSystem.IsWindows() && File.GetUnixFileMode(fileHandle: source.SafeFileHandle).HasFlag(flag: UnixFileMode.UserExecute)) {
             File.SetUnixFileMode(fileHandle: copy.SafeFileHandle, mode: UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
+        return ContentPin.FromDigest(digest: hash.GetHashAndReset());
     }
 
     /// <summary>Asks the installed channel for a verified offer and applies it to the private root.</summary>

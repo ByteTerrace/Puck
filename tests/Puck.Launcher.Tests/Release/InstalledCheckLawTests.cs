@@ -247,6 +247,7 @@ public sealed class InstalledCheckLawTests {
         foreach (var path in written.Append(element: "worlds/official/damaged.puckb")) {
             Assert.False(condition: File.Exists(path: Path.Combine(path1: folder, path2: path)), userMessage: $"{path} was copied");
         }
+        Assert.Equal(written.Append(element: "worlds/official/damaged.puckb").Order(comparer: StringComparer.Ordinal), copy.LeftOut.Order(comparer: StringComparer.Ordinal));
     }
     // player.signal routes on the simulation and folds into the next tick; world.view.pointer answers at once from the
     // last composed frame. A read in the same drain as the signal sees the state before it.

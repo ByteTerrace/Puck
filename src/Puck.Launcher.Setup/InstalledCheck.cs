@@ -30,7 +30,8 @@ internal sealed class InstalledCheck(string output, CancellationToken stop) {
         try {
             var install = CheckInstallation.Copy(arguments.InstallRoot, directory.FullName);
 
-            check.m_report.Record("install", true, $"Private copy of {install.Version} on {install.Channel.Channel}.");
+            check.m_report.Record("install", true, $"Private copy of {install.Version} on {install.Channel.Channel}: the files its install record pins. Files the release did not ship are left out.",
+                new { leftOut = install.LeftOut });
             await check.ExerciseAsync(install: install);
         } catch (Exception exception) {
             check.m_report.Record("install", false, exception.Message);

@@ -65,8 +65,10 @@ public static class CheckInput {
 
         await ask("world.view.touch 1 up 37 39", "[world.view.touch:");
         var up = await ask("world.view.touch", "[world.view.touch:");
-        var press = await ask("player.signal mouse.button1 press\nworld.view.pointer", "[world.view.pointer:");
-        var release = await ask("player.signal mouse.button1 release\nworld.view.pointer", "[world.view.pointer:");
+        // A signal folds into the next tick, and the pointer answers from the last composed frame: wait 24 ticks of the
+        // input world's 240 Hz, several frames at any display rate, before each read.
+        var press = await ask("player.signal mouse.button1 press\nworld.wait 24\nworld.view.pointer", "[world.view.pointer:");
+        var release = await ask("player.signal mouse.button1 release\nworld.wait 24\nworld.view.pointer", "[world.view.pointer:");
 
         report.MeasurePointers(down: touch, press: press, release: release, up: up);
     }
