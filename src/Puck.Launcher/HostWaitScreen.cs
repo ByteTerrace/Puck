@@ -137,7 +137,7 @@ public sealed class HostWaitScreen {
 
         // A graph can rotate its outputs while a dependency still has no image. Its completion, never a
         // different handle, says that the frame contains the requested scene.
-        m_current = (produced.Render.IsRendered && !surface.IsEmpty);
+        m_current = (produced.Render.IsRendered && !produced.IsPlaceholder && !surface.IsEmpty);
         if (m_current) {
             return surface;
         }

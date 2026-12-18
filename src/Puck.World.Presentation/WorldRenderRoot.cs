@@ -427,6 +427,7 @@ public static class WorldRenderRoot {
     // seat's view renders through (waitingOn), in a player's words.
     private sealed class WorldPresentationRoot(RenderGraphRuntimeNode root, WorldClient client, WorldFramePresenter presenter, WorldIterationClock iterations, IGpuDeviceContext device, RetiredBuilds retired, WorldBackgroundAllowance allowance, Func<SdfWorldResidency> waitingOn, WorldBootNotice notice) : IRenderRoot, ICaptureRequestTarget {
         private readonly WorldWaitWords m_words = new();
+        private bool m_needsFirstDraw = true;
 
         public string? PendingCapturePath => root.PendingCapturePath;
 
@@ -466,6 +467,14 @@ public static class WorldRenderRoot {
             allowance.Passed();
             iterations.ObserveFrame();
             notice.Observe();
+            // The overlay can render over a cleared scene. Do not mistake that for the world's first
+            // image, or hold a tick behind the arrival of background products.
+            if (!produced.Render.IsRendered || produced.Surface.IsEmpty) {
+                m_needsFirstDraw = true;
+            } else if (m_needsFirstDraw || produced.Surface.ReplacesShown) {
+                m_needsFirstDraw = waitingOn().AwaitingFirstDraw;
+                if (m_needsFirstDraw) { return produced with { IsPlaceholder = true }; }
+            }
             return produced;
         }
     }

@@ -352,6 +352,10 @@ public sealed partial class SdfWorldResidency : IDisposable {
     /// <summary>Gets whether the first visible draw still needs a mesh or its placement. An
     /// unobserved world can park once it has delivered this minimum.</summary>
     public bool MeshesFirstArriving => (!m_parked && ((MeshPathBake.OwedGroups > 0) || DrawsAwaitMeshes));
+    /// <summary>Gets whether a view is still waiting for its first drawable shape. An intentionally empty
+    /// world and a field view need no mesh. A single staged mesh suffices even while others keep arriving.</summary>
+    public bool AwaitingFirstDraw => !m_parked && !ShowsField && (OwesFirstFrame ||
+        ((MeshesFirstArriving || MeshPathBake.DressOwed()) && (m_tables is not { HasDrawableMesh: true })));
     /// <summary>Gets whether the residency owes work its preparation serves whether or not anything reads it this frame
     /// (its minimum): its source still owes a capture, its first frame has yet to show (<see cref="OwesFirstFrame"/>),
     /// its bake owes the current kernels, its meshes are arriving (<see cref="MeshesArriving"/>), whose bake plans and lands through a prepared

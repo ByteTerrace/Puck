@@ -116,6 +116,10 @@ public sealed class HostWaitScreenLawTests {
         var root = new WaitingRoot(wait: HostWait.Loading);
 
         screen.Presented(surface: screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width));
+        clock.Advance(seconds: 0.2);
+        var overlay = Frame(surface: Image, completion: FrameCompletion.Rendered) with { IsPlaceholder = true };
+        Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: overlay, root: root, width: Width)).IsCpuPixels);
+
         foreach (var surface in new[] { Image, OtherImage, Image }) {
             clock.Advance(seconds: 0.5);
             var chosen = screen.Choose(height: Height, produced: Frame(surface: surface, completion: FrameCompletion.NotYetRenderable), root: root, width: Width);

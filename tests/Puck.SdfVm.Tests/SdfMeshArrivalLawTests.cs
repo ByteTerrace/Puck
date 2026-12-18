@@ -113,9 +113,11 @@ public sealed class SdfMeshArrivalLawTests(ITestOutputHelper output) {
             return rig.Engine.MeshStands(surface.Mesh);
         });
         Assert.True(rig.Engine.DrawsAwaitMeshes);
+        Assert.False(rig.Engine.HasDrawableMesh);
         rig.Engine.StageLandedMeshes(frame);
         rig.Engine.SubmitUpload();
         Assert.False(rig.Engine.DrawsAwaitMeshes);
+        Assert.True(rig.Engine.HasDrawableMesh);
         Assert.Equal(stamp, Stamp(rig.Engine));
 
         rig.Gpu.DestinationPages = null;
