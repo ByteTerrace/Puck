@@ -364,7 +364,10 @@ public sealed record Plan(
             : EntryBlock < Blocks.Count && Blocks[(int)EntryBlock].Code != Block.None && RunOrdinal != Block.None,
             "PLN03", $"entry block {EntryBlock} and run ordinal {RunOrdinal} must name a node instance and its run export, or both be 0xffffffff for a world; recompose the plan");
         ulong end = 0;
+        var keys = new HashSet<string>(StringComparer.Ordinal);
         foreach (var b in Blocks) {
+            foreach (var key in b.Was.Prepend(b.Key))
+                Require.That(keys.Add(key), "PLN09", $"blocks have a duplicate key '{key}' in their names or lineage; give each instance its own keys");
             var fits = b.Offset % 64 == 0 && b.Offset >= end && (ulong)b.Offset + b.Size <= ArenaSize;
             Require.That(fits, "PLN05", $"block '{b.Key}' at {b.Offset} (size {b.Size}) overlaps another, leaves the arena of {ArenaSize} bytes, or is not 64-aligned; recompose the plan");
             end = (ulong)b.Offset + b.Size;
@@ -388,6 +391,24 @@ public sealed record Plan(
         var instances = Enumerable.Range(1, Blocks.Count - 1).Select(i => (uint)i).ToHashSet();
         Require.That(Schedule.Count == instances.Count && Schedule.All(instances.Contains) && Schedule.Distinct().Count() == Schedule.Count, "PLN07",
             $"the schedule is not each instance once in an order where every read follows its writer: it lists [{string.Join(", ", Schedule)}] for instances 1..{Blocks.Count - 1}; recompose, and break a same-tick cycle with prev");
+        // The world block contains seats, ports and prev shadows. Reads into any other
+        // block require that instance to have finished. Blocks are in arena order.
+        foreach (var index in Schedule) {
+            foreach (var read in Blocks[(int)index].Reads) {
+                int lo = 0, hi = Blocks.Count;
+                while (lo < hi) {
+                    int mid = lo + (hi - lo) / 2;
+                    var b = Blocks[mid];
+                    if ((ulong)b.Offset + b.Size <= read) lo = mid + 1;
+                    else hi = mid;
+                }
+                Require.That(lo < Blocks.Count && Blocks[lo].Offset <= read, "PLN08",
+                    $"read offset {read} falls in an arena gap; bind the read to a field");
+                Require.That(!instances.Contains((uint)lo), "PLN07",
+                    $"the schedule reads '{Blocks[lo].Key}' before its writer finishes; recompose, and break a same-tick cycle with prev");
+            }
+            instances.Remove(index);
+        }
         var world = Blocks[0];
         foreach (var c in PrevCopies) {
             Require.That((ulong)c.From + c.Length <= ArenaSize && c.To >= world.Offset && (ulong)c.To + c.Length <= (ulong)world.Offset + world.Size, "PLN08", $"prev copy offset {c.To} (length {c.Length}) is outside the arena or the world block; recompose the plan");

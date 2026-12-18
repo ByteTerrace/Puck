@@ -98,7 +98,9 @@ u32 n   migrations          {D from: a predecessor's arena digest (§6), program
 ```
 
 Lists are sorted: seats, ports and exports by key (bytewise), migrations by `from`; blocks and the code table are in
-the composer's order, which is part of the plan.
+the composer's order, which is part of the plan. All block keys and their `was` entries are pairwise distinct
+(`PLN09`). Read offsets must fall inside a block (`PLN08`). An instance read outside the world block must
+point into an earlier scheduled instance (`PLN07`).
 
 ### The present section
 
