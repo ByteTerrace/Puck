@@ -422,7 +422,17 @@ public sealed record Plan(
         foreach (var p in Ports) {
             Require.That(p.Kind != PortKind.SampledIn || p.Capacity == 1, "PLN16", $"sampled port '{p.Key}' has capacity {p.Capacity}; a sampled port holds one record: capacity 1 and max bytes its record's size");
             Require.That(p.Kind == PortKind.SampledIn || p.Capacity >= 1, "PLN16", $"event port '{p.Key}' has capacity 0; give it room for at least one event");
+            // For u32 maxima even a u64 product can overflow. Compare the slot count with
+            // the number of whole entries that fit after the port header.
+            var available = (long)world.Size - p.Offset;
+            var fits = p.Kind == PortKind.SampledIn
+                ? available >= ((40L + p.MaxBytes + 7) & ~7L)
+                : available >= 48 && p.Capacity <= (available - 48) / ((16L + p.MaxBytes + 7) & ~7L);
+            Require.That(fits, "PLN08", $"port '{p.Key}' at {p.Offset} exceeds the world block; recompose the plan");
         }
+        foreach (var e in Exports)
+            Require.That((ulong)e.Offset + e.Size <= ArenaSize, "PLN08",
+                $"export '{e.Key}' offset {e.Offset} (length {e.Size}) is outside the arena; recompose the plan");
         Sorted("seats", Seats.Select(s => s.Key));
         Sorted("ports", Ports.Select(p => p.Key));
         Sorted("exports", Exports.Select(e => e.Key));
