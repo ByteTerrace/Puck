@@ -413,6 +413,30 @@ public static class ChannelRehearseCommand {
                 if (froze) { Expect(condition: log.Contains(comparisonType: StringComparison.Ordinal, value: "stood still from"), message: $"the log does not say the machine slept: {Tail(text: log)}"); }
                 return (froze ? "slept 25 s, woke, was killed; the log has both" : "killed; the log says so");
             }, name: "the machine sleeps during play, and the game is killed", runs: 14).ConfigureAwait(continueOnCapturedContext: false);
+            // An install removed while its game runs, as a script that installed into a scratch folder does: the game ends with
+            // it rather than run on unseen. Only Linux lets a folder go whose programs are running.
+            if (m_machine.Rid == "linux-x64") {
+                await ScenarioAsync(act: async () => {
+                    var copy = $"{m_root}-copy";
+
+                    m_machine.Delete(path: copy);
+                    _ = m_machine.Run("cp", "-a", m_root, copy);
+                    var running = m_machine.Start(m_machine.Join(copy, $"Puck.Launcher.Stub{Extension}"), "--headless", "--devices", "none");
+
+                    for (var waited = Stopwatch.StartNew(); !running.Output().Contains(comparisonType: StringComparison.Ordinal, value: "Application started"); await Task.Delay(delay: TimeSpan.FromMilliseconds(milliseconds: 200)).ConfigureAwait(continueOnCapturedContext: false)) {
+                        Expect(condition: (!running.Process.HasExited && (waited.Elapsed < TimeSpan.FromMinutes(minutes: 3))), message: $"the game did not start: {Tail(text: running.Output())}");
+                    }
+                    m_machine.Delete(path: copy);
+                    var ended = running.Process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 20));
+
+                    if (!ended) { m_machine.Kill(text: $"{Path.GetFileName(path: copy)}/"); }
+                    var (_, output) = RehearsalMachine.Finish(running: running);
+
+                    Expect(condition: ended, message: $"the game ran on after its install was removed: {Tail(text: output)}");
+                    Expect(condition: output.Contains(comparisonType: StringComparison.Ordinal, value: "is gone; ending the game"), message: $"the launcher did not say why the game ended: {Tail(text: output)}");
+                    return "the game ended with its install";
+                }, name: "the install is removed while the game runs", runs: 14).ConfigureAwait(continueOnCapturedContext: false);
+            }
             await ScenarioAsync(act: () => {
                 var path = m_machine.Join(m_machine.Folder, "report.zip");
 

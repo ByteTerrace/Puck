@@ -74,7 +74,7 @@ while (true) {
     // Release before child startup: the child's registration waits for this lease, and the child owns update commands.
     transaction.Dispose();
     Say(line: $"[stub: launching version {launchVersion}, commit {StubInstall.SourceCommit(installRoot: installRoot, version: launchVersion)}, executable={PortablePath.Slashed(path: executablePath)}]");
-    var exitCode = await child.RunAsync(arguments: args, executablePath: executablePath, say: Say);
+    var exitCode = await child.RunAsync(arguments: args, executablePath: executablePath, installRoot: installRoot, say: Say);
 
     // A version that ends in failure before it ever started healthy is tried again here, up to the same attempt budget and
     // then rolled back, so one start from an icon ends in a running game. A launch with arguments is not: the arguments may

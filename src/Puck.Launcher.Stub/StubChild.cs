@@ -29,8 +29,9 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
     /// <param name="executablePath">The executable.</param>
     /// <param name="arguments">The stub's own arguments, passed on.</param>
     /// <param name="say">Reports a line on the stub's standard error and in the log.</param>
+    /// <param name="installRoot">The install the application runs from: when it is gone, so is the application.</param>
     /// <returns>The application's exit code, or 2 when it could not be started.</returns>
-    public async Task<int> RunAsync(string executablePath, string[] arguments, Action<string> say) {
+    public async Task<int> RunAsync(string executablePath, string[] arguments, Action<string> say, string installRoot) {
         var startInfo = new ProcessStartInfo(fileName: executablePath, arguments: arguments) {
             // Started from an icon the stub has no console, and the engine, a console program, must not open one.
             CreateNoWindow = (OperatingSystem.IsWindows() && (GetConsoleWindow() == 0)),
@@ -74,7 +75,7 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
             }
             say(obj: $"[stub: started pid={process.Id}]");
             using var watching = new CancellationTokenSource();
-            var watch = WatchClockAsync(say: say, stopping: watching.Token);
+            var watch = WatchAsync(installRoot: installRoot, say: say, stopping: watching.Token);
             var output = (startInfo.RedirectStandardOutput ? process.StandardOutput.BaseStream.CopyToAsync(destination: Console.OpenStandardOutput()) : Task.CompletedTask);
             var errors = ForwardErrorsAsync(source: process.StandardError.BaseStream);
 
@@ -96,9 +97,24 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
     }
 
     private static void Wait(object? sender, ConsoleCancelEventArgs arguments) => arguments.Cancel = true;
+    // Asks the application to end as a closed window or a stopped session would, and ends it if it is still running ten seconds on.
+    private void End() {
+        Process? running;
+
+        lock (m_gate) { running = m_process; }
+        if (running is not { HasExited: false }) { return; }
+        try {
+            if (OperatingSystem.IsWindows()) { running.Kill(entireProcessTree: true); return; }
+            _ = Kill(process: running.Id, signal: Terminate);
+            if (!running.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 10))) { running.Kill(entireProcessTree: true); }
+        } catch (Exception exception) when (exception is InvalidOperationException or Win32Exception) {
+            // It ended meanwhile.
+        }
+    }
     // A sleeping machine stops every process, and the wall clock goes on: a tick that comes ten seconds or more late says the
-    // machine slept, or the launcher was stopped, at any moment of a run, a world that is still loading included.
-    private static async Task WatchClockAsync(Action<string> say, CancellationToken stopping) {
+    // machine slept, or the launcher was stopped, at any moment of a run, a world that is still loading included. An
+    // install that is gone, removed or never kept by whatever made it, ends its game: nobody can see or start it again.
+    private async Task WatchAsync(string installRoot, Action<string> say, CancellationToken stopping) {
         using var timer = new PeriodicTimer(period: TimeSpan.FromSeconds(seconds: 1));
         var clock = DateTime.UtcNow;
 
@@ -110,6 +126,11 @@ internal sealed partial class StubChild(RunLog log) : IDisposable {
                     say(obj: string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"[stub: stood still from {clock:HH:mm:ss} to {now:HH:mm:ss} UTC ({(now - clock).TotalSeconds:F0} s): the machine slept, or the launcher was stopped]"));
                 }
                 clock = now;
+                if (!Directory.Exists(path: installRoot)) {
+                    say(obj: $"[stub: the install at {installRoot} is gone; ending the game]");
+                    End();
+                    return;
+                }
             }
         } catch (OperationCanceledException) { }
     }
