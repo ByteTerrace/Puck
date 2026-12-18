@@ -74,6 +74,16 @@ coverage at the profile bar. No installed performance verdict follows from host 
 
 ## Key verification verbs
 
+For any change under `experimental/vNext/`, `puck affected` selects the
+independent vNext Release build and law runner. Both `puck gate` and
+`puck gate --fast` build `experimental/vNext/vNext.slnx` under the build
+lease with `-warnaserror`, then run `bootstrap/Laws` with `--no-build` after
+releasing it. Keep vNext out of `Puck.slnx`. Other experimental paths select
+nothing. The fast gate passes `--fast` to the runner to skip laws marked
+`Slow = true`. The full gate runs them. Both show skips and missing
+prerequisites separately. A failed law or empty selection fails the gate.
+`puck gate --gpu` passes `--require gpu/`, so missing GPU coverage fails too.
+
 Help examples live on the commands (`CliHelp.Examples`). Use a real input and
 exercise it from the checkout, including `puck test <path> --plan` for a test
 selection. `puck compile <source> -o <path>` (also `--out` or `--output`) writes

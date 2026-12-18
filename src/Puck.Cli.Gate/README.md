@@ -2,7 +2,7 @@
 
 Puck.Cli.Gate holds the verbs that choose and run verification: `affected`, `gate`, `baselines` and `deps`; and `profile`, which reads another .NET process's heap, allocation and thread time through its diagnostics port. The gate shares `locks` with [Core](../Puck.Cli.Core/README.md). These verbs reference none of the verbs composed beside them and no World runtime.
 
-`puck gate --fast --merge-base <base> --suite-jobs 1` projects the expanded plan onto changed-source formatting, selected docs checks and affected CPU suites outside the heavy set. Each selected project builds under the build lease. Tests run after that hold is released. Full qualification retains the same selection and adds solution-wide and heavy steps.
+`puck gate --fast --merge-base <base> --suite-jobs 1` checks changed-source formatting, selected docs and affected CPU suites outside the heavy set. Any change under `experimental/vNext/` also selects the independent vNext Release build and laws. Each build holds the build lease and releases it before tests. The fast gate reports and skips slow vNext laws. Full qualification runs them and adds solution-wide and heavy steps. With `--gpu`, the vNext runner requires the `gpu/` group.
 
 ## Documentation
 
