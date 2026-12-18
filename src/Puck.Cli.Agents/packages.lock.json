@@ -29,6 +29,11 @@
           "Microsoft.CodeAnalysis.Common": "[5.12.0]"
         }
       },
+      "NuGet.Versioning": {
+        "type": "Transitive",
+        "resolved": "8.0.1",
+        "contentHash": "wZgNkIgvMznTQ4LCD9CA8+XjvovmvgoqNzAGpacj8jX5MLRFHnrbtIht87dbecGgQLt/uCZ2FjT4hMSVuFpUcA=="
+      },
       "Resharp": {
         "type": "Transitive",
         "resolved": "1.0.6",
@@ -114,6 +119,7 @@
           "ByteTerrace.Puck.Hosting": "[0.1.0-alpha, )",
           "ByteTerrace.Puck.Networking": "[0.1.0-alpha, )",
           "FSharp.Core": "[11.*, )",
+          "NuGet.Versioning": "[8.*, )",
           "Resharp": "[1.*, )",
           "System.CommandLine": "[3.*, )"
         }

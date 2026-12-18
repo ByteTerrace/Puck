@@ -10,8 +10,10 @@ This page specifies the one durable mechanism that `Puck.Launcher`'s updater,
 2. Every accepted revocation is persisted and applied to admission, launch,
    rollback and retention, so a revoked version is never selected; rollback
    selects an allowed, state-compatible proven install or refuses by name.
-3. No process runs from an install at a state generation below the generation
-   some earlier launch from that install may already have written.
+3. No process runs on saves that a launch of a later state generation may
+   already have written. Either the install stays at that generation, or the
+   saves go back to what they were before that launch
+   ([the person's saves](#the-persons-saves)).
 4. `ReleaseManifest.MinimumSupported` remains update eligibility, never a
    persistent rollback floor.
 
@@ -78,7 +80,11 @@ under `InstallLayout.StateDirectoryName`), holds every fact selection depends on
   `lastSequence + 1`, so a sequence is never reused, even after the version that
   held it was pruned (U10).
 - `stateGenerationFloor` is the highest state generation any launch from this
-  install was admitted at.
+  install was admitted at. It falls only together with the saves, when a version
+  that never started gives way to the one before it.
+- `keptSaves`, present only while such a version is undecided, says that the saves
+  were copied before its first start, and at which generation
+  ([the person's saves](#the-persons-saves)).
 - `revokedVersions` holds every accepted revocation still able to name a
   selectable or admissible version ([bounds](#bounds-u08)).
 - `rejectedPayloads` holds each payload identity that exhausted its startup
@@ -139,6 +145,9 @@ the policy compares pins alone.
   root's own user acting outside the launcher, and
   even then it reads as broken, never as an open door. An empty record admits no
   process (none is committed) and launches nothing (no current).
+- A member this build does not know is carried through every rewrite and stops
+  nothing. The stub is laid once and the versions it starts are replaced under it,
+  so either can meet a record the other wrote later.
 - A present record that does not parse, names another schema, holds a negative
   number, a version that is not a plain directory name, an empty pin, a
   duplicate entry or more entries than [the bounds](#bounds-u08) allow throws
@@ -153,7 +162,7 @@ the policy compares pins alone.
 | **I1. Complete payload identity** | A payload's identity is its `PayloadPin`. | `ReleasePayloadIdentity.Of`; the applier is its only caller that persists a pin. |
 | **I2. Durable rejection** | A payload whose launch attempts reach the stub's `MaxAttempts` is in `rejectedPayloads`, committed in the same replacement that moves selection away from it; no admission, launch, registration, rollback or retention slot accepts a rejected pin. | `InstallTransaction.SelectLaunch` writes it; `ReleasePolicy.Refusal` (one predicate) is the check every admission path calls. |
 | **I3. Persistent revocation** | Every authentic manifest's valid revocations are merged before the manifest's own eligibility is judged and before its sequence can advance; no admission, launch, registration, rollback or retention slot accepts a revoked version. | `InstallTransaction.MergeRevocations`, called only from `AttestationReleaseVerifier.VerifyCore`; the same `Refusal` predicate. |
-| **I4. Generation compatibility (U02)** | No version whose state generation is below `stateGenerationFloor` is admitted as an update, selected by the stub (current included) or registered as a running process; the floor is raised to the final launch choice's generation in the selection commit, before the stub starts the process (the lead's U03 ruling), and again at registration for a process not started by the stub. | `Refusal` for the check; one private `RaiseFloor` used by `SelectLaunch` and `AdmitProcess`. |
+| **I4. Generation compatibility (U02)** | `stateGenerationFloor` is never below the generation of the saves in place. No version whose state generation is below it is admitted as an update, selected by the stub (current included) or registered as a running process; the floor is raised to the final launch choice's generation in the selection commit, before the stub starts the process (the lead's U03 ruling), and again at registration for a process not started by the stub. | `Refusal` for the check; one private `RaiseFloor` used by `SelectLaunch` and `AdmitProcess`. |
 | **I5. Proof bound to identity (U07, U10)** | An install is proven only when the process registered from it reached `ApplicationStarted`; the proof is its exact `(version, sequence, payloadPin)`, and a proof counts at selection only while the version's on-disk record has that exact sequence and pin. Proving clears that pin's attempt count in the same replacement. | `InstallTransaction.RecordHealthy`; `RollbackCandidates` for the match. |
 | **I6. Proven rollback or named refusal** | When `current` is disqualified, the stub selects the highest-sequence proven install that matches its record, is unrevoked, not rejected and meets the floor, or refuses by name (exit 2). It never launches a failed, revoked or incompatible version. | `InstallTransaction.SelectLaunch`. |
 | **I7. Update-only `MinimumSupported`** | Checked only when admitting an update (`AttestationReleaseVerifier.VerifyCore`, `UpdateService.ApplyAsync`); never persisted. | Those two checks; the record has no such field. |
@@ -359,15 +368,65 @@ Under the stub's transaction:
    not rejected, generation not below the floor. If none exists, commit the
    record (step 2's rejection is durable) and return `Refuse`, naming current's
    disqualification and each candidate's.
-5. Raise the floor to the chosen version's generation, count one attempt under
+   With the person's saves named, a current version that never proved healthy first
+   has the saves kept before it put back, and the floor returns to their
+   generation, so the candidates of that generation qualify again.
+5. If the chosen version is unproven and of a later generation than the floor,
+   copy the saves beside themselves. While that cannot be done (another version
+   still runs on them, the disk is full), launch the proven version instead and
+   leave `current` as it is.
+   Raise the floor to the chosen version's generation, count one attempt under
    its pin unless it is proven (R06), set `current` to it, and commit once.
 6. Return `Launch(version)` with what happened (`RolledBack` from which
    version and why).
+
+### The person's saves
+
+An engine of a later state generation may rewrite saves into a form an earlier
+engine misreads, and an earlier engine that misreads them may overwrite them. The
+save at risk is the person's own: their characters, worlds and settings. Two rules
+protect it, and the second is what lets a failed update go back:
+
+- An earlier version never opens saves a later generation has touched.
+- What the person had before an update survives an update that never starts.
+
+`InstallSaves` keeps both with one copy. Before an unproven version of a later
+generation first starts, the stub copies the saves folder to `<saves>.kept`, then
+commits the raised floor with `keptSaves`. The new version works on the saves in
+place.
+
+| What happens | The saves | The floor |
+|---|---|---|
+| It proves healthy | Stay as they are; the copy is dropped at the next start. | Stays raised. No rollback goes back behind saves the person has played on. |
+| It exhausts its attempts, or is revoked, before it ever proves healthy | What it wrote moves to `<saves>.aside-<sequence>`, and the copy takes its place. | Returns to the copy's generation, so the version before it runs. |
+| The copy is gone | Stay as they are. | Stays raised: no earlier version may open them, and launch is refused by name. |
+
+Startup health is reached before a person can play, so a version that never
+reached it holds no play of theirs; what it wrote is set aside rather than
+deleted. Each step is one rename, and the folder set aside marks that the rollback
+began, so a start interrupted anywhere is finished by the next one. A launch that
+passes `--state-dir` names another folder than the one the stub keeps safe, so it
+copies nothing and the floor never falls.
+
+A saves folder holds everything one channel's installs keep for a person: the
+account with its characters (`owned-worlds`), the machine's id, replays and
+running worlds' stores. To bring a character from a test channel or a local build,
+copy that build's folder (`saves/test`, or `world` for a local build) to
+`saves/player` while no Puck runs. That is enough when both write the same state
+generation. When the source is of a later one, the release may not read it: the
+folder carries no generation of its own, only the install's record does.
+
+### What the stub does next
 
 The stub then holds the version directory, checks the executable, releases the
 lock and starts the process, which registers ([where the launched process is checked](#where-the-launched-process-is-checked-u03-u11)).
 The stub's decision table, its launch-anyway branch, its pointer revert and its
 health-file writer are deleted.
+
+Started with no arguments, as an icon starts it, the stub tries a version that
+ended in failure before it ever proved healthy again, up to the same attempt
+budget, and then rolls back, so one start ends in a running game. Started with
+arguments it tries once, since the arguments may be what failed.
 
 The stub no longer cancels a pending install intent: a recovering apply passes
 `ReserveInstall`, whose admission (`ReleasePolicy.Refusal`) refuses a revoked or rejected
@@ -394,8 +453,8 @@ start, as it already does for an unconfirmed directory.
 Under the transaction, when the registration's root identity matches and
 `current` names the registered version: read that version's record, add
 `(version, sequence, pin)` to `provenInstalls` unless it is revoked or rejected,
-raise the floor to its generation, remove the pin's attempt entry, and commit
-once. Proof and the clearing of its attempts are one replacement (U07). The
+raise the floor to its generation, drop `keptSaves`, remove the pin's attempt
+entry, and commit once. Proof and the clearing of its attempts are one replacement (U07). The
 version recorded is the process's own registration (R07): `Puck.World` reports
 `InstallRegistration.Process.Version` as its installed version, never a read of
 the record, so the proof names exactly the install that started.
@@ -487,6 +546,8 @@ interruption anywhere leaves either the old record or the new one:
 | Apply, after the payload flush or the install record, before the commit | A version directory with a record no proof matches; `current` unchanged; intent present | The recovering apply re-verifies the intent, rewrites the record (the version is not current) and commits; a stub run meanwhile launches the old current. |
 | Apply, after the commit, before deleting the intent | `current` is the new version; intent present | The recovering apply finds it already current, checks its record and deletes the intent. |
 | Stub, before its commit | The old record | The next run computes the same choice. |
+| Stub, after copying the saves, before its commit | A copy no record names | The next run copies them again; nothing has run on them since. |
+| Stub, between the renames that put the saves back | The saves set aside, the copy in place or not yet | The next run renames what is left and commits. |
 | Stub, after its commit, before starting the child | Rejection, floor, attempt and `current` durable | The next run counts one more attempt for the chosen version if it is unproven, which is correct: an unobserved launch of an unproven install counts. |
 | Health clear, before or after its commit | Either unproven with the attempt, or proven without it | Never both: no proven payload is rejected for the attempts its proof cleared (U07). |
 | Registration, after raising the floor | Floor durable | A process that then dies has still been admitted at that generation; the floor stays raised, which is the conservative direction. |

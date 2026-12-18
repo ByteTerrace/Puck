@@ -779,7 +779,7 @@ public static partial class WorldDocumentEmitter {
             } else if (string.Equals(a: arg.Name, b: "from", comparisonType: StringComparison.OrdinalIgnoreCase)) {
                 if (arg.Value is ArrayExpressionNode values) {
                     foreach (var value in values.Elements) {
-                        from.Add(ExpressionProgramJsonConverter.ToNode(BindOperand(
+                        from.Add(item: ExpressionProgramJsonConverter.ToNode(BindOperand(
                             Puck.Transpiler.Parsing.PuckParser.CreateOperand(value, DocumentValueForm.Expression), scope)));
                     }
                 } else {

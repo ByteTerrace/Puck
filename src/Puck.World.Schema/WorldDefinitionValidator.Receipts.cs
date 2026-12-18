@@ -17,12 +17,12 @@ public static partial class WorldDefinitionValidator {
 
     internal static bool TryAdmitCore(WorldDefinition definition, IMachineValidationCatalog? machines,
         IWorldNeighbourResolver? neighbours, bool proveNeighbours,
-        [NotNullWhen(true)] out WorldDefinitionAdmission? admission, out string reason) {
+        [NotNullWhen(true)] out WorldDefinitionAdmission? admission, out string reason, IReadOnlyList<int>?[]? plan = null) {
         ArgumentNullException.ThrowIfNull(definition);
         admission = null;
         try {
             var compilation = ValidateCore(definition, neighbours, proveNeighbours, retainCompilation: true,
-                throwOnErrors: true, errorSink: null, deferredSink: null, machines: machines);
+                throwOnErrors: true, errorSink: null, deferredSink: null, machines: machines, plan: plan);
 
             admission = new WorldDefinitionAdmission(compilation: compilation!, machines: machines);
             reason = string.Empty;

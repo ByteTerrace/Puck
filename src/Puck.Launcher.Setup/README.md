@@ -1,49 +1,82 @@
 # Puck.Launcher.Setup
 
-Puck.Launcher.Setup is the installer for a player build. It installs the newest
-release of a release channel into an install root, or updates the root to it,
-and lays the stub that starts the installed version beside the install's
-release record. It carries no installation logic of its own: it runs the
-launcher's ordinary update chain (`UpdateService` with the attestation
-verifier, the content-addressed stager and the applier) against the root.
+Puck.Launcher.Setup is the installer. A player downloads one file, opens it and
+plays. It installs the newest release of a channel, makes the icons, puts Puck into
+the Steam library where the system offers a way, and opens the game. The same
+program updates an install, collects its logs and removes it.
+
+It carries no installation logic of its own: it runs the launcher's ordinary update
+chain (`UpdateService` with the attestation verifier, the content-addressed stager
+and the applier) against an install root, then lays the stub beside the install's
+release record.
+
+## What a player does
+
+| On | Steps |
+|---|---|
+| Windows | Download `Install-Puck.exe` from the channel's page and open it. |
+| Steam Deck and other Linux desktops | In Desktop Mode, download `Install-Puck` and open it from the Downloads folder. The desktop asks once whether to start it: press Continue. On SteamOS, Puck is then in the Steam library with its artwork. |
+
+A window shows the progress (`SetupWindow`: the system's own task dialog on
+Windows, Zenity on Linux), and no console appears. After that Puck updates itself:
+a running release looks for the next one every few hours and installs it beside
+itself, and the next start opens it.
+
+| Where | What |
+|---|---|
+| `<Puck folder>/player` | The official install; another channel's is `player-<channel>`. |
+| `<Puck folder>/saves/<channel>` | Characters, worlds and settings. A local build keeps its own in `world`. |
+| `<Puck folder>/logs/<channel>` | The log of each run, the installer's included. |
+
+The Puck folder is `%LOCALAPPDATA%\Puck` on Windows and `~/.local/share/Puck` on
+Linux. Each run's log is one file there, named for when it started and what ran
+(`play` for the game and its launcher, `setup` for this program); a log opens with
+the version, its commit, the system, the GPU and the saves it opened. Nothing is written elsewhere but the icons and, on SteamOS, the library
+entry's artwork.
 
 ## Usage
 
 ```text
-Puck.Launcher.Setup [<channel address>] [--to <install root>] [--channel <name>] [--trust <root key fingerprint>] [--app <id>]
+Puck.Launcher.Setup                       install Puck, or update the install it is run from
+Puck.Launcher.Setup --report [<file>]     collect the logs into one file to send
+Puck.Launcher.Setup --uninstall           remove Puck; your saves stay
+Puck.Launcher.Setup <address> --channel <name> --trust <root key fingerprint> [--test]
 ```
 
-The channel address is a release tree's root, an `https` URL or a directory,
-laid out as `puck channel publish` and `puck channel push` write it. A first install
-reads the root key the channel publishes beside its manifest
-(`<address>/<channel>/trust.json`), checks that the key's fingerprint is the
-one the file names, and pins it by writing the install root's subscription
-(`ChannelSubscription`, in the file `ChannelSubscription.FileName` names): the address, the channel and the
-anchor. `--trust` requires a fingerprint instead of accepting the published
-one. Every later run reads the subscription and verifies each release against
-the pinned anchor, so a different address or channel for the same root is
-refused; another channel goes into another directory.
+`--help` lists the rest: `--to` and `--data` for other folders, `--no-shortcuts`,
+`--window`, and what hosting machines pass. Exit 0 means it is done, 1 that nothing
+could be installed, removed or collected, and 2 a usage error.
 
-Without `--to`, the root is the installer's own directory when that directory
-already follows a channel (the copy the installer lays in the root), and the
-per-user Puck `player` directory otherwise. After the update chain has made a
-version current, the installer copies the version's `launcher/` files (the
-stub and the installer, each one self-contained file) into the root and writes
-the stub's configuration (`StubConfiguration`) to start `Puck.World`. It then
-prints the command that starts the install. Exit 0 means the root holds a
-current version, 1 that nothing could be installed, and 2 a usage error.
+`--report` writes `puck-report-<date>-<time>.zip` in your home folder: the last
+runs' logs and what the install says about itself, never saves, keys or passwords.
+Send that file. The installer that does this is in the install itself, beside the
+game (`Puck.Launcher.Setup.exe` in `%LOCALAPPDATA%\Puck\player` on Windows,
+`~/.local/share/Puck/player/Puck.Launcher.Setup` on Linux).
 
-A World started by the stub from that root updates from the same subscription
-(`update.check`, `update.apply`), and the stub starts the new version at its
-next launch.
+## Whom it trusts
 
-`puck assemble player` publishes this project self-contained into a player build's
-`launcher/`; `puck channel publish --bootstrap launcher` also writes it to the channel's
-stable `<channel>/<rid>/` path, from which a first install downloads it. The
-[CI guide](../../docs/contributing.md) and
-the player channel decision
-describe the channel this installs from.
+The official release's address, channel and root key are built in
+([`official-release.json`](../Puck.Launcher/Release/official-release.json), read by
+`OfficialRelease`). An install that names nothing asks no server whom to trust, and
+reads the official channel over `https` alone. While nobody has confirmed that key,
+the installer installs no official release and none is published.
+
+Any other channel is trusted only for the root key fingerprint the person names
+with `--trust`. Plain `http` needs `--test` as well, which marks the install a test
+wherever it names itself: its icon, its library entry and its log. No other key can
+carry the official channel's name.
+
+A file handed out for a channel carries that channel at its own end
+(`SetupChannel`), so opening it needs no arguments. `puck channel serve` hands out
+such files.
+
+Every later run verifies against the key the install root pinned
+(`ChannelSubscription`). A test install follows its channel to another address when
+the key is the same; any other change of address or channel is refused.
+
+`puck channel release` publishes this project self-contained, one file for each
+platform, into a release's `launcher/`.
 
 ## Documentation
 
-📚 [Launcher](../Puck.Launcher/README.md) · 🛠️ [Stub](../Puck.Launcher.Stub/README.md)
+📚 [Launcher](../Puck.Launcher/README.md) · 🛠️ [Stub](../Puck.Launcher.Stub/README.md) · 💾 [The person's saves](../../docs/reference/install-record.md#the-persons-saves) · 📦 [Release commands](../../docs/reference/cli.md#puck-channelrelease-channel-trees)

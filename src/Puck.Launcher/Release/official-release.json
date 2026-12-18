@@ -1,0 +1,10 @@
+{
+  "source": "https://puck.byteterrace.com/official/releases",
+  "channel": "player",
+  "trustAnchor": {
+    "domain": "497635b5b241df1be0bfe30b44e22c85691966e44f352b4cc475b843f3b25cde",
+    "algorithm": "ecdsa-p256-sha256",
+    "publicKeySubjectPublicKeyInfoBase64": "MFkwEwYHKoZIzj0CAQYIKoZIzj0DAQcDQgAERfP9TBu02RC+ZjUOkwyfI94veQwxz/4WG49O6Cr3Vnc3TM/Q5AAk2UIwQlsJqcbke+odMb9/bDh0PHjUF2FEPQ=="
+  },
+  "confirmed": null
+}

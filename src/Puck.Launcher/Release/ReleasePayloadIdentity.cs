@@ -8,8 +8,8 @@ namespace Puck.Launcher.Release;
 /// A release payload's complete identity: the content pin of a canonical text naming the identity schema, the payload's
 /// runtime identifier, the release's state generation, and every file's path, content pin, size and executable flag in
 /// ordinal path order.
-/// Rollout, notes, channel, <see cref="ReleaseManifest.MinimumSupported"/>, revocations, the version label, the archive and
-/// the signature are excluded, so re-signing, advancing a rollout or relabelling identical files keeps the identity, and
+/// Rollout, notes, channel, <see cref="ReleaseManifest.MinimumSupported"/>, revocations, the version label, the archive, how
+/// a file is packed for download and the signature are excluded, so re-signing, advancing a rollout or relabelling identical files keeps the identity, and
 /// changing any file, the file set or the generation changes it. The install record and the release record
 /// (<see cref="Puck.Confinement.ReleasePolicy"/>) carry it; nothing else computes it.
 /// </summary>

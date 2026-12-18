@@ -11,6 +11,10 @@ public static class WorldCacheIdentity {
         var members = new Dictionary<string, string>(StringComparer.Ordinal);
         Add(Retention, "Cache retention inventories entries and evicts them. A miss derives the same bytes.");
         members.Add("Puck.Abstractions!Puck.Abstractions.Counting.*", "Boot counters record work and expose the counts to readers.");
+        Add("""
+Puck.Abstractions!Puck.Abstractions.AmbientScope`1..ctor`0(System.Threading.AsyncLocal`1<!0>,!0)Void instance
+Puck.Abstractions!Puck.Abstractions.AmbientScope`1.Enter`0(System.Threading.AsyncLocal`1<!0>,!0)Puck.Abstractions.AmbientScope`1<!0>
+""", "Validation workers attribute counters to the caller's ledger. The choice of ledger cannot change the product.");
         Add(WriterAdmission, "The writer measures memory, admits work, and returns spare allocator pages.");
         Add(EvaluationSets, "Set holds and eviction change which completed evaluation files can be found.");
         return members;

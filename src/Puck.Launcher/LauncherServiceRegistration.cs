@@ -369,6 +369,7 @@ public static class LauncherServiceRegistration {
         services.TryAddSingleton<IUpdateStager>(implementationFactory: sp => new ContentAddressedUpdateStager(
             cache: sp.GetRequiredService<ContentAddressedStore>(),
             cacheRoot: options.CacheRoot,
+            progress: options.Progress,
             source: sp.GetRequiredService<IReleaseSource>()
         ));
         services.TryAddSingleton<IUpdateApplier, FileUpdateApplier>();
@@ -381,6 +382,7 @@ public static class LauncherServiceRegistration {
         ));
         services.AddSingleton<ICommandModule, UpdateCommandModule>();
         services.AddHostedService<SelfUpdateHealthGateHostedService>();
+        services.AddHostedService<SelfUpdateHostedService>();
 
         return services;
     }

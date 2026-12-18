@@ -1,6 +1,6 @@
 using System.Text.Encodings.Web;
-using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.Json;
 
 namespace Puck.Cli.Locks;
 
@@ -191,10 +191,10 @@ public static class LockPins {
 
         return ((order < 0) || ((order == 0) && (range[^1] == ']')));
     }
-    // Orders two versions by DependencyVersion's order; a spelling that is not a version counts as 0.
+    // Orders two versions by NuGetVersion's order; a spelling that is not a version counts as 0.
     private static int Compare(string left, string right) {
-        var zero = DependencyVersion.Parse(text: "0");
+        var zero = DependencyVersions.Parse(text: "0");
 
-        return (DependencyVersion.TryParse(text: left, version: out var first) ? first : zero).CompareTo(other: (DependencyVersion.TryParse(text: right, version: out var second) ? second : zero));
+        return (DependencyVersions.TryParse(text: left, version: out var first) ? first : zero).CompareTo(other: (DependencyVersions.TryParse(text: right, version: out var second) ? second : zero));
     }
 }

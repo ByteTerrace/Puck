@@ -67,11 +67,16 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     private Func<SdfWorldResidency?>? m_presented;
 
     private readonly TaskCompletionSource m_firstFrame = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly TaskCompletionSource m_worldDrawn = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Gets a task that completes when the boot's first frame is produced, so work the first frame does not
     /// need (a background warm-up) waits behind it rather than contending with the start. Never completes on a host
     /// that produces no frame.</summary>
     public Task FirstFrame => m_firstFrame.Task;
+    /// <summary>Gets a task that completes at the boot's first frame that draws the world: its own program, with the meshes
+    /// its own bake made, which is what a person waiting at the start first sees. Never completes on a host that produces
+    /// no frame.</summary>
+    public Task WorldDrawn => m_worldDrawn.Task;
 
     /// <inheritdoc/>
     public long Loops =>((Chain.Latest ?? m_boot)?.Number ?? Chain.Count);
@@ -195,6 +200,12 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
         if (m_boot is { Open: true } boot) {
             Advance(bakes: bakes, loop: boot, now: now, previous: previous, probe: probe);
             if (previous == 0L) { _ = m_firstFrame.TrySetResult(); }
+        }
+        // Whatever loops run, the first frame whose view draws the world's own program with its own meshes is the one a
+        // person waiting at the start first sees.
+        if (!m_worldDrawn.Task.IsCompleted && (Presented() is { } presented) && (CompositionOf(probe: probe, residency: presented) is { } drawn) &&
+            ReferenceEquals(objA: presented.MeshPathBake.Program, objB: drawn.Program) && presented.MeshPathBake.DrawsOwn) {
+            _ = m_worldDrawn.TrySetResult();
         }
         m_followed = (now, previous);
         Chain.Follow(advance: (m_follow ??= Followed));
