@@ -36,6 +36,7 @@ public sealed class InstalledCheckLawTests {
         Graphics = "[run: graphics vulkan on test]",
         Memory = "[host.memory: process ws=200 | pool host physical=10 complete=yes held=100 peak=110 bar-held=103 bar-peak=120]",
         FrameSummary = "[host.frames: 600 iterations, test]",
+        Settings = { "[world.players: p1 Check active(none) pos=(0.00, 0.00)]" },
         Summaries = { "[run: 2600 frames in 60 s]", "[run: 2700 frames in 60 s]" }
     };
 
@@ -54,6 +55,26 @@ public sealed class InstalledCheckLawTests {
         start.Window = "[world.window: size=1280x720 fullscreen=off]";
         report.Measure(start);
         Assert.Equal("fail", report.Checks["memory"].Status);
+        Assert.Equal("fail", report.Checks["frames"].Status);
+    }
+
+    [Fact]
+    public void ACameraWithoutAnActivePlayerDoesNotProvePlayability() {
+        var report = new CheckReport();
+        var run = Gallery("first");
+        run.Settings.Clear();
+        run.Settings.Add("[world.players: p1 pending]");
+        report.Measure(run);
+        Assert.Equal("fail", report.Checks["first"].Status);
+    }
+
+    [Fact]
+    public void FramesThatRepeatAStaleImageAreNotACompleteSample() {
+        var report = new CheckReport();
+        var run = Gallery("repeat");
+        run.FrameSummary = "[host.frames: 600 iterations, partial(engine: waiting for residency)]";
+        for (var index = 0; index < 600; index++) { run.Intervals[index] = 22.22; }
+        report.Measure(run);
         Assert.Equal("fail", report.Checks["frames"].Status);
     }
 
