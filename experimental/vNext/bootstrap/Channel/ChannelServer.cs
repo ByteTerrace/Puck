@@ -18,7 +18,7 @@ namespace Puck.Channel;
 /// channel's head is the record heads/<channel> (the manifest's name; the manifest is an object), a build association
 /// builds/<build_key>, report n reports/<channel>/n, each written atomically.
 /// </summary>
-public sealed partial class ChannelServer(Store store, Digest root, Func<ulong> now, long maxObject = 1L << 32) : IAsyncDisposable {
+public sealed partial class ChannelServer(Store store, string root, Func<ulong> now, long maxObject = 1L << 32) : IAsyncDisposable {
     /// <summary>The largest text body (manifest, association, report) the server reads.</summary>
     public const int MaxText = 1 << 20;
     /// <summary>The longest wait a long-poll is held, in seconds (spec/channel.md §2).</summary>

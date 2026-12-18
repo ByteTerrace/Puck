@@ -1,0 +1,43 @@
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+public static partial class VectorFiles {
+    static IEnumerable<(string, string)> ReadBoot(byte[] bytes) {
+        var b = Boot.Decode(bytes);
+        Assert.Bytes(bytes, b.Encode(), "boot record re-encoded");
+        yield return V("reason", b.Reason.ToString().ToLowerInvariant());
+        yield return V("run-ordinal", b.RunOrdinal);
+        yield return V("manifest", $"{b.Sequence} {b.Manifest}");
+        yield return V("node-plan", b.NodePlan);
+        yield return V("worlds", string.Join(' ', b.Worlds.Select(w => $"{w.Family}:{w.World.ToString()[..8]}:{w.Plan.ToString()[..8]}:{(w.Recording.IsZero ? "live" : w.Recording.ToString()[..8])}")));
+    }
+
+    static partial void RegisterBoot() {
+        Reader("boot", ReadBoot);
+        Source(BootVectors);
+    }
+
+    static IEnumerable<Vector> BootVectors() {
+        const string D = "boot";
+        var slice = new BootWorld("slice", Plans.Slice.Hash, Puck.Laws.Slice.World, Digest.Zero);
+        var first = new Boot(BootReason.Fresh, 0, 1, Puck.Laws.Slice.StandIn("manifest 1"), Plans.Node(PlanOs.Windows).Hash, new[] { slice });
+        var bytes = first.Encode();
+        yield return Accepted(D, "slice", bytes, "a fresh node told to run the slice with its seat on a device", ReadBoot);
+        yield return Accepted(D, "recorded", (first with { Reason = BootReason.Restart, Sequence = 2, Worlds = new[] { slice with { Recording = Puck.Laws.Slice.StandIn("recording") } } }).Encode(),
+            "a restarted node told to play a recording in the slice's seat", ReadBoot);
+        var other = new BootWorld("slice", Plans.Slice.Hash, WorldId.Make(Puck.Laws.Slice.StandIn("owner"), "slice", new byte[16]), Digest.Zero);
+        var pair = new[] { slice, other }.OrderBy(w => w.World).Append(new BootWorld("zone", Plans.Ports.Hash, WorldId.Make(Puck.Laws.Slice.StandIn("owner"), "zone", new byte[16]), Digest.Zero)).ToArray();
+        yield return Accepted(D, "three-worlds", (first with { Reason = BootReason.Switch, RunOrdinal = 3, Worlds = pair }).Encode(),
+            "a node swapped in, whose run is export 3: two worlds of one family, then a zone", ReadBoot);
+        yield return Accepted(D, "no-worlds", (first with { Worlds = Seq<BootWorld>.Empty }).Encode(), "a node with no world to run", ReadBoot);
+        yield return Refused(D, "refuse-version", bytes, b => PutU32(b, 0, 2), "ABI06", "a boot record of version 2", "the version is 2");
+        yield return Refused(D, "refuse-size", bytes, b => PutU32(b, 4, 256), "ABI06", "a size that its one world does not fill", "the size is 256");
+        yield return Refused(D, "refuse-reason", bytes, b => PutU32(b, 8, 4), "ABI06", "a reason outside 1 to 3", "the reason is 4");
+        yield return RefusedBytes(D, "refuse-truncated", bytes[..200], "ABI06", "the slice's boot record cut inside its world", "only the first 200 bytes");
+        yield return Refused(D, "refuse-family", bytes, b => PutU32(b, 96 + 96, 65), "ABI06", "a family of 65 bytes", "the family's length is 65");
+        yield return Refused(D, "refuse-padding", bytes, b => b[96 + 100 + 10] = 1, "ABI06", "a byte after the family's name", "byte 206 is 01");
+        yield return RefusedBytes(D, "refuse-order", (first with { Worlds = pair.Reverse().ToArray() }).Encode(), "ABI06", "worlds out of order", "the zone comes first");
+        yield return RefusedBytes(D, "refuse-twice", (first with { Worlds = new[] { slice, slice } }).Encode(), "ABI06", "one world listed twice", "the slice is listed twice");
+    }
+}

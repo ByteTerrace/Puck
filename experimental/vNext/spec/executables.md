@@ -54,7 +54,7 @@ image's: 2 (Windows GUI) for `stub win`, 3 (console) for tools, 10 (EFI applicat
 | Imports | per library, in first-use order: the IAT first in `.rdata` (data directory 12, so the loader fills it and leaves it read-only), the lookup table, the descriptors (directory 1), the hint/name entries and the library names; an import fixup lands on its IAT slot |
 | Unwind | `.pdata` (directory 3) holds one `RUNTIME_FUNCTION` per `Unwind` row, its `UNWIND_INFO` in `.xdata` (version 1, no handlers, no chained entries) |
 | Base | preferred 0x140000000 but no base relocations, since the code is RIP-relative: `DYNAMIC_BASE` and `HIGH_ENTROPY_VA` let the loader place it anywhere (measured above 4 GiB), `NX_COMPAT`, and `TERMINAL_SERVER_AWARE` for Windows subsystems |
-| UEFI | subsystem 10, no import table (`EXE49`): an EFI application reaches the firmware through the system table its entry receives |
+| UEFI | subsystem 10, no import table (`EXE49`): an EFI application reaches the firmware through the system table its entry receives. Whether UEFI firmware loads a PE with no `.reloc` at a base other than its preferred one is unverified until the EFI door opens (the headers are checked, the image is not run) |
 | Symbols | ignored: the PE's unwind data is `Unwind` |
 
 The format is Microsoft's PE/COFF specification and its x64 exception handling (`RUNTIME_FUNCTION`, `UNWIND_INFO`).

@@ -1,4 +1,4 @@
-# the slice's world block: the seat pad's Stick command at offset 0 (spec/layout.md ?6)
+# the slice's world block: the seat pad's Stick command at offset 0 (spec/layout.md §6)
 # 145 bytes; the comment after each line is the offset of its first byte
 50 55 43 4b 4c 41 59 01 01 00 00 00 06 00 00 00 # 0000
 02 00 00 00 04 00 00 00 03 00 00 00 00 00 00 00 # 0010

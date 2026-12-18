@@ -229,9 +229,9 @@ public sealed partial class Checker {
     void Foreign(Syntax s) {
         var conventionToken = s.Token(TokenKind.Name, 1);
         var text = conventionToken is { } ct ? s.TextOf(ct) : "";
-        var convention = text switch { "win64" => Convention.Win64, "puck" => Convention.Puck, _ => Convention.SysV };
-        if (conventionToken is { } bad && text is not ("win64" or "sysv" or "puck")) {
-            Error("N005", bad.Span, $"'{text}' is not a calling convention; they are win64, sysv and puck", Replace(bad.Span, Nearest.To(text, ["win64", "sysv", "puck"]) ?? "win64"));
+        var convention = text switch { "win64" => Convention.Win64, "puck" => Convention.Puck, "c" => Convention.C, _ => Convention.SysV };
+        if (conventionToken is { } bad && text is not ("win64" or "sysv" or "c" or "puck")) {
+            Error("N005", bad.Span, $"'{text}' is not a calling convention; they are c, win64, sysv and puck", Replace(bad.Span, Nearest.To(text, ["win64", "sysv", "c", "puck"]) ?? "win64"));
         }
         var library = s.Token(TokenKind.String) is { } l ? Unquote(s.TextOf(l)) : null;
         if (convention == Convention.Puck && s.Token(TokenKind.String) is { } dll) {
@@ -254,6 +254,10 @@ public sealed partial class Checker {
                 }
             }
             if (f.Child(SyntaxKind.Block) is not null) {
+                if (convention == Convention.C) {
+                    // One image serves both platforms, so its inbound thunk would have to be chosen at map time too: not in v1.
+                    Error("E008", n.Span, $"'{symbol.Name}' would be entered by foreign code in the platform's C convention, which v1 does not make; declare the callback in the os module with its platform's convention (sysv or win64)", Stand(conventionToken!.Value.Span, "sysv"));
+                }
                 symbol.Node = (n.Span, "foreign code enters it");
                 continue;
             }

@@ -12,7 +12,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Advance, Table, AddressOf, Buffer,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Advance, Table, AddressOf, Buffer,
 }
 
 /// <summary>
@@ -31,6 +31,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public UnaryOp UnaryOp { get; init; }
     public Cmp Cmp { get; init; }
     public ConvertOp ConvertOp { get; init; }
+    public AtomicOp AtomicOp { get; init; }
     /// <summary>A byte offset, a stride, a label's number or a buffer's place.</summary>
     public int Number { get; init; }
     public Symbol Symbol { get; init; }
@@ -101,20 +102,28 @@ public sealed class MachineFunction(string name) {
 public sealed class Selector {
     readonly Module module;
     readonly bool executable;
+    readonly Convention platform;
     readonly MachineFunction made;
     readonly Dictionary<string, Operand[]> values = new(StringComparer.Ordinal);
     readonly Dictionary<string, int> useCounts = new(StringComparer.Ordinal);
     readonly Dictionary<string, Compare> deferred = new(StringComparer.Ordinal);
     readonly Function function;
 
-    Selector(Module module, Function f, bool executable) {
-        (this.module, this.executable, function) = (module, executable, f);
+    Selector(Module module, Function f, bool executable, Convention platform) {
+        (this.module, this.executable, this.platform, function) = (module, executable, platform, f);
         made = new MachineFunction(f.Name);
         CountUses(f.Body);
     }
 
-    public static MachineFunction Select(Module module, Function f, bool executable) {
-        var s = new Selector(module, f, executable);
+    /// <summary>The slot an image calls a <c>c</c> signature's platform thunk through (spec/image.md §2, kind 3).</summary>
+    public static Symbol PlatformSlot(Signature c) => new(SymbolKind.Import, c.Text);
+
+    /// <summary>
+    /// Selects one function. An executable is for one platform, whose convention <paramref name="platform"/> gives a
+    /// <c>c</c> call; an image serves both, and calls a <c>c</c> signature's platform thunk through its slot.
+    /// </summary>
+    public static MachineFunction Select(Module module, Function f, bool executable, Convention platform) {
+        var s = new Selector(module, f, executable, platform);
         s.Parameters();
         s.Region(f.Body);
         return s.made;
@@ -270,6 +279,11 @@ public sealed class Selector {
                 }
                 break;
             }
+            case Atomic x: {
+                var uses = x.Uses.Select(One).ToArray();
+                Add(new Operation(Code.Atomic, [Define(x.Result)[0].Register], uses) { AtomicOp = x.Op, Number = x.Offset, Kind = x.Result.Type.Kind });
+                break;
+            }
             case Offset o: {
                 var at = One(o.Address);
                 Add(new Operation(Code.Advance, [Define(o.Result)[0].Register], [at, Operand.Const((ulong)(long)o.Bytes)]) { Number = 1 });
@@ -302,7 +316,11 @@ public sealed class Selector {
             case CallPointer c: {
                 var types = Flat(c.Args.Select(a => a.Type));
                 var signature = new Signature(c.Convention, types, c.Results.Count == 0 ? null : Abi(c.Results[0].Type), c.Variadic);
-                CallThrough(c.Results, c.Args, types, null, false, c.Convention == Convention.Puck ? null : Thunks.Outbound(signature), One(c.Target));
+                if (c.Convention == Convention.C && !executable) {
+                    CallThrough(c.Results, c.Args, types, PlatformSlot(signature), true, null, One(c.Target));
+                } else {
+                    CallThrough(c.Results, c.Args, types, null, false, c.Convention == Convention.Puck ? null : Thunks.Outbound(signature.On(platform)), One(c.Target));
+                }
                 break;
             }
             case If i:
@@ -364,7 +382,7 @@ public sealed class Selector {
             if (e.Convention == Convention.Puck) {
                 CallThrough(c.Results, c.Args, types, executable ? new(SymbolKind.Function, e.Name) : new(SymbolKind.Import, e.Name), !executable, null, null);
             } else {
-                var signature = new Signature(e.Convention, types, e.Results.Count == 0 ? null : Abi(e.Results[0]), e.Variadic);
+                var signature = new Signature(e.Convention, types, e.Results.Count == 0 ? null : Abi(e.Results[0]), e.Variadic).On(platform);
                 CallThrough(c.Results, c.Args, types, new(SymbolKind.Import, e.Name), true, Thunks.Outbound(signature), null);
             }
         } else {

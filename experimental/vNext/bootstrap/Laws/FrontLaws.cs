@@ -127,6 +127,7 @@ public static partial class FrontLaws {
     /// <summary>Each planted error: its code, the base program, what is replaced by what.</summary>
     static readonly (string Code, string Base, string From, string To)[] Planted = [
         ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
+        ("E008", Stub, "foreign win64 {\n  fn window", "foreign c {\n  fn window"),
         ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
         ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
         ("S001", Lift, "offset: fixed = 0.1", "offset fixed = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
@@ -143,8 +144,9 @@ public static partial class FrontLaws {
         ("T015", Lift, "const stride: fixed = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "(2, 3, 5)", "(2, 3)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: vec2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
         ("T019", Lift, "height + step", "wide(height) + step"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"), ("T022", Lift, "{ return x * 2 }", "{ x * 2 }"), ("T022", Stub, "sum = wrap(sum + table[i]) }", "sum = wrap(sum + table[i]) sum }"),
         ("T023", Lift, "ink: f32x4 =", "a1: f32x4 = (0, 0, 0, 0), a2: f32x4 = (0, 0, 0, 0), a3: f32x4 = (0, 0, 0, 0), a4: f32x4 = (0, 0, 0, 0), a5: f32x4 = (0, 0, 0, 0), a6: f32x4 = (0, 0, 0, 0), a7: f32x4 = (0, 0, 0, 0), ink: f32x4 ="),
+        ("T024", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) exchange(i32, buffer, 7)"), ("T018", Stub, "store(u32, buffer, 7)", "store(u32, buffer, 7) swap_if(u32, buffer, 7)"),
         ("E001", Lift, "offset: fixed", "offset: f32"), ("E001", Lift, "let step =", "let step: f32 ="), ("E001", Lift, "height + step", "shown(height) + step"), ("E001", Lift, "height = clamp", "half(0.5) height = clamp"),
-        ("E002", Lift, "height = clamp", "let b = stack(16) height = clamp"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "let t = twice(1)\n    (corner(i) + at2, 0, 1)"), ("E004", Lift, "return x * 2", "return twice(x)"),
+        ("E002", Lift, "height = clamp", "let b = stack(16) height = clamp"), ("E002", Lift, "height = clamp", "add(u32, null, 1) height = clamp"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "let t = twice(1)\n    (corner(i) + at2, 0, 1)"), ("E004", Lift, "return x * 2", "return twice(x)"),
         ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
         ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
         ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),

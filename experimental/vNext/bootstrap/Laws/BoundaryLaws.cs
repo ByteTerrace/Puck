@@ -59,7 +59,7 @@ static class BoundaryLaws {
     static void Reason() {
         var r = new Report(Slice.World, Slice.World, 1, Digest.Zero, Plans.Spin.Hash, false, 2, "missed deadline");
         var text = r.SigningInput().Replace("missed deadline", "missed\rdeadline", StringComparison.Ordinal);
-        Assert.Refuses("INP12", () => Report.Decode(text + $"signature {Schemes.Signer} {Schemes.Unsigned(Schemes.SignerSignatureBytes)}\n"), "CR in reason");
+        Assert.Refuses("INP12", () => Report.Decode(text + $"signature {P384Signature.Scheme} {P384Signature.PlaceholderHex}\n"), "CR in reason");
     }
 
     [Law("plan/unsigned-sections")]

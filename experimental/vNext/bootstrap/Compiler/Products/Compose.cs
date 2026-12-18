@@ -78,7 +78,7 @@ public static class Composer {
         }
         // One mapped binding for each image bound one way: what an image imports comes before it.
         uint Entry(ModuleProduct m) {
-            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell
+            var slots = m.Code!.Imports.Select(i => i.Kind == ImportKind.DataCell ? CodeSlot.DataCell : i.Kind == ImportKind.Platform ? CodeSlot.PlatformThunk
                 : new CodeSlot(Entry(modules.Values.First(x => x.Interface.Hash == i.Interface)), i.Ordinal)).ToArray();
             var entry = new CodeEntry(m.Image, slots);
             var at = code.IndexOf(entry);

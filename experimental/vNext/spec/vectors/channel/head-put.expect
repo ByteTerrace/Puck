@@ -1,7 +1,7 @@
 meaning: publishing manifest-2 by compare-and-swap on manifest-1 (RFC 9110 §13.1.1)
 expect: accept
-sha256: a0d17de2ecf616cee06f1fc057c6e36524c6c3ef9778efde5e52a60459a4b5c6
+sha256: 2a31ecb2557ca7776daf44aeb39278bbb5956d7911e3ac185018dc38cb1076a3
 start: PUT /c/test/head HTTP/1.1
 route: head test
-if-match: "a6c041567c67cbbf810b3aee2971c34c928b3fefc7a739ebe333b28678b10bcc"
-body-length: 10383
+if-match: "4ccf38b6fdeb9b03af9e1b79ad67994ad2c880393a16cca7c2357b432ff2adc2"
+body-length: 1329

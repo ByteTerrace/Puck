@@ -12,8 +12,10 @@ public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? U
 /// A set of functions as machine code: 16-aligned in one text, with the read-only tables beside it. References to other
 /// sections are left as <see cref="Fixups"/>, since an image and an executable place those differently.
 /// </summary>
+/// <remarks><see cref="Platforms"/> are the <c>c</c> signatures an image calls through platform slots, in slot order,
+/// after the imports' slots and before the cells'; each has both its outbound thunks in the text.</remarks>
 public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<PlacedFunction> Functions, IReadOnlyList<Fixup> Fixups,
-    IReadOnlyDictionary<string, int> TableOffsets, IReadOnlyList<External> Imports, IReadOnlyList<string> Cells) {
+    IReadOnlyDictionary<string, int> TableOffsets, IReadOnlyList<External> Imports, IReadOnlyList<string> Cells, IReadOnlyList<Signature>? Platforms = null) {
     public PlacedFunction Function(string name) => Functions.First(f => f.Name == name);
 }
 
@@ -25,7 +27,9 @@ public static class Linker {
     /// Compiles the functions <paramref name="roots"/> reach. An executable links several modules into one text, where
     /// another module's export is a direct call; an image is one module, and reaches another through a binding slot.
     /// </summary>
-    public static MachineCode Compile(IReadOnlyList<Module> modules, IEnumerable<string> roots, bool executable, Func<External, ulong>? importStack = null) {
+    /// <param name="platform">An executable's platform convention, for its <c>c</c> calls (this host's when not given).</param>
+    public static MachineCode Compile(IReadOnlyList<Module> modules, IEnumerable<string> roots, bool executable, Func<External, ulong>? importStack = null, Convention? platform = null) {
+        var target = platform ?? (OperatingSystem.IsWindows() ? Convention.Win64 : Convention.SysV);
         var functions = new Dictionary<string, (Module Module, Function Function)>(StringComparer.Ordinal);
         for (var m = 0; m < modules.Count; m++) {
             foreach (var f in modules[m].Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu)) {
@@ -39,6 +43,7 @@ public static class Linker {
             }
         }
         var made = new Dictionary<string, FunctionCode>(StringComparer.Ordinal);
+        var platforms = new List<Signature>();
         var order = new List<string>();
         var waiting = new Queue<string>(roots);
         while (waiting.TryDequeue(out var name)) {
@@ -51,6 +56,15 @@ public static class Linker {
             // A fixup names every function the code reaches, by a call or by its address.
             foreach (var next in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
                 waiting.Enqueue(next.Target.Name);
+            }
+            // A platform slot's signature brings both of its thunks into the text.
+            foreach (var slot in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Import && x.Target.Name.StartsWith("c ", StringComparison.Ordinal))) {
+                var c = Signature.Parse(slot.Target.Name);
+                if (!platforms.Contains(c)) {
+                    platforms.Add(c);
+                    waiting.Enqueue(Thunks.Outbound(c.On(Convention.SysV)).Name);
+                    waiting.Enqueue(Thunks.Outbound(c.On(Convention.Win64)).Name);
+                }
             }
         }
 
@@ -69,7 +83,7 @@ public static class Linker {
             if (!functions.TryGetValue(name, out var f)) {
                 throw new Refusal("PIR09", $"nothing linked defines @{name}; give the module that exports it");
             }
-            var code = Emitter.Emit(Selector.Select(f.Module, f.Function, executable));
+            var code = Emitter.Emit(Selector.Select(f.Module, f.Function, executable, target));
             return code with {
                 Name = name,
                 Fixups = [.. code.Fixups.Select(x => x with { Target = Resolve(modules, f.Module, x.Target) })],
@@ -110,7 +124,7 @@ public static class Linker {
             }
         }
         return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports,
-            [.. modules.SelectMany((m, i) => m.Cells.Select(c => Qualified(modules, i, c)))]);
+            [.. modules.SelectMany((m, i) => m.Cells.Select(c => Qualified(modules, i, c)))], platforms);
 
         ulong StackOf(string name) {
             var code = made[name];
@@ -174,14 +188,17 @@ public static class Linker {
         var imports = code.Imports.Select(e => {
             var (target, ordinal) = resolve(e);
             return PkmImport.Function(target, new Signature(Convention.Puck, e.Params.Select(p => Checker.AbiOf(p)!.Value).ToArray(), e.Results.Count == 0 ? null : Checker.AbiOf(e.Results[0])).Hash, ordinal);
-        }).Concat(code.Cells.Select(_ => PkmImport.Cell())).ToArray();
+        }).Concat((code.Platforms ?? []).Select(c => PkmImport.Platform(c.Hash, (uint)code.Function(Thunks.Outbound(c.On(Convention.SysV)).Name).Offset, (uint)code.Function(Thunks.Outbound(c.On(Convention.Win64)).Name).Offset)))
+          .Concat(code.Cells.Select(_ => PkmImport.Cell())).ToArray();
+        var platformSlots = (code.Platforms ?? []).Select(c => c.Text).ToList();
         var bindingRva = constRva + (uint)((constants.Length + Pkm.Page - 1) / Pkm.Page * Pkm.Page);
         var text = (byte[])code.Text.Clone();
         foreach (var x in code.Fixups) {
             var target = x.Target.Kind switch {
                 SymbolKind.Table => constRva + (uint)code.TableOffsets[x.Target.Name],
+                SymbolKind.Import when platformSlots.IndexOf(x.Target.Name) is >= 0 and var p => bindingRva + 8 * (uint)(code.Imports.Count + p),
                 SymbolKind.Import => bindingRva + 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
-                _ => bindingRva + 8 * (uint)(code.Imports.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
+                _ => bindingRva + 8 * (uint)(code.Imports.Count + platformSlots.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
             };
             BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target - x.Next));
         }

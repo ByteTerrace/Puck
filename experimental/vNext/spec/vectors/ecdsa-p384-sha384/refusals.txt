@@ -1,0 +1,30 @@
+# Each row applies one change to a signed fixture. A signing role signs the unchanged input with that test key.
+# name                  fixture       field           replacement             refusal
+r-zero                  manifest-1    r               zero                    REL20
+s-zero                  manifest-1    s               zero                    REL20
+r-order                 manifest-1    r               n                       REL20
+s-order                 manifest-1    s               n                       REL20
+r-over                  manifest-1    r               max                     REL20
+s-over                  manifest-1    s               max                     REL20
+high-s                  manifest-1    signature       n-s                     REL19
+short-signature         manifest-1    signature       short                   REL03
+long-signature          manifest-1    signature       long                    REL03
+short-point             certificate   key             short                   REL03
+long-point              certificate   root            long                    REL03
+off-curve               certificate   key             origin                  REL21
+off-curve-root          certificate   root            origin                  REL21
+wrong-tag               certificate   root            compressed-tag          REL21
+another-key             manifest-1    signed-by       node                    REL14
+wrong-root-role         manifest-1    signed-by       root                    REL14
+wrong-signer-role       certificate   signed-by       signer                  REL14
+certificate-byte        certificate   not-after       byte                    REL14
+manifest-byte           manifest-1    stub            byte                    REL14
+build-byte              build         key             byte                    REL14
+report-byte             accepted      world           byte                    INP18
+lease-byte              genesis       world           byte                    INP18
+prepare-byte            ready-signed  world           byte                    INP18
+prepare-s-zero          ready-signed  s               zero                    INP20
+prepare-high-s          ready-signed  signature       n-s                     INP19
+prepare-short           ready-signed  signature       short                   INP17
+report-r-order          accepted      r               n                       INP20
+report-long             accepted      signature       long                    INP17

@@ -9,7 +9,7 @@ public static class Images {
     public static Digest Interface(string module) => Digest.Of(Encoding.ASCII.GetBytes($"puck-interface-fixture {module}"));
     public static Digest Key(string module) => Digest.Of(Encoding.ASCII.GetBytes($"puck-build-key-fixture {module}"));
 
-    public static readonly Signature RunSig = Signature.Puck(AbiType.U32, AbiType.Ptr, AbiType.Ptr);
+    public static readonly Signature RunSig = Signature.Puck(AbiType.U32, AbiType.Ptr, AbiType.Ptr, AbiType.Ptr);
     public static readonly Signature AnswerSig = Signature.Puck(AbiType.U32);
 
     static byte[] Disp(int target, int nextIp) => BitConverter.GetBytes(target - nextIp);
@@ -27,7 +27,7 @@ public static class Images {
         return c;
     }
 
-    /// <summary>run(host, arena): host.log("hello, puck", 11); return 0.</summary>
+    /// <summary>run(host, arena, boot): host.log("hello, puck", 11); return 0.</summary>
     public static Pkm Hello { get; } = MakeHello();
 
     static Pkm MakeHello() {
@@ -93,7 +93,7 @@ public static partial class VectorFiles {
     static IEnumerable<Vector> ImageVectors() {
         const string D = "image";
         var hello = Images.Hello.Encode();
-        yield return Accepted(D, "hello", hello, "slice step 1's image: export 0 is run(host, arena), which calls host.log(\"hello, puck\", 11) and returns 0", ReadImage);
+        yield return Accepted(D, "hello", hello, "slice step 1's image: export 0 is run(host, arena, boot), which calls host.log(\"hello, puck\", 11) and returns 0", ReadImage);
         yield return Accepted(D, "answer", Images.Answer.Encode(), "a leaf export returning 42 (mov eax, 42; ret)", ReadImage);
         var caller = Images.Caller.Encode();
         yield return Accepted(D, "caller", caller, "imports answer's export 0 into slot 0 and returns its result + 1000 (call [rip+slot]; add eax, [rip+const])", ReadImage);
@@ -109,7 +109,7 @@ public static partial class VectorFiles {
         yield return Refused(D, "refuse-ordinal", hello, b => PutU32(b, 128, 1), "PKM05", "export 0 numbered 1", "the u32 at 128 (export 0's ordinal) is 1");
         yield return Refused(D, "refuse-export-offset", hello, b => PutU32(b, 136, 4), "PKM06", "export 0 at text offset 4, not 16-aligned", "the u32 at 136 (export 0's offset) is 4");
         var callerHeader = 128;
-        yield return Refused(D, "refuse-import-kind", caller, b => PutU32(b, callerHeader + 64, 3), "PKM07", "caller's import of kind 3", $"the u32 at {callerHeader + 64} (import 0's kind) is 3");
+        yield return Refused(D, "refuse-import-kind", caller, b => PutU32(b, callerHeader + 64, 4), "PKM07", "caller's import of kind 4", $"the u32 at {callerHeader + 64} (import 0's kind) is 4");
         yield return Refused(D, "refuse-cell-names", caller, b => PutU32(b, callerHeader + 64, 2), "PKM08", "caller's import made a data cell while it still names an interface", $"the u32 at {callerHeader + 64} is 2 and the interface is not zero");
         yield return Refused(D, "refuse-unwind", hello, b => PutU32(b, 116, 2), "PKM09", "hello claims two unwind rows where const holds one", "the u32 at 116 (unwind count) is 2");
         yield return Refused(D, "refuse-reserved", hello, b => b[121] = 1, "PKM10", "a reserved header byte set", "byte 121 is 1");

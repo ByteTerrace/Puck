@@ -181,8 +181,8 @@ public sealed class Parser {
     }
 
     Convention Convention() {
-        var t = Take(T.Word, "a convention (puck, win64, sysv)");
-        return t.Text switch { "puck" => Formats.Convention.Puck, "win64" => Formats.Convention.Win64, "sysv" => Formats.Convention.SysV, _ => throw Bad(t.Line, t.Column, "a convention (puck, win64, sysv)", t.Text) };
+        var t = Take(T.Word, "a convention (puck, win64, sysv, c)");
+        return t.Text switch { "puck" => Formats.Convention.Puck, "win64" => Formats.Convention.Win64, "sysv" => Formats.Convention.SysV, "c" => Formats.Convention.C, _ => throw Bad(t.Line, t.Column, "a convention (puck, win64, sysv, c)", t.Text) };
     }
 
     Effect EffectName() {
@@ -498,6 +498,23 @@ public sealed class Parser {
                 var a = Use();
                 Expect("+");
                 return new Store(v, a, Int("a byte offset"));
+            }
+            case "atomic": {
+                Expect(".");
+                var name = Take(T.Word, "'exchange', 'add' or 'swap_if'");
+                var which = name.Text switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, "swap_if" => AtomicOp.SwapIf, _ => throw Bad(name.Line, name.Column, "'exchange', 'add' or 'swap_if'", name.Text) };
+                var type = Type();
+                Expect(",");
+                var a = Use();
+                Expect("+");
+                var offset = Int("a byte offset");
+                Expect(",");
+                Value? expected = null;
+                if (which == AtomicOp.SwapIf) {
+                    expected = Use("the expected word");
+                    Expect(",");
+                }
+                return new Atomic(One(type), which, a, offset, expected, Use());
             }
             case "offset": {
                 var a = Use();

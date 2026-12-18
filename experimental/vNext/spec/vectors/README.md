@@ -31,6 +31,7 @@ at the top of the file.
 |---|---|---|---|
 | `fixed/` | table | `arithmetic.md` | `fixed/<file>`, `fixed/rational-agrees`, `fixed/shortest-round-trips` |
 | `abi/` | table | `abi.md` | `abi/locate`, `abi/signatures`, `abi/host` |
+| `boot/` | bytes | `abi.md` §1 | `boot/<case>` |
 | `layout/` | bytes | `layout.md` §4 | `layout/<case>` |
 | `restore/` | bytes | `layout.md` §8 | `restore/<case>` |
 | `present/` | bytes | `layout.md` §10 | `present/<case>` |
@@ -46,13 +47,16 @@ at the top of the file.
 | `report/` | text | `input.md` §6 | `report/<case>` |
 | `release/` | text | `release.md`, `channel.md` §5 | `release/<case>`, `release/accept`, `release/selector` |
 | `channel/` | bytes (CRLF) | `channel.md` | `channel/<case>` |
-| `ml-dsa-87/` | table | `release.md` (FIPS 204) | `ml-dsa-87/fips204` (NIST's ACVP cases through .NET's MLDsa) |
-| `slh-dsa-sha2-128s/` | table | `release.md` (FIPS 205) | `slh-dsa-sha2-128s/fips205` (NIST's ACVP cases), `slh-dsa-sha2-128s/openssl` (keys and signatures by OpenSSL 3.5) |
+| `ecdsa-p384-sha384/` | table | `release.md` §0 | `p384/<case>` checks each mutation against its positive fixture and refusal code |
 
 The signed vectors use the public test keys in `release.md` and `input.md`. The root signs the certificate and
 genesis lease. The publishing key signs manifests and build associations. The test node signs the prepare and both
-reports. HTTP examples embed those same records. For hedged signatures the generator compares signing inputs and
+reports. HTTP examples embed those same records. For randomized signatures the generator compares signing inputs and
 verifies the saved signature before reusing it, preserving the record's hash and all references to it.
+The refusal table names a fixture, field, replacement and code per law. `n` is the P-384 subgroup order,
+`max` is 48 bytes of FF, and `short` and `long` change length by one byte. The `signed-by` rows sign the same
+input with a different test key. The `byte` rows change one byte of the signed input, keeping the signature.
+The `release/signatures` and `input/signed-files` laws verify the original files.
 Run `node design/probes-p3/verify.mjs` from vNext to check these records independently with Node 26 and OpenSSL 3.5.
 
 `bootstrap/Pir/fixtures` holds PIR text (`pir.md` §7): laws `pir/<fixture>`, `pir/refuse-<fixture>`, `pir/tick-runs`.

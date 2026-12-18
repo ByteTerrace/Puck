@@ -1,5 +1,5 @@
-# caller's import of kind 3
-# defect: the u32 at 192 (import 0's kind) is 3
+# caller's import of kind 4
+# defect: the u32 at 192 (import 0's kind) is 4
 # 316 bytes; the comment after each line is the offset of its first byte
 50 55 43 4b 50 4b 4d 01 80 00 00 00 00 00 00 00 # 0000
 01 00 00 00 00 10 00 00 30 0b 3e de 5b 4b 2e 24 # 0010
@@ -13,7 +13,7 @@ f8 ad 6f 4c cd 6c 91 4b 12 00 00 00 00 10 00 00 # 0050
 c1 07 28 bd ba f0 c4 74 09 ed 73 b0 7c b7 3d 89 # 0090
 c2 f9 27 0c 22 48 09 70 08 01 6c 3c 78 a7 26 dd # 00a0
 90 5a 6d 20 05 e7 12 61 97 15 5e 6c 2c 6f ff 9d # 00b0
-03 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00c0
+04 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 # 00c0
 00 00 00 00 01 00 00 00 00 00 00 00 12 00 00 00 # 00d0
 c2 f9 27 0c 22 48 09 70 08 01 6c 3c 78 a7 26 dd # 00e0
 90 5a 6d 20 05 e7 12 61 97 15 5e 6c 2c 6f ff 9d # 00f0

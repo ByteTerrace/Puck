@@ -2,11 +2,25 @@ using System.Buffers.Binary;
 
 namespace Puck.Formats;
 
-public enum ImportKind : uint { Function = 1, DataCell = 2 }
+/// <summary>spec/image.md §2: a function of another image, a data cell, or a platform thunk of this image's own.</summary>
+public enum ImportKind : uint { Function = 1, DataCell = 2, Platform = 3 }
 
-public sealed record PkmImport(ImportKind Kind, Digest Interface, Digest Signature, uint Ordinal) {
+/// <summary>
+/// An import record. A platform import (kind 3) is one <c>c</c> signature's two outbound thunks in this image's text: the
+/// System V thunk at <see cref="Ordinal"/> and the Win64 thunk at <see cref="Alternate"/>; its slot is sealed with the
+/// address of the platform's (spec/image.md §5), so one image's bytes serve both.
+/// </summary>
+public sealed record PkmImport(ImportKind Kind, Digest Interface, Digest Signature, uint Ordinal, uint Alternate = 0) {
     public static PkmImport Function(Digest iface, Digest signature, uint ordinal) => new(ImportKind.Function, iface, signature, ordinal);
     public static PkmImport Cell() => new(ImportKind.DataCell, Digest.Zero, Digest.Zero, 0);
+    public static PkmImport Platform(Digest signature, uint sysv, uint win64) => new(ImportKind.Platform, Digest.Zero, signature, sysv, win64);
+
+    /// <summary>The text offset of a platform import's thunk for the platform's convention.</summary>
+    public uint ThunkFor(Convention platform) => platform switch {
+        Convention.SysV => Ordinal,
+        Convention.Win64 => Alternate,
+        _ => throw new ArgumentException($"{platform} is no platform's convention"),
+    };
 }
 
 public sealed record PkmExport(uint Ordinal, uint Offset, uint Size, Digest Signature);
@@ -40,7 +54,7 @@ public sealed record Pkm(
             .U32(Text.Length).U32(ConstRva).U32(Const.Length).U32(BindingRva)
             .U32(Imports.Count).U32(Exports.Count).U32(UnwindRva).U32(UnwindCount).Zeros(8);
         foreach (var i in Imports) {
-            w.D(i.Interface).D(i.Signature).U32((uint)i.Kind).U32(i.Ordinal).Zeros(8);
+            w.D(i.Interface).D(i.Signature).U32((uint)i.Kind).U32(i.Ordinal).U32(i.Alternate).Zeros(4);
         }
         foreach (var e in Exports) {
             w.U32(e.Ordinal).U32(1).U32(e.Offset).U32(e.Size).D(e.Signature);
@@ -79,12 +93,19 @@ public sealed record Pkm(
             var sig = r.D("import signature");
             var kind = r.U32("import kind");
             var ord = r.U32("import ordinal");
-            r.Zeros(8, $"import {i}'s reserved bytes", "PKM10");
-            Require.That(kind is 1 or 2, "PKM07", $"import {i} has kind {kind}; kinds are 1 (function) and 2 (data cell)");
+            var alternate = r.U32("import alternate");
+            r.Zeros(4, $"import {i}'s reserved bytes", "PKM10");
+            Require.That(kind is 1 or 2 or 3, "PKM07", $"import {i} has kind {kind}; kinds are 1 (function), 2 (data cell) and 3 (platform thunk)");
             if (kind == 2) {
                 Require.That(ii.IsZero && sig.IsZero && ord == 0, "PKM08", $"data-cell import {i} has a non-zero interface, signature or ordinal; a data cell names nothing, so zero them");
             }
-            imports.Add(new PkmImport((ImportKind)kind, ii, sig, ord));
+            if (kind == 3) {
+                Require.That(ii.IsZero && !sig.IsZero && ord % 16 == 0 && alternate % 16 == 0 && ord < textSize && alternate < textSize && ord != alternate, "PKM13",
+                    $"platform import {i} names its System V thunk at {ord} and its Win64 thunk at {alternate}, which are not two 16-aligned functions inside text, or it names an interface or no signature; rebuild the image");
+            } else {
+                Require.That(alternate == 0, "PKM10", $"import {i}'s reserved bytes are not zero; padding and reserved bytes are always zero");
+            }
+            imports.Add(new PkmImport((ImportKind)kind, ii, sig, ord, alternate));
         }
         var exports = new List<PkmExport>();
         for (var i = 0; i < exportCount; i++) {
@@ -148,6 +169,10 @@ public static class Binding {
             for (var s = 0; s < entry.Slots.Count; s++) {
                 var slot = entry.Slots[s];
                 var import = image.Imports[s];
+                if (import.Kind == ImportKind.Platform || slot.Target == CodeSlot.Platform) {
+                    Require.That(import.Kind == ImportKind.Platform && slot.Target == CodeSlot.Platform && slot.Ordinal == 0, "PKM21", $"slot {s} of code entry {e} names {(slot.Target == CodeSlot.Platform ? "a platform thunk" : $"entry {slot.Target}")}, which is not in the plan or has no export {slot.Ordinal}: a platform import and a platform slot go together; recompose the plan");
+                    continue;
+                }
                 if (import.Kind == ImportKind.DataCell || slot.Target == CodeSlot.Cell) {
                     Require.That(import.Kind == ImportKind.DataCell && slot.Target == CodeSlot.Cell && slot.Ordinal == 0, "PKM21", $"slot {s} of code entry {e} names {(slot.Target == CodeSlot.Cell ? "a data cell" : $"entry {slot.Target}")}, which is not in the plan or has no export {slot.Ordinal}: a data-cell import and a data-cell slot go together; recompose the plan");
                     continue;

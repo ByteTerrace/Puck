@@ -197,6 +197,10 @@ public static class Printer {
             case Store s:
                 sb.Append("store ").Append(s.Stored).Append(", ").Append(s.Address).Append(" + ").Append(s.Offset);
                 break;
+            case Atomic a:
+                sb.Append(a.Result).Append(" = atomic.").Append(Atomic.Name(a.Op)).Append(' ').Append(a.Result.Type).Append(", ").Append(a.Address).Append(" + ").Append(a.Offset)
+                    .Append(a.Expected is { } expected ? $", {expected}" : "").Append(", ").Append(a.Operand);
+                break;
             case Offset o:
                 sb.Append(o.Result).Append(" = offset ").Append(o.Address).Append(" + ").Append(o.Bytes);
                 break;

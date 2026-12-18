@@ -481,7 +481,7 @@ public sealed partial class Checker {
             return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!.Pir!, at, value);
         }
         var bound = Bind(call, null);
-        if (bound is Invoke) {
+        if (bound is Invoke or AtomicUpdate) {
             return new Do(bound);
         }
         if (!bound.Type.IsUnknown) {

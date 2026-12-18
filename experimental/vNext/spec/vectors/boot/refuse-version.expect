@@ -1,0 +1,3 @@
+meaning: a boot record of version 2
+defect: the version is 2
+expect: refuse ABI06
