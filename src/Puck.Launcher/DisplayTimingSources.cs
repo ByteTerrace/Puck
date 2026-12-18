@@ -3,8 +3,8 @@ using Puck.Abstractions.Pacing;
 namespace Puck.Launcher;
 
 /// <summary>
-/// The display timing a window's pacing reads, from the two places that can know it: the window, which on Windows reads
-/// its monitor's signal and variable-refresh range, and the presenter, which reads the cadence its presentation engine
+/// The display timing a window's pacing reads, from the two places that can know it: the window, which can read
+/// its monitor's signal (Windows and X11 desktops) and variable-refresh range (Windows), and the presenter, which reads the cadence its presentation engine
 /// shows frames at (Gamescope's refresh cycle on a Steam Deck, where the window protocols carry no rate). The window's
 /// signal is taken when it knows one, else the presenter's; the window's variable-refresh facts stand either way, since a
 /// presenter's cadence says nothing of them. Either source may be absent.

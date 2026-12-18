@@ -7,6 +7,24 @@ public sealed class WindowExtentLawTests {
         name => variables.FirstOrDefault(predicate: variable => (variable.Name == name)).Value;
 
     [Fact]
+    public void OnlyTheActiveRandrModeSuppliesTheDesktopRate() {
+        // Two xcb_randr_mode_info_t entries. A 222.75 MHz dot clock with blanking totals 2200 by 1125.
+        Span<byte> modes = stackalloc byte[64];
+        modes.Clear();
+        modes[32] = 7;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt32LittleEndian(modes[40..], 222750000);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(modes[48..], 2200);
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(modes[56..], 1125);
+
+        Assert.Equal(expected: 90d, actual: XcbNativeWindow.SignalOf(mode: 7, records: modes).Hertz);
+        Assert.False(condition: XcbNativeWindow.SignalOf(mode: 8, records: modes).IsKnown);
+        modes[60] = 0x20;
+        Assert.Equal(expected: 45d, actual: XcbNativeWindow.SignalOf(mode: 7, records: modes).Hertz);
+        modes[56..].Clear();
+        Assert.False(condition: XcbNativeWindow.SignalOf(mode: 7, records: modes).IsKnown);
+    }
+
+    [Fact]
     public void Wayland_suspension_is_independent_of_activation_and_clears_with_the_next_state_list() {
         Assert.True(condition: WaylandNativeWindow.Suspended(states: [1, 4, 9]));
         Assert.True(condition: WaylandNativeWindow.Suspended(states: [9]));

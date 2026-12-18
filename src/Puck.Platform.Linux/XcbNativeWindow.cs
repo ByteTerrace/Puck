@@ -133,7 +133,9 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
         ));
         // The display decides beside the host: under Gamescope, or asked to start fullscreen, the window takes its screen
         // (LinuxWindowExtent).
-        var fills = (m_options.StartFullscreen || LinuxWindowExtent.InGamescope(environment: Environment.GetEnvironmentVariable));
+        var gamescope = LinuxWindowExtent.InGamescope(environment: Environment.GetEnvironmentVariable);
+        var fills = (m_options.StartFullscreen || gamescope);
+        if (!gamescope) { WatchOutputs(); }
         (Width, Height) = LinuxWindowExtent.Fit(fills: fills, height: m_options.Height, screenHeight: m_screenHeight, screenWidth: m_screenWidth, width: m_options.Width);
 
         if (fills || (Width != m_options.Width) || (Height != m_options.Height)) {
@@ -321,6 +323,10 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             eventPointer: eventPointer,
             responseType: responseType
         );
+
+        if ((m_randrEvent != 0) && ((responseType == XcbConfigureNotify) || (responseType == m_randrEvent) || (responseType == (m_randrEvent + 1)))) {
+            DisplayConfigurationVersion++;
+        }
 
         if (TryHandleTouch(eventPointer: eventPointer, responseType: responseType)) {
             return;

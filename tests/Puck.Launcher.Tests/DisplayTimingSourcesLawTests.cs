@@ -5,7 +5,7 @@ namespace Puck.Launcher.Tests;
 
 /// <summary>Laws for <see cref="DisplayTimingSources"/>: the window's signal stands when it knows one, the presenter's
 /// fills in when it does not, the window's variable-refresh facts stand either way, and either source's change moves the
-/// version. The Deck's first run paced a 45 Hz Gamescope panel at 60 Hz: its X11 window knows no rate, and the presenter's
+/// version. The Deck's first run paced a 45 Hz Gamescope panel at 60 Hz: its Xwayland mode cannot follow Steam's rate, and the presenter's
 /// refresh cycle was never read.</summary>
 public sealed class DisplayTimingSourcesLawTests {
     private sealed class Source(DisplayTimingSnapshot timing) : IDisplayTimingInfo {

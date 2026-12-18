@@ -290,7 +290,10 @@ is open, as a game's window does (pad input does not reset the display's idle
 timer).
 
 The rate follows the display. The host reads the active signal from the window
-when it knows one (a Windows window reads its monitor's) and otherwise from the
+when it knows one (Windows reads its monitor, an X11 desktop reads the RandR
+output covering the largest part of the window). Under Gamescope the Xwayland
+mode can remain fixed when the rate changes, so the window leaves the signal
+unknown there. With no window signal the host reads it from the
 presenter (`DisplayTimingSources`): the Vulkan presenter reports the refresh
 cycle its presentation engine shows frames at, `vkGetRefreshCycleDurationGOOGLE`,
 which Gamescope's WSI layer offers on every surface it composes and answers with
