@@ -34,6 +34,8 @@ fn @run(%host: ptr, %arena: ptr) -> (u32) effect node {
   %h = call @GetStdHandle(%one) -> (ptr)
   %cell = address @context
   store %h, %cell + 0
+  %bits = convert u64, %h
+  store %bits, %cell + 8
   %c = call @printf(%s, %n) -> (i32)
   %callback = address @window
   %t = load ptr, %host + 72

@@ -207,6 +207,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
         (ConvertOp.Convert, Kind.Fixed32, Kind.Fixed) => Fixed.ToFixed((long)a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsFixed => Fixed.FromInt(FT(to), a),
         (ConvertOp.Convert, _, _) when from.IsInt && to.IsInt => a,
+        (ConvertOp.Convert, Kind.Ptr, _) or (ConvertOp.Convert, _, Kind.Ptr) => a,
         (ConvertOp.Round, _, _) => Int.Proved(IT(to), "round", Fixed.RoundToInt(FT(from), (long)a)),
         (ConvertOp.Floor, _, _) => Int.Proved(IT(to), "floor", Fixed.FloorToInt(FT(from), (long)a)),
         (ConvertOp.Narrow, Kind.Fixed, Kind.Fixed32) => Fixed.ToFixed32((long)a),

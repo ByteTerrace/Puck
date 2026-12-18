@@ -273,7 +273,7 @@ public static class Verifier {
 
         void Effects(Instr instr) {
             var memory = instr is Load or Store or Offset or Indexed;
-            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory and foreign code, so give the function effect node");
+            Require.That(f.Effect == Effect.Node || instr is not (AddressOf or Stack or CallPointer or Conversion { A.Type.Kind: Kind.Ptr } or Conversion { Result.Type.Kind: Kind.Ptr }), "PIR08", $"{Where}: {Name(instr)} is node code (spec/pir.md §3.2); only the node reaches raw memory and foreign code, so give the function effect node");
             Require.That(f.Effect != Effect.Gpu || instr is not Lookup, "PIR08", $"{Where}: lookup reads CPU memory, which gpu code has none of; pass values through parameters or the push block");
             switch (f.Effect) {
                 case Effect.Gpu:
@@ -403,6 +403,7 @@ public static class Verifier {
                     || (a.Kind == Kind.Fixed32 && b.Kind == Kind.Fixed)
                     || (a.Kind == Kind.Snorm16 && b.IsFixed)
                     || (a.IsInt && b.IsFixed)
+                    || (a.Kind, b.Kind) is (Kind.Ptr, Kind.U64) or (Kind.U64, Kind.Ptr)
                     || ((a.IsInt || a.IsFixed || a.IsFloat || a.Kind == Kind.Snorm16) && b.IsFloat)),
                 ConvertOp.Round or ConvertOp.Floor => a.IsFixed && b.IsInt,
                 ConvertOp.Narrow => (a.Kind == Kind.Fixed && b.Kind == Kind.Fixed32) || (a.IsInt && b.IsInt && Width(a) > Width(b)) || (a.IsInt && b.IsInt && a.IsSigned != b.IsSigned),
