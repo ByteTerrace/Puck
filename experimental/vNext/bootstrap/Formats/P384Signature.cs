@@ -58,7 +58,8 @@ public static class P384Signature {
                 Curve = ECCurve.NamedCurves.nistP384,
                 Q = new ECPoint { X = point.Slice(1, ScalarSize).ToArray(), Y = point[(1 + ScalarSize)..].ToArray() }
             });
-        } catch (CryptographicException) {
+        } catch (Exception e) when (e is CryptographicException or PlatformNotSupportedException) {
+            // CNG also reports invalid coordinates as unsupported curve parameters.
             return null;
         }
     }
