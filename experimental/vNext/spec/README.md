@@ -21,6 +21,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 | [budget.md](budget.md) | world and node budgets, the CPU need formula, admission, the driver check, outside memory |
 | [release.md](release.md) | the manifest, certificates, head acceptance, the install record and selector, the stub's update |
 | [channel.md](channel.md) | HTTP/1.1 endpoints with standard conditional requests, objects, build associations, reports |
+| [lang.md](lang.md) | the lead's form-A language page. See [the independent slice and switch](../design/probes-spec/README.md) for its connection to the fixtures |
 
 ## Conventions (every file)
 
@@ -94,6 +95,8 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 - **Shader entries take bound parameters and return bound results**, as SPIR-V's interface and Shokado's stage functions
   do (pir.md §5).
 - **The frame program is in our own terms** (formats, usages, accesses), with Vulkan its one executor (frame.md §4).
+- **Form-A triangle** (frame.md §3). The corner order and size match the existing PIR fixture. A scalar source
+  program keeps its own field keys and authored push members. Its layout hashes differ from the vector fixtures.
 - **The HostTable v1's 27 entries**, its header with platform, ISA and capabilities (abi.md §5).
 - **Text formats for the install record, certificates, build associations and reports**, in the manifest's style
   (release.md, channel.md, input.md).

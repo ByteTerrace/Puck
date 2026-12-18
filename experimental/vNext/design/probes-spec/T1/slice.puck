@@ -1,19 +1,19 @@
-module Shape
-input steer: Stick
+module Mover
+input stick: Stick
 state {
   x: fixed = 0
   y: fixed = 0
   vx: fixed = 0
   vy: fixed = 0
 }
-const accel: fixed = 0.004
+const step: fixed = 0.004
 tick {
-  vx = vx * 0.9 + steer.x * accel
-  vy = vy * 0.9 + steer.y * accel
+  vx = vx * 0.9 + stick.x * step
+  vy = vy * 0.9 + stick.y * step
   x = clamp(x + vx, -1, 1)
   y = clamp(y + vy, -1, 1)
 }
-pass drawShape: graphics(screen, clear = (0, 0, 0, 1)) {
+pass drawMover: graphics(screen, clear = (0, 0, 0, 1)) {
   push { at: f32x2 = (shown(x), shown(y)),
          ink: f32x4 = (1, 0.6, 0.1, 1) }
   vertex(i: vertex_index) -> position {
@@ -23,9 +23,9 @@ pass drawShape: graphics(screen, clear = (0, 0, 0, 1)) {
   draw 3
 }
 
-world Slice {
+world Zone {
   rate 60
   seat pad: Stick
-  Shape(steer = pad)
+  Mover(stick = pad)
   budget { cpu 64 KiB, gpu 1 MiB }
 }
