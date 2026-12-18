@@ -4940,11 +4940,11 @@ public sealed partial class SdfMeshPathBake {
         if (retry) { QueueDrawRetry(group, m_preparedFrames + SdfMeshTier.HandFrames); }
     }
     // Finishes the followers of the leaders done since it last ran (Follow), then records the bake's wall time once every
-    // group is done and no floor owes its first detail, and reports it: the done line of the work its accounts opened
-    // (BeginAccounts), once.
+    // group is done, no floor owes its first detail and no arrival waits for host room, and reports it: the done line of
+    // the work its accounts opened (BeginAccounts), once.
     //
     // Invariant: a live bake whose accounts are open, whose groups are all done and whose arrivals owe no first detail
-    // reports, whatever path made the last group done (a landing, a load, a library take a replacement starts with, a
+    // and wait for no room reports, whatever path made the last group done (a landing, a load, a library take a replacement starts with, a
     // replacement given back, an evicted floor, a follower), and a retiring bake never does: its groups end because the
     // residency let them go, not because their work finished. Every change to a group happens under the gate, and
     // GateScope.Dispose, the one release of the gate, calls this before it publishes what the bake owes, so no path that
@@ -4952,7 +4952,7 @@ public sealed partial class SdfMeshPathBake {
     // (EndReports, Retire). Under the gate.
     private void SettleCompletion() {
         if (m_followable.Count > 0) { Follow(); }
-        if (m_reported || m_retiring || !m_tally.Running || (m_firstDetailsOwed > 0) || (DoneThrough() < m_groups.Count)) { return; }
+        if (m_reported || m_retiring || !m_tally.Running || (m_firstDetailsOwed > 0) || (m_roomArrivals > 0) || (DoneThrough() < m_groups.Count)) { return; }
         var wall = m_tally.Wall(stop: true);
         m_reported = true;
         // The large pool keeps its arrays past the bake: a world in play restarts a bake at every program change, in each

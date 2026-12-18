@@ -365,6 +365,72 @@ public sealed partial class SdfMeshPathBakeLawTests {
             bake.ObserveResidency(rig.Engine);
         }
     }
+    // A detail the host refused room for leaves its floor drawing and is asked again once the room returns, though no
+    // demand moves: the refusal declines the rung until the room holds its peak, not until the camera asks another.
+    [Fact]
+    public void ADetailRefusedRoomIsAskedAgainOnceTheRoomReturns() {
+        using var scratch = new TemporaryDirectory(prefix: "puck-room-detail-", bestEffortDelete: true);
+        var clock = VirtualClock.ForDevice();
+        var account = SdfTestMemory.Account();
+        var store = new SdfMeshStore(scratch.PathOf("meshes"), time: clock,
+            readVolume: static _ => new HostVolumeReading(TotalBytes: 256L << 30, AvailableBytes: 14L << 30)) { Account = account };
+        var selector = new SdfResidencySelector(account, PhysicalMemory.Device, clock);
+        using var rig = new Rig(slots: 1, selector: selector, clock: clock);
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            HostAccount = account, Library = new SdfMeshLibrary(store, allocator: new SystemAllocator()),
+            Identity = new(7), Residency = "room-detail",
+        });
+        var bake = run.Bake;
+        LandAhead(bake, true);
+        Shape[] shapes = [Shapes[2] with { Half = new Vector3(0.125f) }];
+        var (program, materials) = Program(shapes);
+        var frame = new SdfFrame(Program: program, ProgramChanged: true, Time: 0f, Views: [ViewAt(new Vector3(8f, 0.5f, 2f))]) { FarDistance = 100f };
+        bake.Demand.Observe(SdfDisplayDemand.Capture(frame, 1080));
+        rig.Engine.UploadProgram(program);
+        rig.Engine.MeshDemand = bake.Demand;
+        SdfMesh? floor = null;
+        TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+            var dressed = run.Dresser.Dress(frame);
+            if (dressed.DressedDraws().FirstOrDefault().Mesh is { } surface) {
+                floor = surface;
+                LandRootCut(rig, dressed);
+                bake.ObserveResidency(rig.Engine);
+                return true;
+            }
+            if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            return false;
+        });
+        Assert.NotNull(floor);
+        account.SetHostBar(1, includeAuthoring: true);
+        TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
+            Step();
+            return !bake.Pending && !bake.IrradiancePending && bake.DetailSettled;
+        });
+        Assert.Same(floor, run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh);
+        var refused = bake.DescribeResidency(100f);
+
+        // The room returns. Nothing else changes: no demand, program or camera moves.
+        account.SetHostBar(null);
+        var frames = 0;
+        TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
+            var seen = SdfMeshPathBake.Progress;
+            Step();
+            var drawn = run.Dresser.Dress(frame).DressedDraws().Single(draw => draw.Mesh is not null).Mesh;
+            if (!ReferenceEquals(drawn, floor) && !bake.Pending && bake.DetailSettled) { return true; }
+            Assert.True(++frames < 16 * MostAhead, $"No detail within {frames} frames of the room's return: {bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}");
+            if (bake.WorkingGroups > 0) { _ = SdfMeshPathBake.WaitForProgress(seen, TimeSpan.FromMilliseconds(250)); }
+            return false;
+        });
+        Assert.Contains("workspace-refusals=1 parked-stages=0 room-refusals=1 room-waits=1 ", refused);
+        Assert.Contains("room-waits=0 room-resumed=1 ", bake.DescribeResidency(100f));
+
+        void Step() {
+            var dressed = run.Dresser.Dress(frame);
+            if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
+            RenderRootCut(rig, dressed);
+            bake.ObserveResidency(rig.Engine);
+        }
+    }
     // The frames a refused product waits in its exchange window before it gives its work up (SdfMeshPathBake.MostAheadFrames).
     private const int MostAhead = 4 * SdfMeshTier.HandFrames;
 
