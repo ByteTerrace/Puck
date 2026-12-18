@@ -117,11 +117,15 @@ public sealed partial class WorldCompileSession : IWorldCompositionStore, IWorld
     /// <summary>The compiled UTF-8 payload held across loads in this session, in bytes.</summary>
     public long HeldDocumentBytes => m_state.Held.Weight;
 
-    /// <summary>Ends the boot cache's lifetime. Subsequent loads share compiled documents and composed
-    /// images within one input pass and reopen verified entries from the persistent directory on the next.</summary>
+    /// <summary>Ends the boot cache's lifetime: the session lets go of its held compiles, the evaluations it kept and the
+    /// parses of its table, so a process that has finished compiling (a player after its boot, a release driving its
+    /// bakes) holds none of them. Subsequent loads share compiled documents and composed images within one input pass
+    /// and reopen verified entries from the persistent directory on the next.</summary>
     public void ReleaseBetweenLoads() {
         Volatile.Write(ref m_state.ScopeProductsToPass, true);
         m_state.Held.Clear();
+        m_state.Kept.Clear();
+        m_state.Sources.Clear();
     }
 
     // TryCompile always runs inside a pass, including calls through rooted sessions.

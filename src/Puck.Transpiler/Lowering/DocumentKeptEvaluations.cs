@@ -188,6 +188,14 @@ public sealed partial class DocumentKeptEvaluations {
     /// <summary>Gets how many calls and bindings are kept.</summary>
     public int Count => m_kept.Count;
 
+    /// <summary>Forgets every kept call and binding, and what the door learned of the keys it stopped recording; a later
+    /// compile evaluates them again, or reads them from a persistent store that holds them.</summary>
+    public void Clear() {
+        m_kept.Clear();
+        m_missed.Clear();
+        m_unkept.Clear();
+    }
+
     // A kept evaluation's identity: the digest of its kind, declaration, field, base path and arguments, and the two
     // things the digest cannot spell, compared by identity: the position it lowers at and the vocabulary.
     private readonly record struct Key(UInt128 Digest, object? Position, IDocumentVocabulary Vocabulary);
@@ -323,9 +331,13 @@ public sealed partial class DocumentKeptEvaluations {
     // frame for a binding's own evaluation (long.MinValue), which is read as a value; and for a by-need argument's
     // evaluation, the frames begun at or after it was bound (the call reading it, and everything inside that call),
     // while the frames outside the call see the argument's reads as their own.
-    // Each thread keeps the recorders its evaluations finished with, so a recording allocates its collections once.
+    // Each thread keeps the recorders its evaluations finished with, so a recording allocates its collections once. A
+    // recorder a large evaluation grew past MostSpareStorage entries in any collection is let go with that storage: kept,
+    // it held the storage for the thread's life (73 MB after one compile reading 50,000 constants, 116 MB in a release
+    // that had finished compiling).
     private sealed class Recorder {
         private const int MostSpare = 64;
+        private const int MostSpareStorage = 1024;
         [ThreadStatic]
         private static Stack<Recorder>? Spare;
         [ThreadStatic]
@@ -368,6 +380,10 @@ public sealed partial class DocumentKeptEvaluations {
         public HashSet<SyntaxNode> ExpandedNodes { get; } = new(comparer: ReferenceEqualityComparer.Instance);
         public HashSet<UInt128> ExpandedDigests { get; } = [];
 
+        // Whether any collection holds storage for more than a spare keeps.
+        private bool Grown => (Reads.Capacity > MostSpareStorage) || (Seen.Capacity > MostSpareStorage) || (Facts.Capacity > MostSpareStorage) ||
+            (OriginTargets.Capacity > MostSpareStorage) || (ExpandedNodes.Capacity > MostSpareStorage) || (ExpandedDigests.Capacity > MostSpareStorage);
+
         public RecordingMark Mark() => new(Frame: this, Reads: Reads.Count, FactStart: FactStart, Excluded: Excluded, Tainted: Tainted);
 
         public void ForgetFacts() {
@@ -408,6 +424,7 @@ public sealed partial class DocumentKeptEvaluations {
             recorder.FactStart = 0;
             recorder.ExpandedNodes.Clear();
             recorder.ExpandedDigests.Clear();
+            if (recorder.Grown) { return; }
             if ((Spare ??= new()).Count < MostSpare) { Spare.Push(item: recorder); }
         }
     }

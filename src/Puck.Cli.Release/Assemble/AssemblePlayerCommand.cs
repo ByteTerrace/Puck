@@ -303,13 +303,22 @@ public static class AssemblePlayerCommand {
                 PrepareCartridges(cache: Path.Combine(path1: output, path2: CacheName, path3: "derived"), composed: plan.Compositions[0]);
             }
 
-            var composed = plan.Compositions[0];
-            var shipment = plan.Shipment;
-
             // A package folder boots through its manifest's entry; a source or document inside one boots as its document.
             var world = (Directory.Exists(path: package)
                 ? Path.Combine(path1: output, path2: "worlds", path3: Path.GetRelativePath(path: packageRoot, relativeTo: worldsRoot))
-                : Path.Combine(path1: output, path2: "worlds", path3: Path.GetRelativePath(path: Path.GetDirectoryName(path: entry)!, relativeTo: worldsRoot), path4: WorldDocumentName.DocumentFile(name: composed.PrimaryName)));
+                : Path.Combine(path1: output, path2: "worlds", path3: Path.GetRelativePath(path: Path.GetDirectoryName(path: entry)!, relativeTo: worldsRoot), path4: WorldDocumentName.DocumentFile(name: plan.Compositions[0].PrimaryName)));
+            // The places a body may be posed at, as the primary world's documents author them (the composition lists the
+            // primary world first), and the packages shipped: all the boots and the record read of the composition.
+            var spawnPoints = plan.Compositions[0].Worlds[0].Definition.SpawnPoints.Select(selector: static point => point.Id).ToArray();
+            var packages = plan.Shipment.Packages.ToArray();
+
+            // The composing is done: the boots run in processes of their own, for hours on a large world. Let go of the
+            // composition (an async method's locals live as long as it runs) and of what compiling it left in this
+            // process (the session's compiles, kept evaluations and parses, and the composed images), which held about
+            // half a gigabyte through a release's bakes.
+            plan = null!;
+            Puck.World.Transpiler.WorldCompileSession.Shared.ReleaseBetweenLoads();
+            WorldDefinitionFileSource.ForgetComposedDocuments();
 
             var verified = new JsonObject();
             // Why the folder is not a build a player may run: a boot that did not settle, or a fill whose set is gone.
@@ -319,12 +328,11 @@ public static class AssemblePlayerCommand {
             var misses = new List<string>();
 
             if (bake) {
-                // The places a body may be posed at, as the primary world's documents author them: each boot stands at
-                // every one, so the residencies a place opens (a portal's far side, a screen's session) are drawn there.
-                // The composition lists the primary world first.
+                // Each boot stands at every place, so the residencies a place opens (a portal's far side, a screen's
+                // session) are drawn there.
                 // A release that cannot wait for every place stands at the first ones, where a start begins; a player's machine
                 // bakes the rest as it goes there.
-                var places = composed.Worlds[0].Definition.SpawnPoints.Select(selector: static point => point.Id).Take(count: ((bakePlaces > 0) ? bakePlaces : int.MaxValue)).ToArray();
+                var places = spawnPoints.Take(count: ((bakePlaces > 0) ? bakePlaces : int.MaxValue)).ToArray();
                 // One boot a backend fills the store: under the ladder policy it bakes every tier of every mesh it draws,
                 // whatever the window or the device's memory would have demanded, so no boot per target is needed to
                 // cover a target's tiers. It runs on this adapter's own profile, at the largest target's window.
@@ -369,11 +377,10 @@ public static class AssemblePlayerCommand {
             }
             WriteReadme(commit: commit, extensions: installed, output: output, rid: rid, signIn: shipped, world: Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output));
             var drawnWith = WorldBackendTokens.Token(backend: PlayerAssembly.BackendOf(rid: rid));
-            var spawnPoints = composed.Worlds[0].Definition.SpawnPoints.Count;
 
             CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: new JsonObject {
-                ["meshSet"] = MeshSet(backend: drawnWith, fill: verified[$"fill {drawnWith}"], of: spawnPoints, present: HoldsMeshes(backend: drawnWith, folder: output)),
-                ["meshPlaces"] = spawnPoints,
+                ["meshSet"] = MeshSet(backend: drawnWith, fill: verified[$"fill {drawnWith}"], of: spawnPoints.Length, present: HoldsMeshes(backend: drawnWith, folder: output)),
+                ["meshPlaces"] = spawnPoints.Length,
                 ["schema"] = "puck.player-build.v1",
                 ["complete"] = (incomplete.Count == 0),
                 ["incomplete"] = new JsonArray([.. incomplete.Select(selector: static reason => JsonValue.Create(value: reason))]),
@@ -382,7 +389,7 @@ public static class AssemblePlayerCommand {
                 ["sources"] = sources,
                 ["runtime"] = rid,
                 ["world"] = Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output),
-                ["packages"] = new JsonArray([.. shipment.Packages.Select(selector: root => JsonValue.Create(value: Puck.Abstractions.PuckPaths.Relative(path: root, relativeTo: worldsRoot)))]),
+                ["packages"] = new JsonArray([.. packages.Select(selector: root => JsonValue.Create(value: Puck.Abstractions.PuckPaths.Relative(path: root, relativeTo: worldsRoot)))]),
                 ["cacheDirectory"] = CacheName,
                 ["backends"] = new JsonArray([.. backends.Select(selector: static backend => JsonValue.Create(value: WorldBackendTokens.Token(backend: backend)))]),
                 ["targets"] = new JsonArray([.. (bake ? targets : []).Select(selector: static target => JsonValue.Create(value: target.ToString()))]),
