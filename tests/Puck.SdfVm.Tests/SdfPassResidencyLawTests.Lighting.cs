@@ -1,6 +1,8 @@
 using System.Numerics;
 using System.Runtime.CompilerServices;
 using Puck.Abstractions.Cameras;
+using Puck.Abstractions.Waiting;
+using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -30,12 +32,22 @@ public sealed partial class SdfPassResidencyLawTests {
         SdfWorldResidency World(string name, Func<SdfFrame> read) => new(
             frameSource: new CapturingFrameSource(read), height: Extent, kernels: SdfTestPipelines.Kernels(),
             name: name, pipelines: pipelines, width: Extent);
+        using var jobs = new JobPool(workers: new JobWorkers(requested: 1));
         using var source = World("source", () => frame);
         using var reader = World("reader", () => other);
-        source.ProduceFirstFrame(in context);
-        reader.ProduceFirstFrame(in context);
-        Assert.Same(source.MeshIrradiance, Measured(reader));
-        source.ProduceFrame(in context);
+        source.MeshIrradiance.Jobs = jobs;
+        // No background unit can start after the pacer's deadline. Make the follower arrive
+        // while the producer's first volume is still queued, even on an idle machine.
+        jobs.BeginPacerWait(deadline: WaitDeadline.At(timestamp: 0));
+        try {
+            source.ProduceFirstFrame(in context);
+            reader.ProduceFirstFrame(in context);
+            Assert.Same(source.MeshIrradiance, Measured(reader));
+            source.ProduceFrame(in context);
+            Assert.True(source.MeshIrradiance.HostWorking);
+        } finally {
+            jobs.EndFrameLoop();
+        }
         var demand = LightDemand(source.MeshIrradiance);
         Assert.Equal(2, demand.RenderedCount);
         Assert.Equal(eye, demand.Observers[1].Camera);

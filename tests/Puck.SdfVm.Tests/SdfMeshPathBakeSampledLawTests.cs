@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Numerics;
 using System.Text.RegularExpressions;
+using Puck.Abstractions.Waiting;
+using Puck.Hosting.Jobs;
 using Puck.SignedDistance;
 using Puck.Testing;
 using Xunit;
@@ -124,7 +126,12 @@ public sealed class SdfMeshPathBakeSampledLawTests {
 
     [Fact]
     public void AReferenceRepublishedEveryFrameNeverStarvesItsGroupAndItsNewestPlanLands() {
-        using var run = new MeshBakeTestRun(new SdfMeshPathBake { PlannedTier = MeshBakeTestRun.PlannedTier, Residency = "flips" });
+        using var jobs = new JobPool(workers: new JobWorkers(requested: 1));
+        using var run = new MeshBakeTestRun(new SdfMeshPathBake {
+            Library = new SdfMeshLibrary { Jobs = jobs },
+            PlannedTier = MeshBakeTestRun.PlannedTier,
+            Residency = "flips",
+        });
         var bake = run.Bake;
         var field = Field(height: 0.5f);
         var program = Program(field: field);
@@ -137,14 +144,27 @@ public sealed class SdfMeshPathBakeSampledLawTests {
         _ = run.Dresser.Dress(frame: Frame(program: program, sampled: sampled));
         // Column 0 is lowered to nothing and raised again every frame, which republishes the reference the bake keys, a
         // wetting front faster than any one bake of the group.
-        TestLiveness.Until(reason: () => $"no mesh landed in {frames} frames of flips: {bake.Describe()} {bake.DescribeResidency(radius: 1f)}", step: () => {
-            Assert.True(condition: (frames < 4000), userMessage: $"no mesh landed in {frames} frames of flips: {bake.DescribeResidency(radius: 1f)}");
+        void Flip() {
             heights[0] = (((frames % 2) == 0) ? 0f : 0.5f);
             Assert.True(condition: field.Publish(heights: heights));
             sampled = SdfSampledSet.Capture(program: program, previous: sampled);
             dispatched = Step(dispatched: dispatched, frame: Frame(program: program, sampled: sampled), run: run);
             frames++;
             landed |= bake.TryLandedMesh(mesh: out _, selector: HeightSelector);
+        }
+
+        // Consume the frame budget with the first stage still queued. No worker has
+        // had a turn yet, though the field has published a new reference every frame.
+        jobs.BeginPacerWait(deadline: WaitDeadline.At(timestamp: 0));
+        try {
+            while (frames < 4000) { Flip(); }
+            Assert.True(condition: (bake.WorkingGroups > 0), userMessage: bake.Describe());
+        } finally {
+            jobs.EndFrameLoop();
+        }
+        TestLiveness.Until(reason: () => $"no mesh landed in {frames} frames of flips: {bake.Describe()} {bake.DescribeResidency(radius: 1f)}", step: () => {
+            Assert.True(condition: (frames < 4000), userMessage: $"no mesh landed in {frames} frames of flips: {bake.DescribeResidency(radius: 1f)}");
+            Flip();
             return (landed && (frames >= 8));
         });
         Assert.True(condition: (Count(bake: bake, name: "coalesced") > 0), userMessage: bake.DescribeResidency(radius: 1f));

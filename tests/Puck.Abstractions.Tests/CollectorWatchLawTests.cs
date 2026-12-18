@@ -20,6 +20,15 @@ public sealed class CollectorWatchLawTests {
 
         var before = CollectorWatch.Read();
 
+        // Other laws can fill every place in the summary before our first sample arrives.
+        const int Bytes = (10 << 20);
+        Sink = new byte[Bytes];
+        Sink = new short[Bytes / sizeof(short)];
+        Sink = new int[Bytes / sizeof(int)];
+        Sink = new long[Bytes / sizeof(long)];
+        Sink = new float[Bytes / sizeof(float)];
+        Sink = new double[Bytes / sizeof(double)];
+
         // Several sampling distances' worth of one type, so the runtime samples it.
         for (var index = 0; (index < 200_000); index++) { Sink = new WatchedAllocation(); }
         GC.Collect(generation: 0, mode: GCCollectionMode.Forced, blocking: true);
