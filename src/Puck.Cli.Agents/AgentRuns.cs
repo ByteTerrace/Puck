@@ -425,7 +425,7 @@ public sealed class AgentRuns {
     // as not started, and the relay queued on the run, which no supervisor will settle, is settled here.
     private async Task<AgentAnswer> LaunchAsync(AgentRunRecord run, int turn, string prompt, string? session, int? timeoutMinutes, CancellationToken cancellationToken, int attempt = 1, AgentEndRecord? previous = null) {
         var message = (((turn == 1) && (run.RelayOf is null)) ? null : prompt);
-        var input = AgentMission.Read(store: Store, run: run).Compose(message: message, run: run);
+        var input = AgentMission.Read(store: Store, run: run).Compose(message: message, run: run, seen: ((session is null) ? null : AgentMission.Seen(id: run.Id, store: Store, through: (turn - 1))));
 
         if (!Store.TryClaimTurn(id: run.Id, turn: new AgentTurnRecord(Attempt: attempt, CreatedUtc: m_clock.GetUtcNow(), Session: session, TimeoutMinutes: timeoutMinutes, Turn: turn)) ||
             !Store.TryWritePrompt(id: run.Id, prompt: input, turn: turn)) {

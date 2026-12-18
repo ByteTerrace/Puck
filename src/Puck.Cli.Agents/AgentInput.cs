@@ -13,6 +13,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
     private string? m_turn;
     private string? m_pending;
     private int m_number;
+    private string m_text = string.Empty;
 
     public void Observe(string line) {
         if (!line.StartsWith(value: '{')) { return; }
@@ -49,6 +50,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
                 if (text is null) { continue; }
                 text = mail.Compose(message: text, run: run);
                 m_number = number;
+                m_text = text;
                 if (run.Cli == AgentCli.Codex) {
                     var args = Parameters(text: text);
 
@@ -136,7 +138,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
             && result.TryGetProperty(propertyName: "turnId", value: out var turn) && (turn.ValueKind == JsonValueKind.String) && (turn.GetString() == m_pending));
     }
     private void Acknowledge() {
-        mail.Delivered(number: m_number);
+        mail.Delivered(number: m_number, text: m_text);
         note(obj: $"message {m_number} accepted by {run.Cli.Name}");
         m_pending = null;
     }

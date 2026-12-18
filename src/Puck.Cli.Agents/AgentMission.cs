@@ -26,20 +26,38 @@ internal sealed record AgentMission(string Goal, IReadOnlyList<string> Obligatio
 
         pending.Commit();
     }
-    internal string Compose(AgentRunRecord run, string? message) {
+    /// <summary>The input for a turn or a live message: the message, then each part of the mission the session has not
+    /// received. A new session (<paramref name="seen"/> null) receives every part; a continued one only what changed
+    /// since, so a correction or a check's feedback is not followed by the whole goal again.</summary>
+    internal string Compose(AgentRunRecord run, string? message, string? seen) {
         var guidance = Path.Combine(path1: run.Worktree, path2: ".agents/working-terms.md");
         var text = new StringBuilder();
 
-        if (!string.IsNullOrWhiteSpace(value: message)) { text.AppendLine(value: message.Trim()).AppendLine(); }
-        text.AppendLine(value: $"## Goal for run {run.Id}").AppendLine(value: Goal);
-        if (!string.IsNullOrWhiteSpace(value: Constraints)) { text.AppendLine(value: "## Current constraints").AppendLine(value: Constraints); }
-        text.AppendLine(value: "## Your environment").AppendLine(value: run.Cli.BatonHint);
-        if (File.Exists(path: guidance)) { text.AppendLine(value: File.ReadAllText(path: guidance)); }
-        text.AppendLine(value: "## Hand-off");
-        text.AppendLine(value: $"Report these obligation ids: {string.Join(separator: ", ", values: Obligations)}.");
-        text.AppendLine(value: "Begin the hand-off with one plain line per id. Use PUCK <id> passed <full HEAD hash> <evidence> or PUCK <id> failed|blocked|unverified <why>.");
-        text.AppendLine(value: "Name demonstrated defects and fixing commits. Close with outstanding work, unverified claims and up to three tooling surprises.");
-        text.AppendLine(value: "If the work meets the goal and all obligations pass, put PUCK converged on its own line. The lead decides acceptance.");
+        if (!string.IsNullOrWhiteSpace(value: message)) { text.Append(value: message.Trim()).Append(value: "\n\n"); }
+        foreach (var part in (ReadOnlySpan<string?>)[
+            $"## Goal for run {run.Id}\n{Goal.Trim()}\n",
+            (string.IsNullOrWhiteSpace(value: Constraints) ? null : $"## Current constraints\n{Constraints.Trim()}\n"),
+            $"## Your environment\n{run.Cli.BatonHint}\n{(File.Exists(path: guidance) ? File.ReadAllText(path: guidance).Trim() : string.Empty)}\n",
+            "## Hand-off\n" +
+            $"Report these obligation ids: {string.Join(separator: ", ", values: Obligations)}.\n" +
+            "Begin the hand-off with one plain line per id. Use PUCK <id> passed <full HEAD hash> <evidence> or PUCK <id> failed|blocked|unverified <why>.\n" +
+            "Name demonstrated defects and fixing commits. Close with outstanding work, unverified claims and up to three tooling surprises.\n" +
+            "If the work meets the goal and all obligations pass, put PUCK converged on its own line. The lead decides acceptance.\n",
+        ]) {
+            if ((part is not null) && !(seen?.Contains(value: part, comparisonType: StringComparison.Ordinal) ?? false)) { text.Append(value: part); }
+        }
+        return text.ToString();
+    }
+    /// <summary>What the session of a run has received through a turn: each started turn's input and each live message
+    /// its CLI accepted.</summary>
+    internal static string Seen(AgentRunStore store, string id, int through) {
+        var text = new StringBuilder();
+
+        for (var turn = 1; (turn <= through); turn++) {
+            if (store.End(id: id, turn: turn) is { Reason: AgentEndReason.NotStarted }) { continue; }
+            if (File.Exists(path: store.PromptOf(id: id, turn: turn))) { text.Append(value: File.ReadAllText(path: store.PromptOf(id: id, turn: turn))); }
+            foreach (var sent in new AgentMail(id: id, store: store, turn: turn).Sent()) { text.Append(value: sent); }
+        }
         return text.ToString();
     }
     internal AgentEvidence[] Ledger(AgentTurnReading reading, string? revision, bool clean) {
