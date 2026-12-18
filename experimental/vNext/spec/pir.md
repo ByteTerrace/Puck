@@ -84,7 +84,7 @@ in the shortest form that reads back to the same bits (`0.1`, `1e-07`, `inf`); v
 | `%x = load T, %p + 16` / `store %x, %p + 16` / `%q = offset %p + 24` | `Load` / `Store` / `Offset` | CPU memory at a constant byte offset |
 | `%x = push block.member : T` | `PushLoad` | a member of the entry's push block |
 | `%r = call @f(%a) -> (T)` | `Call` | a call; the GPU back end inlines every call (spec/frame.md §2) |
-| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | the results are the taken arm's yields: the merge |
+| `%r = if %c -> (T) { … yield %a } else { … yield %b }` | `If` | `%c` must be a scalar `bool`. The results are the taken arm's yields |
 | `%r = loop %i bound N carry(%s: T = %init) -> (T) { … next %s2 while %more }` | `Loop` | §3.1 |
 | `yield`, `next`, `return` | terminators | end a region |
 

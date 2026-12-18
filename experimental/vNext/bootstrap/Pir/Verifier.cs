@@ -211,6 +211,7 @@ public static class Verifier {
             Typecheck(instr);
             switch (instr) {
                 case If i: {
+                    Require.That(i.Cond.Type == PType.Bool, "PIR04", $"{Where}: if needs a bool condition; compare {i.Cond} with a value first");
                     Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"{Where}: an if with results needs an else region that yields them; add 'else {{ yield ... }}'");
                     foreach (var r in i.Regions) {
                         scopes.Add([]);
@@ -312,15 +313,18 @@ public static class Verifier {
                     break;
                 }
                 case Unary u:
+                    Is(u.Result.Type == u.A.Type, $"must return the operand type {u.A.Type}");
                     Is(u.Op == UnaryOp.Not ? u.A.Type.Element.IsInt || u.A.Type.Element.Kind == Kind.Bool : u.A.Type.IsNumeric && (u.A.Type.IsSigned || u.A.Type.IsFixed || u.A.Type.IsFloat), $"is not defined on {u.A.Type}");
                     break;
                 case Compare c:
+                    Is(c.Result.Type == PType.Bool, "must return bool");
                     Is(c.A.Type == c.B.Type && !c.A.Type.IsVector && c.A.Type.Kind != Kind.Ptr, $"compares {c.A.Type} with {c.B.Type}; compare two scalars of one type");
                     break;
                 case Select s:
                     Is(s.Cond.Type == PType.Bool && s.A.Type == s.B.Type && s.Result.Type == s.A.Type, $"needs a bool and two values of one type, not {s.Cond.Type}, {s.A.Type}, {s.B.Type}");
                     break;
                 case Clamp c:
+                    Is(c.Result.Type == c.X.Type, $"must return the clamped type {c.X.Type}");
                     Is(c.X.Type == c.Lo.Type && c.X.Type == c.Hi.Type && c.X.Type.IsNumeric, $"needs three values of one numeric type, not {c.X.Type}, {c.Lo.Type}, {c.Hi.Type}");
                     break;
                 case Conversion c:
@@ -330,9 +334,11 @@ public static class Verifier {
                     Is(c.Result.Type.IsVector && c.Parts.Count == c.Result.Type.Lanes && c.Parts.All(p => p.Type == c.Result.Type.Element), $"builds {c.Result.Type} from {c.Parts.Count} parts of types {string.Join(", ", c.Parts.Select(p => p.Type))}; give one {c.Result.Type.Element} per lane");
                     break;
                 case Extract e:
+                    Is(e.Result.Type == e.Vector.Type.Element, $"must return one {e.Vector.Type.Element} lane");
                     Is(e.Vector.Type.IsVector && e.Lane >= 0 && e.Lane < e.Vector.Type.Lanes, $"lane {e.Lane} of {e.Vector.Type}");
                     break;
                 case Insert x:
+                    Is(x.Result.Type == x.Vector.Type, $"must return the vector type {x.Vector.Type}");
                     Is(x.Vector.Type.IsVector && x.Lane >= 0 && x.Lane < x.Vector.Type.Lanes && x.Part.Type == x.Vector.Type.Element, $"lane {x.Lane} of {x.Vector.Type} with a {x.Part.Type}");
                     break;
                 case Load l:
@@ -342,6 +348,7 @@ public static class Verifier {
                     Is(s.Address.Type == PType.Ptr && s.Offset >= 0, "needs a ptr and a non-negative offset");
                     break;
                 case Offset o:
+                    Is(o.Result.Type == PType.Ptr, "must return ptr");
                     Is(o.Address.Type == PType.Ptr, "needs a ptr");
                     break;
                 case Yield or Next or Return or Call or If or Loop or PushLoad:
