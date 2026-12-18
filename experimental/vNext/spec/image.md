@@ -42,13 +42,14 @@ off  size  field
            const bytes (const size); the file ends here
 ```
 
-**Import record** (80 bytes): `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 ordinal`, `u32
-alternate` (zero except for kind 3), 4 zero bytes. Kind 1 is a **function**: the slot will hold the address of export `ordinal` of a module whose interface hash is
+**Import record** (80 bytes): `interface[32]`, `signature[32]` (`spec/abi.md` §4), `u32 kind`, `u32 ordinal` (kind 3: the
+System V thunk's offset), `u32` zero (kind 3: the Win64 thunk's offset), 4 zero bytes. Kind 1 is a **function**: the slot will hold the address of export `ordinal` of a module whose interface hash is
 `interface`, whose signature hash must equal `signature`. Kind 2 is a **data cell** (`spec/abi.md` §7): interface,
 signature and ordinal are zero, and the slot will hold the address of a stub-owned 64-byte cell. Kind 3 is a **platform
 import**: one `c` signature's two outbound thunks in this image's own text (`spec/abi.md` §2); interface is zero,
-signature is the `c` signature's hash, `ordinal` is the text offset of its System V thunk and `alternate` that of its Win64
-thunk, each a 16-aligned function inside text (`PKM13`); the slot will hold the address of the platform's. The compiler
+signature is the `c` signature's hash, the first word is the text offset of its System V thunk and the second that of its
+Win64 thunk, each a 16-aligned function inside text (`PKM13`); the slot will hold the address of the thunk for the stub's
+platform convention (`spec/abi.md` §2's table). The compiler
 writes the function imports first, then the platform imports, then the data cells. Import `i` owns slot `i`, at
 `binding RVA + 8i`.
 
@@ -104,7 +105,8 @@ local store, verified against the hashes a verified manifest lists (`spec/releas
 3. **Seal bindings.** For each entry, write each slot: a function slot gets `target base + export offset`, after
    checking that the target image's interface hash equals the import's, that the ordinal exists, and that the export's
    signature hash equals the import's; a data-cell slot gets a fresh zeroed cell; a platform slot gets `own base +
-   ordinal` on Linux (System V) and `own base + alternate` on Windows (Win64). Then protect text RX, const and
+   the thunk offset for the stub's platform convention`, a constant each stub carries (`spec/abi.md` §2); no OS test
+   anywhere in the map. Then protect text RX, const and
    slots R, call `FlushInstructionCache` (Windows), and register the unwind rows with `RtlAddFunctionTable(rows,
    count, base)` (Windows).
 4. A failure anywhere unmaps everything this call mapped: nothing of the plan ever ran, and the old plan is untouched.
