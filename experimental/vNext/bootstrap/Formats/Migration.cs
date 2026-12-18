@@ -136,15 +136,23 @@ public static class Arena {
     /// </summary>
     public static byte[] Migrate(Seq<MigrationOp> program, ReadOnlySpan<byte> old, Plan next, Func<Digest, LayoutDescriptor> layouts,
         Digest world, ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
+        MigrationOp.Check(program, next);
+        // Validate every source before touching staging or invoking an authored migration.
+        foreach (var op in program) {
+            switch (op) {
+                case MigrationOp.CopyBytes c: In(old, c.From, c.Length); break;
+                case MigrationOp.Extend e: In(old, e.From, (ulong)e.Count * e.FromSize); break;
+                case MigrationOp.Shrink s: In(old, s.Pool, 8 * ((s.OldCapacity + 63UL) / 64)); break;
+                case MigrationOp.Call c: In(old, c.OldOffset, c.OldSize); break;
+            }
+        }
         var arena = Defaults(next, layouts);
         foreach (var op in program) {
             switch (op) {
                 case MigrationOp.CopyBytes c:
-                    In(old, c.From, c.Length);
                     old.Slice((int)c.From, (int)c.Length).CopyTo(arena.AsSpan((int)c.To));
                     break;
                 case MigrationOp.Extend e:
-                    In(old, e.From, e.Count * e.FromSize);
                     for (var i = 0; i < e.Count; i++) {
                         var src = old.Slice((int)(e.From + i * e.FromSize), e.FromSize);
                         long v = e.FromSize switch {

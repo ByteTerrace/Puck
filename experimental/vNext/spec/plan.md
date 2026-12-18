@@ -164,6 +164,10 @@ those some presentation code reads through `shown(...)`, so the frame reads noth
 
 ## 6. Migration programs
 
+Check all writes against the candidate arena when reading the plan. Once the predecessor is known, check all
+reads against its arena, including the complete occupancy words of `shrink` and the old block of `call`. A range
+error refuses the program (`PLN11`) before any op runs.
+
 A migration takes the old arena (read-only) and a new arena that starts as the new plan's default images (every
 block's descriptor's defaults, gaps zero), and runs its ops in order. A program is `u32 n`, then `n` ops; each op is `u8 op`, three zero bytes, then:
 
