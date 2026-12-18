@@ -102,12 +102,12 @@ try {
     const rootId = hash(Buffer.from(root, 'hex'));
     const digest = s => Buffer.from(hash(s), 'hex');
     const build = Buffer.from(['puck-build 1', 'channel test', 'key ' + hash('build'),
-        'image ' + hash('image') + ' 5', 'interface ' + hash('interface') + ' 9', 'signer ' + hash(cert), ''].join('\\n'));
+        'image ' + hash('image') + ' 5', 'interface ' + hash('interface') + ' 9', 'signer ' + hash(cert), ''].join('\n'));
     const report = Buffer.from(['puck-report 1', 'world ' + hash('world'), 'node ' + id, 'epoch 0',
-        'release ' + hash(head.bytes), 'plan ' + hash('plan'), 'outcome accepted 301', ''].join('\\n'));
-    const lease = Buffer.concat([Buffer.from('puck.lease.v1\\0'), digest('world'), Buffer.alloc(4), Buffer.from(rootId, 'hex'),
+        'release ' + hash(head.bytes), 'plan ' + hash('plan'), 'outcome accepted 301', ''].join('\n'));
+    const lease = Buffer.concat([Buffer.from('puck.lease.v1\0'), digest('world'), Buffer.alloc(4), Buffer.from(rootId, 'hex'),
         Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), Buffer.alloc(64)]);
-    const prepare = Buffer.concat([Buffer.from('puck.prepare.v1\\0'), digest('world'), Buffer.alloc(4), Buffer.from(id, 'hex'),
+    const prepare = Buffer.concat([Buffer.from('puck.prepare.v1\0'), digest('world'), Buffer.alloc(4), Buffer.from(id, 'hex'),
         digest('plan'), digest('candidate'), Buffer.from([1, 0, 0, 0, 0, 0])]);
     for (const [name, bytes] of Object.entries({ build, report, lease, prepare })) save(name, bytes);
     assert.deepEqual(checkText(await sign('build', 'seed', 'build', 'cert'), signer), build);
