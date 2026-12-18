@@ -15,7 +15,10 @@ public enum ExportKind : uint { Sampled = 1, Event = 2 }
 
 public sealed record CodeSlot(uint Target, uint Ordinal) {
     public const uint Cell = 0xFFFFFFFF;
+    /// <summary>The slot of a platform import (spec/image.md §2, kind 3): the image's own thunk for the platform's convention.</summary>
+    public const uint Platform = 0xFFFFFFFE;
     public static CodeSlot DataCell { get; } = new(Cell, 0);
+    public static CodeSlot PlatformThunk { get; } = new(Platform, 0);
 }
 
 /// <summary>One mapped binding: an image per instruction set (sorted by ISA), the same slots for each.</summary>
@@ -384,7 +387,7 @@ public sealed record Plan(
                 $"code entry {i} names images for instruction sets [{string.Join(", ", isas)}]; each entry names one image per ISA, sorted, and v1 knows ISA 1 (x86-64-v3); recompose the plan");
             for (var s = 0; s < Code[i].Slots.Count; s++) {
                 var t = Code[i].Slots[s].Target;
-                Require.That(t == CodeSlot.Cell || (t < Code.Count && t != i), "PLN06", $"code entry {i} slot {s} names entry {t}, which does not exist, or the imports form a cycle; recompose the plan");
+                Require.That(t is CodeSlot.Cell or CodeSlot.Platform || (t < Code.Count && t != i), "PLN06", $"code entry {i} slot {s} names entry {t}, which does not exist, or the imports form a cycle; recompose the plan");
             }
         }
         Acyclic();
@@ -476,7 +479,7 @@ public sealed record Plan(
             }
             state[i] = 1;
             foreach (var s in Code[i].Slots) {
-                if (s.Target != CodeSlot.Cell) {
+                if (s.Target is not (CodeSlot.Cell or CodeSlot.Platform)) {
                     Visit((int)s.Target);
                 }
             }

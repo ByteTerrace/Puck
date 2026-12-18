@@ -181,8 +181,8 @@ public sealed class Parser {
     }
 
     Convention Convention() {
-        var t = Take(T.Word, "a convention (puck, win64, sysv)");
-        return t.Text switch { "puck" => Formats.Convention.Puck, "win64" => Formats.Convention.Win64, "sysv" => Formats.Convention.SysV, _ => throw Bad(t.Line, t.Column, "a convention (puck, win64, sysv)", t.Text) };
+        var t = Take(T.Word, "a convention (puck, win64, sysv, c)");
+        return t.Text switch { "puck" => Formats.Convention.Puck, "win64" => Formats.Convention.Win64, "sysv" => Formats.Convention.SysV, "c" => Formats.Convention.C, _ => throw Bad(t.Line, t.Column, "a convention (puck, win64, sysv, c)", t.Text) };
     }
 
     Effect EffectName() {
