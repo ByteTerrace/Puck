@@ -10,6 +10,16 @@ public static class StoreLaws {
     [Law(Workload)]
     public static void Commit() {
         var dir = Path.Combine(AppContext.BaseDirectory, "channel", $"commit-{Guid.NewGuid():N}");
+        try {
+            WriteAndReopen(dir);
+        } finally {
+            if (Directory.Exists(dir)) {
+                Directory.Delete(dir, recursive: true);
+            }
+        }
+    }
+
+    static void WriteAndReopen(string dir) {
         var store = new Store(dir);
         byte[] bytes = [1, 2, 3];
         Assert.Equal(PutResult.Stored, store.PutAsync(bytes).GetAwaiter().GetResult(), "object write");
@@ -52,14 +62,15 @@ public static class StoreLaws {
         var calls = File.ReadLines(trace).Where(s => s.EndsWith("= 0", StringComparison.Ordinal)).ToArray();
         var at = 0;
         foreach (var file in new[] { "objects/" + Digest.Of([1, 2, 3]), "heads/test", "heads/test", "reports/test/1" }) {
-            int Next(Func<string, bool> match, string step) {
+            void Next(Func<string, bool> match, string step) {
                 var i = Array.FindIndex(calls, at, line => match(line));
                 Assert.True(i >= 0, $"missing {step} for {file} in {trace}");
-                return at = i + 1;
+                at = i + 1;
             }
-            Next(s => s.Contains("fsync(") && s.Contains("/tmp/"), "file fsync");
+            Next(s => s.Contains("fsync(") && Path.GetFileName(Path.GetDirectoryName(s)) == "tmp", "file fsync");
             Next(s => !s.Contains("fsync(") && s.Contains("/" + file + "\""), "installation");
             Next(s => s.Contains("fsync(") && s.Contains("/" + Path.GetDirectoryName(file) + ">)"), "destination directory fsync");
+            Next(s => s.Contains("fsync(") && s.Contains("/tmp>)"), "temporary directory fsync");
         }
     }
 }
