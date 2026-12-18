@@ -40,6 +40,28 @@ A value's layout in memory is `spec/layout.md`'s; `load` and `store` read and wr
 
 ## 3. Instructions and the text form
 
+Start with `module name` (no braces). Write push blocks and functions at top level. Offsets precede member names,
+in bytes, with no separators between members. Every function has parenthesized parameter and result lists, even
+when empty, followed by `effect`, then an optional `stage`, then an optional `push`. Parameters are named, results
+are positional. Bindings follow their types. A compute stage takes `local(x, y, z)` immediately after `compute`.
+
+```text
+module paint
+
+push draw size 16 {
+  0 color: vec4<f32>
+}
+
+fn @tick(%self: ptr, %env: ptr) -> () effect sim {
+  return
+}
+
+fn @paint() -> (vec4<f32> @location(0)) effect gpu stage fragment push draw {
+  %rgba = push draw.color : vec4<f32>
+  return %rgba
+}
+```
+
 One instruction per line; values are `%name`, functions `@name`; `#` starts a comment to the end of the line. The
 printer writes two spaces per region depth, one blank line between items, and no comments; the parser accepts any
 whitespace. Literals: integers in decimal; `fixed` and `fixed32` as decimals rounded to nearest, ties to even
@@ -155,8 +177,14 @@ generator emits no `OpFunctionCall` and no `OpSRem`; and which SPIR-V version it
 
 ## 7. Fixtures
 
+The fixture tick takes `(%self: ptr, %env: ptr) -> () effect sim`. Load the pad pointer at `%env + 24`
+(`TickEnv.read[0]`, abi.md §1), then its two `snorm16` lanes at offset 0. Convert both to `fixed`.
+Load and store `pos` and `vel` as `vec2<fixed>` at offsets 0 and 16 of `%self`. Use drag 0.9 and accel 0.004.
+The draw block has size 32 with `0 at: vec2<f32>`, `8 size: f32`, `16 color: vec4<f32>`.
+The fragment entry returns the colour at location 0. See also `design/probes-spec/hand.pir` (law `probe/pir-hand`).
+
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
-clamp(pos + vel, −1, 1)`, reading the seat through `TickEnv.read[0]`), `@draw_vertex` and `@draw_fragment` with the
+clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
 push block of `spec/vectors/layout/push-draw`. `control.pir` exercises an `if` with merged results inside a counted loop,
 an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.

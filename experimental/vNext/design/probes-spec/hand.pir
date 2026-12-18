@@ -1,12 +1,12 @@
 module hand
 
 push draw size 32 {
-  at: vec2<f32> @0
-  size: f32 @8
-  color: vec4<f32> @16
+  0 at: vec2<f32>
+  8 size: f32
+  16 color: vec4<f32>
 }
 
-sim fn @tick(%shape: ptr, %env: ptr) -> () {
+fn @tick(%shape: ptr, %env: ptr) -> () effect sim {
   %pad = load ptr, %env + 24
   %axes = load vec2<snorm16>, %pad + 0
   %direction = convert vec2<fixed>, %axes
@@ -26,7 +26,7 @@ sim fn @tick(%shape: ptr, %env: ptr) -> () {
   return
 }
 
-gpu fragment fn @paint() -> (vec4<f32> @location(0)) push draw {
+fn @paint() -> (vec4<f32> @location(0)) effect gpu stage fragment push draw {
   %rgba = push draw.color : vec4<f32>
   return %rgba
 }
