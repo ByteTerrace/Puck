@@ -89,9 +89,10 @@ public sealed partial class SdfWorldTables {
     /// places (<see cref="SdfMeshPosedRows.Stride"/>) as the latest staging laid them out. Read on the frame thread.</summary>
     public uint PosedVertices => m_posedVertices;
 
-    // The flow header and the bytes a ring slot's posed vertices hold for the sets and stride laid.
-    private static ulong PosedBytes(int sets, uint vertices) =>
-        (((2UL * SdfMeshPosed.PosedHeaderPairs) + ((((ulong)sets) * vertices) * SdfMeshPosed.VertexWords)) * sizeof(uint));
+    // The flow header and the bytes a ring slot's posed vertices hold for the sets and stride laid, and while the pose
+    // audit is armed its stamps past them, a pair a place of the first set.
+    private static ulong PosedBytes(int sets, uint vertices, bool stamped = false) =>
+        ((((2UL * SdfMeshPosed.PosedHeaderPairs) + ((((ulong)sets) * vertices) * SdfMeshPosed.VertexWords)) + (stamped ? (2UL * vertices) : 0UL)) * sizeof(uint));
     // Whether a staged draw is posed: live (its entry shows its mesh), and skinning or displacing its mesh, the two
     // deformations the pose kernel runs (sdfMeshDeformedVertexOf), or bending it, whose lean the kernel samples
     // (sdfMeshBendOf).
@@ -150,6 +151,7 @@ public sealed partial class SdfWorldTables {
         var header = Math.Min(val1: m_meshDrawCapacity, val2: (SdfMeshRegion.MaxDraws - 1));
 
         NotePoseBuffers(pipeline: null);
+        NotePoseAuditArming();
         if (m_posedRows.Fit() && (sets > 1)) { m_posedRows.TouchAll(cause: SdfPoseCauses.Layout); }
         if (sets != m_poseSets) { m_posedRows.TouchAll(cause: SdfPoseCauses.Layout); }
         m_posedVertices = m_posedRows.Stride;
@@ -208,10 +210,13 @@ public sealed partial class SdfWorldTables {
         Span<uint> jobStart = [((uint)jobWord)];
 
         _ = m_poseTableRegion.Write(offset: ((((long)header) + 1) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: jobStart));
+        // The pose audit's stamps start past every set's vertices: a pair a place of the first set (SdfMeshPosed.StampBaseWord).
+        m_poseFlowWords[SdfMeshPosed.StampBaseWord] = (PoseAuditArmed ? (uint)(SdfMeshPosed.PosedHeaderPairs + ((2L * sets) * m_posedVertices)) : 0u);
+        m_poseFlowWords[(SdfMeshPosed.StampBaseWord + 1)] = (PoseAuditArmed ? ((uint)m_uploads) : 0u);
         _ = m_poseTableRegion.Write(offset: (((long)flowWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: m_poseFlowWords.AsSpan()));
         _ = m_poseTableRegion.Write(offset: (((long)setWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: setWords));
 
-        var posedBytes = PosedBytes(sets: sets, vertices: m_posedVertices);
+        var posedBytes = PosedBytes(sets: sets, vertices: m_posedVertices, stamped: PoseAuditArmed);
 
         // Every allocated buffer holds every set; one the layout outgrew is replaced and holds nothing until posed.
         for (var physical = 0; (physical < m_posed.Length); physical++) {
@@ -273,6 +278,7 @@ public sealed partial class SdfWorldTables {
                 _ = m_poseTableRegion.Write(offset: (((long)row) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: word));
             }
         }
+        NotePoseRowsPlaced(rows: owed);
         m_posedRows.ClearOwed();
     }
     // Gives every posed row a new revision when a buffer the kernel reads was replaced: the mesh store's, or the pose
@@ -356,6 +362,7 @@ public sealed partial class SdfWorldTables {
         _ = m_poseTableRegion.Write(offset: (((long)jobWord) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: m_poseJobWords.AsSpan(length: (jobs * SdfMeshPosed.JobWords), start: 0)));
         _ = m_poseTableRegion.Write(offset: (((long)m_poseHeader) * sizeof(uint)), bytes: MemoryMarshal.AsBytes(span: count));
         m_posePlannedJobs = jobs;
+        NotePoseAuditPosed(physical: plan.Physical);
     }
     // Records the open upload's posing into its ring slot's posed vertices: one dispatch a set, a group a job of the jobs
     // PlanPosing wrote, after the region copies hand the pose table, the records and the transforms to the kernel and

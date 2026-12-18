@@ -10,6 +10,9 @@
 // (SDF_MESH_POSE_BEND_JOB), whose lean it samples once at the draw's root under the flow. The set's row holds its overlay
 // and its first place, which every slot this invocation reads goes through (SDF_POSE_OVERLAY) in place of a pass block's.
 static uint4 sdfPoseSet;
+// The flow's padding words the pose audit uses: the stamps' first pair in the posed vertices (zero while disarmed), then
+// the upload that stamps (SdfMeshPosed.StampBaseWord).
+#define SDF_MESH_POSE_STAMP_BASE_WORD 10u
 #define SDF_POSE_OVERLAY sdfPoseSet
 #include "../isa/sdf-mesh.interface.hlsli"
 #include "../frame/sdf-mesh-previous-pose.hlsli"
@@ -64,4 +67,11 @@ void CSMain(uint lane : SV_GroupIndex, uint3 group : SV_GroupID) {
 
     sdfMeshPosedRW[element] = asuint(position.xy);
     sdfMeshPosedRW[element + 1u] = uint2(asuint(position.z), sdfOctPackSigned16(normal, SDF_MESH_VERTEX_NORMAL_SCALE));
+    // The pose audit's stamps (world.mesh.posed): while the flow's stamp base is set, each place of the first set records
+    // the row that posed it and the upload, past every set's vertices, so a readback can name who wrote a fetched place.
+    uint stampBase = sdfMeshPoseTable[flow + SDF_MESH_POSE_STAMP_BASE_WORD];
+
+    if ((stampBase != 0u) && (poseSet == 0u)) {
+        sdfMeshPosedRW[(stampBase + sdfMeshPoseTable[job + 3u]) + lane] = uint2(sdfMeshPoseTable[job], sdfMeshPoseTable[flow + SDF_MESH_POSE_STAMP_BASE_WORD + 1u]);
+    }
 }
