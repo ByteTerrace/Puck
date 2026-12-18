@@ -44,7 +44,7 @@ public static partial class VectorFiles {
         yield return RefusedBytes(D, "refuse-truncated", shape[..^3], "LAY01", "slice-shape cut short", "the last 3 bytes are missing");
         yield return Refused(D, "refuse-offset", shape, b => PutU32(b, velOffset, 24), "LAY05", "vel recorded at offset 24, where the rules put it at 16", $"the u32 at {velOffset} (vel's offset) is 24");
         yield return Refused(D, "refuse-size", shape, b => PutU32(b, 12, 40), "LAY05", "a block size that disagrees with its fields", "the size at byte 12 is 40");
-        X
+        yield return Refused(D, "refuse-forward", shape, b => PutU32(b, 40, 5), "LAY03", "vec2's element points at type 5, which is not earlier in the table", "the u32 at 40 (vec2's element) is 5");
         yield return RefusedBytes(D, "refuse-float-state", LayoutDescriptor.EncodeUnchecked(LayoutRule.State,
             new StructType(new Field("x", LType.Of(Scalar.F32)))), "LAY04", "a state block holding an f32: state holds no floats", "field x is f32 under the state rule");
         yield return RefusedBytes(D, "refuse-fixed-gpu", LayoutDescriptor.EncodeUnchecked(LayoutRule.Gpu,
