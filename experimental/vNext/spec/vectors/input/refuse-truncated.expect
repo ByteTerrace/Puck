@@ -1,0 +1,3 @@
+meaning: slice-right cut inside its counts
+defect: only the first 12 bytes
+expect: refuse INP01

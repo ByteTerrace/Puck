@@ -1,0 +1,5 @@
+meaning: events 4 and 5 when the port's floor is 4: seq 4 is a duplicate
+defect: the port state says floor 4
+expect: refuse INP08
+in.plan: ports
+in.port-state: 0:4:0 1:2:6

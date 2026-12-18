@@ -1,0 +1,5 @@
+meaning: a sample on port 0 (arrivals), an event port
+defect: sample port 0
+expect: refuse INP06
+in.plan: ports
+in.port-state: 0:3:0 1:2:6

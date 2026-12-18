@@ -1,0 +1,13 @@
+# status 3, which is neither ready nor refused
+# defect: status 3
+# 154 bytes; the comment after each line is the offset of its first byte
+70 75 63 6b 2e 70 72 65 70 61 72 65 2e 76 31 00 # 0000
+6a df fd c8 0f da 66 42 04 46 41 1d 65 3c cf dd # 0010
+e1 0a 06 59 86 41 fe 53 60 64 76 64 46 87 3f 61 # 0020
+00 00 00 00 02 02 02 02 02 02 02 02 02 02 02 02 # 0030
+02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 # 0040
+02 02 02 02 49 79 27 3d 5d f7 6c 07 88 be 5e b6 # 0050
+1a d4 df 09 27 62 62 81 4f 60 8d 9a 7a 9d 5b 49 # 0060
+fe b4 59 2f cf 64 d7 a3 fc ad 01 8a e8 4d 97 65 # 0070
+be c3 46 5a 0b 57 8b 7e 46 2d f5 b9 13 87 c2 65 # 0080
+b4 c1 89 b4 03 00 00 00 00 00                   # 0090

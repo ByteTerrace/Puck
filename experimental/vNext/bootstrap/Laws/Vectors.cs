@@ -60,7 +60,9 @@ public static partial class VectorFiles {
             File.WriteAllText(Path.Combine(dir, v.Name + ".expect"), ExpectText(v), new UTF8Encoding(false));
             n += 2;
         }
-        return n;
+        Directory.CreateDirectory(Path.GetDirectoryName(Trace.Path)!);
+        File.WriteAllText(Trace.Path, Trace.Text(), new UTF8Encoding(false));
+        return n + 1;
     }
 
     static string HexText(Vector v) {
@@ -164,7 +166,7 @@ public static partial class VectorFiles {
         foreach (var dir in Directory.GetDirectories(Paths.Vectors)) {
             var name = Path.GetFileName(dir);
             if (!Readers.ContainsKey(name)) {
-                continue;  // table vectors (fixed/, abi/) are checked by their own laws
+                continue;  // table vectors (fixed/, abi/, chain/) are checked by their own laws
             }
             foreach (var expect in Directory.GetFiles(dir, "*.expect")) {
                 var stem = Path.GetFileNameWithoutExtension(expect);

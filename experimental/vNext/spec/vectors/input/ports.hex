@@ -1,0 +1,16 @@
+# every record kind against plan/ports: a route for arrivals, a command, a sample on visitor (sent at the player's tick 8), events 4 and 5 on arrivals, an acknowledgement of 3 on departures
+# 221 bytes; the comment after each line is the offset of its first byte
+09 00 00 00 00 00 00 00 00 01 00 00 00 1e 9c 5a # 0000
+3e 95 78 36 24 1d 58 95 cd 3f b9 57 5a e0 a0 53 # 0010
+85 10 51 d9 72 bd 9b 2e 77 3c 18 2d 9e 01 00 00 # 0020
+00 06 00 ff 7f 00 00 00 00 01 00 02 00 1e 9c 5a # 0030
+3e 95 78 36 24 1d 58 95 cd 3f b9 57 5a e0 a0 53 # 0040
+85 10 51 d9 72 bd 9b 2e 77 3c 18 2d 9e 08 00 00 # 0050
+00 00 00 00 00 06 00 00 00 ff 7f 00 00 00 00 02 # 0060
+00 00 00 1e 9c 5a 3e 95 78 36 24 1d 58 95 cd 3f # 0070
+b9 57 5a e0 a0 53 85 10 51 d9 72 bd 9b 2e 77 3c # 0080
+18 2d 9e 04 00 00 00 00 00 00 00 03 00 00 00 01 # 0090
+02 03 00 00 1e 9c 5a 3e 95 78 36 24 1d 58 95 cd # 00a0
+3f b9 57 5a e0 a0 53 85 10 51 d9 72 bd 9b 2e 77 # 00b0
+3c 18 2d 9e 05 00 00 00 00 00 00 00 01 00 00 00 # 00c0
+04 01 00 01 00 03 00 00 00 00 00 00 00          # 00d0

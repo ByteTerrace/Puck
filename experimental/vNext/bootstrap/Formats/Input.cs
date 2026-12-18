@@ -182,6 +182,16 @@ public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTi
         return new ByteWriter().Bytes(Body()).D(signer).Bytes(signature).ToArray();
     }
 
+    public static int BodySize => Hash.Tag("puck.lease.v1").Length + 32 + 4 + 32 + 8 + 32 + 32;
+
+    /// <summary>Reads a lease body: the signing input.</summary>
+    public static Lease DecodeBody(ReadOnlySpan<byte> bytes) {
+        var tag = Hash.Tag("puck.lease.v1");
+        Require.That(bytes.Length == BodySize && bytes[..tag.Length].SequenceEqual(tag), "INP01", $"a lease body is {BodySize} bytes starting with its tag, not {bytes.Length}; the record is truncated: fetch it again");
+        var r = new ByteReader(bytes, "INP01", "lease") { Position = tag.Length };
+        return new Lease(r.D("world"), r.U32("epoch"), r.D("holder"), r.U64("from tick"), r.D("checkpoint"), r.D("previous lease"));
+    }
+
     public static (Lease Lease, Digest Signer, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
         var tag = Hash.Tag("puck.lease.v1");
         Require.That(bytes.Length == tag.Length + 32 + 4 + 32 + 8 + 32 + 32 + 32 + 64 && bytes[..tag.Length].SequenceEqual(tag), "INP01",
@@ -209,6 +219,17 @@ public sealed record Checkpoint(Digest World, uint Epoch, ulong Tick, Digest Cha
 public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Predecessor, Digest Candidate, uint Status, string Reason) {
     public const uint Ready = 1, Refused = 2;
     public byte[] Body() => new ByteWriter().Bytes(Hash.Tag("puck.prepare.v1")).D(World).U32(Epoch).D(Node).D(Predecessor).D(Candidate).U32(Status).Str(Reason).ToArray();
+
+    /// <summary>Reads a prepare body: the signing input.</summary>
+    public static Prepare DecodeBody(ReadOnlySpan<byte> bytes) {
+        var tag = Hash.Tag("puck.prepare.v1");
+        Require.That(bytes.Length > tag.Length && bytes[..tag.Length].SequenceEqual(tag), "INP01", "a prepare body starts with its tag; the record is truncated or not a prepare: fetch it again");
+        var r = new ByteReader(bytes, "INP01", "prepare") { Position = tag.Length };
+        var p = new Prepare(r.D("world"), r.U32("epoch"), r.D("node"), r.D("predecessor"), r.D("candidate"), r.U32("status"), r.Str("reason", "INP01"));
+        r.End("INP10");
+        Require.That(p.Status is Ready or Refused && (p.Status == Ready) == (p.Reason.Length == 0), "INP12", $"report line 1 is 'status {p.Status}' but must be 1 (ready, no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does");
+        return p;
+    }
 }
 
 /// <summary>The per-release report (spec/input.md §6), text; the signature line is P3's.</summary>
@@ -221,7 +242,7 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
     /// <summary>Reads a report (the signing input, then 'signature' and 128 hex digits), giving the report and the signature.</summary>
     public static (Report Report, byte[] Signature) Decode(string text) {
         var lines = text.Split('\n');
-        Require.That(lines.Length == 10 && lines[^1] == "", "INP12", $"report line {Math.Min(lines.Length, 9)} is '{(lines.Length > 0 ? lines[^1] : "")}' but must be '' (the report ends with a newline after its signature); write the report as spec/input.md §6 does");
+        Require.That(lines.Length == 9 && lines[^1] == "", "INP12", $"the report has {lines.Length - 1} lines (and must end with a newline) but a report has 8; write the report as spec/input.md §6 does");
         string Line(int n, string key) {
             var l = lines[n];
             Require.That(l.StartsWith(key + " ", StringComparison.Ordinal), "INP12", $"report line {n + 1} is '{l}' but must be '{key} ...'; write the report as spec/input.md §6 does");

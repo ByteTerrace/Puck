@@ -1,0 +1,5 @@
+# a 4-byte command for a 6-byte Stick
+# defect: command length 4
+# 27 bytes; the comment after each line is the offset of its first byte
+01 00 00 00 00 00 00 00 00 00 00 01 00 00 00 04 # 0000
+00 01 00 00 00 00 00 00 00 00 00                # 0010

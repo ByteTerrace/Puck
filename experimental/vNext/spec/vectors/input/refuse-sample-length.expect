@@ -1,0 +1,5 @@
+meaning: a 2-byte sample for a 6-byte record
+defect: sample length 2
+expect: refuse INP07
+in.plan: ports
+in.port-state: 0:3:0 1:2:6

@@ -1,0 +1,3 @@
+meaning: slice-right with one byte after its acknowledgements
+defect: one zero byte appended
+expect: refuse INP10

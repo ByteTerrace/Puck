@@ -82,6 +82,19 @@ public static class Arena {
         return arena;
     }
 
+    /// <summary>Checks a whole restored arena (spec/layout.md §6, §8): its size, every block, and zero gaps (LAY10).</summary>
+    public static void CheckRestore(Plan plan, Func<Digest, LayoutDescriptor> layouts, ReadOnlySpan<byte> arena) {
+        Require.That(arena.Length == plan.ArenaSize, "LAY10", $"restored bytes break the layout at offset 0: the arena is {arena.Length} bytes, the plan's {plan.ArenaSize}; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        var covered = new bool[arena.Length];
+        foreach (var b in plan.Blocks) {
+            Restore.Check(layouts(b.Layout), arena.Slice((int)b.Offset, (int)b.Size));
+            covered.AsSpan((int)b.Offset, (int)b.Size).Fill(true);
+        }
+        for (var i = 0; i < arena.Length; i++) {
+            Require.That(covered[i] || arena[i] == 0, "LAY10", $"restored bytes break the layout at offset {i}: a byte between blocks is not zero; the snapshot is corrupt or from another layout, so fetch it again by hash");
+        }
+    }
+
     /// <summary>Genesis (tick 0): the defaults, with every stream seeded from the world, its block key and its path.</summary>
     public static byte[] Genesis(Plan plan, Func<Digest, LayoutDescriptor> layouts, Digest world) {
         var arena = Defaults(plan, layouts);

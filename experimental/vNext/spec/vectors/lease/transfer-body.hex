@@ -1,0 +1,12 @@
+# the signing input of the epoch-1 lease to node 02?02 from tick 301, naming the checkpoint above; signed by the epoch-0 holder
+# 154 bytes; the comment after each line is the offset of its first byte
+70 75 63 6b 2e 6c 65 61 73 65 2e 76 31 00 6a df # 0000
+fd c8 0f da 66 42 04 46 41 1d 65 3c cf dd e1 0a # 0010
+06 59 86 41 fe 53 60 64 76 64 46 87 3f 61 01 00 # 0020
+00 00 02 02 02 02 02 02 02 02 02 02 02 02 02 02 # 0030
+02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 02 # 0040
+02 02 2d 01 00 00 00 00 00 00 0a d8 05 e9 44 be # 0050
+86 74 1b 3e 09 3f 16 68 f7 52 8f 21 e1 ad 1d 96 # 0060
+25 97 3a 01 f8 0c 72 8a b4 95 f4 69 5e 4a 44 ea # 0070
+8b 22 4c df 49 05 07 25 ac 5b 7b 0c 5e 82 e4 28 # 0080
+77 81 6e 1a 82 60 7f f0 b1 22                   # 0090

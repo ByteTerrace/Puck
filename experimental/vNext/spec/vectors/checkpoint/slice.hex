@@ -1,0 +1,14 @@
+# a checkpoint of the slice (stand-in chain and state values): the product a lease names
+# 191 bytes; the comment after each line is the offset of its first byte
+70 75 63 6b 2e 63 68 65 63 6b 70 6f 69 6e 74 2e # 0000
+76 31 00 6a df fd c8 0f da 66 42 04 46 41 1d 65 # 0010
+3c cf dd e1 0a 06 59 86 41 fe 53 60 64 76 64 46 # 0020
+87 3f 61 00 00 00 00 2c 01 00 00 00 00 00 00 08 # 0030
+73 a9 44 3f a5 09 d0 15 7a 2d 8a df 38 16 89 36 # 0040
+b6 b0 03 e5 25 4c f9 2b 6c 53 31 6e 6c 57 55 49 # 0050
+79 27 3d 5d f7 6c 07 88 be 5e b6 1a d4 df 09 27 # 0060
+62 62 81 4f 60 8d 9a 7a 9d 5b 49 fe b4 59 2f 73 # 0070
+dc b6 4e 3c ef 33 3d ee 02 e8 6e f8 77 a8 e2 92 # 0080
+f0 8e aa e9 d3 e8 af 77 ea 83 72 ed d9 2e 86 ad # 0090
+7f ac b2 58 6f c6 e9 66 c0 04 d7 d1 d1 6b 02 4f # 00a0
+58 05 ff 7c b4 7c 7a 85 da bd 8b 48 89 2c a7    # 00b0

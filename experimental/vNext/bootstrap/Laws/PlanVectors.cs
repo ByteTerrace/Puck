@@ -103,6 +103,13 @@ public static class Plans {
             Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget);
     }
 
+    /// <summary>A plan by its vector's name (plan/<name>).</summary>
+    public static Plan Named(string name) => name switch {
+        "slice" => Slice, "slice-constant" => Constant, "slice-color" => Color, "slice-spin" => Spin,
+        "two-bindings" => TwoBindings, "ports" => Ports, "node-win" => Node(PlanOs.Windows), "node-linux" => Node(PlanOs.Linux),
+        _ => throw new KeyNotFoundException($"no plan vector named {name}"),
+    };
+
     public static LayoutDescriptor Layouts(Digest hash) =>
         hash == PortsWorldBlock.Hash ? PortsWorldBlock : hash == NodeBlock.Hash ? NodeBlock
         : hash == new LayoutDescriptor(LayoutRule.State, new StructType()).Hash ? new LayoutDescriptor(LayoutRule.State, new StructType())

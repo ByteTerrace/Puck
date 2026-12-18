@@ -1,0 +1,4 @@
+# slice-right cut inside its counts
+# defect: only the first 12 bytes
+# 12 bytes; the comment after each line is the offset of its first byte
+01 00 00 00 00 00 00 00 00 00 00 01             # 0000

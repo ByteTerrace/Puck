@@ -1,0 +1,7 @@
+meaning: the arena after tick 1 of the trace (full right): pos.x = vel.x = 262, the seat's command in the world block
+expect: accept
+sha256: 507d6bceb209ae6fabd42b5c7ad908c3cda242093642b62ad364675c84e690f4
+in.plan: slice
+in.world: 6adffdc80fda66420446411d653ccfdde10a06598641fe536064766446873f61
+in.tick: 1
+state-hash: 957671c63c4dd78519afa864d023395b7d6eb05646b0abbc362dd193fa3106bf
