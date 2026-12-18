@@ -84,6 +84,7 @@ public static class ChannelCommand {
 
         // Both are judged before any key is loaded: a release that is not whole, and the official channel while nobody has
         // confirmed its key.
+        if (manifest.Channel != channel) { return CliExit.Refuse(verb: Verb, what: $"--channel {channel}", why: $"does not match the manifest's channel '{manifest.Channel}'."); }
         if (PlayerRelease.Refuse(manifest: manifest, tree: tree) is { } unfit) { return CliExit.Refuse(verb: Verb, what: $"{manifest.App} {channel} {manifest.Version}", why: $"is not one release: {unfit}."); }
         if (OfficialRelease.Current.RefuseToPublish(channel: channel, rootKey: OfficialRelease.Current.TrustAnchor.Domain) is { } unconfirmed) { return CliExit.Refuse(verb: Verb, what: $"--channel {channel}", why: $"{unconfirmed}."); }
 

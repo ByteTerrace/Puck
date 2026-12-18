@@ -453,6 +453,10 @@ public static class AssemblePlayerCommand {
                 own["meshSet"] = MeshSet(backend: backend, fill: record["checked"]?[$"fill {backend}"], of: ((int?)record["meshPlaces"] ?? 0), present: Directory.Exists(path: ChannelCachesCommand.SetDirectory(folder: output, identity: drawn)));
                 own.Remove(propertyName: "checked");
                 own["assembledFrom"] = PlayerAssembly.HostRid;
+                if (!Puck.SourceTreeStamp.TryRead(checkout: repository, head: out var headNow, reason: out _, tree: out var editsNow) ||
+                    (((editsNow.Length == 0) ? headNow : $"{headNow}+{editsNow}") != sources)) {
+                    throw new InvalidOperationException(message: $"the checkout's sources changed while {rid} was assembled.");
+                }
                 CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: own);
             }
             ReportSizes(output: output);

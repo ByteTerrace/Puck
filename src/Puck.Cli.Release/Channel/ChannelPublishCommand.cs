@@ -25,21 +25,21 @@ public static class ChannelPublishCommand {
         CanonicalDocument<ReleaseManifest> canonical;
 
         try {
+            var source = new DirectoryReleaseSource(root: outputRoot);
             var payloads = new List<ReleasePayload>();
 
             foreach (var (rid, input) in inputs) {
                 var ships = Ships(input: input, rid: rid);
 
-                payloads.AddRange(collection: new DirectoryReleaseSource(root: outputRoot).Publish(include: relative => (ships(arg: relative) && !excluded.Any(predicate: prefix => Under(path: relative, prefix: prefix))), inputs: [(rid, input)], manifest: manifest, pack: true).Payloads);
+                payloads.Add(item: source.StorePayload(include: relative => (ships(arg: relative) && !excluded.Any(predicate: prefix => Under(path: relative, prefix: prefix))), input: input, pack: true, rid: rid));
             }
             manifest = (manifest with { Payloads = payloads });
             if (PlayerRelease.Refuse(manifest: manifest, tree: outputRoot) is { } refusal) {
-                // What was written meanwhile is not a release; a reader must not find it.
-                File.Delete(path: Path.Combine(path1: outputRoot, path2: manifest.Channel, path3: ChannelSubscription.ManifestFileName));
                 Console.Error.WriteLine(value: $"puck {verb}: {manifest.App} {manifest.Channel} {manifest.Version} is refused: {refusal}.");
                 return CliExit.Failed;
             }
             canonical = ReleaseCanonicalizer.Canonicalize(document: manifest);
+            Directory.CreateDirectory(path: Path.Combine(path1: outputRoot, path2: manifest.Channel));
             Puck.Confinement.AtomicFile.WriteAllBytes(bytes: canonical.Bytes, path: Path.Combine(path1: outputRoot, path2: manifest.Channel, path3: ChannelSubscription.ManifestFileName));
         } catch (Exception exception) when ((exception is DocumentValidationException or IOException or UnauthorizedAccessException)) {
             return CliExit.Refuse(verb: verb, what: $"{manifest.App} {manifest.Channel} {manifest.Version}", why: exception.Message);
