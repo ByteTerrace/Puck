@@ -107,7 +107,7 @@ public sealed class TurnBoundaryLawTests {
     [InlineData("codex", "app-server", "--listen")]
     [Theory]
     public void Steerable_transports_are_opened(string cli, string option, string value) {
-        var args = AgentStreams.Cli(cli: cli).TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], Model: null, Session: null, Worktree: ".")).ToList();
+        var args = AgentStreams.Cli(cli: cli).TurnArguments(launch: new AgentTurnLaunch(Effort: null, Extra: [], MainCheckout: Environment.CurrentDirectory, Model: null, Session: null, Worktree: ".")).ToList();
 
         Assert.Contains(collection: args, expected: option);
         Assert.Equal(expected: value, actual: args[(args.IndexOf(item: option) + 1)]);
@@ -250,5 +250,51 @@ public sealed class TurnBoundaryLawTests {
             Assert.Equal(expected: ((path == tree) ? 1 : 0), actual: result.ExitCode);
             if (path == tree) { Assert.Contains(expectedSubstring: "lead", actualString: result.Stderr); }
         }
+    }
+    // A --no-verify commit, commit-tree and cherry-pick all pass the commit-msg hook by. Every push from this machine goes
+    // through pre-push, so the rule holds there for the commits the remote does not have yet.
+    [Fact]
+    public void A_trailer_that_passed_the_commit_hook_by_is_refused_at_the_push() {
+        using var checkout = new GitScratchCheckout();
+
+        Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var root));
+        var remote = Path.Combine(path1: checkout.Root, path2: "../remote");
+
+        checkout.Git("init", "--quiet", "--bare", remote);
+        checkout.Git("remote", "add", "origin", remote);
+        checkout.Git("config", "user.name", "law");
+        checkout.Git("config", "user.email", "law@example.invalid");
+        checkout.Git("config", "commit.gpgsign", "false");
+        // History the remote already has can hold trailers from before the rule.
+        checkout.Write(name: "file", text: "old");
+        _ = checkout.Commit(message: "Old\n\nCo-Authored-By: A <a@example.invalid>");
+        checkout.Git("push", "--quiet", "origin", "HEAD:refs/heads/topic");
+        checkout.Git("config", "core.hooksPath", Path.Combine(path1: root!, path2: ".githooks"));
+        // An agent commits in its linked worktree without the hook, and the lead merges the branch.
+        var tree = Path.Combine(path1: checkout.Root, path2: ".claude/worktrees/agent");
+
+        checkout.Git("worktree", "add", "-b", "agent", tree);
+        foreach (var line in new[] { "Co-Authored-By: A <a@example.invalid>", " \tcO-AuTHored-bY \t= author", "CO-AUTHORED-BY:" }) {
+            checkout.Git("-C", tree, "commit", "--quiet", "--allow-empty", "--no-verify", "-m", $"Bypassed\n\n{line}\nMore text");
+            checkout.Git("-C", tree, "commit", "--quiet", "--allow-empty", "-m", "Later");
+            checkout.Git("merge", "--quiet", "--no-ff", "-m", "Land", "agent");
+            // By name, by address and as a tag: the remote keeps what it had.
+            foreach (var (to, target) in new[] { ("origin", "refs/heads/topic"), (remote, "refs/heads/other"), ("origin", "refs/tags/v1") }) {
+                var refused = CliGit.Run(repository: checkout.Root, arguments: ["push", to, $"HEAD:{target}"]);
+
+                Assert.Equal(expected: 1, actual: refused.ExitCode);
+                Assert.Contains(expectedSubstring: "Co-Authored-By trailers are not allowed", actualString: refused.Stderr);
+                Assert.Contains(expectedSubstring: "Bypassed", actualString: refused.Stderr);
+                Assert.DoesNotContain(expectedSubstring: "Old", actualString: refused.Stderr);
+            }
+            checkout.Git("reset", "--quiet", "--hard", "HEAD^1");
+            checkout.Git("-C", tree, "reset", "--quiet", "--hard", "HEAD~2");
+        }
+        Assert.Equal(expected: "refs/heads/topic", actual: checkout.Git("-C", remote, "for-each-ref", "--format=%(refname)").Trim());
+        checkout.Git("commit", "--quiet", "--allow-empty", "-m", "Mention Co-Authored-By: in prose");
+        checkout.Git("push", "--quiet", "origin", "HEAD:refs/heads/topic");
+        checkout.Git("push", "--quiet", remote, "HEAD:refs/heads/other");
+        checkout.Git("push", "--quiet", remote, "--delete", "other");
+        Assert.Equal(expected: checkout.Git("rev-parse", "HEAD"), actual: checkout.Git("-C", remote, "rev-parse", "topic"));
     }
 }

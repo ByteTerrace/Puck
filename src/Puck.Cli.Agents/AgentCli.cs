@@ -10,11 +10,12 @@ namespace Puck.Cli.Agents;
 /// <summary>The launch of one turn of an agent run: a first turn when <see cref="Session"/> is <see langword="null"/>,
 /// otherwise a continuation of that session.</summary>
 /// <param name="Worktree">The directory the agent works in, its working directory and workspace root.</param>
+/// <param name="MainCheckout">The checkout that owns the run store, independent of the agent's workspace.</param>
 /// <param name="Session">The CLI's own session id to continue, or <see langword="null"/> for a new session.</param>
 /// <param name="Model">The model to ask for, or <see langword="null"/> for the CLI's configured default.</param>
 /// <param name="Effort">The reasoning effort to ask for, or <see langword="null"/> for the CLI's configured default.</param>
 /// <param name="Extra">Further arguments passed to the CLI as given, after the ones this launch spells.</param>
-public sealed record AgentTurnLaunch(string Worktree, string? Session, string? Model, string? Effort, IReadOnlyList<string> Extra);
+public sealed record AgentTurnLaunch(string Worktree, string MainCheckout, string? Session, string? Model, string? Effort, IReadOnlyList<string> Extra);
 /// <summary>One model a CLI reports it can run.</summary>
 /// <param name="Slug">The name the CLI's model option takes.</param>
 /// <param name="Name">The CLI's display name, or <see langword="null"/> when it reports none.</param>
