@@ -208,6 +208,12 @@ public static class Arena {
 public static class Derive {
     public sealed record Result(Seq<MigrationOp> Program, Seq<string> Dropped);
 
+    static void Lineage(bool kept, string path, string key, string text) {
+        if (!kept) {
+            throw new Refusal("LAY07", text) { Path = path, Key = key };
+        }
+    }
+
     public static Result Program(Plan old, Plan next, Func<Digest, LayoutDescriptor> layouts) {
         var ops = new List<MigrationOp>();
         var dropped = new List<string>();
@@ -225,14 +231,16 @@ public static class Derive {
             matched.Add(oi);
             var ob = old.Blocks[oi];
             foreach (var alias in ob.Was)
-                Require.That(nb.Was.Contains(alias), "LAY07", $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
+                Lineage(nb.Was.Contains(alias), nb.Key, alias, $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
             if (ob.Layout == nb.Layout) {
                 ops.Add(new MigrationOp.CopyBytes(ob.Offset, nb.Offset, nb.Size));
                 continue;
             }
             var od = layouts(ob.Layout);
             var ctx = new Ctx(ops, nb.Key, nb.Migrate != Block.None, nd.Rule);
-            ctx.Struct(od.Root, (int)ob.Offset, nd.Root, (int)nb.Offset, "", dropped);
+            // The world block's fields are the composer's, one per seat, port and prev copy: one that is gone is dropped.
+            var mine = bi == 0 ? nd.Root with { Retired = od.Root.Fields.Select(f => f.Key).Except(nd.Root.Fields.Select(f => f.Key)).ToArray() } : nd.Root;
+            ctx.Struct(od.Root, (int)ob.Offset, mine, (int)nb.Offset, "", dropped);
             ctx.NullHandles(nd.Root, (int)nb.Offset, 1, 8);
             if (ctx.NeedsCall) {
                 ops.Add(new MigrationOp.Call((uint)bi, ob.Offset, ob.Size));
@@ -256,7 +264,7 @@ public static class Derive {
             var (_, _, oOff) = Measure.Struct(o, rule);
             var (_, _, nOff) = Measure.Struct(n, rule);
             foreach (var r in o.Retired) {
-                Require.That(n.Retired.Contains(r), "LAY07", $"field '{Join(path, r)}' disappeared but its key is not retired; add '{r}' to the struct's retired keys, or keep the field");
+                Lineage(n.Retired.Contains(r), $"{instance}/{Join(path, r)}", r, $"field '{Join(path, r)}' disappeared but its key is not retired; add '{r}' to the struct's retired keys, or keep the field");
             }
             var used = new HashSet<int>();
             for (var i = 0; i < n.Fields.Count; i++) {
@@ -268,7 +276,7 @@ public static class Derive {
                 }
                 used.Add(j);
                 foreach (var alias in o.Fields[j].Was)
-                    Require.That(f.Was.Contains(alias), "LAY07", $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                    Lineage(f.Was.Contains(alias), $"{instance}/{Join(path, f.Key)}", alias, $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
                 Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
@@ -277,7 +285,7 @@ public static class Derive {
                 }
                 var key = o.Fields[j].Key;
                 foreach (var k in o.Fields[j].Was.Prepend(key))
-                    Require.That(n.Retired.Contains(k), "LAY07", $"field '{Join(path, k)}' disappeared but its key is not retired; add '{k}' to the struct's retired keys, or keep the field");
+                    Lineage(n.Retired.Contains(k), $"{instance}/{Join(path, k)}", k, $"field '{Join(path, k)}' disappeared but its key is not retired; add '{k}' to the struct's retired keys, or keep the field");
                 var removed = $"{instance}/{Join(path, key)}";
                 if (!dropped.Contains(removed)) dropped.Add(removed);
             }
@@ -378,7 +386,7 @@ public static class Derive {
                 NeedsCall = true;  // the instance's migrate assigns it; the default stays until then
                 return;
             }
-            throw new Refusal("LAY08", $"'{instance}/{path}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it");
+            throw new Refusal("LAY08", $"'{instance}/{path}' changes from {o} to {n}, which cannot be derived; keep the type, or add a migrate that assigns it") { Path = $"{instance}/{path}" };
         }
 
         static (bool Signed, byte From, byte To)? Widening(Scalar from, Scalar to) {

@@ -4,7 +4,13 @@
     <PropertyGroup>
         <RootNamespace>Puck.Compiler</RootNamespace>
         <AssemblyName>puckc</AssemblyName>
+        <OutputType>Exe</OutputType>
     </PropertyGroup>
+
+    <ItemGroup>
+        <!-- A resident tool on a shared machine: its sources, diagnostics and caches are bounded, and so is the whole. -->
+        <RuntimeHostConfigurationOption Include="System.GC.HeapHardLimit" Value="536870912" />
+    </ItemGroup>
 
     <ItemGroup>
         <ProjectReference Include="../Pir/Pir.csproj" />

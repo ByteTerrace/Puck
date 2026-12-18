@@ -1,0 +1,155 @@
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>A type of the language: PIR's scalars and vectors, records, tables, and what stands for an error.</summary>
+public abstract record Ty {
+    public static readonly Ty Bool = new Plain(PType.Bool), Fixed = new Plain(PType.Fixed), Fixed32 = new Plain(PType.Of(Kind.Fixed32)),
+        Float = new Plain(PType.F32), Ptr = new Plain(PType.Ptr), U32 = new Plain(PType.U32), I32 = new Plain(PType.I32),
+        I64 = new Plain(PType.Of(Kind.I64)), U64 = new Plain(PType.Of(Kind.U64)), Vec2 = new Plain(PType.Vec(Kind.Fixed, 2));
+    /// <summary>No value: what a function without a result gives.</summary>
+    public static readonly Ty None = new Special("nothing");
+    /// <summary>Already reported, or unknown without the predecessor's layout: fits everything, so one error is told once.</summary>
+    public static readonly Ty Unknown = new Special("unknown");
+    /// <summary>The HostTable (spec/abi.md §5): an address whose members are its entries.</summary>
+    public static readonly Ty Host = new Special("Host");
+
+    public sealed record Plain(PType Type) : Ty { public override string ToString() => Spell(Type); }
+    public sealed record Special(string Name) : Ty { public override string ToString() => Name; }
+    public sealed record Table(PType Element, int Count) : Ty { public override string ToString() => $"[{Spell(Element)}; {Count}]"; }
+
+    public sealed record Record(string Name, Seq<(string Name, Ty Type)> Members) : Ty {
+        public override string ToString() => Name;
+        public int Find(string name) => Enumerable.Range(0, Members.Count).FirstOrDefault(i => Members[i].Name == name, -1);
+    }
+
+    /// <summary>std.input's Stick (spec/layout.md's `stick` vector): what a seat's command holds in the slice.</summary>
+    public static readonly Record Stick = new("Stick", new (string, Ty)[] {
+        ("x", new Plain(PType.Of(Kind.Snorm16))), ("y", new Plain(PType.Of(Kind.Snorm16))), ("buttons", new Plain(PType.Of(Kind.U16))),
+    });
+
+    public PType? Scalar => this is Plain { Type.IsVector: false } p ? p.Type : null;
+    public PType? Pir => this is Plain p ? p.Type : this == Host ? PType.Ptr : null;
+    public bool IsUnknown => this == Unknown;
+
+    /// <summary>The scalar leaves and vectors a value is made of, in order: one PIR value each.</summary>
+    public IEnumerable<PType> Leaves => this switch {
+        Plain p => [p.Type],
+        Record r => r.Members.SelectMany(m => m.Type.Leaves),
+        _ when this == Host => [PType.Ptr],
+        _ => [],
+    };
+
+    /// <summary>A type as the source spells it.</summary>
+    public static string Spell(PType t) => !t.IsVector ? PType.Name(t.Kind)
+        : t.Kind == Kind.Fixed ? $"vec{t.Lanes}" : t.Kind == Kind.F32 ? $"f32x{t.Lanes}" : $"vec{t.Lanes}<{PType.Name(t.Kind)}>";
+
+    /// <summary>The layout of a type that state, a command or a push block holds (spec/layout.md §2).</summary>
+    public LType ToLayout() => this switch {
+        Plain p => Verifier.ToLayout(p.Type),
+        Record r => new StructType(r.Members.Select(m => new Field(m.Name, m.Type.ToLayout())).ToArray()),
+        _ => throw new InvalidOperationException($"{this} has no layout"),
+    };
+
+    /// <summary>A predecessor's field type, from its descriptor: what <c>old.name</c> is.</summary>
+    public static Ty FromLayout(LType t) => t switch {
+        ScalarType s => new Plain(PType.Of(KindOf(s.Kind))),
+        VecType v => new Plain(PType.Vec(KindOf(v.Element), v.Count)),
+        StructType st => new Record("old", st.Fields.Select(f => (f.Key, FromLayout(f.Type))).ToArray()),
+        _ => Unknown,
+    };
+
+    static Kind KindOf(Scalar s) => Enum.Parse<Kind>(s.ToString());
+}
+
+/// <summary>
+/// What is proved of an integer's value, or a fixed value's raw value: an interval, and whether zero is excluded
+/// (choice 20: ranges come from loops and comparisons). Interval arithmetic is Moore's (1966), exact in 128 bits.
+/// </summary>
+public readonly record struct Range(Int128 Low, Int128 High, bool NotZero = false) {
+    public static Range Exactly(Int128 v) => new(v, v, v != 0);
+
+    /// <summary>Everything a scalar of the type can hold.</summary>
+    public static Range Of(PType t) => t.Kind switch {
+        Kind.Bool => new(0, 1),
+        Kind.Fixed => new(-Formats.Fixed.Max(FixedType.Fixed), Formats.Fixed.Max(FixedType.Fixed)),
+        Kind.Fixed32 => new(-Formats.Fixed.Max(FixedType.Fixed32), Formats.Fixed.Max(FixedType.Fixed32)),
+        Kind.Snorm16 => new(short.MinValue, short.MaxValue),
+        Kind.Ptr => new(0, ulong.MaxValue),
+        _ when t.IsInt => new(Int.MinOf(IntOf(t)), Int.MaxOf(IntOf(t))),
+        _ => new(Int128.MinValue, Int128.MaxValue),
+    };
+
+    public static IntType IntOf(PType t) => Enum.Parse<IntType>(t.Kind.ToString());
+
+    public bool ExcludesZero => NotZero || Low > 0 || High < 0;
+    public bool Within(Range r) => Low >= r.Low && High <= r.High;
+    public bool IsEmpty => Low > High;
+
+    public Range Join(Range o) => new(Int128.Min(Low, o.Low), Int128.Max(High, o.High), ExcludesZero && o.ExcludesZero);
+    public Range Meet(Range o) => new(Int128.Max(Low, o.Low), Int128.Min(High, o.High), NotZero || o.NotZero);
+
+    /// <summary>The range with a zero at either end cut off, once zero is excluded.</summary>
+    public Range Without0() => Low == 0 ? new(1, High, true) : High == 0 ? new(Low, -1, true) : this with { NotZero = true };
+
+    static Range Corners(Range a, Range b, Func<Int128, Int128, Int128> f) {
+        var (w, x, y, z) = (f(a.Low, b.Low), f(a.Low, b.High), f(a.High, b.Low), f(a.High, b.High));
+        return new(Int128.Min(Int128.Min(w, x), Int128.Min(y, z)), Int128.Max(Int128.Max(w, x), Int128.Max(y, z)));
+    }
+
+    /// <summary>The exact results of an integer operation, before any wrap or saturation.</summary>
+    public static Range Arith(Arith op, Range a, Range b) => op switch {
+        Pir.Arith.Add => new(a.Low + b.Low, a.High + b.High),
+        Pir.Arith.Sub => new(a.Low - b.High, a.High - b.Low),
+        Pir.Arith.Mul => Corners(a, b, Times) with { NotZero = a.ExcludesZero && b.ExcludesZero },
+        Pir.Arith.Min => new(Int128.Min(a.Low, b.Low), Int128.Min(a.High, b.High)),
+        Pir.Arith.Max => new(Int128.Max(a.Low, b.Low), Int128.Max(a.High, b.High)),
+        Pir.Arith.Div => Quotients(a, b),
+        Pir.Arith.Rem => Remainders(a, b),
+        Pir.Arith.And when a.Low >= 0 || b.Low >= 0 => new(0, a.Low >= 0 && b.Low >= 0 ? Int128.Min(a.High, b.High) : a.Low >= 0 ? a.High : b.High),
+        Pir.Arith.Or or Pir.Arith.Xor when a.Low >= 0 && b.Low >= 0 => new(0, Ones(Int128.Max(a.High, b.High))),
+        Pir.Arith.Shr when b.Low >= 0 && b.High < 64 => Corners(a, b, (x, n) => x >> (int)n),
+        Pir.Arith.Shl when a.Low >= 0 && b.Low >= 0 && b.High < 64 => new(Times(a.Low, (Int128)1 << (int)b.Low), Times(a.High, (Int128)1 << (int)b.High)),
+        _ => new(Int128.MinValue, Int128.MaxValue),
+    };
+
+    /// <summary>x × y, held at the ends of 128 bits: two u64 values can pass 2^127.</summary>
+    static Int128 Times(Int128 x, Int128 y) {
+        if (x == 0 || y == 0) {
+            return 0;
+        }
+        var m = Int128.MaxValue / Int128.Abs(y);
+        return x > m || x < -m ? ((x < 0) == (y < 0) ? Int128.MaxValue : -Int128.MaxValue) : x * y;
+    }
+
+    static Int128 Ones(Int128 v) {
+        Int128 m = 0;
+        while (m < v) { m = m * 2 + 1; }
+        return m;
+    }
+
+    static Range Quotients(Range a, Range b) {
+        var m = Int128.Max(Int128.Abs(a.Low), Int128.Abs(a.High));
+        if (b.Low > 0 || b.High < 0) {
+            return Corners(a, b, (x, y) => x / y);
+        }
+        return a.Low >= 0 && b.Low >= 0 ? new(0, m) : new(-m, m);
+    }
+
+    static Range Remainders(Range a, Range b) {
+        var d = Int128.Max(Int128.Abs(b.Low), Int128.Abs(b.High)) - 1;
+        var m = Int128.Max(0, Int128.Min(d, Int128.Max(Int128.Abs(a.Low), Int128.Abs(a.High))));
+        return new(a.Low < 0 ? -m : 0, a.High > 0 ? m : 0);
+    }
+
+    /// <summary>The results of a fixed operation on raw ranges: each is monotonic in each operand, so corners bound it.</summary>
+    public static Range Fixed(Arith op, FixedType t, Range a, Range b) => op switch {
+        Pir.Arith.Add => Corners(a, b, (x, y) => Formats.Fixed.Add(t, (long)x, (long)y)),
+        Pir.Arith.Sub => Corners(a, b, (x, y) => Formats.Fixed.Sub(t, (long)x, (long)y)),
+        Pir.Arith.Mul => Corners(a, b, (x, y) => Formats.Fixed.Mul(t, (long)x, (long)y)),
+        Pir.Arith.Div when b.Low > 0 || b.High < 0 => Corners(a, b, (x, y) => Formats.Fixed.Div(t, (long)x, (long)y)),
+        Pir.Arith.Min or Pir.Arith.Max => Arith(op, a, b),
+        _ => new(-Formats.Fixed.Max(t), Formats.Fixed.Max(t)),
+    };
+}

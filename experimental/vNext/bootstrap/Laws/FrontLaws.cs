@@ -1,0 +1,355 @@
+using System.Text.RegularExpressions;
+using Puck.Compiler;
+using Puck.Formats;
+
+namespace Puck.Laws;
+
+/// <summary>spec/lang.md: what the front end takes, what it refuses and by which code, and that each fix it offers works.</summary>
+public static partial class FrontLaws {
+    internal static string Fixture(string name) => File.ReadAllText(Path.Combine(Paths.Root, "bootstrap", "Compiler", "fixtures", name, "slice.puck")).ReplaceLineEndings("\n");
+    internal static Compiled Compile(string text, bool compose = false) {
+        Source[] sources = [new("slice.puck", text)];
+        return compose ? new Session().Compile(sources, true) : new Session().Check(sources);
+    }
+    static string Told(Compiled c) => string.Join("\n", c.Diagnostics);
+
+    static void Clean(string text, string what) {
+        var c = Compile(text);
+        Assert.True(c.Succeeded, $"{what} checks:\n{Told(c)}");
+    }
+
+    static string FormA(string task) => File.ReadAllText(Path.Combine(Paths.Root, "design", "syntax", "reference", "a", task, "slice.puck"));
+
+    /// <summary>The slice, its edits, the language page's own programs and the syntax test's, all without a diagnostic.</summary>
+    [LawSource]
+    public static IEnumerable<Law> Accepted() {
+        foreach (var name in new[] { "slice", "slice-constant", "slice-color", "slice-spin", "slice-intpos" }) {
+            yield return new Law($"front/{name}", () => Clean(Fixture(name), name));
+        }
+        foreach (var t in Enumerable.Range(1, 6).Select(i => $"T{i}")) {
+            yield return new Law($"front/form-a-{t}", () => Clean(FormA(t), $"the form A reference {t}"));
+        }
+        yield return new Law("front/form-a-trials", () => {
+            var files = Directory.GetDirectories(Path.Combine(Paths.Root, "design", "syntax", "trials"), "vnext-syntax-2-a-*").SelectMany(d => Directory.GetFiles(d, "slice.puck", SearchOption.AllDirectories)).ToList();
+            Assert.Equal(24, files.Count, "form A's trial snapshots");
+            foreach (var f in files) {
+                Clean(File.ReadAllText(f), Path.GetRelativePath(Paths.Root, f));
+            }
+        });
+        // The page is the language's definition, so every program on it must pass: §1 whole, §2 as its edit says, §3 in place of the world.
+        yield return new Law("front/language-page", () => {
+            var blocks = LanguageExamples();
+            Clean(blocks[0], "lang.md §1");
+            var split = blocks[1].IndexOf("migrate", StringComparison.Ordinal);
+            var narrowed = blocks[0].Replace("offset: fixed = 0.1", blocks[1][..split].Trim(), StringComparison.Ordinal).Replace("pass paint", blocks[1][split..] + "pass paint", StringComparison.Ordinal);
+            Clean(narrowed, "lang.md §2");
+            Clean(blocks[0][..blocks[0].IndexOf("world Hall", StringComparison.Ordinal)] + blocks[2], "lang.md §3");
+            foreach (var (b, i) in blocks.Skip(3).Select((b, i) => (b, i))) {
+                Clean(b, $"lang.md, program {i + 4}");
+            }
+        });
+    }
+
+    [GeneratedRegex("```puck\n(.*?)```", RegexOptions.Singleline)]
+    private static partial Regex PuckBlocks();
+
+    internal static List<string> LanguageExamples() =>
+        PuckBlocks().Matches(File.ReadAllText(Path.Combine(Paths.Spec, "lang.md")).ReplaceLineEndings("\n")).Select(m => m.Groups[1].Value).ToList();
+
+    // ---- planted errors
+
+    const string Lift = """
+        module Lift
+        input lever: Stick
+        state {
+          height: fixed = 0
+          offset: fixed = 0.1
+          small: fixed32 = 0
+          count: i32 = 0
+          on: bool = false
+          at: vec2 = (0, 0)
+        }
+        const stride: fixed = 0.01
+        const primes: [u32; 3] = (2, 3, 5)
+        struct Pair { a: i32 b: i32 }
+        fn twice(x: fixed) -> fixed { return x * 2 }
+        fn half(x: f32) -> f32 { return x * 0.5 }
+        tick {
+          let step = lever.y * stride
+          height = clamp(height + step, -1, 1)
+        }
+        pass paint: graphics(screen, clear = (0, 0, 0, 1)) {
+          push { at2: f32x2 = (shown(offset), shown(height)),
+                 ink: f32x4 = (0, 1, 1, 1) }
+          vertex(i: vertex_index) -> position {
+            (corner(i) + at2, 0, 1)
+          }
+          fragment -> color0 { ink }
+          draw 3
+        }
+
+        world Hall {
+          rate 60
+          seat pad: Stick
+          Lift(lever = pad)
+          budget { cpu 64 KiB, gpu 1 MiB }
+        }
+
+        """;
+
+    const string Stub = """
+        module Main
+        import Math
+        cell context
+        foreign win64 "kernel32.dll" {
+          fn GetTickCount64() -> u64
+          fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+        }
+        foreign win64 {
+          fn window(handle: ptr, message: u32) -> i64 { return 0 }
+          fn pointer(x: u32) -> u32
+        }
+        const table: [u32; 4] = (1, 2, 3, 4)
+        fn pick(i: u32) -> u32 { return table[i & 3] }
+        entry(start: ptr) -> u32 {
+          let buffer = stack(64)
+          store(u32, buffer, 7)
+          var sum: u32 = 0
+          for i in 0..4 { sum = wrap(sum + table[i]) }
+          while sum > 100 bound 8 { sum = sum / 2 }
+          return sum & 255
+        }
+        module Math
+        export fn add(a: u32, b: u32) -> u32 { return wrap(a + b) }
+
+        """;
+
+    /// <summary>Each planted error: its code, the base program, what is replaced by what.</summary>
+    static readonly (string Code, string Base, string From, string To)[] Planted = [
+        ("N005", Stub, "foreign win64 {", "foreign puck \"os\" {"),
+        ("T012", Stub, "fn pointer(x: u32)", "} foreign puck { fn pointer(x: u32, ...)"),
+        ("L001", Lift, "height + step", "height ! step"), ("L002", Lift, "0.01", "0.01f"), ("L003", Stub, "\"kernel32.dll\"", "\"kernel32.dll"),
+        ("S001", Lift, "offset: fixed = 0.1", "offset fixed = 0.1"), ("S002", Lift, "  on: bool", "  ) on: bool"), ("S003", Lift, "const stride", "const if"),
+        ("S004", Lift, "state {", "stat {"), ("S004", Lift, "module Lift\n", ""), ("S005", Stub, " bound 8", ""), ("S006", Lift, "x * 2 }", $"{new string('(', 300)}x{new string(')', 300)} }}"),
+        ("S007", Lift, "height = clamp", "on = on && true height = clamp"), ("S008", Lift, "height = clamp", "on = 0 < count < 3 height = clamp"),
+        ("N001", Lift, "height + step", "hieght + step"), ("N001", Lift, "offset: fixed", "offset: fixd"), ("N001", Lift, "clamp(", "clam("), ("N002", Lift, "offset: fixed", "height: fixed"),
+        ("N003", Lift, "pass paint", "tick { }\npass paint"), ("N004", Stub, "import Math", "import Mth"), ("N005", Stub, "foreign win64 {", "foreign win32 {"), ("N006", Lift, "= 0.01", "= stride"),
+        ("N007", Lift, "height + step", "old.height + step"), ("N008", Lift, "height + step", "height + twice"), ("N009", Lift, "return x * 2", "return height * 2"), ("N010", Lift, "lever.y", "lever.yy"),
+        ("N011", Lift, "height = clamp", "step = 0 height = clamp"), ("N011", Lift, "height = clamp", "lever.x = 0 height = clamp"), ("N012", Lift, "  draw 3\n", ""), ("N013", Stub, "module Math\n", "module Math\nimport Main\n"),
+        ("T001", Lift, "height = clamp", "count = height height = clamp"), ("T002", Lift, "count: i32 = 0", "count: i32 = 3000000000"), ("T002", Lift, "small: fixed32 = 0", "small: fixed32 = 40000"), ("T003", Lift, "count: i32 = 0", "count: i32 = 1.5"),
+        ("T004", Lift, "at: vec2 = (0, 0)", "at: vec2 = (0, 0, 0)"), ("T005", Lift, "height = clamp", "small = small + step height = clamp"), ("T006", Lift, "height + step", "height + on"), ("T007", Lift, "height = clamp", "on = at == at height = clamp"),
+        ("T008", Lift, "count: i32 = 0", "count: ptr = 0"), ("T009", Lift, "input lever: Stick", "input lever: fixed"), ("T009", Lift, "seat pad: Stick", "seat pad: Wheel"), ("T010", Lift, "{ a: i32 b: i32 }", "{ }"),
+        ("T011", Lift, "height = clamp", "count = primes height = clamp"), ("T012", Stub, "message: u32", "message: vec2"), ("T013", Lift, "at: vec2 =", "at: vec2<ptr> ="), ("T014", Lift, "count: i32 = 0", "count: pool = 0"),
+        ("T015", Lift, "const stride: fixed = 0.01", "const stride: Pair = 0.01"), ("T016", Lift, "(2, 3, 5)", "(2, 3)"), ("T017", Stub, "fn add(a: u32,", "fn add(v: vec2, a: u32,"), ("T018", Lift, ", -1, 1)\n", ", -1)\n"),
+        ("T019", Lift, "height + step", "wide(height) + step"), ("T020", Lift, "height + step", "height[0] + step"), ("T021", Lift, "height = clamp", "let p = Pair(a = 1) height = clamp"), ("T022", Lift, "height = clamp", "height height = clamp"),
+        ("T023", Lift, "ink: f32x4 =", "a1: f32x4 = (0, 0, 0, 0), a2: f32x4 = (0, 0, 0, 0), a3: f32x4 = (0, 0, 0, 0), a4: f32x4 = (0, 0, 0, 0), a5: f32x4 = (0, 0, 0, 0), a6: f32x4 = (0, 0, 0, 0), a7: f32x4 = (0, 0, 0, 0), ink: f32x4 ="),
+        ("E001", Lift, "offset: fixed", "offset: f32"), ("E001", Lift, "let step =", "let step: f32 ="), ("E001", Lift, "height + step", "shown(height) + step"), ("E001", Lift, "height = clamp", "half(0.5) height = clamp"),
+        ("E002", Lift, "height = clamp", "let b = stack(16) height = clamp"), ("E003", Lift, "(corner(i) + at2, 0, 1)", "let t = twice(1)\n    (corner(i) + at2, 0, 1)"), ("E004", Lift, "return x * 2", "return twice(x)"),
+        ("E005", Lift, "(corner(i) + at2, 0, 1)", "(corner(i) * height + at2, 0, 1)"), ("E006", Lift, "height = clamp", "let c = corner(0) height = clamp"), ("E007", Lift, "shown(height)", "shown(height) * 2"),
+        ("R001", Lift, "height = clamp", "count = count + 1 height = clamp"), ("R002", Lift, "height + step", "height / offset"), ("R003", Lift, "height = clamp", "count = count / (if count == 0 then 1 else count) height = clamp"),
+        ("R004", Lift, "height = clamp", "count = count >> count height = clamp"), ("R005", Stub, "table[i & 3]", "table[i]"), ("R006", Lift, "step, -1, 1)", "step, 1, -1)"), ("R007", Lift, "height = clamp", "count = round(offset) height = clamp"),
+        ("R008", Lift, "draw 3", "draw 0"), ("R009", Stub, "for i in 0..4 { sum = wrap(sum + table[i]) }", "for i in 0..load(u32, buffer) { sum = wrap(sum + i) }"),
+        ("A001", Lift, "let step = lever.y * stride", "var step: fixed"), ("A002", Lift, "pass paint", "migrate { height = old.height }\npass paint"), ("A003", Lift, "count: i32 = 0", "count: i32"), ("A004", Lift, "= 0.01", "= twice(2)"),
+        ("A005", Lift, "height = clamp", "break height = clamp"), ("A006", Lift, "return x * 2", "return x * 2 return x"), ("A007", Lift, "{ return x * 2 }", "{ if x > 0 { return x } }"), ("A008", Lift, "let step = lever.y * stride", "var step"),
+        ("F001", Lift, "offset: fixed = 0.1", "offset: fixed = 0.1 from height"), ("F002", Lift, "offset: fixed = 0.1", "offset: fixed = 0.1 retired height"), ("F003", Lift, "on: bool", $"{new string('a', 70)}: bool"),
+        ("W001", Lift, "  rate 60\n", ""), ("W002", Lift, "rate 60", "rate 11"), ("W003", Lift, "lever = pad", "lever = pda"), ("W004", Lift, "lever = pad", "levre = pad"), ("W005", Lift, "lever = pad", ""),
+        ("W006", Lift, "  budget { cpu 64 KiB, gpu 1 MiB }\n", ""), ("W007", Lift, "64 KiB", "64 kilobytes"),
+    ];
+
+    /// <summary>Applies fixes until nothing is refused: what <c>puckc check --fix</c> does.</summary>
+    static (string Text, Compiled Last, int Rounds) Fixed(string text) {
+        var c = Compile(text);
+        var rounds = 0;
+        for (; rounds < 12 && !c.Succeeded; rounds++) {
+            var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
+            if (next == text) {
+                break;
+            }
+            text = next;
+            c = Compile(text);
+        }
+        return (text, c, rounds);
+    }
+
+    [LawSource]
+    public static IEnumerable<Law> PlantedErrors() {
+        var seen = new Dictionary<string, int>();
+        foreach (var (code, program, from, to) in Planted) {
+            var nth = seen[code] = seen.GetValueOrDefault(code) + 1;
+            yield return new Law($"front/planted-{code}{(nth == 1 ? "" : $"-{nth}")}", () => {
+                Clean(program, "the base program");
+                Assert.True(program.Contains(from, StringComparison.Ordinal), $"the base program holds '{from}'");
+                var at = program.IndexOf(from, StringComparison.Ordinal);
+                var text = program[..at] + to + program[(at + from.Length)..];
+                var c = Compile(text);
+                var first = c.Diagnostics.FirstOrDefault(d => d.Code == code);
+                Assert.True(first is not null, $"'{from}' → '{to}' is refused with {code}, not:\n{Told(c)}");
+                Assert.True(c.Diagnostics.All(d => d.Fix.Count > 0), $"every diagnostic carries a fix:\n{Told(c)}");
+                Assert.True(c.Diagnostics.All(d => !d.Problem.Contains('\n') && !d.Problem.EndsWith('.')), "each problem is one sentence");
+                var (after, last, rounds) = Fixed(text);
+                Assert.True(last.Succeeded, $"the fixes lead to a program that checks; after {rounds} rounds:\n{Told(last)}\n{after}");
+            });
+        }
+    }
+
+    /// <summary>
+    /// What <c>--fix</c> does by itself never loses code: a slip of two letters is put right, an unknown name with nothing near
+    /// it stays for its author, marked as a stand-in.
+    /// </summary>
+    [Law("front/fix-keeps-code")]
+    public static void FixKeepsCode() {
+        var text = Fixture("slice").Replace("vel * drag", "vle * drag + thrust", StringComparison.Ordinal).Replace("rate 60", "rate 61", StringComparison.Ordinal);
+        var c = Compile(text);
+        Assert.Equal("N001 False, N001 True, W002 False", string.Join(", ", c.Diagnostics.Select(d => $"{d.Code} {d.StandIn}")), Told(c));
+        Assert.Equal(Fixture("slice").Replace("vel * drag", "vel * drag + thrust", StringComparison.Ordinal), Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics, false), "the slips are mended and 'thrust' is left");
+    }
+
+    [GeneratedRegex("\"([LSNTERAFW][0-9]{3})\"")]
+    private static partial Regex DiagnosticCode();
+
+    /// <summary>Every code the compiler's source can give is planted above, or named here with the law that shows it; and the language page lists each.</summary>
+    [Law("front/every-code")]
+    public static void EveryCode() {
+        var compiler = Path.Combine(Paths.Root, "bootstrap", "Compiler");
+        var given = new[] { "Front", "Products" }.SelectMany(d => Directory.GetFiles(Path.Combine(compiler, d), "*.cs")).SelectMany(f => DiagnosticCode().Matches(File.ReadAllText(f))).Select(m => m.Groups[1].Value).Distinct().Order(StringComparer.Ordinal).ToList();
+        var shown = Planted.Select(p => p.Code).Concat(["F004", "F005", "S009", "W008"]).ToHashSet();  // products/migrate-unused, products/migrate-two-layouts, front/bounds, products/native-module
+        var page = File.ReadAllText(Path.Combine(Paths.Spec, "lang.md"));
+        Assert.Equal("", string.Join(' ', given.Where(c => !shown.Contains(c))), "codes without a planted error");
+        Assert.Equal("", string.Join(' ', shown.Where(c => !given.Contains(c)).Order(StringComparer.Ordinal)), "planted codes nothing gives");
+        Assert.Equal("", string.Join(' ', given.Where(c => !page.Contains($"`{c}`", StringComparison.Ordinal))), "codes spec/lang.md does not list");
+    }
+
+    /// <summary>
+    /// What a compile holds is bounded by its sources (driver 9): a file past a mebibyte is refused before it is read into
+    /// anything, the largest one compiles inside the stated memory, and a session that meets hundreds of versions keeps few.
+    /// </summary>
+    [Law("front/bounds")]
+    public static void Bounds() {
+        Assert.Refuses("S009", () => _ = new Source("big.puck", new string(' ', Source.MostCharacters + 1)), "a source past the bound");
+        var one = "fn f0(x: i32) -> i32 { return clamp(x, 0, 9) * 2 + missing }\n";
+        var sb = new System.Text.StringBuilder("module Big\n");
+        for (var i = 0; sb.Length + one.Length + 8 < Source.MostCharacters; i++) {
+            sb.Append(one.Replace("f0", $"f{i}", StringComparison.Ordinal));
+        }
+        var big = Compile(sb.ToString());
+        Assert.Equal(Diagnostics.Most, big.Diagnostics.Count, "a file of errors reports its first ones");
+        Assert.True(Runner.Peak() <= Runner.PeakBound, $"the largest source, {sb.Length} characters, compiles within {Runner.PeakBound >> 20} MiB; it took the peak to {Runner.Peak() >> 20}");
+        var session = new Session();
+        var text = Fixture("slice");
+        for (var i = 1; i <= 300; i++) {
+            Assert.True(session.Compile([new Source("slice.puck", text.Replace("0.004", $"0.{i:0000}", StringComparison.Ordinal))], true).Succeeded, "an edit composes");
+        }
+        Assert.True(session.Held <= Session.MostBuilt, $"300 edits leave {session.Held} modules' products held");
+    }
+
+    [Law("front/diagnostic-bound")]
+    public static void DiagnosticBound() {
+        var text = string.Join('\n', Enumerable.Range(0, Diagnostics.Most + 4).Select(i => $"module M{i} tick {{ unknown = 0 }}"));
+        Assert.Equal(Diagnostics.Most, Compile(text).Diagnostics.Count, "the bound covers the entire compilation");
+    }
+
+    [Law("front/fix-stick-direction")]
+    public static void StickDirection() {
+        var clean = Fixture("slice");
+        var typo = Compile(clean.Replace("steer.dir", "steer.dri", StringComparison.Ordinal));
+        Assert.Equal("N010", typo.Diagnostics.Single().Code, Told(typo));
+        Assert.Equal(clean, Diagnostics.Apply(typo.Diagnostics[0].Source, typo.Diagnostics, false), "both stick axes survive a transposition");
+    }
+
+    [Law("front/fix-vector-divisor")]
+    public static void VectorDivisor() {
+        var source = Fixture("slice").Replace("drag + steer.dir", "drag / steer.dir", StringComparison.Ordinal);
+        var c = Compile(source);
+        var error = c.Diagnostics.Single();
+        Assert.Equal("R002", error.Code, Told(c));
+        Assert.Equal(source, Diagnostics.Apply(error.Source, c.Diagnostics, false), "automatic repair must not discard the divisor");
+        Clean(Diagnostics.Apply(error.Source, c.Diagnostics), "the stand-in for the divisor");
+    }
+
+    [Law("front/missing-name-after-main")]
+    public static void MissingModuleName() {
+        var text = "module Main\nmodule\n";
+        var c = Compile(text);
+        Assert.True(c.Diagnostics.Any(d => d.Code == "S001"), Told(c));
+        Assert.True(Fixed(text).Last.Succeeded, "a missing name next to the suggested one can be repaired");
+    }
+
+    [Law("front/read-bound")]
+    public static void ReadBound() {
+        var file = Path.GetTempFileName();
+        try {
+            using (var stream = File.OpenWrite(file)) {
+                stream.SetLength(16 * Source.MostCharacters);
+            }
+            var before = GC.GetAllocatedBytesForCurrentThread();
+            Assert.Refuses("S009", () => Files.Read(Path.GetDirectoryName(file)!, file), "a file past the bound");
+            var bytes = GC.GetAllocatedBytesForCurrentThread() - before;
+            Assert.True(bytes < 8 * Source.MostCharacters, $"reading an oversized source allocated {bytes} bytes");
+        } finally {
+            File.Delete(file);
+        }
+    }
+
+    [Law("front/fix-json")]
+    public static void FixJson() {
+        var file = Path.GetTempFileName();
+        var stdout = Console.Out;
+        using var log = new StringWriter();
+        try {
+            File.WriteAllText(file, "module M state { height: fixed = 0 } tick { height = hieght + strength }");
+            Console.SetOut(log);
+            Assert.Equal(1, Compiler.Program.Main(["check", file, "--json", "--fix"]), "a stand-in remains");
+            using var json = System.Text.Json.JsonDocument.Parse(log.ToString());
+            var error = json.RootElement;
+            Assert.Equal("N001", error.GetProperty("code").GetString(), "unknown name");
+            Assert.True(error.GetProperty("standIn").GetBoolean(), "replacement loses code");
+            var edited = File.ReadAllText(file);
+            var fix = error.GetProperty("fix")[0];
+            var (start, end) = (fix.GetProperty("start").GetInt32(), fix.GetProperty("end").GetInt32());
+            Assert.Equal("strength", edited[start..end], "offsets refer to the file after --fix");
+            Clean(edited[..start] + fix.GetProperty("text").GetString() + edited[end..], "applying the JSON edit");
+        } finally {
+            Console.SetOut(stdout);
+            File.Delete(file);
+        }
+    }
+
+    // ---- recovery
+
+    /// <summary>
+    /// Damaged programs: the tree still gives the file back, nothing throws, every span lies in the file, and a program
+    /// that does not parse says so with a fix.
+    /// </summary>
+    [Law("front/damaged")]
+    public static void Damaged() {
+        var rng = new Random(4);
+        string[] words = ["{", "}", "(", ")", ",", "=", ":", "if", "let", "for", "module", "world", "tick", "state", "0.5", "x", "\"", "->", "..", "@", "*", "-", "//", "\n", "é", "foreign", "migrate", "[", "]", "<", ">"];
+        foreach (var program in new[] { Lift, Stub, Fixture("slice"), FormA("T4"), FormA("T6") }) {
+            for (var i = 0; i < 400; i++) {
+                var text = program.ReplaceLineEndings("\n");
+                for (var k = rng.Next(1, 5); k > 0; k--) {
+                    var at = rng.Next(text.Length);
+                    var cut = rng.Next(3) == 0 ? 0 : Math.Min(rng.Next(1, 30), text.Length - at);
+                    text = text[..at] + (rng.Next(2) == 0 ? words[rng.Next(words.Length)] : "") + text[(at + cut)..];
+                    if (text.Length == 0) {
+                        break;
+                    }
+                }
+                var d = new Diagnostics();
+                var source = new Source("slice.puck", text);
+                Assert.Equal(text, Parser.Parse(source, d).ToText(), "the tree gives the damaged file back");
+                Compiled c;
+                try {
+                    c = Compile(text, true);
+                } catch (Exception e) {
+                    throw new LawFailure($"{e.GetType().Name}: {e.Message}\n{e.StackTrace}\non:\n{text}");
+                }
+                foreach (var x in c.Diagnostics) {
+                    Assert.True(x.Span.Start >= 0 && x.Span.End <= text.Length && x.Span.Start <= x.Span.End && x.Fix.All(e => e.Span.Start >= 0 && e.Span.End <= text.Length), $"{x} lies in the file");
+                    Assert.True(x.Fix.Count > 0, $"{x} carries a fix, on:\n{text}");
+                }
+                Assert.True(!d.Any || !c.Succeeded, "a syntax error refuses the program");
+            }
+        }
+    }
+}

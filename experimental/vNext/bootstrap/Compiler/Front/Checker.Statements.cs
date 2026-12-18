@@ -1,0 +1,626 @@
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+public sealed partial class Checker {
+    int loops;
+
+    // ---- the blocks that hold code
+
+    void Function(FunctionSymbol f) {
+        var body = f.Syntax.Child(SyntaxKind.Block);
+        if (body is { } b) {
+            Code(f, b, Where.Function);
+        }
+    }
+
+    void Tick(Syntax s) {
+        var f = new FunctionSymbol("tick", s) { Effect = Effect.Sim };
+        module.Tick = f;
+        if (s.Child(SyntaxKind.Block) is { } b) {
+            Code(f, b, Where.Tick);
+        }
+    }
+
+    void Entry(Syntax s) {
+        var f = new FunctionSymbol("entry", s) { Effect = Effect.Node, Node = (s.Span, "it is the program's entry") };
+        Header(f);
+        functions.Remove("entry");
+        module.Functions.Remove(f);
+        module.Entry = f;
+        if (f.Parameters.Count != 1 || f.Parameters[0].Type != Ty.Ptr && !f.Parameters[0].Type.IsUnknown || f.Result != Ty.U32 && !f.Result.IsUnknown) {
+            var end = s.Child(SyntaxKind.Block)?.Span.Start ?? s.Span.End;
+            Error("T017", s.Operator!.Value.Span, "a program's entry takes the platform's start value and gives its exit code: entry(start: ptr) -> u32", Replace(new Span(s.Span.Start, end), "entry(start: ptr) -> u32 "));
+            return;
+        }
+        if (s.Child(SyntaxKind.Block) is { } b) {
+            Code(f, b, Where.Function);
+        }
+    }
+
+    /// <summary>A migrate assigns every field once, from <c>old</c> (spec/lang.md §2).</summary>
+    void Migrate(Syntax s) {
+        var f = new FunctionSymbol("migrate", s) { Effect = Effect.Sim };
+        module.Migrate = f;
+        if (s.Child(SyntaxKind.Block) is not { } b) {
+            return;
+        }
+        if (module.Previous is { } previous && module.State is { } state && previous.Root == state.Root) {
+            Error("F004", s.Span, "this migrate never runs: the state that runs already has this layout; remove it", Replace(s.Span, ""));
+            return;
+        }
+        Code(f, b, Where.Migrate);
+        var missing = module.Fields.Where(x => !last.Assigned(x.Variable) && !last.Dead).ToList();
+        if (missing.Count > 0) {
+            var text = string.Concat(missing.Select(m => $" {m.Variable.Name} = {Carried(m, module, module.Previous)}"));
+            Error("A002", s.Operator!.Value.Span, $"a migrate assigns every field once, and {string.Join(", ", missing.Select(m => $"'{m.Variable.Name}'"))} {(missing.Count == 1 ? "has" : "have")} no value", Insert(b.Span.End - (b.Text.EndsWith('}') ? 1 : 0), text + " "));
+        }
+    }
+
+    /// <summary>How a field most plainly comes from its predecessor: what a fix writes in a migrate.</summary>
+    static string Carried(FieldSymbol f, ModuleSymbol symbol, LayoutDescriptor? previous) {
+        var old = previous?.Root.Fields.FirstOrDefault(x => x.Key == f.Variable.Name || f.Was.Contains(x.Key));
+        if (old is null) {
+            if (previous is null) {
+                return $"old.{f.Variable.Name}";
+            }
+            var field = symbol.Syntax.Child(SyntaxKind.State)!.Value.All(SyntaxKind.Field).First(s => s.Span == f.All);
+            return field.Nodes.Skip(1).FirstOrDefault(n => n.Kind != SyntaxKind.Lineage) is { Tree: not null } value ? value.Text : Zero(f.Variable.Type);
+        }
+        var type = Ty.FromLayout(old.Type);
+        var read = $"old.{old.Key}";
+        if (Same(type, f.Variable.Type)) {
+            return read;
+        }
+        if (type.Pir is { } a && f.Variable.Type.Pir is { } b && a.Lanes == b.Lanes) {
+            if (a.IsFixed && b.IsInt) {
+                return b.Kind == Kind.I64 ? $"round({read})" : $"sat(round({read}))";
+            }
+            if (a.IsInt && b.IsInt) {
+                var cast = $"{Ty.Spell(b.Element)}({read})";
+                return Range.Of(a).Within(Range.Of(b)) ? cast : $"sat({cast})";
+            }
+        }
+        return ConvertText(type, f.Variable.Type, read);
+    }
+
+    /// <summary>Keep the new types and their uses together. The author must approve any conversion of live state.</summary>
+    internal static Edit SuggestMigration(ModuleSymbol symbol, LayoutDescriptor previous) {
+        var after = symbol.Tick?.Syntax ?? symbol.Syntax.Child(SyntaxKind.State)!.Value;
+        var lines = symbol.Fields.Select(f => $"  {f.Variable.Name} = {Carried(f, symbol, previous)}");
+        return new Edit(Span.At(after.Span.End), "\nmigrate {\n" + string.Join('\n', lines) + "\n}\n", StandIn: true);
+    }
+
+    /// <summary>The flow at the end of the last block of code.</summary>
+    Flow last = new();
+
+    void Code(FunctionSymbol f, Syntax block, Where place) {
+        var (savedWhere, savedCurrent, savedFlow) = (where, current, flow);
+        (where, current, flow) = (place, f, new Flow());
+        foreach (var p in f.Parameters) {
+            Introduce(p);
+        }
+        f.Body = Statements(block, f.Result);
+        if (!flow.Dead && f.Result != Ty.None) {
+            Error("A007", Span.At(Math.Max(block.Span.Start, block.Span.End - 1)), $"'{f.Name}' gives {f.Result}, and this end of it gives nothing", Insert(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), $" return {Zero(f.Result)} "));
+        }
+        foreach (var p in f.Parameters) {
+            Retire(p);
+        }
+        last = flow;
+        (where, current, flow) = (savedWhere, savedCurrent, savedFlow);
+    }
+
+    void Introduce(Variable v) {
+        if (Declare(v.Name, v.Kind == VariableKind.Push ? "a push member" : v.Kind == VariableKind.Parameter ? "a parameter" : "a local value", v.Span)) {
+            locals.Add(v.Name, v);
+        }
+        Touch(v.Type, v.Span, current);
+        if (where == Where.Shader && v.Type.Leaves.FirstOrDefault(l => l.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32)) is { } bad) {
+            Error("E003", v.Span, $"'{v.Name}' is {Ty.Spell(bad)}, and shaders have bool, i32, u32 and f32 only", Replace(declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End), bad.IsVector ? $": f32x{bad.Lanes}" : ": f32"));
+        }
+        if (where is Where.Tick or Where.Migrate && v.Type.Leaves.Any(l => l.IsFloat)) {
+            Floats(v.Span, declaredTypes.TryGetValue(v, out var end) ? new Span(v.Span.End, end) : Span.At(v.Span.End), $": {FixedFor(v.Type)}");
+        }
+    }
+
+    void Retire(Variable v) {
+        if (locals.GetValueOrDefault(v.Name) == v) {
+            locals.Remove(v.Name);
+            declared.Remove(v.Name);
+        }
+    }
+
+    // ---- statements
+
+    Seq<Statement> Statements(Syntax block, Ty result) {
+        var list = new List<Statement>();
+        var mine = new List<Variable>();
+        var told = false;
+        foreach (var s in block.Nodes) {
+            if (flow.Dead && !told && s.Kind != SyntaxKind.Error) {
+                told = true;
+                Error("A006", s.Span, "this never runs: the statement before it always leaves", Replace(new Span(s.Span.Start, block.Nodes[^1].Span.End), ""));
+            }
+            if (Statement(s, result, mine) is { } made) {
+                list.Add(made);
+            }
+        }
+        foreach (var v in mine) {
+            Retire(v);
+        }
+        return list.ToArray();
+    }
+
+    Statement? Statement(Syntax s, Ty result, List<Variable> mine) {
+        switch (s.Kind) {
+            case SyntaxKind.Let or SyntaxKind.Var: return Local(s, mine);
+            case SyntaxKind.Assign: return Assign(s);
+            case SyntaxKind.If: return If(s, result);
+            case SyntaxKind.For: return For(s, result);
+            case SyntaxKind.While: return While(s, result);
+            case SyntaxKind.Return or SyntaxKind.Value: return Give(s, result);
+            case SyntaxKind.Break or SyntaxKind.Continue:
+                if (loops == 0) {
+                    Error("A005", s.Span, $"'{s.Text}' leaves a loop, and no loop is here", Stand(s.Span, ""));
+                    return null;
+                }
+                flow.Dead = true;
+                return s.Kind == SyntaxKind.Break ? new Break() : new Continue();
+            case SyntaxKind.Call: return CallStatement(s);
+            default: return null;
+        }
+    }
+
+    Statement? Local(Syntax s, List<Variable> mine) {
+        if (s.Token(TokenKind.Name, 1) is not { } n) {
+            return null;
+        }
+        var typed = ResultNode(s);
+        var type = typed is { } t ? Type(t) : null;
+        if (type is Ty.Table) {
+            Error("T011", typed!.Value.Span, "a table is a constant; declare it with const", Replace(typed!.Value.Span, "u32"));
+            type = Ty.Unknown;
+        }
+        Syntax? valueNode = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType)).Select(x => (Syntax?)x).LastOrDefault();
+        Expr? value = null;
+        if (valueNode is { } v && s.Token(TokenKind.Assign) is not null) {
+            value = Bind(v, type);
+            if (type is not null) {
+                value = Coerce(value, type, v.Span);
+            }
+        }
+        if (type is null && value is null) {
+            Error("A008", n.Span, $"'{s.TextOf(n)}' needs a type or a first value", Insert(n.End, " = 0"));
+        }
+        if (value is { Type: var none } && none == Ty.None) {
+            Error("T022", valueNode!.Value.Span, "this call gives no value", Stand(valueNode!.Value.Span, "0"));
+            value = UnknownValue;
+        }
+        var variable = new Variable(s.TextOf(n), type ?? value?.Type ?? Ty.Unknown, VariableKind.Local, n.Span) { Mutable = s.Kind == SyntaxKind.Var };
+        if (typed is { } spelled) {
+            declaredTypes[variable] = spelled.Span.End;
+        }
+        Introduce(variable);
+        mine.Add(variable);
+        if (value is null) {
+            return variable.Type.IsUnknown ? null : new Declare(variable);
+        }
+        flow.Assign(variable);
+        return value.Type.IsUnknown || variable.Type.IsUnknown ? null : Written(Whole(variable), value);
+    }
+
+    Store Written(Place p, Expr value) {
+        if (p.Type.Scalar is { IsFloat: false }) {
+            flow.Know(p, value.Range);
+        } else {
+            flow.Forget(p.Root);
+        }
+        return new Store(p, value);
+    }
+
+    Statement? Assign(Syntax s) {
+        if (s.Nodes.Count < 2) {
+            return null;
+        }
+        var (left, right) = (s.Nodes[0], s.Nodes[1]);
+        var target = Target(left, s);
+        var value = Bind(right, target?.Type);
+        if (target is not { } p) {
+            return null;
+        }
+        if (value.Type == Ty.None) {
+            Error("T022", right.Span, "this call gives no value", Stand(right.Span, Zero(p.Type)));
+            return null;
+        }
+        value = Coerce(value, p.Type, right.Span);
+        if (where == Where.Migrate && p.Root.Kind == VariableKind.State) {
+            if (flow.Assigned(p.Root) || loops > 0 || p.Type != p.Root.Type) {
+                Error("A002", s.Span, $"a migrate assigns every field once, whole; '{p.Root.Name}' {(flow.Assigned(p.Root) ? "already has its value" : loops > 0 ? "is assigned in a loop" : "is assigned in part")}", Stand(s.Span, ""));
+                return null;
+            }
+        }
+        if (p.Type == p.Root.Type) {
+            flow.Assign(p.Root);
+        } else if (p.Root.Kind == VariableKind.Local && !flow.Assigned(p.Root)) {
+            Error("A001", left.Span, $"'{p.Root.Name}' has no value yet, so a part of it cannot be set", Insert(p.Root.Span.End + DeclaredTypeLength(p.Root), $" = {Zero(p.Root.Type)}"));
+            return null;
+        }
+        return value.Type.IsUnknown ? null : Written(p, value);
+    }
+
+    /// <summary>What an assignment writes: a state field in a tick or migrate, or a var, or a part of one.</summary>
+    Place? Target(Syntax s, Syntax statement) {
+        var chain = new List<Token>();
+        var root = s;
+        while (root.Kind == SyntaxKind.Select && root.Nodes.Count > 0 && root.Token(TokenKind.Name) is { } member) {
+            chain.Insert(0, member);
+            root = root.Nodes[0];
+        }
+        if (root.Kind != SyntaxKind.Name) {
+            Error("N011", s.Span, "only a state field or a var is assigned", Stand(statement.Span, ""));
+            return null;
+        }
+        var name = root.Text;
+        if (Find(name) is not { } v) {
+            if (declared.TryGetValue(name, out var other) || name == "old") {
+                Error("N011", root.Span, $"'{name}' is {other.What ?? "the previous state"}, which code does not assign", Stand(statement.Span, ""));
+                return null;
+            }
+            var near = Nearest.To(name, locals.Values.Where(x => x.Mutable).Select(x => x.Name).Concat(where is Where.Tick or Where.Migrate ? module.Fields.Select(f => f.Variable.Name) : []));
+            Error("N001", root.Span, $"nothing is named '{name}' here" + (near is null ? "; 'var' makes a new value" : $"; did you mean '{near}'?"), near is null ? Insert(statement.Span.Start, "var ") : Replace(root.Span, near));
+            return null;
+        }
+        if (v.Kind == VariableKind.State ? where is not (Where.Tick or Where.Migrate) : !v.Mutable) {
+            Edit fix;
+            if (v.Kind == VariableKind.Local && Text(new Span(Math.Max(0, v.Span.Start - 4), v.Span.Start)) == "let ") {
+                fix = Replace(new Span(v.Span.Start - 4, v.Span.Start - 1), "var");
+            } else {
+                fix = Stand(statement.Span, "");
+            }
+            Error("N011", root.Span, v.Kind switch {
+                VariableKind.State => $"'{name}' is state, which only the tick and migrate assign",
+                VariableKind.Local => $"'{name}' is a let, which keeps its value; declare it with var",
+                VariableKind.Input => $"'{name}' is an input, which the tick reads and never assigns",
+                _ => $"'{name}' is {declared[name].What}, which keeps its value",
+            }, fix);
+            return null;
+        }
+        if (v.Type.IsUnknown) {
+            return null;
+        }
+        var place = Whole(v);
+        foreach (var m in chain) {
+            var part = s.TextOf(m);
+            if (place.Type is Ty.Record r && r.Find(part) is >= 0 and var i) {
+                place = new Place(v, place.Leaf + r.Members.Take(i).Sum(x => x.Type.Leaves.Count()), r.Members[i].Type.Leaves.Count(), -1, r.Members[i].Type);
+            } else if (place.Type.Pir is { IsVector: true } vec && part.Length == 1 && "xyzw".IndexOf(part[0]) is >= 0 and var lane && lane < vec.Lanes) {
+                place = new Place(v, place.Leaf, 1, lane, new Ty.Plain(vec.Element));
+            } else {
+                var names = place.Type is Ty.Record q ? q.Members.Select(x => x.Name).ToList() : place.Type.Pir is { IsVector: true } w ? [.. "xyzw"[..w.Lanes].Select(c => c.ToString())] : [];
+                Error("N010", m.Span, $"{place.Type} has no member '{part}'" + (names.Count == 0 ? "" : $"; it has {string.Join(", ", names)}"), names.Count == 0 ? Stand(new Span(m.Start - 1, m.End), "") : Replace(m.Span, Nearest.To(part, names) ?? names[0]));
+                return null;
+            }
+        }
+        return place;
+    }
+
+    Statement? If(Syntax s, Ty result) {
+        if (s.Nodes.Count < 2) {
+            return null;
+        }
+        var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        var before = flow;
+        flow = before.Clone();
+        Narrow(condition, true);
+        var then = Statements(s.Nodes[1], result);
+        var afterThen = flow;
+        flow = before.Clone();
+        Narrow(condition, false);
+        var otherwise = Seq<Statement>.Empty;
+        if (s.Nodes.Count > 2) {
+            otherwise = s.Nodes[2].Kind == SyntaxKind.If ? If(s.Nodes[2], result) is { } nested ? new[] { nested } : Seq<Statement>.Empty : Statements(s.Nodes[2], result);
+        }
+        flow = Flow.Join(afterThen, flow);
+        return condition.Type.IsUnknown ? null : new Branch(condition, then, otherwise);
+    }
+
+    /// <summary>The variables a loop's body assigns: what was proved of them before it no longer holds inside or after.</summary>
+    void Havoc(Syntax body) {
+        foreach (var n in body.Nodes) {
+            if (n.Kind == SyntaxKind.Assign && n.Nodes.Count > 0) {
+                var root = n.Nodes[0];
+                while (root.Kind == SyntaxKind.Select && root.Nodes.Count > 0) {
+                    root = root.Nodes[0];
+                }
+                if (Find(root.Text) is { } v) {
+                    flow.Forget(v);
+                }
+            }
+            Havoc(n);
+        }
+    }
+
+    Seq<Statement> Loop(Syntax body, Ty result) {
+        var before = flow;
+        flow = before.Clone();
+        loops++;
+        var statements = Statements(body, result);
+        loops--;
+        flow = before;
+        return statements;
+    }
+
+    Statement? For(Syntax s, Ty result) {
+        if (s.Token(TokenKind.Name, 1) is not { } n || s.Child(SyntaxKind.Block) is not { } body) {
+            return null;
+        }
+        var typed = ResultNode(s);
+        var parts = s.Nodes.Where(x => x.Kind is not (SyntaxKind.NamedType or SyntaxKind.ArrayType or SyntaxKind.Block)).ToList();
+        if (parts.Count < 2) {
+            return null;
+        }
+        Ty? type = typed is { } t ? Type(t) : null;
+        Expr first, end;
+        if (type is null && Flexible(parts[0]) && Flexible(parts[1])) {
+            type = Ty.U32;
+        }
+        if (type is null) {
+            (first, end) = Pair(parts[0], parts[1], null);
+        } else {
+            (first, end) = (Coerce(Bind(parts[0], type), type, parts[0].Span), Coerce(Bind(parts[1], type), type, parts[1].Span));
+        }
+        if (first.Type.IsUnknown || end.Type.IsUnknown) {
+            return null;
+        }
+        if (first.Type != end.Type || first.Type.Scalar is not { IsInt: true }) {
+            if (first.Type != end.Type) {
+                Mismatch(first.Type, end.Type, parts[0], parts[1]);
+            } else {
+                Error("T001", parts[1].Span, $"a loop counts whole numbers, and this is {end.Type}", Stand(parts[0].Span, "0"), Replace(parts[1].Span, "1"));
+            }
+            return null;
+        }
+        var trips = end.Range.High - first.Range.Low;
+        long bound;
+        if (parts.Count > 2) {
+            bound = Whole(parts[2], "a loop's bound") ?? 1;
+        } else if (trips > 1 << 20) {
+            Error("R009", parts[1].Span, $"this loop is proved only to run at most {trips} times; state the most it runs, with 'bound'", Insert(parts[1].Span.End, " bound 1024"));
+            return null;
+        } else {
+            bound = (long)Int128.Max(1, trips);
+        }
+        Havoc(body);
+        var counter = new Variable(s.TextOf(n), first.Type, VariableKind.Local, n.Span);
+        Introduce(counter);
+        var before = flow;
+        flow = before.Clone();
+        flow.Assign(counter);
+        var span = new Range(first.Range.Low, end.Range.High - 1);
+        flow.Know(Whole(counter), span.IsEmpty ? first.Range : span);
+        var statements = Loop(body, result);
+        flow = before;
+        Retire(counter);
+        return new Count(counter, first, end, bound, statements);
+    }
+
+    Statement? While(Syntax s, Ty result) {
+        if (s.Child(SyntaxKind.Block) is not { } body || s.Nodes.Count < 3) {
+            return null;
+        }
+        Havoc(body);
+        var condition = Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span);
+        var bound = s.Nodes[1].Kind == SyntaxKind.Missing ? 1 : Whole(s.Nodes[1], "a loop's bound") ?? 1;
+        var before = flow;
+        flow = before.Clone();
+        Narrow(condition, true);
+        var statements = Loop(body, result);
+        flow = before;
+        return condition.Type.IsUnknown ? null : new Repeat(condition, bound, statements);
+    }
+
+    Statement? Give(Syntax s, Ty result) {
+        Expr? value = null;
+        if (s.Nodes.Count > 0) {
+            var node = s.Nodes[^1];
+            if (result == Ty.None) {
+                // A block without a result may end in a call, whose place is a statement's.
+                if (s.Kind == SyntaxKind.Value && node.Kind == SyntaxKind.Invoke) {
+                    return CallStatement(s);
+                }
+                Error("T022", node.Span, "this code gives no value, so nothing takes this one", Stand(node.Span, ""));
+                return null;
+            }
+            value = Bind(node, result);
+            value = value.Type == Ty.None ? Bad("T022", node.Span, "this call gives no value", Stand(node.Span, Zero(result))) : Coerce(value, result, node.Span);
+        } else if (result != Ty.None && !result.IsUnknown) {
+            Error("A007", s.Span, $"'{current.Name}' gives {result}, and this return gives nothing", Insert(s.Span.End, " " + Zero(result)));
+        }
+        flow.Dead = true;
+        return value is { Type.IsUnknown: true } ? null : new Leave(value);
+    }
+
+    Statement? CallStatement(Syntax s) {
+        if (s.Nodes.Count == 0) {
+            return null;
+        }
+        var call = s.Nodes[^1];
+        if (call.Kind is SyntaxKind.Missing or SyntaxKind.Error) {
+            return null;
+        }
+        if (call.Kind != SyntaxKind.Invoke) {
+            Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Stand(call.Span, ""));
+            return null;
+        }
+        if (call.Nodes[0] is { Kind: SyntaxKind.Name, Text: "store" }) {
+            if (!Counted(call, "store", 3)) {
+                return null;
+            }
+            var args = ArgumentsOf(call);
+            var type = MemoryType(args[0].Value);
+            var at = Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span);
+            var value = type is null ? UnknownValue : Coerce(Bind(args[2].Value, type), type, args[2].Value.Span);
+            if (where is Where.Tick or Where.Migrate or Where.Shader) {
+                Error(where == Where.Shader ? "E003" : "E002", call.Span, $"store writes memory, which {(where == Where.Shader ? "shaders" : "simulation")} cannot reach; assign a state field", Stand(call.Span, ""));
+                return null;
+            }
+            current.Node ??= (call.Span, "it writes memory");
+            return at.Type.IsUnknown || value.Type.IsUnknown ? null : new MemoryWrite(type!.Pir!, at, value);
+        }
+        var bound = Bind(call, null);
+        if (bound is Invoke) {
+            return new Do(bound);
+        }
+        if (!bound.Type.IsUnknown) {
+            Error("T022", call.Span, "nothing takes this value; a statement assigns, calls or controls", Stand(call.Span, ""));
+        }
+        return null;
+    }
+
+    // ---- the pass
+
+    static readonly Ty Position = new Ty.Plain(PType.Vec(Kind.F32, 4));
+
+    void Pass(Syntax s) {
+        if (s.Token(TokenKind.Name, 1) is not { } n) {
+            return;
+        }
+        Declare(s.TextOf(n), "a pass", n.Span);
+        var pass = new PassSymbol(s.TextOf(n));
+        module.Pass = pass;
+        if (s.Token(TokenKind.Name, 2) is { } kind && s.TextOf(kind) != "graphics") {
+            Error("N005", kind.Span, $"a pass is graphics, not '{s.TextOf(kind)}'", Replace(kind.Span, "graphics"));
+        }
+        passBodyAt = s.Token(TokenKind.OpenBrace)?.End ?? s.Span.End;
+        Settings(s, pass);
+        (where, current) = (Where.Push, new FunctionSymbol(pass.Name, s));
+        var pushes = s.All(SyntaxKind.Push).ToList();
+        pushAt = pushes.Count > 0 ? pushes[0].Token(TokenKind.OpenBrace)?.End : null;
+        pushEmpty = pushes.Count == 0 || !pushes[0].All(SyntaxKind.PushMember).Any();
+        foreach (var m in pushes.SelectMany(p => p.All(SyntaxKind.PushMember))) {
+            PushMember(m, pass);
+        }
+        CheckPushSize(pass, s);
+        where = Where.Shader;
+        foreach (var d in s.All(SyntaxKind.Draw)) {
+            if (d.Token(TokenKind.Number) is { } count && (!int.TryParse(d.TextOf(count), out var vertices) || vertices < 1)) {
+                Error("R008", count.Span, "draw takes a whole number of vertices, at least 1", Replace(count.Span, "3"));
+            } else if (d.Token(TokenKind.Number) is { } number) {
+                pass.Draw = int.Parse(d.TextOf(number), System.Globalization.CultureInfo.InvariantCulture);
+            }
+        }
+        Required(s, SyntaxKind.Draw, "draw", " draw 3 ");
+        foreach (var m in pass.Push) {
+            Introduce(m.Variable);
+            flow.Assign(m.Variable);
+        }
+        Stage(s, SyntaxKind.Vertex, "position", "(0, 0, 0, 1)", f => pass.Vertex = f, pass);
+        Stage(s, SyntaxKind.Fragment, "color0", "(1, 1, 1, 1)", f => pass.Fragment = f, pass);
+        foreach (var m in pass.Push) {
+            Retire(m.Variable);
+        }
+        where = Where.Constant;
+    }
+
+    void Required(Syntax pass, SyntaxKind kind, string what, string text) {
+        var all = pass.All(kind).ToList();
+        if (all.Count == 0) {
+            Error("N012", pass.Token(TokenKind.Name, 1)!.Value.Span, $"the pass has no {what}", Insert(pass.Span.End - (pass.Text.EndsWith('}') ? 1 : 0), text));
+        }
+        foreach (var extra in all.Skip(1)) {
+            Error("N003", extra.Span, $"a pass has one {what}, and this one already has it", Stand(extra.Span, ""));
+        }
+    }
+
+    void Settings(Syntax s, PassSymbol pass) {
+        var args = ArgumentsOf(s);
+        var list = s.Child(SyntaxKind.Arguments)?.Span ?? Span.At(passBodyAt);
+        if (args.Count != 2 || args[0].Name is not null || args[0].Value.Text != "screen" || args[1].Name != "clear") {
+            Error("T018", list, "a graphics pass states its target and clear colour: graphics(screen, clear = (0, 0, 0, 1))", Replace(list, "(screen, clear = (0, 0, 0, 1))"));
+            return;
+        }
+        if (ConstantExpression(args[1].Value, Position, "the clear colour") is Literal { Type.IsUnknown: false } c) {
+            pass.Clear = [.. c.Lanes.Select(l => BitConverter.Int32BitsToSingle((int)l))];
+        }
+    }
+
+    void PushMember(Syntax m, PassSymbol pass) {
+        if (m.Token(TokenKind.Name) is not { } n || m.Nodes.Count < 2) {
+            return;
+        }
+        var (type, valueNode) = (Type(m.Nodes[0]), m.Nodes[^1]);
+        if (type.Pir is { } p && p.Kind is not (Kind.F32 or Kind.I32 or Kind.U32) || type is Ty.Record or Ty.Table) {
+            Error("E003", m.Nodes[0].Span, $"push member '{m.TextOf(n)}' is {type}, and a push block holds i32, u32, f32 and their vectors", Replace(m.Nodes[0].Span, type.Pir is { IsVector: true } v ? $"f32x{v.Lanes}" : "f32"));
+            type = Ty.Unknown;
+        }
+        var value = Coerce(Bind(valueNode, type), type, valueNode.Span);
+        if (!value.Type.IsUnknown && Computed(value)) {
+            Error("E007", valueNode.Span, "a push member is shown state, a constant, or a tuple of them; compute with it in the vertex", Stand(valueNode.Span, Zero(type)));
+        }
+        var variable = new Variable(m.TextOf(n), type, VariableKind.Push, n.Span, pass.Push.Count);
+        pass.Push.Add(new PushMemberSymbol(variable, value, m.Span));
+    }
+
+    static bool Computed(Expr e) => e is not (Shown or Literal) && !(e is Build b && b.Parts.All(p => !Computed(p)));
+
+    void CheckPushSize(PassSymbol pass, Syntax s) {
+        var known = pass.Push.Where(p => !p.Variable.Type.IsUnknown).ToList();
+        if (known.Count == 0) {
+            return;
+        }
+        var (size, _, _) = Measure.Struct(new StructType(known.Select(p => new Field(p.Variable.Name, p.Variable.Type.ToLayout())).ToArray()), LayoutRule.Gpu);
+        if (size > FrameProgram.MaxPush) {
+            var over = known[^1];
+            var before = known.Count > 1 ? known[^2].Span.End : over.Span.Start;
+            Error("T023", over.Span, $"the push block is {size} bytes, and every device takes 128; push less", Stand(new Span(before, over.Span.End), ""));
+        }
+    }
+
+    void Stage(Syntax pass, SyntaxKind kind, string output, string fallback, Action<FunctionSymbol> set, PassSymbol symbol) {
+        var word = kind == SyntaxKind.Vertex ? "vertex" : "fragment";
+        Required(pass, kind, word, kind == SyntaxKind.Vertex ? " vertex(i: vertex_index) -> position { (corner(i), 0, 1) } " : $" fragment -> color0 {{ {fallback} }} ");
+        if (pass.Child(kind) is not { } s || s.Child(SyntaxKind.Block) is not { } body) {
+            return;
+        }
+        if (s.Token(TokenKind.Name, 1) is { } o && s.TextOf(o) != output) {
+            Error("N005", o.Span, $"a {word} gives {output}, not '{s.TextOf(o)}'", Replace(o.Span, output));
+        }
+        var f = new FunctionSymbol($"{symbol.Name}_{word}", s) { Effect = Effect.Gpu, Result = Position };
+        set(f);
+        foreach (var p in s.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
+            if (p.Token(TokenKind.Name) is not { } n || p.Nodes.Count == 0) {
+                continue;
+            }
+            if (kind == SyntaxKind.Fragment || p.Nodes[0].Text is not ("vertex_index" or "instance_index")) {
+                Error("N005", p.Nodes[0].Span, kind == SyntaxKind.Fragment ? "a fragment takes nothing yet; read the push block" : $"a vertex takes vertex_index or instance_index, not '{p.Nodes[0].Text}'",
+                    kind == SyntaxKind.Fragment ? Stand(s.Child(SyntaxKind.Parameters)!.Value.Span, "") : Replace(p.Nodes[0].Span, "vertex_index"));
+                continue;
+            }
+            f.Parameters.Add(new Variable(p.TextOf(n), Ty.I32, VariableKind.Parameter, n.Span, p.Nodes[0].Text == "vertex_index" ? 0 : 1));
+        }
+        var saved = flow;
+        StageCode(f, body, symbol.Draw);
+        flow = saved;
+    }
+
+    /// <summary>A stage's code: its push members are in scope, and its vertex index lies below the draw's count.</summary>
+    void StageCode(FunctionSymbol f, Syntax block, int vertices) {
+        var (savedCurrent, savedFlow) = (current, flow);
+        current = f;
+        flow = savedFlow.Clone();
+        foreach (var p in f.Parameters) {
+            Introduce(p);
+            flow.Know(Whole(p), new Range(0, p.Index == 0 ? vertices - 1 : 0));
+        }
+        f.Body = Statements(block, f.Result);
+        if (!flow.Dead) {
+            Error("A007", block.Span, "a stage's block ends in the value it gives", Insert(block.Span.End - (block.Text.EndsWith('}') ? 1 : 0), " (0, 0, 0, 1) "));
+        }
+        foreach (var p in f.Parameters) {
+            Retire(p);
+        }
+        (current, flow) = (savedCurrent, savedFlow);
+    }
+}

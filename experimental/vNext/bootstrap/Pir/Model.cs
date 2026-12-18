@@ -102,6 +102,17 @@ public sealed record Conversion(Value Result, ConvertOp Op, Value A) : Instr {
     public override IEnumerable<Value> Uses => [A];
 }
 
+/// <summary>
+/// A fact the front end proved (spec/pir.md §3.3): the result is <see cref="A"/> unchanged, and lies from
+/// <see cref="Low"/> to <see cref="High"/> (an integer's value, a fixed's raw value), and is not zero when
+/// <see cref="NotZero"/> says so. The fact holds where the result is visible, so a condition's proof stays in its arm:
+/// the π-nodes of Bodík, Gupta and Sarkar, <i>ABCD</i>, PLDI 2000.
+/// </summary>
+public sealed record Prove(Value Result, Value A, Int128 Low, Int128 High, bool NotZero) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A];
+}
+
 public sealed record Construct(Value Result, Seq<Value> Parts) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => Parts;
@@ -174,6 +185,37 @@ public sealed record Return(Seq<Value> Values) : Instr {
     public override IEnumerable<Value> Uses => Values;
 }
 
+/// <summary>
+/// CPU code only (spec/pir.md §3.2). One element of a read-only table: <c>@table[index]</c>. The front end proves the
+/// index in range. Allowed wherever CPU code is, pure code included: the bytes never change.
+/// </summary>
+public sealed record Lookup(Value Result, string Table, Value Index) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Index];
+}
+
+/// <summary>Node code only: the address of a table, a data cell or a CPU function in its declared convention.</summary>
+public sealed record AddressOf(Value Result, string Symbol) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+}
+
+/// <summary>Node code only: a block of <see cref="Bytes"/> zeroed bytes in the function's frame, 16-aligned.</summary>
+public sealed record Stack(Value Result, int Bytes) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+}
+
+/// <summary>An address a number of strides past another: <c>address + index × stride</c>, modulo 2^64.</summary>
+public sealed record Indexed(Value Result, Value Address, Value Count, int Stride) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [Address, Count];
+}
+
+/// <summary>Node code only: a call through an address, by a named convention (a HostTable entry, or a foreign function).</summary>
+public sealed record CallPointer(Seq<Value> Results, Convention Convention, bool Variadic, Value Target, Seq<Value> Args) : Instr {
+    public override IEnumerable<Value> Defines => Results;
+    public override IEnumerable<Value> Uses => [Target, .. Args];
+}
+
 /// <summary>A push block: members at explicit offsets, which the gpu layout rule must give (spec/layout.md §2).</summary>
 public sealed record PushBlock(string Name, int Size, Seq<PushMember> Members);
 public sealed record PushMember(int Offset, string Name, PType Type);
@@ -190,6 +232,24 @@ public sealed record Function(
     Region Body,
     Seq<int> LocalSize) {
     public Seq<Value> Params => Body.Params;
+    /// <summary>The convention it is entered by: Puck's, or a foreign one for a function the OS or a driver calls
+    /// (spec/abi.md §2, inbound), whose address <see cref="AddressOf"/> gives.</summary>
+    public Convention Inbound { get; init; } = Convention.Puck;
 }
 
-public sealed record Module(string Name, Seq<PushBlock> PushBlocks, Seq<Function> Functions);
+/// <summary>A read-only table in the image's const section: <see cref="Values"/> as bits, one per element.</summary>
+public sealed record Table(string Name, PType Element, Seq<ulong> Values);
+
+/// <summary>
+/// A function this module calls and does not define (spec/pir.md §3.2). A Puck external is another module's export
+/// (<see cref="Library"/> is the module, <see cref="Symbol"/> the export); a foreign one is a system library's, which
+/// only an executable may import (spec/image.md §1: images import nothing from the OS).
+/// </summary>
+public sealed record External(string Name, Convention Convention, string Library, string Symbol, string? Version, Seq<PType> Params, Seq<PType> Results, bool Variadic, Effect Effect);
+
+public sealed record Module(string Name, Seq<PushBlock> PushBlocks, Seq<Function> Functions) {
+    public Seq<Table> Tables { get; init; } = Seq<Table>.Empty;
+    /// <summary>64-byte writable cells the stub owns, one per mapped binding (spec/abi.md §7).</summary>
+    public Seq<string> Cells { get; init; } = Seq<string>.Empty;
+    public Seq<External> Externals { get; init; } = Seq<External>.Empty;
+}

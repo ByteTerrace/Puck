@@ -1,6 +1,6 @@
 # PIR
 
-PIR is the compiler's one intermediate form (choice 19; design/claude/core.md §10): **structured SSA**. Both back ends
+PIR is the compiler's one intermediate form (choice 19): **structured SSA**. Both back ends
 start from it, the x86-64 back end (P1) and the GPU back end (P2), and P2 builds from hand-written PIR text before the
 front end exists. **The definition is the C# records and the text form in `bootstrap/Pir`**: `Model.cs` (the records),
 `Text.cs` (the printer and literals), `Parser.cs`, `Verifier.cs`. This file says what they mean; where it and the code
@@ -98,6 +98,53 @@ results are the values of that last `next`. So every loop is total and its cost 
 attack on C 6's "bounded-loop exhaustion"): a `for i in 0..N` is `loop %i bound N`, and a `while … bound N` is a loop with
 `next … while`.
 
+### 3.2 CPU-only forms
+
+What the stub and the node need and GPU code never sees (P2's back end may refuse them by effect). Module items come
+after the push blocks, before the functions, in this order:
+
+| Text | Record | Meaning |
+|---|---|---|
+| `table @k u32 [1, 2]` | `Table` | a read-only array of scalars in the image's const section |
+| `cell @c` | `Module.Cells` | a 64-byte zeroed writable cell the stub owns, one per mapped binding (abi.md §7) |
+| `extern @f puck "Module" "export" (u32) -> (u32) effect pure` | `External` | another module's export, called through an import slot (image.md §3) |
+| `extern @f win64 "kernel32.dll" "ExitProcess" (u32) -> () effect node` | `External` | a system library's function, by its convention; `version "GLIBC_2.34"` names a symbol version, a last `...` a variadic one. Only an executable imports it (image.md §1) |
+| `fn @f(…) -> (…) effect node inbound win64 { … }` | `Function.Inbound` | a function foreign code enters, through a generated inbound thunk (abi.md §2) |
+
+| Text | Record | Effects | Meaning |
+|---|---|---|---|
+| `%x = lookup u32, @k, %i` | `Lookup` | all but `gpu` | element `%i` of a table; the front end proves the index |
+| `%q = index %p, %i, 8` | `Indexed` | those with memory | `%p + %i × 8`, modulo 2^64 |
+| `%p = address @k` | `AddressOf` | `node` | the address of a table, a cell or a CPU function in its declared convention (the body for Puck, the inbound thunk for a foreign callback) |
+| `%p = stack 64` | `Stack` | `node` | that many zeroed bytes in the function's frame, 16-aligned; zeroed each time it runs |
+| `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | an address as the number it is, and back |
+| `%r = callptr win64 %f(%a) -> (u32)` | `CallPointer` | `node` | a call through an address, by a convention (`puck` for a HostTable entry); `callptr sysv variadic %f(…)` for a variadic one |
+
+### 3.3 Proved facts
+
+The front end proves every divisor non-zero, every `MIN / -1` out, every shift count below the width and every table
+index in range (arithmetic.md §3), and PIR carries the proofs, so a back end never takes one on trust and never adds a
+guard:
+
+| Text | Record | Meaning |
+|---|---|---|
+| `%d = prove %b, 1, 8` | `Prove` | `%d` is `%b` unchanged, and lies from 1 to 8 (each lane of a vector) |
+| `%d = prove %b, -8, 8, nonzero` | `Prove` | the same, and no lane is zero |
+
+The bounds are literals of the value's type: an integer, or a `fixed` (whose raw value the range is of). A fact is
+about the new value, so it holds exactly where that value is visible: a divisor that a condition guards is proved inside
+the guarded arm and cannot leave it (the π-nodes of Bodík, Gupta and Sarkar's *ABCD*, PLDI 2000). A back end gives the
+result the operand's register or id. The verifier knows a constant's value and a `prove`'s range, and nothing else,
+and requires (`PIR13`):
+
+- `div` and `rem` (integer and fixed): the divisor is non-zero; for signed integers also that it is never -1, or the
+  dividend never the type's least value;
+- `shl` and `shr`: the count is from 0 to the width less one;
+- `lookup`: the index is from 0 to the table's last element.
+
+A `.sat` or `.wrap` operation whose exact result the front end proved in range is written plain, so one that remains can
+leave the range; its operands carry `prove` where their ranges are narrower than their type.
+
 ## 4. Effects and the verifier
 
 The effect is written on each function (the front end infers it from the block it came from, choice 20). What each
@@ -109,7 +156,9 @@ allows:
 | `present` | all | `load store offset` | `present`, `pure` |
 | `gpu` | `bool i32 u32 f32 f16` and their vectors | none; push blocks in stage entries | `gpu`, `pure` |
 | `node` | all | all | anything but `gpu` |
-| `pure` | all | none | `pure` |
+| `pure` | all | none but `lookup` | `pure` |
+
+A foreign external is callable from `node` only; a Puck external carries its export's effect and follows the table.
 
 `Verifier.Verify` checks, and refuses with:
 
@@ -127,9 +176,11 @@ allows:
 | `PIR10` | stage entries: effect `gpu`, every parameter and result bound as §5 allows, the push block declared and read by its members' names and types, its offsets those of the gpu layout rule |
 | `PIR11` | the GPU subset, including every transitively called `pure` helper: no signed `rem`, no type outside it |
 | `PIR12` | names of functions and push blocks are unique in the module |
+| `PIR13` | each divisor, shift count and table index is a constant or proved in range (§3.3) |
 
-The texts are `Verifier.cs`'s; each states the fix. Range proofs (indices, divisors, `MIN / -1`, shift counts) belong
-to the front end, which writes plain `add`/`div` only where it proved them (spec/arithmetic.md §3).
+The texts are `Verifier.cs`'s; each states the fix. Making the range proofs belongs to the front end, which writes a
+plain `add` only where it proved the result in range (spec/arithmetic.md §3); §3.3's facts carry the ones a back end
+rests on.
 
 ## 5. GPU entries, bindings and push blocks
 
@@ -150,41 +201,33 @@ A **push block** is declared at module level with each member's offset, which mu
 spec/layout.md §2), and its size; an entry names the one it reads (`push draw`) and reads members by name. Its
 descriptor is the one the frame program names (spec/frame.md §3), so the CPU writes the same offsets the shader reads.
 
-## 6. Lowering to SPIR-V or to Shokado IR
+## 6. Lowering to SPIR-V
 
-The wire target is SPIR-V 1.6, checked by `spirv-val` (frame.md §2). The [Shokado evaluation](../design/shokado/report.md)
-recommends direct emission for P2. The comparison below uses [Shokado at 6eceee0](https://github.com/shokado/shokado/tree/6eceee0bb121da408050d79a5162bf80756bf925),
-its source tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h`)
-and the builder probe. It introduces no build or runtime dependency.
+P2 lowers the GPU subset directly to SPIR-V 1.6, checked by `spirv-val` and the GPU rules (frame.md §2). Why our own
+emitter and not Shokado's IR is in the [evaluation](../design/shokado/report.md).
 
 Target 1 emits `bool`, `i32`, `u32`, `f32` and their vectors. Only the numeric types cross an entry interface
 or occupy a push block. Lowering refuses `f16` and saturating integer arithmetic (`PIR11`). For integer division,
-remainder and shifts the current proof is a constant in every divisor or count lane, including after a scalar
-broadcast. Divisors must be nonzero, signed divisors must also differ from −1, and counts must be in 0…31.
+remainder and shifts it takes a constant in every divisor or count lane, including after a scalar broadcast:
+divisors nonzero, signed divisors also not −1, counts in 0…31. §3.3's `prove` carries the front end's proof for the rest;
+target 1 does not read it yet.
 
-| PIR | SPIR-V | Shokado IR |
-|---|---|---|
-| region with parameters | a block with `OpPhi`s | a block; parameters become `phi`s at its head |
-| `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block | `if` (condition, then, else blocks), arms end in `yield`, results as `phi` |
-| `loop … bound N … next v while c` | `OpLoopMerge` and `OpPhi` for the index and carries in the header. The continue block tests `i + 1 < N && c` and branches to the header or the merge. | `loop` with a body block, `phi`s for the index and carries, the `i + 1 < N && c` test choosing `continue` or `break` (Shokado's loops carry no trip count, so the bound is that explicit test) |
-| `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
-| `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). | `urem` |
-| `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
-| `select`, `clamp` | `OpSelect`, typed `GLSL.std.450` max then min, as in §3 | `select`, `fclamp`/`iclamp`/`uclamp` |
-| `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` | `convert`, `construct`, `extract`, `insert` |
-| `call` | inlined (no `OpFunctionCall` in the output) | inline in PIR before lowering. Shokado's inliner can decline a call |
-| entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` | a stage entry (`Vertex`, `Fragment`, `Compute`) with bound inputs and outputs; builtins `position` and friends (`ir_builtin.inl`) |
-| push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member | an immediate (`SKDIRImmediate {offset, type}`; Bento's `[[immediate]]`), layout `Std430` |
+| PIR | SPIR-V |
+|---|---|
+| region with parameters | a block with `OpPhi`s |
+| `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block |
+| `loop … bound N … next v while c` | `OpLoopMerge` and `OpPhi` for the index and carries in the header. The continue block tests `i + 1 < N && c` and branches to the header or the merge. |
+| `add sub mul div min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpFDiv`/`OpSDiv`/`OpUDiv`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … |
+| `rem` on `u32` and its vectors | `OpUMod`. Signed remainder is refused even inside an inlined pure helper (`PIR11`). |
+| `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … |
+| `select`, `clamp` | `OpSelect`, typed `GLSL.std.450` max then min, as in §3 |
+| `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` |
+| `call` | inlined (no `OpFunctionCall` in the output) |
+| entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` |
+| push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member |
 
 GPU `clamp` computes `min(max(x, lo), hi)` even when one lane has `lo > hi`. The combined clamp instructions
 43–45 of [GLSL.std.450](https://registry.khronos.org/SPIR-V/specs/unified1/GLSL.std.450.html) give poison in that case.
-
-The [builder probe](../design/shokado/bridge.c) binds vertex index through `SKD_IR_CONTEXT_VERTEXID` and
-global invocation ID through `SKD_IR_CONTEXT_DISPATCHTHREADID`. Its three optimized fixtures have version word
-`0x00010600` at byte 4. The evaluation describes explicit PHI placement. It does not establish that every lowering
-emits legal code. P2 checks the emitted words for calls and signed remainder, validates the two stages, then runs
-them on RADV and the 2060. A future second shader target would reopen the comparison, including `instance_index`
-and `frag_coord` tests.
 
 ## 7. Fixtures
 
@@ -196,22 +239,23 @@ The fragment entry returns the colour at location 0. See also `design/probes-spe
 
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
 clamp(pos + vel, −1, 1)`), `@draw_vertex` and `@draw_fragment` with the
-push block of `spec/vectors/layout/push-draw`. `control.pir` exercises an `if` with merged results inside a counted loop,
-an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. In `stripes.pir`, adjacent
-fragments take different exits from a two-carry loop in a twice-inlined helper. Each arm yields both the amount
-to add and the next step. `gpu/stripes-readback` checks both
+push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with
+merged results inside a counted loop, proved facts, an early-exit loop, a `pure` function called from `sim` and `gpu`
+code, and a compute entry. In `stripes.pir`, adjacent fragments take different exits from a two-carry loop in a
+twice-inlined helper. Each arm yields both the amount to add and the next step. `gpu/stripes-readback` checks both
 results in the colour attachment after validation with `spirv-val`. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 
-Laws: `pir/shape`, `pir/control` (parse, verify, print, and the printed text equals the fixture with its comment lines
+Laws: `pir/shape`, `pir/control`, `pir/node` (parse, verify, print, and the printed text equals the fixture with its comment lines
 removed; printing is stable), `pir/literals`, `pir/push-matches-layout`, `pir/refuse-*`, and `pir/tick-runs` (the
 reference interpreter of `bootstrap/Pir/Interpreter.cs` runs `@tick` and agrees with the reference evaluator's slice
 tick over a stick trace).
 
 ## Refusals
 
-`PIR01`–`PIR12`, §4's table; each text is `Verifier.cs`'s or `Parser.cs`'s, and states the fix.
+`PIR01`–`PIR13`, §4's table; each text is `Verifier.cs`'s or `Parser.cs`'s, and states the fix.
 
 ## Vectors
 
-The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/stripes.pir` and `fixtures/refuse/*.pir`, one law each.
+The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/node.pir`, `fixtures/stripes.pir` and
+`fixtures/refuse/*.pir`, one law each.

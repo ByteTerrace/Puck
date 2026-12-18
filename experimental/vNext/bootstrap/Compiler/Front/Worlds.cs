@@ -1,0 +1,273 @@
+using System.Globalization;
+using Puck.Formats;
+
+namespace Puck.Compiler;
+
+public sealed record SeatSymbol(string Name, Ty Type, Span Span);
+public sealed record PortSymbol(string Name, Ty Type, string World, string Export, Span Span);
+public sealed record ExportSymbol(string Name, Ty Type, string Seat, Span Span);
+/// <summary>An instance: its key, its module, its earlier keys, and what each of the module's inputs is bound to, in input order.</summary>
+public sealed record InstanceSymbol(string Key, string Module, Seq<string> Was, Seq<string> Inputs, Span Span);
+
+/// <summary>A checked world: what the composer turns into a plan.</summary>
+public sealed class WorldSymbol(string name, Syntax syntax) {
+    public string Name { get; } = name;
+    public Syntax Syntax { get; } = syntax;
+    public Source Source => Syntax.Tree.Source;
+    public uint Rate { get; set; } = 60;
+    public List<SeatSymbol> Seats { get; } = [];
+    public List<PortSymbol> Ports { get; } = [];
+    public List<ExportSymbol> Exports { get; } = [];
+    public List<InstanceSymbol> Instances { get; } = [];
+    public ulong Cpu { get; set; }
+    public ulong Gpu { get; set; }
+    public ulong Bake { get; set; }
+    public List<TimeTarget> Targets { get; } = [];
+    public Span BudgetSpan { get; set; }
+}
+
+/// <summary>Checks a world against the modules it instances and the worlds its ports listen to (spec/lang.md, spec/plan.md §7).</summary>
+public sealed class WorldChecker {
+    readonly Diagnostics diagnostics;
+    readonly Syntax syntax;
+    readonly WorldSymbol world;
+    readonly IReadOnlyDictionary<string, ModuleInterface?> modules;
+    readonly IReadOnlyDictionary<string, Syntax> worlds;
+    readonly Dictionary<string, string> declared = new(StringComparer.Ordinal);
+
+    WorldChecker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface?> modules, IReadOnlyDictionary<string, Syntax> worlds) {
+        (this.syntax, this.diagnostics, this.modules, this.worlds) = (syntax, diagnostics, modules, worlds);
+        world = new WorldSymbol(Checker.NameOf(syntax, 1) ?? "Main", syntax);
+    }
+
+    /// <summary>A module whose interface is null failed its own check; what rests on it is left unsaid.</summary>
+    public static WorldSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface?> modules, IReadOnlyDictionary<string, Syntax> worlds) {
+        var c = new WorldChecker(syntax, diagnostics, modules, worlds);
+        c.World();
+        return c.world;
+    }
+
+    void Error(string code, Span span, string problem, params Edit[] fix) => diagnostics.Add(code, syntax.Tree.Source, span, problem, fix);
+    static Edit Replace(Span span, string text) => new(span, text);
+    static Edit Stand(Span span, string text) => new(span, text, true);
+    static Edit Insert(int at, string text) => new(Span.At(at), text);
+    int End => syntax.Span.End - (syntax.Text.EndsWith('}') ? 1 : 0);
+
+    bool Declare(string name, string what, Span span) {
+        if (declared.TryGetValue(name, out var other)) {
+            Error("N002", span, $"'{name}' already names {other} in this world; names are distinct", Replace(span, Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n))));
+            return false;
+        }
+        declared.Add(name, what);
+        return true;
+    }
+
+    void World() {
+        Rate();
+        foreach (var s in syntax.All(SyntaxKind.Seat)) {
+            if (s.Token(TokenKind.Name, 1) is { } n && Declare(s.TextOf(n), "a seat", n.Span)) {
+                world.Seats.Add(new SeatSymbol(s.TextOf(n), Record(s), n.Span));
+            }
+        }
+        foreach (var p in syntax.All(SyntaxKind.Port)) {
+            Port(p);
+        }
+        foreach (var e in syntax.All(SyntaxKind.Export)) {
+            Export(e);
+        }
+        foreach (var i in syntax.All(SyntaxKind.Instance)) {
+            Instance(i);
+        }
+        Budget();
+    }
+
+    void Rate() {
+        var rates = syntax.All(SyntaxKind.Rate).ToList();
+        if (rates.Count == 0) {
+            Error("W001", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, "a world states its ticks per second", Insert(syntax.Token(TokenKind.OpenBrace)?.End ?? End, " rate 60"));
+            return;
+        }
+        foreach (var extra in rates.Skip(1)) {
+            Error("N003", extra.Span, "a world has one rate, and this one already has it", Stand(extra.Span, ""));
+        }
+        if (rates[0].Token(TokenKind.Number) is not { } n) {
+            return;
+        }
+        if (!uint.TryParse(rates[0].TextOf(n), NumberStyles.None, CultureInfo.InvariantCulture, out var rate) || rate == 0 || 50400 % rate != 0) {
+            var near = Enumerable.Range(1, 50400).Where(r => 50400 % r == 0).MinBy(r => Math.Abs((long)r - rate));
+            Error("W002", n.Span, $"rate {rates[0].TextOf(n)} does not divide 50400; choose a rate such as 30, 60 or 120", Replace(n.Span, near.ToString(CultureInfo.InvariantCulture)));
+            return;
+        }
+        world.Rate = rate;
+    }
+
+    /// <summary>The record a seat, port or export carries: v1 knows the stick.</summary>
+    Ty Record(Syntax s) {
+        var type = s.Child(SyntaxKind.NamedType) ?? s.Child(SyntaxKind.ArrayType);
+        if (type is { } t && t.Text != "Stick") {
+            Error("T009", t.Span, $"a seat, port or export carries a device's record, and {t.Text} is not one; the slice's is Stick", Replace(t.Span, "Stick"));
+        }
+        return Ty.Stick;
+    }
+
+    void Port(Syntax p) {
+        if (p.Token(TokenKind.Name, 1) is not { } n || !Declare(p.TextOf(n), "a port", n.Span)) {
+            return;
+        }
+        Record(p);
+        if (p.Token(TokenKind.Name, 3) is not { } from || p.Token(TokenKind.Name, 4) is not { } export) {
+            return;
+        }
+        var (sender, name) = (p.TextOf(from), p.TextOf(export));
+        if (!worlds.TryGetValue(sender, out var other)) {
+            var near = Nearest.To(sender, worlds.Keys);
+            Error("N001", from.Span, $"no world is named '{sender}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(p.Span, $"seat {p.TextOf(n)}: Stick") : Replace(from.Span, near));
+            return;
+        }
+        var exports = other.All(SyntaxKind.Export).Select(e => Checker.NameOf(e, 1)).OfType<string>().ToList();
+        if (!exports.Contains(name)) {
+            var near = Nearest.To(name, exports);
+            Error("N010", export.Span, $"world '{sender}' exports no '{name}'" + (exports.Count == 0 ? "" : $"; it has {string.Join(", ", exports)}"), exports.Count == 0 ? Replace(p.Span, $"seat {p.TextOf(n)}: Stick") : Replace(export.Span, near ?? exports[0]));
+            return;
+        }
+        world.Ports.Add(new PortSymbol(p.TextOf(n), Ty.Stick, sender, name, n.Span));
+    }
+
+    void Export(Syntax e) {
+        if (e.Token(TokenKind.Name, 1) is not { } n || !Declare(e.TextOf(n), "an export", n.Span)) {
+            return;
+        }
+        Record(e);
+        var value = e.Nodes[^1];
+        var seat = value.Text;
+        if (world.Seats.All(s => s.Name != seat)) {
+            var near = Nearest.To(seat, world.Seats.Select(s => s.Name)) ?? world.Seats.FirstOrDefault()?.Name;
+            Error("W003", value.Span, "a world exports a seat of its own", near is null ? Replace(e.Span, $"seat {(declared.ContainsKey("pad") ? "pad2" : "pad")}: Stick") : Replace(value.Span, near));
+            return;
+        }
+        world.Exports.Add(new ExportSymbol(e.TextOf(n), Ty.Stick, seat, n.Span));
+    }
+
+    void Instance(Syntax i) {
+        var aliased = i.Token(TokenKind.Colon) is not null;
+        if (i.Token(TokenKind.Name) is not { } key || i.Token(TokenKind.Name, aliased ? 1 : 0) is not { } moduleToken) {
+            return;
+        }
+        var module = i.TextOf(moduleToken);
+        if (!modules.TryGetValue(module, out var face)) {
+            var near = Nearest.To(module, modules.Keys);
+            Error("N004", moduleToken.Span, $"no module is named '{module}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Stand(i.Span, "") : Replace(moduleToken.Span, near));
+            return;
+        }
+        if (declared.ContainsKey(i.TextOf(key)) && !aliased) {
+            var fresh = Enumerable.Range(2, 1000).Select(n => i.TextOf(key) + n).First(n => !declared.ContainsKey(n));
+            Error("N002", key.Span, $"'{i.TextOf(key)}' already names {declared[i.TextOf(key)]} in this world; name this instance", Insert(key.Start, $"{fresh}: "));
+            return;
+        }
+        if (!Declare(i.TextOf(key), "an instance", key.Span) || face is null) {
+            return;
+        }
+        var bound = new Dictionary<string, string>(StringComparer.Ordinal);
+        var sources = world.Seats.Select(s => s.Name).Concat(world.Ports.Select(p => p.Name)).ToList();
+        var list = i.Child(SyntaxKind.Arguments);
+        foreach (var a in list?.All(SyntaxKind.Argument) ?? []) {
+            var name = a.Token(TokenKind.Assign) is not null ? a.Token(TokenKind.Name) : null;
+            var value = a.Nodes[^1];
+            if (name is not { } n || face.Inputs.All(x => x.Name != a.TextOf(n))) {
+                var given = name is { } g ? a.TextOf(g) : "";
+                var near = name is null ? face.Inputs.FirstOrDefault(x => !bound.ContainsKey(x.Name)).Name : Nearest.To(given, face.Inputs.Select(x => x.Name)) ?? face.Inputs.FirstOrDefault().Name;
+                Error("W004", a.Span, name is null ? $"'{module}' takes its inputs by name" : $"'{module}' has no input '{given}'",
+                    near is null ? Replace(list!.Value.Span, "()") : name is { } wrong ? Replace(wrong.Span, near) : Insert(a.Span.Start, $"{near} = "));
+                continue;
+            }
+            if (!sources.Contains(value.Text)) {
+                var near = Nearest.To(value.Text, sources) ?? sources.FirstOrDefault();
+                if (near is null) {
+                    Error("W003", value.Span, $"'{value.Text}' is not a seat or port of this world", Insert(i.Span.Start, $"seat {(Parser.Reserved.Contains(value.Text) || value.Kind != SyntaxKind.Name ? "pad" : value.Text)}: Stick\n  "));
+                } else {
+                    Error("W003", value.Span, $"'{value.Text}' is not a seat or port of this world", Replace(value.Span, near));
+                }
+                continue;
+            }
+            if (!bound.TryAdd(a.TextOf(n), value.Text)) {
+                Error("T021", a.Span, $"'{a.TextOf(n)}' is given twice", Replace(list!.Value.Span, $"({string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}"))})"));
+            }
+        }
+        var unbound = face.Inputs.Where(x => !bound.ContainsKey(x.Name)).Select(x => x.Name).ToList();
+        if (unbound.Count > 0) {
+            if (!diagnostics.Any) {
+                var source = sources.FirstOrDefault();
+                var text = string.Join(", ", bound.Select(b => $"{b.Key} = {b.Value}").Concat(unbound.Select(u => $"{u} = {source ?? "pad"}")));
+                Error("W005", i.Span, $"input {string.Join(", ", unbound.Select(u => $"'{u}'"))} of '{module}' is bound to nothing; bind it to a seat or port",
+                    source is null ? [Insert(i.Span.Start, "seat pad: Stick\n  "), Replace(list!.Value.Span, $"({text})")] : [Replace(list!.Value.Span, $"({text})")]);
+            }
+            return;
+        }
+        var was = i.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : [];
+        foreach (var w in was.Where(w => declared.TryGetValue(w, out _))) {
+            Error("F001", i.Child(SyntaxKind.Lineage)!.Value.Span, $"'{w}' names {declared[w]} in this world, so it cannot also be an earlier name", Stand(i.Child(SyntaxKind.Lineage)!.Value.Span, ""));
+        }
+        world.Instances.Add(new InstanceSymbol(i.TextOf(key), module, was, face.Inputs.Select(x => bound[x.Name]).ToArray(), key.Span));
+    }
+
+    void Budget() {
+        var budgets = syntax.All(SyntaxKind.Budget).ToList();
+        foreach (var extra in budgets.Skip(1)) {
+            Error("N003", extra.Span, "a world has one budget, and this one already has it", Stand(extra.Span, ""));
+        }
+        if (budgets.Count == 0) {
+            Error("W006", syntax.Token(TokenKind.Name, 1)?.Span ?? syntax.Span, "a world declares its memory, which the composer proves it keeps", Insert(End, " budget { cpu 64 KiB, gpu 1 MiB } "));
+            return;
+        }
+        world.BudgetSpan = budgets[0].Span;
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        var times = new Dictionary<string, (ulong Tick, ulong Frame)>(StringComparer.Ordinal);
+        foreach (var b in budgets[0].All(SyntaxKind.BudgetItem)) {
+            if (b.Token(TokenKind.Name) is not { } n || b.Token(TokenKind.Number) is not { } amount) {
+                continue;
+            }
+            var name = b.TextOf(n);
+            if (name is not ("cpu" or "gpu" or "bake" or "tick" or "frame")) {
+                Error("W007", n.Span, $"'{name}' is not a budget; they are cpu, gpu, bake, tick and frame", Replace(n.Span, Nearest.To(name, ["cpu", "gpu", "bake", "tick", "frame"]) ?? "cpu"));
+                continue;
+            }
+            var timed = name is "tick" or "frame";
+            var profiled = b.Token(TokenKind.At) is not null;
+            var unit = b.Token(TokenKind.Name, 1) is { } u && (!profiled || u.Start < b.Token(TokenKind.At)!.Value.Start) ? b.TextOf(u) : "";
+            ulong scale = (timed, unit) switch {
+                (false, "B") => 1, (false, "KiB") => 1 << 10, (false, "MiB") => 1 << 20, (false, "GiB") => 1 << 30,
+                (true, "ns") => 1, (true, "us") => 1000, (true, "ms") => 1_000_000,
+                (false, "") when b.TextOf(amount) == "0" => 1, _ => 0,
+            };
+            if (scale == 0 || timed != profiled || !ulong.TryParse(b.TextOf(amount), NumberStyles.None, CultureInfo.InvariantCulture, out var count) || count > ulong.MaxValue / scale) {
+                var whole = new string([.. b.TextOf(amount).TakeWhile(char.IsAsciiDigit)]);
+                Error("W007", b.Span, timed ? $"{name} is a whole number of ns, us or ms on a device profile, such as '{name} 20 us @ deck'" : $"{name} is a whole number of B, KiB, MiB or GiB",
+                    Replace(b.Span, timed ? $"{name} {(whole.Length is 0 or > 9 ? "20" : whole)} {(unit is "ns" or "us" or "ms" ? unit : "us")} @ {(profiled && b.Token(TokenKind.Name, unit.Length > 0 ? 2 : 1) is { } p ? b.TextOf(p) : "deck")}"
+                        : $"{name} {(whole.Length is 0 or > 9 ? "64" : whole)} {(unit is "B" or "KiB" or "MiB" or "GiB" ? unit : "KiB")}"));
+                continue;
+            }
+            var profile = timed && b.Token(TokenKind.Name, 2) is { } at ? b.TextOf(at) : "";
+            if (!seen.Add($"{name}@{profile}")) {
+                Error("N002", n.Span, $"'{name}' is declared twice", Replace(b.Span, $"{name}2"));
+                continue;
+            }
+            var value = count * scale;
+            switch (name) {
+                case "cpu": world.Cpu = value; break;
+                case "gpu": world.Gpu = value; break;
+                case "bake": world.Bake = value; break;
+                default:
+                    var known = times.GetValueOrDefault(profile);
+                    times[profile] = name == "tick" ? (value, known.Frame) : (known.Tick, value);
+                    break;
+            }
+        }
+        foreach (var missing in new[] { ("cpu", "64 KiB"), ("gpu", "1 MiB") }.Where(m => !seen.Contains($"{m.Item1}@"))) {
+            if (!diagnostics.Any) {
+                var some = budgets[0].All(SyntaxKind.BudgetItem).Any();
+                Error("W006", budgets[0].Span, $"the budget states no {missing.Item1}", Insert(budgets[0].Token(TokenKind.OpenBrace)?.End ?? budgets[0].Span.End, $" {missing.Item1} {missing.Item2}{(some ? "," : "")}"));
+            }
+        }
+        world.Targets.AddRange(times.OrderBy(t => t.Key, StringComparer.Ordinal).Select(t => new TimeTarget(t.Key, t.Value.Tick, t.Value.Frame)));
+    }
+}

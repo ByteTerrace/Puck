@@ -1,0 +1,627 @@
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// Checks one module: names, types, effects, ranges and definite assignment, in one walk that makes the typed tree
+/// (Bound.cs). Every refusal is a <see cref="Diagnostic"/> whose fix is edits; spec/lang.md lists the codes.
+/// </summary>
+public sealed partial class Checker {
+    /// <summary>Where code stands: it decides which names are visible and what a float may reach.</summary>
+    enum Where { Constant, Tick, Migrate, Function, Push, Shader }
+
+    readonly Diagnostics diagnostics;
+    readonly Source source;
+    readonly ModuleSymbol module;
+    readonly IReadOnlyDictionary<string, ModuleInterface> imports;
+    readonly Dictionary<string, (string What, Span Span)> declared = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Ty.Record> records = new(StringComparer.Ordinal) { ["Stick"] = Ty.Stick };
+    readonly Dictionary<string, Syntax> constants = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Expr?> constantValues = new(StringComparer.Ordinal);
+    readonly Dictionary<string, Table> tables = new(StringComparer.Ordinal);
+    readonly Dictionary<string, FunctionSymbol> functions = new(StringComparer.Ordinal);
+    readonly Dictionary<string, ExternalSymbol> externals = new(StringComparer.Ordinal);
+    readonly Dictionary<string, string> strings = new(StringComparer.Ordinal);
+
+    Where where = Where.Constant;
+    FunctionSymbol current;
+    Flow flow = new();
+
+    Checker(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous) {
+        this.diagnostics = diagnostics;
+        this.imports = imports;
+        source = syntax.Tree.Source;
+        module = new ModuleSymbol(NameOf(syntax, 1) ?? "Main", syntax) { Previous = previous };
+        current = new FunctionSymbol("", syntax);
+    }
+
+    /// <summary>
+    /// Checks a module. <paramref name="previous"/> is the state layout <c>old</c> names; without one, what
+    /// <c>migrate</c> reads of it has no known type and goes unchecked, and the module cannot be built.
+    /// </summary>
+    public static ModuleSymbol Check(Syntax syntax, Diagnostics diagnostics, IReadOnlyDictionary<string, ModuleInterface> imports, LayoutDescriptor? previous = null) {
+        var c = new Checker(syntax, diagnostics, imports, previous);
+        c.Module();
+        return c.module;
+    }
+
+    /// <summary>The modules a module's syntax imports, in source order.</summary>
+    public static IEnumerable<(string Name, Span Span)> ImportsOf(Syntax syntax) =>
+        syntax.All(SyntaxKind.Import).Select(i => i.Token(TokenKind.Name, 1)).OfType<Token>().Select(t => (syntax.TextOf(t), t.Span));
+
+    public static string? NameOf(Syntax s, int nth) => s.Token(TokenKind.Name, nth) is { } t ? s.TextOf(t) : null;
+
+    void Error(string code, Span span, string problem, params Edit[] fix) => diagnostics.Add(code, source, span, problem, fix);
+    static Edit Replace(Span span, string text) => new(span, text);
+    /// <summary>A fix that only makes the program check: the author's own code goes.</summary>
+    static Edit Stand(Span span, string text) => new(span, text, true);
+    static Edit Insert(int at, string text) => new(Span.At(at), text);
+    string Text(Span span) => source.Slice(span);
+
+    bool Declare(string name, string what, Span span) {
+        if (declared.TryGetValue(name, out var other)) {
+            Error("N002", span, $"'{name}' already names {other.What} here; names are distinct", Replace(span, Fresh(name)));
+            return false;
+        }
+        declared.Add(name, (what, span));
+        return true;
+    }
+
+    string Fresh(string name) => Enumerable.Range(2, 1000).Select(n => name + n).First(n => !declared.ContainsKey(n));
+
+    // ---- the module's items
+
+    void Module() {
+        var items = module.Syntax.Nodes;
+        foreach (var s in items.Where(i => i.Kind == SyntaxKind.Struct)) {
+            Struct(s);
+        }
+        foreach (var i in items) {
+            Declaration(i);
+        }
+        foreach (var name in constants.Keys.ToList()) {
+            Constant(name, constants[name].Span);
+        }
+        State(items);
+        foreach (var f in module.Functions.ToList()) {
+            Function(f);
+        }
+        Once(items, SyntaxKind.Tick, "tick", Tick);
+        Once(items, SyntaxKind.Migrate, "migrate", Migrate);
+        Once(items, SyntaxKind.Entry, "entry", Entry);
+        Once(items, SyntaxKind.Pass, "pass", Pass);
+        Effects();
+    }
+
+    /// <summary>The slice has one of each; a second is refused rather than one silently winning.</summary>
+    void Once(List<Syntax> items, SyntaxKind kind, string what, Action<Syntax> check) {
+        var all = items.Where(i => i.Kind == kind).ToList();
+        foreach (var extra in all.Skip(1)) {
+            Error("N003", extra.Span, $"a module has one {what}, and this one already has it", Stand(extra.Span, ""));
+        }
+        if (all.Count > 0) {
+            check(all[0]);
+        }
+    }
+
+    void Declaration(Syntax s) {
+        Token? Name(int nth) => s.Token(TokenKind.Name, nth);
+        switch (s.Kind) {
+            case SyntaxKind.Import when Name(1) is { } n:
+                if (Declare(s.TextOf(n), "an import", n.Span) && !imports.ContainsKey(s.TextOf(n))) {
+                    var near = Nearest.To(s.TextOf(n), imports.Keys);
+                    Error("N004", n.Span, $"no module is named '{s.TextOf(n)}'", near is null ? Stand(s.Span, "") : Replace(n.Span, near));
+                }
+                module.Imports.Add(s.TextOf(n));
+                break;
+            case SyntaxKind.Input when Name(1) is { } n: {
+                var type = s.Nodes.Count > 0 ? Type(s.Nodes[^1]) : Ty.Unknown;
+                if (!type.IsUnknown && type != Ty.Stick) {
+                    Error("T009", s.Nodes[^1].Span, $"an input carries a device's record, and {type} is not one; the slice's is Stick", Replace(s.Nodes[^1].Span, "Stick"));
+                    type = Ty.Unknown;
+                }
+                if (Declare(s.TextOf(n), "an input", n.Span)) {
+                    module.Inputs.Add(new Variable(s.TextOf(n), type, VariableKind.Input, n.Span, module.Inputs.Count));
+                }
+                break;
+            }
+            case SyntaxKind.Constant when Name(1) is { } n:
+                if (Declare(s.TextOf(n), "a constant", n.Span)) {
+                    constants.Add(s.TextOf(n), s);
+                }
+                break;
+            case SyntaxKind.Cell when Name(1) is { } n:
+                if (Declare(s.TextOf(n), "a cell", n.Span)) {
+                    module.Cells.Add(s.TextOf(n));
+                }
+                break;
+            case SyntaxKind.Function: {
+                var exported = s.Has("export");
+                if (Name(exported ? 2 : 1) is { } n && Declare(s.TextOf(n), "a function", n.Span)) {
+                    Header(new FunctionSymbol(s.TextOf(n), s) { Exported = exported });
+                }
+                break;
+            }
+            case SyntaxKind.Foreign:
+                Foreign(s);
+                break;
+        }
+    }
+
+    void Struct(Syntax s) {
+        if (s.Token(TokenKind.Name, 1) is not { } n || !Declare(s.TextOf(n), "a struct", n.Span)) {
+            return;
+        }
+        var members = new List<(string, Ty)>();
+        foreach (var m in s.All(SyntaxKind.Member)) {
+            if (m.Token(TokenKind.Name) is not { } mn || m.Nodes.Count == 0) {
+                continue;
+            }
+            var type = Type(m.Nodes[^1]);
+            if (type is Ty.Table) {
+                Error("T011", m.Nodes[^1].Span, "a table is a constant and cannot be a struct's member", Replace(m.Nodes[^1].Span, "u32"));
+                type = Ty.Unknown;
+            }
+            if (members.Any(x => x.Item1 == m.TextOf(mn))) {
+                Error("N002", mn.Span, $"'{m.TextOf(mn)}' already names a member of '{s.TextOf(n)}'; names are distinct", Replace(mn.Span, m.TextOf(mn) + "2"));
+            } else {
+                members.Add((m.TextOf(mn), type));
+            }
+        }
+        if (members.Count == 0) {
+            Error("T010", n.Span, $"struct '{s.TextOf(n)}' has no members", Insert(s.Token(TokenKind.OpenBrace)?.End ?? n.End, " value: i32 "));
+        }
+        records[s.TextOf(n)] = new Ty.Record(s.TextOf(n), members.ToArray());
+    }
+
+    /// <summary>Reads a function's parameters and result, and adds it to the module.</summary>
+    void Header(FunctionSymbol f) {
+        foreach (var p in f.Syntax.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
+            if (p.Token(TokenKind.Name) is { } n && p.Nodes.Count > 0) {
+                var type = Type(p.Nodes[^1]);
+                if (type is Ty.Table) {
+                    Error("T011", p.Nodes[^1].Span, "a table is a constant and cannot be passed; pass an element, or name the table in the function", Replace(p.Nodes[^1].Span, "u32"));
+                    type = Ty.Unknown;
+                }
+                f.Parameters.Add(new Variable(p.TextOf(n), type, VariableKind.Parameter, n.Span, f.Parameters.Count));
+            }
+        }
+        if (ResultNode(f.Syntax) is { } r) {
+            f.Result = Type(r);
+            if (f.Result is Ty.Table) {
+                Error("T011", r.Span, "a table is a constant and cannot be returned", Replace(r.Span, "u32"));
+                f.Result = Ty.Unknown;
+            }
+        }
+        foreach (var (type, span) in f.Parameters.Select(p => (p.Type, p.Span)).Append((f.Result, f.Syntax.Span))) {
+            Touch(type, span, f);
+        }
+        if (functions.TryAdd(f.Name, f)) {
+            module.Functions.Add(f);
+        }
+    }
+
+    static Syntax? ResultNode(Syntax s) {
+        foreach (var n in s.Nodes) {
+            if (n.Kind is SyntaxKind.NamedType or SyntaxKind.ArrayType) {
+                return n;
+            }
+        }
+        return null;
+    }
+
+    /// <summary>Records what a type says of the function that holds it: a float, an address, or a type no shader has.</summary>
+    static void Touch(Ty type, Span span, FunctionSymbol f) {
+        foreach (var leaf in type.Leaves) {
+            if (leaf.IsFloat) {
+                f.Float ??= span;
+            }
+            if (leaf.Kind == Kind.Ptr) {
+                f.Node ??= (span, "it holds an address");
+            }
+            if (leaf.Kind is not (Kind.Bool or Kind.I32 or Kind.U32 or Kind.F32 or Kind.F16)) {
+                f.OutsideGpu ??= (span, Ty.Spell(leaf));
+            }
+        }
+    }
+
+    void Foreign(Syntax s) {
+        var conventionToken = s.Token(TokenKind.Name, 1);
+        var text = conventionToken is { } ct ? s.TextOf(ct) : "";
+        var convention = text switch { "win64" => Convention.Win64, "puck" => Convention.Puck, _ => Convention.SysV };
+        if (conventionToken is { } bad && text is not ("win64" or "sysv" or "puck")) {
+            Error("N005", bad.Span, $"'{text}' is not a calling convention; they are win64, sysv and puck", Replace(bad.Span, Nearest.To(text, ["win64", "sysv", "puck"]) ?? "win64"));
+        }
+        var library = s.Token(TokenKind.String) is { } l ? Unquote(s.TextOf(l)) : null;
+        if (convention == Convention.Puck && s.Token(TokenKind.String) is { } dll) {
+            Error("N005", dll.Span, "a Puck call through a pointer takes its address at the call site; remove the library", Stand(dll.Span, ""));
+        }
+        foreach (var f in s.All(SyntaxKind.ForeignFunction)) {
+            if (f.Token(TokenKind.Name, 1) is not { } n || !Declare(f.TextOf(n), "a foreign function", n.Span)) {
+                continue;
+            }
+            var symbol = new FunctionSymbol(f.TextOf(n), f) { Inbound = convention };
+            Header(symbol);
+            var variadic = f.Child(SyntaxKind.Parameters)?.Token(TokenKind.Ellipsis);
+            if (convention == Convention.Puck && variadic is { } dots) {
+                var start = symbol.Parameters.Count == 0 ? dots.Start : f.Child(SyntaxKind.Parameters)!.Value.All(SyntaxKind.Parameter).Last().Span.End;
+                Error("T012", dots.Span, "the Puck ABI has a fixed parameter list; declare every argument", Stand(new Span(start, dots.End), ""));
+            }
+            foreach (var (type, span) in symbol.Parameters.Select(p => (p.Type, p.Span)).Append((symbol.Result, n.Span))) {
+                if (!type.IsUnknown && type != Ty.None && AbiOf(type) is null) {
+                    Error("T012", span, $"{type} cannot cross a foreign boundary; pass an integer, bool, f32 or ptr", TypeEdit(f, span, "ptr"));
+                }
+            }
+            if (f.Child(SyntaxKind.Block) is not null) {
+                symbol.Node = (n.Span, "foreign code enters it");
+                continue;
+            }
+            functions.Remove(symbol.Name);
+            module.Functions.Remove(symbol);
+            var renamed = f.Has("as");
+            var first = f.Token(TokenKind.String);
+            var versioned = f.Has("version") ? f.Token(TokenKind.String, renamed ? 1 : 0) : null;
+            externals.Add(symbol.Name, new ExternalSymbol(symbol.Name, convention, library, renamed && first is { } a ? Unquote(f.TextOf(a)) : symbol.Name,
+                versioned is { } v ? Unquote(f.TextOf(v)) : null, symbol.Parameters.Select(p => p.Type).ToArray(), symbol.Result,
+                variadic is not null, Effect.Node, n.Span));
+        }
+    }
+
+    /// <summary>Replaces the type of the parameter named at <paramref name="name"/>, or else the result's.</summary>
+    static Edit TypeEdit(Syntax owner, Span name, string type) {
+        foreach (var p in owner.Child(SyntaxKind.Parameters)?.All(SyntaxKind.Parameter) ?? []) {
+            if (p.Token(TokenKind.Name)?.Span == name) {
+                return Replace(p.Nodes[^1].Span, type);
+            }
+        }
+        return Replace(ResultNode(owner)?.Span ?? name, type);
+    }
+
+    static string Unquote(string text) {
+        var sb = new System.Text.StringBuilder();
+        var end = text.Length > 1 && text[^1] == '"' ? text.Length - 1 : text.Length;
+        for (var i = 1; i < end; i++) {
+            if (text[i] != '\\' || i + 1 == end) {
+                sb.Append(text[i]);
+                continue;
+            }
+            i++;
+            sb.Append(text[i] switch { 'n' => '\n', 'r' => '\r', 't' => '\t', '0' => '\0', var c => c });
+        }
+        return sb.ToString();
+    }
+
+    /// <summary>The type a value has in a signature (spec/abi.md §4), or null when it has none.</summary>
+    public static AbiType? AbiOf(Ty type) => type.Pir is { IsVector: false } t ? AbiOf(t) : null;
+
+    public static AbiType? AbiOf(PType t) => t.Kind switch {
+        Kind.Bool => AbiType.Bool, Kind.I8 => AbiType.I8, Kind.I16 => AbiType.I16, Kind.I32 => AbiType.I32, Kind.I64 => AbiType.I64,
+        Kind.U8 => AbiType.U8, Kind.U16 => AbiType.U16, Kind.U32 => AbiType.U32, Kind.U64 => AbiType.U64,
+        Kind.Fixed => AbiType.I64, Kind.Fixed32 => AbiType.I32, Kind.Snorm16 => AbiType.I16, Kind.F32 => AbiType.F32, Kind.Ptr => AbiType.Ptr, _ => null,
+    };
+
+    // ---- types
+
+    static readonly Dictionary<string, Ty> Plains = MakePlains();
+
+    static Dictionary<string, Ty> MakePlains() {
+        var map = new Dictionary<string, Ty>(StringComparer.Ordinal) { ["Host"] = Ty.Host };
+        foreach (var k in Enum.GetValues<Kind>().Where(k => k is not (Kind.Snorm16 or Kind.F16))) {
+            map.Add(PType.Name(k), new Ty.Plain(PType.Of(k)));
+        }
+        for (var n = 2; n <= 4; n++) {
+            map.Add($"vec{n}", new Ty.Plain(PType.Vec(Kind.Fixed, n)));
+            map.Add($"f32x{n}", new Ty.Plain(PType.Vec(Kind.F32, n)));
+        }
+        return map;
+    }
+
+    Ty Type(Syntax s) {
+        if (s.Kind == SyntaxKind.ArrayType && s.Nodes.Count == 2) {
+            var element = Type(s.Nodes[0]);
+            var count = Whole(s.Nodes[1], "a table's length");
+            if (element.IsUnknown || count is null) {
+                return Ty.Unknown;
+            }
+            if (element.Scalar is not { } scalar || scalar.Kind == Kind.Ptr) {
+                Error("T011", s.Nodes[0].Span, $"a table holds numbers or bools, not {element}", Replace(s.Nodes[0].Span, "u32"));
+                return Ty.Unknown;
+            }
+            return new Ty.Table(scalar, (int)Math.Min(count.Value, 1 << 24));
+        }
+        if (s.Kind != SyntaxKind.NamedType || s.Token(TokenKind.Name) is not { } n) {
+            return Ty.Unknown;
+        }
+        var name = s.TextOf(n);
+        if (name is "vec2" or "vec3" or "vec4" && s.Token(TokenKind.Less) is not null) {
+            var element = s.Nodes.Count > 0 ? Type(s.Nodes[0]) : Ty.Unknown;
+            if (element.IsUnknown) {
+                return Ty.Unknown;
+            }
+            if (element.Scalar is not { } scalar || scalar.Kind == Kind.Ptr) {
+                Error("T013", s.Nodes[0].Span, $"a vector holds numbers or bools, not {element}", Replace(s.Nodes[0].Span, "fixed"));
+                return Ty.Unknown;
+            }
+            return new Ty.Plain(PType.Vec(scalar.Kind, name[3] - '0'));
+        }
+        if (Plains.TryGetValue(name, out var plain)) {
+            return plain;
+        }
+        if (records.TryGetValue(name, out var record)) {
+            return record;
+        }
+        if (name is "pool" or "handle" or "stream" or "array") {
+            Error("T014", s.Span, $"'{name}' is not in the language yet; the slice's state holds numbers, bools, vectors and structs", Replace(s.Span, "fixed"));
+            return Ty.Unknown;
+        }
+        var near = name switch { "int" => "i32", "uint" => "u32", "float" => "fixed", "byte" => "u8", "vector" => "vec2", _ => Nearest.To(name, Plains.Keys.Concat(records.Keys).Where(k => k != "Host")) };
+        Error("N001", n.Span, $"no type is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "fixed"));
+        return Ty.Unknown;
+    }
+
+    /// <summary>A whole number known when the module compiles, at least 1.</summary>
+    long? Whole(Syntax s, string what) {
+        var value = InConstant(() => Bind(s, Ty.I64));
+        if (value.Type.IsUnknown) {
+            return null;
+        }
+        if (value is Literal l && value.Type.Scalar is { IsInt: true } && (Int128)l.Range.Low >= 1 && l.Range.Low <= uint.MaxValue) {
+            return (long)l.Range.Low;
+        }
+        Error("R008", s.Span, $"{what} is a whole number from 1 to 4294967295, known when the module compiles", Replace(s.Span, "64"));
+        return null;
+    }
+
+    Expr InConstant(Func<Expr> bind) {
+        var (savedWhere, savedFlow) = (where, flow);
+        (where, flow) = (Where.Constant, new Flow());
+        var value = bind();
+        (where, flow) = (savedWhere, savedFlow);
+        return value;
+    }
+
+    // ---- constants
+
+    static readonly Expr UnknownValue = new Literal(Ty.Unknown, Seq<ulong>.Empty);
+
+    Expr Constant(string name, Span use) {
+        if (constantValues.TryGetValue(name, out var known)) {
+            if (known is null) {
+                Error("N006", use, $"constant '{name}' is defined by itself; give it a value of its own", Stand(constants[name].Nodes[^1].Span, "0"));
+            }
+            return known ?? UnknownValue;
+        }
+        constantValues.Add(name, null);
+        var s = constants[name];
+        if (s.Nodes.Count < 2) {
+            return (constantValues[name] = UnknownValue)!;
+        }
+        var type = Type(s.Nodes[0]);
+        if (type is Ty.Table t) {
+            TableValues(name, t, s.Nodes[1]);
+            return (constantValues[name] = UnknownValue)!;
+        }
+        if (type is Ty.Record || type == Ty.Ptr || type == Ty.Host) {
+            Error("T015", s.Nodes[0].Span, $"a constant is a number, bool, vector or table, not {type}", Replace(s.Nodes[0].Span, "fixed"));
+            type = Ty.Unknown;
+        }
+        return (constantValues[name] = ConstantExpression(s.Nodes[1], type, $"constant '{name}'"))!;
+    }
+
+    /// <summary>An expression whose value the compiler must know: a constant's or a default's.</summary>
+    Expr ConstantExpression(Syntax s, Ty type, string what) {
+        var value = InConstant(() => Coerce(Bind(s, type), type, s.Span));
+        if (value.Type.IsUnknown || IsConstant(value)) {
+            return value;
+        }
+        Error("A004", s.Span, $"{what} needs a value known when the module compiles", Stand(s.Span, Zero(type)));
+        return UnknownValue;
+    }
+
+    static bool IsConstant(Expr e) => e is Literal || (e is Build b && b.Parts.All(IsConstant));
+
+    void TableValues(string name, Ty.Table t, Syntax s) {
+        var parts = s.Kind == SyntaxKind.Group ? s.Nodes : [s];
+        var element = new Ty.Plain(t.Element);
+        var values = parts.Select(p => ConstantExpression(p, element, $"table '{name}'") is Literal { Type.IsUnknown: false } l ? l.Lanes[0] : 0).ToArray();
+        if (parts.Count != t.Count) {
+            Error("T016", constants[name].Nodes[0].Span, $"table '{name}' is declared with {t.Count} elements and has {parts.Count}", Replace(constants[name].Nodes[0].Span, $"[{element}; {Math.Max(1, parts.Count)}]"));
+        }
+        tables.Add(name, new Table(name, t.Element, values.Length == 0 ? [0] : values));
+        module.Tables.Add(tables[name]);
+    }
+
+    /// <summary>The zero of a type as the source writes it: what a fix puts where any value will do.</summary>
+    internal static string Zero(Ty type) => type switch {
+        Ty.Plain { Type: { IsVector: true } v } => "(" + string.Join(", ", Enumerable.Repeat(v.Kind == Kind.Bool ? "false" : "0", v.Lanes)) + ")",
+        Ty.Plain { Type.Kind: Kind.Bool } => "false",
+        Ty.Plain { Type.Kind: Kind.Ptr } => "null",
+        Ty.Record r => $"{r.Name}({string.Join(", ", r.Members.Select(m => $"{m.Name} = {Zero(m.Type)}"))})",
+        _ => "0",
+    };
+
+    // ---- state
+
+    void State(List<Syntax> items) {
+        var blocks = items.Where(i => i.Kind == SyntaxKind.State).ToList();
+        foreach (var extra in blocks.Skip(1)) {
+            Error("N003", extra.Span, "a module has one state block, and this one already has it", Stand(extra.Span, ""));
+        }
+        if (blocks.Count == 0) {
+            return;
+        }
+        // Keys are never reused (spec/layout.md §5): fields, their earlier names and retired names are all distinct.
+        foreach (var f in blocks[0].All(SyntaxKind.Field)) {
+            Field(f);
+        }
+        var keys = module.Fields.ToDictionary(f => f.Variable.Name, _ => "a field", StringComparer.Ordinal);
+        foreach (var f in blocks[0].All(SyntaxKind.Field)) {
+            if (f.Child(SyntaxKind.Lineage) is not { } lineage) {
+                continue;
+            }
+            foreach (var n in lineage.All(SyntaxKind.Name).Where(n => n.Span.Length > 0)) {
+                if (keys.TryGetValue(n.Text, out var what)) {
+                    Error("F001", n.Span, $"'{n.Text}' is {what} here, so it cannot also be an earlier name; a name belongs to one field for good", Stand(lineage.Span, ""));
+                } else {
+                    keys.Add(n.Text, $"the earlier name of '{NameOf(f, 0)}'");
+                }
+            }
+        }
+        foreach (var r in blocks[0].All(SyntaxKind.Retired)) {
+            foreach (var n in r.All(SyntaxKind.Name).Where(n => n.Span.Length > 0)) {
+                if (keys.TryGetValue(n.Text, out var what)) {
+                    Error("F002", n.Span, $"'{n.Text}' is retired and also {what}; a retired name is never used again", Stand(r.Span, ""));
+                } else {
+                    keys.Add(n.Text, "a retired name");
+                    module.Retired.Add((n.Text, n.Span));
+                }
+            }
+        }
+        if (!diagnostics.Any && module.Fields.All(f => !f.Variable.Type.IsUnknown)) {
+            module.State = Layout();
+        }
+    }
+
+    void Field(Syntax s) {
+        if (s.Token(TokenKind.Name) is not { } n || s.Nodes.Count == 0) {
+            return;
+        }
+        var (name, typeNode) = (s.TextOf(n), s.Nodes[0]);
+        var type = Type(typeNode);
+        if (type.Leaves.Any(l => l.IsFloat)) {
+            Error("E001", typeNode.Span, $"state field '{name}' is {type}, and state holds no floats: simulation gives the same bits on every machine", Replace(typeNode.Span, FixedFor(type)));
+            type = Ty.Unknown;
+        } else if (type.Leaves.Any(l => l.Kind == Kind.Ptr)) {
+            Error("T008", typeNode.Span, $"state field '{name}' holds an address, and state holds values only; store a number that names the thing", Replace(typeNode.Span, "u64"));
+            type = Ty.Unknown;
+        } else if (type is Ty.Table) {
+            Error("T014", typeNode.Span, "state holds no arrays yet; the slice's state holds numbers, bools, vectors and structs", Replace(typeNode.Span, "fixed"));
+            type = Ty.Unknown;
+        }
+        if (name.Length > 64) {
+            Error("F003", n.Span, "a field's name is at most 64 characters, since its name is its identity", Replace(n.Span, name[..64]));
+        }
+        Syntax? value = s.Nodes.Skip(1).Where(x => x.Kind != SyntaxKind.Lineage).Select(x => (Syntax?)x).FirstOrDefault();
+        Seq<ulong>[] defaults;
+        if (value is not { } v) {
+            if (!type.IsUnknown) {
+                Error("A003", n.Span, $"state field '{name}' needs a default, which a new world and an added field start at", Insert(typeNode.Span.End, $" = {Zero(type)}"));
+            }
+            defaults = Constants(UnknownValue, type);
+        } else {
+            defaults = Constants(ConstantExpression(v, type, $"the default of '{name}'"), type);
+        }
+        if (Declare(name, "a state field", n.Span)) {
+            var was = s.Child(SyntaxKind.Lineage) is { } l ? l.All(SyntaxKind.Name).Select(x => x.Text).Where(x => x.Length > 0).ToArray() : [];
+            module.Fields.Add(new FieldSymbol(new Variable(name, type, VariableKind.State, n.Span, module.Fields.Count) { Mutable = true }, was, defaults, n.Span, typeNode.Span, s.Span));
+        }
+    }
+
+    static string FixedFor(Ty type) => type is Ty.Plain { Type: { IsVector: true } v } ? $"vec{v.Lanes}" : "fixed";
+
+    /// <summary>A constant value's lanes, leaf by leaf.</summary>
+    static Seq<ulong>[] Constants(Expr value, Ty type) => value switch {
+        Literal { Type.IsUnknown: false } l => [l.Lanes],
+        Build { Type: Ty.Record r } b => [.. b.Parts.Zip(r.Members, (p, m) => Constants(p, m.Type)).SelectMany(x => x)],
+        _ => [.. type.Leaves.Select(l => new Seq<ulong>(new ulong[l.Lanes]))],
+    };
+
+    LayoutDescriptor Layout() {
+        var root = new StructType(module.Fields.Select(f => new Field(f.Variable.Name, f.Variable.Name, f.Variable.Type.ToLayout(), f.Was)).ToArray(), module.Retired.Select(r => r.Name).ToArray());
+        var bare = new LayoutDescriptor(LayoutRule.State, root);
+        var image = new byte[bare.Size];
+        for (var i = 0; i < module.Fields.Count; i++) {
+            var leaves = module.Fields[i].Variable.Type.Leaves.ToList();
+            for (var k = 0; k < leaves.Count; k++) {
+                var at = ModuleSymbol.OffsetOf(bare, i, k);
+                var size = Measure.ScalarSize(((ScalarType)Verifier.ToLayout(leaves[k].Element)).Kind);
+                for (var lane = 0; lane < leaves[k].Lanes; lane++) {
+                    BitConverter.GetBytes(module.Fields[i].Default[k][lane]).AsSpan(0, size).CopyTo(image.AsSpan(at + lane * size));
+                }
+            }
+        }
+        return new LayoutDescriptor(LayoutRule.State, root, image);
+    }
+
+    // ---- effects, inferred (choice 20)
+
+    void Effects() {
+        // A function is node code when its body is, or when it calls node code; the reason travels with it.
+        for (var changed = true; changed;) {
+            changed = false;
+            foreach (var f in module.Functions) {
+                foreach (var (callee, span) in f.Calls) {
+                    if (callee.Node is not null && f.Node is null) {
+                        f.Node = (span, $"it calls '{callee.Name}', which is node code");
+                        changed = true;
+                    }
+                    if (callee.Float is not null && f.Float is null) {
+                        f.Float = span;
+                        changed = true;
+                    }
+                    if (callee.OutsideGpu is { } o && f.OutsideGpu is null) {
+                        f.OutsideGpu = (span, o.Type);
+                        changed = true;
+                    }
+                }
+            }
+        }
+        foreach (var f in module.Functions) {
+            f.Effect = f.Node is null ? Effect.Pure : Effect.Node;
+        }
+        foreach (var f in new[] { module.Tick, module.Migrate }.OfType<FunctionSymbol>()) {
+            foreach (var (callee, span) in f.Calls) {
+                if (callee.Node is { } node) {
+                    Error("E002", span, $"a {f.Name} cannot call '{callee.Name}': {node.What}, and simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(callee.Result)));
+                } else if (callee.Float is not null) {
+                    Error("E001", span, $"a {f.Name} cannot call '{callee.Name}', which uses floats: simulation gives the same bits on every machine", Stand(span, Zero(callee.Result)));
+                }
+            }
+            foreach (var (callee, span) in f.OutsideCalls.Where(c => c.Callee.Effect == Effect.Node)) {
+                Error("E002", span, $"a {f.Name} cannot call '{callee.Name}', which is node code: simulation reaches neither memory, the host nor foreign code", Stand(span, Zero(callee.Result)));
+            }
+        }
+        foreach (var f in new[] { module.Pass?.Vertex, module.Pass?.Fragment }.OfType<FunctionSymbol>()) {
+            foreach (var (callee, span) in f.Calls.Where(c => c.Callee.Node is not null || c.Callee.OutsideGpu is not null)) {
+                var why = callee.Node is { } node ? node.What : $"it uses {callee.OutsideGpu!.Value.Type}";
+                Error("E003", span, $"a shader cannot call '{callee.Name}': {why}, and shaders have bool, i32, u32 and f32 only", Stand(span, Zero(callee.Result)));
+            }
+            foreach (var (callee, span) in f.OutsideCalls) {
+                Error("E003", span, $"a shader cannot call '{callee.Name}' of another module; its code is inlined, so write the function here", Stand(span, Zero(callee.Result)));
+            }
+        }
+        Recursion();
+        foreach (var f in module.Functions.Where(f => f.Exported)) {
+            Exportable(f);
+        }
+    }
+
+    /// <summary>Recursion has no static stack bound, so a call that closes a cycle is refused.</summary>
+    void Recursion() {
+        var state = new Dictionary<FunctionSymbol, int>();
+        void Visit(FunctionSymbol f) {
+            state[f] = 1;
+            foreach (var (callee, span) in f.Calls) {
+                if (state.GetValueOrDefault(callee) == 1) {
+                    Error("E004", span, $"'{callee.Name}' calls itself{(callee == f ? "" : $" through '{f.Name}'")}; recursion has no bound on its stack, so write a loop", Stand(span, Zero(callee.Result)));
+                } else if (state.GetValueOrDefault(callee) == 0) {
+                    Visit(callee);
+                }
+            }
+            state[f] = 2;
+        }
+        foreach (var f in module.Functions.Where(f => state.GetValueOrDefault(f) == 0)) {
+            Visit(f);
+        }
+    }
+
+    void Exportable(FunctionSymbol f) {
+        foreach (var p in f.Parameters.Where(p => !p.Type.IsUnknown && AbiOf(p.Type) is null)) {
+            Error("T017", p.Span, $"'{f.Name}' is exported, and {p.Type} does not cross a module boundary; pass its parts", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+        }
+        if (f.Result != Ty.None && !f.Result.IsUnknown && AbiOf(f.Result) is null) {
+            Error("T017", ResultNode(f.Syntax)!.Value.Span, $"'{f.Name}' is exported, and {f.Result} does not cross a module boundary; return one number, or keep the function inside the module", Stand(f.Syntax.Token(TokenKind.Name)!.Value.Span, ""));
+        }
+    }
+}

@@ -11,10 +11,11 @@ build or port it from here.
   vectors in `spec/vectors/`. Start at `spec/README.md`, which traces every decision of `choice.md` to its section.
 - `bootstrap/`: the C# bootstrap libraries and tools. `Formats` reads and writes every format of the spec and holds the
   fixed-point reference evaluator; `Pir` is PIR (records, text form, verifier, a reference interpreter) with the slice's
-  tick and shaders as fixtures; `Laws` is the law runner.
+  tick and shaders as fixtures; [`Compiler`](bootstrap/Compiler/README.md) is `puckc`, the bootstrap compiler; `Laws` is the
+  law runner.
 - [Independent probes](design/probes-spec/README.md) exercise the wire formats, PIR, form A and an added-field switch.
-- `SpirV` lowers verified PIR to SPIR-V and `Executables` writes the stub's ELF64 (both P2, landed); `Crypto`, `Channel`
-  and the PE32+ writer come with P3, and `Compiler` (`puckc`) with P1, both in flight.
+- `SpirV` lowers verified PIR to SPIR-V. `Executables` writes the stub's ELF64 and PE32+ programs.
+  `Crypto` and `Channel` provide signatures, publishing and the store.
   `src/` (code in the language) and `worlds/` come later, from the pieces.
 
 ## Build and laws

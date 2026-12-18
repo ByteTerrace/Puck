@@ -1,0 +1,177 @@
+using System.Text;
+using Puck.Compiler;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Laws;
+
+/// <summary>
+/// Random ticks in the language itself. Most do not check as written; the compiler's own fixes make them check, and then
+/// every proof it carried into PIR is put to the interpreter, which refuses a false one (a divisor that is zero, a plain
+/// sum past its type, an index past its table), and the emitted code must leave the same state.
+/// </summary>
+public static class SourcePrograms {
+    sealed class Generator(Random rng) {
+        static readonly string[] Types = ["i32", "u32", "u8", "i64", "fixed", "bool"];
+        readonly StringBuilder sb = new();
+        readonly List<(string Name, string Type, bool Mutable)> scope = [];
+        int next, depth, loops;
+
+        string Pick(params string[] a) => a[rng.Next(a.Length)];
+        void Line(string s) => sb.Append(' ', 2 * (depth + 1)).Append(s).Append('\n');
+
+        string Value(string type, int deep) {
+            var have = scope.Where(v => v.Type == type).Select(v => v.Name).ToList();
+            if (deep <= 0 || rng.Next(5) == 0) {
+                return have.Count > 0 && rng.Next(4) != 0 ? have[rng.Next(have.Count)] : type switch {
+                    "bool" => Pick("true", "false"), "fixed" => Pick("0.5", "-2", "0", "3.25", "1000"), "u8" => Pick("0", "1", "7", "255"),
+                    "u32" => Pick("0", "1", "3", "31", "4000000000"), _ => Pick("0", "1", "-1", "5", "-2147483647", "2147483647"),
+                };
+            }
+            string V(string t) => Value(t, deep - 1);
+            return type switch {
+                "bool" => rng.Next(4) switch {
+                    0 => $"({V("bool")} and {V("bool")})", 1 => $"({V("bool")} or {V("bool")})", 2 => $"(not {V("bool")})",
+                    _ => Pick("i32", "u32", "i64", "fixed", "u8") is var t ? $"({V(t)} {Pick("<", "<=", ">", ">=", "==", "!=")} {V(t)})" : "",
+                },
+                "fixed" => rng.Next(6) switch {
+                    0 => $"clamp({V("fixed")}, -4, 4)", 1 => $"({V("fixed")} / {V("fixed")})", 2 => $"fixed({V(Pick("i32", "u8", "i64"))})", 3 => $"abs({V("fixed")})",
+                    4 => $"(if {V("bool")} then {V("fixed")} else {V("fixed")})", _ => $"({V("fixed")} {Pick("+", "-", "*")} {V("fixed")})",
+                },
+                _ => rng.Next(13) switch {
+                    0 => $"({V(type)} / {V(type)})", 1 => $"({V(type)} % {V(type)})", 2 => $"({V(type)} {Pick("<<", ">>")} {V(type)})", 3 => $"({V(type)} {Pick("&", "|", "^")} {V(type)})",
+                    4 => $"wrap({V(type)} {Pick("+", "-", "*")} {V(type)})", 5 => $"sat({V(type)} {Pick("+", "-", "*")} {V(type)})", 6 => $"{Pick("min", "max")}({V(type)}, {V(type)})",
+                    7 => $"(if {V("bool")} then {V(type)} else {V(type)})", 8 when type == "i64" => $"{Pick("round", "floor")}({V("fixed")})", 8 when type == "u32" => $"primes[{V("u32")}]",
+                    9 when type != "i32" => $"{type}({V("i32")})", 10 when type != "u32" => $"sat({type}({V("u32")}))", 11 => $"clamp({V(type)}, 1, 100)",
+                    _ => $"({V(type)} {Pick("+", "-", "*")} {V(type)})",
+                },
+            };
+        }
+
+        void Statement() {
+            switch (rng.Next(depth < 4 ? 10 : 5)) {
+                case 5 or 6: {
+                    Line($"if {Value("bool", 2)} {{");
+                    Block(rng.Next(1, 4));
+                    if (rng.Next(2) == 0) {
+                        Line("} else {");
+                        Block(rng.Next(1, 4));
+                    }
+                    Line("}");
+                    break;
+                }
+                case 7: {
+                    var n = $"i{next++}";
+                    Line($"for {n} in {rng.Next(3)}..{Pick("3", "5", "b", "c")}{Pick("", " bound 4")} {{");
+                    loops++;
+                    scope.Add((n, "u32", false));
+                    Block(rng.Next(1, 4), n);
+                    loops--;
+                    Line("}");
+                    break;
+                }
+                case 8:
+                    Line($"while {Value("bool", 2)} bound {rng.Next(1, 6)} {{");
+                    loops++;
+                    Block(rng.Next(1, 4));
+                    loops--;
+                    Line("}");
+                    break;
+                case 9 when loops > 0:
+                    Line($"if {Value("bool", 1)} {{ {Pick("break", "continue", "return")} }}");
+                    break;
+                case 0: {
+                    var (n, t) = ($"n{next++}", Types[rng.Next(Types.Length)]);
+                    var var = rng.Next(2) == 0;
+                    Line($"{(var ? "var" : "let")} {n}: {t} = {Value(t, 3)}");
+                    scope.Add((n, t, var));
+                    break;
+                }
+                default: {
+                    var targets = scope.Where(v => v.Mutable).ToList();
+                    var (name, type, _) = targets[rng.Next(targets.Count)];
+                    Line($"{name} = {Value(type, 3)}");
+                    break;
+                }
+            }
+        }
+
+        void Block(int n, string? counter = null) {
+            var kept = scope.Count;
+            depth++;
+            for (var i = 0; i < n; i++) {
+                Statement();
+            }
+            depth--;
+            scope.RemoveRange(kept, scope.Count - kept);
+            if (counter is not null) {
+                scope.RemoveAll(v => v.Name == counter);
+            }
+        }
+
+        public string Program() {
+            sb.Append("module Fuzz\nstate {\n  a: i32 = 0\n  b: u32 = 0\n  c: u8 = 0\n  d: i64 = 0\n  x: fixed = 0\n  y: fixed = 0\n  on: bool = false\n}\nconst primes: [u32; 5] = (2, 3, 5, 7, 11)\ntick {\n");
+            scope.AddRange([("a", "i32", true), ("b", "u32", true), ("c", "u8", true), ("d", "i64", true), ("x", "fixed", true), ("y", "fixed", true), ("on", "bool", true)]);
+            depth = 0;
+            for (var i = 0; i < 8; i++) {
+                Statement();
+            }
+            return sb.Append("}\n").ToString();
+        }
+    }
+
+    /// <summary>A fact a condition proves stays in its arm: here the else arm never runs, and its facts are false outside it.</summary>
+    [Law("front/facts-stay-in-their-arm")]
+    public static void FactsStay() {
+        var c = FrontLaws.Compile("module M\nstate { d: i64 = 0 }\ntick { d = if d <= d then d ^ d else sat(d - d) }\n");
+        Assert.True(c.Succeeded, string.Join("\n", c.Diagnostics));
+        var memory = BitConverter.GetBytes(long.MinValue);
+        new Interpreter(c.Modules["M"].Pir!, memory).Call("tick", [0], [0]);
+        Assert.Equal(0L, BitConverter.ToInt64(memory), "d ^ d");
+    }
+
+    [Law("front/proofs-hold", Slow = true)]
+    public static void ProofsHold() => Check(100, 3);
+
+    public static unsafe void Check(int programs, int seed) {
+        for (var p = 0; p < programs; p++) {
+            var text = new Generator(new Random((seed * 100_003) + p)).Program();
+            var first = text.Length;
+            var c = FrontLaws.Compile(text);
+            for (var round = 0; round < 40 && !c.Succeeded; round++) {
+                // A fix adds a word or two around what it mends, so a repaired program stays near the one it mends.
+                Assert.True(text.Length < 4 * first, $"program {p} of seed {seed}: its fixes took it from {first} characters to {text.Length}: {c.Diagnostics[0].Code} {c.Diagnostics[0].Problem}");
+                var next = Diagnostics.Apply(c.Diagnostics[0].Source, c.Diagnostics);
+                if (next == text) {
+                    break;
+                }
+                text = next;
+                c = FrontLaws.Compile(text);
+            }
+            Assert.True(c.Succeeded, $"program {p} of seed {seed} is brought to check by its fixes:\n{string.Join("\n", c.Diagnostics)}\n{text}");
+            var product = c.Modules["Fuzz"];
+            using var native = Native.Load(product.Pir!, ["tick"]);
+            var rng = new Random(p);
+            for (var run = 0; run < 6; run++) {
+                var memory = new byte[128];
+                BitConverter.GetBytes(run < 2 ? run : rng.Next() - rng.Next()).CopyTo(memory, product.State.Locate("a").Offset);
+                BitConverter.GetBytes(run < 2 ? (uint)run : (uint)rng.NextInt64() >> rng.Next(32)).CopyTo(memory, product.State.Locate("b").Offset);
+                memory[product.State.Locate("c").Offset] = (byte)(run == 0 ? 0 : rng.Next(256));
+                BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? long.MinValue : rng.NextInt64() >> rng.Next(64)).CopyTo(memory, product.State.Locate("d").Offset);
+                BitConverter.GetBytes(run == 0 ? 0 : run == 1 ? -long.MaxValue : rng.NextInt64(-1L << 40, 1L << 40)).CopyTo(memory, product.State.Locate("x").Offset);
+                BitConverter.GetBytes(run == 0 ? 0 : rng.NextInt64(-200_000, 200_000)).CopyTo(memory, product.State.Locate("y").Offset);
+                memory[product.State.Locate("on").Offset] = (byte)rng.Next(2);
+                var machine = (byte[])memory.Clone();
+                try {
+                    new Interpreter(product.Pir!, memory).Call("tick", [0], [0]);
+                } catch (Refusal r) {
+                    throw new LawFailure($"program {p} of seed {seed}, run {run}: a proof does not hold: {r.Message}\n{text}\n{Printer.Print(product.Pir!)}");
+                }
+                fixed (byte* m = machine) {
+                    native.Call("tick", (nint)m, 0);
+                }
+                Assert.Bytes(memory, machine, $"program {p} of seed {seed}, run {run}: the code's state against the interpreter's\n{text}");
+            }
+        }
+    }
+}

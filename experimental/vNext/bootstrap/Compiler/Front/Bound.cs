@@ -1,0 +1,171 @@
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>What a name stands for inside code: each is one set of PIR values while the code runs.</summary>
+public enum VariableKind { Local, Parameter, State, Old, Input, Push }
+
+public sealed class Variable(string name, Ty type, VariableKind kind, Span span, int index = 0) {
+    public string Name { get; } = name;
+    public Ty Type { get; } = type;
+    public VariableKind Kind { get; } = kind;
+    public Span Span { get; } = span;
+    /// <summary>The field's, input's or parameter's place in its list.</summary>
+    public int Index { get; } = index;
+    /// <summary>Whether code after its declaration may assign it.</summary>
+    public bool Mutable { get; init; }
+    public override string ToString() => Name;
+}
+
+/// <summary>A part of a variable: <see cref="Count"/> leaves from <see cref="Leaf"/>, or one lane of a vector leaf.</summary>
+public readonly record struct Place(Variable Root, int Leaf, int Count, int Lane, Ty Type);
+
+// ---- expressions, typed, with what is proved of their value
+
+public abstract record Expr(Ty Type) {
+    public Range Range { get; init; } = Type.Pir is { } t ? Range.Of(t) : default;
+    /// <summary>
+    /// Whether it may be evaluated before its turn comes: it reads no memory, has no effect, and rests on no range that
+    /// only a condition around it proves: a plain + past its range has no meaning (spec/arithmetic.md §3), and a fact about an
+    /// operand, which a saturating one also carries, is true only where the condition holds (spec/pir.md §3.3).
+    /// </summary>
+    public virtual bool Eager => true;
+}
+
+/// <summary>A constant, one entry per lane, as PIR holds its bits.</summary>
+public sealed record Literal(Ty Type, Seq<ulong> Lanes) : Expr(Type);
+public sealed record Read(Place Place) : Expr(Place.Type);
+public sealed record Operate(Ty Type, Arith Op, Mode Mode, Expr A, Expr B) : Expr(Type) {
+    public override bool Eager => A.Eager && B.Eager && Op is not (Arith.Div or Arith.Rem)
+        && !(Type.Pir is { IsInt: true } && Mode != Mode.Wrap && Op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Shl or Arith.Shr);
+}
+public sealed record Apply(Ty Type, UnaryOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && !(Op == UnaryOp.Abs && Type.Pir is { IsInt: true }); }
+public sealed record Comparison(Cmp Op, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
+/// <summary><c>a and b</c>, <c>a or b</c>: b runs only when a leaves the answer open.</summary>
+public sealed record Logic(bool And, Expr A, Expr B) : Expr(Ty.Bool) { public override bool Eager => A.Eager && B.Eager; }
+public sealed record Choose(Ty Type, Expr Condition, Expr A, Expr B) : Expr(Type) { public override bool Eager => Condition.Eager && A.Eager && B.Eager; }
+public sealed record Limit(Ty Type, Expr X, Expr Low, Expr High) : Expr(Type) { public override bool Eager => X.Eager && Low is Literal && High is Literal; }
+public sealed record Cast(Ty Type, ConvertOp Op, Expr A) : Expr(Type) { public override bool Eager => A.Eager && Op is not (ConvertOp.Round or ConvertOp.Floor); }
+/// <summary>A vector from scalars and vectors in order, or a record from its members.</summary>
+public sealed record Build(Ty Type, Seq<Expr> Parts) : Expr(Type) { public override bool Eager => Parts.All(p => p.Eager); }
+/// <summary>Leaves, or one lane, of a value that is not a variable.</summary>
+public sealed record Pick(Ty Type, Expr From, int Leaf, int Count, int Lane) : Expr(Type) { public override bool Eager => From.Eager; }
+public sealed record TableRead(Ty Type, string Table, Expr At) : Expr(Type) { public override bool Eager => false; }
+public sealed record MemoryRead(Ty Type, Expr At) : Expr(Type) { public override bool Eager => false; }
+public sealed record Advance(Expr From, Expr By) : Expr(Ty.Ptr) { public override bool Eager => From.Eager && By.Eager; }
+public sealed record SymbolAddress(string Symbol) : Expr(Ty.Ptr);
+public sealed record Buffer(int Bytes) : Expr(Ty.Ptr) { public override bool Eager => false; }
+/// <summary>The triangle's corner for a vertex index: ((i - 1) / 2, 1/2 at 1 and -1/2 elsewhere).</summary>
+public sealed record Corner(Expr At) : Expr(new Ty.Plain(PType.Vec(Kind.F32, 2))) { public override bool Eager => At.Eager; }
+public sealed record Shown(Place Place, Ty Type) : Expr(Type);
+public sealed record Invoke(Callee Callee, Seq<Expr> Args) : Expr(Callee.Result) { public override bool Eager => false; }
+
+/// <summary>What a call reaches.</summary>
+public abstract record Callee(Ty Result) {
+    public sealed record Local(FunctionSymbol Function) : Callee(Function.Result);
+    public sealed record Outside(ExternalSymbol External) : Callee(External.Result);
+    /// <summary>A HostTable entry, loaded from the table the first argument points at.</summary>
+    public sealed record HostEntry(int Index, Ty Result) : Callee(Result);
+    /// <summary>A foreign function declared without a library: its address is the first argument.</summary>
+    public sealed record Pointer(ExternalSymbol External) : Callee(External.Result);
+}
+
+// ---- statements
+
+public abstract record Statement;
+/// <summary>A <c>var</c> without a first value: it holds zeros, which definite assignment keeps anyone from reading.</summary>
+public sealed record Declare(Variable Variable) : Statement;
+public sealed record Store(Place Place, Expr Value) : Statement;
+public sealed record Branch(Expr Condition, Seq<Statement> Then, Seq<Statement> Else) : Statement;
+/// <summary>From <see cref="First"/> while below <see cref="Last"/>, at most <see cref="Bound"/> times.</summary>
+public sealed record Count(Variable Counter, Expr First, Expr Last, long Bound, Seq<Statement> Body) : Statement;
+public sealed record Repeat(Expr Condition, long Bound, Seq<Statement> Body) : Statement;
+public sealed record Leave(Expr? Value) : Statement;
+public sealed record Break : Statement;
+public sealed record Continue : Statement;
+public sealed record Do(Expr Call) : Statement;
+public sealed record MemoryWrite(PType Type, Expr At, Expr Value) : Statement;
+
+// ---- a module
+
+public sealed class FunctionSymbol(string name, Syntax syntax) {
+    public string Name { get; } = name;
+    public Syntax Syntax { get; } = syntax;
+    public List<Variable> Parameters { get; } = [];
+    public Ty Result { get; set; } = Ty.None;
+    public bool Exported { get; init; }
+    public Convention Inbound { get; set; } = Convention.Puck;
+    public Seq<Statement> Body { get; set; } = Seq<Statement>.Empty;
+    /// <summary>Why it is node code, when its own body says so.</summary>
+    public (Span Span, string What)? Node { get; set; }
+    /// <summary>Where its body or signature uses a float, when it does.</summary>
+    public Span? Float { get; set; }
+    /// <summary>Where it uses a type outside the GPU subset, when it does.</summary>
+    public (Span Span, string Type)? OutsideGpu { get; set; }
+    public List<(FunctionSymbol Callee, Span Span)> Calls { get; } = [];
+    public List<(ExternalSymbol Callee, Span Span)> OutsideCalls { get; } = [];
+    public Effect Effect { get; set; } = Effect.Pure;
+}
+
+/// <summary>A function this module calls and does not define: an import's export, or a foreign one.</summary>
+public sealed record ExternalSymbol(string Name, Convention Convention, string? Library, string Symbol, string? Version, Seq<Ty> Parameters, Ty Result, bool Variadic, Effect Effect, Span Span);
+
+public sealed record FieldSymbol(Variable Variable, Seq<string> Was, Seq<ulong>[] Default, Span Name, Span Type, Span All);
+public sealed record PushMemberSymbol(Variable Variable, Expr Value, Span Span);
+
+public sealed class PassSymbol(string name) {
+    public string Name { get; } = name;
+    public float[] Clear { get; set; } = [0, 0, 0, 1];
+    public List<PushMemberSymbol> Push { get; } = [];
+    public FunctionSymbol? Vertex { get; set; }
+    public FunctionSymbol? Fragment { get; set; }
+    public int Draw { get; set; } = 3;
+}
+
+/// <summary>A checked module: everything lowering, the interface and the composer read.</summary>
+public sealed class ModuleSymbol(string name, Syntax syntax) {
+    public string Name { get; } = name;
+    public Syntax Syntax { get; } = syntax;
+    public Source Source => Syntax.Tree.Source;
+    public List<Variable> Inputs { get; } = [];
+    public List<FieldSymbol> Fields { get; } = [];
+    public List<(string Name, Span Span)> Retired { get; } = [];
+    public List<FunctionSymbol> Functions { get; } = [];
+    public List<Table> Tables { get; } = [];
+    public List<string> Cells { get; } = [];
+    public List<ExternalSymbol> Externals { get; } = [];
+    public List<string> Imports { get; } = [];
+    public FunctionSymbol? Tick { get; set; }
+    public FunctionSymbol? Migrate { get; set; }
+    public FunctionSymbol? Entry { get; set; }
+    public PassSymbol? Pass { get; set; }
+    /// <summary>The state block's layout, with defaults; null without a state block.</summary>
+    public LayoutDescriptor? State { get; set; }
+    /// <summary>The predecessor's state layout that <c>old</c> names, when the module migrates.</summary>
+    public LayoutDescriptor? Previous { get; set; }
+
+    /// <summary>The byte offset of a leaf of a field (or one lane of it) in the state block.</summary>
+    public static int OffsetOf(LayoutDescriptor layout, int field, int leaf, int lane = -1) {
+        var (_, _, offsets) = Measure.Struct(layout.Root, layout.Rule);
+        var at = offsets[field] + LeafOffset(layout.Root.Fields[field].Type, leaf, layout.Rule, out var type);
+        return lane < 0 ? at : at + lane * Measure.ScalarSize(((VecType)type).Element);
+    }
+
+    static int LeafOffset(LType t, int leaf, LayoutRule rule, out LType type) {
+        if (t is not StructType st) {
+            type = t;
+            return 0;
+        }
+        var (_, _, offsets) = Measure.Struct(st, rule);
+        for (var i = 0; ; i++) {
+            var n = Leaves(st.Fields[i].Type);
+            if (leaf < n) {
+                return offsets[i] + LeafOffset(st.Fields[i].Type, leaf, rule, out type);
+            }
+            leaf -= n;
+        }
+    }
+
+    static int Leaves(LType t) => t is StructType st ? st.Fields.Sum(f => Leaves(f.Type)) : 1;
+}

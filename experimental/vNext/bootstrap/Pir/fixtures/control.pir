@@ -54,3 +54,24 @@ fn @fill(%id: vec3<u32> @global_id) -> () effect gpu stage compute local(64, 1, 
   %l = call @lerp(%t, %t, %t) -> (i32)
   return
 }
+
+# What the front end proved, carried to its uses: a divisor a condition guards, a shift count, a vector's divisors.
+fn @facts(%a: i32, %b: i32, %v: vec2<u32>) -> (i32, vec2<u32>) effect pure {
+  %zero = const i32 0
+  %some = ne %b, %zero
+  %q = if %some -> (i32) {
+    %d = prove %b, -2147483648, 2147483647, nonzero
+    %n = prove %a, -2147483647, 2147483647
+    %x = div %n, %d
+    yield %x
+  } else {
+    yield %zero
+  }
+  %mask = const i32 31
+  %low = and %b, %mask
+  %count = prove %low, 0, 31
+  %r = shr %q, %count
+  %d2 = prove %v, 1, 4294967295
+  %w = rem %v, %d2
+  return %r, %w
+}
