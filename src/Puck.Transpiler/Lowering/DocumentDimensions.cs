@@ -22,10 +22,11 @@ public readonly record struct InferredDimension(DimensionKnowledge Knowledge, Ph
     public static InferredDimension Unknown => default;
     /// <summary>Gets the inference of a bare number.</summary>
     public static InferredDimension Free => new(Knowledge: DimensionKnowledge.Free, Dimension: PhysicalDimension.None);
+
     /// <summary>Returns the inference of a value of a definite dimension.</summary>
     /// <param name="dimension">The dimension.</param>
     /// <returns>The inference.</returns>
-    public static InferredDimension Of(PhysicalDimension dimension) => new(Knowledge: DimensionKnowledge.Known, Dimension: dimension);
+    public static InferredDimension Of(PhysicalDimension dimension) => new(Dimension: dimension, Knowledge: DimensionKnowledge.Known);
 }
 /// <summary>
 /// The compile-time dimension check of a <c>.puck</c> document. A unit an author writes (<c>3m</c>, <c>8m/s</c>, a
@@ -50,6 +51,7 @@ public static class DocumentDimensions {
     /// <summary>The field key a rotation builtin's angle is lowered under: an angle, written in degrees, so a bare
     /// number is degrees and <c>rad</c> converts.</summary>
     public const string DegreesArgument = "$degrees";
+
     private static readonly PhysicalDimension Angle = new(Angle: 1);
     // Each binding's inferred dimension, by the scope that wrote it and its expression; a scope's constants never change.
     [SideTable(reason: "memoizes the dimension inferred for each binding of a lowering scope, which lives as long as the scope")]
@@ -152,7 +154,7 @@ public static class DocumentDimensions {
         ArgumentNullException.ThrowIfNull(scope);
 
         return ((fieldKey is not (null or ArgumentPosition or AngleArgument)) && (DestinationOf(fieldKey: fieldKey, scope: scope)?.Degrees == true) &&
-            (Bound(expression: written, lexical: lexical, binding: null, name: "argument").Value is { Knowledge: DimensionKnowledge.Known } inferred) && (inferred.Dimension == Angle));
+            (Bound(binding: null, expression: written, lexical: lexical, name: "argument").Value is { Knowledge: DimensionKnowledge.Known } inferred) && (inferred.Dimension == Angle));
     }
     /// <summary>Returns whether a <c>let</c>'s annotated value is read in its unit: a free value is (<c>let reach: cm
     /// = 50</c> is half a metre), and a value of the unit's dimension stands as it is. A value of another dimension, or
@@ -219,11 +221,13 @@ public static class DocumentDimensions {
 
         try {
             using var depth = scope.Budget.EnterEvaluation(span: expression.Span, charge: false);
+
             return InferCore(expression: expression, scope: scope);
         } finally {
             _ = inProgress.Remove(item: expression);
         }
     }
+
     private static InferredDimension InferCore(ExpressionNode expression, DocumentScope scope) {
         switch (expression) {
             case LiteralExpressionNode { Value: long or ulong or int or double or decimal, Unit: null }:
@@ -264,24 +268,26 @@ public static class DocumentDimensions {
                 return InferredDimension.Unknown;
         }
     }
+
     // A name reads the dimension of what it is bound to: a loop variable or lambda parameter holding a number is free,
     // and a let or a template's argument is inferred from its expression where it was written.
     internal static InferredDimension Identifier(string name, DocumentScope scope) {
         if (scope.Locals.TryGetValue(key: name, value: out var local)) {
-            return ((local is DocumentPrimitive value) && DocumentLowering.TryReadNumber(node: value, number: out _))
+            return (((local is DocumentPrimitive value) && DocumentLowering.TryReadNumber(node: value, number: out _))
                 ? InferredDimension.Free
-                : InferredDimension.Unknown;
+                : InferredDimension.Unknown);
         }
 
         if (!scope.TryGetDimensionSource(expression: out var bound, lexical: out var lexical, name: name, binding: out var deferred) ||
             (bound is null or FunctionExpressionNode)) {
             return InferredDimension.Unknown;
         }
-        var (inferred, evidence) = Bound(expression: bound, lexical: lexical, binding: deferred, name: name);
+        var (inferred, evidence) = Bound(binding: deferred, expression: bound, lexical: lexical, name: name);
 
-        DocumentKeptEvaluations.NoteDimension(name: name, deferred: deferred, evidence: evidence, value: inferred);
+        DocumentKeptEvaluations.NoteDimension(deferred: deferred, evidence: evidence, name: name, value: inferred);
         return inferred;
     }
+
     // A binding's dimension, inferred once in the scope that wrote it: a let read many times, or one let built from
     // another read twice, costs one inference, as its value costs one evaluation.
     private static (InferredDimension Value, DocumentByNeed? Evidence) Bound(ExpressionNode expression, DocumentScope lexical, DocumentByNeed? binding, string name) {
@@ -289,13 +295,14 @@ public static class DocumentDimensions {
 
         if (!known.TryGetValue(key: expression, value: out var inferred) || !lexical.Budget.ReadHeight(height: inferred.Height)) {
             var evidence = ((binding is not null) ? new DocumentByNeed(boundAt: binding.BoundAt) : null);
-            using var frame = (evidence is not null)
+            using var frame = ((evidence is not null)
                 ? DocumentKeptEvaluations.ByNeed(budget: lexical.Budget, binding: evidence)
-                : default;
+                : default);
 
             using var depth = lexical.Budget.Detach(name: name, span: expression.Span);
+
             inferred = (Infer(expression: expression, scope: lexical), evidence, depth.Height);
-            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: known, key: expression); }
+            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(key: expression, table: known); }
             known[expression] = inferred;
         }
         return (inferred.Value, inferred.Evidence);
@@ -311,7 +318,7 @@ public static class DocumentDimensions {
         var folded = Infer(expression: chain.Operands[0], scope: scope);
 
         for (var index = 0; (index < chain.Operators.Count); index++) {
-            folded = Combine(left: folded, @operator: chain.Operators[index], right: Infer(expression: chain.Operands[index + 1], scope: scope), scope: scope, span: chain.Link(index: index, left: chain.Operands[index]).Span);
+            folded = Combine(left: folded, @operator: chain.Operators[index], right: Infer(expression: chain.Operands[(index + 1)], scope: scope), scope: scope, span: chain.Link(index: index, left: chain.Operands[index]).Span);
         }
         return folded;
     }

@@ -189,6 +189,7 @@ public static partial class DocumentBuiltins {
 
         return joined;
     }
+
     // The smallest or the largest number of a list: `minimum(array)` and `maximum(array)`, called by the scalar
     // folding when the name has one argument. The item kept is the one written, so an exact decimal stays exact.
     internal static DocumentValue? Extreme(CallExpressionNode call, DocumentScope scope, string? fieldKey) {
@@ -217,6 +218,7 @@ public static partial class DocumentBuiltins {
             : scope.Budget.Take(span: call.Span, value: best)
         );
     }
+
     private static DocumentValue? Reverse(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadList(args: args, call: call, fieldKey: fieldKey, isText: out var isText, maximum: 1, list: out var list, scope: scope, usage: "reverse(sequence)", acceptsText: true)) {
             return null;
@@ -238,7 +240,7 @@ public static partial class DocumentBuiltins {
         DocumentValue? running = null;
 
         for (var index = 0; (index < list.Count); ++index) {
-            var item = ProjectItem(index: index, lambda: lambda, list: list, scope: scope, fieldKey: fieldKey);
+            var item = ProjectItem(fieldKey: fieldKey, index: index, lambda: lambda, list: list, scope: scope);
 
             if (running is null) {
                 running = ZeroLike(node: item);
@@ -278,34 +280,34 @@ public static partial class DocumentBuiltins {
 
         for (var which = 0; (which < (args.Count - 1)); ++which) {
             if (!DocumentNumbers.TryInteger(node: DocumentValue.ScalarJson(value: DocumentLowering.EvaluateValue(expr: args[(which + 1)].Value, scope: scope)), number: out var bound)) {
-                return Refuse(call: call, message: $"slice's {(which == 0 ? "start" : "end")} argument must be a whole number known at compile time", scope: scope);
+                return Refuse(call: call, message: $"slice's {((which == 0) ? "start" : "end")} argument must be a whole number known at compile time", scope: scope);
             }
 
             bounds[which] = Math.Clamp(value: ((bound < 0) ? (bound + list.Count) : bound), min: 0, max: list.Count);
         }
 
-        return ReadPart(list: list, isText: isText, start: (int)bounds[0], count: (int)Math.Max(0, bounds[1] - bounds[0]), reverse: false, call: call, scope: scope);
+        return ReadPart(list: list, isText: isText, start: ((int)bounds[0]), count: ((int)Math.Max(val1: 0, val2: (bounds[1] - bounds[0]))), reverse: false, call: call, scope: scope);
     }
-
     // A run of a sequence's elements, in order or reversed: a string again when the elements came from one (isText), an
     // array of the elements otherwise.
     private static DocumentValue ReadPart(DocumentArray list, bool isText, int start, int count, bool reverse, CallExpressionNode call, DocumentScope scope) {
         if (isText) {
             var text = new StringBuilder();
 
-            for (var offset = 0; offset < count; ++offset) {
-                text.Append(value: ((DocumentPrimitive)list[start + (reverse ? count - 1 - offset : offset)]!).GetValue<string>());
+            for (var offset = 0; (offset < count); ++offset) {
+                text.Append(value: ((DocumentPrimitive)list[(start + (reverse ? ((count - 1) - offset) : offset))]!).GetValue<string>());
             }
 
             var result = DocumentPrimitive.Create(value: text.ToString());
+
             scope.Vocabulary.NoteWrittenString(scope: scope, value: result);
             return result;
         }
 
         var array = new DocumentArrayBuilder(capacity: count);
 
-        for (var offset = 0; offset < count; ++offset) {
-            array.Add(item: scope.Budget.Take(span: call.Span, value: list[start + (reverse ? count - 1 - offset : offset)]));
+        for (var offset = 0; (offset < count); ++offset) {
+            array.Add(item: scope.Budget.Take(span: call.Span, value: list[(start + (reverse ? ((count - 1) - offset) : offset))]));
         }
 
         return array.ToValue();
@@ -343,7 +345,7 @@ public static partial class DocumentBuiltins {
 
         foreach (var arg in args) {
             if (!TryReadSequence(expr: arg.Value, fieldKey: fieldKey, isText: out _, list: out var list, scope: scope, acceptsText: true)) {
-                return Refuse(call: call, message: $"zip's argument {lists.Count + 1} must be an array or a string", scope: scope);
+                return Refuse(call: call, message: $"zip's argument {(lists.Count + 1)} must be an array or a string", scope: scope);
             }
             if ((lists.Count > 0) && (list.Count != lists[0].Count)) {
                 return Refuse(call: call, message: $"zip reads arrays of one length, and these have {lists[0].Count.ToString(provider: CultureInfo.InvariantCulture)} and {list.Count.ToString(provider: CultureInfo.InvariantCulture)} elements", scope: scope);
@@ -381,7 +383,6 @@ public static partial class DocumentBuiltins {
 
         return zero.ToValue();
     }
-
     // The lambda of a list builtin: `item => value` or `(item, index) => value`.
     private static LambdaExpressionNode? ReadItemLambda(ArgumentNode arg, CallExpressionNode call, DocumentScope scope) {
         if (arg.Value is not LambdaExpressionNode lambda) {

@@ -9,6 +9,7 @@ namespace Puck.World.Transpiler.Lowering;
 public static partial class WorldDocumentEmitter {
     private sealed partial class OperandBinder {
         private Dictionary<string, Syntax.SharedFunction>? m_sharedFunctions;
+
         // Writes out what the operand computes at compile time but reads state through: a fold over a compile-time
         // list (ListFolds) becomes one term per element, each the fold's body with the element in place of its binder.
         // A runtime let keeps a lexical slot when its value is read more than once and is more than one cell's read.
@@ -21,46 +22,48 @@ public static partial class WorldDocumentEmitter {
         // over a compile-time list (a row's `count(pile)` included) comes back as the same object.
         internal Syntax.SyntaxNode Expand(Syntax.SyntaxNode node, OperandExpressionNode operand) => node switch {
             Syntax.SourceLet { Value: Syntax.SourceLambda function, Body: Syntax.SourceCall call } let
-                when let.Name.StartsWith(DocumentLowering.SharedFunctionPrefix, StringComparison.Ordinal) =>
-                ExpandSharedCall(let.Name, function, call, operand),
+                when let.Name.StartsWith(comparisonType: StringComparison.Ordinal, value: DocumentLowering.SharedFunctionPrefix) =>
+                ExpandSharedCall(identity: let.Name, lambda: function, call: call, operand: operand),
             Syntax.SourceLet let => ExpandLet(let: let, operand: operand),
             Syntax.SourceCall call when (TryExpandFold(call: call, operand: operand) is { } unrolled) => unrolled,
             Syntax.SourceCall call when (TryExpandReduce(call: call, operand: operand) is { } reduced) => reduced,
-            Syntax.SourceCall call when IsDocumentOnlyBuiltin(name: call.Name) || IsListAggregate(call: call) =>
+            Syntax.SourceCall call when (IsDocumentOnlyBuiltin(name: call.Name) || IsListAggregate(call: call)) =>
                 Syntax.MapSourceChildren(map: child => Expand(node: ChooseList(node: child, operand: operand), operand: operand), node: call),
-            Syntax.SourceLambda lambda => ExpandLambda(lambda, operand),
+            Syntax.SourceLambda lambda => ExpandLambda(lambda: lambda, operand: operand),
             _ => Syntax.MapSourceChildren(map: child => Expand(node: child, operand: operand), node: node),
         };
 
         private Syntax.BoundCall ExpandSharedCall(string identity, Syntax.SourceLambda lambda, Syntax.SourceCall call, OperandExpressionNode operand) {
-            m_sharedFunctions ??= new(StringComparer.Ordinal);
-            if (!m_sharedFunctions.TryGetValue(identity, out var function)) {
+            m_sharedFunctions ??= new(comparer: StringComparer.Ordinal);
+            if (!m_sharedFunctions.TryGetValue(key: identity, value: out var function)) {
                 string[] names = [lambda.Binder, .. lambda.AdditionalParameters];
-                var parameters = names.Select(static _ => new Syntax.BoundLetRead()).ToArray();
-                var replacements = new Dictionary<string, Syntax.SyntaxNode>(StringComparer.Ordinal);
-                for (var index = 0; index < names.Length; index++) { replacements.Add(names[index], parameters[index]); }
+                var parameters = names.Select(selector: static _ => new Syntax.BoundLetRead()).ToArray();
+                var replacements = new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal);
+
+                for (var index = 0; (index < names.Length); index++) { replacements.Add(key: names[index], value: parameters[index]); }
                 var previous = m_binder;
+
                 m_binder = null;
                 try {
-                    var body = Fold(Expand(Substitute(lambda.Body, replacements), operand), operand);
-                    m_sharedFunctions.Add(identity, function = new(call.Name, parameters, body));
+                    var body = Fold(node: Expand(node: Substitute(node: lambda.Body, arguments: replacements), operand: operand), operand: operand);
+
+                    m_sharedFunctions.Add(key: identity, value: function = new(Name: call.Name, Parameters: parameters, Body: body));
                 } finally {
                     m_binder = previous;
                 }
             }
-            return new(function, [.. call.Arguments.Select(argument => Expand(argument.Value, operand))]);
+            return new(Function: function, Arguments: [.. call.Arguments.Select(selector: argument => Expand(node: argument.Value, operand: operand))]);
         }
-
         private Syntax.SyntaxNode ExpandLambda(Syntax.SourceLambda lambda, OperandExpressionNode operand) {
             var previous = m_binder;
+
             m_binder = lambda.Binder;
             try {
-                return Syntax.MapSourceChildren(lambda, child => Expand(child, operand));
+                return Syntax.MapSourceChildren(node: lambda, map: child => Expand(node: child, operand: operand));
             } finally {
                 m_binder = previous;
             }
         }
-
         // `reduce(list, initial, (accumulator, item) => value)` over a list the compiler knows: the value with each element
         // in turn in place of its item and the value so far in place of its accumulator, as a chain of `let … in` is
         // written out (ExpandLet). A carried accumulator uses the same lexical binding as a let.
@@ -91,11 +94,11 @@ public static partial class WorldDocumentEmitter {
 
             foreach (var element in items) {
                 var body = BindName(name: item, node: step.Body, operand: operand, value: element);
-                accumulated = Fold(node: LowerBinding(step.Binder, body, accumulated, operand), operand: operand);
+
+                accumulated = Fold(node: LowerBinding(name: step.Binder, body: body, value: accumulated, operand: operand), operand: operand);
             }
             return accumulated;
         }
-
         private static bool FoldShaped(Syntax.SourceCall call) => ListFolds.Shaped(
             arguments: call.Arguments.Count,
             name: call.Name,
@@ -196,8 +199,8 @@ public static partial class WorldDocumentEmitter {
             return (IsListShaped(node: node) ? (DocumentLowering.PlaceValue(ToCompileTime(node: node, operand: operand), scope) as DocumentArray) : null);
         }
         private Syntax.SyntaxNode ChooseList(Syntax.SyntaxNode node, OperandExpressionNode operand) {
-            while ((Syntax.Ungrouped(node: node) is Syntax.Ternary choice) && TryChooseArm(choice, operand, out var arm, out _)) {
-                node = arm ?? new Syntax.SourceList(Items: []);
+            while ((Syntax.Ungrouped(node: node) is Syntax.Ternary choice) && TryChooseArm(choice: choice, operand: operand, arm: out var arm, refusal: out _)) {
+                node = (arm ?? new Syntax.SourceList(Items: []));
             }
             return node;
         }
@@ -210,8 +213,7 @@ public static partial class WorldDocumentEmitter {
 
             var condition = DocumentLowering.PlaceValue(expr: ToCompileTime(node: choice.Condition, operand: operand), scope: scope);
 
-            if (DocumentLowering.IsRefusedRead(value: condition)) { refusal = condition; }
-            else { arm = (DocumentLowering.IsTruthy(node: condition) ? choice.WhenTrue : choice.WhenFalse); }
+            if (DocumentLowering.IsRefusedRead(value: condition)) { refusal = condition; } else { arm = (DocumentLowering.IsTruthy(node: condition) ? choice.WhenTrue : choice.WhenFalse); }
             return true;
         }
         // Whether a node, ungrouped, can only be a list the compiler knows: a literal list, a binding holding one, a
@@ -225,21 +227,23 @@ public static partial class WorldDocumentEmitter {
             _ => false,
         };
         private Syntax.SyntaxNode ExpandLet(Syntax.SourceLet let, OperandExpressionNode operand) =>
-            LowerBinding(let.Name, let.Body, Expand(let.Value, operand), operand);
-
+            LowerBinding(name: let.Name, body: let.Body, value: Expand(node: let.Value, operand: operand), operand: operand);
         private Syntax.SyntaxNode LowerBinding(string name, Syntax.SyntaxNode body, Syntax.SyntaxNode value, OperandExpressionNode operand) {
-            var carried = DocumentLowering.IsClosedArithmetic(value);
-            if (!carried && IsCompileTime(value) && !ReadsLocalByComputedName(value, operand)) {
-                return Expand(BindName(name, body, operand, DocumentLowering.PlaceValue(ToCompileTime(value, operand), scope)), operand);
+            var carried = DocumentLowering.IsClosedArithmetic(node: value);
+
+            if (!carried && IsCompileTime(node: value) && !ReadsLocalByComputedName(node: value, operand: operand)) {
+                return Expand(node: BindName(name: name, node: body, operand: operand, value: DocumentLowering.PlaceValue(ToCompileTime(node: value, operand: operand), scope)), operand: operand);
             }
 
-            value = Fold(value, operand);
+            value = Fold(node: value, operand: operand);
             var read = new Syntax.BoundLetRead();
-            var arguments = new Dictionary<string, Syntax.SyntaxNode>(StringComparer.Ordinal) { [name] = read };
-            body = Fold(Expand(Names(Substitute(body, arguments)), operand), operand);
+            var arguments = new Dictionary<string, Syntax.SyntaxNode>(comparer: StringComparer.Ordinal) { [name] = read };
+
+            body = Fold(node: Expand(node: Names(node: Substitute(arguments: arguments, node: body)), operand: operand), operand: operand);
 
             var reads = 0;
             var crossesFold = false;
+
             Count(body, inFold: false);
             // A value read once outside any fold is written in place: one read costs no more than a slot filled by it. A
             // binding of a literal, of another binding or of a rule's binding token (`$each`, `$member`) is the value it
@@ -250,53 +254,54 @@ public static partial class WorldDocumentEmitter {
             // token, so a token crosses a fold whole and a family member it selects stays a selection the rule compiler
             // reads, inside a reduction's row as anywhere.
             if ((!crossesFold && ((reads <= 1) || ((Syntax.Ungrouped(node: value) is Syntax.SourceName { Quoted: false } local) && IsRuleLocal(name: local.Name, scope: scope)))) ||
-                value is Syntax.Literal or Syntax.BoundLetRead ||
+                (value is Syntax.Literal or Syntax.BoundLetRead) ||
                 ((Syntax.Ungrouped(node: value) is Syntax.SourceName { Quoted: false } token) && (token.Name != m_binder) &&
-                    (Puck.State.RuleBindingTokens.OfKeyToken(token.Name) != Puck.State.BoundKey.None))) {
-                return Replace(body);
+                    (Puck.State.RuleBindingTokens.OfKeyToken(key: token.Name) != Puck.State.BoundKey.None))) {
+                return Replace(node: body);
             }
-            return new Syntax.BoundLet(read, value, body);
+            return new Syntax.BoundLet(Binding: read, Body: body, Value: value);
 
             Syntax.SyntaxNode Names(Syntax.SyntaxNode node) => node switch {
-                Syntax.SourceAccess access when ReferenceEquals(access.Target, read) => access with { Target = value },
-                Syntax.SourceIndex index when ReferenceEquals(index.Target, read) => index with { Target = value, Index = Names(index.Index) },
-                Syntax.SourceIndex index when ReferenceEquals(index.Index, read) && value is Syntax.SourceName { Quoted: false } key &&
-                    (key.Name == m_binder || Puck.State.RuleBindingTokens.OfKeyToken(key.Name) != Puck.State.BoundKey.None) =>
-                    index with { Target = Names(index.Target), Index = key },
-                Syntax.SourceCall call when call.Arguments.Any(argument => ReferenceEquals(argument.Value, read)) =>
-                    call with { Arguments = [.. call.Arguments.Select((argument, index) => argument with {
-                        Value = ReferenceEquals(argument.Value, read) && IsNameArgument(call, index) ? value : Names(argument.Value)
-                    })] },
-                _ => Syntax.MapSourceChildren(node, Names),
+                Syntax.SourceAccess access when ReferenceEquals(objA: access.Target, objB: read) => access with { Target = value },
+                Syntax.SourceIndex index when ReferenceEquals(objA: index.Target, objB: read) => index with { Target = value, Index = Names(node: index.Index) },
+                Syntax.SourceIndex index when (ReferenceEquals(objA: index.Index, objB: read) && (value is Syntax.SourceName { Quoted: false } key) &&
+                    ((key.Name == m_binder) || (Puck.State.RuleBindingTokens.OfKeyToken(key: key.Name) != Puck.State.BoundKey.None))) =>
+                    index with { Target = Names(node: index.Target), Index = key },
+                Syntax.SourceCall call when call.Arguments.Any(predicate: argument => ReferenceEquals(objA: argument.Value, objB: read)) =>
+                    call with {
+                        Arguments = [.. call.Arguments.Select(selector: (argument, index) => argument with {
+                        Value = ((ReferenceEquals(objA: argument.Value, objB: read) && IsNameArgument(call: call, index: index)) ? value : Names(node: argument.Value)),
+                    })],
+                    },
+                _ => Syntax.MapSourceChildren(map: Names, node: node),
             };
             void Count(Syntax.SyntaxNode node, bool inFold) {
-                if (ReferenceEquals(node, read)) {
+                if (ReferenceEquals(objA: node, objB: read)) {
                     reads++;
                     crossesFold |= inFold;
                     return;
                 }
-                foreach (var child in Syntax.SourceChildren(node)) {
-                    Count(child, inFold || node is Syntax.SourceLambda);
+                foreach (var child in Syntax.SourceChildren(node: node)) {
+                    Count(inFold: (inFold || (node is Syntax.SourceLambda)), node: child);
                 }
             }
-            Syntax.SyntaxNode Replace(Syntax.SyntaxNode node) => ReferenceEquals(node, read)
-                ? value : Syntax.MapSourceChildren(node, Replace);
+            Syntax.SyntaxNode Replace(Syntax.SyntaxNode node) => (ReferenceEquals(objA: node, objB: read)
+                ? value : Syntax.MapSourceChildren(map: Replace, node: node));
         }
-
         private static bool IsNameArgument(Syntax.SourceCall call, int index) {
-            var name = Puck.State.ExpressionVocabulary.Canonical(call.Name);
-            return (index == 0 && name is "all" or "any" or "count" or "sum" or "argmin" or "argmax" or "reduce") ||
-                (index >= (name == "boardSlide" ? 2 : 1) && name is "boardShift" or "boardRay" or "boardImage" or "boardSlide") ||
-                call.Arguments[index].Name is "where" or "space" ||
-                (!Syntax.IsReservedName(name) && !Puck.State.ChannelSpelling.TakesExpressionAt(call.Name, index,
-                    (call.Arguments is [{ Value: Syntax.SourceName first }, ..]) ? first.Name : null));
-        }
+            var name = Puck.State.ExpressionVocabulary.Canonical(name: call.Name);
 
+            return (((index == 0) && (name is "all" or "any" or "count" or "sum" or "argmin" or "argmax" or "reduce")) ||
+                ((index >= ((name == "boardSlide") ? 2 : 1)) && (name is "boardShift" or "boardRay" or "boardImage" or "boardSlide")) ||
+                (call.Arguments[index].Name is "where" or "space") ||
+                (!Syntax.IsReservedName(name: name) && !Puck.State.ChannelSpelling.TakesExpressionAt(channel: call.Name, index: index,
+                    operation: ((call.Arguments is [{ Value: Syntax.SourceName first }, ..]) ? first.Name : null))));
+        }
         // A computed name such as $\"along{e}\" can name a runtime rule local.
         private bool ReadsLocalByComputedName(Syntax.SyntaxNode node, OperandExpressionNode operand) => Syntax.SourceAny(node: node, match: current =>
-            ((current is Syntax.SourceAtom atom) && (RuleLocalsOf(scope) is { } locals) &&
-                (DocumentLowering.PlaceValue(AtomAt(atom.Index, operand), scope) is DocumentPrimitive computed) &&
-                computed.TryGetValue<string>(out var text) && locals.Contains(text)));
+            ((current is Syntax.SourceAtom atom) && (RuleLocalsOf(scope: scope) is { } locals) &&
+                (DocumentLowering.PlaceValue(AtomAt(index: atom.Index, operand: operand), scope) is DocumentPrimitive computed) &&
+                computed.TryGetValue<string>(value: out var text) && locals.Contains(item: text)));
         // Whether the compiler knows the value: every name it reads is a compile-time binding, an enum member or a
         // literal name, and every call is a builtin over such values. A row read, a rule local, a reserved `$` name or
         // a call the rule evaluates makes it a value that reads state.

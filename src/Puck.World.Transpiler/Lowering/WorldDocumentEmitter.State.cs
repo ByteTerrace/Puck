@@ -36,7 +36,6 @@ public static partial class WorldDocumentEmitter {
 
         return (kind, enumName);
     }
-
     // A `record`, `pool` or `pairPool` declaration, written inside `state { }` or at the document root: appended to the
     // state section's records, pools or pair pools under `statePointer`, its source mapped where it lands. False for
     // any other statement.
@@ -347,7 +346,7 @@ public static partial class WorldDocumentEmitter {
     ) {
         companionRow = null;
 
-        table = (StateTableDeclarationNode)StateRowKinds.Canonical(table);
+        table = ((StateTableDeclarationNode)StateRowKinds.Canonical(statement: table));
         var (resolvedTableKind, resolvedTableEnum) = ResolveDeclarationAnnotation(kind: table.Kind, enumName: table.Enum, scope: scope);
         if ((resolvedTableKind != table.Kind) || (resolvedTableEnum != table.Enum)) {
             table = table with { Kind = resolvedTableKind, Enum = resolvedTableEnum };
@@ -358,7 +357,7 @@ public static partial class WorldDocumentEmitter {
             : []);
 
         if (table.Kind.Length == 0) {
-            table = table with { Kind = (table.Enum is null ? InferTableKind(initial: initial, scope: scope, table: table, written: written) : "Int") };
+            table = table with { Kind = ((table.Enum is null) ? InferTableKind(initial: initial, scope: scope, table: table, written: written) : "Int") };
         }
         ValidateStateRowName(
             kind: "table",
@@ -458,7 +457,7 @@ public static partial class WorldDocumentEmitter {
             }
             cellsArr.AppendNode(item: new JsonObject {
                 ["key"] = key,
-                ["value"] = (table.Kind == "Vector" ? value?.DeepClone() : LowerResolvedStateScalar(
+                ["value"] = ((table.Kind == "Vector") ? value?.DeepClone() : LowerResolvedStateScalar(
                     context: $"table '{table.Name}' cell '{key}'",
                     expr: source,
                     kind: table.Kind,
@@ -509,24 +508,26 @@ public static partial class WorldDocumentEmitter {
         if ((table.Kind == "Vector") && spaceInfo.HasValue) {
             int? capInt = (((rowObj["capacity"] is JsonValue cv) && cv.TryGetValue<int>(value: out var ci)) ? ci : null);
 
-            ValidateVectorCeilings(table.Name, capInt, cellsArr.Count, spaceInfo.Value.Dimensions, scope, table.Span, ref totalVectorBytes);
+            ValidateVectorCeilings(rowName: table.Name, capacity: capInt, cellCount: cellsArr.Count, dimensions: spaceInfo.Value.Dimensions, scope: scope, span: table.Span, totalVectorBytes: ref totalVectorBytes);
         }
 
         if (table.Kind == "Text") {
             var embedsMod = table.Modifiers.FirstOrDefault(predicate: m => string.Equals(a: m.Name, b: "embeds", comparisonType: StringComparison.OrdinalIgnoreCase));
 
             if (embedsMod is not null) {
-                companionRow = CreateEmbedsCompanionRow(embedsMod: embedsMod, scope: scope, textRowObj: rowObj, textCells: written, totalVectorBytes: ref totalVectorBytes);
+                companionRow = CreateEmbedsCompanionRow(embedsMod: embedsMod, scope: scope, textCells: written, textRowObj: rowObj, totalVectorBytes: ref totalVectorBytes);
             }
         }
 
         return rowObj;
     }
+
     // One cell of a table's `= value`: its key and value, and the expression it came from with the scope that
     // expression is written in. `Written` marks an element written as its own expression (DocumentLowering
     // .WrittenElements), which a row of a numeric kind folds in that kind; any other cell's source is the whole
     // initializer, and its value is the one the initializer evaluated to.
     private readonly record struct InitialCell(string Key, JsonNode? Value, ExpressionNode Source, DocumentScope SourceScope, bool Written);
+
     // A table's `= value`: an array keys its elements 0, 1, ... in order, and an object keys each member by its name, so
     // a computed object (a `let`, a `with`, a builtin's result) writes its keys as they stand. Any other value is
     // refused where it is written, never dropped.
@@ -575,13 +576,13 @@ public static partial class WorldDocumentEmitter {
         DocumentScope scope,
         ref long totalVectorBytes
     ) {
-        slot = (StateSlotDeclarationNode)StateRowKinds.Canonical(slot);
+        slot = ((StateSlotDeclarationNode)StateRowKinds.Canonical(statement: slot));
         var (resolvedSlotKind, resolvedSlotEnum) = ResolveDeclarationAnnotation(kind: slot.Kind, enumName: slot.Enum, scope: scope);
         if ((resolvedSlotKind != slot.Kind) || (resolvedSlotEnum != slot.Enum)) {
             slot = slot with { Kind = resolvedSlotKind, Enum = resolvedSlotEnum };
         }
         if (slot.Kind.Length == 0) {
-            slot = slot with { Kind = (slot.Enum is null ? InferSlotKind(scope: scope, slot: slot) : "Int") };
+            slot = slot with { Kind = ((slot.Enum is null) ? InferSlotKind(scope: scope, slot: slot) : "Int") };
         }
         ValidateStateRowName(
             kind: "slot",
@@ -780,7 +781,6 @@ public static partial class WorldDocumentEmitter {
 
         return rowObj;
     }
-
     private static JsonObject LowerStateGridDeclaration(StateGridDeclarationNode grid, DocumentScope scope, JsonObject stateObj, List<PendingStateReference> pending) {
         var (resolvedGridKind, resolvedGridEnum) = ResolveDeclarationAnnotation(kind: grid.Kind, enumName: grid.Enum, scope: scope);
         if ((resolvedGridKind != grid.Kind) || (resolvedGridEnum != grid.Enum)) {
@@ -789,7 +789,7 @@ public static partial class WorldDocumentEmitter {
         var written = DocumentLowering.ExpandCellBody(body: grid.Cells, scope: scope).ToList();
 
         if (grid.Kind.Length == 0) {
-            grid = grid with { Kind = (grid.Enum is null ? InferGridKind(grid: grid, scope: scope, written: written) : "Int") };
+            grid = grid with { Kind = ((grid.Enum is null) ? InferGridKind(grid: grid, scope: scope, written: written) : "Int") };
         }
         ValidateStateRowName(
             kind: "grid",
@@ -838,10 +838,10 @@ public static partial class WorldDocumentEmitter {
             rowObj["enum"] = gridEnum;
         }
 
-        var gridWrapChoices = Constructs(scope: scope).TryGet(construct: out var gridConstruct, enclosing: "world", keyword: "grid") &&
-            gridConstruct!.TryGetMember(member: out var wrapMember, name: "wrap")
+        var gridWrapChoices = ((Constructs(scope: scope).TryGet(construct: out var gridConstruct, enclosing: "world", keyword: "grid") &&
+            gridConstruct!.TryGetMember(member: out var wrapMember, name: "wrap"))
             ? wrapMember!.Choices
-            : [];
+            : []);
         var sharedModifiers = new List<StateModifierNode>();
 
         foreach (var modifier in grid.Modifiers) {
@@ -2160,7 +2160,7 @@ public static partial class WorldDocumentEmitter {
             spaceName = ResolveNameArgument(expr: spaceMod.Arguments[0].Value, scope: scope);
         }
 
-        var declaration = ResolveSpace(scope: scope, name: ref spaceName);
+        var declaration = ResolveSpace(name: ref spaceName, scope: scope);
         EmbeddingIdentity? spaceInfo = null;
 
         if (string.IsNullOrEmpty(value: spaceName)) {

@@ -41,12 +41,14 @@ public static partial class WorldDocumentEmitter {
             var size = reader.ReadInt32();
             var members = ReadTexts(reader: reader);
             var indices = new int[ReadCount(reader: reader)];
-            for (var index = 0; index < indices.Length; index++) { indices[index] = reader.ReadInt32(); }
-            return new StateFamilyInfo(Name: name, Size: size, MemberNames: members, Indices: indices);
+
+            for (var index = 0; (index < indices.Length); index++) { indices[index] = reader.ReadInt32(); }
+            return new StateFamilyInfo(Indices: indices, MemberNames: members, Name: name, Size: size);
         });
 
     internal static DocumentCatalogView<StateFamilyInfo> GetOrCreateStateFamilies(DocumentScope scope) =>
         DocumentCatalog<StateFamilyInfo>.Of(encoding: StateFamilies, scope: scope);
+
     // What a row declaration says about the family it declares, or null for a single row.
     private sealed record FamilyDeclaration(string Name, ExpressionNode? NameExpression, ExpressionNode? Size, IReadOnlyList<FamilyMemberNode>? Members, string? MemberIndex);
 
@@ -61,7 +63,6 @@ public static partial class WorldDocumentEmitter {
 
         return (((family is not null) && IsFamily(members: family.Members, size: family.Size)) ? family : null);
     }
-
     private static bool IsFamily(ExpressionNode? size, IReadOnlyList<FamilyMemberNode>? members) => ((size is not null) || (members is { Count: > 0 }));
     private static void RegisterFamily(string name, ExpressionNode? sizeExpr, IReadOnlyList<FamilyMemberNode>? members, SourceSpan span, DocumentCatalogView<StateFamilyInfo> families, DocumentScope scope) {
         if (members is { Count: > 0 }) {
@@ -294,6 +295,7 @@ public static partial class WorldDocumentEmitter {
 
         return 0;
     }
+
     // A family declaration as the single-row declarations of its members, each named for its member and paired with the
     // scope it lowers in: the declaration's own, with `as`'s binder (when written) bound to the member's family index,
     // so a member's modifiers, cells and value may differ by member. The family registers here when nothing indexed it
@@ -324,7 +326,6 @@ public static partial class WorldDocumentEmitter {
             yield return (DocumentLowering.NamedDeclaration(member: true, name: registered.MemberNames[member], statement: declaration), memberScope);
         }
     }
-
     // A row position a rule resolves live rather than by name: `$zones[i]`, or `<family>[i]`. The head is the whole
     // bracketed spelling and the remainder, if any, is the cell key inside the selected row, split from the parsed
     // operand tree so nested brackets (`fam[idx[a]].k`) never truncate at an inner `]`.
@@ -371,10 +372,10 @@ public static partial class WorldDocumentEmitter {
         return true;
 
         static bool IsLiveHead(ExpressionSpelling.SyntaxNode candidate, DocumentScope scope) =>
-            (ExpressionSpelling.Ungrouped(node: candidate) is ExpressionSpelling.SourceIndex { Target: var target }) &&
+            ((ExpressionSpelling.Ungrouped(node: candidate) is ExpressionSpelling.SourceIndex { Target: var target }) &&
             (ExpressionSpelling.Ungrouped(node: target) is ExpressionSpelling.SourceName { Name: var name }) &&
             (string.Equals(a: name, b: "$zones", comparisonType: StringComparison.Ordinal) ||
-             GetOrCreateStateFamilies(scope: scope).ContainsKey(key: name));
+             GetOrCreateStateFamilies(scope: scope).ContainsKey(key: name)));
     }
 
     // Row references already carry their row/key split. Only a reference whose head names a declared family needs
@@ -399,8 +400,9 @@ public static partial class WorldDocumentEmitter {
             text: text
         );
 
-        var bound = BindSyntax(operand, scope);
-        return bound is ExpressionSpelling.SourceName name
-            ? name.Name : ExpressionSpelling.PrintSyntax(bound, static _ => string.Empty);
+        var bound = BindSyntax(operand: operand, scope: scope);
+
+        return ((bound is ExpressionSpelling.SourceName name)
+            ? name.Name : ExpressionSpelling.PrintSyntax(atom: static _ => string.Empty, syntax: bound));
     }
 }

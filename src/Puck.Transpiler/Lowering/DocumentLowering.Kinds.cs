@@ -55,6 +55,7 @@ public static partial class DocumentLowering {
     public static bool CarriesArithmetic(ExpressionNode expression) =>
         ((expression is BinaryExpressionNode or ChainExpressionNode or UnaryExpressionNode or PrefixChainExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode) ||
         ((expression is CallExpressionNode call) && ExpressionOperators.Calls.ContainsKey(key: ExpressionVocabulary.Canonical(name: call.Name))));
+
     // `open` holds the let and element expressions being closed, so one that reads itself is left to the evaluator to
     // refuse. An element of a let's kept closing, closed in its own scope, is the program kept for it.
     private static Syntax.SyntaxNode? Close(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) =>
@@ -68,8 +69,10 @@ public static partial class DocumentLowering {
         Reopened++;
         return false;
     }
+
     [ThreadStatic]
     private static int Reopened;
+
     // The program a let or an element of one closes into, closed once and kept (DocumentWritten), and noted as a read of
     // `name` by every evaluation being recorded, which a later compile proves by closing it again. It is closed as the
     // let's value is evaluated, at no position, inside a binding's door: what it reads and charges is its own, never the
@@ -109,6 +112,7 @@ public static partial class DocumentLowering {
     }
     private static Syntax.SyntaxNode? CloseCore(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
         using var depth = scope.Budget.EnterEvaluation(span: expr.Span, charge: false);
+
         scope.Budget.Step(span: expr.Span);
 
         switch (expr) {
@@ -120,7 +124,7 @@ public static partial class DocumentLowering {
             case ChainExpressionNode chain when (ExpressionOperators.TryFindSymbol(descriptor: out var link, symbol: chain.Operators[0]) && (link!.Binding != 0)): {
                     if (Close(expr: chain.Operands[0], open: open, scope: scope) is not { } folded) { return null; }
                     for (var index = 0; (index < chain.Operators.Count); index++) {
-                        if (Close(expr: chain.Operands[index + 1], open: open, scope: scope) is not { } joined) { return null; }
+                        if (Close(expr: chain.Operands[(index + 1)], open: open, scope: scope) is not { } joined) { return null; }
                         folded = new Syntax.Binary(Left: Grouped(node: folded), Operator: chain.Operators[index], Right: Grouped(node: joined));
                     }
                     return folded;
@@ -150,11 +154,11 @@ public static partial class DocumentLowering {
                 return Close(expr: ((EvaluateOptional(expression: coalesce.Left, scope: scope) is null) ? coalesce.Right : coalesce.Left), open: open, scope: scope);
             // An absence test over what the compiler knows is the 1 or 0 it answers.
             case CallExpressionNode absence when (!scope.Constants.ContainsKey(key: absence.Name) &&
-                IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: (absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null), name: absence.Name)):
+                IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: ((absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null)), name: absence.Name)):
                 return Leaf(value: EvaluateAbsence(read: absence.Arguments[0].Value, scope: scope));
             // A fold over a list the compiler knows is the chain it stands for written out (ListFolds), each element's
             // term closed where it is written, so a place of a kind folds `sum(xs, x => x)` as it folds `xs[0] + xs[1]`.
-            case CallExpressionNode fold when (ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: (fold.Arguments.Count > 1) && (fold.Arguments[1].Value is LambdaExpressionNode)) &&
+            case CallExpressionNode fold when (ListFolds.Shaped(arguments: fold.Arguments.Count, name: fold.Name, secondIsLambda: ((fold.Arguments.Count > 1) && (fold.Arguments[1].Value is LambdaExpressionNode))) &&
                 !scope.Constants.ContainsKey(key: fold.Name)):
                 return CloseFold(fold: fold, open: open, scope: scope);
             // A let is its own expression closed where it was written, never its value read as a real first, so a let
@@ -168,8 +172,8 @@ public static partial class DocumentLowering {
                     // Anything but arithmetic is read through the binding, whose value the scope keeps; arithmetic is closed
                     // once for every reader the binding's value is kept for.
                     var closed = (!CarriesArithmetic(expression: bound) ? Leaf(value: EvaluateValue(expr: ident, scope: scope))
-                        : (scope.WrittenBinding(name: ident.Name) is { } kept) ? CloseWritten(name: ident.Name, open: open, written: kept)
-                        : CloseCore(expr: bound, open: open, scope: lexical));
+                        : ((scope.WrittenBinding(name: ident.Name) is { } kept) ? CloseWritten(name: ident.Name, open: open, written: kept)
+                        : CloseCore(expr: bound, open: open, scope: lexical)));
 
                     open.Remove(item: bound);
                     return closed;
@@ -249,12 +253,14 @@ public static partial class DocumentLowering {
             return new(instructions: 1, node: (program ?? new Syntax.Literal(Value: 0m)), written: program);
         }
     }
+
     /// <summary>One element of a compile-time array or record as it is written: its key in the value (an index for an
     /// array, a member name for a record), its expression and the scope the expression is written in.</summary>
     /// <param name="Key">The element's key, as the lowered value keys it.</param>
     /// <param name="Expression">The expression the element is written as.</param>
     /// <param name="Scope">The scope the expression is written in, with any lambda parameter bound.</param>
     public readonly record struct WrittenElement(string Key, ExpressionNode Expression, DocumentScope Scope);
+
     /// <summary>Returns the elements a compile-time array or record is written as, so a place of a kind folds each
     /// element's own expression: an array or record literal, a <c>let</c> bound to one, and <c>map(list, item =&gt;
     /// expression)</c>, whose element is the lambda's body with its parameters bound.</summary>
@@ -268,6 +274,7 @@ public static partial class DocumentLowering {
 
         return WrittenElements(expr: expr, open: new HashSet<ExpressionNode>(comparer: ReferenceEqualityComparer.Instance), scope: scope)?.Elements;
     }
+
     // A collection's elements as written. `OwnScopes` says each element's scope was made for it alone (a `map`'s), so a
     // kept listing may mark it as the element's (ListWritten); otherwise the elements share their collection's scope.
     // The elements of a let, or of an element of one, are listed once and kept with its closing (DocumentWritten).
@@ -277,6 +284,7 @@ public static partial class DocumentLowering {
             : ListCore(expr: expr, open: open, scope: scope));
     private static (bool Array, IReadOnlyList<WrittenElement> Elements, bool OwnScopes)? ListCore(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
         using var depth = scope.Budget.EnterEvaluation(span: expr.Span, charge: false);
+
         switch (expr) {
             case ArrayExpressionNode array when !array.Elements.Any(predicate: static element => (element is ForExpressionNode)):
                 return (true, [.. array.Elements.Select(selector: (element, index) => new WrittenElement(Expression: element, Key: index.ToString(provider: CultureInfo.InvariantCulture), Scope: scope))], false);
@@ -342,6 +350,7 @@ public static partial class DocumentLowering {
         if (Reopened == reopened) { written.SetElements(array: (listed?.Array ?? false), elements: kept, height: height); }
         return ((kept is null) ? null : ((listed?.Array ?? false), kept, false));
     }
+
     // The program an element of a let closes into, the let read as `name` in `scope` and the element found by its keys
     // in order (DocumentWritten.Path): what a kept evaluation's read of the program is proved by
     // (DocumentKeptEvaluations.NoteProgram). False when the name is no let kept so, or a key selects nothing.
@@ -376,6 +385,7 @@ public static partial class DocumentLowering {
             return false;
         }
     }
+
     // The element a compile-time read selects (`xs[0]`, `look.speed`, `rows[1].y`), as it is written; null when the
     // collection is not written one by one or the key selects nothing, which the read's evaluation then refuses.
     private static WrittenElement? Selected(ExpressionNode expr, DocumentScope scope, HashSet<ExpressionNode> open) {
@@ -420,12 +430,13 @@ public static partial class DocumentLowering {
             }
             if (!TryComponentIndex(index: out index, member: name)) { return null; }
         } else if (collection.Array && DocumentNumbers.TryInteger(node: DocumentValue.ScalarJson(value: key), number: out var whole) && (whole >= 0) && (whole < collection.Elements.Count)) {
-            index = (int)whole;
+            index = ((int)whole);
         } else {
             return null;
         }
         return ((index < collection.Elements.Count) ? collection.Elements[index] : null);
     }
+
     /// <summary>Returns whether a program is made of literals, operators, choices and rule-language calls alone, so it
     /// has one value in each kind (<see cref="ClosedArithmetic"/>).</summary>
     /// <param name="node">The program.</param>
@@ -459,7 +470,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: scope);
 
         // A lone number has no arithmetic to fold, and its place refuses it in its own words when it does not fit.
-        if (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
+        if ((expr is LiteralExpressionNode or UnitAnnotationNode) || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
             return (lowered ?? PlaceValue(expr: expr, fieldKey: fieldKey, scope: scope));
         }
         if (FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span) is { } folded) { return folded; }
@@ -478,7 +489,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: expr);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        return (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal) ||
+        return ((expr is LiteralExpressionNode or UnitAnnotationNode) || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal) ||
             (TryFold(kind: CellKind.Int, program: closed, raw: out var raw, refusal: out _) && (raw == whole)));
     }
     /// <summary>Folds a program of literals (<see cref="IsClosedArithmetic"/>) to its value in an Int or a Fixed
@@ -510,6 +521,7 @@ public static partial class DocumentLowering {
         );
         return null;
     }
+
     // The one door every kinded fold of a closed program goes through: the rule compiler's constant folder.
     private static bool TryFold(Syntax.SyntaxNode program, CellKind kind, out long raw, out string refusal) {
         if (!Syntax.TryCompileSyntax(syntax: program, program: out var parsed, error: out refusal)) {
@@ -518,6 +530,7 @@ public static partial class DocumentLowering {
         }
         return RuleCompiler.TryFoldConstant(expression: parsed, kind: kind, raw: out raw, refusal: out refusal);
     }
+
     /// <summary>Returns the number a compile-time value stands for in an operand: a whole number exactly, an authored
     /// decimal exactly, a computed real as its JSON spelling reads back, and a truth value as one or zero.</summary>
     /// <param name="value">The value.</param>
@@ -529,8 +542,9 @@ public static partial class DocumentLowering {
         var text = (scalar.TryGetValue<string>(value: out var written) ? written : scalar.ToJsonString());
 
         return (scalar.TryGetValue<bool>(value: out var flag) ? (flag ? 1m : 0m)
-            : (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) ? parsed : null));
+            : (decimal.TryParse(s: text, style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var parsed) ? parsed : null));
     }
+
     // A number operand of a closed program; a negative one is grouped so no printed sign meets another.
     private static Syntax.SyntaxNode? Leaf(DocumentValue? value) => (((value is DocumentPrimitive scalar) && !scalar.TryGetValue<string>(value: out _) && (OperandNumber(value: value) is { } number))
         ? Grouped(node: new Syntax.Literal(Value: number))

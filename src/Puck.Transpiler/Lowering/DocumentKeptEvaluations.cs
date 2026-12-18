@@ -235,7 +235,7 @@ public sealed partial class DocumentKeptEvaluations {
         // A member or element the read took, by the name or position it took it at: a value shared at two places is
         // read at the one the read named.
         public void Walked(DocumentValue from, string? name, int index, DocumentValue? to) =>
-            (m_walk ??= []).Add(item: (from, new MemberStep(Name: name, Index: index), to));
+            (m_walk ??= []).Add(item: (from, new MemberStep(Index: index, Name: name), to));
         // The steps the read took from `root` to its result, or null when it reached the result some other way.
         public MemberStep[]? From(DocumentValue root) {
             if ((m_walk is null) || (Result is null) || ReferenceEquals(objA: root, objB: Result)) { return null; }
@@ -251,8 +251,8 @@ public sealed partial class DocumentKeptEvaluations {
             return null;
         }
     }
-
     internal readonly record struct MemberStep(string? Name, int Index);
+
     private sealed record MemberPath(MemberStep[] Steps) {
         public static MemberPath? From(DocumentValue? root, Selection selection) =>
             (((root is not null) && (selection.From(root: root) is { } steps)) ? new MemberPath(Steps: steps) : null);
@@ -1493,6 +1493,34 @@ public sealed partial class DocumentKeptEvaluations {
         }
         return digest;
     }
+
+    // A value this large stands in its holder's digest by its own, computed once however often it is shared, so a
+    // value built by sharing another is digested in the work its distinct parts cost rather than its expansion's.
+    private const long SharedDigestWork = 256L;
+
+    // The digest of a value too large to stream into its holder's, held as ValueDigest holds every digest.
+    private static UInt128 SharedDigest(DocumentEvaluationBudget budget, DocumentValue node) {
+        var held = budget.KeptDigests;
+
+        if (!held.TryGetValue(key: node, value: out var digest)) {
+            var hash = new XxHash128();
+
+            AppendValue(budget: budget, hash: hash, node: node);
+            held[node] = digest = hash.GetCurrentHashAsUInt128();
+        }
+        return digest;
+    }
+    private static void AppendElement(XxHash128 hash, DocumentValue? element, DocumentEvaluationBudget budget) {
+        if ((element is not null) && (element.Work > SharedDigestWork)) {
+            Span<byte> tag = stackalloc byte[1];
+
+            tag[0] = 5;
+            hash.Append(source: tag);
+            AppendDigest(digest: SharedDigest(budget: budget, node: element), hash: hash);
+            return;
+        }
+        AppendValue(budget: budget, hash: hash, node: element);
+    }
     // A value exactly: its structure, each object's members in order, each scalar's kind and value as it is held, and
     // the record its nodes carry (the directory a string was written beside).
     private static void AppendValue(XxHash128 hash, DocumentValue? node, DocumentEvaluationBudget budget) {
@@ -1507,15 +1535,15 @@ public sealed partial class DocumentKeptEvaluations {
                 tag[0] = 1;
                 hash.Append(source: tag);
                 AppendCount(count: array.Count, hash: hash);
-                foreach (var element in array) { AppendValue(budget: budget, hash: hash, node: element); }
+                foreach (var element in array.Items) { AppendElement(budget: budget, element: element, hash: hash); }
                 break;
             case DocumentObject obj:
                 tag[0] = 2;
                 hash.Append(source: tag);
                 AppendCount(count: obj.Count, hash: hash);
-                foreach (var (name, member) in obj) {
+                foreach (var (name, member) in obj.Members) {
                     AppendText(hash: hash, text: name);
-                    AppendValue(budget: budget, hash: hash, node: member);
+                    AppendElement(budget: budget, element: member, hash: hash);
                 }
                 break;
             case DocumentPrimitive scalar:
@@ -1531,6 +1559,25 @@ public sealed partial class DocumentKeptEvaluations {
         }
     }
     private static void AppendScalar(XxHash128 hash, DocumentPrimitive scalar) {
+        // The common kinds are read as the type they were made with, so hashing one boxes nothing.
+        switch (scalar.Held) {
+            case TypeCode.String when scalar.TryGetValue<string>(value: out var text):
+                AppendText(hash: hash, text: typeof(string).FullName);
+                AppendText(hash: hash, text: text);
+                return;
+            case TypeCode.Int64 when scalar.TryGetValue<long>(value: out var integer):
+                AppendText(hash: hash, text: typeof(long).FullName);
+                hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<long>(reference: in integer)));
+                return;
+            case TypeCode.Double when scalar.TryGetValue<double>(value: out var real):
+                AppendText(hash: hash, text: typeof(double).FullName);
+                hash.Append(source: MemoryMarshal.AsBytes(span: new ReadOnlySpan<double>(reference: in real)));
+                return;
+            case TypeCode.Boolean when scalar.TryGetValue<bool>(value: out var flag):
+                AppendText(hash: hash, text: typeof(bool).FullName);
+                AppendText(hash: hash, text: (flag ? "1" : "0"));
+                return;
+        }
         if (scalar.TryGetValue<JsonElement>(value: out var element)) {
             AppendText(hash: hash, text: "E");
             AppendText(hash: hash, text: element.GetRawText());

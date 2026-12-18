@@ -14,10 +14,13 @@ public sealed class DocumentBindings<TValue> {
     private const int FlattenDepth = 16;
 
     private Frame? m_top;
+
     private readonly long m_created = DocumentBindingSerials.Next();
     private readonly DocumentBindings<TValue>? m_root;
+
     /// <summary>Initializes a new instance of the <see cref="DocumentBindings{TValue}"/> class, binding nothing.</summary>
     public DocumentBindings() { }
+
     private DocumentBindings(Frame? top, DocumentBindings<TValue> root) => (m_top, m_root) = (top, root);
 
     /// <summary>Gets bindings of nothing, for a scope with no locals. Writing to it is an error.</summary>
@@ -25,7 +28,9 @@ public sealed class DocumentBindings<TValue> {
 
     /// <summary>Gets whether no name is bound.</summary>
     public bool IsEmpty => (m_top is null);
+
     internal long FrameSerial => (m_top?.Serial ?? long.MinValue);
+
     internal bool Reaches(DocumentBindings<TValue> declaration, long since) {
         if (ReferenceEquals(objA: this, objB: declaration)) { return true; }
         if (!ReferenceEquals(objA: (m_root ?? this), objB: (declaration.m_root ?? declaration))) { return false; }
@@ -37,6 +42,7 @@ public sealed class DocumentBindings<TValue> {
         }
         return ReferenceEquals(objA: frame, objB: declaration.m_top);
     }
+
     // Whether these are a document's own constants, which every document-level declaration resolves its names in;
     // bindings derived from them are not (DocumentKeptEvaluations keeps only what reads these).
     internal bool IsDocumentLevel { get; private set; }
@@ -61,6 +67,7 @@ public sealed class DocumentBindings<TValue> {
     /// <param name="value">The value, or the default when the name is unbound.</param>
     /// <returns><see langword="true"/> when the name is bound.</returns>
     public bool TryGetValue(string key, out TValue value) => TryGetValue(key: key, serial: out _, value: out value);
+
     // The read every lookup makes: `serial` is the serial of the frame that answered, or of the oldest frame asked when
     // none did (long.MaxValue when there is no frame), so a kept evaluation can tell a binding it made from one it read.
     internal bool TryGetValue(string key, out TValue value, out long serial) {
@@ -87,6 +94,7 @@ public sealed class DocumentBindings<TValue> {
         value = default!;
         return false;
     }
+
     // What a lookup in these bindings reads, for a kept evaluation's record: a constant's declaration, a local's value,
     // or nothing an evaluation depends on (the scope a template argument is evaluated in).
     private static readonly DocumentBindingRole Role = ((typeof(TValue) == typeof(Puck.Transpiler.Ast.ExpressionNode))
@@ -94,6 +102,7 @@ public sealed class DocumentBindings<TValue> {
         : ((typeof(TValue) == typeof(DocumentValue))
             ? DocumentBindingRole.Local
             : DocumentBindingRole.None));
+
     /// <summary>Returns whether a name is bound.</summary>
     /// <param name="key">The name.</param>
     /// <returns><see langword="true"/> when the name is bound.</returns>
@@ -119,10 +128,10 @@ public sealed class DocumentBindings<TValue> {
     /// <returns>The derived bindings, sharing every frame these hold.</returns>
     public DocumentBindings<TValue> Derive() {
         if (m_top is null) {
-            return new(top: null, root: (m_root ?? this));
+            return new(root: (m_root ?? this), top: null);
         }
         m_top.Frozen = true;
-        return new(top: m_top, root: (m_root ?? this));
+        return new(root: (m_root ?? this), top: m_top);
     }
     /// <summary>Returns bindings that add one name over these, which stay as they are.</summary>
     /// <param name="name">The name.</param>
@@ -184,9 +193,13 @@ public sealed class DocumentBindings<TValue> {
         private const int ListedBindings = 8;
 
         private string? m_firstName;
+
         private TValue m_firstValue = default!;
+
         private string? m_secondName;
+
         private TValue m_secondValue = default!;
+
         private string[]? m_moreNames;
         private TValue[]? m_moreValues;
         private int m_moreCount;
@@ -195,7 +208,9 @@ public sealed class DocumentBindings<TValue> {
 
         public Frame? Parent { get; } = parent;
         public int Depth { get; } = ((parent?.Depth ?? 0) + 1);
+
         public bool Frozen { get; set; }
+
         // When the frame was made, on this thread's clock (DocumentBindingSerials). A flattened frame holds bindings
         // older frames made, so it takes the oldest serial among them: a binding it holds is never mistaken for one a
         // kept evaluation made itself.
@@ -274,6 +289,7 @@ public sealed class DocumentBindings<TValue> {
                 (m_moreNames, m_moreValues, m_moreCount) = (null, null, 0);
             }
         }
+
         // The index of a binding held in the arrays, or -1.
         private int Listed(string name) {
             for (var index = 0; (index < m_moreCount); index++) {

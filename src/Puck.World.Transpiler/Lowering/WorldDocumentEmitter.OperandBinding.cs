@@ -13,34 +13,34 @@ public static partial class WorldDocumentEmitter {
     // Binding walks parsed names and accesses. Computed atoms and quoted names are terminal values: neither is
     // ever sent back through symbol resolution, so a binding cannot inject an operator or capture another name.
     internal static ExpressionProgram BindOperand(OperandExpressionNode operand, DocumentScope scope) =>
-        BindSharedOperand(operand, scope) ?? new OperandBinder(scope).BindProgram(FoldOperand(operand, scope));
+        (BindSharedOperand(operand, scope) ?? new OperandBinder(scope: scope).BindProgram(operand: FoldOperand(operand, scope)));
 
     private static ExpressionProgram? BindSharedOperand(OperandExpressionNode operand, DocumentScope scope, bool requireCall = false) {
-        if (operand.Form != DocumentValueForm.Expression || operand.Syntax is not { } source ||
-            !new OperandBinder(scope).MayShare(source)) {
+        if ((operand.Form != DocumentValueForm.Expression) || (operand.Syntax is not { } source) ||
+            !new OperandBinder(scope: scope).MayShare(source: source)) {
             return null;
         }
         var diagnostics = new DiagnosticBag();
-        var trial = scope.WithDiagnostics(diagnostics);
+        var trial = scope.WithDiagnostics(diagnostics: diagnostics);
+
         try {
             var folded = FoldOperand(operand, trial, shareFunctions: true);
-            if (requireCall && (folded.Syntax is not { } syntax || !Syntax.SourceAny(syntax, static node => node is Syntax.BoundCall))) { return null; }
-            var program = new OperandBinder(trial).BindProgram(folded);
+
+            if (requireCall && ((folded.Syntax is not { } syntax) || !Syntax.SourceAny(match: static node => (node is Syntax.BoundCall), node: syntax))) { return null; }
+            var program = new OperandBinder(scope: trial).BindProgram(operand: folded);
+
             if (diagnostics.HasErrors) { return null; }
-            scope.Diagnostics.AddRange(diagnostics);
+            scope.Diagnostics.AddRange(diagnostics: diagnostics);
             return program;
         } catch (DocumentEvaluationException) {
             // A parameter used as document data needs the existing call-site specialization.
             return null;
         }
     }
-
     private static Syntax.SyntaxNode BindSyntax(OperandExpressionNode operand, DocumentScope scope) =>
-        new OperandBinder(scope).BindFolded(FoldOperand(operand, scope));
-
+        new OperandBinder(scope: scope).BindFolded(operand: FoldOperand(operand, scope));
     private static OperandExpressionNode WithTree(OperandExpressionNode operand, Syntax.SyntaxNode syntax, IReadOnlyList<InterpolatedStringNode> atoms) =>
-        operand with { Syntax = syntax, Atoms = [.. operand.Atoms, .. atoms.Select(static atom => new OperandAtom(0, 0, atom))] };
-
+        operand with { Syntax = syntax, Atoms = [.. operand.Atoms, .. atoms.Select(selector: static atom => new OperandAtom(Length: 0, Start: 0, Value: atom))] };
     private static ExpressionNode CompileTimeOperand(OperandExpressionNode operand, DocumentScope scope) =>
         new OperandBinder(scope: scope).CompileTime(operand: operand);
     // The value an access or index through a compile-time object or array reads (`look.lit`), or null when the
@@ -62,7 +62,7 @@ public static partial class WorldDocumentEmitter {
 
         return (ReferenceEquals(objA: folded, objB: syntax)
             ? operand
-            : WithTree(operand, folded, binder.InlinedAtoms));
+            : WithTree(operand: operand, syntax: folded, atoms: binder.InlinedAtoms));
     }
     // A rule template's parameter stands for its argument's expression (DocumentScope.BindArgument), which the document
     // evaluator reads as a value: a name it does not bind is text, so an argument naming the calling rule's local
@@ -74,7 +74,7 @@ public static partial class WorldDocumentEmitter {
         if (!IsLocalParameter(name: name, scope: scope) || (ArgumentOf(name: name, scope: scope) is not var (argument, lexical))) {
             return null;
         }
-        return BindSyntax(argument, lexical);
+        return BindSyntax(operand: argument, scope: lexical);
     }
     // Whether rule syntax written in `scope` reads what only the rule knows as it runs: one of its locals or a reserved
     // binding (`$each`, `$member`, `$tick`), itself or through a parameter whose argument does.
@@ -84,7 +84,7 @@ public static partial class WorldDocumentEmitter {
     // The one answer to which names a rule operand reads as it runs and which the compiler knows, which the binder and
     // the compile-time `if` fold both read. A rule's local is read at run time unless a spliced template's parameter or
     // a compile-time loop's variable of the same name (DocumentScope.RuleBinders) is inner to it.
-    private static bool IsRuleLocal(string name, DocumentScope scope) => ((RuleLocalsOf(scope)?.Contains(item: name) == true) && !scope.RuleBinders.Contains(item: name));
+    private static bool IsRuleLocal(string name, DocumentScope scope) => ((RuleLocalsOf(scope: scope)?.Contains(item: name) == true) && !scope.RuleBinders.Contains(item: name));
     // Whether `name` is something the rule knows only as it runs: the lambda binder in flight (`binder`), a pool binding,
     // or one of the rule's locals.
     private static bool IsRuntimeRead(string name, DocumentScope scope, string? binder = null) =>
@@ -128,11 +128,12 @@ public static partial class WorldDocumentEmitter {
     // The names the rule lowering here binds as locals.
     private static readonly DocumentAnnotation<IReadOnlySet<string>> RuleLocalsAnnotation = DocumentAnnotation<IReadOnlySet<string>>.Context(name: "RuleLocalNames",
         digest: static names => DocumentCatalogDigests.Texts(texts: names.Order(comparer: StringComparer.Ordinal)));
+
     private static IReadOnlySet<string>? RuleLocalsOf(DocumentScope scope) => RuleLocalsAnnotation.Read(scope: scope);
     // The first rule local an interpolation's holes read by name where no compile-time binding of that name shadows it,
     // or null: such a hole would lower to the local's own name.
     private static string? InterpolatedRuleLocal(InterpolatedStringNode atom, DocumentScope scope) {
-        if (RuleLocalsOf(scope) is not { Count: > 0 }) { return null; }
+        if (RuleLocalsOf(scope: scope) is not { Count: > 0 }) { return null; }
         foreach (var segment in atom.Segments) {
             if ((segment is InterpolationSegment.Hole hole) && (Local(node: hole.Expression) is { } found)) { return found; }
         }
@@ -154,14 +155,14 @@ public static partial class WorldDocumentEmitter {
 
     private sealed partial class OperandBinder(DocumentScope scope) {
         private readonly List<InterpolatedStringNode> m_inlinedAtoms = [];
+
         private Dictionary<Syntax.SharedFunction, Syntax.SharedFunction>? m_writtenFunctions;
 
         // The atoms an inlined function body or default brought, numbered after the operand's own.
         internal IReadOnlyList<InterpolatedStringNode> InlinedAtoms => m_inlinedAtoms;
 
-        internal bool MayShare(Syntax.SyntaxNode source) => Syntax.SourceAny(source, node =>
-            node is Syntax.SourceCall call && MayInline(call) || node is Syntax.SourceLet { Value: Syntax.SourceLambda });
-
+        internal bool MayShare(Syntax.SyntaxNode source) => Syntax.SourceAny(node: source, match: node =>
+            (((node is Syntax.SourceCall call) && MayInline(call: call)) || (node is Syntax.SourceLet { Value: Syntax.SourceLambda })));
         // Keep ordinary rule syntax in its own tree. Project authored calls into the shared inliner and bring back
         // their expanded syntax, numbering the interpolated atoms after those already in the operand.
         internal Syntax.SyntaxNode Inline(Syntax.SyntaxNode node, OperandExpressionNode operand, bool shareFunctions = false) {
@@ -226,15 +227,14 @@ public static partial class WorldDocumentEmitter {
         private string? m_binder;
         private int m_keyDepth;
 
-
         // A whole operand can hold null or a list of names without ever becoming operand text.
         internal bool TryReadWholeValue(OperandExpressionNode operand, out DocumentValue? value) {
             value = null;
             if (operand.Syntax is not { } syntax) { return false; }
             var node = Syntax.Ungrouped(node: syntax);
 
-            if ((operand.Form == DocumentValueForm.Name) && (node is Syntax.Ternary choice) && TryChooseArm(choice, operand, out var arm, out var refusal)) {
-                value = refusal ?? DocumentLowering.PlaceValue(expr: PuckParser.OperandSource(operand: operand, node: arm!), form: operand.Form, scope: scope);
+            if ((operand.Form == DocumentValueForm.Name) && (node is Syntax.Ternary choice) && TryChooseArm(choice: choice, operand: operand, arm: out var arm, refusal: out var refusal)) {
+                value = (refusal ?? DocumentLowering.PlaceValue(expr: PuckParser.OperandSource(operand: operand, node: arm!), form: operand.Form, scope: scope));
                 return true;
             }
             if (node is not Syntax.SourceName { Quoted: false } name) {
@@ -249,18 +249,15 @@ public static partial class WorldDocumentEmitter {
             value = scope.Budget.Take(span: operand.Span, value: bound);
             return true;
         }
-        internal Syntax.SyntaxNode BindFolded(OperandExpressionNode operand) => WriteOperand(operand);
-
-        internal ExpressionProgram BindProgram(OperandExpressionNode operand) => Compile(BindFolded(operand), operand);
-
+        internal Syntax.SyntaxNode BindFolded(OperandExpressionNode operand) => WriteOperand(operand: operand);
+        internal ExpressionProgram BindProgram(OperandExpressionNode operand) => Compile(syntax: BindFolded(operand: operand), operand: operand);
         internal ExpressionProgram Compile(Syntax.SyntaxNode syntax, OperandExpressionNode operand) {
-            if (Syntax.TryCompileSyntax(syntax, out var program, out var origins, out var error)) {
+            if (Syntax.TryCompileSyntax(syntax: syntax, program: out var program, origins: out var origins, error: out var error)) {
                 return Traced(origins: origins, program: ResolveEmbeddedOperands(program, expectedSpace: null, scope, operand.Span));
             }
             Refuse(message: $"'{operand.Text}' {error}", span: operand.Span);
-            return new ExpressionProgram(Instructions: [Instruction.Constant(0m)]);
+            return new ExpressionProgram(Instructions: [Instruction.Constant(value: 0m)]);
         }
-
         internal ExpressionNode CompileTime(OperandExpressionNode operand) => ((operand.Syntax is { } syntax)
             ? ToCompileTime(node: syntax, operand: operand) : RefuseCompileTime(operand: operand));
         internal DocumentValue? CompileTimeRead(OperandExpressionNode operand) {
@@ -296,7 +293,7 @@ public static partial class WorldDocumentEmitter {
                         return ((ReferenceEquals(objA: value, objB: bound.Value) && ReferenceEquals(objA: body, objB: bound.Body)) ? bound : bound with { Value = value, Body = body });
                     }
                 case Syntax.BoundCall call:
-                    return Syntax.MapSourceChildren(call, child => Fold(child, operand));
+                    return Syntax.MapSourceChildren(node: call, map: child => Fold(node: child, operand: operand));
                 case Syntax.SourceName name when (!IsUnbindable(name: name) && (Deferred(name: name.Name, operand: operand) is { } program)):
                     return program;
                 case Syntax.SourceName name when (Constant(name: name, operand: operand) is { } constant):
@@ -345,7 +342,7 @@ public static partial class WorldDocumentEmitter {
                 case Syntax.Binary { Operator: "??" } coalesce when IsCompileTime(node: coalesce.Left):
                     return Fold(node: ((DocumentLowering.EvaluateOptional(expression: ToCompileTime(node: coalesce.Left, operand: operand), scope: scope) is null) ? coalesce.Right : coalesce.Left), operand: operand);
                 // So is an absence test whose read the compiler knows: it is the 1 or 0 it answers.
-                case Syntax.SourceCall absence when (DocumentLowering.IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: (absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null), name: absence.Name) &&
+                case Syntax.SourceCall absence when (DocumentLowering.IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: ((absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null)), name: absence.Name) &&
                     IsCompileTime(node: absence.Arguments[0].Value)):
                     return ElementSyntax(operand: operand, value: DocumentLowering.EvaluateAbsence(read: ToCompileTime(node: absence.Arguments[0].Value, operand: operand), scope: scope));
                 case Syntax.Binary binary: {
@@ -409,6 +406,7 @@ public static partial class WorldDocumentEmitter {
             }
             return (left, right);
         }
+
         // The text a compile-time value holds, as a text literal: a bare name the compiler binds (a let, a template
         // parameter, a loop variable) or a read through a compile-time record or list. Null for anything else, a number
         // held as text, a computed name (an atom, which P4a keeps a name) and a read through a binding holding a name
@@ -422,12 +420,12 @@ public static partial class WorldDocumentEmitter {
             };
 
             return (((value is DocumentPrimitive scalar) && !DocumentLowering.IsRefusedRead(value: value) && scalar.TryGetValue<string>(value: out var text) &&
-                !decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out _)) ? new Syntax.SourceString(Value: text) : null);
+                !decimal.TryParse(s: text, style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out _)) ? new Syntax.SourceString(Value: text) : null);
         }
         // The index along a read's chain whose list the compiler knows and whose key the rule reads as it runs, with that
         // list; null when the read has none.
         private (Syntax.SourceIndex Index, DocumentArray List)? RuntimeIndex(Syntax.SyntaxNode node, OperandExpressionNode operand) {
-            for (var at = node; ; ) {
+            for (var at = node; ;) {
                 switch (at) {
                     case Syntax.SourceIndex index when (HasBoundRoot(node: index.Target) && !IsCompileTime(node: index.Index) && (CompileTimeList(node: index.Target, operand: operand) is { Count: > 0 } list)):
                         return (index, list);
@@ -525,16 +523,15 @@ public static partial class WorldDocumentEmitter {
 
             return ((folded is Syntax.Literal or Syntax.SourceGroup) ? folded : new Syntax.SourceGroup(Value: folded));
         }
-
         private void Refuse(string message, SourceSpan span) => scope.Diagnostics.ReportError(
             code: PuckDiagnosticCodes.OperandParse, message: message, span: span);
         private Syntax.SyntaxNode WriteOperand(OperandExpressionNode operand) {
             scope.Budget.Step(span: operand.Span);
-            if (operand.Syntax is { } syntax) { return Write(syntax, operand.Form, operand); }
+            if (operand.Syntax is { } syntax) { return Write(node: syntax, form: operand.Form, operand: operand); }
             if (!operand.SyntaxErrorReported) {
                 Refuse(message: $"'{operand.Text}' {operand.SyntaxError}", span: operand.Span);
             }
-            return new Syntax.Literal(0m);
+            return new Syntax.Literal(Value: 0m);
         }
         // What a node binds to stands where the node was authored, unless its binding placed it nearer.
         private Syntax.SyntaxNode Write(Syntax.SyntaxNode node, DocumentValueForm form, OperandExpressionNode operand) =>
@@ -548,161 +545,166 @@ public static partial class WorldDocumentEmitter {
                 return new Syntax.SourceName(instanceName, Quoted: true);
             }
             if ((node is Syntax.SourceAccess or Syntax.SourceIndex) && HasBoundRoot(node: node)) {
-                return WriteValue(DocumentLowering.PlaceValue(ToCompileTime(node: node, operand: operand), scope), form, operand.Span);
+                return WriteValue(value: DocumentLowering.PlaceValue(ToCompileTime(node: node, operand: operand), scope), form: form, span: operand.Span);
             }
             switch (node) {
                 case Syntax.SourceName name:
-                    return WriteName(name, form, operand);
+                    return WriteName(form: form, name: name, operand: operand);
                 case Syntax.SourceAccess access:
-                    return WriteAccess(access, form, operand);
+                    return WriteAccess(access: access, form: form, operand: operand);
                 case Syntax.SourceIndex index:
-                    return WriteIndex(index, operand);
+                    return WriteIndex(index: index, operand: operand);
                 case Syntax.SourceAtom atom:
-                    if (InterpolatedRuleLocal(atom: AtomAt(atom.Index, operand), scope: scope) is { } local) {
+                    if (InterpolatedRuleLocal(atom: AtomAt(index: atom.Index, operand: operand), scope: scope) is { } local) {
                         // An interpolation is spelled at compile time, so a hole naming a rule local would read the
                         // local's own name, not the value the rule computes for it.
                         Refuse(message: DiagnosticText.Compose(
                             fix: $"Spell the name from values the compiler knows, or read the row through '{local}' as a key (row[{local}])",
                             problem: $"The interpolated name reads '{local}', a rule local the rule evaluates at run time, and a name is spelled when the document compiles"
                         ), span: operand.Span);
-                        return new Syntax.Literal(0m);
+                        return new Syntax.Literal(Value: 0m);
                     }
-                    return WriteValue(DocumentLowering.PlaceValue(AtomAt(atom.Index, operand), scope), form, operand.Span);
+                    return WriteValue(value: DocumentLowering.PlaceValue(AtomAt(index: atom.Index, operand: operand), scope), form: form, span: operand.Span);
                 case Syntax.SourceCall call:
-                    return WriteCall(call, operand);
+                    return WriteCall(call: call, operand: operand);
                 case Syntax.BoundCall call:
-                    return WriteSharedCall(call, operand);
+                    return WriteSharedCall(call: call, operand: operand);
                 case Syntax.Binary binary:
-                    return WriteBinary(binary, operand);
+                    return WriteBinary(binary: binary, operand: operand);
                 case Syntax.SourceLambda { AdditionalParameters.Count: 0 } lambda:
                     var previous = m_binder;
                     m_binder = lambda.Binder;
                     try {
-                        return lambda with { Body = Write(lambda.Body, DocumentValueForm.Expression, operand) };
+                        return lambda with { Body = Write(node: lambda.Body, form: DocumentValueForm.Expression, operand: operand) };
                     } finally {
                         m_binder = previous;
                     }
                 case Syntax.SourceLambda:
-                    Refuse("A runtime rule fold takes one parameter for the cell.", operand.Span);
-                    return new Syntax.Literal(0m);
+                    Refuse(message: "A runtime rule fold takes one parameter for the cell.", span: operand.Span);
+                    return new Syntax.Literal(Value: 0m);
                 case Syntax.SourceList or Syntax.SourceLet:
                     Refuse(message: DiagnosticText.Compose(
                         fix: "Fold the list with sum, count, any, all, minimum, maximum or first, or read one element with a compile-time index",
                         problem: "A list is known only at compile time, and a rule value is one number, name or text"
                     ), span: operand.Span);
-                    return new Syntax.Literal(0m);
+                    return new Syntax.Literal(Value: 0m);
                 default:
-                    return Syntax.MapSourceChildren(node, child => Write(child, DocumentValueForm.Expression, operand));
+                    return Syntax.MapSourceChildren(node: node, map: child => Write(form: DocumentValueForm.Expression, node: child, operand: operand));
             }
         }
-
         private Syntax.SyntaxNode WriteSharedCall(Syntax.BoundCall call, OperandExpressionNode operand) {
-            m_writtenFunctions ??= new(ReferenceEqualityComparer.Instance);
-            if (!m_writtenFunctions.TryGetValue(call.Function, out var function)) {
+            m_writtenFunctions ??= new(comparer: ReferenceEqualityComparer.Instance);
+            if (!m_writtenFunctions.TryGetValue(key: call.Function, value: out var function)) {
                 var previous = m_binder;
+
                 m_binder = null;
                 try {
-                    function = call.Function with { Body = Write(call.Function.Body, DocumentValueForm.Expression, operand) };
-                    m_writtenFunctions.Add(call.Function, function);
+                    function = call.Function with { Body = Write(node: call.Function.Body, form: DocumentValueForm.Expression, operand: operand) };
+                    m_writtenFunctions.Add(key: call.Function, value: function);
                 } finally {
                     m_binder = previous;
                 }
             }
-            return call with { Function = function, Arguments = [.. call.Arguments.Select(argument => Write(argument, DocumentValueForm.Expression, operand))] };
+            return call with { Function = function, Arguments = [.. call.Arguments.Select(selector: argument => Write(form: DocumentValueForm.Expression, node: argument, operand: operand))] };
         }
         private Syntax.SyntaxNode WriteBinary(Syntax.Binary binary, OperandExpressionNode operand) {
             var spine = new Stack<Syntax.Binary>();
             Syntax.SyntaxNode first = binary;
+
             while (first is Syntax.Binary branch) {
-                spine.Push(branch);
+                spine.Push(item: branch);
                 first = branch.Left;
             }
-            var bound = Write(first, DocumentValueForm.Expression, operand);
+            var bound = Write(form: DocumentValueForm.Expression, node: first, operand: operand);
+
             foreach (var branch in spine) {
-                var right = Write(branch.Right, DocumentValueForm.Expression, operand);
-                bound = ReferenceEquals(branch.Left, bound) && ReferenceEquals(branch.Right, right)
-                    ? branch : branch with { Left = bound, Right = right };
+                var right = Write(node: branch.Right, form: DocumentValueForm.Expression, operand: operand);
+
+                bound = ((ReferenceEquals(objA: branch.Left, objB: bound) && ReferenceEquals(objA: branch.Right, objB: right))
+                    ? branch : branch with { Left = bound, Right = right });
             }
             return bound;
         }
         private Syntax.SyntaxNode WriteName(Syntax.SourceName name, DocumentValueForm form, OperandExpressionNode operand) {
             if (name.Quoted) {
-                return form == DocumentValueForm.Expression && !Syntax.IsBareName(name.Name) ? LocalRead(name) : name;
+                return (((form == DocumentValueForm.Expression) && !Syntax.IsBareName(name: name.Name)) ? LocalRead(name: name) : name);
             }
             // A rule local read as a value or as a key is the local's read either way, so `key: card` and `[card]`
             // over a local `card` both name the `$local:` key, as a computed key over it does (ComputedKey). Only
             // a name position reads the bare name, which names a row and never a local.
-            if (IsRuntimeName(name: name.Name) || name.Name.StartsWith('$')) {
-                return form == DocumentValueForm.Name ? name : LocalRead(name);
+            if (IsRuntimeName(name: name.Name) || name.Name.StartsWith(value: '$')) {
+                return ((form == DocumentValueForm.Name) ? name : LocalRead(name: name));
             }
-            if (form != DocumentValueForm.Name && BoundLocalArgument(name: name.Name, scope: scope) is { } argument) {
-                return Grouped(argument);
+            if ((form != DocumentValueForm.Name) && (BoundLocalArgument(name: name.Name, scope: scope) is { } argument)) {
+                return Grouped(argument: argument);
             }
             if (form is not (DocumentValueForm.Name or DocumentValueForm.Key)) {
                 if (name.Name is "true" or "false") {
-                    return new Syntax.Literal(name.Name == "true" ? 1m : 0m);
+                    return new Syntax.Literal(Value: ((name.Name == "true") ? 1m : 0m));
                 }
-                if (GetOrCreateDerivedState(scope: scope).TryGetValue(name.Name, out var derived)) {
-                    m_derived ??= new HashSet<string>(StringComparer.Ordinal);
-                    if (!m_derived.Add(name.Name)) {
+                if (GetOrCreateDerivedState(scope: scope).TryGetValue(key: name.Name, value: out var derived)) {
+                    m_derived ??= new HashSet<string>(comparer: StringComparer.Ordinal);
+                    if (!m_derived.Add(item: name.Name)) {
                         scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.DerivedStateCycle,
                             message: $"Cyclic dependency detected in derived state '{name.Name}'", span: derived.Span);
-                        return new Syntax.Literal(0m);
+                        return new Syntax.Literal(Value: 0m);
                     }
                     try {
-                        return new Syntax.SourceGroup(WriteOperand(derived));
+                        return new Syntax.SourceGroup(Value: WriteOperand(operand: derived));
                     } finally {
-                        m_derived.Remove(name.Name);
+                        m_derived.Remove(item: name.Name);
                     }
                 }
             }
-            if (scope.TryReadBinding(name.Name, out var bound) && (bound is null || scope.Locals.ContainsKey(name.Name) || (form switch {
-                DocumentValueForm.Name => (bound is DocumentPrimitive named) && named.TryGetValue<string>(value: out _),
-                DocumentValueForm.Key => bound is DocumentPrimitive,
+            if (scope.TryReadBinding(name.Name, out var bound) && ((bound is null) || scope.Locals.ContainsKey(key: name.Name) || (form switch {
+                DocumentValueForm.Name => ((bound is DocumentPrimitive named) && named.TryGetValue<string>(value: out _)),
+                DocumentValueForm.Key => (bound is DocumentPrimitive),
                 _ => true,
             }))) {
-                return scope.TryRefuseRead(name: name.Name, span: operand.Span)
-                    ? new Syntax.Literal(0m)
-                    : WriteValue(form: form, value: bound, span: operand.Span);
+                return (scope.TryRefuseRead(name: name.Name, span: operand.Span)
+                    ? new Syntax.Literal(Value: 0m)
+                    : WriteValue(form: form, value: bound, span: operand.Span));
             }
-            return form == DocumentValueForm.Expression ? LocalRead(name) : name;
+            return ((form == DocumentValueForm.Expression) ? LocalRead(name: name) : name);
         }
         private Syntax.SyntaxNode LocalRead(Syntax.SourceName name) =>
-            name.Name != m_binder && IsRuleLocal(name: name.Name, scope: scope)
+            (((name.Name != m_binder) && IsRuleLocal(name: name.Name, scope: scope))
                 ? new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{name.Name}")
-                : name;
+                : name);
         private Syntax.SyntaxNode WriteAccess(Syntax.SourceAccess access, DocumentValueForm form, OperandExpressionNode operand) {
-            if (form == DocumentValueForm.Expression && access.Target is Syntax.SourceName { Quoted: false } enumName &&
-                GetOrCreateEnums(scope: scope).TryGetValue(enumName.Name, out var definition)) {
-                for (var index = 0; index < definition.Members.Count; index++) {
-                    if (definition.Members[index] == access.Member) { return new Syntax.Literal(index); }
+            if ((form == DocumentValueForm.Expression) && (access.Target is Syntax.SourceName { Quoted: false } enumName) &&
+                GetOrCreateEnums(scope: scope).TryGetValue(key: enumName.Name, value: out var definition)) {
+                for (var index = 0; (index < definition.Members.Count); index++) {
+                    if (definition.Members[index] == access.Member) { return new Syntax.Literal(Value: index); }
                 }
-                Refuse(message: $"{DiagnosticText.Compose(problem: $"The enum '{enumName.Name}' has no member '{access.Member}'")}{DocumentNearestNames.Suggestion(candidates: definition.Members, name: access.Member)} {DiagnosticText.Compose(problem: $"Its members are {DiagnosticText.List(items: [.. definition.Members])}")}", span: PuckParser.OperandNameSpan(operand, access));
-                return new Syntax.Literal(0m);
+                Refuse(message: $"{DiagnosticText.Compose(problem: $"The enum '{enumName.Name}' has no member '{access.Member}'")}{DocumentNearestNames.Suggestion(candidates: definition.Members, name: access.Member)} {DiagnosticText.Compose(problem: $"Its members are {DiagnosticText.List(items: [.. definition.Members])}")}", span: PuckParser.OperandNameSpan(name: access, operand: operand));
+                return new Syntax.Literal(Value: 0m);
             }
-            var target = Write(access.Target, DocumentValueForm.Name, operand);
-            if (form is DocumentValueForm.Expression or DocumentValueForm.Key &&
-                (access.Target is Syntax.SourceName row && !PoolBindings(scope: scope).Names.Contains(row.Name) ||
-                    access.Target is Syntax.SourceAtom ||
-                    form == DocumentValueForm.Expression && InstanceName(access.Target) is not null)) {
-                return new Syntax.SourceIndex(target, new Syntax.SourceName(access.Member));
+            var target = Write(node: access.Target, form: DocumentValueForm.Name, operand: operand);
+
+            if ((form is DocumentValueForm.Expression or DocumentValueForm.Key) &&
+                (((access.Target is Syntax.SourceName row) && !PoolBindings(scope: scope).Names.Contains(item: row.Name)) ||
+                    (access.Target is Syntax.SourceAtom) ||
+                    ((form == DocumentValueForm.Expression) && (InstanceName(node: access.Target) is not null)))) {
+                return new Syntax.SourceIndex(Target: target, Index: new Syntax.SourceName(access.Member));
             }
             return access with { Target = target };
         }
         private Syntax.SyntaxNode WriteIndex(Syntax.SourceIndex index, OperandExpressionNode operand) {
             var key = index.Index;
+
             if (key is Syntax.SourceGroup) {
                 Refuse(message: "row[(expression)] is retired; use row[expression]. Brackets already evaluate their contents.", span: operand.Span);
-                key = Syntax.Ungrouped(key);
+                key = Syntax.Ungrouped(node: key);
             }
-            if (m_keyDepth > 0 && key is Syntax.SourceName { Name: "$value" }) {
+            if ((m_keyDepth > 0) && (key is Syntax.SourceName { Name: "$value" })) {
                 Refuse(message: "slot[$value] inside brackets is retired; use the slot name directly: row[slot].", span: operand.Span);
-                return Write(index.Target, DocumentValueForm.Expression, operand);
+                return Write(node: index.Target, form: DocumentValueForm.Expression, operand: operand);
             }
-            if (index.Target is Syntax.SourceName name &&
-                GetOrCreateStateFamilies(scope: scope).TryGetValue(name.Name, out var family) &&
-                key is Syntax.Literal literal && decimal.IsInteger(literal.Value)) {
-                for (var at = 0; at < family.Indices.Count; at++) {
+            if ((index.Target is Syntax.SourceName name) &&
+                GetOrCreateStateFamilies(scope: scope).TryGetValue(key: name.Name, value: out var family) &&
+                (key is Syntax.Literal literal) && decimal.IsInteger(value: literal.Value)) {
+                for (var at = 0; (at < family.Indices.Count); at++) {
                     if (family.Indices[at] == literal.Value) {
                         return new Syntax.SourceName(family.MemberNames[at], Quoted: true);
                     }
@@ -714,44 +716,45 @@ public static partial class WorldDocumentEmitter {
                     ),
                     span: operand.Span);
             }
-            var target = Write(index.Target, DocumentValueForm.Name, operand);
+            var target = Write(node: index.Target, form: DocumentValueForm.Name, operand: operand);
+
             m_keyDepth++;
             try {
-                return new Syntax.SourceIndex(target, WriteIndexKey(key, operand));
+                return new Syntax.SourceIndex(Target: target, Index: WriteIndexKey(key: key, operand: operand));
             } finally {
                 m_keyDepth--;
             }
         }
         private Syntax.SyntaxNode WriteIndexKey(Syntax.SyntaxNode key, OperandExpressionNode operand) {
-            if (key is Syntax.SourceName { Quoted: false } name && !IsRuntimeName(name.Name)) {
-                if (BoundLocalArgument(name.Name, scope) is { } argument) {
-                    return argument is Syntax.SourceName { Quoted: false, Name: ['$', ..] } ? argument : new Syntax.SourceGroup(argument);
+            if ((key is Syntax.SourceName { Quoted: false } name) && !IsRuntimeName(name: name.Name)) {
+                if (BoundLocalArgument(name: name.Name, scope: scope) is { } argument) {
+                    return ((argument is Syntax.SourceName { Quoted: false, Name: ['$', ..] }) ? argument : new Syntax.SourceGroup(Value: argument));
                 }
                 if (scope.TryReadBinding(name.Name, out var bound)) {
-                    return WriteValue(bound, DocumentValueForm.Key, operand.Span);
+                    return WriteValue(value: bound, form: DocumentValueForm.Key, span: operand.Span);
                 }
             }
             if (key is Syntax.SourceAccess or Syntax.SourceIndex or Syntax.SourceCall) {
-                return Write(key, DocumentValueForm.Expression, operand);
+                return Write(form: DocumentValueForm.Expression, node: key, operand: operand);
             }
             if (key is Syntax.Literal or Syntax.SourceString or Syntax.SourceAtom or Syntax.SourceName { Quoted: true } or Syntax.SourceName { Name: ['$', ..] }) {
-                return Write(key, DocumentValueForm.Key, operand);
+                return Write(form: DocumentValueForm.Key, node: key, operand: operand);
             }
-            return new Syntax.SourceGroup(Write(key, DocumentValueForm.Expression, operand));
+            return new Syntax.SourceGroup(Value: Write(form: DocumentValueForm.Expression, node: key, operand: operand));
         }
         private Syntax.SyntaxNode WriteCall(Syntax.SourceCall call, OperandExpressionNode operand) {
             if (call.Name is "compareState" or "compareValue") {
                 Refuse(message: $"{call.Name}(...) is retired in source gates; write an ordinary comparison such as 'left == right'.", span: operand.Span);
-                return new Syntax.Literal(0m);
+                return new Syntax.Literal(Value: 0m);
             }
-            if (call.Name == "maximum" && call.Arguments.Count >= 2 &&
+            if ((call.Name == "maximum") && (call.Arguments.Count >= 2) &&
                 ResidualFold.IsTruthSyntax(node: call.Arguments[0].Value) && ResidualFold.IsTruthSyntax(node: call.Arguments[1].Value)) {
                 Refuse(message: "maximum() over Boolean expressions is retired; write 'left or right'.", span: operand.Span);
-                return new Syntax.Literal(0m);
+                return new Syntax.Literal(Value: 0m);
             }
             if (call.Name == "local") {
                 Refuse(message: "local(name) is retired; read the local by its bare name: name.", span: operand.Span);
-                return new Syntax.Literal(0m);
+                return new Syntax.Literal(Value: 0m);
             }
             if (IsCompileTimeCall(call: call)) {
                 return Write(form: DocumentValueForm.Expression, node: Fold(node: call, operand: operand), operand: operand);
@@ -761,24 +764,26 @@ public static partial class WorldDocumentEmitter {
                     fix: "Pass it values the compiler knows (literals, lets, template parameters or loop variables), or fold a row with sum, count, any, all, minimum or maximum",
                     problem: $"'{call.Name}' is evaluated at compile time, and an argument here reads what the rule reads as it runs"
                 ), span: operand.Span);
-                return new Syntax.Literal(0m);
+                return new Syntax.Literal(Value: 0m);
             }
             var arguments = new Syntax.SourceArgument[call.Arguments.Count];
-            var function = Syntax.IsReservedName(ExpressionVocabulary.Canonical(call.Name));
-            var operation = (call.Arguments is [{ Value: Syntax.SourceName first }, ..]) ? first.Name : null;
-            for (var index = 0; index < arguments.Length; index++) {
+            var function = Syntax.IsReservedName(name: ExpressionVocabulary.Canonical(name: call.Name));
+            var operation = ((call.Arguments is [{ Value: Syntax.SourceName first }, ..]) ? first.Name : null);
+
+            for (var index = 0; (index < arguments.Length); index++) {
                 var argument = call.Arguments[index];
-                var form = (index == 0 && call.Name is "all" or "any" or "count" or "sum" or "argmin" or "argmax") ||
-                    (index >= (call.Name == "boardSlide" ? 2 : 1) && call.Name is "boardShift" or "boardRay" or "boardImage" or "boardSlide") ||
-                    argument.Name is "where" or "space" ? DocumentValueForm.Name : DocumentValueForm.Expression;
-                if (!function && !ChannelSpelling.TakesExpressionAt(call.Name, index, operation) &&
-                    (argument.Value is Syntax.SourceName name && IsRuntimeName(name.Name) || argument.Value is Syntax.SourceAtom)) {
+                var form = ((((index == 0) && (call.Name is "all" or "any" or "count" or "sum" or "argmin" or "argmax")) ||
+                    ((index >= ((call.Name == "boardSlide") ? 2 : 1)) && (call.Name is "boardShift" or "boardRay" or "boardImage" or "boardSlide")) ||
+                    (argument.Name is "where" or "space")) ? DocumentValueForm.Name : DocumentValueForm.Expression);
+
+                if (!function && !ChannelSpelling.TakesExpressionAt(channel: call.Name, index: index, operation: operation) &&
+                    (((argument.Value is Syntax.SourceName name) && IsRuntimeName(name: name.Name)) || (argument.Value is Syntax.SourceAtom))) {
                     form = DocumentValueForm.Name;
                 }
-                var written = Write(argument.Value, form, operand);
+                var written = Write(node: argument.Value, form: form, operand: operand);
 
-                if (!function && ChannelSpelling.TakesExpressionAt(call.Name, index, operation)) {
-                    written = FoldWholeArgument(value: written, operand: operand);
+                if (!function && ChannelSpelling.TakesExpressionAt(channel: call.Name, index: index, operation: operation)) {
+                    written = FoldWholeArgument(operand: operand, value: written);
                 }
                 arguments[index] = argument with { Value = written };
             }
@@ -797,21 +802,21 @@ public static partial class WorldDocumentEmitter {
                 : value);
         }
         private Syntax.SyntaxNode WriteValue(DocumentValue? value, DocumentValueForm form, SourceSpan span) {
-            if (DocumentLowering.IsRefusedRead(value)) { return new Syntax.Literal(0m); }
+            if (DocumentLowering.IsRefusedRead(value: value)) { return new Syntax.Literal(Value: 0m); }
             if (value is DocumentPrimitive scalar) {
-                if (scalar.TryGetValue<string>(out var text)) {
-                    if (decimal.TryParse(text, NumberStyles.Float, CultureInfo.InvariantCulture, out var number)) {
-                        return new Syntax.Literal(number);
+                if (scalar.TryGetValue<string>(value: out var text)) {
+                    if (decimal.TryParse(s: text, style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var number)) {
+                        return new Syntax.Literal(Value: number);
                     }
-                    if (form == DocumentValueForm.Expression && RuleLocalsOf(scope)?.Contains(text) == true) {
+                    if ((form == DocumentValueForm.Expression) && (RuleLocalsOf(scope: scope)?.Contains(item: text) == true)) {
                         return new Syntax.SourceName($"{Puck.State.RuleFacts.LocalPrefix}{text}");
                     }
-                    if (Syntax.IsSpelledName(text)) { return new Syntax.SourceName(text, Quoted: true); }
+                    if (Syntax.IsSpelledName(name: text)) { return new Syntax.SourceName(text, Quoted: true); }
                     Refuse(message: DiagnosticText.Compose(fix: "Compute a name of one or more characters with no backquote", problem: "A computed operand name is empty or contains a backquote"), span: span);
-                    return new Syntax.Literal(0m);
+                    return new Syntax.Literal(Value: 0m);
                 }
-                if (DocumentLowering.OperandNumber(scalar) is { } numeric) {
-                    return new Syntax.Literal(numeric);
+                if (DocumentLowering.OperandNumber(value: scalar) is { } numeric) {
+                    return new Syntax.Literal(Value: numeric);
                 }
             }
             var expected = form switch {
@@ -824,8 +829,9 @@ public static partial class WorldDocumentEmitter {
                 DocumentObject => "an object",
                 _ => "null",
             };
+
             Refuse(message: DiagnosticText.Compose(fix: "Write one name, number or text, or an interpolated string that computes one", problem: $"{expected} takes one scalar value. This value is {supplied}"), span: span);
-            return new Syntax.Literal(0m);
+            return new Syntax.Literal(Value: 0m);
         }
         // The generated name an access names when its dotted spelling reads through a module instance of this scope
         // (DocumentScope.TryQualify), unless a runtime binding or lambda binder owns its head.

@@ -30,7 +30,7 @@ public static class DocumentVectors {
             return null;
         }
 
-        var norm = Math.Sqrt(d: ((axis[0] * axis[0]) + (axis[1] * axis[1]) + (axis[2] * axis[2])));
+        var norm = Math.Sqrt(d: (((axis[0] * axis[0]) + (axis[1] * axis[1])) + (axis[2] * axis[2])));
 
         if (norm == 0) {
             return Refuse(call: call, message: "rotate's axis has no direction", scope: scope);
@@ -120,7 +120,6 @@ public static class DocumentVectors {
 
         return Vector(span: call.Span, values: [(radius * cosine), height, (radius * sine)]);
     }
-
     /// <summary>Folds <c>overlaps(a, b)</c>: 1 when the open spans <c>[low, high]</c> share a point, so spans that only
     /// touch at an end do not overlap, else 0.</summary>
     /// <param name="call">The call as written.</param>
@@ -156,7 +155,6 @@ public static class DocumentVectors {
 
         return DocumentPrimitive.Create(value: (((span[0] <= x) && (x <= span[1])) ? 1L : 0L));
     }
-
     /// <summary>Folds <c>fraction(x)</c>: <c>x - floor(x)</c>, the part of a number above its floor.</summary>
     /// <param name="call">The call as written.</param>
     /// <param name="scope">The lowering scope.</param>
@@ -200,14 +198,13 @@ public static class DocumentVectors {
 
         var norm = double.Hypot(x: double.Hypot(x: rotation[0], y: rotation[1]), y: double.Hypot(x: rotation[2], y: rotation[3]));
 
-        if (Math.Abs(value: norm - 1) <= UnitNormTolerance) {
+        if (Math.Abs(value: (norm - 1)) <= UnitNormTolerance) {
             return true;
         }
 
-        Refuse(call: call, message: FormattableString.Invariant($"{call.Name}'s argument {index + 1} must be a unit quaternion (norm {norm:G}, expected 1 within {UnitNormTolerance:G})"), scope: scope);
+        Refuse(call: call, message: FormattableString.Invariant(formattable: $"{call.Name}'s argument {(index + 1)} must be a unit quaternion (norm {norm:G}, expected 1 within {UnitNormTolerance:G})"), scope: scope);
         return false;
     }
-
     private static bool TryDegrees(CallExpressionNode call, int index, DocumentScope scope, out double radians) {
         radians = 0;
 
@@ -226,7 +223,7 @@ public static class DocumentVectors {
             return true;
         }
 
-        Refuse(call: call, message: $"{call.Name}'s argument {index + 1} must be a number known at compile time", scope: scope);
+        Refuse(call: call, message: $"{call.Name}'s argument {(index + 1)} must be a number known at compile time", scope: scope);
 
         return false;
     }
@@ -244,8 +241,8 @@ public static class DocumentVectors {
             }
 
             if (read) {
-                if (length == 2 && DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: array[0]), right: DocumentValue.ScalarJson(value: array[1])) > 0) {
-                    Refuse(call: call, message: $"{call.Name}'s argument {index + 1} is a reversed span; low must be at most high", scope: scope);
+                if ((length == 2) && (DocumentNumbers.Compare(left: DocumentValue.ScalarJson(value: array[0]), right: DocumentValue.ScalarJson(value: array[1])) > 0)) {
+                    Refuse(call: call, message: $"{call.Name}'s argument {(index + 1)} is a reversed span; low must be at most high", scope: scope);
                     return false;
                 }
                 return true;
@@ -258,7 +255,7 @@ public static class DocumentVectors {
             _ => "a point [x, y, z]",
         };
 
-        Refuse(call: call, message: $"{call.Name}'s argument {index + 1} is {shape} of numbers", scope: scope);
+        Refuse(call: call, message: $"{call.Name}'s argument {(index + 1)} is {shape} of numbers", scope: scope);
 
         return false;
     }

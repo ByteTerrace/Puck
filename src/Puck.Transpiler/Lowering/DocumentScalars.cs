@@ -39,9 +39,9 @@ public static class DocumentScalars {
 
         for (var index = 0; (index < arguments.Length); ++index) {
             var argument = DocumentLowering.TruthAsNumber(value: DocumentLowering.EvaluateValue(
-                call.Arguments[index].Value,
-                scope,
-                fieldKey
+                expr: call.Arguments[index].Value,
+                scope: scope,
+                fieldKey: fieldKey
             ));
 
             if (DocumentLowering.IsRefusedRead(value: argument)) { return argument; }
@@ -52,7 +52,7 @@ public static class DocumentScalars {
                 return Refuse(
                     scope: scope,
                     call: call,
-                    message: $"{call.Name}'s argument {index + 1} must be a signed 64-bit whole number"
+                    message: $"{call.Name}'s argument {(index + 1)} must be a signed 64-bit whole number"
                 );
             }
         }
@@ -97,34 +97,34 @@ public static class DocumentScalars {
 
         var function = ExpressionVocabulary.Functions[call.Name];
 
-        if (ExpressionOperators.Find(function.Operation)?.Signature == ExpressionSignature.Conversion) {
-            if (call.Arguments.Count != 1) { return Refuse(scope, call, $"{call.Name} takes one argument"); }
-            var argument = DocumentLowering.EvaluateValue(call.Arguments[0].Value, scope, fieldKey);
+        if (ExpressionOperators.Find(operation: function.Operation)?.Signature == ExpressionSignature.Conversion) {
+            if (call.Arguments.Count != 1) { return Refuse(scope: scope, call: call, message: $"{call.Name} takes one argument"); }
+            var argument = DocumentLowering.EvaluateValue(expr: call.Arguments[0].Value, scope: scope, fieldKey: fieldKey);
             var inputKind = CellKind.Int;
-            if (!DocumentNumbers.TryInteger(DocumentValue.ScalarJson(argument), out var raw)) {
-                if (DocumentNumbers.TryExact(DocumentValue.ScalarJson(argument), out var exact) && NumericLiteral.TryToFixed(exact, out var fixedValue)) {
+
+            if (!DocumentNumbers.TryInteger(node: DocumentValue.ScalarJson(value: argument), number: out var raw)) {
+                if (DocumentNumbers.TryExact(node: DocumentValue.ScalarJson(value: argument), number: out var exact) && NumericLiteral.TryToFixed(value: exact, result: out var fixedValue)) {
                     raw = fixedValue.Value;
                 }
                 // A computed value (a rotated point, a cosine) is a double, which rounds to the nearest fixed-point
                 // value as a Fixed row's cell written from it does.
                 else if (
                     (argument is DocumentPrimitive computed) &&
-                    computed.TryGetValue<double>(out var real) &&
-                    (Math.Abs(real) < (double)Puck.Maths.FixedQ4816.MaxValue)
+                    computed.TryGetValue<double>(value: out var real) &&
+                    (Math.Abs(value: real) < ((double)Puck.Maths.FixedQ4816.MaxValue))
                 ) {
-                    raw = Puck.Maths.FixedQ4816.FromDouble(real).Value;
-                }
-                else {
-                    return Refuse(scope, call, $"{call.Name} requires a representable numeric value");
+                    raw = Puck.Maths.FixedQ4816.FromDouble(value: real).Value;
+                } else {
+                    return Refuse(scope: scope, call: call, message: $"{call.Name} requires a representable numeric value");
                 }
                 inputKind = CellKind.Fixed;
             }
-            if (!ExpressionArithmetic.TryUnary(function.Operation, inputKind, raw, out var converted)) {
-                return Refuse(scope, call, $"{call.Name} overflows its numeric range");
+            if (!ExpressionArithmetic.TryUnary(operation: function.Operation, kind: inputKind, operand: raw, value: out var converted)) {
+                return Refuse(scope: scope, call: call, message: $"{call.Name} overflows its numeric range");
             }
-            return function.Operation == ExpressionOp.ToInt
-                ? DocumentPrimitive.Create(converted)
-                : DocumentPrimitive.Create(converted / (decimal)(1L << Puck.Maths.FixedQ4816.FractionBitCount));
+            return ((function.Operation == ExpressionOp.ToInt)
+                ? DocumentPrimitive.Create(value: converted)
+                : DocumentPrimitive.Create(value: (converted / ((decimal)(1L << Puck.Maths.FixedQ4816.FractionBitCount)))));
         }
 
         if (
@@ -142,7 +142,7 @@ public static class DocumentScalars {
             return Refuse(
                 scope: scope,
                 call: call,
-                message: $"{call.Name} expects {function.Arity} {(function.Arity == 1 ? "argument" : "arguments")}, but received {call.Arguments.Count}"
+                message: $"{call.Name} expects {function.Arity} {((function.Arity == 1) ? "argument" : "arguments")}, but received {call.Arguments.Count}"
             );
         }
 
@@ -177,13 +177,14 @@ public static class DocumentScalars {
                 return Refuse(
                     scope: scope,
                     call: call,
-                    message: $"{call.Name}'s argument {index + 1} must be a number known at compile time"
+                    message: $"{call.Name}'s argument {(index + 1)} must be a number known at compile time"
                 );
             }
         }
 
         return Apply(arguments: arguments, call: call, scope: scope);
     }
+
     /// <summary>Applies a scalar function folded in double (an <see cref="ExpressionDomain.Integer"/> one is
     /// delegated instead) to arguments already evaluated: the one fold a call's expression and a list fold's
     /// <c>minimum</c> and <c>maximum</c> share, so a list folds exactly as the nested calls written out do.</summary>
@@ -216,7 +217,7 @@ public static class DocumentScalars {
                 return Refuse(
                     scope: scope,
                     call: call,
-                    message: $"{call.Name}'s argument {index + 1} must be a number known at compile time"
+                    message: $"{call.Name}'s argument {(index + 1)} must be a number known at compile time"
                 );
             }
         }
@@ -282,12 +283,13 @@ public static class DocumentScalars {
         ) {
             long value;
             var evaluated = function.Operation switch {
-                ExpressionOp.Absolute or ExpressionOp.Sign => ExpressionArithmetic.TryUnary(function.Operation, CellKind.Int, integers[0], out value),
-                ExpressionOp.Minimum or ExpressionOp.Maximum => ExpressionArithmetic.TryBinary(function.Operation, CellKind.Int, integers[0], integers[1], out value),
-                ExpressionOp.Clamp => ExpressionArithmetic.TryClamp(integers[0], integers[1], integers[2], out value),
-                _ => ExpressionArithmetic.TryFunction(function.Operation, CellKind.Int, integers, out value),
+                ExpressionOp.Absolute or ExpressionOp.Sign => ExpressionArithmetic.TryUnary(operation: function.Operation, kind: CellKind.Int, operand: integers[0], value: out value),
+                ExpressionOp.Minimum or ExpressionOp.Maximum => ExpressionArithmetic.TryBinary(operation: function.Operation, kind: CellKind.Int, left: integers[0], right: integers[1], value: out value),
+                ExpressionOp.Clamp => ExpressionArithmetic.TryClamp(input: integers[0], minimum: integers[1], maximum: integers[2], value: out value),
+                _ => ExpressionArithmetic.TryFunction(operation: function.Operation, kind: CellKind.Int, arguments: integers, value: out value),
             };
-            return evaluated ? DocumentPrimitive.Create(value) : Refuse(scope, call, $"{call.Name} overflows a signed 64-bit integer");
+
+            return (evaluated ? DocumentPrimitive.Create(value: value) : Refuse(scope: scope, call: call, message: $"{call.Name} overflows a signed 64-bit integer"));
         }
 
         // A choice among the arguments is the chosen argument's value exactly, however it is held, and an exact decimal
@@ -339,6 +341,7 @@ public static class DocumentScalars {
             span: call.Span
         );
     }
+
     /// <summary>Returns a value indicating whether a name is a scalar function of the expression language.</summary>
     /// <param name="name">The call name.</param>
     /// <returns><see langword="true"/> when the shared vocabulary names it.</returns>

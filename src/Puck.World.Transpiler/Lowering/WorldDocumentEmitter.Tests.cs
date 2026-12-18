@@ -193,6 +193,7 @@ public static partial class WorldDocumentEmitter {
     // The composed state section the document inherits through its imports: no fact asks it again, so an evaluation that
     // reads one is not kept.
     private static readonly DocumentAnnotation<JsonObject> InheritedStateAnnotation = DocumentAnnotation<JsonObject>.Input(name: "WorldInheritedState");
+
     private const string TestsAnnotation = "WorldTests";
 
     // The status cell of a generated verdict row: a reserved key the verdict row mints, so no value the expectation
@@ -329,15 +330,14 @@ public static partial class WorldDocumentEmitter {
     private static string? ChannelSawKey(string channel) {
         var parts = channel[1..].Split(separator: ':');
 
-        return ((parts.Length > 1) && parts.All(predicate: static part => ((part.Length != 0) && !part.Contains(value: GeneratedName.Joiner)))
+        return (((parts.Length > 1) && parts.All(predicate: static part => ((part.Length != 0) && !part.Contains(value: GeneratedName.Joiner))))
             ? GeneratedName.Join(parts: parts)
             : null
         );
     }
     // Every (row, key) a lowered gate reads. A `compareValue` node holds a program rather than a row, so it
     // folds nothing: what it read is an expression, and the verdict row holds cells.
-    private static string? ChannelText(JsonNode? node) => node is null ? null : StateChannelRefJsonConverter.FromNode(node).Spelling;
-
+    private static string? ChannelText(JsonNode? node) => ((node is null) ? null : StateChannelRefJsonConverter.FromNode(node: node).Spelling);
     private static void CollectGateReads(JsonNode? node, List<(string State, string? Key)> into) {
         switch (node) {
             case JsonObject obj:
@@ -345,10 +345,10 @@ public static partial class WorldDocumentEmitter {
                     (obj["$type"]?.GetValue<string>() == "compareState") &&
                     (obj["state"] is { } state)
                 ) {
-                    into.Add(item: (StateChannelRefJsonConverter.FromNode(state).Spelling, ChannelText(obj["key"])));
+                    into.Add(item: (StateChannelRefJsonConverter.FromNode(node: state).Spelling, ChannelText(node: obj["key"])));
 
-                    if (ChannelText(obj["comparandState"]) is { } comparand) {
-                        into.Add(item: (comparand, ChannelText(obj["comparandKey"])));
+                    if (ChannelText(node: obj["comparandState"]) is { } comparand) {
+                        into.Add(item: (comparand, ChannelText(node: obj["comparandKey"])));
                     }
                 }
                 foreach (var (_, child) in obj) {
@@ -412,7 +412,7 @@ public static partial class WorldDocumentEmitter {
 
     private static JsonObject SetVerdictCell(string row, string key, long value) => new() {
         ["$type"] = "setState",
-        ["key"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(key)),
+        ["key"] = StateChannelRefJsonConverter.ToNode(value: StateChannelRef.Parse(spelling: key)),
         ["state"] = row,
         ["value"] = value,
     };
@@ -701,7 +701,7 @@ public static partial class WorldDocumentEmitter {
                 call: subject,
                 invocation: out var invocation,
                 scope: child,
-                statement: new ExpressionStatementNode(subject, subject.Offset, subject.Length, subject.Line, subject.Column) { IsUse = true },
+                statement: new ExpressionStatementNode(Expression: subject, Offset: subject.Offset, Length: subject.Length, Line: subject.Line, Column: subject.Column) { IsUse = true },
                 target: root
             );
 
@@ -1045,7 +1045,7 @@ public static partial class WorldDocumentEmitter {
             value.TryGetValue(value: out long count) &&
             (count > 0L)
         ) {
-            return (ulong)count;
+            return ((ulong)count);
         }
 
         scope.Diagnostics.ReportError(
@@ -1384,7 +1384,7 @@ public static partial class WorldDocumentEmitter {
                 ["gate"] = new JsonObject {
                     ["$type"] = "compareState",
                     ["comparison"] = "Equal",
-                    ["state"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(RuleFacts.Tick)),
+                    ["state"] = StateChannelRefJsonConverter.ToNode(value: StateChannelRef.Parse(spelling: RuleFacts.Tick)),
                     ["value"] = VerdictTick(
                     exportTick: exportTick,
                     target: target,
@@ -1423,6 +1423,7 @@ public static partial class WorldDocumentEmitter {
             ["mode"] = "Level",
             ["name"] = row,
         };
+
         return new WorldTestForeign(
             Document: document,
             Gate: PuckPrinter.PrintGate(predicate: expectation.Predicate),
@@ -1451,7 +1452,7 @@ public static partial class WorldDocumentEmitter {
             // one integer, which is recorded under `<row>$<op>` in the verdict row, copied from the same channel.
             if (
                 (readKey is null) &&
-                readState.StartsWith(value: RuleFacts.ReducePrefix, comparisonType: StringComparison.Ordinal) &&
+                readState.StartsWith(comparisonType: StringComparison.Ordinal, value: RuleFacts.ReducePrefix) &&
                 (readState[RuleFacts.ReducePrefix.Length..].Split(separator: ':') is [{ Length: > 0 } reduceOp, { Length: > 0 } reduceRow]) &&
                 ((KindOfRow(name: reduceRow, state: state) ?? ((inheritedState is null) ? null : KindOfRow(name: reduceRow, state: inheritedState))) == CellKind.Int)
             ) {
@@ -1461,7 +1462,7 @@ public static partial class WorldDocumentEmitter {
                     cells.AppendNode(item: new JsonObject { ["key"] = reduceKey, ["value"] = 0 });
                     effects.AppendNode(item: new JsonObject {
                         ["$type"] = "setState",
-                        ["fromState"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(readState)),
+                        ["fromState"] = StateChannelRefJsonConverter.ToNode(value: StateChannelRef.Parse(spelling: readState)),
                         ["key"] = reduceKey,
                         ["state"] = row,
                     });
@@ -1475,7 +1476,7 @@ public static partial class WorldDocumentEmitter {
             // field read is absent when the store holds nothing there, so the copy reads it as -1 rather than refusing
             // the firing that records the verdict.
             if ((readKey is null) && IsRecordRead(channel: readState)) {
-                var recordKey = readState[1..].Replace(oldChar: ':', newChar: '-');
+                var recordKey = readState[1..].Replace(newChar: '-', oldChar: ':');
 
                 if (CellName.TryParse(candidate: recordKey, name: out _, reason: out _) && folded.Add(item: (CellKind.Fixed, recordKey))) {
                     if (!witnesses.TryGetValue(key: CellKind.Fixed, value: out var recordCells)) {
@@ -1485,8 +1486,8 @@ public static partial class WorldDocumentEmitter {
                     recordCells.AppendNode(item: new JsonObject { ["key"] = recordKey, ["value"] = UnseenValue(kind: CellKind.Fixed) });
                     effects.AppendNode(item: new JsonObject {
                         ["$type"] = "setState",
-                        ["expression"] = ExpressionProgramJsonConverter.ToNode(new ExpressionProgram(
-                            [Instruction.Operand(readState), Instruction.Constant(-1m), Instruction.Of(ExpressionOp.Coalesce)])),
+                        ["expression"] = ExpressionProgramJsonConverter.ToNode(program: new ExpressionProgram(
+                            Instructions: [Instruction.Operand(readState), Instruction.Constant(value: -1m), Instruction.Of(operation: ExpressionOp.Coalesce)])),
                         ["key"] = recordKey,
                         ["state"] = WitnessRow(kind: CellKind.Fixed, verdict: row),
                     });
@@ -1502,7 +1503,7 @@ public static partial class WorldDocumentEmitter {
                 (ChannelSawKey(channel: readState) is { } channelKey) &&
                 folded.Add(item: (channelKind, channelKey))
             ) {
-                AddSaw(fromKey: null, fromState: readState, kind: channelKind, key: channelKey);
+                AddSaw(fromKey: null, fromState: readState, key: channelKey, kind: channelKind);
                 continue;
             }
 
@@ -1530,7 +1531,7 @@ public static partial class WorldDocumentEmitter {
                 continue;
             }
 
-            AddSaw(fromKey: readKey, fromState: readState, kind: kind, key: key);
+            AddSaw(fromKey: readKey, fromState: readState, key: key, kind: kind);
         }
         // No `generated` flag: `StateRow.Generated` is engine-minted and no document member carries it, so
         // what marks these rows as machinery is the verdict trait itself.
@@ -1580,13 +1581,13 @@ public static partial class WorldDocumentEmitter {
 
             var fold = new JsonObject {
                 ["$type"] = "setState",
-                ["fromState"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(fromState)),
+                ["fromState"] = StateChannelRefJsonConverter.ToNode(value: StateChannelRef.Parse(spelling: fromState)),
                 ["key"] = key,
                 ["state"] = into,
             };
 
             if (fromKey is not null) {
-                fold["fromKey"] = StateChannelRefJsonConverter.ToNode(StateChannelRef.Parse(fromKey));
+                fold["fromKey"] = StateChannelRefJsonConverter.ToNode(value: StateChannelRef.Parse(spelling: fromKey));
             }
             effects.AppendNode(item: fold);
         }
@@ -1594,12 +1595,11 @@ public static partial class WorldDocumentEmitter {
 
     // Whether a gate read is one of an identity's record store, which a verdict records by its spelling.
     private static bool IsRecordRead(string channel) => (
-        channel.StartsWith(value: WorldRuleFacts.RecordPrefix, comparisonType: StringComparison.Ordinal) ||
-        channel.StartsWith(value: WorldRuleFacts.RecordFindPrefix, comparisonType: StringComparison.Ordinal) ||
-        channel.StartsWith(value: WorldRuleFacts.RecordCountPrefix, comparisonType: StringComparison.Ordinal) ||
-        channel.StartsWith(value: WorldRuleFacts.RecordFreePrefix, comparisonType: StringComparison.Ordinal)
+        channel.StartsWith(comparisonType: StringComparison.Ordinal, value: WorldRuleFacts.RecordPrefix) ||
+        channel.StartsWith(comparisonType: StringComparison.Ordinal, value: WorldRuleFacts.RecordFindPrefix) ||
+        channel.StartsWith(comparisonType: StringComparison.Ordinal, value: WorldRuleFacts.RecordCountPrefix) ||
+        channel.StartsWith(comparisonType: StringComparison.Ordinal, value: WorldRuleFacts.RecordFreePrefix)
     );
-
     // The verdict trait's gate ceiling, applied here so a long expectation reports as a verdict rather than as a
     // boot refusal.
     private static string Trimmed(string gate) => ((gate.Length <= WorldVerdict.MaxGateLength)

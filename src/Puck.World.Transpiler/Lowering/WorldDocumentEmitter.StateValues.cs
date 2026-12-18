@@ -13,14 +13,13 @@ public static partial class WorldDocumentEmitter {
     // The literal a state value spells.
     private static ExpressionNode ResolveStateLiteral(ExpressionNode expr, DocumentScope scope) =>
         ((expr is LiteralExpressionNode) ? expr : ResolvedStateLiteral(expr: expr, value: DocumentLowering.LowerValue(expr: expr, scope: scope)));
-
     private static ExpressionNode ResolvedStateLiteral(ExpressionNode expr, JsonNode? value) {
-        object? resolved = (value is not JsonValue scalar ? null
-            : scalar.TryGetValue<bool>(value: out var flag) ? flag
-            : scalar.TryGetValue<string>(value: out var text) ? text
-            : DocumentNumbers.TryInteger(node: value, number: out var integer) ? integer
-            : DocumentNumbers.TryExact(node: value, number: out var exact) ? exact
-            : scalar.TryGetValue<double>(value: out var real) ? real : null);
+        object? resolved = ((value is not JsonValue scalar) ? null
+            : (scalar.TryGetValue<bool>(value: out var flag) ? flag
+            : (scalar.TryGetValue<string>(value: out var text) ? text
+            : (DocumentNumbers.TryInteger(node: value, number: out var integer) ? integer
+            : (DocumentNumbers.TryExact(node: value, number: out var exact) ? exact
+            : (scalar.TryGetValue<double>(value: out var real) ? real : null))))));
 
         return ((resolved is null)
             ? expr
@@ -35,7 +34,7 @@ public static partial class WorldDocumentEmitter {
     }
     private static JsonNode LowerStateScalarValue(ExpressionNode expr, string kind, string context, DocumentScope scope) {
         if (expr is LiteralExpressionNode { Unit: null } literal) {
-            return LowerStateScalarLiteral(expr: literal, kind: kind, context: context, scope: scope);
+            return LowerStateScalarLiteral(context: context, expr: literal, kind: kind, scope: scope);
         }
 
         return LowerResolvedStateScalar(
@@ -53,15 +52,13 @@ public static partial class WorldDocumentEmitter {
         "Fixed" => DocumentLowering.LowerNodeInKind(expr: expr, kind: Puck.State.CellKind.Fixed, lowered: lowered, scope: scope),
         _ => (lowered ?? DocumentLowering.LowerValue(expr: expr, scope: scope)),
     };
-
     private static JsonNode LowerResolvedStateScalar(ExpressionNode expr, string kind, string context, DocumentScope scope, JsonNode? value) {
         if ((kind == "Int") && (ResolvedValueKind(expr: expr, value: value) == "Fixed")) {
-            return LowerStateIntValue(expr: expr, context: context, scope: scope);
+            return LowerStateIntValue(context: context, expr: expr, scope: scope);
         }
 
         return LowerStateScalarLiteral(expr: ResolvedStateLiteral(expr: expr, value: value), kind: kind, context: context, scope: scope);
     }
-
     private static JsonNode LowerStateScalarLiteral(ExpressionNode expr, string kind, string context, DocumentScope scope) =>
         kind switch {
             "Bool" => LowerStateBoolValue(context: context, expr: expr, scope: scope),
@@ -167,7 +164,7 @@ public static partial class WorldDocumentEmitter {
             long l => l.ToString(provider: CultureInfo.InvariantCulture),
             ulong ul => ul.ToString(provider: CultureInfo.InvariantCulture),
             decimal exact => exact.ToString(provider: CultureInfo.InvariantCulture),
-            double d => literal.RawText ?? d.ToString(format: "R", provider: CultureInfo.InvariantCulture),
+            double d => (literal.RawText ?? d.ToString(format: "R", provider: CultureInfo.InvariantCulture)),
             _ => null,
         });
 

@@ -74,7 +74,7 @@ public static partial class WorldDocumentEmitter {
 
         using (scope.SourceMap?.PushOrigin(moduleInstance: name))
         using (scope.SourceMap?.PushIsolatedEntries()) {
-            ExpandModuleUse(new ExpressionStatementNode(declaration.Module, declaration.Offset, declaration.Length, declaration.Line, declaration.Column) { IsUse = true }, declaration.Module, root, child, out var invocation);
+            ExpandModuleUse(new ExpressionStatementNode(Expression: declaration.Module, Offset: declaration.Offset, Length: declaration.Length, Line: declaration.Line, Column: declaration.Column) { IsUse = true }, declaration.Module, root, child, out var invocation);
             HoistModuleTests(call: declaration.Module, instance: name, invocation: invocation, qualify: false, scope: child);
             if (scope.SourceMap is { } sourceMap) { map.Restore(snapshot: sourceMap.Snapshot()); }
         }
@@ -85,8 +85,8 @@ public static partial class WorldDocumentEmitter {
             Refuse(message: DiagnosticText.Compose(fix: "Move the 'border' or 'door' to the top level of the composing source, beside the worlds it joins", problem: "A 'border' or 'door' is written away from the composition root"), node: declaration, scope: scope);
             return;
         }
-        if (!TryEndpoint(declaration.Left, scope, out var leftWorld, out var left) ||
-            !TryEndpoint(declaration.Right, scope, out var rightWorld, out var right)) {
+        if (!TryEndpoint(expression: declaration.Left, scope: scope, world: out var leftWorld, endpoint: out var left) ||
+            !TryEndpoint(expression: declaration.Right, scope: scope, world: out var rightWorld, endpoint: out var right)) {
             Refuse(message: DiagnosticText.Compose(example: "'door garden.gate, house.front(spawn)'", fix: "Name each endpoint as 'world.endpoint' or 'world.endpoint(argument)'", problem: "A link endpoint is not written as 'world.endpoint'"), node: declaration, scope: scope);
             return;
         }
@@ -109,9 +109,9 @@ public static partial class WorldDocumentEmitter {
             );
         }
         scope.Budget.Spend(count: 1, span: declaration.Span);
-        var origin = (scope.SourceMap?.CaptureOrigin(span: declaration.Span) ?? new SourceOrigin(declaration.Span, null, null));
+        var origin = (scope.SourceMap?.CaptureOrigin(span: declaration.Span) ?? new SourceOrigin(Span: declaration.Span, SourcePath: null, ModuleInstancePath: null));
 
-        composition.Links.Add(item: new WorldCompositionLink(declaration.Kind, leftWorld, left, rightWorld, right, options, origin));
+        composition.Links.Add(item: new WorldCompositionLink(Kind: declaration.Kind, LeftWorld: leftWorld, LeftEndpoint: left, RightWorld: rightWorld, RightEndpoint: right, Options: options, Origin: origin));
     }
     private static bool TryEndpoint(ExpressionNode expression, DocumentScope scope, out string world, out string endpoint) {
         world = endpoint = "";
@@ -162,7 +162,7 @@ public static partial class WorldDocumentEmitter {
                     document: world,
                     scope: scope
                 );
-                MergeExpandedModule(world, ((JsonObject)scope.Budget.CopyWritten(node: common, span: pending.Declaration.Span)!), pending.Declaration, scope, commonOrigins, "");
+                MergeExpandedModule(target: world, expanded: ((JsonObject)scope.Budget.CopyWritten(node: common, span: pending.Declaration.Span)!), origin: pending.Declaration, scope: scope, spans: commonOrigins, pointer: "");
                 if ((world["documentId"] is { } id) && ((id is not JsonValue idValue) || !idValue.TryGetValue<string>(value: out var authoredId) || (authoredId != pending.Name))) {
                     Refuse(message: $"World '{pending.Name}' cannot declare a different documentId; its declaration owns its identity.", node: pending.Declaration, scope: scope);
                 }
@@ -172,12 +172,12 @@ public static partial class WorldDocumentEmitter {
                 if (scope.SourceMap is { } sourceMap) { pending.Map.Restore(snapshot: sourceMap.Snapshot()); }
             }
         }
-        WorldCompositionLinks.Apply(composition.Worlds.ToDictionary(static p => p.Key, static p => p.Value.Json, StringComparer.Ordinal), composition.Links, scope.Diagnostics,
-            composition.Worlds.ToDictionary(static p => p.Key, static p => p.Value.Map, StringComparer.Ordinal), scope.Budget);
+        WorldCompositionLinks.Apply(worlds: composition.Worlds.ToDictionary(keySelector: static p => p.Key, elementSelector: static p => p.Value.Json, comparer: StringComparer.Ordinal), links: composition.Links, diagnostics: scope.Diagnostics,
+            sourceMaps: composition.Worlds.ToDictionary(keySelector: static p => p.Key, elementSelector: static p => p.Value.Map, comparer: StringComparer.Ordinal), budget: scope.Budget);
         var subjects = new List<TestWorldSubject>(capacity: composition.Worlds.Count);
 
         foreach (var pending in composition.Worlds.Values) {
-            outputs.Add(item: new WorldOutput(pending.Name, pending.Json, pending.Map, LowerTests(document: pending.Json, scope: pending.Scope, stem: pending.Name), pending.Declaration.Entry));
+            outputs.Add(item: new WorldOutput(Name: pending.Name, Json: pending.Json, SourceMap: pending.Map, TestWorlds: LowerTests(document: pending.Json, scope: pending.Scope, stem: pending.Name), Entry: pending.Declaration.Entry));
             subjects.Add(item: new TestWorldSubject(
                 Entry: pending.Declaration.Entry,
                 Json: pending.Json,

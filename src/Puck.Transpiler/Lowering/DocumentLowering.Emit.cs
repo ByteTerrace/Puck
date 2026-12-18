@@ -63,7 +63,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: expr);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        if (expr is LiteralExpressionNode or UnitAnnotationNode || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
+        if ((expr is LiteralExpressionNode or UnitAnnotationNode) || (ClosedArithmetic(expr: expr, scope: scope) is not { } closed) || (Syntax.Ungrouped(node: closed) is Syntax.Literal)) {
             return (lowered ?? LowerValue(expr: expr, fieldKey: fieldKey, scope: scope));
         }
         if (FoldInKind(kind: kind, program: closed, scope: scope, span: expr.Span) is { } folded) { return Write(value: folded); }
@@ -137,7 +137,6 @@ public static partial class DocumentLowering {
             target: target,
             value: value
         );
-
     /// <summary>Writes every member of <paramref name="incoming"/> into <paramref name="target"/> as each was written into
     /// <paramref name="incoming"/>, composing with what <paramref name="target"/> already holds (<see cref="AssignMember(JsonObject, string, JsonNode?, DocumentScope, SourceSpan)"/>):
     /// an array extends, an object merges member by member, and a member assigned twice is reported where it was
@@ -156,7 +155,7 @@ public static partial class DocumentLowering {
             _ = incoming.Remove(propertyName: name);
             if ((incomingOrigins is not null) && incomingOrigins.TryGetValue(key: name, value: out var recorded)) {
                 AssignMember(key: name, path: name, scope: scope, sourcePath: recorded.SourcePath, span: recorded.Span, target: target, value: member);
-            } else if ((target[name], member) is (JsonArray, JsonArray) or (JsonObject, JsonObject) || !target.ContainsKey(propertyName: name)) {
+            } else if (((target[name], member) is (JsonArray, JsonArray) or (JsonObject, JsonObject)) || !target.ContainsKey(propertyName: name)) {
                 AssignMember(key: name, path: name, scope: scope, sourcePath: scope.SourcePath, span: SourceSpan.None, target: target, value: member);
             } else {
                 target[name] = member;
@@ -164,6 +163,7 @@ public static partial class DocumentLowering {
         }
         DocumentKeptEvaluations.NoteMergedMembers(source: incoming);
     }
+
     // Origins belong to the objects written by lowering. The kept door copies those reachable from its overlay.
     internal static Dictionary<JsonObject, Dictionary<string, (string? SourcePath, SourceSpan Span)>> MemberOrigins(DocumentScope scope) {
         if (MemberOriginsAnnotation.Read(scope: scope) is { } origins) {
@@ -186,10 +186,10 @@ public static partial class DocumentLowering {
             target[key] = value;
             if (!origins.TryGetValue(key: target, value: out var members)) {
                 members = new Dictionary<string, (string? SourcePath, SourceSpan Span)>(comparer: StringComparer.Ordinal);
-                if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(table: origins, key: target); }
+                if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofInsertion(key: target, table: origins); }
                 origins[target] = members;
             }
-            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: members, key: key); }
+            if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(key: key, table: members); }
             members[key] = (sourcePath, span);
 
             return;
@@ -322,7 +322,8 @@ public static partial class DocumentLowering {
         }
 
         static int CompareMembers(string left, string right) {
-            var metadataOrder = (right == "$type").CompareTo(left == "$type");
+            var metadataOrder = (right == "$type").CompareTo(value: (left == "$type"));
+
             return ((metadataOrder != 0) ? metadataOrder : string.CompareOrdinal(strA: left, strB: right));
         }
     }

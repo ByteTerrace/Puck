@@ -50,11 +50,11 @@ public static class WorldCompositionLinks {
 
         foreach (var link in links) {
             if (!worlds.TryGetValue(key: link.LeftWorld, value: out var left) || !worlds.TryGetValue(key: link.RightWorld, value: out var right)) {
-                Refuse(link, diagnostics, $"{link.Kind} names a world that this source does not emit ('{link.LeftWorld}', '{link.RightWorld}').");
+                Refuse(link: link, diagnostics: diagnostics, message: $"{link.Kind} names a world that this source does not emit ('{link.LeftWorld}', '{link.RightWorld}').");
                 continue;
             }
             if (string.Equals(a: link.LeftWorld, b: link.RightWorld, comparisonType: StringComparison.Ordinal)) {
-                Refuse(link, diagnostics, $"{link.Kind} must join two different worlds; both endpoints name '{link.LeftWorld}'.");
+                Refuse(link: link, diagnostics: diagnostics, message: $"{link.Kind} must join two different worlds; both endpoints name '{link.LeftWorld}'.");
                 continue;
             }
             var leftShapeValid = HasValidSectionShapes(reason: out var leftShapeReason, world: left);
@@ -77,12 +77,12 @@ public static class WorldCompositionLinks {
                     ApplyDoor(budget: budget, diagnostics: diagnostics, left: left, link: link, right: right);
                     break;
                 default:
-                    Refuse(link, diagnostics, $"unknown composition link kind '{link.Kind}'.");
+                    Refuse(link: link, diagnostics: diagnostics, message: $"unknown composition link kind '{link.Kind}'.");
                     break;
             }
             if (diagnostics.Count == diagnosticCount) {
-                RegisterLinkOrigins(left, link.LeftWorld, link.Origin, sourceMaps, leftCounts, link.LeftEndpoint.Replace(newChar: '-', oldChar: '.'));
-                RegisterLinkOrigins(right, link.RightWorld, link.Origin, sourceMaps, rightCounts, ((link.Kind == "door") ? link.LeftWorld : link.RightEndpoint.Replace(newChar: '-', oldChar: '.')));
+                RegisterLinkOrigins(world: left, worldName: link.LeftWorld, origin: link.Origin, sourceMaps: sourceMaps, before: leftCounts, portalDestination: link.LeftEndpoint.Replace(newChar: '-', oldChar: '.'));
+                RegisterLinkOrigins(world: right, worldName: link.RightWorld, origin: link.Origin, sourceMaps: sourceMaps, before: rightCounts, portalDestination: ((link.Kind == "door") ? link.LeftWorld : link.RightEndpoint.Replace(newChar: '-', oldChar: '.')));
             }
         }
         foreach (var world in worlds.Values) {
@@ -112,15 +112,15 @@ public static class WorldCompositionLinks {
             Refuse(diagnostics: diagnostics, link: link, message: "an explicit border frame requires center, width, and height; yaw and pitch cannot modify an automatic ground side.");
             return;
         }
-        var leftValid = TryBoundary(link.LeftEndpoint, link.Options, left, false, link, budget, out var leftBoundary, out var leftReason);
-        var rightValid = TryBoundary(link.RightEndpoint, link.Options, right, true, link, budget, out var rightBoundary, out var rightReason);
+        var leftValid = TryBoundary(endpoint: link.LeftEndpoint, options: link.Options, world: left, reciprocal: false, link: link, budget: budget, boundary: out var leftBoundary, reason: out var leftReason);
+        var rightValid = TryBoundary(endpoint: link.RightEndpoint, options: link.Options, world: right, reciprocal: true, link: link, budget: budget, boundary: out var rightBoundary, reason: out var rightReason);
 
         if (!leftValid || !rightValid) {
             Refuse(diagnostics: diagnostics, link: link, message: $"border geometry cannot be derived: {leftReason}{rightReason}");
             return;
         }
-        if ((Number(leftBoundary["width"], -1d) != Number(rightBoundary["width"], -2d)) ||
-            (Number(leftBoundary["height"], -1d) != Number(rightBoundary["height"], -2d))) {
+        if ((Number(node: leftBoundary["width"], fallback: -1d) != Number(node: rightBoundary["width"], fallback: -2d)) ||
+            (Number(node: leftBoundary["height"], fallback: -1d) != Number(node: rightBoundary["height"], fallback: -2d))) {
             Refuse(diagnostics: diagnostics, link: link, message: "border endpoints derive different rectangle dimensions; the two ground sides do not meet.");
             return;
         }
@@ -132,8 +132,8 @@ public static class WorldCompositionLinks {
             Refuse(diagnostics: diagnostics, link: link, message: "automatic border ground sides must face one another (north/south or east/west).");
             return;
         }
-        var leftReserved = TryReserveTopology(left, LinkName(from: link.LeftEndpoint), link.RightWorld, out var leftDestination, out var leftTopologyReason);
-        var rightReserved = TryReserveTopology(right, LinkName(from: link.RightEndpoint), link.LeftWorld, out var rightDestination, out var rightTopologyReason);
+        var leftReserved = TryReserveTopology(world: left, destinationName: LinkName(from: link.LeftEndpoint), otherWorld: link.RightWorld, reservedName: out var leftDestination, reason: out var leftTopologyReason);
+        var rightReserved = TryReserveTopology(world: right, destinationName: LinkName(from: link.RightEndpoint), otherWorld: link.LeftWorld, reservedName: out var rightDestination, reason: out var rightTopologyReason);
 
         if (!leftReserved || !rightReserved) {
             Refuse(diagnostics: diagnostics, link: link, message: $"border topology collides with authored rows: {leftTopologyReason}{rightTopologyReason}");
@@ -151,7 +151,7 @@ public static class WorldCompositionLinks {
                 ["counterpart"] = counterpart,
                 ["boundary"] = boundary,
                 ["unavailable"] = "Closed",
-                ["hysteresis"] = (Copy(link.Options["hysteresis"], link, budget) ?? JsonValue.Create(0)),
+                ["hysteresis"] = (Copy(node: link.Options["hysteresis"], link: link, budget: budget) ?? JsonValue.Create(0)),
             });
     }
     private static void ApplyDoor(JsonObject left, JsonObject right, WorldCompositionLink link, DiagnosticBag diagnostics, DocumentEvaluationBudget? budget) {
@@ -159,8 +159,8 @@ public static class WorldCompositionLinks {
             Refuse(diagnostics: diagnostics, link: link, message: "door takes no property block; travel is body-scoped and arrival is the named spawn.");
             return;
         }
-        var faceValid = TryFindFace(left, link.LeftEndpoint, out var leftFace, out var leftPlacement, out var faceReason);
-        var spawnValid = TryFindSpawn(right, link.RightEndpoint, out var arrival, out var spawnReason);
+        var faceValid = TryFindFace(world: left, endpoint: link.LeftEndpoint, face: out var leftFace, placement: out var leftPlacement, reason: out var faceReason);
+        var spawnValid = TryFindSpawn(world: right, endpoint: link.RightEndpoint, spawn: out var arrival, reason: out var spawnReason);
 
         if (!faceValid || !spawnValid) {
             Refuse(diagnostics: diagnostics, link: link, message: $"door endpoint cannot be resolved: {faceReason}{spawnReason}");
@@ -168,59 +168,59 @@ public static class WorldCompositionLinks {
         }
         if ((arrival["position"] is not JsonArray arrivalPosition) || !FiniteVector3(node: arrivalPosition) ||
             (arrival["yawDegrees"] is not { } arrivalYaw) || !TryFiniteNumber(arrivalYaw, minimumExclusive: false, out _, allowNegative: true)) {
-            Refuse(link, diagnostics, $"spawn '{link.RightEndpoint}' must declare a finite position and yawDegrees.");
+            Refuse(link: link, diagnostics: diagnostics, message: $"spawn '{link.RightEndpoint}' must declare a finite position and yawDegrees.");
             return;
         }
         var returnId = ReturnArchName(endpoint: link.LeftEndpoint, world: link.LeftWorld);
 
-        if (FindNamed((right["placements"]?["rows"] as JsonArray), "id", returnId) is not null) {
-            Refuse(link, diagnostics, $"generated return arch placement '{returnId}' already exists in world '{link.RightWorld}'.");
+        if (FindNamed(rows: (right["placements"]?["rows"] as JsonArray), member: "id", name: returnId) is not null) {
+            Refuse(link: link, diagnostics: diagnostics, message: $"generated return arch placement '{returnId}' already exists in world '{link.RightWorld}'.");
             return;
         }
         if (leftPlacement["parent"] is not null) {
-            Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' has a parent; a generated return arch must have a self-contained world transform.");
+            Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' has a parent; a generated return arch must have a self-contained world transform.");
             return;
         }
         if (leftFace["portal"] is not null) {
-            Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' already declares a portal on the selected face.");
+            Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' already declares a portal on the selected face.");
             return;
         }
         if ((leftPlacement["faceSources"] is not JsonArray authoredFaces) || authoredFaces.Any(predicate: static face => (face is not JsonObject))) {
-            Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' has malformed face source metadata.");
+            Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' has malformed face source metadata.");
             return;
         }
         foreach (var authoredFace in authoredFaces.OfType<JsonObject>()) {
             if (authoredFace["portal"] is not null) {
-                Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' already declares a portal on another copied face; its destination is not part of the return arch.");
+                Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' already declares a portal on another copied face; its destination is not part of the return arch.");
                 return;
             }
             if ((authoredFace["source"] is not JsonObject source) || (StringValue(node: source["$type"]) is not { } sourceType)) {
-                Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' has malformed face source metadata.");
+                Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' has malformed face source metadata.");
                 return;
             }
             // A producer names no row of the document, so it is self-contained; every other kind names one.
             if (sourceType is not ("none" or "producer")) {
-                Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' uses dependent face source '{sourceType}'; a generated return arch accepts only self-contained none or producer sources on every copied face.");
+                Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' uses dependent face source '{sourceType}'; a generated return arch accepts only self-contained none or producer sources on every copied face.");
                 return;
             }
         }
         var sourcePlacement = ((JsonObject)Copy(budget: budget, link: link, node: leftPlacement)!);
         var prototypeId = StringValue(node: sourcePlacement["prototypeId"]);
-        var sourcePrototype = ((prototypeId is null) ? null : FindNamed((left["prototypes"] as JsonArray), "id", prototypeId));
+        var sourcePrototype = ((prototypeId is null) ? null : FindNamed(rows: (left["prototypes"] as JsonArray), member: "id", name: prototypeId));
 
         if (sourcePrototype is null) {
-            Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' names no prototype to copy into the return world.");
+            Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' names no prototype to copy into the return world.");
             return;
         }
-        var existingPrototype = FindNamed((right["prototypes"] as JsonArray), "id", prototypeId!);
+        var existingPrototype = FindNamed(rows: (right["prototypes"] as JsonArray), member: "id", name: prototypeId!);
 
         if ((existingPrototype is not null) && !JsonNode.DeepEquals(node1: existingPrototype, node2: sourcePrototype)) {
-            Refuse(link, diagnostics, $"return world '{link.RightWorld}' already declares a different prototype '{prototypeId}'.");
+            Refuse(link: link, diagnostics: diagnostics, message: $"return world '{link.RightWorld}' already declares a different prototype '{prototypeId}'.");
             return;
         }
         sourcePlacement["id"] = returnId;
-        sourcePlacement["position"] = (Copy(arrival["position"], link, budget) ?? new JsonArray(0, 0, 0));
-        sourcePlacement["yawDegrees"] = (Copy(arrival["yawDegrees"], link, budget) ?? 0);
+        sourcePlacement["position"] = (Copy(node: arrival["position"], link: link, budget: budget) ?? new JsonArray(0, 0, 0));
+        sourcePlacement["yawDegrees"] = (Copy(node: arrival["yawDegrees"], link: link, budget: budget) ?? 0);
         var sourceFaces = ((sourcePlacement["faceSources"] as JsonArray) ?? []);
 
         sourcePlacement["faceSources"] = sourceFaces;
@@ -229,11 +229,11 @@ public static class WorldCompositionLinks {
         var returnFace = sourceFaces.OfType<JsonObject>().FirstOrDefault(predicate: candidate => string.Equals(a: StringValue(node: candidate["face"]), b: faceName, comparisonType: StringComparison.Ordinal));
 
         if ((faceName is null) || (sourcePlacementId is null) || (returnFace is null)) {
-            Refuse(link, diagnostics, $"arch placement '{link.LeftEndpoint}' has malformed id or face metadata.");
+            Refuse(link: link, diagnostics: diagnostics, message: $"arch placement '{link.LeftEndpoint}' has malformed id or face metadata.");
             return;
         }
-        var outwardReserved = TryReserveTopology(left, LinkName(from: link.LeftEndpoint), link.RightWorld, out var outward, out var outwardReason);
-        var returnReserved = TryReserveTopology(right, LinkName(from: link.LeftEndpoint, world: link.LeftWorld), link.LeftWorld, out var returning, out var returnReason);
+        var outwardReserved = TryReserveTopology(world: left, destinationName: LinkName(from: link.LeftEndpoint), otherWorld: link.RightWorld, reservedName: out var outward, reason: out var outwardReason);
+        var returnReserved = TryReserveTopology(world: right, destinationName: LinkName(from: link.LeftEndpoint, world: link.LeftWorld), otherWorld: link.LeftWorld, reservedName: out var returning, reason: out var returnReason);
 
         if (!outwardReserved || !returnReserved) {
             Refuse(diagnostics: diagnostics, link: link, message: $"door topology collides with authored rows: {outwardReason}{returnReason}");
@@ -260,10 +260,10 @@ public static class WorldCompositionLinks {
         boundary = null!;
         reason = string.Empty;
         if ((options["center"] is JsonArray center) && (options["width"] is JsonValue width) && (options["height"] is JsonValue height)) {
-            var explicitYaw = Number(options["yaw"], 0d);
-            var pitch = Number(options["pitch"], 0d);
+            var explicitYaw = Number(node: options["yaw"], fallback: 0d);
+            var pitch = Number(node: options["pitch"], fallback: 0d);
 
-            boundary = Boundary(Copy(budget: budget, link: link, node: center)!, (reciprocal ? (explicitYaw + 180d) : explicitYaw), (reciprocal ? -pitch : pitch), Copy(budget: budget, link: link, node: width)!, Copy(budget: budget, link: link, node: height)!);
+            boundary = Boundary(center: Copy(budget: budget, link: link, node: center)!, yaw: (reciprocal ? (explicitYaw + 180d) : explicitYaw), pitch: (reciprocal ? -pitch : pitch), width: Copy(budget: budget, link: link, node: width)!, height: Copy(budget: budget, link: link, node: height)!);
             return true;
         }
 
@@ -283,12 +283,12 @@ public static class WorldCompositionLinks {
             reason = $" endpoint '{endpoint}' is not an explicit boundary and names no unique ground descriptor;";
             return false;
         }
-        var x = Number(groundCenter[0], 0d);
-        var y = Number(groundCenter[1], 0d);
-        var z = Number(groundCenter[2], 0d);
-        var sx = Number(size[0], 0d);
-        var sz = Number(size[1], 0d);
-        var heightValue = (Copy(options["height"], link, budget) ?? JsonValue.Create(16d)!);
+        var x = Number(node: groundCenter[0], fallback: 0d);
+        var y = Number(node: groundCenter[1], fallback: 0d);
+        var z = Number(node: groundCenter[2], fallback: 0d);
+        var sx = Number(node: size[0], fallback: 0d);
+        var sz = Number(node: size[1], fallback: 0d);
+        var heightValue = (Copy(node: options["height"], link: link, budget: budget) ?? JsonValue.Create(16d)!);
 
         var (dx, dz, yaw, widthValue) = side switch {
             "north" => (0d, (-sz / 2d), 180d, sx),
@@ -310,7 +310,7 @@ public static class WorldCompositionLinks {
             }
             widthValue = requested;
         }
-        boundary = Boundary(new JsonArray((x + dx), y, (z + dz)), yaw, 0, JsonValue.Create(widthValue)!, heightValue);
+        boundary = Boundary(center: new JsonArray((x + dx), y, (z + dz)), yaw: yaw, pitch: 0, width: JsonValue.Create(widthValue)!, height: heightValue);
         return true;
     }
     private static JsonObject Boundary(JsonNode center, double yaw, double pitch, JsonNode width, JsonNode height) => new() {
@@ -345,7 +345,7 @@ public static class WorldCompositionLinks {
     private static bool TryReserveTopology(JsonObject world, string destinationName, string otherWorld, out string reservedName, out string reason) {
         reservedName = destinationName;
         reason = string.Empty;
-        if ((FindNamed(Rows(name: "references", world: world), "name", destinationName) is not null) || (FindNamed(Rows(name: "destinations", world: world), "name", destinationName) is not null)) {
+        if ((FindNamed(rows: Rows(name: "references", world: world), member: "name", name: destinationName) is not null) || (FindNamed(rows: Rows(name: "destinations", world: world), member: "name", name: destinationName) is not null)) {
             reason = $" generated name '{destinationName}' is already declared;";
             return false;
         }
@@ -358,13 +358,13 @@ public static class WorldCompositionLinks {
         var placementName = InstanceName(reference: ((slash > 0) ? endpoint[..slash] : endpoint));
         var faceName = ((slash > 0) ? endpoint[(slash + 1)..] : "portal");
 
-        placement = FindNamed((world["placements"]?["rows"] as JsonArray), "id", placementName)!;
+        placement = FindNamed(rows: (world["placements"]?["rows"] as JsonArray), member: "id", name: placementName)!;
         face = ((placement?["faceSources"] is JsonArray faces) ? FindNamed(member: "face", name: faceName, rows: faces)! : null!);
         reason = ((face is null) ? $" '{endpoint}' names no placement face;" : string.Empty);
         return (face is not null);
     }
     private static bool TryFindSpawn(JsonObject world, string endpoint, out JsonObject spawn, out string reason) {
-        spawn = FindNamed((world["spawnPoints"] as JsonArray), "id", endpoint)!;
+        spawn = FindNamed(rows: (world["spawnPoints"] as JsonArray), member: "id", name: endpoint)!;
         reason = ((spawn is null) ? $" '{endpoint}' names no spawn point;" : string.Empty);
         return (spawn is not null);
     }
@@ -388,7 +388,9 @@ public static class WorldCompositionLinks {
         world[name] = rows;
         return rows;
     }
+
     internal static JsonObject? FindNamed(JsonArray? rows, string member, string name) => rows?.OfType<JsonObject>().FirstOrDefault(predicate: row => string.Equals(a: StringValue(node: row[member]), b: name, comparisonType: StringComparison.Ordinal));
+
     private static JsonNode? Copy(JsonNode? node, WorldCompositionLink link, DocumentEvaluationBudget? budget) => ((budget is null)
         ? node?.DeepClone()
         : budget.CopyWritten(node: node, span: link.Span)
@@ -488,7 +490,7 @@ public static class WorldCompositionLinks {
             return false;
         }
         for (var index = 0; (index < 3); index++) {
-            if (Number(left[index], double.NaN) != Number(right[index], double.NaN)) {
+            if (Number(node: left[index], fallback: double.NaN) != Number(node: right[index], fallback: double.NaN)) {
                 return false;
             }
         }

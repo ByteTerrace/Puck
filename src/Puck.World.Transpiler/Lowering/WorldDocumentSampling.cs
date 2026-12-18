@@ -39,7 +39,7 @@ internal static class WorldDocumentSampling {
         var result = new DocumentArrayBuilder();
 
         foreach (var sample in samples) {
-            result.Add(item: DocumentArray.Of(items: [DocumentPrimitive.Create(((double)sample.X)), DocumentPrimitive.Create(0), DocumentPrimitive.Create(((double)sample.Z))]));
+            result.Add(item: DocumentArray.Of(items: [DocumentPrimitive.Create(value: ((double)sample.X)), DocumentPrimitive.Create(value: 0), DocumentPrimitive.Create(value: ((double)sample.Z))]));
         }
         return result.ToValue();
     }
@@ -69,7 +69,7 @@ internal static class WorldDocumentSampling {
         var result = new DocumentArrayBuilder();
 
         foreach (var sample in samples) {
-            result.Add(item: DocumentArray.Of(items: [DocumentPrimitive.Create(((double)sample.Position.X)), DocumentPrimitive.Create(((double)sample.Position.Y)), DocumentPrimitive.Create(((double)sample.Position.Z))]));
+            result.Add(item: DocumentArray.Of(items: [DocumentPrimitive.Create(value: ((double)sample.Position.X)), DocumentPrimitive.Create(value: ((double)sample.Position.Y)), DocumentPrimitive.Create(value: ((double)sample.Position.Z))]));
         }
         return result.ToValue();
     }
@@ -96,7 +96,7 @@ internal static class WorldDocumentSampling {
         return (values, supplied);
     }
     private static FixedQ4816 ReadPositiveNumber(DocumentValue?[] values, int index, string name, string caller, Puck.Transpiler.Diagnostics.SourceSpan span) {
-        if (!double.TryParse(values[index]?.ToJsonString(), NumberStyles.Float, CultureInfo.InvariantCulture, out var parsed) || !double.IsFinite(d: parsed) || (parsed <= 0)) {
+        if (!double.TryParse(s: values[index]?.ToJsonString(), style: NumberStyles.Float, provider: CultureInfo.InvariantCulture, result: out var parsed) || !double.IsFinite(d: parsed) || (parsed <= 0)) {
             throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, message: $"{caller}: '{name}' must be positive and finite.", span: span);
         }
         var fixedValue = FixedQ4816.FromDouble(value: parsed);
@@ -110,7 +110,7 @@ internal static class WorldDocumentSampling {
         if (!supplied[index]) {
             return 0u;
         }
-        if (!uint.TryParse(values[index]?.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out var seed)) {
+        if (!uint.TryParse(s: values[index]?.ToJsonString(), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var seed)) {
             throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, message: $"{caller}: 'seed' must be an unsigned 32-bit integer.", span: span);
         }
         return seed;
@@ -119,7 +119,7 @@ internal static class WorldDocumentSampling {
         if (!supplied[index]) {
             return 0UL;
         }
-        if (!ulong.TryParse(values[index]?.ToJsonString(), NumberStyles.None, CultureInfo.InvariantCulture, out var worldSeed)) {
+        if (!ulong.TryParse(s: values[index]?.ToJsonString(), style: NumberStyles.None, provider: CultureInfo.InvariantCulture, result: out var worldSeed)) {
             throw new DocumentEvaluationException(code: PuckDiagnosticCodes.InvalidValue, message: $"{caller}: 'worldSeed' must be an unsigned 64-bit integer.", span: span);
         }
         return worldSeed;

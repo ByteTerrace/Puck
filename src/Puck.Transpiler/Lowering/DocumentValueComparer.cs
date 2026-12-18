@@ -72,7 +72,6 @@ public sealed class DocumentValueComparer : IComparer<DocumentValue?> {
         return 0;
     }
 }
-
 /// <summary>Equality over evaluated values, judged as <see cref="DocumentValueEqualityComparer"/> judges the same values
 /// written as JSON: arrays element by element, objects member by member in any order, and two scalars by that
 /// comparer itself, so numbers are equal by the exact rational each is however it is held.</summary>

@@ -24,11 +24,12 @@ public static partial class DocumentLowering {
     public static ExpressionNode InlineFunctions(ExpressionNode expression, DocumentScope scope, bool bindsOnce = false, bool shareFunctions = false, bool traceOrigins = false) {
         ArgumentNullException.ThrowIfNull(argument: expression);
         ArgumentNullException.ThrowIfNull(argument: scope);
-        return new FunctionInliner(scope, bindsOnce: bindsOnce, outer: scope, outlines: shareFunctions ? new(expression) : null, trace: traceOrigins).Apply(expression: expression);
+        return new FunctionInliner(scope, bindsOnce: bindsOnce, outer: scope, outlines: (shareFunctions ? new(expression: expression) : null), trace: traceOrigins).Apply(expression: expression);
     }
 
     /// <summary>The internal binding name prefix for a shared rule function and its invocation.</summary>
     public const string SharedFunctionPrefix = "$function:";
+
     /// <summary>Runs one function body under its declaration's source and the shared recursion guard.</summary>
     /// <param name="call">The invocation.</param>
     /// <param name="callee">The resolved authored callable.</param>
@@ -41,7 +42,7 @@ public static partial class DocumentLowering {
         var source = (callee.DefinitionPath ?? (DocumentScope.DefinitionPathOf(value: callee.Declaration) ?? callee.Scope.SourcePath));
         var related = ((source == scope.SourcePath) ? null : new DiagnosticRelated(Message: $"Called '{call.Name}' here.", SourcePath: scope.SourcePath, Span: call.Span));
 
-        return ExpandFunction(callee.Declaration, call.Name, call.Span, scope, () => {
+        return ExpandFunction(function: callee.Declaration, name: call.Name, span: call.Span, scope: scope, expand: () => {
             using var origin = scope.Diagnostics.PushSource(related: related, sourcePath: source);
 
             try {
@@ -49,14 +50,16 @@ public static partial class DocumentLowering {
             } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
                 throw scope.Diagnostics.Attribute(error: error);
             }
-        }, refused);
+        }, refused: refused);
     }
 
     private sealed record OperandArgument(ExpressionNode Source, DocumentScope Scope, SyntaxNode[] Expanding, bool InBody, bool CaptureConstants, IReadOnlySet<string>? Shadowed, SourceOrigin? Written)
         : DocumentBoundExpression(Source, Scope);
+
     // The origin an argument written where the traced expression stands carries: no place of its own, so an inlined body
     // around it does not claim it.
     private static readonly SourceOrigin WrittenInPlace = new(ModuleInstancePath: null, SourcePath: null, Span: SourceSpan.None);
+
     // `outer` is the scope the inlined operand is lowered in afterwards, where every name the inliner leaves is read.
     // Under `trace`, `own` is where the nodes this inliner writes were authored (an inlined body's source, with the calls
     // that inlined it), or null for the traced expression's own nodes, which stay as written.
@@ -74,7 +77,7 @@ public static partial class DocumentLowering {
             var inner = new HashSet<string>(collection: (((IEnumerable<string>?)shadowed) ?? []), comparer: StringComparer.Ordinal);
 
             foreach (var binder in binders) { inner.Add(item: binder.Name); }
-            return new FunctionInliner(inBody: inBody, scope: scope, shadowed: inner, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer, outlines: outlines, trace: trace, own: own);
+            return new FunctionInliner(bindsOnce: bindsOnce, captureConstants: captureConstants, inBody: inBody, outer: outer, outlines: outlines, own: own, scope: scope, shadowed: inner, trace: trace);
         }
         // Each node keeps the origin a nearer inlining gave it: an argument's, written by the inliner its caller binds it
         // to, or an inner call's body. Every other node this inliner writes stands where `own` says.
@@ -85,15 +88,17 @@ public static partial class DocumentLowering {
                 ? rewritten
                 : (rewritten with { Origin = (ReferenceEquals(objA: own, objB: WrittenInPlace) ? own : (own with { Span = rewritten.Span })) }));
         }
+
         // Where the arguments of a call this inliner inlines were written: where its own nodes stand.
         private SourceOrigin? ArgumentOrigin => (trace ? (own ?? WrittenInPlace) : null);
+
         private ExpressionNode RewriteOwn(ExpressionNode expression) {
             using var evaluation = scope.Budget.Enter(span: expression.Span);
 
             switch (expression) {
                 case OperandArgument argument:
-                    return ExpandAsBound(argument.Scope, argument.Expanding,
-                        () => new FunctionInliner(argument.Scope, argument.InBody, argument.Shadowed, argument.CaptureConstants, bindsOnce, outer, outlines, trace, argument.Written).Apply(expression: argument.Source));
+                    return ExpandAsBound(scope: argument.Scope, atBinding: argument.Expanding,
+                        expand: () => new FunctionInliner(scope: argument.Scope, inBody: argument.InBody, shadowed: argument.Shadowed, captureConstants: argument.CaptureConstants, bindsOnce: bindsOnce, outer: outer, outlines: outlines, trace: trace, own: argument.Written).Apply(expression: argument.Source));
                 case DocumentBoundExpression argument:
                     return new FunctionInliner(argument.Scope, inBody: true, captureConstants: (argument is LazyArgument { IsDefault: true }), bindsOnce: bindsOnce, outer: outer, outlines: outlines, trace: trace, own: ArgumentOrigin).Apply(expression: argument.Source);
                 case IndexExpressionNode { Target: IdentifierExpressionNode target, Index: LiteralExpressionNode } index when
@@ -102,7 +107,7 @@ public static partial class DocumentLowering {
                     return PuckPrinter.ValueSyntax(value: EvaluateValue(expr: index, scope: scope));
                 case IdentifierExpressionNode id when (inBody && (shadowed?.Contains(item: id.Name) != true)):
                     if (scope.Locals.TryGetValue(key: id.Name, value: out var value)) { return PuckPrinter.ValueSyntax(value: value); }
-                    if (scope.TryGetExpression(id.Name, out var bound, out _) && (bound is DocumentBoundExpression)) {
+                    if (scope.TryGetExpression(name: id.Name, expression: out var bound, lexical: out _) && (bound is DocumentBoundExpression)) {
                         var replacement = Apply(expression: bound);
 
                         return replacement with { Parenthesized = (id.Parenthesized || replacement.Parenthesized) };
@@ -129,7 +134,7 @@ public static partial class DocumentLowering {
                             }
                             if (resolved) { return PuckPrinter.ValueSyntax(value: walked); }
                         }
-                        if (scope.TryGetExpression(path.Head, out var headBound, out _) && (headBound is DocumentBoundExpression)) {
+                        if (scope.TryGetExpression(name: path.Head, expression: out var headBound, lexical: out _) && (headBound is DocumentBoundExpression)) {
                             var target = Primary(node: Apply(expression: headBound));
 
                             foreach (var segment in path.Segments.Skip(count: 1)) {
@@ -152,7 +157,7 @@ public static partial class DocumentLowering {
                         var body = scope.WithConstants(scope.Constants.Derive()).WithLocals(lambdaLocals: scope.Locals);
 
                         body.BindArgument(let.Name, let.Value, scope);
-                        return new FunctionInliner(inBody: inBody, scope: body, shadowed: shadowed, captureConstants: captureConstants, bindsOnce: bindsOnce, outer: outer, outlines: outlines, trace: trace, own: own).Apply(expression: let.Body);
+                        return new FunctionInliner(bindsOnce: bindsOnce, captureConstants: captureConstants, inBody: inBody, outer: outer, outlines: outlines, own: own, scope: body, shadowed: shadowed, trace: trace).Apply(expression: let.Body);
                     }
                 case CallExpressionNode { IsBuiltin: false } call when
                     ((shadowed?.Contains(item: call.Name) != true) && (CallableNamed(call.Name, scope) is { } callee)):
@@ -167,7 +172,6 @@ public static partial class DocumentLowering {
             }
             return Selected(read: base.RewriteExpression(expression: expression));
         }
-
         // A member or literal index read of a record or list written out in the operand (a value the compiler knows,
         // written in by ValueSyntax) is the element it selects, and through a runtime choice or a let it is the choice or
         // let of the elements selected. The rule language holds no record or list, so this is the one spelling an
@@ -177,7 +181,7 @@ public static partial class DocumentLowering {
                 MemberAccessExpressionNode access => (access.Target, access.Member, false),
                 IndexExpressionNode { Index: LiteralExpressionNode { Value: string member } } index => (index.Target, member, false),
                 IndexExpressionNode { Index: LiteralExpressionNode { Value: long or ulong or int or decimal } literal } index when
-                    (DecimalValues.FromLiteral(literal: literal) is var at && decimal.IsInteger(value: at) && (at >= 0m) && (at <= int.MaxValue)) =>
+                    ((DecimalValues.FromLiteral(literal: literal) is var at) && decimal.IsInteger(value: at) && (at >= 0m) && (at <= int.MaxValue)) =>
                     (index.Target, ((int)at).ToString(provider: System.Globalization.CultureInfo.InvariantCulture), true),
                 _ => (null, null, false),
             };
@@ -212,7 +216,6 @@ public static partial class DocumentLowering {
         private static ExpressionNode Primary(ExpressionNode node) =>
             ((node is IdentifierExpressionNode or MemberAccessExpressionNode or IndexExpressionNode or CallExpressionNode or LiteralExpressionNode or ColorExpressionNode or ArrayExpressionNode)
                 ? node : (node with { Parenthesized = true }));
-
         // A fold whose body indexes its element reads a list the compiler knows, since a fold over a row's cells reads
         // each cell as one number. Over a bare name nothing binds, it is refused at that name, in the source it was
         // written in (an inlined body's own), rather than where the operand lowers.
@@ -273,14 +276,14 @@ public static partial class DocumentLowering {
 
                 return base.RewriteExpression(expression: (ListFolds.Shaped(arguments: builtin.Arguments.Count, name: builtin.Name, secondIsLambda: true) ? KnownFoldList(fold: builtin) : builtin));
             }
-            if (outlines is not null && TryOutline(call, callee) is { } shared) { return shared; }
+            if ((outlines is not null) && (TryOutline(call: call, callee: callee) is { } shared)) { return shared; }
             var refused = new LiteralExpressionNode(0m, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column);
             List<(string Name, ExpressionNode Value)>? once = null;
-            var bodyScope = BindCall(call, callee, scope, (formal, argument, lexical, isDefault) => {
-                var bound = new OperandArgument(argument, lexical, ExpandingFunctions(scope: lexical), (isDefault || inBody), (isDefault || captureConstants), (isDefault ? null : shadowed), ArgumentOrigin);
+            var bodyScope = BindCall(call: call, callee: callee, scope: scope, bind: (formal, argument, lexical, isDefault) => {
+                var bound = new OperandArgument(Source: argument, Scope: lexical, Expanding: ExpandingFunctions(scope: lexical), InBody: (isDefault || inBody), CaptureConstants: (isDefault || captureConstants), Shadowed: (isDefault ? null : shadowed), Written: ArgumentOrigin);
 
-                if (!bindsOnce || Reads(name: formal.Name, node: callee.Body, vocabulary: scope.Vocabulary) < 2 ||
-                    Known(expression: argument, scope: lexical, binders: (isDefault ? null : shadowed))) {
+                if (!bindsOnce || (Reads(name: formal.Name, node: callee.Body, vocabulary: scope.Vocabulary) < 2) ||
+                    Known(binders: (isDefault ? null : shadowed), expression: argument, scope: lexical)) {
                     return bound;
                 }
                 // Read more than once and unknown to the compiler: bound once by a let around the body, which the
@@ -288,14 +291,14 @@ public static partial class DocumentLowering {
                 var name = $"$argument:{++Fresh}";
 
                 (once ??= []).Add(item: (name, Apply(expression: bound)));
-                return new OperandArgument(new IdentifierExpressionNode(Name: name), lexical, [], false, false, null, ArgumentOrigin);
+                return new OperandArgument(Source: new IdentifierExpressionNode(Name: name), Scope: lexical, Expanding: [], InBody: false, CaptureConstants: false, Shadowed: null, Written: ArgumentOrigin);
             });
 
             if (bodyScope is null) { return refused; }
             // The body reads its constants where it was declared, as a default does: a name left for the operand to
             // resolve would be read where the call stands, so a caller's binder of the same name would capture it.
-            var result = InlineCall(call, callee, scope, () => new FunctionInliner(bodyScope, inBody: true, captureConstants: true, bindsOnce: bindsOnce, outer: outer, outlines: outlines,
-                trace: trace, own: (trace ? BodyOrigin(call: call, callee: callee) : null)).Apply(expression: callee.Body), ((ExpressionNode)refused));
+            var result = InlineCall(call: call, callee: callee, scope: scope, lower: () => new FunctionInliner(bodyScope, inBody: true, captureConstants: true, bindsOnce: bindsOnce, outer: outer, outlines: outlines,
+                trace: trace, own: (trace ? BodyOrigin(call: call, callee: callee) : null)).Apply(expression: callee.Body), refused: ((ExpressionNode)refused));
 
             for (var at = ((once?.Count ?? 0) - 1); (at >= 0); at--) {
                 result = new LetExpressionNode(Name: once![at].Name, Value: once[at].Value, Body: result, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column) { Parenthesized = true };
@@ -313,87 +316,89 @@ public static partial class DocumentLowering {
                 Span: SourceSpan.None
             ) { Related = new DiagnosticRelated(Message: $"Called '{call.Name}' here.", Next: own?.Related, SourcePath: caller, Span: call.Span) };
         }
-
         private ExpressionNode? TryOutline(CallExpressionNode call, DocumentCallable callee) {
-            if (call.Name.Contains('.') || callee.Parameters.Count is 0 or > 16 ||
-                callee.Parameters.Any(parameter => parameter.DefaultValue is not null || parameter.Unit is not null ||
-                    callee.Captures && callee.Scope.Locals.ContainsKey(parameter.Name)) ||
-                !outlines!.WorthSharing(callee, call.Name, shadowed is not null)) {
+            if (call.Name.Contains(value: '.') || (callee.Parameters.Count is 0 or > 16) ||
+                callee.Parameters.Any(predicate: parameter => ((parameter.DefaultValue is not null) || (parameter.Unit is not null) ||
+                    (callee.Captures && callee.Scope.Locals.ContainsKey(key: parameter.Name)))) ||
+                !outlines!.WorthSharing(callee: callee, name: call.Name, repeated: (shadowed is not null))) {
                 return null;
             }
             var key = (callee.Declaration, callee.Scope);
-            var cached = outlines.Bodies.GetValueOrDefault(key);
-            var parameters = cached?.Parameters ?? callee.Parameters.Select(static _ => $"$parameter:{++Fresh}").ToArray();
+            var cached = outlines.Bodies.GetValueOrDefault(key: key);
+            var parameters = (cached?.Parameters ?? callee.Parameters.Select(selector: static _ => $"$parameter:{++Fresh}").ToArray());
             var arguments = new List<ArgumentNode>();
             var at = 0;
-            var bodyScope = BindCall(call, callee with { Scope = callee.Scope.WithDiagnostics(scope.Diagnostics) }, scope, (formal, argument, lexical, _) => {
+            var bodyScope = BindCall(call: call, callee: callee with { Scope = callee.Scope.WithDiagnostics(diagnostics: scope.Diagnostics) }, scope: scope, bind: (formal, argument, lexical, _) => {
                 var index = at++;
-                var read = Reads(formal.Name, callee.Body, scope.Vocabulary) != 0;
-                arguments.Add(new(null, read
-                    ? Apply(new OperandArgument(argument, lexical, ExpandingFunctions(lexical), inBody, captureConstants, shadowed, ArgumentOrigin))
-                    : new LiteralExpressionNode(0m)));
-                return new OperandArgument(new IdentifierExpressionNode(parameters[index]), lexical, [], false, false, null, null);
+                var read = (Reads(formal.Name, callee.Body, scope.Vocabulary) != 0);
+
+                arguments.Add(item: new(null, (read
+                    ? Apply(expression: new OperandArgument(Source: argument, Scope: lexical, Expanding: ExpandingFunctions(scope: lexical), InBody: inBody, CaptureConstants: captureConstants, Shadowed: shadowed, Written: ArgumentOrigin))
+                    : new LiteralExpressionNode(0m))));
+                return new OperandArgument(Source: new IdentifierExpressionNode(parameters[index]), Scope: lexical, Expanding: [], InBody: false, CaptureConstants: false, Shadowed: null, Written: null);
             });
-            if (bodyScope is null || arguments.Any(static argument => argument.Value is ArrayExpressionNode or ObjectExpressionNode or LambdaExpressionNode or LiteralExpressionNode { Value: string or null })) {
+
+            if ((bodyScope is null) || arguments.Any(predicate: static argument => (argument.Value is ArrayExpressionNode or ObjectExpressionNode or LambdaExpressionNode or LiteralExpressionNode { Value: string or null }))) {
                 return null;
             }
             if (cached is null) {
-                var body = InlineCall<ExpressionNode?>(call, callee, scope,
-                    () => new FunctionInliner(bodyScope, inBody: true, captureConstants: true, bindsOnce: bindsOnce, outer: outer, outlines: outlines,
-                        trace: trace, own: (trace ? BodyOrigin(call: call, callee: callee) : null)).Apply(callee.Body), null);
-                if (body is null || !ScalarBody(body, parameters)) { return null; }
-                var name = SharedFunctionPrefix + (++Fresh).ToString(System.Globalization.CultureInfo.InvariantCulture) + ":" + call.Name;
-                outlines.Bodies[key] = cached = new(name, parameters, body);
-            }
-            return new LetExpressionNode(cached.Name, new LambdaExpressionNode(cached.Parameters, cached.Body),
-                call with { Arguments = arguments }, call.Offset, call.Length, call.Line, call.Column) { Parenthesized = call.Parenthesized };
-        }
+                var body = InlineCall<ExpressionNode?>(call: call, callee: callee, scope: scope,
+                    lower: () => new FunctionInliner(bodyScope, inBody: true, captureConstants: true, bindsOnce: bindsOnce, outer: outer, outlines: outlines,
+                        trace: trace, own: (trace ? BodyOrigin(call: call, callee: callee) : null)).Apply(expression: callee.Body), refused: null);
 
+                if ((body is null) || !ScalarBody(body: body, parameters: parameters)) { return null; }
+                var name = (((SharedFunctionPrefix + (++Fresh).ToString(provider: System.Globalization.CultureInfo.InvariantCulture)) + ":") + call.Name);
+
+                outlines.Bodies[key] = cached = new(Body: body, Name: name, Parameters: parameters);
+            }
+            return new LetExpressionNode(Name: cached.Name, Value: new LambdaExpressionNode(cached.Parameters, cached.Body),
+                Body: call with { Arguments = arguments }, Offset: call.Offset, Length: call.Length, Line: call.Line, Column: call.Column) { Parenthesized = call.Parenthesized };
+        }
         private bool ScalarBody(ExpressionNode body, IReadOnlyList<string> parameters) {
-            return body is not (ArrayExpressionNode or ObjectExpressionNode or LambdaExpressionNode or LiteralExpressionNode { Value: string or null }) &&
-                !Refuses(body);
+            return ((body is not (ArrayExpressionNode or ObjectExpressionNode or LambdaExpressionNode or LiteralExpressionNode { Value: string or null })) &&
+                !Refuses(node: body));
 
             bool Refuses(SyntaxNode node) {
-                if (node is IndexExpressionNode { Target: IdentifierExpressionNode target } && parameters.Contains(target.Name) ||
-                    node is MemberAccessExpressionNode { Target: IdentifierExpressionNode member } && parameters.Contains(member.Name) ||
-                    node is InterpolatedStringNode && parameters.Any(name => Reads(name, node, scope.Vocabulary) > 0)) {
+                if (((node is IndexExpressionNode { Target: IdentifierExpressionNode target }) && parameters.Contains(value: target.Name)) ||
+                    ((node is MemberAccessExpressionNode { Target: IdentifierExpressionNode member }) && parameters.Contains(value: member.Name)) ||
+                    ((node is InterpolatedStringNode) && parameters.Any(predicate: name => (Reads(name, node, scope.Vocabulary) > 0)))) {
                     return true;
                 }
-                return node.Children().Any(Refuses);
+                return node.Children().Any(predicate: Refuses);
             }
         }
         // Whether a scope gives a name a meaning of its own: a local, a bound argument or a constant.
         private static bool Binds(DocumentScope scope, string name) => (scope.Locals.ContainsKey(key: name) ||
-            scope.Constants.ContainsKey(key: name) || (scope.TryGetExpression(name, out var bound, out _) && (bound is not null)));
+            scope.Constants.ContainsKey(key: name) || (scope.TryGetExpression(name: name, expression: out var bound, lexical: out _) && (bound is not null)));
     }
-
     private sealed record FunctionOutline(string Name, string[] Parameters, ExpressionNode Body);
-
     private sealed class FunctionOutlines(ExpressionNode expression) {
         private const int LargeBody = 64;
         private const int RepeatedBody = 24;
-        private readonly Dictionary<SyntaxNode, int> m_cost = new(ReferenceEqualityComparer.Instance);
-        private readonly Dictionary<string, int> m_occurrences = Occurrences(expression);
+
+        private readonly Dictionary<SyntaxNode, int> m_cost = new(comparer: ReferenceEqualityComparer.Instance);
+        private readonly Dictionary<string, int> m_occurrences = Occurrences(node: expression);
+
         public Dictionary<(SyntaxNode, DocumentScope), FunctionOutline> Bodies { get; } = [];
 
         public bool WorthSharing(DocumentCallable callee, string name, bool repeated) {
-            if (!m_cost.TryGetValue(callee.Declaration, out var cost)) {
-                m_cost.Add(callee.Declaration, cost = Size(callee.Body, callee.Scope, [callee.Declaration]));
+            if (!m_cost.TryGetValue(key: callee.Declaration, value: out var cost)) {
+                m_cost.Add(key: callee.Declaration, value: cost = Size(node: callee.Body, scope: callee.Scope, expanding: [callee.Declaration]));
             }
-            return cost > LargeBody || ((repeated || m_occurrences.GetValueOrDefault(name) > 1) && cost > RepeatedBody);
+            return ((cost > LargeBody) || ((repeated || (m_occurrences.GetValueOrDefault(key: name) > 1)) && (cost > RepeatedBody)));
         }
 
         private static Dictionary<string, int> Occurrences(SyntaxNode node) {
-            var counts = new Dictionary<string, int>(StringComparer.Ordinal);
-            Count(node);
+            var counts = new Dictionary<string, int>(comparer: StringComparer.Ordinal);
+
+            Count(current: node);
             return counts;
 
             void Count(SyntaxNode current) {
-                if (current is CallExpressionNode call) { counts[call.Name] = counts.GetValueOrDefault(call.Name) + 1; }
-                foreach (var child in current.Children()) { Count(child); }
+                if (current is CallExpressionNode call) { counts[call.Name] = (counts.GetValueOrDefault(key: call.Name) + 1); }
+                foreach (var child in current.Children()) { Count(current: child); }
             }
         }
-
         private static int Size(SyntaxNode node, DocumentScope scope, IReadOnlyList<ExpressionNode> expanding) {
             var count = node switch {
                 BinaryExpressionNode or UnaryExpressionNode or ConditionalExpressionNode or IdentifierExpressionNode or
@@ -402,15 +407,16 @@ public static partial class DocumentLowering {
                 PrefixChainExpressionNode chain => chain.Count,
                 _ => 0,
             };
+
             foreach (var child in node.Children()) {
-                count += Size(child, scope, expanding);
+                count += Size(expanding: expanding, node: child, scope: scope);
                 if (count > LargeBody) { return count; }
             }
-            if (node is CallExpressionNode { IsBuiltin: false } call &&
-                CallableNamed(call.Name, scope) is { Builtin: null } callee &&
-                !expanding.Any(function => ReferenceEquals(function, callee.Declaration))) {
-                if (expanding.Count > LargeBody) { return LargeBody + 1; }
-                count += Size(callee.Body, callee.Scope, [.. expanding, callee.Declaration]);
+            if ((node is CallExpressionNode { IsBuiltin: false } call) &&
+                (CallableNamed(call.Name, scope) is { Builtin: null } callee) &&
+                !expanding.Any(predicate: function => ReferenceEquals(objA: function, objB: callee.Declaration))) {
+                if (expanding.Count > LargeBody) { return (LargeBody + 1); }
+                count += Size(node: callee.Body, scope: callee.Scope, expanding: [.. expanding, callee.Declaration]);
             }
             return count;
         }
@@ -425,9 +431,9 @@ public static partial class DocumentLowering {
     /// <param name="indexed">Whether only the reads a bracket indexes count (<c>name[key]</c>), each the name bare.</param>
     /// <returns>The number of reads.</returns>
     public static int Reads(string name, SyntaxNode node, IDocumentVocabulary vocabulary, bool indexed = false) {
-        var count = (indexed
+        var count = ((indexed
             ? ((node is IndexExpressionNode { Target: IdentifierExpressionNode target }) && (target.Name == name))
-            : ((node is IdentifierExpressionNode id) && ((id.Name == name) || (QualifiedName.Parse(text: id.Name) is { IsQualified: true } path && (path.Head == name))))) ? 1 : 0;
+            : ((node is IdentifierExpressionNode id) && ((id.Name == name) || ((QualifiedName.Parse(text: id.Name) is { IsQualified: true } path) && (path.Head == name))))) ? 1 : 0);
 
         foreach (var child in node.Children()) {
             if (SyntaxScopes.Binds(child: child, node: node, vocabulary: vocabulary).Any(predicate: binder => (binder.Name == name))) { continue; }
@@ -464,7 +470,7 @@ public static partial class DocumentLowering {
             case BinaryExpressionNode binary:
                 return (Known(expression: binary.Left, scope: scope, binders: binders) && Known(expression: binary.Right, scope: scope, binders: binders));
             case ChainExpressionNode chain:
-                return chain.Operands.All(predicate: operand => Known(expression: operand, scope: scope, binders: binders));
+                return chain.Operands.All(predicate: operand => Known(binders: binders, expression: operand, scope: scope));
             case PrefixChainExpressionNode prefixes:
                 return Known(expression: prefixes.Operand, scope: scope, binders: binders);
             case ConditionalExpressionNode conditional:

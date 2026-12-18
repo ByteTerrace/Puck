@@ -28,6 +28,7 @@ public interface IDocumentVocabulary {
     /// <param name="fieldKey">The field.</param>
     /// <returns><see langword="true"/> when the field's name can change a value lowered for it.</returns>
     bool LowersByField(string fieldKey) => false;
+
     /// <summary>Gets the runtime inputs a shade template's body reads by their qualified names (such as
     /// <c>light.cosine</c> or <c>ink.under</c>). Inside a shade template's body a read of one of these names is that
     /// input, whatever a document binds under its head, as the vocabulary's shade lowering reads it, so
@@ -36,6 +37,7 @@ public interface IDocumentVocabulary {
     IReadOnlySet<string> ShadeInputs => System.Collections.Frozen.FrozenSet<string>.Empty;
     /// <summary>Gets whether specialized lowering records its inputs and effects for kept evaluations.</summary>
     bool RecordsValues => false;
+
     /// <summary>Returns the physical unit contract of <paramref name="memberName"/> on <paramref name="context"/>:
     /// <see langword="null"/> when the position carries no schema unit contract (such as a plain compile-time
     /// <c>let</c> object), <see cref="FieldUnit.RefuseUnits"/> when the destination admits no unit suffix, or a
@@ -153,7 +155,6 @@ public interface IDocumentVocabulary {
 
         return library;
     }
-
     /// <summary>Checks the export requirements of a module argument whose defaults can instantiate it.</summary>
     bool ModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) => (required.Count == 0);
 }
@@ -292,6 +293,7 @@ public sealed partial class DocumentScope {
     // name can change the value (MemoField), the field, memoized on the scope that owns it (MemoFor), shared with every
     // scope derived without a fresh memo.
     private readonly DocumentBindingMemo m_values;
+
     // The field a binding's memo entry is kept under. A binding evaluates at no schema position, so its value depends on
     // the field it is read for only through the destination's unit contract, which the memo key holds beside this, and
     // through a vocabulary that lowers by the field's name (IDocumentVocabulary.LowersByField). Every other read (in a
@@ -300,13 +302,16 @@ public sealed partial class DocumentScope {
     // where the binding is read (DocumentLowering.Evaluate checks the reading expression in its own field), so the reads
     // the memo answers are judged as before.
     private string? MemoField(string? fieldKey) => (((fieldKey is not null) && Vocabulary.LowersByField(fieldKey: fieldKey)) ? fieldKey : FieldIndependent);
+
     private const string FieldIndependent = "$value";
+
     private readonly DocumentBindings<(DocumentScope Scope, IReadOnlyList<string>? RequiredExports, DocumentByNeed? TemplateBinding)> m_arguments;
     private readonly Dictionary<string, DocumentScope> m_templateScopes;
     private readonly HashSet<string> m_evaluating;
 
     /// <summary>Gets the work budget shared by every scope of this compilation.</summary>
     public DocumentEvaluationBudget Budget { get; init; }
+
     // Whether this scope's names resolve in the document's own constants: a document-level declaration's scope, whose
     // evaluation a later compile may be served (DocumentKeptEvaluations).
     internal bool ReadsDocumentConstants => Constants.IsDocumentLevel;
@@ -382,36 +387,34 @@ public sealed partial class DocumentScope {
     /// <param name="value">The let's value expression.</param>
     /// <returns>The defining source path, or <see langword="null"/> for a let this source declares.</returns>
     public static string? DefinitionPathOf(ExpressionNode value) => (ConstantSources.TryGetValue(key: value, value: out var path) ? path : null);
+
     // Whether a bound expression is a binding no read may take the value of (BindRefused).
     internal static bool IsRefusedBinding(ExpressionNode expression) => RefusedBindings.TryGetValue(key: expression, value: out _);
-
     internal void BindArgument(string name, ExpressionNode expression, DocumentScope caller, IReadOnlyList<string>? requiredExports = null, long? templateBoundAt = null) {
         Constants[name] = expression;
-        m_arguments[name] = (caller, requiredExports, (templateBoundAt is { } at ? new DocumentByNeed(boundAt: at) : null));
+        m_arguments[name] = (caller, requiredExports, ((templateBoundAt is { } at) ? new DocumentByNeed(boundAt: at) : null));
     }
 
     /// <summary>Binds a generated constant in its declaring scope so every derived reader shares its evaluation.</summary>
     public void BindConstant(string name, ExpressionNode expression) =>
         BindArgument(name: name, expression: expression, caller: ForConstant());
-
     /// <summary>Resolves a template name, recording the declaration for a kept evaluation's proof.</summary>
     public bool TryTemplate(string name, out TemplateNode template) {
         var found = Templates.TryGetValue(key: name, value: out template!);
 
-        DocumentKeptEvaluations.NoteTemplate(scope: this, name: name, template: template);
+        DocumentKeptEvaluations.NoteTemplate(name: name, scope: this, template: template);
         return found;
     }
-
     /// <summary>Returns the export requirements a module-valued parameter must satisfy when instantiated.</summary>
     public IReadOnlyList<string> RequiredModuleExports(string name) =>
-        m_arguments.TryGetValue(key: name, value: out var binding) ? (binding.RequiredExports ?? []) : [];
-
+        (m_arguments.TryGetValue(key: name, value: out var binding) ? (binding.RequiredExports ?? []) : []);
     /// <summary>Reads a deferred binding together with its lexical scope, for vocabulary compilers that lower
     /// expressions rather than evaluate document values. Locals still take precedence at the caller.</summary>
     public bool TryGetExpression(string name, out ExpressionNode? expression, out DocumentScope lexical) {
         lexical = LexicalScopeOf(name: name);
         return Constants.TryGetValue(key: name, value: out expression);
     }
+
     internal bool TryGetDimensionSource(string name, out ExpressionNode? expression, out DocumentScope lexical, out DocumentByNeed? binding) {
         var hasArgument = m_arguments.TryGetValue(key: name, value: out var argument);
 
@@ -421,11 +424,11 @@ public sealed partial class DocumentScope {
         binding = (argument.TemplateBinding ?? (found ? DocumentLowering.ByNeedOf(expression: expression!) : null));
         return found;
     }
-
     internal DocumentScope TemplateDefinitionScope(string name) => m_templateScopes.GetValueOrDefault(
         defaultValue: this,
         key: name
     );
+
     /// <summary>Reads a lexical binding's value as the binding holds it, without copying it: for a check or a read
     /// (its kind, its text, its key), never for output. <see cref="TryLowerBinding"/> answers a copy to place.</summary>
     /// <param name="name">The binding's name.</param>
@@ -438,9 +441,10 @@ public sealed partial class DocumentScope {
         name: name,
         value: out value
     );
+
     // Evaluator-only borrowed values: never mutate or attach these nodes to an output container.
     internal bool TryEvaluateBinding(string name, string? fieldKey, out DocumentValue? value, DocumentKeptEvaluations.Selection? selection = null) =>
-        TryEvaluateBinding(fieldKey: fieldKey, name: name, noValue: out _, value: out value, selection: selection);
+        TryEvaluateBinding(fieldKey: fieldKey, name: name, noValue: out _, selection: selection, value: out value);
     // A let of arithmetic with no real value (DocumentEvaluationException.NoValue) holds none: it answers false, as a
     // name with no value, and `noValue` says why, so the one place that reads a value as a number (an identifier's
     // evaluation) refuses it where it is read. A place of a kind reads the let's expression instead
@@ -488,15 +492,15 @@ public sealed partial class DocumentScope {
             }
             HoldsNoValue = arithmetic;
             try {
-                value = EvaluateBinding(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, templateBinding: argument.TemplateBinding, height: out height);
-            } catch (DocumentEvaluationException fault) when (fault.NoValue && arithmetic) {
+                value = EvaluateBinding(expression: expression, fieldKey: fieldKey, height: out height, lexical: lexical, name: name, templateBinding: argument.TemplateBinding);
+            } catch (DocumentEvaluationException fault) when ((fault.NoValue && arithmetic)) {
                 value = DocumentPrimitive.Create(value: 0L);
                 NoValues.AddOrUpdate(key: value, value: fault);
             } finally {
                 HoldsNoValue = outer;
                 if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
             }
-            cached = new(Node: value, Height: height);
+            cached = new(Height: height, Node: value);
             memo.Set(key: key, value: cached);
         }
         value = cached.Node;
@@ -510,20 +514,23 @@ public sealed partial class DocumentScope {
             if ((byNeed ?? argument.TemplateBinding) is { } deferred) {
                 DocumentKeptEvaluations.ReadByNeed(binding: deferred, field: fieldKey, name: name, position: null, value: cached);
             } else {
-                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, serial: serial, value: cached, selection: selection);
+                DocumentKeptEvaluations.NoteValue(field: fieldKey, name: name, position: null, selection: selection, serial: serial, value: cached);
             }
         }
         return true;
     }
+
     /// <summary>Gets whether the innermost binding being evaluated on this thread is a let of arithmetic, which holds
     /// arithmetic with no real value as its value's absence: a refusal of such arithmetic is thrown
     /// (<see cref="DocumentEvaluationException.NoValue"/>) for the binding to hold, rather than reported where it
     /// stands.</summary>
     [field: ThreadStatic]
     internal static bool HoldsNoValue { get; private set; }
+
     // The memo entries of lets of arithmetic with no real value, each to why it has none.
     [SideTable(reason: "marks the memo entries of lets whose arithmetic has no real value")]
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<DocumentValue, DocumentEvaluationException> NoValues = new();
+
     // A closure is built at the start of the method that declares what it captures, so each binding's guarded
     // evaluation is its own method: the closure is built for a binding evaluated, never for a read of a local or the
     // memo. A binding's value is data until something uses it, and it is kept across uses, so it is evaluated at no
@@ -564,6 +571,7 @@ public sealed partial class DocumentScope {
         value = lowered;
         return found;
     }
+
     // TryLowerBindingAt's lowered value as the memo holds it, never placed: what a kept evaluation's proof reads.
     internal bool TryLowerBindingAtHeld(string name, string? fieldKey, object position, out DocumentValue? value) {
         value = null;
@@ -576,7 +584,7 @@ public sealed partial class DocumentScope {
         var byNeed = DocumentLowering.ByNeedOf(expression: expression);
         var memo = MemoFor(byNeed: byNeed, lexical: lexical);
         var destination = DocumentDimensions.DestinationOf(fieldKey: fieldKey, scope: this);
-        var key = new DocumentBindingKey(Expression: expression, Field: fieldKey, Destination: destination, Position: position);
+        var key = new DocumentBindingKey(Destination: destination, Expression: expression, Field: fieldKey, Position: position);
 
         if (!memo.TryGetValue(key: key, value: out var cached) || !Budget.ReadHeight(height: cached.Height)) {
             var announced = ((byNeed is not null) ? DocumentKeptEvaluations.Announce(binding: byNeed) : null);
@@ -584,7 +592,7 @@ public sealed partial class DocumentScope {
             try {
                 var node = LowerBindingAt(expression: expression, fieldKey: fieldKey, lexical: lexical, name: name, position: position, templateBinding: argument.TemplateBinding, height: out var height);
 
-                cached = new(Node: node, Height: height);
+                cached = new(Height: height, Node: node);
                 memo.Set(key: key, value: cached);
             } finally {
                 if (byNeed is not null) { DocumentKeptEvaluations.Restore(outer: announced); }
@@ -600,6 +608,7 @@ public sealed partial class DocumentScope {
         }
         return true;
     }
+
     // The element of a kept closing whose own scope this is (DocumentWritten.Scope), or null for any other scope. Set once,
     // by the closing that made the scope for that element; a scope derived from this one is not the element's.
     internal DocumentWritten? Written { get; set; }
@@ -623,6 +632,7 @@ public sealed partial class DocumentScope {
     // The kept closing of the let `expression` is the expression of, when this scope is one that let evaluates in and the
     // closing has begun (WrittenBinding), or null.
     internal DocumentWritten? WrittenOf(ExpressionNode expression) => (Locals.IsEmpty ? m_values.WrittenOf(expression: expression) : null);
+
     // The scope a binding evaluates in: the caller's for a template argument, the declaring scope for a `let`, and a
     // locals-free view of this one for any other constant.
     private DocumentScope LexicalScopeOf(string name) => (m_arguments.TryGetValue(key: name, value: out var binding) ? binding.Scope : ForConstant());
@@ -632,18 +642,20 @@ public sealed partial class DocumentScope {
         var bindingSourcePath = (lexical.SourcePath ?? DefinitionPathOf(value: expression));
 
         if (!m_evaluating.Add(item: name)) {
-            throw new DocumentEvaluationException($"The binding '{name}' refers to itself.", expression.Span, PuckDiagnosticCodes.InvalidValue) {
+            throw new DocumentEvaluationException(message: $"The binding '{name}' refers to itself.", span: expression.Span, code: PuckDiagnosticCodes.InvalidValue) {
                 SourceAttributed = true,
                 SourcePath = bindingSourcePath,
             };
         }
         using var sourceScope = Diagnostics.EnterSource(sourcePath: bindingSourcePath);
+
         try {
             using var detached = Budget.Detach(name: name, span: expression.Span);
             // A binding's reader proves its value. For by-need values, the frames outside the call see the evaluation.
-            using var binding = (readInPlace ? default : ((DocumentLowering.ByNeedOf(expression: expression) ?? templateBinding) is { } byNeed)
+            using var binding = (readInPlace ? default : (((DocumentLowering.ByNeedOf(expression: expression) ?? templateBinding) is { } byNeed)
                 ? DocumentKeptEvaluations.ByNeed(binding: byNeed, budget: Budget)
-                : DocumentKeptEvaluations.Bind(budget: Budget));
+                : DocumentKeptEvaluations.Bind(budget: Budget)));
+
             try {
                 return evaluate(arg1: evaluation, arg2: bindingSourcePath);
             } finally {
@@ -655,7 +667,6 @@ public sealed partial class DocumentScope {
             m_evaluating.Remove(item: name);
         }
     }
-
     // The memo a binding's value is kept in: the one of the scope it evaluates in when that scope binds no locals, so a
     // document `let` read inside a template is evaluated once for every call rather than once per call; otherwise this
     // reading scope's, which each template invocation starts afresh, so an argument evaluated in a caller holding loop
@@ -733,7 +744,7 @@ public sealed partial class DocumentScope {
     /// <param name="statements">The statements in this lexical document scope.</param>
     /// <param name="bound">An optional observer of the constants and templates that entered the scope.</param>
     public void IndexDeclarations(IReadOnlyList<StatementNode> statements, Action<StatementNode>? bound = null) =>
-        IndexDeclarations(statements: statements, bound: bound, templateBoundAt: null);
+        IndexDeclarations(bound: bound, statements: statements, templateBoundAt: null);
 
     internal void IndexDeclarations(IReadOnlyList<StatementNode> statements, Action<StatementNode>? bound, long? templateBoundAt) {
         IndexStructuralNames(gates: DeclaredGates, pools: DeclaredPools, rows: DeclaredRows, statements: statements);
@@ -744,7 +755,8 @@ public sealed partial class DocumentScope {
 
         foreach (var statement in statements) {
             if (statement is LetNode let) {
-                using var origin = (let.DefinitionPath is { } path ? Diagnostics.PushSource(sourcePath: path) : null);
+                using var origin = ((let.DefinitionPath is { } path) ? Diagnostics.PushSource(sourcePath: path) : null);
+
                 if (!Constants.TryAdd(
                     key: let.Name,
                     value: let.Value
@@ -762,11 +774,12 @@ public sealed partial class DocumentScope {
                     if (let.DefinitionPath is { } definitionPath) { ConstantSources.AddOrUpdate(key: let.Value, value: definitionPath); }
                     m_arguments[let.Name] = (((let.DefinitionPath is { Length: > 0 } letSource)
                         ? ConstantScopeBeside(definitionPath: letSource, scopes: (besideDefinitions ??= new(comparer: StringComparer.Ordinal)))
-                        : ForConstant()), null, (templateBoundAt is { } at ? new DocumentByNeed(boundAt: at) : null));
+                        : ForConstant()), null, ((templateBoundAt is { } at) ? new DocumentByNeed(boundAt: at) : null));
                 }
             } else if (statement is TemplateNode template) {
                 DocumentKeptEvaluations.Taint();
-                using var origin = (template.DefinitionPath is { } path ? Diagnostics.PushSource(sourcePath: path) : null);
+                using var origin = ((template.DefinitionPath is { } path) ? Diagnostics.PushSource(sourcePath: path) : null);
+
                 if (!Templates.TryAdd(
                     key: template.Name,
                     value: template
@@ -805,6 +818,7 @@ public sealed partial class DocumentScope {
     /// <summary>Gets the names of the Bool rows this scope's document declares, which a gate parameter accepts, as this
     /// scope reads and writes them.</summary>
     public DocumentCatalogView<bool> DeclaredGates => DocumentCatalog<bool>.Of(digest: DocumentNames.Digest, name: DeclaredGatesName, scope: this);
+
     /// <summary>The name <see cref="DeclaredRows"/> is held under in a scope's annotations.</summary>
     public const string DeclaredRowsName = "DeclaredRows";
     /// <summary>The name <see cref="DeclaredPools"/> is held under in a scope's annotations.</summary>
@@ -820,7 +834,7 @@ public sealed partial class DocumentScope {
                 // A computed name is known only once a lowering scope evaluates it, so the catalog holds written names.
                 case StateTableDeclarationNode { NameExpression: null } row:
                     rows.Add(item: row.Name);
-                    if ((row.Kind == "Bool") || ((row.Cells.Count > 0) && row.Cells.All(predicate: static cell => (cell is StateCellEntryNode entry) && IsBoolean(value: entry.Value)))) { gates.Add(item: row.Name); }
+                    if ((row.Kind == "Bool") || ((row.Cells.Count > 0) && row.Cells.All(predicate: static cell => ((cell is StateCellEntryNode entry) && IsBoolean(value: entry.Value))))) { gates.Add(item: row.Name); }
                     break;
                 case StateSlotDeclarationNode { NameExpression: null } row:
                     rows.Add(item: row.Name);
@@ -828,11 +842,11 @@ public sealed partial class DocumentScope {
                     break;
                 case StatePileDeclarationNode { NameExpression: null } row: rows.Add(item: row.Name); break;
                 case StateGridDeclarationNode { NameExpression: null } row: rows.Add(item: row.Name); break;
-                case BlockNode block: IndexStructuralNames(block.Statements, rows, pools, gates); break;
-                case ForStatementNode loop: IndexStructuralNames(loop.Body, rows, pools, gates); break;
+                case BlockNode block: IndexStructuralNames(statements: block.Statements, rows: rows, pools: pools, gates: gates); break;
+                case ForStatementNode loop: IndexStructuralNames(statements: loop.Body, rows: rows, pools: pools, gates: gates); break;
                 case ConditionalStatementNode branch:
-                    IndexStructuralNames(branch.Then, rows, pools, gates);
-                    IndexStructuralNames(branch.Else ?? [], rows, pools, gates);
+                    IndexStructuralNames(statements: branch.Then, rows: rows, pools: pools, gates: gates);
+                    IndexStructuralNames(statements: (branch.Else ?? []), rows: rows, pools: pools, gates: gates);
                     break;
             }
         }
@@ -876,6 +890,7 @@ public sealed partial class DocumentScope {
         value = LowerContextualBinding(expression: expression, fieldKey: fieldKey, lexical: LexicalScopeOf(name: name), name: name);
         return true;
     }
+
     private DocumentValue? LowerContextualBinding(string name, ExpressionNode expression, string? fieldKey, DocumentScope lexical) =>
         Guarded(evaluate: (_, bindingSourcePath) => DocumentLowering.PlaceValue(expr: expression, fieldKey: fieldKey, scope: new DocumentScope(
             annotations: Annotations,
@@ -895,6 +910,7 @@ public sealed partial class DocumentScope {
             values: lexical.m_values,
             vocabulary: Vocabulary
         )), evaluation: 0, expression: expression, lexical: lexical, name: name, height: out _, readInPlace: true);
+
     /// <summary>Creates a scope identical to this one but carrying a different constant set, for a template
     /// invocation's bound parameters.</summary>
     /// <param name="invocationConstants">The constants the nested scope sees and binds into, usually derived from
@@ -921,8 +937,8 @@ public sealed partial class DocumentScope {
         schema: Schema,
         sourceMap: SourceMap,
         sourcePath: (sourcePath ?? SourcePath),
-        templates: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(Templates, StringComparer.Ordinal) : Templates),
-        templateScopes: (diagnostics is not null && !ReferenceEquals(objA: diagnostics, objB: Diagnostics) ? new(m_templateScopes, StringComparer.Ordinal) : m_templateScopes),
+        templates: (((diagnostics is not null) && !ReferenceEquals(objA: diagnostics, objB: Diagnostics)) ? new(dictionary: Templates, comparer: StringComparer.Ordinal) : Templates),
+        templateScopes: (((diagnostics is not null) && !ReferenceEquals(objA: diagnostics, objB: Diagnostics)) ? new(dictionary: m_templateScopes, comparer: StringComparer.Ordinal) : m_templateScopes),
         values: new(),
         vocabulary: Vocabulary
     ) { ActiveTemplateParameters = ActiveTemplateParameters, Level = Level, OriginRelated = OriginRelated, RuleBinders = RuleBinders };
@@ -975,6 +991,7 @@ public sealed partial class DocumentScope {
         locals: Locals,
         ruleBinders: RuleBinders
     );
+
     private DocumentScope Derive(DocumentBindings<DocumentValue?> locals, IReadOnlySet<string> ruleBinders, IReadOnlySet<string> activeTemplateParameters, DiagnosticRelated? originRelated = null, bool overrideOriginRelated = false, DiagnosticBag? diagnostics = null, ExpansionLevel? level = null, bool overrideLevel = false) => new(
         annotations: Annotations,
         arguments: m_arguments,
@@ -993,15 +1010,19 @@ public sealed partial class DocumentScope {
         values: m_values,
         vocabulary: Vocabulary
     ) { ActiveTemplateParameters = activeTemplateParameters, Level = (overrideLevel ? level : Level), OriginRelated = (overrideOriginRelated ? originRelated : OriginRelated), RuleBinders = ruleBinders };
+
     /// <summary>Gets the related diagnostic link pointing at the template call site that produced this scope, if any.</summary>
     public DiagnosticRelated? OriginRelated { get; private init; }
+
     /// <summary>Gets the template or module expansion whose statements lower under this scope, if any.</summary>
     internal ExpansionLevel? Level { get; private init; }
+
     /// <summary>Creates a scope identical to this one carrying <paramref name="level"/> as the expansion it lowers for.</summary>
     /// <param name="level">The expansion.</param>
     /// <returns>The nested scope.</returns>
     internal DocumentScope WithLevel(ExpansionLevel level) =>
         Derive(activeTemplateParameters: ActiveTemplateParameters, level: level, locals: Locals, overrideLevel: true, ruleBinders: RuleBinders);
+
     /// <summary>Creates a scope identical to this one carrying <paramref name="related"/> as its template expansion origin.</summary>
     /// <param name="related">The call-site diagnostic link, or <see langword="null"/>.</param>
     /// <returns>The nested scope.</returns>
@@ -1018,6 +1039,7 @@ public sealed partial class DocumentScope {
         level: ((Level is { } level) ? Budget.Resume(level: level) : default),
         sourceMap: ((SourcePath is not null) ? SourceMap?.PushOrigin(sourcePath: SourcePath) : null)
     );
+
     /// <summary>Restores the ambient diagnostic source, source-map origin and expansion level entered by
     /// <see cref="EnterOrigin"/>.</summary>
     public readonly struct OriginGuard : IDisposable {
@@ -1035,8 +1057,10 @@ public sealed partial class DocumentScope {
             m_sourceMap?.Dispose();
         }
     }
+
     /// <summary>Gets the parameter names of the template or module currently being expanded, or empty at document root.</summary>
     public IReadOnlySet<string> ActiveTemplateParameters { get; private init; } = System.Collections.Frozen.FrozenSet<string>.Empty;
+
     /// <summary>Creates a scope identical to this one carrying <paramref name="names"/> as its active template parameters.</summary>
     /// <param name="names">The active template parameter names.</param>
     /// <returns>The nested scope.</returns>
@@ -1044,15 +1068,17 @@ public sealed partial class DocumentScope {
         ArgumentNullException.ThrowIfNull(argument: names);
         var set = new HashSet<string>(collection: names, comparer: StringComparer.Ordinal);
 
-        return ((set.Count == 0) && (ActiveTemplateParameters.Count == 0)
+        return (((set.Count == 0) && (ActiveTemplateParameters.Count == 0))
             ? this
             : Derive(activeTemplateParameters: set, locals: Locals, ruleBinders: RuleBinders));
     }
+
     /// <summary>Gets the names a rule body's expansion binds above the rule's own locals: a spliced rule template's
     /// parameters and a compile-time <c>for</c>'s variables. Inside a rule they are the inner
     /// bindings, so such a name reads its binding even where one of the rule's locals has the same name; empty
     /// outside a rule body's expansion.</summary>
     public IReadOnlySet<string> RuleBinders { get; private init; } = System.Collections.Frozen.FrozenSet<string>.Empty;
+
     /// <summary>Creates a scope identical to this one that also binds <paramref name="names"/> above the rule's
     /// locals (<see cref="RuleBinders"/>).</summary>
     /// <param name="names">The names the expansion binds.</param>
@@ -1069,8 +1095,7 @@ public sealed partial class DocumentScope {
 /// <summary>JSON helpers every lowering pass needs and none should restate.</summary>
 public static class JsonNodeExtensions {
     /// <summary>Reads a JSON string, returning null for a missing member or any other kind of value.</summary>
-    public static string? StringValue(JsonNode? node) => node is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
-
+    public static string? StringValue(JsonNode? node) => (((node is JsonValue value) && value.TryGetValue<string>(value: out var text)) ? text : null);
     /// <summary>Appends a node to an array, keeping a null as a JSON null rather than refusing it.</summary>
     /// <param name="array">The array to append to.</param>
     /// <param name="item">The node, which may be null.</param>

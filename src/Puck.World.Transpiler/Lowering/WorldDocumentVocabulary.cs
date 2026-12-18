@@ -25,12 +25,13 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
 
     /// <summary>Gets the annotation holding the full path of the directory the lowered document's relative file paths
     /// resolve against: an input a kept evaluation that read it proves again where it is served.</summary>
-    public static DocumentAnnotation<string> DocumentDirectoryAnnotation { get; } = DocumentAnnotation<string>.Input(name: "DocumentDirectory", digest: DocumentCatalogDigests.Text);
+    public static DocumentAnnotation<string> DocumentDirectoryAnnotation { get; } = DocumentAnnotation<string>.Input(digest: DocumentCatalogDigests.Text, name: "DocumentDirectory");
 
     // The position a file-path member's value fills: its value is re-expressed from the writing source's directory.
     private static readonly object FileReferencePosition = new();
     // The position a content-pin (`hash`) member's value fills: `auto` or `"sha256/<hex64>"`.
     private static readonly object HashReferencePosition = new();
+
     // The position of a root `cartridge { }` block, which is not a member on WorldDefinition.
     internal static readonly object CartridgePosition = new();
     // The position a member naming a whole row or pool fills: it takes no field of a pool, so a dotted pool-field read
@@ -40,8 +41,11 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
     // A model position whose schema supplies units, hash/shade contracts and child positions without enforcing
     // bare-word spelling on legacy quoted-string blocks (placements, prototypes, shapes, views).
     internal sealed record ModelContext(Type ModelType);
+
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, ModelContext> RelaxedContexts = new();
+
     internal static ModelContext Relaxed(Type modelType) => RelaxedContexts.GetOrAdd(key: modelType, valueFactory: static type => new ModelContext(ModelType: type));
+
     // A bindable value position carrying the owning field's physical unit and (once seen) its clock name.
     internal sealed record KeyedValueContext(Type ValueType, FieldUnit? ValueUnit, string? Clock = null);
     // A key-array element position carrying the parent field's value unit and clock name.
@@ -59,8 +63,8 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
     };
 
     private static FieldUnit? ParseMemberUnit(Type owner, string memberName) => (
-        (WorldCallArguments.MemberUnit(member: memberName, owner: owner) is { } unitText) &&
-        FieldUnit.TryParse(result: out var parsed, unit: unitText)
+        ((WorldCallArguments.MemberUnit(member: memberName, owner: owner) is { } unitText) &&
+        FieldUnit.TryParse(result: out var parsed, unit: unitText))
             ? parsed
             : null
     );
@@ -85,7 +89,6 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
             : path
         );
     }
-
     /// <inheritdoc />
     /// <remarks>Every string written in a source with a directory is recorded with that directory on the compilation's
     /// budget, where it stays with the string's one value wherever it is shared, so a file path reaching a file-path member through a
@@ -183,7 +186,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
             value = null;
             if ((WorldDocumentEmitter.AssetContextAnnotation.Read(scope: scope) is not { } assetContext) || (scope.BasePath is null)) {
                 scope.Diagnostics.ReportError(code: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.InvalidValue, message: "An asset reference requires a source path and its sibling asset lock.", span: asset.Span);
-            } else if (assetContext.TryResolve(asset.Path, scope.BasePath, asset.Span, scope.Diagnostics, out _)) {
+            } else if (assetContext.TryResolve(authoredPath: asset.Path, definingBasePath: scope.BasePath, span: asset.Span, diagnostics: scope.Diagnostics, normalizedPath: out _)) {
                 value = DocumentPrimitive.Create(value: RelocateFileReference(path: asset.Path, scope: scope, writtenBeside: scope.BasePath));
             }
             return true;
@@ -233,8 +236,10 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
         value = null;
         return false;
     }
+
     /// <inheritdoc />
     public bool RecordsValues => true;
+
     /// <inheritdoc />
     /// <remarks>A position is the model type a value fills. A call names an arm of the polymorphic type at its
     /// position, or the first arm any type declares under that name when the position is unknown, so a call the
@@ -310,11 +315,11 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
         if (
             (memberType == typeof(Puck.World.Authoring.ShadeReference)) ||
             (memberType == typeof(Puck.SignedDistance.SdfSpatialDefinition)) ||
-            ((Nullable.GetUnderlyingType(memberType) ?? memberType) == typeof(Puck.State.StateChannelRef))
+            ((Nullable.GetUnderlyingType(nullableType: memberType) ?? memberType) == typeof(Puck.State.StateChannelRef))
         ) {
             return memberType;
         }
-        if ((Nullable.GetUnderlyingType(memberType) ?? memberType) == typeof(Puck.State.CellName)) {
+        if ((Nullable.GetUnderlyingType(nullableType: memberType) ?? memberType) == typeof(Puck.State.CellName)) {
             return CellNamePosition;
         }
         if (!WorldCallArguments.HasStructure(owner: memberType)) {
@@ -340,7 +345,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
     /// <remarks>The form is the document model's: <see cref="WorldCallArguments"/> reads it from the member's name
     /// registry role where it carries one and from its type otherwise.</remarks>
     public DocumentValueForm ClassifyMember(object? context, string memberName) => (
-        ((context is not ModelContext) && (ModelTypeOf(context: context) is { } owner)
+        (((context is not ModelContext) && (ModelTypeOf(context: context) is { } owner))
             ? WorldCallArguments.Classify(member: memberName, owner: owner)
             : WorldArgumentForm.Unclassified
         ) switch {
@@ -362,7 +367,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
     public DocumentValue? NormalizeMemberValue(DocumentValue? value, DocumentValueForm form, DocumentScope scope) => (
         ((form is DocumentValueForm.Name or DocumentValueForm.Key) &&
         (ModelTypeOf(context: DocumentLowering.MemberContext(scope: scope)) is { } type) &&
-        ((Nullable.GetUnderlyingType(type) ?? type) == typeof(Puck.State.StateChannelRef)))
+        ((Nullable.GetUnderlyingType(nullableType: type) ?? type) == typeof(Puck.State.StateChannelRef)))
             ? WorldDocumentEmitter.NormalizeChannelReference(value: value)
             : value
     );
@@ -407,6 +412,7 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
 
         return null;
     }
+
     private static FieldUnit? ClockAtUnit(string? clockName, DocumentScope scope) {
         if (string.IsNullOrEmpty(value: clockName)) {
             return null;
@@ -424,12 +430,13 @@ public sealed partial class WorldDocumentVocabulary(WorldConstructTable? constru
 
         return null;
     }
+
     /// <inheritdoc />
     public bool TryResolveImport(string directory, string name, out string? path, out bool library, out string reason) =>
-        Composition.WorldSourceIndex.TryResolveImport(directory, name, out path, out library, out reason);
+        Composition.WorldSourceIndex.TryResolveImport(directory: directory, library: out library, name: name, path: out path, reason: out reason);
     /// <inheritdoc />
     public bool ModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) =>
-        WorldDocumentEmitter.ReadModuleExports(name, required, span, scope);
+        WorldDocumentEmitter.ReadModuleExports(name: name, required: required, scope: scope, span: span);
     /// <inheritdoc />
     /// <remarks>The camera-program ops and rewindGroup take positional arguments; everything else is written by name and falls
     /// through to the generic <c>arg&lt;n&gt;</c> spelling.</remarks>

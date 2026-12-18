@@ -15,6 +15,7 @@ public static partial class DocumentLowering {
     // (a function's body, a binding's own expression) maps nothing under that member.
     internal static DocumentAnnotation<ValueLocation>.Holding ClearValueLocation(DocumentScope scope) =>
         (HasValueLocation(scope: scope) ? ValueLocationAnnotation.Hold(scope: scope, value: null) : default);
+
     private static string? ValueChild(DocumentScope scope, string member) =>
         ((ValueLocationAnnotation.Read(scope: scope) is { } location)
             ? Puck.Assets.Documents.DocumentJsonPointer.Child(name: member, pointer: location.Pointer)

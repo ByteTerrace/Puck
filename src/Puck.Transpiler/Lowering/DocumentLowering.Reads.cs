@@ -13,8 +13,9 @@ namespace Puck.Transpiler.Lowering;
 // binding is refused rather than read as its own text.
 public static partial class DocumentLowering {
     private readonly record struct ReadReceiver(string? Spelling = null, ExpressionNode? Expression = null) {
-        public override string ToString() => Spelling ?? ExpressionDescription.Quote(expression: Expression!);
+        public override string ToString() => (Spelling ?? ExpressionDescription.Quote(expression: Expression!));
     }
+
     /// <summary>Evaluates a read that may find nothing, as the left side of <c>??</c> does: an absent member or an
     /// out-of-range element anywhere along the read's chain is <see langword="null"/> rather than a refusal.</summary>
     /// <param name="expression">The read: a dotted name, a member access or an index; any other expression is
@@ -48,18 +49,19 @@ public static partial class DocumentLowering {
 
         return (IsRefusedRead(value: found) ? found! : DocumentPrimitive.Create(value: ((found is null) ? 1L : 0L)));
     }
+
     // Whether an expression is a read the door walks: a dotted name, a member access or an index.
     private static bool IsReadShape(ExpressionNode expression, DocumentScope scope) => (expression switch {
-        IdentifierExpressionNode ident => QualifiedName.HasMember(text: ident.Name) && !scope.Locals.ContainsKey(key: ident.Name),
+        IdentifierExpressionNode ident => (QualifiedName.HasMember(text: ident.Name) && !scope.Locals.ContainsKey(key: ident.Name)),
         MemberAccessExpressionNode or IndexExpressionNode => true,
         _ => false,
     });
     private static DocumentValue? EvaluateRead(ExpressionNode expr, DocumentScope scope, string? fieldKey, bool optional, DocumentKeptEvaluations.Selection? selection = null) {
         if ((selection is not null) || !DocumentKeptEvaluations.Recording) {
-            return ReadCore(expr: expr, scope: scope, fieldKey: fieldKey, optional: optional, selection: selection);
+            return ReadCore(expr: expr, fieldKey: fieldKey, optional: optional, scope: scope, selection: selection);
         }
         selection = new DocumentKeptEvaluations.Selection();
-        return selection.Result = ReadCore(expr: expr, scope: scope, fieldKey: fieldKey, optional: optional, selection: selection);
+        return selection.Result = ReadCore(expr: expr, fieldKey: fieldKey, optional: optional, scope: scope, selection: selection);
     }
     private static DocumentValue? ReadCore(ExpressionNode expr, DocumentScope scope, string? fieldKey, bool optional, DocumentKeptEvaluations.Selection? selection) {
         switch (expr) {
@@ -111,7 +113,7 @@ public static partial class DocumentLowering {
         ? EvaluateRead(expr: expression, fieldKey: fieldKey, optional: true, scope: scope, selection: selection)
         : Evaluate(expr: expression, fieldKey: fieldKey, scope: scope, selection: selection));
     // Whether a bare name stands for a value: a binding, or one of the language's words.
-    private static bool NamesValue(string name, DocumentScope scope, DocumentKeptEvaluations.Selection? selection) => ((name is "null" or "true" or "false" or "auto") || scope.TryEvaluateBinding(fieldKey: null, name: name, value: out _, selection: selection) ||
+    private static bool NamesValue(string name, DocumentScope scope, DocumentKeptEvaluations.Selection? selection) => ((name is "null" or "true" or "false" or "auto") || scope.TryEvaluateBinding(fieldKey: null, name: name, selection: selection, value: out _) ||
         scope.TryGetRefusedBinding(name: name, refusal: out _));
     // A read through a name an import that failed may have declared is the import's refusal, already reported.
     private static DocumentPrimitive RefuseUnbound(string head, string read, DocumentScope scope, SourceSpan span) => (scope.Diagnostics.MayComeFromFailedImport(name: read)
@@ -125,7 +127,6 @@ public static partial class DocumentLowering {
             scope: scope,
             span: span
         ));
-
     // The one step of every read: the member or element `key` names in `target`. An object is read by a member name,
     // or by the spelling of a number (KeyText, the key groupBy writes for one); an array by a whole index or a
     // component name (`.x` is `[0]`); a string by the index of one of its characters.
@@ -174,7 +175,8 @@ public static partial class DocumentLowering {
             case DocumentArray items: {
                     long ordinal;
 
-                    var letter = member ?? DocumentValue.TextOf(value: key);
+                    var letter = (member ?? DocumentValue.TextOf(value: key));
+
                     if (letter is not null) {
                         if (!TryComponentIndex(index: out var at, member: letter)) {
                             return Refuse(
@@ -212,7 +214,7 @@ public static partial class DocumentLowering {
                             code: PuckDiagnosticCodes.IndexRefused,
                             message: DiagnosticText.Compose(
                                 fix: ((items.Count > 0)
-                                    ? $"Read a component it holds, from '.x' to '.{ComponentNames[Math.Min(val1: items.Count, val2: ComponentNames.Length) - 1]}'"
+                                    ? $"Read a component it holds, from '.x' to '.{ComponentNames[(Math.Min(val1: items.Count, val2: ComponentNames.Length) - 1)]}'"
                                     : "An empty array has no component; guard the read before reading one"),
                                 problem: $"'{receiver}.{written}' reads element {ordinal.ToString(provider: CultureInfo.InvariantCulture)}, and '{receiver}' holds {items.Count.ToString(provider: CultureInfo.InvariantCulture)} elements"
                             ),

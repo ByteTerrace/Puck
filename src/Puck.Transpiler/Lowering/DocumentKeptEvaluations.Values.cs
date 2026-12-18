@@ -20,7 +20,8 @@ public sealed partial class DocumentKeptEvaluations {
         public long Weight {
             get {
                 var weight = Encoding.Weight;
-                foreach (var mark in Marks) { weight += 32L + (56L * (mark.Origins?.Length ?? 0)); }
+
+                foreach (var mark in Marks) { weight += (32L + (56L * (mark.Origins?.Length ?? 0))); }
                 return weight;
             }
         }
@@ -42,18 +43,22 @@ public sealed partial class DocumentKeptEvaluations {
         private JsonNode? MaterializeNode(DocumentScope scope) {
             var value = Encoding.Decode();
             var marks = Marks;
+
             if (marks.Length == 0) { return value; }
             var nodeIndex = 0;
             var markIndex = 0;
+
             Apply(node: value);
             return value;
 
             void Apply(JsonNode? node) {
                 if ((markIndex < marks.Length) && (marks[markIndex].Index == nodeIndex)) {
                     var mark = marks[markIndex++];
+
                     if ((mark.Origins is { } origins) && (node is JsonObject originObject)) {
                         var owners = DocumentLowering.MemberOrigins(scope: scope);
-                        if (Proving) { NoteProofInsertion(table: owners, key: originObject); }
+
+                        if (Proving) { NoteProofInsertion(key: originObject, table: owners); }
                         owners[originObject] = new(collection: origins, comparer: StringComparer.Ordinal);
                     }
                 }
@@ -76,32 +81,33 @@ public sealed partial class DocumentKeptEvaluations {
             foreach (var mark in Marks) {
                 writer.Write(value: mark.Index);
                 WriteOptionalText(writer: writer, text: mark.WrittenBeside);
-                writer.Write(value: mark.Origins is not null);
+                writer.Write(value: (mark.Origins is not null));
                 if (mark.Origins is not { } origins) { continue; }
                 writer.Write(value: origins.Length);
                 foreach (var (name, (path, span)) in origins) {
                     writer.Write(value: name);
-                    WriteOptionalText(writer: writer, text: path);
+                    WriteOptionalText(text: path, writer: writer);
                     span.Write(writer: writer);
                 }
             }
         }
-
         public static KeptValue Read(BinaryReader reader) {
             var node = reader.ReadBoolean();
             var value = EncodedValue.Read(reader: reader);
             var marks = new Mark[ReadCount(reader: reader)];
-            for (var index = 0; index < marks.Length; index++) {
+
+            for (var index = 0; (index < marks.Length); index++) {
                 var at = reader.ReadInt32();
                 var beside = ReadOptionalText(reader: reader);
                 KeyValuePair<string, (string?, SourceSpan)>[]? origins = null;
+
                 if (reader.ReadBoolean()) {
                     origins = new KeyValuePair<string, (string?, SourceSpan)>[ReadCount(reader: reader)];
-                    for (var origin = 0; origin < origins.Length; origin++) {
-                        origins[origin] = new(reader.ReadString(), (ReadOptionalText(reader: reader), SourceSpan.Read(reader: reader)));
+                    for (var origin = 0; (origin < origins.Length); origin++) {
+                        origins[origin] = new(key: reader.ReadString(), value: (ReadOptionalText(reader: reader), SourceSpan.Read(reader: reader)));
                     }
                 }
-                marks[index] = new Mark(Index: at, WrittenBeside: beside, Origins: origins);
+                marks[index] = new Mark(Index: at, Origins: origins, WrittenBeside: beside);
             }
             return new KeptValue(Encoding: value, Marks: marks, Node: node);
         }
@@ -110,11 +116,16 @@ public sealed partial class DocumentKeptEvaluations {
     // Keeps a result: a value an evaluation made, with the directories its strings were written beside, or the JSON an
     // expansion wrote, with the sources its objects' members came from. Null when it holds what no record can carry
     // (a refusal's placeholder, an unsupported scalar, or an origin target the expansion has not finished).
-    private static KeptValue? KeepValue(DocumentScope scope, object? value, bool captureOrigins, Recorder? frame = null) => (value is JsonNode node)
-        ? KeepNode(scope: scope, value: node, captureOrigins: captureOrigins, frame: frame)
-        : KeepDocumentValue(scope: scope, value: (DocumentValue?)value);
+    private static KeptValue? KeepValue(DocumentScope scope, object? value, bool captureOrigins, Recorder? frame = null) => ((value is JsonNode node)
+        ? KeepNode(captureOrigins: captureOrigins, frame: frame, scope: scope, value: node)
+        : KeepDocumentValue(scope: scope, value: ((DocumentValue?)value)));
+
+    // The most work a kept value may expand to: a value its record would write out larger than a record holds is
+    // evaluated again rather than kept, refused here by its charge before anything is written.
+    private const long MaxKeptValueWork = (4L << 20);
 
     private static KeptValue? KeepDocumentValue(DocumentScope scope, DocumentValue? value) {
+        if ((value?.Work ?? 0L) > MaxKeptValueWork) { return null; }
         List<Mark>? marks = null;
         var scalars = (ScalarScratch ??= []);
         var texts = (TextScratch ??= []);
@@ -126,14 +137,14 @@ public sealed partial class DocumentKeptEvaluations {
         try {
             Collect(value: value);
             if (refused) { return null; }
-            return new KeptValue(Encoding: EncodedValue.Encode(value: value, scalars: scalars, texts: texts), Marks: (marks is null ? [] : [.. marks]), Node: false);
+            return new KeptValue(Encoding: EncodedValue.Encode(scalars: scalars, texts: texts, value: value), Marks: ((marks is null) ? [] : [.. marks]), Node: false);
         } finally {
             texts.Clear();
         }
 
         void Collect(DocumentValue? value) {
             if (scope.Budget.TryGetWrittenBeside(directory: out var directory, value: value)) {
-                (marks ??= []).Add(item: new Mark(Index: nodes, WrittenBeside: directory, Origins: null));
+                (marks ??= []).Add(item: new Mark(Index: nodes, Origins: null, WrittenBeside: directory));
             }
             refused |= DocumentLowering.IsRefusedRead(value: value);
             nodes++;
@@ -148,7 +159,7 @@ public sealed partial class DocumentKeptEvaluations {
                     }
                     break;
                 case DocumentPrimitive scalar:
-                    var kind = ScalarOf(scalar: scalar.Json);
+                    var kind = ScalarOf(primitive: scalar);
                     refused |= (kind == ScalarKind.Unsupported);
                     if (kind == ScalarKind.Text) { texts.Add(item: scalar.GetValue<string>()); }
                     scalars.Add(item: kind);
@@ -156,7 +167,6 @@ public sealed partial class DocumentKeptEvaluations {
             }
         }
     }
-
     private static KeptValue? KeepNode(DocumentScope scope, JsonNode? value, bool captureOrigins, Recorder? frame) {
         List<Mark>? marks = null;
         var scalars = (ScalarScratch ??= []);
@@ -172,17 +182,18 @@ public sealed partial class DocumentKeptEvaluations {
             // A refusal's placeholder would serve as a plain value after a copy.
             if (refused || (frame?.OriginTargets.Count > 0)) { return null; }
             return new KeptValue(Encoding: EncodedValue.Encode(node: value, scalars: scalars, texts: texts),
-                Marks: (marks is null ? [] : [.. marks]), Node: true);
+                Marks: ((marks is null) ? [] : [.. marks]), Node: true);
         } finally {
             texts.Clear();
         }
 
         void Collect(JsonNode? node) {
             var members = ((node is JsonObject originObject) ? origins?.GetValueOrDefault(key: originObject) : null);
+
             if (node is JsonObject owned) { frame?.OriginTargets.Remove(item: owned); }
 
             if (members is not null) {
-                (marks ??= []).Add(item: new Mark(Index: nodes, WrittenBeside: null, Origins: [.. members]));
+                (marks ??= []).Add(item: new Mark(Index: nodes, Origins: [.. members], WrittenBeside: null));
             }
             refused |= DocumentLowering.IsRefusedRead(value: node);
             nodes++;
@@ -210,10 +221,28 @@ public sealed partial class DocumentKeptEvaluations {
     // inspect and the distinction between native and JsonElement-backed values.
     private enum ScalarKind : byte { Text, Boolean, Int64, Int32, Double, Decimal, Single, UInt32, UInt64, Int16, UInt16, Byte, SByte, Element, Unsupported }
 
+    // A primitive's scalar kind, read from the type it was made with rather than by probing (and boxing) its value.
+    private static ScalarKind ScalarOf(DocumentPrimitive primitive) => primitive.Held switch {
+        TypeCode.Object => ScalarKind.Element,
+        TypeCode.String => ScalarKind.Text,
+        TypeCode.Int64 => ScalarKind.Int64,
+        TypeCode.Double => ScalarKind.Double,
+        TypeCode.Decimal => ScalarKind.Decimal,
+        TypeCode.Boolean => ScalarKind.Boolean,
+        TypeCode.Int32 => ScalarKind.Int32,
+        TypeCode.Single => ScalarKind.Single,
+        TypeCode.UInt32 => ScalarKind.UInt32,
+        TypeCode.UInt64 => ScalarKind.UInt64,
+        TypeCode.Int16 => ScalarKind.Int16,
+        TypeCode.UInt16 => ScalarKind.UInt16,
+        TypeCode.Byte => ScalarKind.Byte,
+        TypeCode.SByte => ScalarKind.SByte,
+        _ => ScalarKind.Unsupported,
+    };
     private static ScalarKind ScalarOf(JsonValue scalar) {
         if (scalar.TryGetValue<JsonElement>(value: out var element)) {
-            return (element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
-                ? ScalarKind.Element : ScalarKind.Unsupported;
+            return ((element.ValueKind is JsonValueKind.String or JsonValueKind.Number or JsonValueKind.True or JsonValueKind.False)
+                ? ScalarKind.Element : ScalarKind.Unsupported);
         }
         if (scalar.TryGetValue<string>(value: out _)) { return ScalarKind.Text; }
         if (scalar.TryGetValue<long>(value: out _)) { return ScalarKind.Int64; }
@@ -234,53 +263,51 @@ public sealed partial class DocumentKeptEvaluations {
     private readonly struct EncodedValue(byte[]? json, ScalarKind[]? scalars, string[]? texts) {
         public long Weight {
             get {
-                var weight = (json?.Length ?? 0) + (scalars?.Length ?? 0) + (8L * (texts?.Length ?? 0));
-                foreach (var text in texts ?? []) { weight += 2L * text.Length; }
+                var weight = (((json?.Length ?? 0) + (scalars?.Length ?? 0)) + (8L * (texts?.Length ?? 0)));
+
+                foreach (var text in (texts ?? [])) { weight += (2L * text.Length); }
                 return weight;
             }
         }
 
         public void Write(BinaryWriter writer) {
-            writer.Write(value: json is not null);
+            writer.Write(value: (json is not null));
             if (json is null) { return; }
             writer.Write(value: json.Length);
             writer.Write(buffer: json);
-            writer.Write(value: scalars?.Length ?? 0);
+            writer.Write(value: (scalars?.Length ?? 0));
             writer.Write(buffer: MemoryMarshal.AsBytes(span: scalars.AsSpan()));
-            writer.Write(value: texts?.Length ?? 0);
-            foreach (var text in texts ?? []) { writer.Write(value: text); }
+            writer.Write(value: (texts?.Length ?? 0));
+            foreach (var text in (texts ?? [])) { writer.Write(value: text); }
         }
-
         public static EncodedValue Read(BinaryReader reader) {
             if (!reader.ReadBoolean()) { return default; }
             var json = reader.ReadBytes(count: ReadCount(reader: reader));
             var scalars = new ScalarKind[ReadCount(reader: reader)];
 
             reader.BaseStream.ReadExactly(buffer: MemoryMarshal.AsBytes(span: scalars.AsSpan()));
-            return new EncodedValue(json: json, scalars: (scalars.Length == 0 ? null : scalars), texts: ReadTexts(reader: reader));
+            return new EncodedValue(json: json, scalars: ((scalars.Length == 0) ? null : scalars), texts: ReadTexts(reader: reader));
         }
-
         public void AppendTo(XxHash128 hash) {
             AppendCount(count: (json?.Length ?? -1), hash: hash);
             hash.Append(source: json.AsSpan());
             AppendCount(count: (scalars?.Length ?? -1), hash: hash);
             hash.Append(source: MemoryMarshal.AsBytes(span: scalars.AsSpan()));
             AppendCount(count: (texts?.Length ?? 0), hash: hash);
-            foreach (var text in texts ?? []) { DocumentCatalogDigests.AppendText(text: text, hash: hash); }
+            foreach (var text in (texts ?? [])) { DocumentCatalogDigests.AppendText(hash: hash, text: text); }
         }
-
         public static EncodedValue Encode(JsonNode? node, List<ScalarKind> scalars, List<string> texts) {
             if (node is null) { return default; }
             var bytes = CanonicalJsonDocument.Write(options: default, newline: false, state: node, write: static (writer, node) => node.WriteTo(writer: writer));
-            return new EncodedValue(json: bytes, scalars: (scalars.Count == 0 ? null : scalars.ToArray()), texts: (texts.Count == 0 ? null : texts.ToArray()));
-        }
 
+            return new EncodedValue(json: bytes, scalars: ((scalars.Count == 0) ? null : scalars.ToArray()), texts: ((texts.Count == 0) ? null : texts.ToArray()));
+        }
         public static EncodedValue Encode(DocumentValue? value, List<ScalarKind> scalars, List<string> texts) {
             if (value is null) { return default; }
             var bytes = CanonicalJsonDocument.Write(options: default, newline: false, state: value, write: static (writer, value) => value.WriteTo(writer: writer));
-            return new EncodedValue(json: bytes, scalars: (scalars.Count == 0 ? null : scalars.ToArray()), texts: (texts.Count == 0 ? null : texts.ToArray()));
-        }
 
+            return new EncodedValue(json: bytes, scalars: ((scalars.Count == 0) ? null : scalars.ToArray()), texts: ((texts.Count == 0) ? null : texts.ToArray()));
+        }
         // Decodes a value, telling `made` of each string it makes with the string's position in the value's pre-order.
         public DocumentValue? DecodeValue(Action<int, DocumentPrimitive> made) {
             if (json is null) { return null; }
@@ -325,7 +352,7 @@ public sealed partial class DocumentKeptEvaluations {
                         made(arg1: at, arg2: decoded);
                         return decoded;
                     }
-                    return DocumentPrimitive.Of(value: (JsonValue)DecodeScalar(reader: ref reader, scalar: ref scalar, text: ref text)!);
+                    return DocumentPrimitive.Of(value: ((JsonValue)DecodeScalar(reader: ref reader, scalar: ref scalar, text: ref text)!));
             }
         }
 
@@ -364,7 +391,6 @@ public sealed partial class DocumentKeptEvaluations {
                     return DecodeScalar(reader: ref reader, scalar: ref scalar, text: ref text);
             }
         }
-
         private JsonNode? DecodeScalar(ref Utf8JsonReader reader, ref int scalar, ref int text) => scalars![scalar++] switch {
             ScalarKind.Text => JsonValue.Create(value: texts![text++]),
             ScalarKind.Boolean => JsonValue.Create(value: reader.GetBoolean()),
@@ -379,7 +405,7 @@ public sealed partial class DocumentKeptEvaluations {
             ScalarKind.UInt16 => JsonValue.Create(value: reader.GetUInt16()),
             ScalarKind.Byte => JsonValue.Create(value: reader.GetByte()),
             ScalarKind.SByte => JsonValue.Create(value: reader.GetSByte()),
-            ScalarKind.Element => JsonNode.Parse(utf8Json: json.AsSpan(start: (int)reader.TokenStartIndex, length: (int)(reader.BytesConsumed - reader.TokenStartIndex))),
+            ScalarKind.Element => JsonNode.Parse(utf8Json: json.AsSpan(start: ((int)reader.TokenStartIndex), length: ((int)(reader.BytesConsumed - reader.TokenStartIndex)))),
             _ => throw new InvalidOperationException(message: "The kept value contains an unsupported scalar kind."),
         };
     }

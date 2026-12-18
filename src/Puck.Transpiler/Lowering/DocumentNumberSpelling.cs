@@ -31,7 +31,7 @@ public static class DocumentNumberSpelling {
         // At the operands' greater scale, the remainder's coefficient fits: its magnitude is bounded by both
         // operands, including the one already stored at that scale.
         if (operation == ExpressionOp.Remainder) {
-            result = left % right;
+            result = (left % right);
             return true;
         }
 
@@ -109,15 +109,15 @@ public static class DocumentNumberSpelling {
             return JsonValue.Create(value: spelled);
         }
 
-        var negative = shortest[0] == '-';
+        var negative = (shortest[0] == '-');
         var mantissa = shortest[(negative ? 1 : 0)..exponentAt];
         var point = mantissa.IndexOf(value: '.');
-        var digits = mantissa.Replace(oldValue: ".", newValue: "", comparisonType: StringComparison.Ordinal);
-        var position = (point < 0 ? mantissa.Length : point) + int.Parse(shortest.AsSpan(exponentAt + 1), CultureInfo.InvariantCulture);
-        var plain = position <= 0
-            ? "0." + new string(c: '0', count: -position) + digits
-            : position >= digits.Length ? digits.PadRight(totalWidth: position, paddingChar: '0') : digits.Insert(startIndex: position, value: ".");
+        var digits = mantissa.Replace(comparisonType: StringComparison.Ordinal, newValue: "", oldValue: ".");
+        var position = (((point < 0) ? mantissa.Length : point) + int.Parse(s: shortest.AsSpan(start: (exponentAt + 1)), provider: CultureInfo.InvariantCulture));
+        var plain = ((position <= 0)
+            ? (("0." + new string(c: '0', count: -position)) + digits)
+            : ((position >= digits.Length) ? digits.PadRight(paddingChar: '0', totalWidth: position) : digits.Insert(startIndex: position, value: ".")));
 
-        return JsonNode.Parse(json: negative ? "-" + plain : plain);
+        return JsonNode.Parse(json: (negative ? ("-" + plain) : plain));
     }
 }

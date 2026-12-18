@@ -30,6 +30,7 @@ public static partial class DocumentLowering {
             value: out _
         )
     );
+
     // A new placeholder for a refusal already reported where it was read (IsRefusedRead).
     internal static DocumentPrimitive RefusedRead() {
         var placeholder = DocumentPrimitive.Create(value: 0L);
@@ -44,8 +45,10 @@ public static partial class DocumentLowering {
         scope.Diagnostics.ReportError(code: code, message: message, span: span);
         return RefusedRead();
     }
+
     // The first of the values that is a refusal's placeholder, which a step over them answers as it stands.
     private static DocumentValue? FirstRefused(DocumentValue? first, DocumentValue? second) => (IsRefusedRead(value: first) ? first : (IsRefusedRead(value: second) ? second : null));
+
     /// <summary>Evaluates an expression to its value: a binding's own value, or one element of a held array, shared
     /// rather than copied.</summary>
     /// <param name="expr">The expression.</param>
@@ -115,15 +118,18 @@ public static partial class DocumentLowering {
         string.Equals(a: EvaluatedField, b: fieldKey, comparisonType: StringComparison.Ordinal) &&
         (EvaluatedDestination == ((fieldKey is null) ? null : ActiveDestination))
     );
+
     // The field being evaluated on this thread and the active destination (which a binding read is memoized under), for a
     // kept evaluation's record of a read, and the scope that reads again as it was read.
     internal static (bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) FieldState => (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
+
     internal static FieldStateScope InFieldState((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) state) {
         var outer = (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination);
 
         (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = state;
         return new FieldStateScope(outer: outer);
     }
+
     internal readonly struct FieldStateScope((bool Evaluating, string? Field, FieldUnit? Destination, FieldUnit? Active) outer) : IDisposable {
         public void Dispose() => (EvaluatingField, EvaluatedField, EvaluatedDestination, ActiveDestination) = outer;
     }
@@ -143,6 +149,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(scope);
 
         var currentDestination = ((fieldKey is null) ? null : ActiveDestination);
+
         var (outerInField, outerField, outerDestination) = (EvaluatingField, EvaluatedField, EvaluatedDestination);
 
         if (!outerInField || !string.Equals(a: outerField, b: fieldKey, comparisonType: StringComparison.Ordinal) || (outerDestination != currentDestination)) {
@@ -202,6 +209,7 @@ public static partial class DocumentLowering {
 
                     // A memo read reaches the same height as evaluating the argument at this position.
                     var previous = argument.Value;
+
                     if ((previous.Height.Bindings == 0) || !scope.Budget.ReadHeight(height: previous.Height)) {
                         using (var detached = scope.Budget.Detach(name: argument.Name, span: argument.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: argument.ByNeed, budget: scope.Budget)) {
@@ -211,9 +219,10 @@ public static partial class DocumentLowering {
                                 scope: argument.Scope,
                                 state: argument
                             ), scope: argument.Scope);
+
                             if (DocumentKeptEvaluations.Proving) {
                                 DocumentKeptEvaluations.NoteProofMutation(owner: argument, previous: previous,
-                                    restore: static (owner, _, prior, _) => ((LazyArgument)owner).Value = (DocumentBindingValue)prior!);
+                                    restore: static (owner, _, prior, _) => ((LazyArgument)owner).Value = ((DocumentBindingValue)prior!));
                             }
                             argument.Value = new(Node: node, Height: detached.Height);
                         }
@@ -235,7 +244,7 @@ public static partial class DocumentLowering {
             case LazyLet let: {
                     var announced = DocumentKeptEvaluations.TakeAnnounced(binding: let.ByNeed);
 
-                    if (!let.Values.TryGetValue(key: fieldKey ?? "", value: out var value) || !scope.Budget.ReadHeight(height: value.Height)) {
+                    if (!let.Values.TryGetValue(key: (fieldKey ?? ""), value: out var value) || !scope.Budget.ReadHeight(height: value.Height)) {
                         using (var detached = scope.Budget.Detach(name: let.Name, span: let.Span))
                         using (DocumentKeptEvaluations.ByNeed(binding: let.ByNeed, budget: scope.Budget)) {
                             var node = EvaluateValue(expr: let.Source, fieldKey: fieldKey, scope: let.Scope);
@@ -243,7 +252,7 @@ public static partial class DocumentLowering {
                             value = new(Node: node, Height: detached.Height);
                         }
                         if (DocumentKeptEvaluations.Proving) { DocumentKeptEvaluations.NoteProofAssignment(table: let.Values, key: (fieldKey ?? "")); }
-                        let.Values[fieldKey ?? ""] = value;
+                        let.Values[(fieldKey ?? "")] = value;
                     }
                     if (!announced && DocumentKeptEvaluations.Recording) { DocumentKeptEvaluations.ReadAtDoor(binding: let.ByNeed); }
                     return value.Node;
@@ -345,7 +354,7 @@ public static partial class DocumentLowering {
                 // naming the step that has none; a binding that reads it holds the same fault.
                 if (noValue is not null) {
                     var related = (noValue.Related ?? new DiagnosticRelated(Message: noValue.Message, SourcePath: noValue.SourcePath, Span: noValue.Span));
-                    var refusal = new DocumentEvaluationException($"'{ident.Name}' is read as a number here, and its arithmetic has no value.", ident.Span, PuckDiagnosticCodes.InvalidValue) {
+                    var refusal = new DocumentEvaluationException(message: $"'{ident.Name}' is read as a number here, and its arithmetic has no value.", span: ident.Span, code: PuckDiagnosticCodes.InvalidValue) {
                         NoValue = true,
                         Related = related,
                     };
@@ -552,7 +561,7 @@ public static partial class DocumentLowering {
                 }
 
             // An absence test answers whether its read finds anything, as the left side of `??` does.
-            case CallExpressionNode absence when IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: (absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null), name: absence.Name):
+            case CallExpressionNode absence when IsAbsenceTest(arguments: absence.Arguments.Count, firstNamed: ((absence.Arguments.Count > 0) && (absence.Arguments[0].Name is not null)), name: absence.Name):
                 return EvaluateAbsence(read: absence.Arguments[0].Value, scope: scope);
 
             case FunctionExpressionNode function:
@@ -737,8 +746,9 @@ public static partial class DocumentLowering {
                 Related = new DiagnosticRelated(Message: $"'{property.Name}' was first written here.", SourcePath: scope.SourcePath, Span: earlier.Span),
             });
         }
-        return ((IReadOnlyList<PropertyNode>?)kept ?? record.Properties);
+        return (((IReadOnlyList<PropertyNode>?)kept) ?? record.Properties);
     }
+
     /// <summary>Gets the annotation holding the position the value being lowered fills (<see cref="MemberContext"/>),
     /// the position a kept evaluation's key is made at. A scope that lowers with annotations of its own, as a module
     /// instance does, shares it from where it stands (<see cref="DocumentAnnotations.Share"/>).</summary>
@@ -932,11 +942,12 @@ public static partial class DocumentLowering {
             callee: callee,
             caller: scope,
             evaluate: () => ((callee.Expanding is { } atBinding)
-                ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead()), scope: scope)
-                : InlineCall(call, callee, scope, () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), RefusedRead())),
+                ? ExpandAsBound(atBinding: atBinding, expand: () => InlineCall(call: call, callee: callee, scope: scope, lower: () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), refused: RefusedRead()), scope: scope)
+                : InlineCall(call: call, callee: callee, scope: scope, lower: () => EvaluateValue(expr: callee.Body, fieldKey: fieldKey, scope: body), refused: RefusedRead())),
             fieldKey: fieldKey
         );
     }
+
     // Whether `function` is being expanded where `scope` reads (ExpandFunction): a call of it there would recur.
     internal static bool IsExpanding(DocumentScope scope, SyntaxNode function) =>
         ((CallingFunctions.Read(scope: scope) is { } calling) && calling.Contains(item: function));
@@ -1083,7 +1094,7 @@ public static partial class DocumentLowering {
         head = null;
 
         return (
-            path is { IsQualified: true, Head.Length: > 0 } &&
+            (path is { IsQualified: true, Head.Length: > 0 }) &&
             scope.TryEvaluateBinding(fieldKey: null, name: path.Head, value: out head) &&
             ((head is DocumentObject) || ((head is DocumentArray) && TryComponentIndex(member: path.Segments[1], index: out _)))
         );
@@ -1269,7 +1280,7 @@ public static partial class DocumentLowering {
             var left = IsTruthy(node: leftNode);
 
             if (ShortCircuits(left: left, symbol: bin.Operator)) { return DocumentPrimitive.Create(value: (left ? 1L : 0L)); }
-            var right = EvaluateValue(bin.Right, scope, fieldKey);
+            var right = EvaluateValue(expr: bin.Right, scope: scope, fieldKey: fieldKey);
 
             return (IsRefusedRead(value: right) ? right : DocumentPrimitive.Create(value: (IsTruthy(node: right) ? 1L : 0L)));
         }
@@ -1475,17 +1486,17 @@ public static partial class DocumentLowering {
             number: out var rNum
         )
         ) {
-            var joiningText = row.Operation == ExpressionOp.Add &&
-                leftNode is DocumentPrimitive leftText && leftText.TryGetValue<string>(value: out _) &&
-                rightNode is DocumentPrimitive rightText && rightText.TryGetValue<string>(value: out _);
+            var joiningText = ((row.Operation == ExpressionOp.Add) &&
+                (leftNode is DocumentPrimitive leftText) && leftText.TryGetValue<string>(value: out _) &&
+                (rightNode is DocumentPrimitive rightText) && rightText.TryGetValue<string>(value: out _));
 
             return Refuse(
                 scope: scope,
                 code: PuckDiagnosticCodes.InvalidValue,
                 message: DiagnosticText.Compose(
-                    fix: joiningText
+                    fix: (joiningText
                         ? "Join strings with interpolation, such as $\"{a}{b}\""
-                        : "Use numbers the compiler can compute: literals, 'let' constants and compile-time function results",
+                        : "Use numbers the compiler can compute: literals, 'let' constants and compile-time function results"),
                     problem: $"'{bin.Operator}' needs numbers known at compile time, and an operand is not one"
                 ),
                 span: bin.Span
@@ -1524,7 +1535,7 @@ public static partial class DocumentLowering {
             );
 
             if (DocumentScope.HoldsNoValue) {
-                throw new DocumentEvaluationException(message, bin.Span, PuckDiagnosticCodes.InvalidValue) { NoValue = true };
+                throw new DocumentEvaluationException(message: message, span: bin.Span, code: PuckDiagnosticCodes.InvalidValue) { NoValue = true };
             }
             return Refuse(code: PuckDiagnosticCodes.InvalidValue, message: message, scope: scope, span: bin.Span);
         }
@@ -1548,9 +1559,9 @@ public static partial class DocumentLowering {
                 value: out var whole
             )) {
                 throw new DocumentEvaluationException(
-                    "Integer arithmetic exceeds the signed 64-bit range.",
-                    bin.Span,
-                    PuckDiagnosticCodes.InvalidValue
+                    message: "Integer arithmetic exceeds the signed 64-bit range.",
+                    span: bin.Span,
+                    code: PuckDiagnosticCodes.InvalidValue
                 ) { NoValue = true };
             }
 
@@ -1595,6 +1606,7 @@ public static partial class DocumentLowering {
             span: bin.Span
         );
     }
+
     /// <summary>Maps a vector component name (<c>x</c>, <c>y</c>, <c>z</c>, <c>w</c>) to its zero-based index, so
     /// documents, shade programs and operands all read <c>t.x</c> through the same index path as <c>t[0]</c>.</summary>
     /// <param name="member">The member name.</param>
@@ -1605,15 +1617,17 @@ public static partial class DocumentLowering {
 
         return (index >= 0);
     }
+
     // The component names in index order: `.x` reads element 0.
     private const string ComponentNames = "xyzw";
+
     // The operand is lowered under the SAME fieldKey, so a unit inside it converts against the field the sign is
     // written for; the sign is then applied to the converted number.
     private static DocumentValue? EvaluateUnary(UnaryExpressionNode un, DocumentScope scope, string? fieldKey) =>
-        ApplyUnary(operand: EvaluateValue(un.Operand, scope, fieldKey), @operator: un.Operator, scope: scope, span: un.Span);
+        ApplyUnary(operand: EvaluateValue(expr: un.Operand, scope: scope, fieldKey: fieldKey), @operator: un.Operator, scope: scope, span: un.Span);
     // A run of one prefix operator applies it once per writing, innermost first, over its operand evaluated once.
     private static DocumentValue? EvaluatePrefixes(PrefixChainExpressionNode prefixes, DocumentScope scope, string? fieldKey) {
-        var value = EvaluateValue(prefixes.Operand, scope, fieldKey);
+        var value = EvaluateValue(expr: prefixes.Operand, scope: scope, fieldKey: fieldKey);
 
         for (var index = 0; (index < prefixes.Count); index++) {
             value = ApplyUnary(operand: value, @operator: prefixes.Operator, scope: scope, span: prefixes.Span);
@@ -1636,7 +1650,7 @@ public static partial class DocumentLowering {
                     value = DocumentPrimitive.Create(value: (truth ? 1L : 0L));
                     continue;
                 }
-                var right = EvaluateValue(expr: chain.Operands[index + 1], scope: scope, fieldKey: fieldKey);
+                var right = EvaluateValue(expr: chain.Operands[(index + 1)], scope: scope, fieldKey: fieldKey);
 
                 value = (IsRefusedRead(value: right) ? right : DocumentPrimitive.Create(value: (IsTruthy(node: right) ? 1L : 0L)));
                 continue;
@@ -1644,7 +1658,7 @@ public static partial class DocumentLowering {
             value = ApplyBinary(
                 bin: chain.Link(index: index, left: chain.Operands[index]),
                 leftNode: value,
-                rightNode: EvaluateValue(expr: chain.Operands[index + 1], scope: scope, fieldKey: fieldKey),
+                rightNode: EvaluateValue(expr: chain.Operands[(index + 1)], scope: scope, fieldKey: fieldKey),
                 scope: scope
             );
         }
@@ -1661,7 +1675,7 @@ public static partial class DocumentLowering {
             var signed = new DocumentArrayBuilder();
 
             foreach (var element in elements) {
-                signed.Add(item: ApplyUnary(operand: element, @operator: @operator, span: span, scope: scope));
+                signed.Add(item: ApplyUnary(operand: element, @operator: @operator, scope: scope, span: span));
             }
             return signed.ToValue();
         }
@@ -1702,12 +1716,12 @@ public static partial class DocumentLowering {
                 (integer == long.MinValue)
             ) {
                 throw new DocumentEvaluationException(
-                    "Integer negation exceeds the signed 64-bit range.",
-                    span,
-                    PuckDiagnosticCodes.InvalidValue
+                    code: PuckDiagnosticCodes.InvalidValue,
+                    message: "Integer negation exceeds the signed 64-bit range.",
+                    span: span
                 );
             }
-            return DocumentPrimitive.Create(((@operator == "-")
+            return DocumentPrimitive.Create(value: ((@operator == "-")
                 ? -integer
                 : integer));
         }
@@ -1735,10 +1749,10 @@ public static partial class DocumentLowering {
         }
 
         return NumberNode(
+            span: span,
             value: ((@operator == "-")
             ? -number
-            : number),
-            span: span
+            : number)
         );
     }
 
@@ -1823,9 +1837,9 @@ public static partial class DocumentLowering {
 
         if (!double.IsFinite(d: numVal)) {
             throw new DocumentEvaluationException(
-                "The literal is outside the finite numeric range.",
-                lit.Span,
-                PuckDiagnosticCodes.InvalidValue
+                message: "The literal is outside the finite numeric range.",
+                span: lit.Span,
+                code: PuckDiagnosticCodes.InvalidValue
             );
         }
         return DocumentPrimitive.Create(value: numVal);
@@ -2056,7 +2070,7 @@ public static partial class DocumentLowering {
     private static IEnumerable<DocumentScope> IterateForSequence(ExpressionNode sequenceExpr, string itemName, string? indexName, SourceSpan span, DocumentScope scope) {
         // A bare name no binding holds (a row, a rule local, a word) is no text to walk, even though it evaluates as
         // its own spelling where a word is a value: only a written string, or a binding holding one, is walked.
-        var unbound = (sequenceExpr is IdentifierExpressionNode { Name: var name } &&
+        var unbound = ((sequenceExpr is IdentifierExpressionNode { Name: var name }) &&
             !name.Contains(value: QualifiedName.Separator) && !scope.TryGetRefusedBinding(name: name, refusal: out _) &&
             !scope.TryEvaluateBinding(name, null, out _, out var noValue) && (noValue is null));
         var value = (unbound ? null : EvaluateValue(expr: sequenceExpr, scope: scope));
@@ -2210,7 +2224,6 @@ public static partial class DocumentLowering {
         if (invocation is null) { return; }
         ExpandInvocation(invocation: invocation, scope: scope, sink: sink, target: target);
     }
-
     /// <summary>Expands a statement-position template into an isolated overlay, serving its kept expansion when its
     /// reads still stand.</summary>
     /// <param name="call">The invocation as written.</param>
@@ -2225,14 +2238,15 @@ public static partial class DocumentLowering {
     /// <returns>The child's stamp when an enclosing expansion needs it and the child can be kept.</returns>
     public static DocumentKeptEvaluations.ExpansionStamp? ExpandTemplateOverlay(CallExpressionNode call, ref JsonObject overlay, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink, SourceMap.IsolatedEntries? entries, string? context, JsonObject landing, DocumentKeptEvaluations.ReplayExpansion replay, bool proving) {
         var target = overlay;
-        var stamp = (context is null ? Expand(false)
-            : DocumentKeptEvaluations.ExpandChild(call: call, calling: scope, landing: landing, replay: replay, proving: proving, expand: Expand));
+        var stamp = ((context is null) ? Expand(stamping: false)
+            : DocumentKeptEvaluations.ExpandChild(call: call, calling: scope, expand: Expand, landing: landing, proving: proving, replay: replay));
 
         overlay = target;
         return stamp;
 
         DocumentKeptEvaluations.ExpansionStamp? Expand(bool stamping) {
             using var invocation = BindTemplate(annotations: null, bindArgument: null, call: call, inRuleBody: false, initializeInvocation: null, scope: scope);
+
             if (invocation is null) { return null; }
 
             if ((context is not null) && (scope.Budget.Kept is { } kept)) {
@@ -2250,6 +2264,7 @@ public static partial class DocumentLowering {
             }
         }
     }
+
     // Feeds each statement of a bound invocation's body to the vocabulary's sink, under the invocation's scope.
     private static void ExpandInvocation(TemplateInvocation invocation, JsonObject target, DocumentScope scope, Action<StatementNode, JsonObject, DocumentScope> sink) {
         foreach (var statement in invocation.Body) {
@@ -2269,6 +2284,7 @@ public static partial class DocumentLowering {
     /// scope older than it, as a kept call's are (<see cref="DocumentKeptEvaluations"/>).</summary>
     internal sealed class TemplateInvocation : IDisposable {
         private readonly DocumentEvaluationBudget.DepthScope m_expansion;
+
         private IDisposable? m_definitionOrigin;
         private IDisposable? m_templateSource;
         private bool m_disposed;
@@ -2285,7 +2301,9 @@ public static partial class DocumentLowering {
         public long BoundAt { get; }
         /// <summary>Gets the scope the body's statements lower in, its parameters bound as constants.</summary>
         public DocumentScope Scope { get; }
+
         internal DocumentScope Definition { get; }
+
         /// <summary>Gets the body's statements, renamed as the invocation names them.</summary>
         public IReadOnlyList<StatementNode> Body => (field ??= RenameBody());
 
@@ -2333,7 +2351,6 @@ public static partial class DocumentLowering {
             yield return (statement, invocation.Scope);
         }
     }
-
     // Binds a template invocation (TemplateInvocation): null after a refusal, which is reported at the call.
     private static TemplateInvocation? BindTemplate(
         CallExpressionNode call,
@@ -2344,6 +2361,7 @@ public static partial class DocumentLowering {
         bool inRuleBody
     ) {
         var namedArgumentSeen = false;
+
         foreach (var argument in call.Arguments) {
             if (argument.Name is not null) {
                 namedArgumentSeen = true;
@@ -2360,7 +2378,7 @@ public static partial class DocumentLowering {
         TemplateInvocation? bound = null;
 
         try {
-            bound = BindTemplate(call: call, scope: scope, annotations: annotations, bindArgument: bindArgument, initializeInvocation: initializeInvocation, inRuleBody: inRuleBody, expansion: expansion);
+            bound = BindTemplate(annotations: annotations, bindArgument: bindArgument, call: call, expansion: expansion, inRuleBody: inRuleBody, initializeInvocation: initializeInvocation, scope: scope);
         } finally {
             if (bound is null) { expansion.Dispose(); }
         }
@@ -2419,7 +2437,7 @@ public static partial class DocumentLowering {
         TemplateInvocation? invocation = null;
 
         try {
-            invocation = BindTemplateBody(call: call, scope: scope, annotations: annotations, bindArgument: bindArgument, initializeInvocation: initializeInvocation, template: template, templateName: templateName, expansion: expansion, templateSourceGuard: out templateSourceGuard);
+            invocation = BindTemplateBody(annotations: annotations, bindArgument: bindArgument, call: call, expansion: expansion, initializeInvocation: initializeInvocation, scope: scope, template: template, templateName: templateName, templateSourceGuard: out templateSourceGuard);
         } finally {
             if (invocation is null) {
                 templateSourceGuard?.Dispose();
@@ -2457,7 +2475,7 @@ public static partial class DocumentLowering {
             sourcePath: template.DefinitionPath
         ).WithActiveTemplateParameters(names: template.Parameters.Select(selector: static parameter => parameter.Name));
         // A template writes into the caller's document position. A module builds its own document before merging.
-        invocationScope.CurrentPointer = template.IsModule ? string.Empty : scope.CurrentPointer;
+        invocationScope.CurrentPointer = (template.IsModule ? string.Empty : scope.CurrentPointer);
         var consumed = new HashSet<int>();
         var boundArgIndices = new int[template.Parameters.Count];
         var kind = (template.IsModule ? "Module" : "Template");
@@ -2550,9 +2568,9 @@ public static partial class DocumentLowering {
                         param.Name,
                         (bindArgument?.Invoke(param, boundArgument, argScope) ?? boundArgument),
                         argScope,
-                        requiredExports: (param.Kind == "Module" && boundValue is IdentifierExpressionNode forwarded)
+                        requiredExports: (((param.Kind == "Module") && (boundValue is IdentifierExpressionNode forwarded))
                             ? [.. param.RequiredExports.Union(second: argScope.RequiredModuleExports(name: forwarded.Name), comparer: StringComparer.Ordinal)]
-                            : param.RequiredExports,
+                            : param.RequiredExports),
                         templateBoundAt: boundAt
                     );
                 } catch (DocumentEvaluationException error) when (!error.SourceAttributed) {
@@ -2634,6 +2652,7 @@ public static partial class DocumentLowering {
         templateSourceGuard = scope.Diagnostics.PushSource(related: useSite, sourcePath: template.DefinitionPath);
 
         var invocation = new TemplateInvocation(boundAt: boundAt, definition: definitionScope, expansion: expansion, name: templateName, scope: invocationScope, template: template);
+
         try {
             invocationScope.IndexDeclarations(statements: template.Body.Statements, bound: null, templateBoundAt: boundAt);
             initializeInvocation?.Invoke(invocationScope, invocation.Body);
@@ -2650,7 +2669,7 @@ public static partial class DocumentLowering {
         // A Point reads in metres and an Angle in degrees, as the field of that kind it stands in for converts it.
         lowered = AtDestination(
             destination: parameter.Kind switch { "Point" => FieldUnit.Meters, "Angle" => FieldUnit.DegreesAngle, _ => ActiveDestination },
-            lower: () => EvaluateValue(value, scope, parameter.Kind switch { "Point" => "position", "Angle" => "yawDegrees", _ => null })
+            lower: () => EvaluateValue(expr: value, scope: scope, fieldKey: parameter.Kind switch { "Point" => "position", "Angle" => "yawDegrees", _ => null })
         );
         var valid = parameter.Kind switch {
             "Point" => ((lowered is DocumentArray point) && (point.Count is 2 or 3) && point.All(predicate: IsNumber)),
@@ -2681,10 +2700,10 @@ public static partial class DocumentLowering {
     private static bool IsDeclaredReference(DocumentValue? lowered, DocumentCatalogView<bool> catalog) =>
         ((lowered is DocumentPrimitive value) && value.TryGetValue<string>(value: out var name) && catalog.ContainsKey(key: name));
     private static bool ValidateModuleSurface(TemplateParameterNode parameter, DocumentValue? lowered, DocumentScope scope) =>
-        lowered is DocumentPrimitive value && value.TryGetValue<string>(value: out var name) &&
+        ((lowered is DocumentPrimitive value) && value.TryGetValue<string>(value: out var name) &&
         scope.TryTemplate(name: name, template: out var module) && module.IsModule &&
-        (parameter.RequiredExports.Count == 0 || module.Parameters.Any(predicate: static argument => (argument.DefaultValue is null)) ||
-            scope.Vocabulary.ModuleExports(name: name, required: parameter.RequiredExports, span: parameter.Span, scope: scope));
+        ((parameter.RequiredExports.Count == 0) || module.Parameters.Any(predicate: static argument => (argument.DefaultValue is null)) ||
+            scope.Vocabulary.ModuleExports(name: name, required: parameter.RequiredExports, span: parameter.Span, scope: scope)));
 
     /// <summary>Reads a node as a truth value: the condition a conditional branches on and `filter` keeps by. A boolean is
     /// itself; a number is true when non-zero, which is how a comparison's 1/0 reads; a string is true when non-empty;
@@ -2756,7 +2775,7 @@ public static partial class DocumentLowering {
             scope: scope
         );
 
-        return IsRefusedRead(value) ? RefusedRead() : scope.Budget.Take(value: value, span: expr.Span);
+        return (IsRefusedRead(value: value) ? RefusedRead() : scope.Budget.Take(value: value, span: expr.Span));
     }
     /// <summary>Narrows an integral result back to a long, so arithmetic and a written literal reach the document as
     /// the same JSON kind.</summary>
@@ -2895,7 +2914,7 @@ public static partial class DocumentLowering {
                             continue;
                         }
 
-                        yield return ((residual is null) ? branch : (branch with { Condition = residual, ConditionFolded = true }), active);
+                        yield return (((residual is null) ? branch : (branch with { Condition = residual, ConditionFolded = true })), active);
                         continue;
                     }
 
@@ -2943,12 +2962,12 @@ public static partial class DocumentLowering {
                                 continue;
                             }
                             foreach (var flattened in ExpandBody(
-                                statements: [member],
-                                scope: invocation,
+                                foldIf: foldIf,
                                 inRuleBody: false,
-                                initializeInvocation: initializeInvocation,
                                 indexedTopLevel: false,
-                                foldIf: foldIf
+                                initializeInvocation: initializeInvocation,
+                                scope: invocation,
+                                statements: [member]
                             )) {
                                 yield return flattened;
                             }

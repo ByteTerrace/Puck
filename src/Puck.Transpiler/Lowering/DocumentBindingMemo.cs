@@ -6,7 +6,6 @@ namespace Puck.Transpiler.Lowering;
 
 internal readonly record struct DocumentBindingKey(ByReference<ExpressionNode> Expression, string? Field, FieldUnit? Destination, object? Position = null);
 internal readonly record struct DocumentBindingValue(DocumentValue? Node, DocumentDepth Height);
-
 // A by-need parameter typically has one reader. Hold that read inline and index only additional destinations.
 internal sealed class DocumentBindingMemo {
     private DocumentBindingKey m_key;
@@ -24,7 +23,6 @@ internal sealed class DocumentBindingMemo {
         m_written[expression] = written;
         return written;
     }
-
     public bool TryGetValue(DocumentBindingKey key, out DocumentBindingValue value) {
         if ((m_value.Height.Bindings != 0) && (m_key == key)) {
             value = m_value;
@@ -33,15 +31,14 @@ internal sealed class DocumentBindingMemo {
         value = default;
         return (m_more?.TryGetValue(key: key, value: out value) == true);
     }
-
     public void Set(DocumentBindingKey key, DocumentBindingValue value) {
         if ((m_value.Height.Bindings == 0) || (m_key == key)) {
             if (DocumentKeptEvaluations.Proving) {
                 DocumentKeptEvaluations.NoteProofMutation(owner: this, previous: m_value,
                     restore: static (owner, _, previous, _) => {
-                        var memo = (DocumentBindingMemo)owner;
+                        var memo = ((DocumentBindingMemo)owner);
 
-                        memo.m_value = (DocumentBindingValue)previous!;
+                        memo.m_value = ((DocumentBindingValue)previous!);
                         if (memo.m_value.Height.Bindings == 0) { memo.m_key = default; }
                     });
             }
@@ -54,7 +51,7 @@ internal sealed class DocumentBindingMemo {
             }
             m_more = [];
         } else if (DocumentKeptEvaluations.Proving) {
-            DocumentKeptEvaluations.NoteProofAssignment(table: m_more, key: key);
+            DocumentKeptEvaluations.NoteProofAssignment(key: key, table: m_more);
         }
         m_more[key] = value;
     }

@@ -52,11 +52,11 @@ public static class DocumentCallableReference {
     /// <summary>Returns a reference to the template declared as <paramref name="name"/>.</summary>
     /// <param name="name">The template's declared name.</param>
     /// <returns>The reference.</returns>
-    public static DocumentObject Template(string name) => DocumentObject.Of(members: [KeyValuePair.Create(TemplateMember, (DocumentValue?)name)]);
+    public static DocumentObject Template(string name) => DocumentObject.Of(members: [KeyValuePair.Create(key: TemplateMember, value: ((DocumentValue?)name))]);
     /// <summary>Returns a reference to the function declared as <paramref name="name"/>.</summary>
     /// <param name="name">The function's declared name.</param>
     /// <returns>The reference.</returns>
-    public static DocumentObject Function(string name) => DocumentObject.Of(members: [KeyValuePair.Create(FunctionMember, (DocumentValue?)name)]);
+    public static DocumentObject Function(string name) => DocumentObject.Of(members: [KeyValuePair.Create(key: FunctionMember, value: ((DocumentValue?)name))]);
     /// <summary>Reads the callable a value refers to.</summary>
     /// <param name="value">The value.</param>
     /// <param name="member">The kind of reference read: <see cref="TemplateMember"/> or <see cref="FunctionMember"/>.</param>
@@ -97,6 +97,7 @@ public static partial class DocumentLowering {
     private sealed record LazyLet(ExpressionNode Source, DocumentScope Scope, DocumentByNeed ByNeed, string Name) : DocumentBoundExpression(Source, Scope) {
         public Dictionary<string, DocumentBindingValue> Values { get; } = new(comparer: StringComparer.Ordinal);
     }
+
     /// <summary>Returns what a kept evaluation reads of a value bound by need (<see cref="IsCallArgument"/>).</summary>
     /// <param name="expression">The bound expression.</param>
     /// <returns>The binding's state, or <see langword="null"/> for any other expression.</returns>
@@ -105,12 +106,14 @@ public static partial class DocumentLowering {
         LazyLet let => let.ByNeed,
         _ => null,
     };
+
     /// <summary>Returns whether a bound expression is a document value bound by need (a function call's argument or a
     /// block's <c>let</c>), whose read is its value, evaluated where it was written, as opposed to a vocabulary's own
     /// lazily lowered argument.</summary>
     /// <param name="expression">The bound expression.</param>
     /// <returns><see langword="true"/> for a value bound by need.</returns>
     public static bool IsCallArgument(DocumentBoundExpression expression) => (expression is LazyArgument or LazyLet);
+
     private sealed record CallbackBody(DocumentCallable Callable, CallExpressionNode Call) : ExpressionNode {
         public override IReadOnlyList<SyntaxNode> Children() => [];
         public override SyntaxNode MapChildren(ISyntaxMap map) => this;
@@ -125,10 +128,10 @@ public static partial class DocumentLowering {
 
         if ((arity < minimum) || (arity > maximum)) { return null; }
         var names = Enumerable.Range(count: arity, start: 0).Select(selector: static index => $"$callback{index}").ToArray();
-        var call = new CallExpressionNode((callable.Builtin ?? "callback"), [.. names.Select(selector: static name => new ArgumentNode(null, new IdentifierExpressionNode(name)))],
-            expression.Offset, expression.Length, expression.Line, expression.Column);
+        var call = new CallExpressionNode(Name: (callable.Builtin ?? "callback"), Arguments: [.. names.Select(selector: static name => new ArgumentNode(null, new IdentifierExpressionNode(name)))],
+            Offset: expression.Offset, Length: expression.Length, Line: expression.Line, Column: expression.Column);
 
-        return new LambdaExpressionNode(names, new CallbackBody(Call: call, Callable: callable), expression.Offset, expression.Length, expression.Line, expression.Column);
+        return new LambdaExpressionNode(Parameters: names, Body: new CallbackBody(Call: call, Callable: callable), Offset: expression.Offset, Length: expression.Length, Line: expression.Line, Column: expression.Column);
     }
 
     /// <summary>Returns the callable a call's name names in a scope: a declared function, or a lambda the name holds,
@@ -152,7 +155,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: expression);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        return ResolveCallable(bind: true, expression: expression, name: null, scope: scope, builtinName: builtinName);
+        return ResolveCallable(bind: true, builtinName: builtinName, expression: expression, name: null, scope: scope);
     }
     /// <summary>Returns whether an expression stands for a function rather than a value (<see cref="CallableOf"/>),
     /// evaluating nothing.</summary>
@@ -164,7 +167,7 @@ public static partial class DocumentLowering {
         ArgumentNullException.ThrowIfNull(argument: expression);
         ArgumentNullException.ThrowIfNull(argument: scope);
 
-        return (ResolveCallable(bind: false, expression: expression, name: null, scope: scope, builtinName: builtinName) is not null);
+        return (ResolveCallable(bind: false, builtinName: builtinName, expression: expression, name: null, scope: scope) is not null);
     }
 
     // The declared name of the callable of `member`'s kind a binding, or a member under one, holds as a reference
@@ -181,7 +184,6 @@ public static partial class DocumentLowering {
 
         return DocumentCallableReference.TryRead(member: member, name: out referenced, value: held);
     }
-
     // The one walk from a name or an expression to the function it stands for. A name hands on to what it binds in the
     // scope that wrote it, a bound argument to its source, and a call of a function whose body is a lambda to that
     // lambda, in the function's body scope with the call's arguments bound (only when `bind`; otherwise the lambda in
@@ -277,7 +279,7 @@ public static partial class DocumentLowering {
     /// it came from a default.</param>
     /// <returns>The body scope, or null after reporting a refused argument list.</returns>
     public static DocumentScope? BindCall(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode> bind) =>
-        BodyScope(call: call, callee: callee, scope: scope, bind: bind);
+        BodyScope(bind: bind, call: call, callee: callee, scope: scope);
 
     private static TemplateParameterNode[] ParametersOf(LambdaExpressionNode lambda) {
         var parameters = new TemplateParameterNode[lambda.Parameters.Count];
@@ -291,7 +293,7 @@ public static partial class DocumentLowering {
     // (BindParameters), as a template's are. A declared function's body reads its parameters and nothing the caller
     // binds; a lambda's reads what it captured too. Null after a refusal, which is reported at the call.
     private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope,
-        Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) => BodyScope(boundAt: out _, call: call, callee: callee, scope: scope, bind: bind);
+        Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) => BodyScope(bind: bind, boundAt: out _, call: call, callee: callee, scope: scope);
     // `boundAt` is the serial every parameter is bound at (DocumentByNeed.BoundAt), taken before any of its bindings.
     private static DocumentScope? BodyScope(CallExpressionNode call, DocumentCallable callee, DocumentScope scope, out long boundAt,
         Func<TemplateParameterNode, ExpressionNode, DocumentScope, bool, ExpressionNode>? bind = null) {

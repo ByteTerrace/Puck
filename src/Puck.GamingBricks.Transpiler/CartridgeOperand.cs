@@ -74,9 +74,10 @@ public static class CartridgeOperand {
                                 return null;
                             }
                             (expanding ??= new(comparer: StringComparer.Ordinal)).Add(item: name);
-                            var program = (Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && kind == CellKind.Int)
+                            var program = ((Puck.State.Rules.RuleCompiler.TryFoldContextFree(expression: parsed, kind: out var kind, raw: out var whole) && (kind == CellKind.Int))
                                 ? Substitute(expanding: expanding, node: DocumentPrimitive.Create(value: whole), reason: out reason, scope: scope)
-                                : Resolve(expanding: expanding, reason: out reason, scope: scope, tokens: parsed.Instructions);
+                                : Resolve(expanding: expanding, reason: out reason, scope: scope, tokens: parsed.Instructions));
+
                             _ = expanding.Remove(item: name);
                             if (program is null) {
                                 return null;
@@ -103,6 +104,7 @@ public static class CartridgeOperand {
                             reason: out reason,
                             scope: scope
                         );
+
                         _ = expanding.Remove(item: name);
 
                         if (substituted is null) {
@@ -150,9 +152,9 @@ public static class CartridgeOperand {
                     }
                 default:
                     // The cartridge evaluates unsigned operands, where floor modulo is the remainder.
-                    result.Add(item: token.Operation == ExpressionOp.FloorModulo
-                        ? Instruction.Of(ExpressionOp.Remainder)
-                        : token);
+                    result.Add(item: ((token.Operation == ExpressionOp.FloorModulo)
+                        ? Instruction.Of(operation: ExpressionOp.Remainder)
+                        : token));
 
                     break;
             }
@@ -282,18 +284,18 @@ public static class CartridgeOperand {
         );
         if (!Runtime(node: expression)) {
             return FromLoweredValue(
-                DocumentLowering.LowerValue(
+                node: DocumentLowering.LowerValue(
                     expression,
                     scope
                 ),
-                scope,
-                out reason
+                scope: scope,
+                reason: out reason
             );
         }
         return FromText(
-            Spell(node: expression),
-            scope,
-            out reason
+            text: Spell(node: expression),
+            scope: scope,
+            reason: out reason
         );
 
         bool Runtime(ExpressionNode node) => ReadsState(expression: node, scope: scope);
@@ -302,19 +304,19 @@ public static class CartridgeOperand {
 
             if (!Runtime(node: node)) {
                 var lowered = FromLoweredValue(
-                    DocumentLowering.LowerValue(
+                    node: DocumentLowering.LowerValue(
                         node,
                         scope
                     ),
-                    scope,
-                    out var error
+                    scope: scope,
+                    reason: out var error
                 );
 
                 if (error is not null) {
                     throw new DocumentEvaluationException(
-                    error,
-                    node.Span,
-                    Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.InvalidValue
+                    message: error,
+                    span: node.Span,
+                    code: Puck.Transpiler.Diagnostics.PuckDiagnosticCodes.InvalidValue
                 );
                 }
                 return lowered!.GetValue<string>();
@@ -457,7 +459,7 @@ public static class CartridgeOperand {
 
         // A call of a value function, or a member/index read from a compile-time record or list (`adaptation.gain`,
         // `v.x`, `v[0]`), needs the document's evaluation; a bare name the substitution in FromText resolves.
-        bool CallsFunction(ExpressionSpelling.SyntaxNode node) => ExpressionSpelling.SourceAny(node: node, match: Calls);
+        bool CallsFunction(ExpressionSpelling.SyntaxNode node) => ExpressionSpelling.SourceAny(match: Calls, node: node);
         bool Calls(ExpressionSpelling.SyntaxNode node) => (node switch {
             ExpressionSpelling.SourceCall call when (scope.Constants.ContainsKey(key: call.Name) &&
                 DocumentLowering.IsCallable(new IdentifierExpressionNode(call.Name), scope)) => true,

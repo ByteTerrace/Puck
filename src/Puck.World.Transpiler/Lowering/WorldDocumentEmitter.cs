@@ -164,7 +164,7 @@ public static partial class WorldDocumentEmitter {
         _ = GetOrCreateGeneratedNames(scope: scope);
         _ = ModuleAliases(scope: scope);
 
-        WorldBootWork.Count(WorldBootWork.DeclarationsLowered, document.Statements.Count);
+        WorldBootWork.Count(kind: WorldBootWork.DeclarationsLowered, amount: document.Statements.Count);
         scope.IndexDeclarations(statements: document.Statements);
         IndexInheritedEnums(document: document, enums: (inheritedEnums ?? []), scope: scope);
         RegisterDirectEnums(statements: document.Statements, scope: scope);
@@ -172,8 +172,8 @@ public static partial class WorldDocumentEmitter {
         var expandedRoot = ExpandRootStatements(statements: document.Statements, scope: scope, diagnostics: diagnostics);
 
         IndexExpandedDeclarations(expandedRoot: expandedRoot, scope: scope);
-        WorldBootWork.Count(WorldBootWork.DeclarationsEmitted, expandedRoot.Count(static pair =>
-            pair.Statement is not (LetNode or TemplateNode or TestDeclarationNode or ImportNode { NamesFile: true })));
+        WorldBootWork.Count(kind: WorldBootWork.DeclarationsEmitted, amount: expandedRoot.Count(predicate: static pair =>
+            (pair.Statement is not (LetNode or TemplateNode or TestDeclarationNode or ImportNode { NamesFile: true }))));
         _ = DocumentLowering.At(
             context: typeof(WorldDefinition),
             lower: () => {
@@ -259,13 +259,17 @@ public static partial class WorldDocumentEmitter {
         }
         set.Add(item: text);
     }
+
     // The texts the document's lowering found to embed, by space: compile-wide state the compile reports once it lowers.
     private static Dictionary<string, HashSet<string>> DiscoveredEmbeddings(DocumentScope scope) =>
         DocumentCatalog.Opaque(create: static () => new Dictionary<string, HashSet<string>>(comparer: StringComparer.Ordinal), name: DiscoveredEmbeddingsAnnotation, scope: scope);
+
     private const string DiscoveredEmbeddingsAnnotation = "DiscoveredEmbeddings";
+
     // The module aliases each object a use wrote into holds, by the object's identity: state no fact can ask about.
     private static Dictionary<JsonObject, HashSet<string>> ModuleAliases(DocumentScope scope) =>
         DocumentCatalog.Opaque(create: static () => new Dictionary<JsonObject, HashSet<string>>(comparer: ReferenceEqualityComparer.Instance), name: ModuleAliasesAnnotation, scope: scope);
+
     private const string ModuleAliasesAnnotation = "ModuleAliases";
 
     // Whether the lowering emits the document's tests; absent means it does.
@@ -274,6 +278,7 @@ public static partial class WorldDocumentEmitter {
     // The embedding lock beside the root source, which an embedding literal reads its vector from.
     private static readonly DocumentAnnotation<EmbeddingLock> EmbeddingLockAnnotation = DocumentAnnotation<EmbeddingLock>.Input(name: "EmbeddingLock",
         digest: static embeddings => embeddings.Digest);
+
     // The asset lock an asset reference resolves through, which a resolution may update: no fact asks it again.
     internal static readonly DocumentAnnotation<Assets.AssetCompilationContext> AssetContextAnnotation = DocumentAnnotation<Assets.AssetCompilationContext>.Input(name: "AssetContext");
 
@@ -1045,7 +1050,7 @@ public static partial class WorldDocumentEmitter {
 
         LowerMembers(block: block, parent: parent, scope: scope);
         for (var i = 0; (i < paths.Length); i++) {
-            if (GroupRows(parent, paths[i]) is not { } rows) { continue; }
+            if (GroupRows(root: parent, path: paths[i]) is not { } rows) { continue; }
             for (var row = starts[i]; (row < rows.Count); row++) {
                 if ((rows[row] is JsonObject item) && !item.ContainsKey(propertyName: member)) { item[member] = name; }
             }
@@ -1102,11 +1107,11 @@ public static partial class WorldDocumentEmitter {
     // target (MergeOverlay). The overlay is the one thing the body writes into, so what the expansion wrote is the
     // overlay and its entries.
     private static DocumentKeptEvaluations.ExpansionStamp? ReplayTemplateInvocation(CallExpressionNode call, JsonObject landing, DocumentScope scope, JsonObject? prefix) {
-        if (prefix is null) { return ExpandTemplateInvocation(call: call, target: landing, scope: scope, proving: true); }
+        if (prefix is null) { return ExpandTemplateInvocation(call: call, proving: true, scope: scope, target: landing); }
         using var standing = WorldDocumentView.StandIn(overlay: prefix, scope: scope, target: landing);
-        return ExpandTemplateInvocation(call: call, target: prefix, scope: scope, proving: true);
-    }
 
+        return ExpandTemplateInvocation(call: call, proving: true, scope: scope, target: prefix);
+    }
     private static DocumentKeptEvaluations.ExpansionStamp? ExpandTemplateInvocation(CallExpressionNode call, JsonObject target, DocumentScope scope, bool proving = false) {
         var overlay = new JsonObject();
         var pointer = scope.CurrentPointer;
@@ -1115,12 +1120,12 @@ public static partial class WorldDocumentEmitter {
             var isolated = scope.SourceMap?.PushIsolatedEntries();
 
             try {
-                var context = (PlacementRowAnnotation.Read(scope: scope) is not null ||
-                    PrototypeRowAnnotation.Read(scope: scope) is true ||
-                    InRuleAnnotation.Read(scope: scope) is true ||
-                    RuleLocalsOf(scope: scope) is not null ||
-                    scope.RuleBinders.Count != 0)
-                    ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{IncludeTestsAnnotation.Read(scope: scope) is not false}:{TemplatePoolBindings(scope: scope)}";
+                var context = (((PlacementRowAnnotation.Read(scope: scope) is not null) ||
+                    (PrototypeRowAnnotation.Read(scope: scope) is true) ||
+                    (InRuleAnnotation.Read(scope: scope) is true) ||
+                    (RuleLocalsOf(scope: scope) is not null) ||
+                    (scope.RuleBinders.Count != 0))
+                    ? null : $"{WorldDocumentView.IsRoot(scope: scope, target: target)}:{(IncludeTestsAnnotation.Read(scope: scope) is not false)}:{TemplatePoolBindings(scope: scope)}");
 
                 return DocumentLowering.ExpandTemplateOverlay(
                     call: call,
@@ -1139,6 +1144,7 @@ public static partial class WorldDocumentEmitter {
             }
         }
     }
+
     [ThreadStatic]
     private static Dictionary<string, string>? OverlayMemberNames;
 
@@ -1156,7 +1162,7 @@ public static partial class WorldDocumentEmitter {
 
             landed = new(capacity: entries.Count);
             foreach (var (source, origin) in entries) {
-                if (Landing(source: source, names: lookup) is { } landing) { landed.Add(item: (landing, origin)); }
+                if (Landing(names: lookup, source: source) is { } landing) { landed.Add(item: (landing, origin)); }
             }
             names.Clear();
         }
@@ -1171,7 +1177,7 @@ public static partial class WorldDocumentEmitter {
         // path passes that the target holds moves (a row appended there is new beneath it), so the pointer is the
         // entry's own with that one index replaced.
         string? Landing(string source, Dictionary<string, string>.AlternateLookup<ReadOnlySpan<char>> names) {
-            if (!source.StartsWith(value: pointer, comparisonType: StringComparison.Ordinal) || ((source.Length > pointer.Length) && (source[pointer.Length] != '/'))) {
+            if (!source.StartsWith(comparisonType: StringComparison.Ordinal, value: pointer) || ((source.Length > pointer.Length) && (source[pointer.Length] != '/'))) {
                 return null;
             }
             JsonNode? node = overlay;
@@ -1180,10 +1186,10 @@ public static partial class WorldDocumentEmitter {
             (int Start, int End, int Index)? moved = null;
 
             while (at < source.Length) {
-                var end = source.IndexOf(value: '/', startIndex: (at + 1));
+                var end = source.IndexOf(startIndex: (at + 1), value: '/');
 
                 end = ((end < 0) ? source.Length : end);
-                var segment = source.AsSpan(start: (at + 1), length: (end - at - 1));
+                var segment = source.AsSpan(length: ((end - at) - 1), start: (at + 1));
 
                 switch (node) {
                     case JsonObject members: {
@@ -1199,7 +1205,7 @@ public static partial class WorldDocumentEmitter {
                             node = member;
                             break;
                         }
-                    case JsonArray rows when int.TryParse(s: segment, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var index) && (index < rows.Count) && ((segment.Length == 1) || (segment[0] != '0')): {
+                    case JsonArray rows when (int.TryParse(s: segment, style: System.Globalization.NumberStyles.None, provider: System.Globalization.CultureInfo.InvariantCulture, result: out var index) && (index < rows.Count) && ((segment.Length == 1) || (segment[0] != '0'))): {
                             if ((below is JsonArray held) && (moved is null)) { moved = ((at + 1), end, (held.Count + index)); }
                             below = null;
                             node = rows[index];
@@ -1214,12 +1220,13 @@ public static partial class WorldDocumentEmitter {
             Span<char> ordinal = stackalloc char[11];
 
             _ = shift.Index.TryFormat(destination: ordinal, charsWritten: out var length, provider: System.Globalization.CultureInfo.InvariantCulture);
-            return string.Concat(str0: source.AsSpan(start: 0, length: shift.Start), str1: ordinal[..length], str2: source.AsSpan(start: shift.End));
+            return string.Concat(str0: source.AsSpan(length: shift.Start, start: 0), str1: ordinal[..length], str2: source.AsSpan(start: shift.End));
         }
     }
+
     internal static bool ReadModuleExports(string name, IReadOnlyList<string> required, SourceSpan span, DocumentScope scope) {
         var expanded = new JsonObject();
-        var call = new CallExpressionNode(name, [], span.Offset, span.Length, span.Line, span.Column);
+        var call = new CallExpressionNode(Name: name, Arguments: [], Offset: span.Offset, Length: span.Length, Line: span.Line, Column: span.Column);
         var annotations = CreateModuleAnnotations(expanded: expanded, scope: scope);
         // A probe's own aliases, generated names and discovered texts start empty and are dropped with it.
         annotations.ForgetCatalog(name: ModuleAliasesAnnotation);
@@ -1231,15 +1238,16 @@ public static partial class WorldDocumentEmitter {
         }
         var probe = scope.WithConstants(invocationConstants: scope.Constants, annotations: annotations, diagnostics: new DiagnosticBag());
         using var entries = scope.SourceMap?.PushIsolatedEntries();
-        ExpandModuleUse(new ExpressionStatementNode(call, span.Offset, span.Length, span.Line, span.Column) { IsUse = true },
-            call, expanded, probe, out var invocation, required);
+
+        ExpandModuleUse(statement: new ExpressionStatementNode(Expression: call, Offset: span.Offset, Length: span.Length, Line: span.Line, Column: span.Column) { IsUse = true },
+            call: call, target: expanded, scope: probe, invocation: out var invocation, requiredExports: required);
         // A probe that ran out of evaluation budget cannot say what the module exports: the limit is the author's
         // refusal, never a claim that the argument breaks the contract.
         if (probe.Diagnostics.FirstOrDefault(predicate: static diagnostic => (diagnostic.Code == PuckDiagnosticCodes.EvaluationLimit)) is { } limit) {
             scope.Diagnostics.Report(diagnostic: limit);
             return true;
         }
-        return invocation is not null && !probe.Diagnostics.HasErrors;
+        return ((invocation is not null) && !probe.Diagnostics.HasErrors);
     }
 
     private static void ExpandModuleUse(ExpressionStatementNode statement, CallExpressionNode call, JsonObject target, DocumentScope scope, out DocumentScope? invocation, IReadOnlyList<string>? requiredExports = null) {
@@ -1252,6 +1260,7 @@ public static partial class WorldDocumentEmitter {
         invocation = null;
 
         var before = scope.Diagnostics.ReportedErrors;
+
         using (scope.SourceMap?.PushOrigin(moduleInstance: (statement.UseAlias ?? call.Name)))
         using (scope.SourceMap?.PushIsolatedEntries()) {
             var collected = new List<(StatementNode Statement, DocumentScope Scope)>();
@@ -1265,7 +1274,7 @@ public static partial class WorldDocumentEmitter {
                 (parameter, value, bindingScope) => PreserveExternalReference(invocationAnnotations: moduleAnnotations, parameter: parameter, replacements: replacements, scope: bindingScope, value: value),
                 (invocationScope, statements) => {
                     expansionScope = invocationScope;
-                    RegisterDirectEnums(statements: statements, scope: invocationScope);
+                    RegisterDirectEnums(scope: invocationScope, statements: statements);
                 }
             );
             if (expansionScope is not null) {
@@ -1321,10 +1330,11 @@ public static partial class WorldDocumentEmitter {
         }
         if ((expansionScope is null) || (scope.Diagnostics.ReportedErrors != before)) { return; }
 
-        var required = requiredExports ?? scope.RequiredModuleExports(name: call.Name);
-        if (required.Count > 0 && !WorldModuleExports.Provides(module: expanded, required: required)) {
+        var required = (requiredExports ?? scope.RequiredModuleExports(name: call.Name));
+
+        if ((required.Count > 0) && !WorldModuleExports.Provides(module: expanded, required: required)) {
             scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue,
-                message: $"Module argument '{call.Name}' must supply a module exporting {string.Join(", ", required)}.",
+                message: $"Module argument '{call.Name}' must supply a module exporting {string.Join(separator: ", ", values: required)}.",
                 span: statement.Span);
             return;
         }
@@ -1362,7 +1372,7 @@ public static partial class WorldDocumentEmitter {
             );
             return;
         }
-        if (expanded["state"] is JsonObject state) { PublishStateNames(state: state, scope: scope); }
+        if (expanded["state"] is JsonObject state) { PublishStateNames(scope: scope, state: state); }
         // A use without an alias stamps the module's names where it stands, so its records and pools are the using
         // scope's own: a static slot such as `pieces[0].cell` reads the same beside the use as inside the module.
         if (statement.UseAlias is null) {
@@ -1389,7 +1399,7 @@ public static partial class WorldDocumentEmitter {
                 }
             }
         }
-        foreach (var member in (ReadOnlySpan<string>)["pools", "pairPools"]) {
+        foreach (var member in ((ReadOnlySpan<string>)["pools", "pairPools"])) {
             if (state[member] is not JsonArray pools) { continue; }
             foreach (var pool in pools.OfType<JsonObject>()) {
                 if (pool["name"]?.GetValue<string>() is { } name) {
@@ -1408,10 +1418,10 @@ public static partial class WorldDocumentEmitter {
         scope.DeclaredRows.Catalog.CopyInto(annotations: annotations);
         scope.DeclaredPools.Catalog.CopyInto(annotations: annotations);
         scope.DeclaredGates.Catalog.CopyInto(annotations: annotations);
-        foreach (var shared in (ReadOnlySpan<DocumentAnnotation>)[IncludeTestsAnnotation, EmbeddingLockAnnotation, AssetContextAnnotation, WorldDocumentVocabulary.DocumentDirectoryAnnotation, DocumentLowering.MemberContextAnnotation]) {
+        foreach (var shared in ((ReadOnlySpan<DocumentAnnotation>)[IncludeTestsAnnotation, EmbeddingLockAnnotation, AssetContextAnnotation, WorldDocumentVocabulary.DocumentDirectoryAnnotation, DocumentLowering.MemberContextAnnotation])) {
             annotations.Share(key: shared, source: scope.Annotations);
         }
-        foreach (var catalog in (ReadOnlySpan<string>)[DiscoveredEmbeddingsAnnotation, GeneratedNamesAnnotation, ModuleAliasesAnnotation]) {
+        foreach (var catalog in ((ReadOnlySpan<string>)[DiscoveredEmbeddingsAnnotation, GeneratedNamesAnnotation, ModuleAliasesAnnotation])) {
             annotations.ShareCatalog(name: catalog, source: scope.Annotations);
         }
         return annotations;
@@ -1481,7 +1491,7 @@ public static partial class WorldDocumentEmitter {
                     sourceIndex++;
                 }
             } else if ((target[entry.Key] is JsonObject targetObject) && (entry.Value is JsonObject expandedObject)) {
-                MergeExpandedModule(targetObject, expandedObject, origin, scope, spans, DocumentJsonPointer.Child(name: entry.Key, pointer: pointer));
+                MergeExpandedModule(target: targetObject, expanded: expandedObject, origin: origin, scope: scope, spans: spans, pointer: DocumentJsonPointer.Child(name: entry.Key, pointer: pointer));
             } else if (target.ContainsKey(propertyName: entry.Key)) {
                 scope.Diagnostics.ReportError(code: PuckDiagnosticCodes.InvalidValue, message: $"Expanded module writes document member '{entry.Key}' more than once.", span: origin.Span);
             } else {
@@ -1723,12 +1733,12 @@ public static partial class WorldDocumentEmitter {
             }
 
             WasmModuleInspector.ValidateContract(
-                inspection,
-                sourcePath,
-                hashToken,
-                declaredCapabilities,
-                scope.Diagnostics,
-                span
+                result: inspection,
+                modulePath: sourcePath,
+                pinnedHash: hashToken,
+                declaredCapabilities: declaredCapabilities,
+                diagnostics: scope.Diagnostics,
+                span: span
             );
 
             if (

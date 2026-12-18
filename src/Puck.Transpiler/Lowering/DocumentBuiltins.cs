@@ -255,9 +255,9 @@ public static partial class DocumentBuiltins {
             (lambda.Parameters[0] == lambda.Parameters[1])
         ) {
             throw new DocumentEvaluationException(
-                "A lambda cannot repeat a parameter name.",
-                lambda.Span,
-                PuckDiagnosticCodes.InvalidValue
+                message: "A lambda cannot repeat a parameter name.",
+                span: lambda.Span,
+                code: PuckDiagnosticCodes.InvalidValue
             );
         }
         return DocumentLowering.Evaluate(
@@ -266,6 +266,7 @@ public static partial class DocumentBuiltins {
             scope: Applied(first: first, lambda: lambda, scope: scope, second: second)
         );
     }
+
     // The scope a lambda's body evaluates in for one application: its parameters bound as locals.
     internal static DocumentScope Applied(LambdaExpressionNode lambda, DocumentScope scope, DocumentValue? first, DocumentValue? second) => ((lambda.Parameters.Count > 1)
         ? scope.WithLocals(first: lambda.Parameters[0], firstValue: first, second: lambda.Parameters[1], secondValue: second)
@@ -274,6 +275,7 @@ public static partial class DocumentBuiltins {
     // zero-based index (ApplyIndexed).
     internal static DocumentScope AppliedIndexed(LambdaExpressionNode lambda, DocumentScope scope, DocumentValue? first, int index) =>
         Applied(first: first, lambda: lambda, scope: scope, second: ((lambda.Parameters.Count > 1) ? DocumentPrimitive.Create(value: ((long)index)) : null));
+
     // Appends `lowered` to `arr`: an array splices its items in, anything else is one item. The one rule concat and
     // flatMap share, so the two spellings of a flatten cannot drift.
     private static void AppendSpliced(DocumentArrayBuilder arr, DocumentValue? lowered, DocumentScope scope, SourceSpan span) {
@@ -317,12 +319,12 @@ public static partial class DocumentBuiltins {
 
         return arr.ToValue();
     }
-
     // The list a builtin reads as its first argument: an array as it stands, or, when the builtin accepts text, a
     // string's Unicode scalar values (AsSequence), which `isText` reports.
     private static bool TryReadSequence(ExpressionNode expr, DocumentScope scope, string? fieldKey, [System.Diagnostics.CodeAnalysis.NotNullWhen(returnValue: true)] out DocumentArray? list, out bool isText, bool acceptsText = false) {
         var value = DocumentLowering.Evaluate(expr: expr, fieldKey: fieldKey, scope: scope);
-        if ((acceptsText ? AsSequence(value: value, scope: scope, span: expr.Span) : value as DocumentArray) is { } read) {
+
+        if ((acceptsText ? AsSequence(value: value, scope: scope, span: expr.Span) : (value as DocumentArray)) is { } read) {
             list = read;
             isText = (value is not DocumentArray);
             return true;
@@ -339,14 +341,16 @@ public static partial class DocumentBuiltins {
         if (value is DocumentArray array) {
             return array;
         }
-        if (value is not DocumentPrimitive scalar || !scalar.TryGetValue<string>(value: out var text)) {
+        if ((value is not DocumentPrimitive scalar) || !scalar.TryGetValue<string>(value: out var text)) {
             return null;
         }
 
         var runes = text.EnumerateRunes();
+
         scope.Budget.Collection(count: runes.Count(), span: span);
-        return DocumentArray.Of(items: [.. runes.Select(selector: static rune => (DocumentValue?)DocumentPrimitive.Create(value: rune.ToString()))]);
+        return DocumentArray.Of(items: [.. runes.Select(selector: static rune => ((DocumentValue?)DocumentPrimitive.Create(value: rune.ToString())))]);
     }
+
     // `flatMap(array, lambda)` is `reduce(array, [], (all, item) => concat(all, lambda(item)))` without recopying the
     // running array each step: an array the lambda yields is spliced in, anything else is one item.
     private static DocumentValue? FlatMap(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
@@ -469,7 +473,6 @@ public static partial class DocumentBuiltins {
 
         return arr.ToValue();
     }
-
     private static DocumentValue? GroupBy(CallExpressionNode call, IReadOnlyList<ArgumentNode> args, DocumentScope scope, string? fieldKey) {
         if (!TryReadOperand(
             array: out _,
@@ -504,7 +507,8 @@ public static partial class DocumentBuiltins {
                 first: source[index],
                 index: index
             );
-            if (key is not DocumentPrimitive scalar || (!scalar.TryGetValue<string>(value: out _) && !DocumentLowering.TryReadNumber(node: key, number: out _))) {
+
+            if ((key is not DocumentPrimitive scalar) || (!scalar.TryGetValue<string>(value: out _) && !DocumentLowering.TryReadNumber(node: key, number: out _))) {
                 return Refuse(
                     call: call,
                     message: "groupBy's lambda yields a string or a number to key by",
@@ -603,17 +607,17 @@ public static partial class DocumentBuiltins {
         DocumentDepth height = default;
 
         if (listing is null) {
-            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, scope: scope, source: out source)) {
+            if (!TryReadOperand(args: args, array: out array, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, scope: scope, source: out source)) {
                 return null;
             }
         } else {
             using var measured = scope.Budget.MeasureHeight();
 
-            if (!TryReadOperand(array: out array, args: args, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, scope: scope, source: out source)) {
+            if (!TryReadOperand(args: args, array: out array, call: call, expected: 2, fieldKey: fieldKey, lambda: out lambda, scope: scope, source: out source)) {
                 return null;
             }
             // The list's own evaluation as the let's closing lists it: the collection, and the list read inside it.
-            height = (measured.Height + new DocumentDepth(Evaluation: 1, Expansion: 0, Bindings: 0));
+            height = (measured.Height + new DocumentDepth(Bindings: 0, Evaluation: 1, Expansion: 0));
         }
 
         if (lambda!.Parameters.Count is < 1 or > 2) {
@@ -1052,7 +1056,7 @@ public static partial class DocumentBuiltins {
             for (var index = callback.Index; (index <= last); index++) {
                 var argument = call.Arguments[index];
 
-                if ((argument.Value is LambdaExpressionNode) || (DocumentLowering.DocumentCallback(argument.Value, scope, callback.Min, callback.Max) is not { } lambda)) { continue; }
+                if ((argument.Value is LambdaExpressionNode) || (DocumentLowering.DocumentCallback(expression: argument.Value, scope: scope, minimum: callback.Min, maximum: callback.Max) is not { } lambda)) { continue; }
                 (changed ??= [.. call.Arguments])[index] = argument with { Value = lambda };
             }
             if (changed is not null) { call = call with { Arguments = changed }; }
