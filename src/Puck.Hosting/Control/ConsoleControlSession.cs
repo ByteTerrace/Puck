@@ -169,7 +169,7 @@ public sealed class ConsoleControlSession : IControlSession {
                 id,
                 "completed",
                 (presented
-                    ? $"Next presented frame ({measurementStamp}), read as the display showed it; completion does not certify an earlier mutation or an exact simulation tick.\n{PresentedFrameReport.Format(frames: result.Presented, region: result.Region, measurementStamp: measurementStamp, range: result.Range)}"
+                    ? $"Next presented frame ({measurementStamp}), read as the display showed it; completion does not certify an earlier mutation or an exact simulation tick.\n{PresentedFrameReport.Format(frames: result.Presented, region: result.Region, measurementStamp: measurementStamp, range: result.Range, includePaths: false)}"
                     : ((request.StateStamp is { } stamp)
                         ? $"Settled still ({measurementStamp}) held at {stamp}; the frame shows tick {(result.Tick?.ToString(provider: System.Globalization.CultureInfo.InvariantCulture) ?? "unknown")}."
                         : $"Next composed frame ({measurementStamp}); completion does not certify an earlier mutation or an exact simulation tick.")),
