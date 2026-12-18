@@ -1,6 +1,6 @@
 meaning: the slice's draw pass: clear (0.05, 0.05, 0.08, 1) to the swapchain, 3 vertices, push at <- shown(pos) interpolated, size 0.1 and color (1, 0.6, 0.1, 1) from the constant bytes
 expect: accept
-sha256: 133d0a165a8a0564b5f9e336f0e0358f5a558b488c4ddb755e3c13b233b763b1
+sha256: c5b24daa05b4ab522beaab9be205c64871075fc3267a018695e77019d5493422
 passes: 1
 push: 2:0x2<-0~ 1:8x1<-0 1:16x4<-4
 constants: cdcccc3d0000803f9a99193fcdcccc3d0000803f

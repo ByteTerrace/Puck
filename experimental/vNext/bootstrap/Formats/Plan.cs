@@ -3,7 +3,13 @@ using System.Text;
 namespace Puck.Formats;
 
 public enum PlanKind : uint { World = 1, Node = 2 }
+/// <summary>The platform a node plan is for (spec/plan.md §2); world plans are for every platform (0).</summary>
 public enum PlanOs : uint { Any = 0, Windows = 1, Linux = 2 }
+
+/// <summary>Instruction sets an image is for (spec/image.md §2): 1 is x86-64-v3 with the Puck ABI.</summary>
+public static class Isa {
+    public const uint X64 = 1;
+}
 public enum PortKind : uint { SampledIn = 1, EventIn = 2, EventOut = 3 }
 public enum ExportKind : uint { Sampled = 1, Event = 2 }
 
@@ -12,7 +18,18 @@ public sealed record CodeSlot(uint Target, uint Ordinal) {
     public static CodeSlot DataCell { get; } = new(Cell, 0);
 }
 
-public sealed record CodeEntry(Digest Image, Seq<CodeSlot> Slots);
+/// <summary>One mapped binding: an image per instruction set (sorted by ISA), the same slots for each.</summary>
+public sealed record CodeEntry(Seq<IsaImage> Images, Seq<CodeSlot> Slots) {
+    public CodeEntry(Digest x64, Seq<CodeSlot> slots) : this(new[] { new IsaImage(Isa.X64, x64) }, slots) { }
+    public Digest Image => Images.First(i => i.Isa == Isa.X64).Image;
+}
+
+public sealed record IsaImage(uint Isa, Digest Image);
+
+/// <summary>The frame program for one GPU code target (spec/frame.md §4): 1 is SPIR-V 1.6 for Vulkan 1.3.</summary>
+public sealed record TargetProgram(uint Target, Digest Program) {
+    public const uint SpirV = 1;
+}
 
 public sealed record Block(string Key, Seq<string> Was, Digest Layout, uint Offset, uint Size, uint Code, uint Tick, uint Migrate, Seq<uint> Reads, Seq<uint> Writes) {
     public const uint None = 0xFFFFFFFF;
@@ -56,8 +73,10 @@ public sealed record Plan(
     Seq<MigrationEntry> Migrations,
     uint PresentSize,
     Seq<Copy> PresentFields,
-    Digest FrameProgram,
+    Seq<TargetProgram> FramePrograms,
     Budget Budget) {
+    /// <summary>The SPIR-V frame program, or zero for a world without a frame.</summary>
+    public Digest FrameProgram => FramePrograms.FirstOrDefault(p => p.Target == TargetProgram.SpirV)?.Program ?? Digest.Zero;
     public static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x50, 0x4C, 0x4E, 0x01];
 
     public byte[] Encode() {
@@ -88,7 +107,11 @@ public sealed record Plan(
         var w = new ByteWriter().Str(Family).U32(Rate).U32(ArenaSize).U32(EntryBlock).U32(RunOrdinal);
         w.U32(Code.Count);
         foreach (var c in Code) {
-            w.D(c.Image).U32(c.Slots.Count);
+            w.U32(c.Images.Count);
+            foreach (var i in c.Images) {
+                w.U32(i.Isa).D(i.Image);
+            }
+            w.U32(c.Slots.Count);
             foreach (var s in c.Slots) {
                 w.U32(s.Target).U32(s.Ordinal);
             }
@@ -137,7 +160,11 @@ public sealed record Plan(
     byte[] PresentSection() {
         var w = new ByteWriter().U32(PresentSize);
         Copies(w, PresentFields);
-        return w.D(FrameProgram).ToArray();
+        w.U32(FramePrograms.Count);
+        foreach (var f in FramePrograms) {
+            w.U32(f.Target).D(f.Program);
+        }
+        return w.ToArray();
     }
 
     byte[] BudgetSection() {
@@ -183,13 +210,17 @@ public sealed record Plan(
         var code = new List<CodeEntry>();
         var nCode = Count(ref r, "code table");
         for (var i = 0; i < nCode; i++) {
-            var image = r.D("code image");
+            var images = new List<IsaImage>();
+            var ni = Count(ref r, "code images");
+            for (var k = 0; k < ni; k++) {
+                images.Add(new IsaImage(r.U32("image isa"), r.D("code image")));
+            }
             var slots = new List<CodeSlot>();
             var m = Count(ref r, "slots");
             for (var k = 0; k < m; k++) {
                 slots.Add(new CodeSlot(r.U32("slot target"), r.U32("slot ordinal")));
             }
-            code.Add(new CodeEntry(image, slots.ToArray()));
+            code.Add(new CodeEntry(images.ToArray(), slots.ToArray()));
         }
         var blocks = new List<Block>();
         var nBlocks = Count(ref r, "blocks");
@@ -242,7 +273,11 @@ public sealed record Plan(
         Require.That(r.Position == 32 + simSize, "PLN99", $"plan is not in canonical form at byte {r.Position}: the sim section's size says it ends at {32 + simSize}; recompose it");
         var pSize = r.U32("present size");
         var fields = ReadCopies(ref r, "present fields");
-        var frame = r.D("frame program");
+        var frames = new List<TargetProgram>();
+        var nf = Count(ref r, "frame programs");
+        for (var k = 0; k < nf; k++) {
+            frames.Add(new TargetProgram(r.U32("gpu target"), r.D("frame program")));
+        }
         Require.That(r.Position == 32 + simSize + presentSize, "PLN99", $"plan is not in canonical form at byte {r.Position}: the present section's size says it ends at {32 + simSize + presentSize}; recompose it");
         var budget = new Budget(r.U64("cpu declared"), r.U64("cpu need"), r.U64("gpu declared"), r.U64("gpu need"), r.U64("tick ops"), r.U64("frame ops"), r.U64("stack bytes"), r.U64("bake declared"), ReadTargets(ref r)) {
             MaxWorlds = r.U32("max worlds"),
@@ -251,7 +286,7 @@ public sealed record Plan(
         };
         r.End("PLN99");
         var plan = new Plan((PlanKind)kind, (PlanOs)os, family, rate, arena, entry, run, code.ToArray(), blocks.ToArray(), schedule, prev,
-            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frame, budget);
+            seats.ToArray(), ports.ToArray(), exports.ToArray(), migrations.ToArray(), pSize, fields, frames.ToArray(), budget);
         plan.Validate();
         var again = plan.Encode();
         if (!again.AsSpan().SequenceEqual(bytes)) {
@@ -323,6 +358,9 @@ public sealed record Plan(
             }
         }
         for (var i = 0; i < Code.Count; i++) {
+            var isas = Code[i].Images.Select(x => x.Isa).ToList();
+            Require.That(isas.Count >= 1 && isas.Zip(isas.Skip(1)).All(p => p.First < p.Second) && isas.All(x => x == Isa.X64), "PLN06",
+                $"code entry {i} names images for instruction sets [{string.Join(", ", isas)}]; each entry names one image per ISA, sorted, and v1 knows ISA 1 (x86-64-v3); recompose the plan");
             for (var s = 0; s < Code[i].Slots.Count; s++) {
                 var t = Code[i].Slots[s].Target;
                 Require.That(t == CodeSlot.Cell || (t < Code.Count && t != i), "PLN06", $"code entry {i} slot {s} names entry {t}, which does not exist, or the imports form a cycle; recompose the plan");
@@ -347,6 +385,9 @@ public sealed record Plan(
         Sorted("exports", Exports.Select(e => e.Key));
         Sorted("migrations", Migrations.Select(m => m.From.ToString()));
         Sorted("time targets", Budget.Targets.Select(t => t.Profile));
+        var targets = FramePrograms.Select(f => f.Target).ToList();
+        Require.That(targets.Zip(targets.Skip(1)).All(p => p.First < p.Second) && targets.All(t => t == TargetProgram.SpirV), "PLN09",
+            $"frame programs is not sorted or has a duplicate key '{string.Join(",", targets)}'; one frame program per GPU code target, and v1 knows target 1 (SPIR-V); recompose the plan");
         Sorted("pools", Budget.Pools.Select(p => p.Name));
         Require.That(Kind == PlanKind.Node || (Budget.MaxWorlds == 0 && Budget.MaxRetiring == 0 && Budget.Pools.Count == 0), "BUD06",
             "the budget section is a world plan's with node pools; recompose the plan");

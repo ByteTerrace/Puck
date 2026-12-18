@@ -6,7 +6,24 @@ public sealed record PushSource(uint Kind, uint To, uint Count, uint From, uint 
     public const uint Constant = 1, PresentFixed = 2, PresentFixed32 = 3, PresentRaw = 4;
 }
 
-public sealed record FrameBarrier(uint Resource, uint OldLayout, uint NewLayout, ulong SrcStage, ulong SrcAccess, ulong DstStage, ulong DstAccess);
+/// <summary>Our texel formats (spec/frame.md §4); each executor maps them (Vulkan: VK_FORMAT_*).</summary>
+public static class TexelFormat {
+    public const uint Rgba8Unorm = 1, Rgba8Srgb = 2, Bgra8Srgb = 3, Rgba16Float = 4, R32Float = 5, Depth32Float = 6;
+}
+
+/// <summary>Our usage bits for a resource.</summary>
+public static class Usage {
+    public const uint ColorTarget = 1, Sampled = 2, Storage = 4, CopySource = 8, CopyTarget = 16, DepthTarget = 32;
+}
+
+/// <summary>How a pass touches a resource; barriers are pairs of these (spec/frame.md §4).</summary>
+public static class Access {
+    public const uint None = 0, ColorWrite = 1, SampledRead = 2, StorageRead = 3, StorageWrite = 4, CopyRead = 5, CopyWrite = 6, DepthWrite = 7, Present = 8;
+    public const uint Last = Present;
+}
+
+/// <summary>A barrier between two accesses of one resource, in our terms; the executor derives stages and layouts.</summary>
+public sealed record FrameBarrier(uint Resource, uint Before, uint After);
 
 public sealed record FramePass(
     uint Kind, uint Target, uint Load, Seq<float> Clear,
@@ -19,10 +36,12 @@ public sealed record FramePass(
 /// <summary>The frame program (spec/frame.md §4).</summary>
 public sealed record FrameProgram(Seq<FrameResource> Resources, Seq<FramePass> Passes, byte[] Constants) {
     public static readonly byte[] Magic = [0x50, 0x55, 0x43, 0x4B, 0x46, 0x52, 0x4D, 0x01];
+    /// <summary>The GPU code target its shaders are for: 1, SPIR-V 1.6 for Vulkan 1.3.</summary>
+    public uint Target { get; init; } = TargetProgram.SpirV;
     public const int MaxPush = 128;
 
     public byte[] Encode() {
-        var w = new ByteWriter().Bytes(Magic).U32(0).U32(Resources.Count).U32(Passes.Count).U32(Constants.Length);
+        var w = new ByteWriter().Bytes(Magic).U32(Target).U32(Resources.Count).U32(Passes.Count).U32(Constants.Length);
         foreach (var r in Resources) {
             w.U32(r.Kind).U32(r.Format).U32(r.MaxWidth).U32(r.MaxHeight).U64(r.Bytes).U32(r.Usage).U32(r.AliasGroup);
         }
@@ -41,7 +60,7 @@ public sealed record FrameProgram(Seq<FrameResource> Resources, Seq<FramePass> P
             }
             w.U32(p.Barriers.Count);
             foreach (var b in p.Barriers) {
-                w.U32(b.Resource).U32(b.OldLayout).U32(b.NewLayout).U32(0).U64(b.SrcStage).U64(b.SrcAccess).U64(b.DstStage).U64(b.DstAccess);
+                w.U32(b.Resource).U32(b.Before).U32(b.After);
             }
         }
         return w.Bytes(Constants).ToArray();
@@ -54,7 +73,8 @@ public sealed record FrameProgram(Seq<FrameResource> Resources, Seq<FramePass> P
         var r = new ByteReader(bytes, "FRM04", "frame program");
         Require.That(bytes.Length >= 8 && bytes[..8].SequenceEqual(Magic), "FRM05", "magic is not PUCKFRM version 1; this is not a frame program, or it is from a newer composer");
         r.Position = 8;
-        r.Zeros(4, "flags", "FRM99");
+        var codeTarget = r.U32("gpu code target");
+        Require.That(codeTarget == TargetProgram.SpirV, "FRM06", $"pass 0: code target is {codeTarget}, which is not allowed: v1 knows target 1 (SPIR-V 1.6 for Vulkan 1.3); recompose the plan");
         var nr = r.U32("resource count");
         var np = r.U32("pass count");
         var nc = r.U32("constant bytes length");
@@ -87,22 +107,23 @@ public sealed record FrameProgram(Seq<FrameResource> Resources, Seq<FramePass> P
             Require.That(nb <= (uint)r.Remaining, "FRM04", "frame program ends inside barriers; the bytes are truncated: fetch it again by hash");
             var barriers = new List<FrameBarrier>();
             for (var k = 0; k < nb; k++) {
-                var res = r.U32("barrier resource");
-                var oldL = r.U32("old layout");
-                var newL = r.U32("new layout");
-                r.Zeros(4, "barrier reserved", "FRM99");
-                barriers.Add(new FrameBarrier(res, oldL, newL, r.U64("src stage"), r.U64("src access"), r.U64("dst stage"), r.U64("dst access")));
+                barriers.Add(new FrameBarrier(r.U32("barrier resource"), r.U32("access before"), r.U32("access after")));
             }
             passes.Add(new FramePass(kind, target, load, clear, vs, fs, cs, pushLayout, pushSize, vertices, instances, groups, push.ToArray(), barriers.ToArray()));
         }
         var constants = r.Bytes((int)nc, "constant bytes").ToArray();
         r.End("FRM99");
-        var program = new FrameProgram(resources.ToArray(), passes.ToArray(), constants);
+        var program = new FrameProgram(resources.ToArray(), passes.ToArray(), constants) { Target = codeTarget };
         program.Validate(presentSize);
         return program;
     }
 
     public void Validate(uint? presentSize = null) {
+        for (var k = 0; k < Resources.Count; k++) {
+            var res = Resources[k];
+            var ok = res.Kind is 1 or 2 && (res.Kind == 2 ? res.Format == 0 && res.Bytes > 0 : res.Format is >= TexelFormat.Rgba8Unorm and <= TexelFormat.Depth32Float && res.MaxWidth > 0 && res.MaxHeight > 0 && res.Bytes == 0) && res.Usage != 0 && res.Usage < 64;
+            Require.That(ok, "FRM06", $"pass 0: resource {k} is {res}, which is not allowed: an image has a format and extent, a buffer bytes, and each a usage; recompose the plan");
+        }
         for (var i = 0; i < Passes.Count; i++) {
             var p = Passes[i];
             void Field(bool ok, string field, object value, string why) =>
@@ -118,6 +139,9 @@ public sealed record FrameProgram(Seq<FrameResource> Resources, Seq<FramePass> P
             }
             Require.That(p.PushSize <= MaxPush, "FRM03", $"push block of {p.PushSize} bytes is over 128; move data to a uniform or storage buffer");
             Field(p.PushLayout.IsZero == (p.PushSize == 0), "push layout", p.PushLayout.IsZero ? "zero" : "set", "a push block has both a layout and a size, or neither");
+            foreach (var b in p.Barriers) {
+                Field(b.Resource < Resources.Count && b.Before <= Access.Last && b.After <= Access.Last && b.Before != b.After, "barrier", $"{b.Resource}:{b.Before}->{b.After}", "a barrier names a resource and two different accesses");
+            }
             uint lastTo = 0;
             for (var k = 0; k < p.Push.Count; k++) {
                 var s = p.Push[k];

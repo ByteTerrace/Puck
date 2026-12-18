@@ -1,13 +1,13 @@
 meaning: the slice's world plan: one seat (pad: Stick), one instance (shape at 64, tick ordinal 0, reading the seat), one present field (pos), the frame program of frame/slice
 expect: accept
-sha256: 71872961df2a162a274d319a441052b58da7a50b3081857b323282c8fbdae909
+sha256: 4979273d5df76c0788be5eb61ad4df09276262814f608d9a7a9d5b49feb4592f
 kind: world
 os: any
 family: slice
-sim-plan: 8d097efc9ff1f6b5cbdff830dba7e2c253229598dc5d7efc5cbc6aca27a60acc
-present-schema: ac571f0e8ac0369a8618bf25476e79e50902b8c88ddf49fb1752df98f7a792d0
+sim-plan: ea2121b8325b78e759b7991b32a2683b19af5610dfd556ae5b8000e32fbd9835
+present-schema: 2e8cdae6a28b50d61d97ccbe0c5b5dd35099e6f8a54effa41d77679c0eff63dd
 arena-digest: bffae41e54b36516351a7f65780bf30d241d02d96e47f64af343f7681b0292e5
-code: 4a7e331f[]
+code: 1:4a7e331f[]
 blocks: _world@0+6 shape@64+32
 migrations: 
 cpu-need: 8172

@@ -36,7 +36,7 @@ public static class Plans {
             new("left", Seq<string>.Empty, Puck.Laws.Slice.Shape.Hash, 64, 32, 2, 0, Block.None, new uint[] { 0 }, Seq<uint>.Empty),
             new("right", Seq<string>.Empty, Puck.Laws.Slice.Shape.Hash, 128, 32, 3, 0, Block.None, new uint[] { 0 }, Seq<uint>.Empty),
         };
-        var plan = Slice with { Family = "pair", Code = code, Blocks = blocks, Schedule = new uint[] { 1, 2 }, PresentSize = 0, PresentFields = Seq<Copy>.Empty, FrameProgram = Digest.Zero };
+        var plan = Slice with { Family = "pair", Code = code, Blocks = blocks, Schedule = new uint[] { 1, 2 }, PresentSize = 0, PresentFields = Seq<Copy>.Empty, FramePrograms = Seq<TargetProgram>.Empty };
         return plan with { Budget = plan.Budget with { CpuNeed = Budgets.CpuNeed(plan, [], Puck.Laws.Slice.Layout) } };
     }
 
@@ -100,7 +100,7 @@ public static class Plans {
             Pools = new NodePool[] { new("code", 16 << 20), new("gpu", 256 << 20), new("scratch", 4 << 20), new("staging", 32 << 20), new("worlds", 64 << 20) },
         };
         return new Plan(PlanKind.Node, os, "node", 60, 4096, 1, 0, code, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
-            Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Digest.Zero, budget);
+            Seq<Seat>.Empty, Seq<Port>.Empty, Seq<PlanExport>.Empty, Seq<MigrationEntry>.Empty, 0, Seq<Copy>.Empty, Seq<TargetProgram>.Empty, budget);
     }
 
     public static LayoutDescriptor Layouts(Digest hash) =>
@@ -119,7 +119,7 @@ public static partial class VectorFiles {
         yield return V("sim-plan", p.SimPlan);
         yield return V("present-schema", p.PresentSchema);
         yield return V("arena-digest", p.ArenaDigest);
-        yield return V("code", string.Join(' ', p.Code.Select(c => $"{c.Image.ToString()[..8]}[{string.Join(',', c.Slots.Select(s => s.Target == CodeSlot.Cell ? "cell" : $"{s.Target}#{s.Ordinal}"))}]")));
+        yield return V("code", string.Join(' ', p.Code.Select(c => $"{string.Join('+', c.Images.Select(i => $"{i.Isa}:{i.Image.ToString()[..8]}"))}[{string.Join(',', c.Slots.Select(s => s.Target == CodeSlot.Cell ? "cell" : $"{s.Target}#{s.Ordinal}"))}]")));
         yield return V("blocks", string.Join(' ', p.Blocks.Select(b => $"{b.Key}@{b.Offset}+{b.Size}")));
         yield return V("migrations", string.Join(' ', p.Migrations.Select(m => $"{m.From.ToString()[..8]}:{string.Join(',', m.Program)}")));
         yield return V("cpu-need", p.Budget.CpuNeed);

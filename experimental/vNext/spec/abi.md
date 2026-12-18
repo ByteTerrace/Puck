@@ -2,13 +2,19 @@
 
 The Puck ABI (choice 12), the foreign thunks the compiler generates in both directions, the HostTable the stub gives the
 node, the stub-owned gate page for OS and driver callbacks (choice 11), safe points and `park`, and the data-import
-cell. One ABI on Windows and Linux is what lets one image serve both (choice 5). The code is
-`bootstrap/Formats/Abi.cs`: signature text and hashes, argument locations for each convention, and the HostTable.
+cell. One ABI per instruction set, the same on every platform, is what lets one image serve Windows and Linux (choice 5)
+and later UEFI and consoles of the same ISA: an image is per ISA, never per OS. The code is `bootstrap/Formats/Abi.cs`:
+signature text and hashes, argument locations for each convention, and the HostTable. The conventions it follows are
+the System V AMD64 psABI (§3.2) and Microsoft's x64 calling convention; the Puck ABI is our own only where neither
+serves (no red zone, explicit context, the frame-pointer rule).
 
 ## 1. The Puck ABI
 
-Every call between modules, and between the stub or node and a module, uses it. Target: x86-64-v3 (AVX2, BMI1, BMI2,
-FMA, LZCNT, MOVBE); the SHA extensions only behind a CPUID check, in hashing only.
+Every call between modules, and between the stub or node and a module, uses it. It is defined per instruction set;
+v1 defines ISA 1, x86-64-v3 (AVX2, BMI1, BMI2, FMA, LZCNT, MOVBE; the SHA extensions only behind a CPUID check, in
+hashing only). **Door:** AArch64 (ISA 2, with the Switch) gets its own Puck ABI section here, built on AAPCS64's
+registers the way ISA 1 builds on System V's; the layout rules and PIR are already ISA-neutral, and
+`spec/arithmetic.md`'s exact results are what keep state hashes equal across ISAs.
 
 | Rule | Puck ABI |
 |---|---|
@@ -64,8 +70,17 @@ MigrateEnv, 8-aligned
 
 Code never calls an OS, a driver or the Vulkan loader directly. The compiler generates one thunk per declared foreign
 signature, in each direction, from its declaration (`lang.md` spells it; `os` modules are the only ones allowed to
-declare them, by the `node` effect). In v1 a foreign signature holds only scalars (`i8`–`u64`, `bool`, `f32`) and
-pointers; aggregates by value are refused at compile time.
+declare them, by the `node` effect), and from a **table of platform calling conventions**:
+
+| Convention | ISA | Platforms | Status |
+|---|---|---|---|
+| `win64` (Microsoft x64) | 1 | Windows; UEFI firmware calls; Xbox | v1 |
+| `sysv` (System V AMD64 psABI) | 1 | Linux; PlayStation | v1 |
+| `aapcs64` (Arm AAPCS64) | 2 | Switch, AArch64 Linux | a door: a row and its rules, when ISA 2 comes |
+
+A foreign declaration names its convention (`win64 fn(...)`, §4), so one `os` module source can declare both and the
+composer binds the image of the platform's. In v1 a foreign signature holds only scalars (`i8`–`u64`, `bool`, `f32`)
+and pointers; aggregates by value are refused at compile time.
 
 **Outbound (Puck → foreign)**, given the arguments in Puck locations:
 
@@ -114,11 +129,17 @@ Puck ABI. Its layout:
 off        field
 0          32   hash: the HostTable's interface hash (below)
 32         u32  version = 1
-36         u32  os: 1 Windows, 2 Linux
-40         u32  page size = 4096
-44         u32  n, the number of entries = 27
-48 + 8i    ptr  entry i
+36         u32  platform: 1 Windows, 2 Linux (3 UEFI and the consoles are doors, unassigned in v1)
+40         u32  isa: 1 x86-64-v3
+44         u32  page size = 4096
+48         u32  capabilities: bit 0 'maps code', set when map can make bytes executable at run time
+52         u32  n, the number of entries = 27
+56 + 8i    ptr  entry i
 ```
+
+Mapping code at run time is a capability, not a given: a retail console forbids it. Where bit 0 is clear, `map` serves
+only plans whose images were linked ahead of time into the platform executable (`spec/image.md` §8), and refuses others
+with `PKM25`.
 
 | i | Entry | Signature | Contract |
 |---|---|---|---|

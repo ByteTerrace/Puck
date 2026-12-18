@@ -116,7 +116,7 @@ public static class Slice {
         return new Plan(PlanKind.World, PlanOs.Any, "slice", 60, 4096, Block.None, Block.None,
             new[] { new CodeEntry(StandIn(shapeImage), Seq<CodeSlot>.Empty) }, blocks, new uint[] { 1 }, Seq<Copy>.Empty,
             new[] { new Seat("pad", StickLayout.Hash, 0) }, Seq<Port>.Empty, Seq<PlanExport>.Empty,
-            migrations ?? Seq<MigrationEntry>.Empty, 16, new[] { new Copy(64, 0, 16) }, (frame ?? Frame()).Hash, SliceBudget);
+            migrations ?? Seq<MigrationEntry>.Empty, 16, new[] { new Copy(64, 0, 16) }, new[] { new TargetProgram(TargetProgram.SpirV, (frame ?? Frame()).Hash) }, SliceBudget);
     }
 
     /// <summary>A world id for the vectors: owner key 32 × 0x01, family 'slice', nonce zero (spec/input.md §1).</summary>

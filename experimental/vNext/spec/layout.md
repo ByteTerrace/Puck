@@ -44,7 +44,8 @@ Composites, where `s` and `a` are the element's size and alignment and `round(x,
 
 The `gpu` rule is Vulkan's std430 rule restricted to these types, so a push block's CPU bytes and its SPIR-V `Offset`
 decorations come from one descriptor (`spec/frame.md` §3). Nothing in the `state` rule depends on the machine, so a
-block's bytes are the same on Windows and Linux by construction.
+block's bytes are the same on every OS and every instruction set by construction (no pointer, no native alignment, no
+endianness but little).
 
 ## 3. Pools, handles, generations
 

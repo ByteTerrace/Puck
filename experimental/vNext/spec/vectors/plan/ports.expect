@@ -1,13 +1,13 @@
 meaning: a zone with a sampled inbound port, an inbound and an outbound event port, and a sampled export
 expect: accept
-sha256: 3069ffc61680f4e867298b788d79f2ecd84627cec92bf926ab39f025ec5e552e
+sha256: 2f7498823d8a6a2c2d750cab80d3950fa9fba7e3a89e3f9bcc968f1bf0eb4b86
 kind: world
 os: any
 family: zone
-sim-plan: 5a0606a886f2ad56bc5c72e6c23bee04bcd84a010449b39363272df7a2e193bf
-present-schema: f70b5730a16c793a57b970acb4c094bcdea0b1c089db7886d4a61af57d85fbcb
+sim-plan: 408d1e42eefcd28abd359216fe78b7510e75f2946ca043737b657c4c1ec311b2
+present-schema: 0ccfd127101f751ae1f1a53e4856975f44936bb441d63233d6d71e4ce28d4f65
 arena-digest: 42848861567642eaa30c31f785a116fb43bbadbfcc798be3697f3352b8a255e4
-code: 4a7e331f[]
+code: 1:4a7e331f[]
 blocks: _world@0+536 shape@576+32
 migrations: 
 cpu-need: 34700

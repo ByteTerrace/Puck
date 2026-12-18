@@ -37,7 +37,8 @@ rebuilt.
 off  size  field
 0    8     magic 50 55 43 4B 50 4C 4E 01 ("PUCKPLN", version 1)
 8    4     kind: 1 world plan, 2 node plan
-12   4     os: 0 for a world plan (shared by every OS); 1 Windows or 2 Linux for a node plan
+12   4     platform: 0 for a world plan (shared by every platform); 1 Windows or 2 Linux for a node plan (node.win,
+           node.linux; node.efi and the consoles' are doors, unassigned in v1)
 16   4     sim section size S
 20   4     present section size P
 24   4     budget section size B
@@ -55,6 +56,8 @@ Three hashes come from one plan:
 | `sim_plan` | `SHA-256(tag("puck.simplan.v1") ‖ u32 kind ‖ u32 os ‖ sim section)` | the state hash (`spec/layout.md` §9) |
 | present schema | `SHA-256(tag("puck.present.v1") ‖ present section)` | present slots (`spec/layout.md` §10), the frame program |
 
+The `os` field of the header is the platform; `PlanOs` in the code.
+
 So an edit that changes only presentation (a colour, a shader) changes the plan hash, and with it the chain, but not
 `sim_plan`: state hashes run on unchanged across it.
 
@@ -67,7 +70,8 @@ u32     arena size          a multiple of 4096 (spec/layout.md §6)
 u32     entry block         node plans: the block whose image exports 'run' and the workers; world plans: 0xFFFFFFFF
 u32     run ordinal         node plans: the ordinal of 'run' in that image; world plans: 0xFFFFFFFF
 u32 n   code table          n mapped bindings (spec/image.md §4):
-          D       image
+          u32 k, {u32 isa, D image}[k]   one image per instruction set, sorted by ISA (v1: ISA 1 only), all
+                                         implementing the same interface, so one world plan serves every ISA
           u32 m   slots, one per import of the image, in import order:
                     u32 target   a code-table index, or 0xFFFFFFFF for a data cell
                     u32 ordinal  the target's export ordinal (0 for a data cell)
@@ -100,7 +104,8 @@ the composer's order, which is part of the plan.
 ```
 u32     present size        P, the present block's size (spec/layout.md §10)
 u32 n   present fields      {u32 from (arena offset), u32 to (present block offset), u32 length}, sorted by 'to'
-D       frame program       the frame program product (spec/frame.md §4), or zero for a world without a frame
+u32 n   frame programs      {u32 GPU code target, D frame program}: one per target, sorted (v1: target 1, SPIR-V);
+                            none for a world without a frame. One world plan serves every GPU executor
 ```
 
 ### The budget section
@@ -165,6 +170,10 @@ with `LAY08`'s text, unless the instance's authored `migrate` covers it, in whic
 block's `call`. Each `from` digest is a predecessor the composer was given (the channel's accepted plans for the world,
 `spec/input.md` §6); a switch from a predecessor with no program and a different arena digest is refused at prepare
 (`PLN10`). The node plan's own arena migrates by the same ops when the core updates itself (`spec/abi.md` §6).
+
+On a platform without the 'maps code' capability (`spec/image.md` §8), a switch is possible only to a plan whose code
+entries are all linked into the executable; such a switch, its derived migration and its frame programs need no new
+code, so a layout, constant-block, shader or frame edit stays hot there and a tick edit does not.
 
 ## 7. What compose refuses
 

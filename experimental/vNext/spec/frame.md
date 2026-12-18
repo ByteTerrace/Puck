@@ -2,9 +2,17 @@
 
 The GPU subset the compiler emits (choice 17), the push and uniform layouts that come from one descriptor, the frame
 program's shape, what the frame thread may do, and present timing (choice 18). The frame program's reader and writer
-are `bootstrap/Formats/FrameProgram.cs`. P2 builds the SPIR-V back end and the `gpu` module to this file.
+are `bootstrap/Formats/FrameProgram.cs`. P2 builds the GPU back end and the `gpu` module to this file.
 
-## 1. Vulkan
+**The seam.** The frame program (§4) is in our own terms: resources, passes, the accesses they make and the barriers
+between them. An **executor** turns it into one API's calls, and a **GPU code target** names the shader binaries it
+runs. v1 has one of each: the Vulkan 1.3 executor (§1) and target 1, SPIR-V 1.6. **Doors:** UEFI keeps the Vulkan
+executor through a hosted RADV (the old Puck's `experimental/Puck.BareMetal/docs/amd-vulkan-plan.md`: a UEFI image
+hosting ring-3 musl RADV with its ICD entered directly, no loader and no WSI, scan-out by copying to the GOP
+framebuffer); consoles later bring a D3D12 executor and others, each with its code target (DXIL, ...). A world plan
+names one frame program per code target (`spec/plan.md` §2), so it stays one plan everywhere.
+
+## 1. The Vulkan executor
 
 - **Vulkan 1.3 core** with `dynamicRendering` and `synchronization2` enabled; no render passes or framebuffers.
 - Instance extensions: `VK_KHR_surface` and `VK_KHR_win32_surface` or `VK_KHR_xcb_surface`. Device extension:
@@ -26,7 +34,7 @@ are `bootstrap/Formats/FrameProgram.cs`. P2 builds the SPIR-V back end and the `
 
 Every SPIR-V module the compiler emits is:
 
-- **SPIR-V 1.6**, `Shader` capability, `Logical` addressing, `GLSL450` memory model, one entry point per module named
+- for target 1, **SPIR-V 1.6**, `Shader` capability, `Logical` addressing, `GLSL450` memory model, one entry point per module named
   `main`, whose interface lists **every** global variable the entry point references, push constants included (the
   attack on X 14 and on A 9 measured `spirv-val` refusing the omission, and lavapipe failing it).
 - **Call-free**: every function is inlined into `main` (a real `OpFunctionCall` lost the device on NVIDIA,
@@ -67,27 +75,40 @@ write→write) of the resources it touches. Its bytes (magic `PUCKFRM` then `01`
 ```
 off  size  field
 0    8     magic 50 55 43 4B 46 52 4D 01
-8    4     flags = 0
+8    4     GPU code target of its shaders: 1, SPIR-V 1.6 for Vulkan 1.3
 12   4     resource count R
 16   4     pass count N
 20   4     constant bytes length C
-24   R × 32  resources {u32 kind (1 image, 2 buffer), u32 format (a VkFormat; 0 for a buffer), u32 max width,
-                       u32 max height, u64 bytes (a buffer's), u32 usage (Vk*UsageFlags), u32 alias group}
+24   R × 32  resources {u32 kind (1 image, 2 buffer), u32 format (§4.1; 0 for a buffer), u32 max width,
+                       u32 max height, u64 bytes (a buffer's; 0 for an image), u32 usage (§4.1), u32 alias group}
      N passes, each:
        u32 kind (1 graphics, 2 compute)
-       u32 target (0xFFFFFFFF: the swapchain image; else a resource index)
+       u32 target (0xFFFFFFFF: the screen, the platform's presentable image; else a resource index)
        u32 load (0 clear, 1 load, 2 don't care)
        f32 clear[4] (linear RGBA)
-       D vertex, D fragment, D compute    SPIR-V products (zero when the stage is absent)
+       D vertex, D fragment, D compute    shader products for the code target (zero when the stage is absent)
        D push layout                       its descriptor (zero: no push block)
        u32 push size
        u32 vertices, u32 instances         graphics: vkCmdDraw(vertices, instances, 0, 0)
        u32 groups[3]                       compute: vkCmdDispatch
        u32 n, push sources[n]              {u32 kind, u32 to, u32 count, u32 from, u32 interpolate}, sorted by 'to'
-       u32 b, barriers[b]                  {u32 resource, u32 old layout, u32 new layout, u32 0,
-                                            u64 src stage, u64 src access, u64 dst stage, u64 dst access}
+       u32 b, barriers[b]                  {u32 resource, u32 access before, u32 access after} (§4.1), before the pass
      C constant bytes
 ```
+
+### 4.1 Our terms
+
+| Formats | `1 rgba8_unorm`, `2 rgba8_srgb`, `3 bgra8_srgb`, `4 rgba16_float`, `5 r32_float`, `6 depth32_float` |
+|---|---|
+| Usage bits | `1 color target`, `2 sampled`, `4 storage`, `8 copy source`, `16 copy target`, `32 depth target` |
+| Accesses | `0 none`, `1 color write`, `2 sampled read`, `3 storage read`, `4 storage write`, `5 copy read`, `6 copy write`, `7 depth write`, `8 present` |
+
+The composer derives a barrier for every overlapping pair of accesses to one resource across passes (read→write,
+write→read, write→write; choice 17), from each resource's last access to its next. The Vulkan executor maps each
+format to its `VK_FORMAT_*`, each usage to `VkImageUsageFlags`/`VkBufferUsageFlags`, and each access to a
+synchronization2 stage, access mask and image layout (`color write` is `COLOR_ATTACHMENT_OUTPUT` /
+`COLOR_ATTACHMENT_WRITE` / `COLOR_ATTACHMENT_OPTIMAL`; `sampled read` is `FRAGMENT_SHADER` / `SHADER_SAMPLED_READ` /
+`SHADER_READ_ONLY_OPTIMAL`; `present` is `NONE` / `0` / `PRESENT_SRC_KHR`; one row per access in the executor).
 
 **Push sources** fill the push block each frame: kind 1 copies `count × 4` bytes from the constant bytes at `from`; kind
 2 reads `count` `fixed` values from the present block at `from` and converts each to `f32`; kind 3 the same from
@@ -96,7 +117,7 @@ is `previous + (current - previous) × alpha` in `f32`, from the slot's two halv
 half alone when the slot's flags say the previous half is not valid. A constant `push` value such as a colour lives in
 the constant bytes, so editing it changes the frame program and the plan but not `sim_plan`.
 
-**The swapchain target's barriers** are fixed, not listed: before the pass, `UNDEFINED → COLOR_ATTACHMENT_OPTIMAL` with
+**The screen's barriers** are the executor's, not listed. Vulkan's: before the pass, `UNDEFINED → COLOR_ATTACHMENT_OPTIMAL` with
 `src stage = COLOR_ATTACHMENT_OUTPUT`, `src access = 0`, `dst stage = COLOR_ATTACHMENT_OUTPUT`, `dst access =
 COLOR_ATTACHMENT_WRITE` (the acquire semaphore is waited at `COLOR_ATTACHMENT_OUTPUT`; the attack on X 7); after the last
 pass that writes it, `COLOR_ATTACHMENT_OPTIMAL → PRESENT_SRC_KHR` from `COLOR_ATTACHMENT_OUTPUT` /

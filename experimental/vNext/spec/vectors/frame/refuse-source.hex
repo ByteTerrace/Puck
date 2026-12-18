@@ -1,7 +1,7 @@
 # the colour source writing 5 floats from offset 16 of a 32-byte block
 # defect: push source 2's count is 5
 # 292 bytes; the comment after each line is the offset of its first byte
-50 55 43 4b 46 52 4d 01 00 00 00 00 00 00 00 00 # 0000
+50 55 43 4b 46 52 4d 01 01 00 00 00 00 00 00 00 # 0000
 01 00 00 00 14 00 00 00 01 00 00 00 ff ff ff ff # 0010
 00 00 00 00 cd cc 4c 3d cd cc 4c 3d 0a d7 a3 3d # 0020
 00 00 80 3f 47 62 20 c8 12 eb e7 c6 d6 4a 50 a5 # 0030

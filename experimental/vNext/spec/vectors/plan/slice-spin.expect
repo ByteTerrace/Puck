@@ -1,13 +1,13 @@
 meaning: after the field edit (spin: fixed added): a derived migration from the slice's arena digest copies the world block, pos and vel
 expect: accept
-sha256: 43eb2b63c3e778b24f1ab52f76ee9e4451d79cf6b1c93ae52071a076651884fb
+sha256: 9093d8174565578dddd25cb8e9d93aea1eebf77286763ddfefdc43b8b608d40a
 kind: world
 os: any
 family: slice
-sim-plan: 7d280b324abbbb2fe2f2cdc705ee466178961882a5136cbf45f310c01930dffd
-present-schema: ac571f0e8ac0369a8618bf25476e79e50902b8c88ddf49fb1752df98f7a792d0
+sim-plan: a825e05e455cb25c100f8c9d5ff1304a4207117086eb0e0c9070e048e9eea329
+present-schema: 2e8cdae6a28b50d61d97ccbe0c5b5dd35099e6f8a54effa41d77679c0eff63dd
 arena-digest: f2d7866debb5344fd0c14b20c13578eab08904ca9a6cfff4a630df17b851259f
-code: 2f8e5f88[]
+code: 1:2f8e5f88[]
 blocks: _world@0+6 shape@64+40
 migrations: bffae41e:CopyBytes { From = 0, To = 0, Length = 6 },CopyBytes { From = 64, To = 64, Length = 16 },CopyBytes { From = 80, To = 80, Length = 16 }
 cpu-need: 12652

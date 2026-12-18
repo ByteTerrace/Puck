@@ -22,7 +22,7 @@ off  size  field
 0    8     magic 50 55 43 4B 50 4B 4D 01 ("PUCKPKM", version 1)
 8    4     header size = 128
 12   4     flags = 0
-16   4     target = 1: x86-64-v3, Puck ABI v1
+16   4     isa = 1: x86-64-v3 with the Puck ABI (spec/abi.md §1); an image is per instruction set, never per OS
 20   4     page = 4096
 24   32    interface hash of the module's interface product
 56   32    build_key that produced it (spec/plan.md §1)
@@ -107,13 +107,23 @@ pass the last frame that used the plan (it calls `unmap` only then). Unmapping d
 `MEM_RELEASE` of a pool fails on Windows, so pages are decommitted or reused, never released). State holds no code
 address, so nothing dangles.
 
+## 8. Linked ahead of time (a door)
+
+Where the HostTable lacks the 'maps code' capability (`spec/abi.md` §5; retail consoles), the publisher links a plan's
+mapped bindings ahead of time into the one platform executable, with the same semantics: each code-table entry's text
+and const at a fixed base, its slots sealed at link time, the plan's hash and its entries' image hashes recorded in a
+table the stub's `map` reads instead of copying bytes. What stays hot there is what is data: a plan switch among plans
+whose code is linked in, every migration the composer derives (its ops are data, `spec/plan.md` §6), frame programs and
+shaders (GPU code is data to the CPU), present fields, budgets, and constants the code reads from a plan-supplied block.
+New CPU code (a changed tick) needs a new executable. v1 builds none of this.
+
 ## Refusals
 
 | Code | Text |
 |---|---|
 | `PKM01` | `image ends inside {field}; the bytes are truncated: fetch the image again by hash` |
 | `PKM02` | `magic is not PUCKPKM version 1; this is not a PKM image, or it is from a newer compiler` |
-| `PKM03` | `header {field} is {value} but must be {expected}; rebuild the image with the current compiler` |
+| `PKM03` | `header {field} is {value} but must be {expected}; rebuild the image with the current compiler` (an image for another ISA says so here) |
 | `PKM04` | `{rva} is {value} but the layout gives {expected}: const starts at the page after text and binding at the page after const; rebuild the image` |
 | `PKM05` | `export {i} has ordinal {ordinal}; ordinals are dense from 0 in the interface's order, so renumber them` |
 | `PKM06` | `export {i} at offset {offset} (size {size}) is not a 16-aligned function inside text; rebuild the image` |
@@ -127,6 +137,7 @@ address, so nothing dangles.
 | `PKM21` | `slot {slot} of code entry {entry} names {target}, which is not in the plan or has no export {ordinal}; recompose the plan` |
 | `PKM22` | `slot {slot} of code entry {entry} imports interface {want} but its target has interface {got}; recompose against the locked interface` |
 | `PKM23` | `slot {slot} of code entry {entry} expects signature {want} but export {ordinal} has {got}; recompile the importer against the interface` |
+| `PKM25` | `this platform cannot make code executable at run time, and plan {plan} was not linked into the executable; link it ahead of time or ship a new executable` |
 | `PKM24` | `the plan's code needs {need} bytes of the image pool and {free} are free; retire a plan or raise the node's code pool at the next start` |
 
 ## Vectors

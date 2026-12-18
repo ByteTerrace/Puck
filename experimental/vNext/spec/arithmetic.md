@@ -4,7 +4,10 @@ The one normative rule for simulation arithmetic (choice 7). Every value that re
 these rules, bit for bit, on every machine and by every back end. The reference evaluator is
 `bootstrap/Formats/Fixed.cs` (`Puck.Formats.Fixed`, `Puck.Formats.Int`, `Puck.Formats.Pcg32`); the compiler's constant
 folder is that evaluator, and P1's gate runs emitted x86-64 against it on the vectors below and on random operands.
-Presentation (`f32`, `f16`) is IEEE-754 and is not covered here: it never reaches a hash.
+Presentation (`f32`, `f16`) is IEEE-754 and is not covered here: it never reaches a hash. Because every result
+here is exact and defined without reference to a machine, the same rule gives the same bits on x86-64 now and on
+AArch64 later: it is what keeps state hashes equal across instruction sets as well as operating systems. The rounding is
+IEEE 754's roundTiesToEven applied to exact rationals; the stream is O'Neill's PCG32-XSH-RR (pcg-random.org).
 
 ## 1. Notation
 

@@ -129,7 +129,10 @@ public static class Abi {
 /// <summary>The HostTable v1 (spec/abi.md §5).</summary>
 public static class HostTable {
     public const int Version = 1;
-    public const int HeaderSize = 48;
+    /// <summary>hash[32], u32 version, u32 platform, u32 isa, u32 page, u32 capabilities, u32 count.</summary>
+    public const int HeaderSize = 56;
+    /// <summary>Capability bit 0: map can make code executable at run time (spec/abi.md §5).</summary>
+    public const uint MapsCode = 1;
 
     public static IReadOnlyList<(string Name, string Signature)> Entries { get; } = [
         ("log", "fn(ptr,u64)->()"),

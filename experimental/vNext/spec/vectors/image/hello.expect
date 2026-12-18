@@ -1,6 +1,6 @@
 meaning: slice step 1's image: export 0 is run(host, arena), which calls host.log("hello, puck", 11) and returns 0
 expect: accept
-sha256: 6d27d51c41b254c5f6ed33a73417921d107888c85823098cb46c2f0cef57655e
+sha256: a2007a4f79695034d358c02d0984590da84e9da04e124c5292b871dc7087da00
 interface: b430ea1af84407b7a161cff542e71314e46fdedc89355072379090f6bdb2f032
 text-size: 26
 const-rva: 4096
