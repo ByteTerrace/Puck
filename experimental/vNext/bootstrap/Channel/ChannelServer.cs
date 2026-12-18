@@ -101,7 +101,7 @@ public sealed partial class ChannelServer(Store store, Digest root, Func<ulong> 
 
     /// <summary>Answers one request; false when the connection must close (a body left unread).</summary>
     async Task<bool> Handle(HttpConnection c, HttpMessage request) {
-        var length = long.Parse(request.Header("Content-Length") ?? "0", CultureInfo.InvariantCulture);
+        var length = request.ContentLength ?? 0;
         if (!request.IsRequest) {
             await Text(c, 400, "the channel takes requests, not responses");
             return false;

@@ -25,9 +25,11 @@ public static class ChannelLaws {
     public static void StreamLength() {
         // The store and HTTP transport stream objects up to 4 GiB. No body is allocated for a header.
         var wire = "PUT /o/" + Digest.Of([1]) + " HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4294967296\r\n\r\n";
-        var connection = new HttpConnection(new MemoryStream(Ascii(wire)));
+        using var stream = new MemoryStream(Ascii(wire));
+        var connection = new HttpConnection(stream);
         var head = connection.ReadHeadAsync(default).GetAwaiter().GetResult()!;
-        Assert.Equal("4294967296", head.Header("Content-Length"), "4 GiB upload header");
+        Assert.Equal(1L << 32, head.ContentLength, "4 GiB upload header");
+        Assert.Equal(0, head.Body.Length, "reading a head does not allocate its declared body");
         Assert.Refuses("CHN01", () => HttpMessage.Decode(Ascii(wire)), "a whole message still needs its declared body");
     }
 
@@ -270,6 +272,16 @@ public static class ChannelLaws {
     });
 
     /// <summary>The spec's own refusal vectors (spec/vectors/channel/refuse-*.hex), sent as raw bytes.</summary>
+    [Law("channel/stream-limit")]
+    public static void StreamLimit() => Run("stream-limit", async loop => {
+        using var tcp = new TcpClient();
+        await tcp.ConnectAsync(IPAddress.Loopback, loop.Port);
+        var stream = tcp.GetStream();
+        await stream.WriteAsync(Ascii($"PUT /o/{Digest.Of([1])} HTTP/1.1\r\nHost: localhost\r\nContent-Length: 4294967297\r\n\r\n"));
+        var reply = HttpMessage.Decode(await ReadAll(stream));
+        Assert.Equal(413, reply.Status, "4 GiB plus one byte reaches the server's object limit without sending a body");
+    });
+
     [Law("channel/refusals")]
     public static void Refusals() => Run("refusals", async loop => {
         foreach (var (vector, status, header) in new[] {

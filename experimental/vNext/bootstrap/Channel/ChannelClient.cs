@@ -1,4 +1,3 @@
-using System.Globalization;
 using System.Net.Sockets;
 using System.Text;
 using Puck.Formats;
@@ -72,7 +71,7 @@ public sealed class ChannelClient(string host, int port) : IAsyncDisposable {
     }
 
     static long BodyLength(HttpMessage request, HttpMessage response) =>
-        request.Method == "HEAD" || response.Status is 204 or 304 || response.Status < 200 ? 0 : long.Parse(response.Header("Content-Length") ?? "0", CultureInfo.InvariantCulture);
+        request.Method == "HEAD" || response.Status is 204 or 304 || response.Status < 200 ? 0 : response.ContentLength ?? 0;
 
     async Task<HttpConnection> Open(CancellationToken cancel) {
         if (connection is not null) {

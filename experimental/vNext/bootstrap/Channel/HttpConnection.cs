@@ -5,8 +5,8 @@ namespace Puck.Channel;
 
 /// <summary>
 /// One HTTP/1.1 connection (spec/channel.md §1, RFC 9112), for the server and the client alike. Each message's head is
-/// parsed by <see cref="HttpMessage.Decode"/> (bootstrap/Formats/Http.cs, the one reader), asked for the head alone;
-/// the body then follows by its Content-Length, read into memory for texts or streamed for objects.
+/// parsed by <see cref="HttpMessage.DecodeHead"/> (bootstrap/Formats/Http.cs, the one reader).
+/// The body then follows by its Content-Length, read into memory for texts or streamed for objects.
 /// </summary>
 public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
     readonly byte[] buffer = new byte[1 << 16];
@@ -23,12 +23,13 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
             if (at >= 0) {
                 var head = buffer.AsSpan(start, at + 4);
                 LastHead = Encoding.ASCII.GetString(head);
-                start += at + 4;
-                return HttpMessage.Decode(head, headResponse: true);
+                var message = HttpMessage.DecodeHead(head, out var consumed);
+                start += consumed;
+                return message;
             }
             if (end - start > HttpMessage.MaxHeaderBlock) {
                 LastHead = Encoding.ASCII.GetString(buffer, start, end - start);
-                HttpMessage.Decode(buffer.AsSpan(start, end - start));  // refuses: CHN07
+                HttpMessage.DecodeHead(buffer.AsSpan(start, end - start), out _);  // refuses: CHN07
             }
             if (start > 0) {
                 Buffer.BlockCopy(buffer, start, buffer, 0, end - start);
@@ -40,7 +41,7 @@ public sealed class HttpConnection(Stream stream) : IAsyncDisposable {
                     return null;
                 }
                 LastHead = Encoding.ASCII.GetString(buffer, start, end - start);
-                HttpMessage.Decode(buffer.AsSpan(start, end - start));  // refuses: CHN01 or CHN07
+                HttpMessage.DecodeHead(buffer.AsSpan(start, end - start), out _);  // refuses: CHN01 or CHN07
             }
             end += n;
         }

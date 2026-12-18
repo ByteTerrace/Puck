@@ -14,6 +14,8 @@ vectors use are `bootstrap/Formats/Http.cs`.
   refused with 501. Every response carries `Content-Length` (never chunked), except 204 and 304, which carry none
   (RFC 9110 §8.6). Header names are case-insensitive; the
   vectors write them as below. Connections are persistent (`keep-alive`).
+- `HttpMessage.DecodeHead` reads just the header block. Object streams use a 64-bit length. The bootstrap server
+  defaults to a 4 GiB object limit and refuses larger declarations with 413 before reading the body.
 - The header block is at most 8 KiB (431 otherwise). Paths use lowercase hex for hashes; anything else is 404.
 - A wrong method gets 405 with `Allow`. Bodies of texts (manifests, certificates, reports, build associations) are
   `Content-Type: text/plain; charset=us-ascii`; objects are `application/octet-stream`.
