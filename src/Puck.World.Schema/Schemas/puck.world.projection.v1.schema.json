@@ -1105,8 +1105,14 @@
                 "type": "string"
               },
               "match": {
-                "description": "The text the driver\u0027s adapter name must contain, ignoring case, for the engine to select the profile on that adapter.",
-                "type": "string"
+                "description": "Substrings identifying the adapter in telemetry and driver names. Any one matches, ignoring case.",
+                "type": "array",
+                "items": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                }
               },
               "quality": {
                 "description": "The quality tier the profile runs as (Names): the world\u0027s render preset of that tier is its table unless Table authors the device\u0027s own, and the tier\u0027s indirect default applies where the table names none.",

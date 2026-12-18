@@ -3962,7 +3962,7 @@ public static partial class WorldModelShape {
             [],
             [
                 M("name", typeof(global::System.String), typeof(global::Puck.World.WorldDeviceProfile), "Name", Read | Write | Required, static value => ((global::Puck.World.WorldDeviceProfile)value).Name, text: "a device profile's name, which a host selects the profile by (WorldDeviceProfiles.Find)"),
-                M("match", typeof(global::System.String), typeof(global::Puck.World.WorldDeviceProfile), "Match", Read | Write | Required, static value => ((global::Puck.World.WorldDeviceProfile)value).Match, text: "a device match pattern"),
+                M("match", typeof(global::System.Collections.Generic.IReadOnlyList<global::System.String>), typeof(global::Puck.World.WorldDeviceProfile), "Match", Read | Write | Required, static value => ((global::Puck.World.WorldDeviceProfile)value).Match, text: "a device match pattern"),
                 M("quality", typeof(global::Puck.Abstractions.Presentation.QualityTier), typeof(global::Puck.World.WorldDeviceProfile), "Quality", Read | Write | Required, static value => ((global::Puck.World.WorldDeviceProfile)value).Quality),
                 M("deviceMemoryMiB", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.WorldDeviceProfile), "DeviceMemoryMiB", Read | Write, static value => ((global::Puck.World.WorldDeviceProfile)value).DeviceMemoryMiB),
                 M("hostMemoryMiB", typeof(global::System.Nullable<global::System.Int32>), typeof(global::Puck.World.WorldDeviceProfile), "HostMemoryMiB", Read | Write, static value => ((global::Puck.World.WorldDeviceProfile)value).HostMemoryMiB),

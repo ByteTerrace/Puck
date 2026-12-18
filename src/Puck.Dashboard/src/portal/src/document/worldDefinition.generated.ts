@@ -8623,9 +8623,9 @@ export type WorldDeviceProfile = {
    */
   name: string;
   /**
-   * The text the driver's adapter name must contain, ignoring case, for the engine to select the profile on that adapter.
+   * Substrings identifying the adapter in telemetry and driver names. Any one matches, ignoring case.
    */
-  match: string;
+  match: (string | null)[];
   /**
    * The quality tier the profile runs as (Names): the world's render preset of that tier is its table unless Table authors the device's own, and the tier's indirect default applies where the table names none.
    */
