@@ -19,7 +19,7 @@ public static class Trace {
     }
 
     /// <summary>Runs the slice from genesis: plan Slice, then Constant from the switch; one line per tick.</summary>
-    public static string Text() {
+    public static string Text(Action<Checkpoint, byte[]>? capture = null) {
         var sb = new StringBuilder();
         sb.Append("# The slice's golden trace (spec/input.md §3, spec/layout.md §9): world, genesis, then one line per tick:\n");
         sb.Append("#   tick <t> epoch <e> plan <plan hash> input <TickInput hex> chain <chain_t> state <state_t> pos <x> <y> vel <x> <y>\n");
@@ -50,6 +50,8 @@ public static class Trace {
             var bytes = input.Encode();
             chain = Chain.Next(chain, Slice.World, 0, (ulong)t, plan.Hash, bytes);
             var state = StateHash.Compute(Slice.World, (ulong)t, plan.SimPlan, arena);
+            if (t == SwitchAt - 1 && capture != null)
+                capture(new Checkpoint(Slice.World, 0, (ulong)t, chain, plan.Hash, state, Digest.Of(arena)), arena.ToArray());
             sb.Append($"tick {t} epoch 0 plan {plan.Hash} input {Convert.ToHexStringLower(bytes)} chain {chain} state {state} pos {pos[0]} {pos[1]} vel {vel[0]} {vel[1]}\n");
         }
         return sb.ToString();
@@ -170,10 +172,17 @@ public static partial class VectorFiles {
         var genesis = new Lease(Slice.World, 0, owner, 1, Digest.Zero, Digest.Zero);
         yield return new Vector("lease", "genesis-body", genesis.Body(), "the signing input of the slice's epoch-0 lease: held by the owner key from tick 1; Ed25519 by the owner over these bytes is P3's", "accept") { Values = [V("epoch", 0), V("from-tick", 1)] };
         var arena = Arena.Genesis(Plans.Slice, Slice.Layout, Slice.World);
-        var checkpoint = new Checkpoint(Slice.World, 0, 300, Chain.Genesis(Slice.World, Plans.Slice.Hash), Plans.Slice.Hash, StateHash.Compute(Slice.World, 0, Plans.Slice.SimPlan, arena), Digest.Of(arena));
-        yield return new Vector("checkpoint", "slice", checkpoint.Encode(), "a checkpoint of the slice (stand-in chain and state values): the product a lease names", "accept") { Values = [V("tick", 300), V("state", checkpoint.State)] };
+        yield return RefusedBytes("lease", "refuse-short", genesis.Body()[..^1], "INP01", "truncated genesis signing input", "last byte missing");
+        (Checkpoint Record, byte[] Snapshot)? cut = null;
+        Trace.Text((record, snapshot) => cut = (record, snapshot));
+        var (checkpoint, snapshot) = cut ?? throw new LawFailure("missing pre-switch checkpoint");
+        yield return new Vector("state", "slice-tick300", snapshot, "the trace's arena before the switch, named by checkpoint/slice", "accept") {
+            Inputs = at(checkpoint.Tick), Values = [V("state-hash", checkpoint.State)]
+        };
+        yield return new Vector("checkpoint", "slice", checkpoint.Encode(), "the trace at tick 300, naming state/slice-tick300", "accept") { Values = [V("tick", checkpoint.Tick), V("state", checkpoint.State)] };
+        yield return RefusedBytes("checkpoint", "refuse-short", checkpoint.Encode()[..^1], "INP01", "truncated checkpoint", "snapshot hash lacks its last byte");
         var holderB = new Digest(Enumerable.Repeat((byte)2, 32).ToArray());
-        var next = new Lease(Slice.World, 1, holderB, 301, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, new byte[64])));
+        var next = new Lease(Slice.World, 1, holderB, checkpoint.Tick + 1, Digest.Of(checkpoint.Encode()), Digest.Of(genesis.Signed(owner, new byte[64])));
         yield return new Vector("lease", "transfer-body", next.Body(), "the signing input of the epoch-1 lease to node 02…02 from tick 301, naming the checkpoint above; signed by the epoch-0 holder", "accept") { Values = [V("epoch", 1), V("from-tick", 301)] };
         var ready = new Prepare(Slice.World, 0, holderB, Plans.Slice.Hash, Plans.Constant.Hash, Prepare.Ready, "");
         yield return new Vector("prepare", "ready", ready.Body(), "node 02…02's ready acknowledgement for slice → slice-constant (signing input)", "accept") { Values = [V("status", 1), V("reason", "none")] };

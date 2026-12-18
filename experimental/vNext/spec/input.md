@@ -215,4 +215,6 @@ Omitting the callback checks only plan and value constraints. The scheduler must
 `spec/vectors/chain/slice-trace.txt`: the slice's golden trace, genesis then 600 ticks with each `TickInput`, chain and
 state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
 attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
-`checkpoint/`, `prepare/` and `report/` give the signing input of each, Ed25519 left to P3's laws.
+`prepare/` and `report/` give signing inputs, Ed25519 left to P3's laws. `checkpoint/slice` binds the chain and
+state at tick 300 to the raw arena in `state/slice-tick300`. The transfer example branches here, with a successor
+lease from tick 301. The main trace keeps epoch 0. Short lease and checkpoint records give `INP01`.

@@ -112,6 +112,12 @@ internal static class Compare {
     [Law("probe/checkpoint-tick")]
     static void CheckpointTick() {
         var cp = Checkpoint.Decode(Bytes("checkpoint/slice"));
+        var lease = Lease.DecodeBody(Bytes("lease/transfer-body"));
+        var snapshot = Bytes("state/slice-tick300");
+        Assert.Equal(cp.Snapshot, Digest.Of(snapshot), "snapshot digest");
+        Assert.Equal(cp.State, StateHash.Compute(cp.World, cp.Tick, Plans.Slice.SimPlan, snapshot), "snapshot state");
+        Assert.Equal(cp.Tick + 1, lease.FromTick, "transfer cut");
+        Assert.Equal(lease.Checkpoint, Digest.Of(cp.Encode()), "lease checkpoint digest");
         var tick = File.ReadLines(Trace.Path).Single(l => l.StartsWith($"tick {cp.Tick} ", StringComparison.Ordinal));
         Assert.True(tick.Contains($"chain {cp.Chain} state {cp.State}", StringComparison.Ordinal), "checkpoint differs from recorded tick");
     }
