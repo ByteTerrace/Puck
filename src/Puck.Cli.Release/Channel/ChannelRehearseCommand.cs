@@ -241,13 +241,13 @@ public static class ChannelRehearseCommand {
         // Interrupt only a live download. A large mesh set can take many minutes even on a healthy line.
         private RehearsalProgram Downloading(long atLeast) {
             m_server.Megabits = SlowMegabits;
-            var before = m_server.Served;
+            var before = m_server.ObjectBytes;
             var running = m_machine.Start(Installer, SetupArguments());
             var progress = before;
 
-            for (var waited = Stopwatch.StartNew(); ((m_server.Served - before) < atLeast); Thread.Sleep(millisecondsTimeout: 50)) {
-                if (m_server.Served > progress) {
-                    progress = m_server.Served;
+            for (var waited = Stopwatch.StartNew(); ((m_server.ObjectBytes - before) < atLeast); Thread.Sleep(millisecondsTimeout: 50)) {
+                if (m_server.ObjectBytes > progress) {
+                    progress = m_server.ObjectBytes;
                     waited.Restart();
                 }
                 Expect(condition: (!running.Process.HasExited && (waited.Elapsed < TimeSpan.FromMinutes(minutes: 3))), message: $"the installer did not download: {Tail(text: running.Output())}");
@@ -317,12 +317,12 @@ public static class ChannelRehearseCommand {
             Publish(version: 10);
             await ScenarioAsync(act: async () => {
                 m_machine.Delete(path: m_machine.Join(m_root, "objects"));
-                var first = m_server.Served;
+                var first = m_server.ObjectBytes;
                 var running = Downloading(atLeast: halfway);
 
                 m_machine.Kill(text: "Puck.Launcher.Setup");
                 _ = RehearsalMachine.Finish(running: running);
-                var interrupted = (m_server.Served - first);
+                var interrupted = (m_server.ObjectBytes - first);
 
                 Holds(version: 9);
                 _ = Start(expected: 9);
