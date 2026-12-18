@@ -4,16 +4,21 @@ using System.Threading.Channels;
 
 namespace Puck.Cli.Agents;
 
-/// <summary>One writer owns stdin. Only the peer's acknowledgment consumes a live correction.</summary>
-internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, AgentMail mail, StreamWriter input, Action<string> note) {
+/// <summary>One writer owns stdin. Only the peer's acknowledgment consumes a live correction. While one is in flight
+/// (written, not yet acknowledged or refused) the CLI may still take it after its result, so the turn is not over;
+/// <paramref name="settled"/> is told when it no longer is.</summary>
+internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, AgentMail mail, StreamWriter input, Action<string> note, Action settled) {
     private readonly Channel<JsonElement> m_replies = Channel.CreateUnbounded<JsonElement>();
 
     private int m_serial;
     private string? m_thread;
     private string? m_turn;
-    private string? m_pending;
+    private volatile string? m_pending;
+    private bool m_steerable = true;
     private int m_number;
     private string m_text = string.Empty;
+
+    public bool InFlight => (m_pending is not null);
 
     public void Observe(string line) {
         if (!line.StartsWith(value: '{')) { return; }
@@ -45,7 +50,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
                 while (m_replies.Reader.TryRead(item: out var reply)) {
                     if (!await ReceiveAsync(cancellationToken: cancellationToken, prompt: prompt, reply: reply).ConfigureAwait(continueOnCapturedContext: false)) { return; }
                 }
-                if ((m_pending is not null) || ((m_turn is null) && (run.Cli == AgentCli.Codex))) { continue; }
+                if ((m_pending is not null) || !m_steerable || ((m_turn is null) && (run.Cli == AgentCli.Codex))) { continue; }
                 var (number, text) = mail.Waiting().FirstOrDefault();
                 if (text is null) { continue; }
                 text = mail.Compose(message: text, run: run);
@@ -102,8 +107,12 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
         if ((id.ValueKind != JsonValueKind.Number) || (id.GetInt32() != m_serial)) { return true; }
         if (!reply.TryGetProperty(propertyName: "result", value: out var result)) {
             note(obj: $"Codex refused request {m_serial}: {AgentCli.Clip(text: reply.GetRawText())}");
-            // A rejected steer is still queued. Let the original turn finish.
-            return (m_serial > 3);
+            if (m_serial <= 3) { return false; }
+            // A refused steer stays queued for the next turn; this one takes no more.
+            m_steerable = false;
+            m_pending = null;
+            settled();
+            return true;
         }
         switch (m_serial) {
             case 1:
@@ -141,6 +150,7 @@ internal sealed class AgentInput(AgentRunRecord run, AgentTurnRecord launch, Age
         mail.Delivered(number: m_number, text: m_text);
         note(obj: $"message {m_number} accepted by {run.Cli.Name}");
         m_pending = null;
+        settled();
     }
     private Task RequestAsync(string method, JsonObject args, CancellationToken cancellationToken) =>
         WriteAsync(text: (new JsonObject { ["id"] = ++m_serial, ["method"] = method, ["params"] = args }.ToJsonString() + "\n"), cancellationToken: cancellationToken);

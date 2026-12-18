@@ -71,6 +71,10 @@ public abstract partial class AgentCli {
                         };
                     }
                     return reading;
+                // A message Claude takes after a result (one sent while it wrote its answer) opens another turn in the
+                // same process, which ends with its own result.
+                case "user" when (reading.Finished && (Flag(member: "isReplay", node: element) is true)):
+                    return reading with { Finished = false, Succeeded = false };
                 case "result":
                     var succeeded = ((Flag(member: "is_error", node: element) is false) && (Text(member: "subtype", node: element) == "success"));
                     // A resumed background task reports a zero-turn result before Claude starts our prompt.

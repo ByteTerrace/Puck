@@ -222,13 +222,24 @@ public static class AgentSupervisor {
         // streams.
         private async Task<AgentEndRecord> SuperviseAsync(AgentRunRecord run, AgentTurnRecord launch, Process process, string prompt) {
             var cli = run.Cli;
-            var input = new AgentInput(run: run, launch: launch, mail: new AgentMail(id: id, store: store, turn: turn), input: process.StandardInput, note: Note);
             using var release = new CancellationTokenSource();
             using var sending = new CancellationTokenSource();
             var finished = new TaskCompletionSource(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
+            AgentInput? input = null;
+
+            // The CLI's end-of-turn event ends the turn unless a live correction is still in flight, which the CLI may take
+            // after that event and answer with another.
+            void Settle() {
+                bool ended;
+
+                lock (m_lock) { ended = m_reading.Finished; }
+                if (ended && !input!.InFlight && finished.TrySetResult()) { sending.Cancel(); }
+            }
+            input = new AgentInput(run: run, launch: launch, mail: new AgentMail(id: id, store: store, turn: turn), input: process.StandardInput, note: Note, settled: Settle);
             var events = PumpAsync(path: store.EventsOf(id: id, turn: turn), reader: ChildProcess.OpenOutputReader(reader: process.StandardOutput, release: release.Token), seen: line => {
                 input.Observe(line: line);
-                if (Fold(cli: cli, line: line)) { finished.TrySetResult(); sending.Cancel(); }
+                Fold(cli: cli, line: line);
+                Settle();
             });
             var errors = PumpAsync(path: store.ErrorsOf(id: id, turn: turn), reader: ChildProcess.OpenOutputReader(reader: process.StandardError, release: release.Token), seen: null);
 
@@ -284,9 +295,8 @@ public static class AgentSupervisor {
             Note(text: $"not started: {detail}");
             return new AgentEndRecord(Detail: detail, EndedUtc: clock.GetUtcNow(), ExitCode: null, Reason: AgentEndReason.NotStarted);
         }
-        // Folds one line of the stream into the summary, which counts its bytes as the stream holds them; whether the CLI's
-        // own end-of-turn event has now arrived.
-        private bool Fold(AgentCli cli, string line) {
+        // Folds one line of the stream into the summary, which counts its bytes as the stream holds them.
+        private void Fold(AgentCli cli, string line) {
             var bytes = (Encoding.UTF8.GetByteCount(s: line) + 1);
 
             lock (m_lock) {
@@ -294,7 +304,6 @@ public static class AgentSupervisor {
                 m_through += bytes;
                 m_lastEvent = clock.GetUtcNow();
                 m_changed = true;
-                return m_reading.Finished;
             }
         }
         // Republishes the summary while events arrive, at most once a Publish, and at least once a Heartbeat.
