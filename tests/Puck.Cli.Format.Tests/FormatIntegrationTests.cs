@@ -112,6 +112,16 @@ public sealed class FormatIntegrationTests {
     }
 }
 public sealed class FormatStandaloneAppIntegrationTests {
+    [Fact]
+    public void TheLauncherCompilesWithOneCopyOfEachSharedSource() {
+        // The SDK converts the launcher's helpers with and without Link metadata into local files.
+        // Use the real launcher so the repository's file-app inputs participate on both builds.
+        Assert.Equal(expected: 0, actual: FormatFileProject.Run(
+            check: true,
+            file: RepositoryPaths.Resolve(relativePath: "build/puck.cs"),
+            selected: ["null-pattern"]
+        ));
+    }
     /// <summary>
     /// A root is formatted as the selection of every file under it, so a file-based app found there goes through its
     /// disposable project, rather than being parsed without its directives and reported as a syntax error and a file no
