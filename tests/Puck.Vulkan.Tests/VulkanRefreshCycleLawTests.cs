@@ -4,6 +4,7 @@ using Puck.Abstractions.Presentation;
 using Puck.Vulkan.Bindings;
 using Puck.Vulkan.Interfaces;
 using Puck.Vulkan.Interop;
+using Puck.Vulkan.Messages;
 using Xunit;
 
 namespace Puck.Vulkan.Tests;
