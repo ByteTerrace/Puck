@@ -159,7 +159,7 @@ A migration (`spec/plan.md` §6) is derived from the old and new descriptors, bl
 |---|---|
 | unchanged, moved or reordered field | byte copy |
 | added field | its default (already in the new arena's default image); each stream in it is seeded (`seed`, `spec/plan.md` §6) |
-| removed field | dropped and listed in the switch report; its key must be in `retired` (`LAY07`) |
+| removed field | list its path once in the composer's `Derive.Result.Dropped` (the wire report carries the outcome only). Its key and all previous keys must be in `retired` (`LAY07`) |
 | renamed field | copy, matched through `was` |
 | `i8 → i16 → i32 → i64`, `u8 → … → u64`, `u8/u16/u32 → wider signed`, `fixed32 → fixed` | exact widening (sign- or zero-extension) |
 | `vecN<T> → vecN<U>`, `[T; N] → [U; M ≥ N]` with `T → U` derivable | element by element; new elements default |
@@ -232,7 +232,7 @@ interpolates across schemas.
 | `LAY04` | `{type} is not allowed by rule {rule}: state holds no floats, and push and uniform blocks hold only i32, u32, f32, f16 and their vectors, arrays and structs` |
 | `LAY05` | `{what} is {actual} but the layout rules give {expected}; recompute offsets with spec/layout.md §2` |
 | `LAY06` | `key '{key}' is used twice in struct {i} (as a field, a was entry or a retired key); keys are never reused, so pick a new key` |
-| `LAY07` | `field '{path}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field` |
+| `LAY07` | `field '{path}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field` or `{field or instance} '{path}' lost the earlier key '{key}'; keep its rename lineage` |
 | `LAY08` | `'{path}' changes from {old} to {new}, which cannot be derived; keep the type, or add a migrate that assigns it` |
 | `LAY09` | `a handle cannot leave its block: {where} holds a handle; send the value it names instead` |
 | `LAY10` | `restored bytes break the layout at offset {offset}: {reason}; the snapshot is corrupt or from another layout, so fetch it again by hash` |
