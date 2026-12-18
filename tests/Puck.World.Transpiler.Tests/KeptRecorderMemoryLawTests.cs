@@ -48,7 +48,7 @@ public sealed class KeptRecorderMemoryLawTests {
         var compilation = new WorldCompileSession().Compile(cancellationToken: TestContext.Current.CancellationToken, source: source.ToString());
 
         Assert.True(condition: compilation.Success, userMessage: compilation.Diagnostics.FormatReport(filePath: "constants.puck"));
-        Assert.Equal(expected: ((long)constants * (constants - 1)) / 2, actual: compilation.RequireJson()["_value"]!.GetValue<long>());
+        Assert.Equal(expected: ((((long)constants) * (constants - 1)) / 2), actual: compilation.RequireJson()["_value"]!.GetValue<long>());
     }
     private static long Settled() {
         GC.Collect(generation: GC.MaxGeneration, mode: GCCollectionMode.Aggressive, blocking: true, compacting: true);
@@ -58,7 +58,6 @@ public sealed class KeptRecorderMemoryLawTests {
         return GC.GetTotalMemory(forceFullCollection: false);
     }
 }
-
 /// <summary>The laws that read the process's retained heap, which run alone: another law's live objects would be
 /// theirs.</summary>
 [CollectionDefinition(name: nameof(KeptRecorderMemoryCollection), DisableParallelization = true)]
