@@ -5,15 +5,30 @@ namespace Puck.Pir;
 
 /// <summary>
 /// A reference interpreter for PIR's CPU subset (sim, pure and node code without floats): the oracle P1's x86-64
-/// back end is checked against, alongside the arithmetic vectors. Memory is one byte array; a ptr is an index into it.
+/// back end is checked against, alongside the arithmetic vectors. Memory is one byte array; a ptr is an index into it, and
+/// past <see cref="Frames"/> into the functions' own buffers.
 /// Values travel as one Int128 per lane: an integer's value, a fixed's raw value, a bool's 0 or 1.
 /// </summary>
 public sealed class Interpreter(Module module, byte[] memory) {
     readonly Dictionary<string, Function> functions = module.Functions.ToDictionary(f => f.Name, StringComparer.Ordinal);
     public byte[] Memory { get; } = memory;
 
+    /// <summary>The address the first buffer takes.</summary>
+    const int Frames = 1 << 30;
+    byte[] frames = [];
+    int top;
+    /// <summary>Where each <c>stack</c> of the function that runs has its bytes: one place, however often it runs.</summary>
+    Dictionary<string, int> buffers = new(StringComparer.Ordinal);
+
     public Int128[][] Call(string name, params Int128[][] args) {
-        var f = functions[name];
+        var caller = (buffers, top);
+        buffers = new(StringComparer.Ordinal);
+        var results = Enter(functions[name], args);
+        (buffers, top) = caller;
+        return results;
+    }
+
+    Int128[][] Enter(Function f, Int128[][] args) {
         var env = new Dictionary<string, Int128[]>(StringComparer.Ordinal);
         for (var i = 0; i < f.Params.Count; i++) {
             env[f.Params[i].Name] = args[i];
@@ -121,6 +136,16 @@ public sealed class Interpreter(Module module, byte[] memory) {
                     Write(t, at, a.Op == AtomicOp.Add ? Int.Wrap(IT(t), was + x) : x);
                 }
                 Set(a.Result, [was]);
+                break;
+            }
+            case Stack s: {
+                if (!buffers.TryGetValue(s.Result.Name, out var at)) {
+                    buffers.Add(s.Result.Name, at = top);
+                    top += (s.Bytes + 15) / 16 * 16;
+                    Array.Resize(ref frames, Math.Max(frames.Length, top));
+                }
+                Array.Clear(frames, at, s.Bytes);
+                Set(s.Result, [Frames + at]);
                 break;
             }
             case Offset o:
@@ -247,8 +272,10 @@ public sealed class Interpreter(Module module, byte[] memory) {
         Kind.I32 or Kind.U32 or Kind.Fixed32 or Kind.F32 => 4, _ => 8,
     };
 
+    Span<byte> Bytes(int at) => at < Frames ? Memory.AsSpan(at) : frames.AsSpan(at - Frames, top - (at - Frames));
+
     Int128 Read(PType t, int at) {
-        var b = Memory.AsSpan(at);
+        var b = Bytes(at);
         return t.Kind switch {
             Kind.Bool or Kind.U8 => b[0], Kind.I8 => (sbyte)b[0],
             Kind.I16 or Kind.Snorm16 => BinaryPrimitives.ReadInt16LittleEndian(b), Kind.U16 => BinaryPrimitives.ReadUInt16LittleEndian(b),
@@ -259,7 +286,7 @@ public sealed class Interpreter(Module module, byte[] memory) {
     }
 
     void Write(PType t, int at, Int128 v) {
-        var b = Memory.AsSpan(at);
+        var b = Bytes(at);
         switch (Size(t)) {
             case 1: b[0] = (byte)(v & 0xFF); break;
             case 2: BinaryPrimitives.WriteUInt16LittleEndian(b, (ushort)(v & 0xFFFF)); break;

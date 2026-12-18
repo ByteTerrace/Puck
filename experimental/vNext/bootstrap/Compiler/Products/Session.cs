@@ -46,6 +46,7 @@ public sealed class Session {
         var errors = new Diagnostics();
         var modules = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var worlds = new Dictionary<string, Syntax>(StringComparer.Ordinal);
+        var interfaces = new Dictionary<string, Syntax>(StringComparer.Ordinal);
         var live = sources.Select(s => (s.Path, s.Text)).ToHashSet();
         foreach (var stale in parsed.Keys.Where(k => !live.Contains(k)).ToList()) {
             parsed.Remove(stale);
@@ -56,15 +57,27 @@ public sealed class Session {
             }
             var (tree, found) = stages.Run("parse", () => Parse(s));
             errors.AddRange(found);
-            foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World)) {
+            foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World or SyntaxKind.Interface)) {
                 // Missing names already have S001 and an insertion. They declare no symbol until repaired.
                 if (n.Token(TokenKind.Name, 1) is not { } token) {
                     continue;
                 }
                 var name = n.TextOf(token);
-                if (!(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
+                if (n.Kind == SyntaxKind.Interface) {
+                    if (modules.ContainsKey(name) || !interfaces.TryAdd(name, n)) {
+                        errors.Add("N002", tree.Source, token.Span, $"another module or interface is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
+                    }
+                    continue;
+                }
+                if ((n.Kind == SyntaxKind.Module && interfaces.ContainsKey(name)) || !(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
                     errors.Add("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : "world")} is named '{name}'; names are distinct", new Edit(token.Span, name + "2"));
                 }
+            }
+        }
+        var declared = new Dictionary<string, DeclaredInterface>(StringComparer.Ordinal);
+        foreach (var (name, syntax) in interfaces) {
+            if (stages.Run("check", () => InterfaceChecker.Check(syntax, errors)) is { } i) {
+                declared.Add(name, i);
             }
         }
         var broken = errors.Any;
@@ -77,7 +90,7 @@ public sealed class Session {
                 break;
             }
             var d = new Diagnostics();
-            if (Module(modules[name], name, worlds, products, d, stages, broken, rebuilt) is { } p) {
+            if (Module(modules[name], name, worlds, products, declared, d, stages, broken, rebuilt) is { } p) {
                 products.Add(name, p);
                 faces[name] = p.Interface;
             } else if (!checking && !broken && !d.Any && modules[name].Child(SyntaxKind.Migrate) is { } migrate) {
@@ -140,10 +153,17 @@ public sealed class Session {
         return order;
     }
 
-    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Diagnostics d, Stages stages, bool broken, List<string> rebuilt) {
+    ModuleProduct? Module(Syntax syntax, string name, Dictionary<string, Syntax> worlds, Dictionary<string, ModuleProduct> products, Dictionary<string, DeclaredInterface> declared, Diagnostics d, Stages stages, bool broken, List<string> rebuilt) {
         var source = syntax.Tree.Source;
-        var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name)).Select(i => i.Name).Distinct().ToDictionary(i => i, i => products[i].Interface, StringComparer.Ordinal);
+        // An import names a module, or a declared interface, whose hash any implementation shares.
+        var imports = Checker.ImportsOf(syntax).Where(i => products.ContainsKey(i.Name) || declared.ContainsKey(i.Name)).Select(i => i.Name).Distinct()
+            .ToDictionary(i => i, i => declared.TryGetValue(i, out var face) ? face.Face : products[i].Interface, StringComparer.Ordinal);
         var ordered = Checker.ImportsOf(syntax).Where(i => imports.ContainsKey(i.Name)).Select(i => (i.Name, imports[i.Name].Hash)).ToList();
+        var implemented = syntax.Has("implements") && syntax.Token(TokenKind.Name, 3) is { } it && declared.TryGetValue(syntax.TextOf(it), out var di) ? di : null;
+        if (implemented is not null) {
+            ordered.Add(("implements " + implemented.Name, implemented.Face.Hash));
+        }
+        var platforms = declared.ToDictionary(x => x.Key, x => x.Value.Platform, StringComparer.Ordinal);
         var migrates = syntax.Child(SyntaxKind.Migrate) is not null;
         var key = Builder.Key(syntax, name, ordered, null);
         var (previous, two) = migrates ? Previous(name, worlds) : (null, false);
@@ -161,7 +181,7 @@ public sealed class Session {
         if (built.TryGetValue(full, out var known)) {
             return Placed(known);
         }
-        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous));
+        var symbol = stages.Run("check", () => Checker.Check(syntax, d, imports, previous, platforms));
         if (d.Any || broken) {
             return null;
         }
@@ -169,7 +189,7 @@ public sealed class Session {
             return null;  // checked, and nothing runs to migrate from: there is no old layout to build against
         }
         try {
-            var product = Builder.Build(symbol, full, imports, stages);
+            var product = Builder.Build(symbol, full, imports, stages, implemented);
             built[full] = product;
             order.Enqueue(full);
             if (migrates) {
