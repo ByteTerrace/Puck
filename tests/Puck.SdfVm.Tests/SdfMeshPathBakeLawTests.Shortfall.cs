@@ -517,11 +517,15 @@ public sealed partial class SdfMeshPathBakeLawTests {
         rig.Engine.MeshDemand = bake.Demand;
         TestLiveness.Until(reason: bake.DescribeUnsettled, step: () => {
             var dressed = run.Dresser.Dress(frame);
-            if (dressed.DressedDraws().FirstOrDefault().Mesh is not null) { return true; }
+            if (dressed.DressedDraws().FirstOrDefault().Mesh is not null) {
+                RenderRootCut(rig, dressed);
+                bake.ObserveResidency(rig.Engine);
+                return true;
+            }
             if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
             return false;
         });
-        // Keep enough room to stage the existing draw while denying the next readback window.
+        // The first mesh is already staged. Deny the next readback window.
         account.SetHostBar(exceedsCapacity ? SdfMeshPathBake.ReadbackBytes / 2 : 1L << 30, includeAuthoring: true);
         using var other = account.CreateOwner("other", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
         if (!exceedsCapacity) { Assert.True(other.TryReserve(480L << 20)); }
