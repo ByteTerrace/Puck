@@ -20,6 +20,11 @@ allocations while checking every corner and seam.
 address and checks that sky evaluations, hashes and texture loads count beside
 their kernel operations. Device execution remains with the GPU counter gates.
 
+The follower camera and sampled-field laws close a private job pool's pacer
+window to delay volume preparation and mesh readback. The former stages the
+prepared volume before reading observers. The latter waits for its jobs
+between driven frames while continuing to republish the field on every frame.
+
 ## Verification
 
 ```powershell
