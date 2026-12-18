@@ -1072,6 +1072,43 @@ internal static class SdfMeshBakeReport {
     public static void CopyDeferred(MemoryAccount account, string residency, int selector, string owner, long bytes) {
         if (Output is { } output) { Say(output: output, line: () => $"[sdf.mesh-bake] copy deferred residency={residency} group={selector} owner={owner} bytes={bytes} room={account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host).Room}"); }
     }
+    /// <summary>Writes the line for a group whose product the host refused room for: its work is given up and its rung
+    /// waits until the account's room holds the peak (<see cref="RoomResumed"/>).</summary>
+    /// <param name="account">The account the bake reserves in.</param>
+    /// <param name="residency">The residency's name.</param>
+    /// <param name="selector">The group's selector.</param>
+    /// <param name="tier">The rung refused.</param>
+    /// <param name="room">The room the product needed.</param>
+    /// <param name="why">What the host refused.</param>
+    internal static void RoomRefused(MemoryAccount account, string residency, int selector, int tier, SdfHostRoom room, string why) {
+        if (Output is not { } output) { return; }
+        var host = account.ReadHostRoom();
+        var available = room.Allowance == MemoryAllowance.Authoring ? host.Authoring : room.Available(in host, window: false);
+        Say(output: output, line: () => $"[sdf.mesh-bake] room-refused residency={residency} group={selector} tier={tier} peak={room.Peak} allowance={room.Allowance} request={room.Request} why=\"{why}\" room={available} capacity={room.Capacity(in host)} {RoomLimit(account, room)}");
+    }
+    /// <summary>Writes the line for a rung that waited for host room and starts again now the room holds its peak.</summary>
+    /// <param name="residency">The residency's name.</param>
+    /// <param name="selector">The selector of the group that waited.</param>
+    /// <param name="tier">The group's rung.</param>
+    /// <param name="waitedFor">The room it waited for.</param>
+    /// <param name="room">The room the account read in that allowance.</param>
+    /// <param name="waited">How long it waited.</param>
+    /// <param name="what">What starts again.</param>
+    internal static void RoomResumed(string residency, int selector, int tier, SdfHostRoom waitedFor, long room, TimeSpan waited, string what) {
+        if (Output is { } output) { Say(output: output, line: () => string.Create(provider: CultureInfo.InvariantCulture, handler: $"[sdf.mesh-bake] room-resumed residency={residency} group={selector} tier={tier} what={what} peak={waitedFor.Peak} allowance={waitedFor.Allowance} room={room} waited={waited.TotalSeconds:0.000}s")); }
+    }
+    /// <summary>Names what limits the room a bake's workspace reserves in: the machine's free memory (less the authoring
+    /// margin apart from play), the authored host bar, or an operator's budget, with the figures the account read.</summary>
+    /// <param name="account">The account the bake reserves in.</param>
+    /// <param name="room">The request whose limit is being reported.</param>
+    /// <returns>The words, such as <c>limit=machine machine-limit=2024100252 bar=8589934592 bar-held=4897824444</c>.</returns>
+    internal static string RoomLimit(MemoryAccount account, SdfHostRoom room) {
+        var host = account.ReadAdmission(pool: Puck.Abstractions.Memory.PhysicalMemory.Host);
+        var machine = room.Request != SdfHostRequest.Publication && host.MachineLimit is { } machineLimit &&
+            ((room.Allowance == MemoryAllowance.Authoring && !host.AuthoringOnPlayBar) || host.Limit >= machineLimit);
+
+        return string.Create(provider: CultureInfo.InvariantCulture, handler: $"limit={(machine ? "machine" : ((host.Bar is null) ? "budget" : "bar"))} machine-limit={host.MachineLimit} low-memory={(host.MachineLowMemory ? "yes" : "no")} authoring={(host.AuthoringOnPlayBar ? "on-play-bar" : "apart")} bar={host.Bar} bar-held={host.BarHeld} play-beyond-held={host.PlayBeyondHeld}");
+    }
     /// <summary>Writes the line for a group whose bake refused.</summary>
     /// <param name="selector">The group's selector.</param>
     /// <param name="refusal">Why.</param>

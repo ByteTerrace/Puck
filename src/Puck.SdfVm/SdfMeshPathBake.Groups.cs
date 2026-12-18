@@ -368,6 +368,9 @@ public sealed partial class SdfMeshPathBake {
                 SettleWindow();
             }
         }
+        public bool HoldsReadback {
+            get { lock (m_gate) { return m_window is not null; } }
+        }
         // The readback bytes a take may still grant: what is left of ReadbackBytes.
         public long ReadbackRoom {
             get {
