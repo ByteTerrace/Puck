@@ -107,7 +107,7 @@ Each is decided by the charter (thin in features, final in shape; determinism; r
 |---|---|
 | The input relay's transport (`TickInput` streams, prepare acknowledgements, event deliveries) | channel.md §7: the four-machine M2 run |
 | TLS before a channel leaves the LAN | decide before any internet channel exists |
-| Shokado as the GPU back end: input builtins, φ placement, no `OpFunctionCall`/`OpSRem` in its output, its SPIR-V version | pir.md §6: the slice's shaders through Shokado, `spirv-val`, RADV and the 2060 |
+| P2 shader lowering after the [Shokado evaluation](../design/shokado/report.md) | pir.md §6, inspect the two emitted stages, `spirv-val`, RADV and the 2060 |
 | A register-count limit per device | frame.md §2: wave 0's RADV and Turing statistics |
 | Windows stack walks through our frames (the exact `UNWIND_INFO` the emitter writes) | image.md §2: register `image/hello`'s rows with `RtlAddFunctionTable` and walk them in WPA |
 | Replacing the selector in band | release.md §5 |

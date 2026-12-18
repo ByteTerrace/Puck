@@ -152,12 +152,10 @@ descriptor is the one the frame program names (spec/frame.md §3), so the CPU wr
 
 ## 6. Lowering to SPIR-V or to Shokado IR
 
-P2 lowers the GPU subset either directly to SPIR-V 1.6 or to Shokado IR (https://shokado.org/,
-https://github.com/shokado/shokado, MIT, alpha 0.1.1, under evaluation as the GPU back end), whose SPIR-V generator then
-emits the blob; either way `spirv-val` gates it (spec/frame.md §2), and nothing of Shokado runs on a player's machine,
-only its output. Shokado's IR documentation pages did not render for us; the mapping below is read from its source
-tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h` at
-`main`, 2026-12-18), and what those do not settle is marked open.
+The wire target is SPIR-V 1.6, checked by `spirv-val` (frame.md §2). The [Shokado evaluation](../design/shokado/report.md)
+recommends direct emission for P2. The comparison below uses [Shokado at 6eceee0](https://github.com/shokado/shokado/tree/6eceee0bb121da408050d79a5162bf80756bf925),
+its source tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h`)
+and the builder probe. It introduces no build or runtime dependency.
 
 | PIR | SPIR-V | Shokado IR |
 |---|---|---|
@@ -168,15 +166,16 @@ tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `
 | `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
 | `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` | `select`, `fclamp`/`iclamp`/`uclamp` |
 | `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` | `convert`, `construct`, `extract`, `insert` |
-| `call` | inlined (no `OpFunctionCall` in the output) | `call`, then Shokado's inliner |
+| `call` | inlined (no `OpFunctionCall` in the output) | inline in PIR before lowering. Shokado's inliner can decline a call |
 | entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` | a stage entry (`Vertex`, `Fragment`, `Compute`) with bound inputs and outputs; builtins `position` and friends (`ir_builtin.inl`) |
 | push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member | an immediate (`SKDIRImmediate {offset, type}`; Bento's `[[immediate]]`), layout `Std430` |
 
-Open, settled by P2's evaluation of Shokado (build the slice's two shaders from `fixtures/shape.pir` through Shokado's
-builder, then `spirv-val` and run them on RADV and the 2060): whether Shokado's input builtins include
-`vertex_index`, `instance_index` and `frag_coord` under those names (its builtin table shows outputs only); whether its
-builder accepts a client's structured SSA as PIR gives it or wants φs placed by its own `mem2reg`; whether its SPIR-V
-generator emits no `OpFunctionCall` and no `OpSRem`; and which SPIR-V version it emits for Vulkan 1.3.
+The [builder probe](../design/shokado/bridge.c) binds vertex index through `SKD_IR_CONTEXT_VERTEXID` and
+global invocation ID through `SKD_IR_CONTEXT_DISPATCHTHREADID`. Its three optimized fixtures have version word
+`0x00010600` at byte 4. The evaluation describes explicit PHI placement. It does not establish that every lowering
+emits legal code. P2 checks the emitted words for calls and signed remainder, validates the two stages, then runs
+them on RADV and the 2060. A future second shader target would reopen the comparison, including `instance_index`
+and `frag_coord` tests.
 
 ## 7. Fixtures
 
