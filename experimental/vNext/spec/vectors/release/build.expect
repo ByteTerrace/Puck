@@ -1,6 +1,6 @@
 meaning: a build association for a one-file module: its image (image/hello as a stand-in) and interface; signed by the test signer (P-384)
 expect: accept
-sha256: 72356f6059e9cd3c82474e518385e7c1441db7f39ca519b4618c760462d8e29f
+sha256: f22386f9812c9d72f10645f2fe3bf21427a7fb954e6aac5bf60696b5164fc9ac
 in.kind: build
 key: 00ca4631a4a6ad1ac76dafbd02364ee13f58c03f729a0a261aba7f28cce0387f
-signing-input-sha256: 118eec5517a6b1882a848d10995bdb1f9ac2c33c157c81ab4f348835656c4556
+signing-input-sha256: e71716a45f14b5f9bed01f36aade32aadc6dc51a0e81176933c248e4c1ffc036

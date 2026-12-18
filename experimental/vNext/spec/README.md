@@ -10,7 +10,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 
 | File | Defines |
 |---|---|
-| [abi.md](abi.md) | the Puck ABI per ISA, the calling-convention table and generated thunks, the HostTable v1, gates, safe points, data-import cells |
+| [abi.md](abi.md) | the Puck ABI per ISA, the node's entry points and boot record, the calling-convention table and generated thunks, the HostTable v1, gates, safe points, data-import cells |
 | [image.md](image.md) | PKM, mapped bindings, the two-phase map, refusals, unwind, retirement, ahead-of-time linking (a door) |
 | [executables.md](executables.md) | the stub's `ExecutableImage`, what the ELF64 and PE32+ writers make of it (symbols and call frames included), their `EXE` refusals |
 | [pir.md](pir.md) | PIR's meaning; the records and text form in `bootstrap/Pir` are the definition; its lowering to SPIR-V: Shokado was evaluated and our own emitter kept ([report](../design/shokado/report.md)) |

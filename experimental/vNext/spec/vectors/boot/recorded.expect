@@ -1,0 +1,8 @@
+meaning: a restarted node told to play a recording in the slice's seat
+expect: accept
+sha256: 8bd01c8456f40ca6add0060309cf066bc0dad7cb8295c4ffd4c56f823c4b1644
+reason: restart
+run-ordinal: 0
+manifest: 2 453fdf494d58b529ce04b49b0c1e8ea9ed8a143f6313118e437058445a3fabae
+node-plan: dd74468d79b7a5e2bad7aaad9d3dab5fd26f539a20e83431c96124228a4c90e3
+worlds: slice:6adffdc8:67fc35c1:2995621a

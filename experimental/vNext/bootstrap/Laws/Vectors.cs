@@ -53,6 +53,7 @@ public static partial class VectorFiles {
         RegisterLayout();
         RegisterState();
         RegisterAbi();
+        RegisterBoot();
         RegisterImage();
         RegisterPlan();
         RegisterInput();
@@ -64,6 +65,7 @@ public static partial class VectorFiles {
     static partial void RegisterLayout();
     static partial void RegisterState();
     static partial void RegisterAbi();
+    static partial void RegisterBoot();
     static partial void RegisterImage();
     static partial void RegisterPlan();
     static partial void RegisterInput();

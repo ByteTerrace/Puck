@@ -45,8 +45,8 @@ The exports the node and stub call have these signatures (the signature text of 
 |---|---|---|
 | tick | `fn(ptr,ptr)->()` | `tick(self, env)`: `self` is the instance's block in the arena; `env` is its `TickEnv` |
 | migrate | `fn(ptr,ptr,ptr)->u32` | `migrate(old, new, env)`: the old block (read-only) and the new block (already holding the derived copy and defaults); `env` is a `MigrateEnv`. 0 accepts, 1 refuses with the reason written to `env` |
-| run | `fn(ptr,ptr)->u32` | the node's `run(host, arena)`: returns 0 to exit, 1 to swap to the plan named by `host.next`, 2 to restart into the staged stub |
-| worker | `fn(ptr,ptr,u64)->u32` | a core thread's body `worker(host, arena, arg)`: returns 0 to end the thread, 1 to park (§6) |
+| run | `fn(ptr,ptr,ptr)->u32` | the node's `run(host, arena, boot)`: `arena` is the entry instance's block in the node plan's arena (`spec/plan.md` §2), as `self` is a tick's; `boot` is the boot record below. Returns 0 to exit, 1 to swap to the plan named by `host.next`, 2 to restart into the staged stub |
+| worker | `fn(ptr,ptr,u64)->u32` | a core thread's body `worker(host, arena, arg)`, with `run`'s `arena`: returns 0 to end the thread, 1 to park (§6) |
 
 ```
 TickEnv, 8-aligned, built by the scheduler once per instance and plan; only 'tick' changes between ticks
@@ -65,6 +65,35 @@ MigrateEnv, 8-aligned
 24        u32 reason length       written with the text
 28        u32 0
 ```
+
+**The boot record** is what the stub tells the node. The stub writes it before each call of `run` and keeps it, read-only, until
+that `run` returns; the node's arena stays the node's own state. Little-endian; the reader and writer are
+`bootstrap/Formats/Boot.cs`.
+
+```
+Boot, 8-aligned
+off       field
+0         u32 version = 1
+4         u32 size                the record's bytes: 96 + 168 n
+8         u32 reason              1 fresh: the first node of this install; 2 restart: the stub started again;
+                                  3 switch: 'run' returned 1 and this is the plan 'host.next' named, with its arena migrated
+                                  and the worlds pool as it was left
+12        u32 run ordinal         the ordinal 'run' was entered by (spec/plan.md §2)
+16        u64 sequence            the accepted manifest's (spec/release.md §3)
+24        D   manifest            its name
+56        D   node plan           the plan that runs: its pools and limits are in its budget section
+88        u32 n                   the worlds to run
+92        u32 0
+96        n world entries, 168 bytes each, sorted by family (bytewise) then identity, each world once:
+  0       D   plan                the world plan a new world starts from: the manifest's for its family
+  32      D   world               its WorldId (spec/input.md §1)
+  64      D   recording           what its seats play (spec/input.md §2), or zero: its seats are devices
+  96      u32 family length       1 to 64
+  100     bytes[64] family        UTF-8, zero-padded
+  164     u32 0
+```
+
+A node that cannot read it returns 0 from `run` after logging `ABI06`.
 
 ## 2. Foreign thunks
 
@@ -227,10 +256,12 @@ and reads it in the callback. The image itself stays read-only; the cell dies wi
 | `ABI03` | `{type} cannot cross a foreign boundary in v1; pass a pointer to it instead` |
 | `ABI04` | `gate class {class} has {n} arguments but gates take at most 6 integers or pointers; pack the arguments behind a pointer` |
 | `ABI05` | `gate index {i} is outside 0..63; there are 64 gates` |
+| `ABI06` | `the boot record's {field} is {value}, but {why}; the stub and node disagree on it, so restart into a stub of the same release` |
 
 ## Vectors
 
 `spec/vectors/abi/locate.txt` (argument and result locations for Puck, Win64 and System V, for signatures with 0 to 9
 arguments, mixed integers and floats, `CreateWindowExW`'s twelve arguments and a variadic call), `abi/signatures.txt`
 (signature texts and their hashes, and refusals), `abi/host.txt` (the HostTable text, its entries' offsets and its
-interface hash). Laws `abi/locate`, `abi/signatures`, `abi/host`.
+interface hash). Laws `abi/locate`, `abi/signatures`, `abi/host`. `spec/vectors/boot/`: boot records for a fresh node, one that
+plays a recording, one swapped in with three worlds, one with none, and refusals for `ABI06`.
