@@ -77,6 +77,9 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
     private readonly NativeWindowOptions m_options;
     private readonly uint m_rootWindow;
     // The root screen's size (xcb_screen_t's width_in_pixels and height_in_pixels), the area TryCenter centres in.
+    private readonly byte m_depth;
+    private readonly int m_requestWords;
+    private bool m_openingBackground;
     private readonly ushort m_screenHeight;
     private readonly ushort m_screenWidth;
     private readonly uint m_window;
@@ -119,6 +122,8 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             ptr: screen
         ));
         m_rootWindow = rootWindow;
+        m_depth = Marshal.ReadByte(ptr: screen, ofs: 38);
+        m_requestWords = (ushort)Marshal.ReadInt16(ptr: setup, ofs: 26);
         m_screenWidth = ((ushort)Marshal.ReadInt16(
             ofs: 20,
             ptr: screen
@@ -344,6 +349,13 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
                 }
                 return;
             case XcbExpose:
+                if (m_openingBackground) {
+                    // Mapping has painted the background. Never tile a stale image into a later resize.
+                    uint none = 0;
+                    _ = Xcb.xcb_change_window_attributes(m_connection, m_window, 1, in none);
+                    _ = Xcb.xcb_flush(connection: m_connection);
+                    m_openingBackground = false;
+                }
                 m_hasPainted = true;
                 return;
             case XcbConfigureNotify:
@@ -702,12 +714,48 @@ internal sealed partial class XcbNativeWindow : INativeWindow, IWindowInputSourc
             EmitKey(isDown: false, keycode: leftoverKeycode, state: 0);
         }
     }
-    public void Show() {
+    // X paints the window background before exposing the client. On the standard 24-bit XRGB desktop
+    // supply the opening bitmap as that background. Use core protocol ZPixmap strips within the server's
+    // request limit, so even a large window needs only one small conversion buffer. The window retains
+    // the pixmap until its first exposure, even after we free its id.
+    private void SetOpeningBackground(Puck.Abstractions.Presentation.Surface opening) {
+        if (!opening.IsCpuPixels || (opening.Format != Puck.Abstractions.Gpu.GpuPixelFormat.R8G8B8A8Unorm) ||
+            (m_depth != 24) || (opening.Width != Width) || (opening.Height != Height) || (Height > short.MaxValue)) { return; }
+
+        var width = (int)Width;
+        var height = (int)Height;
+        var rows = Math.Min(val1: height, val2: ((m_requestWords - 6) / width));
+        if (rows <= 0) { return; }
+
+        var pixels = new uint[width * rows];
+        var rgba = MemoryMarshal.Cast<byte, uint>(span: opening.Pixels.Span);
+        var pixmap = Xcb.xcb_generate_id(connection: m_connection);
+        var gc = Xcb.xcb_generate_id(connection: m_connection);
+
+        _ = Xcb.xcb_create_pixmap(m_connection, m_depth, pixmap, m_window, (ushort)width, (ushort)height);
+        _ = Xcb.xcb_create_gc(m_connection, gc, pixmap, 0, 0);
+        for (var y = 0; (y < height); y += rows) {
+            var count = Math.Min(val1: rows, val2: (height - y));
+            var source = rgba.Slice(start: (y * width), length: (count * width));
+
+            for (var i = 0; (i < source.Length); i++) {
+                var pixel = source[i];
+                pixels[i] = ((pixel & 0xff00U) | ((pixel & 0xffU) << 16) | ((pixel >> 16) & 0xffU));
+            }
+            _ = Xcb.xcb_put_image(m_connection, 2, pixmap, gc, (ushort)width, (ushort)count, 0, (short)y, 0, m_depth, (uint)(source.Length * sizeof(uint)), pixels);
+        }
+        _ = Xcb.xcb_change_window_attributes(m_connection, m_window, 1, in pixmap);
+        _ = Xcb.xcb_free_gc(m_connection, gc);
+        _ = Xcb.xcb_free_pixmap(m_connection, pixmap);
+        m_openingBackground = true;
+    }
+    public void Show(Puck.Abstractions.Presentation.Surface opening = default) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
         );
 
+        SetOpeningBackground(opening: opening);
         _ = Xcb.xcb_map_window(
             connection: m_connection,
             windowId: m_window

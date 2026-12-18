@@ -44,7 +44,10 @@ Each loop, its input capture clock, and device recovery use the same registered
 `TimeProvider`, which defaults to the system clock. `OffscreenTickPacingLawTests`
 makes its frames slow through that provider.
 
-The window opens on its wait screen (`HostWaitScreen`), presented before the
+The window receives the wait screen's RGBA pixels before it opens. Windows paints
+them in its first paint and an X11 desktop with a 24-bit root uses them as
+the mapping background. Wayland exposes the surface with its first buffer.
+The presenter shows the wait screen (`HostWaitScreen`) before the
 render root produces its first frame, and the screen holds the display until the
 root's first image: a first start on a device has no earlier image to keep while
 its pipelines build and its shapes bake. It comes back whenever the root's image

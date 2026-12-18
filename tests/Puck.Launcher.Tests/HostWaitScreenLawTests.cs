@@ -327,7 +327,11 @@ public sealed class HostWaitScreenLawTests {
             m_polls++;
             if (visible != IsVisible) { events.Add(item: IsVisible ? "restored" : "hidden"); }
         }
-        public void Show() { }
+        public void Show(Surface opening = default) {
+            Assert.True(condition: opening.IsCpuPixels);
+            Assert.Equal(expected: (Width, Height), actual: (opening.Width, opening.Height));
+            Assert.True(condition: Marked(surface: opening, from: 0.55f, to: 0.59f) > 0);
+        }
         public bool TryDequeueInput(out WindowInputEvent inputEvent) {
             inputEvent = default;
 

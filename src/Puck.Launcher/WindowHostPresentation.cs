@@ -247,7 +247,10 @@ public sealed class WindowHostPresentation {
 
                 var openedAt = m_time.GetTimestamp();
 
-                window.Show();
+                // Mapping can expose a client before its swap chain's first present. Supply the same pixels
+                // for the native background, then present them normally at the final client size.
+                var opening = m_waitScreen.Open(height: renderHeight, openedAt: openedAt, root: m_root, width: renderWidth);
+                window.Show(opening: opening);
                 // Console lines drain on this thread, so a placement verb reaches the window through this door and its
                 // resize arrives in window.Width/Height below exactly as a drag of the window's edge does.
                 m_windowPlacement.Attach(window: window);
@@ -269,10 +272,14 @@ public sealed class WindowHostPresentation {
                     }
                     try {
                         m_presenter.BeginFrame(height: window.Height, width: window.Width);
-                        var first = m_waitScreen.Open(height: window.Height, openedAt: openedAt, root: m_root, width: window.Width);
+                        var first = ((opening.Width == window.Width) && (opening.Height == window.Height))
+                            ? opening
+                            : m_waitScreen.Open(height: window.Height, openedAt: openedAt, root: m_root, width: window.Width);
 
                         if (m_presenter.Present(surface: first)) { m_waitScreen.Presented(surface: first); }
                     } catch (DeviceLostException) {
+                    } finally {
+                        opening = default;
                     }
                 }
 

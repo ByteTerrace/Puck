@@ -259,7 +259,9 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
         ? 0
         : ArrowCursorHandle;
 
-    public void Show() {
+    private Puck.Abstractions.Presentation.Surface m_opening;
+
+    public void Show(Puck.Abstractions.Presentation.Surface opening = default) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this
@@ -269,6 +271,7 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
             throw new InvalidOperationException(message: "The Win32 window handle is not available.");
         }
 
+        m_opening = opening;
         if (!User32.ShowWindow(
             command: ((m_options.StartMaximized && !m_options.StartFullscreen) ? SwShowMaximized : SwShow),
             windowHandle: m_windowHandle
@@ -290,7 +293,22 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
         if (!User32.UpdateWindow(windowHandle: m_windowHandle)) {
             throw new InvalidOperationException(message: $"UpdateWindow failed with Win32 error {Marshal.GetLastWin32Error()}.");
         }
+        m_opening = default;
     }
+    // A top-down 32-bit BITMAPINFO with BI_BITFIELDS accepts the presenter's RGBA bytes directly.
+    private unsafe void PaintOpening(nint device) {
+        var width = (int)m_opening.Width;
+        var height = (int)m_opening.Height;
+        int* info = stackalloc int[] { 40, width, -height, (32 << 16) | 1, 3, 0, 0, 0, 0, 0, 0xff, 0xff00, 0xff0000 };
+
+        fixed (byte* pixels = m_opening.Pixels.Span) {
+            _ = StretchDIBits(device, 0, 0, (int)Width, (int)Height, 0, 0, width, height, pixels, info, 0, 0x00cc0020);
+        }
+    }
+    [LibraryImport("gdi32.dll")]
+    private static unsafe partial int StretchDIBits(nint device, int x, int y, int width, int height, int sourceX, int sourceY,
+        int sourceWidth, int sourceHeight, byte* pixels, int* info, uint usage, uint operation);
+
     public void PollEvents() {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
@@ -723,10 +741,13 @@ internal sealed partial class Win32NativeWindow : INativeWindow, INativeWindowCu
                     windowHandle: windowHandle
                 );
             case WmPaint:
-                _ = User32.BeginPaint(
+                var paint = User32.BeginPaint(
                     paintStruct: out var paintStruct,
                     windowHandle: windowHandle
                 );
+                if (m_opening.IsCpuPixels && (m_opening.Format == Puck.Abstractions.Gpu.GpuPixelFormat.R8G8B8A8Unorm)) {
+                    PaintOpening(device: paint);
+                }
                 m_hasPainted = true;
 
                 if (!User32.EndPaint(

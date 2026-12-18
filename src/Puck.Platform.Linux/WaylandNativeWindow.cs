@@ -590,7 +590,7 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
 
         RepeatHeldKey();
     }
-    public void Show() {
+    public void Show(Puck.Abstractions.Presentation.Surface opening = default) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this

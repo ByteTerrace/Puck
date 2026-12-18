@@ -74,6 +74,19 @@ internal static partial class Xcb {
     [LibraryImport("libxcb.so.1")]
     public static partial VoidCookie xcb_map_window(nint connection, uint windowId);
     [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_create_pixmap(nint connection, byte depth, uint id, uint drawable, ushort width, ushort height);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_create_gc(nint connection, uint id, uint drawable, uint mask, nint values);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_put_image(nint connection, byte format, uint drawable, uint gc, ushort width, ushort height,
+        short x, short y, byte leftPad, byte depth, uint length, [In] uint[] pixels);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_change_window_attributes(nint connection, uint window, uint mask, in uint value);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_free_gc(nint connection, uint gc);
+    [LibraryImport("libxcb.so.1")]
+    public static partial VoidCookie xcb_free_pixmap(nint connection, uint pixmap);
+    [LibraryImport("libxcb.so.1")]
     public static partial VoidCookie xcb_destroy_window(nint connection, uint windowId);
     [LibraryImport("libxcb.so.1")]
     public static partial int xcb_flush(nint connection);
