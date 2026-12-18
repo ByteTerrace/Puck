@@ -93,7 +93,6 @@ public sealed partial class SdfWorldTables {
             recorder: m_gpu.Recorder,
             slotCount: FrameRingSize
         ));
-
     // Disposes every region, then the copy pool reserved for them.
     private void DisposeRegions() {
         for (var index = 0; (index < RegionCount); index++) {
@@ -148,7 +147,7 @@ public sealed partial class SdfWorldTables {
     /// grows by replacing its buffers. View-local readbacks remain charged to their recorders.</summary>
     public GpuMemoryBytes TableBytes {
         get {
-            var bytes = (new GpuMemoryBytes(DeviceLocal: (((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes + m_meshDrawStill.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + PosedBufferBytes) + (ulong)(m_shadows?.Bytes ?? 0L)), HostVisible: (m_neutralLighting.SizeBytes + m_tablePassBlock.SizeBytes)));
+            var bytes = (new GpuMemoryBytes(DeviceLocal: ((((((m_previousDynamicTransforms.Buffer!.SizeBytes + m_previousMeshTransforms.Buffer!.SizeBytes) + m_meshDrawStill.Buffer!.SizeBytes) + m_shadowHandoffBuffer.SizeBytes) + ScreenEmission.SizeBytes) + PosedBufferBytes) + ((ulong)(m_shadows?.Bytes ?? 0L))), HostVisible: (m_neutralLighting.SizeBytes + (((ulong)FrameRingSize) * m_tablePassBlocks[0].SizeBytes))));
 
             bytes += m_meshHistoryCopies.OwnedBytes;
 
@@ -220,6 +219,7 @@ public sealed partial class SdfWorldTables {
         MeshEntryRegionIndex => "mesh-entries",
         _ => "shadow-handoffs",
     };
+
     /// <summary>Describes what the latest upload flushed of the tables' regions (<see cref="GpuRegion.LastFlushedBytes"/>):
     /// the bytes of region words it wrote into host-visible memory, then each region that wrote any, by its table's role,
     /// and the sum every upload has flushed. A still world's upload writes what moved and nothing else. Read on the frame's
@@ -240,6 +240,7 @@ public sealed partial class SdfWorldTables {
 
         return string.Create(provider: System.Globalization.CultureInfo.InvariantCulture, handler: $"region-flushes last={last}B [{builder}] total={total}B uploads={m_uploads} buffer-median-error={m_bufferUploadErrors.Median()}");
     }
+
     // Creates the one copy pool of every region the tables may create, each region's sets named as its region: the pool its admission states (RegionCopyPoolSizes).
     private GpuRegionCopyPool ReserveRegionCopyPool(GpuCreationScope scope) {
         var regions = new GpuObjectName[RegionCount];

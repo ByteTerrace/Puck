@@ -185,6 +185,8 @@ public sealed partial class SdfWorldTables {
         StampUpload(commandBuffer: commandBuffer, mark: CopiesMark, slot: slot);
         marks[3] = System.Diagnostics.Stopwatch.GetTimestamp();
         // After the region copies and the previous tables' copies and seeds, which the still words compare.
+        // The still and pose kernels bound their reads by the slot's table pass block's counts.
+        WriteTablePassBlock(slot: slot);
         RecordStill(commandBuffer: commandBuffer, owed: stillOwed, slot: slot);
         StampUpload(commandBuffer: commandBuffer, mark: StillMark, slot: slot);
         marks[4] = System.Diagnostics.Stopwatch.GetTimestamp();
