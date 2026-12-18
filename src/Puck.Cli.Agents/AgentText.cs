@@ -14,13 +14,11 @@ public static class AgentText {
     public static string Name(AgentEndReason reason) => EnumWireName<AgentEndReason>.Of(value: reason);
     /// <summary>A hold reason's name.</summary>
     public static string Name(AgentHoldReason reason) => EnumWireName<AgentHoldReason>.Of(value: reason);
-
     public static string Describe(AgentRelayResult relay) =>
-        $"{relay.Id}  {relay.Reason}  {string.Join(separator: " -> ", values: relay.Legs)}" +
-        ((relay.State is { } state) ? $" ({Name(state: state)})" : string.Empty) +
-        ((relay.Next is { } next) ? $"  requested {next}" : string.Empty) +
-        ((relay.Error is { } error) ? $"  {error}" : string.Empty);
-
+        ((($"{relay.Id}  {relay.Reason}  {string.Join(separator: " -> ", values: relay.Legs)}" +
+        ((relay.State is { } state) ? $" ({Name(state: state)})" : string.Empty)) +
+        ((relay.Next is { } next) ? $"  requested {next}" : string.Empty)) +
+        ((relay.Error is { } error) ? $"  {error}" : string.Empty));
     /// <summary>Describes a status: a summary line, then the worktree, the run's tokens, the latest step, the error, the relay,
     /// the commits and the message.</summary>
     /// <param name="status">The status.</param>
@@ -36,6 +34,9 @@ public static class AgentText {
         if (status.Tokens != default) { text.Append(handler: $"\n  tokens: {Tokens(tokens: status.Tokens)}"); }
         if (status.Activity is { } activity) { text.Append(handler: $"\n  last step: {activity}"); }
         if (status.Error is { } error) { text.Append(handler: $"\n  error: {error}"); }
+        if (status.Owner is { } owner) { text.Append(handler: $"\n  started by {owner}"); }
+        if (status.Check is { } check) { text.Append(handler: $"\n  checks: {check}"); }
+        foreach (var row in (status.Obligations ?? [])) { text.Append(handler: $"\n  {row.Id} {row.State} {row.Revision} {row.Detail}"); }
         if (status.RelayOf is { } relayOf) { text.Append(handler: $"\n  took the work over from {relayOf}"); }
         if (status.Relay is { } relay) {
             var legs = relay.Legs.Select(selector: static leg => $"{leg.Id} ({leg.Cli.Name}, {Name(state: leg.State)}, {Count(value: leg.Commits)} commits)");
@@ -43,12 +44,12 @@ public static class AgentText {
             text.Append(handler: $"\n  relay: {string.Join(separator: " -> ", values: legs)}");
             if (relay.Next is { } next) { text.Append(handler: $" -> {next.Id} ({next.Cli.Name}, waiting for this turn to end)"); }
             if (relay.Converged) {
-                text.Append(value: "; converged: its last leg changed nothing");
+                text.Append(value: "; converged: the leg reported current evidence for all obligations");
             } else if (relay.Held is { } held) {
                 text.Append(handler: $"; ended: {Name(reason: held)}");
             }
         }
-        foreach (var commit in status.Commits ?? []) { text.Append(handler: $"\n  commit {commit.Commit} {commit.Subject}"); }
+        foreach (var commit in (status.Commits ?? [])) { text.Append(handler: $"\n  commit {commit.Commit} {commit.Subject}"); }
         if (status.Message is { } message) { text.Append(handler: $"\n  message:\n{message}"); }
         return text.ToString();
     }
@@ -56,30 +57,30 @@ public static class AgentText {
     /// <param name="status">The status.</param>
     /// <returns>The line.</returns>
     public static string Line(AgentStatus status) =>
-        $"{status.Id}  {status.Cli.Name}  {Name(state: status.State)}  turn {status.Turn}{Quiet(minutes: status.QuietMinutes)}  {status.Worktree}" +
-        ((status.Activity is { } activity) ? $"  · {activity}" : string.Empty);
+        ($"{status.Id}  {status.Cli.Name}  {Name(state: status.State)}  turn {status.Turn}{Quiet(minutes: status.QuietMinutes)}  {status.Worktree}" +
+        ((status.Activity is { } activity) ? $"  · {activity}" : string.Empty));
     /// <summary>Describes a brief on one line, as a probe lists it.</summary>
     /// <param name="brief">The brief.</param>
     /// <returns>The line.</returns>
     public static string Line(AgentRunBrief brief) =>
-        $"{brief.Id}  {brief.Cli.Name}  {Name(state: brief.State)}  turn {brief.Turn}{Quiet(minutes: brief.QuietMinutes)}" +
-        ((brief.EndedUtc is { } ended) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  ended {ended.UtcDateTime:yyyy-MM-dd HH:mm}Z") : string.Empty) +
-        $"  {brief.Worktree}{((brief.Activity is { } activity) ? $"  · {activity}" : string.Empty)}";
+        (($"{brief.Id}  {brief.Cli.Name}  {Name(state: brief.State)}  turn {brief.Turn}{Quiet(minutes: brief.QuietMinutes)}" +
+        ((brief.EndedUtc is { } ended) ? string.Create(provider: CultureInfo.InvariantCulture, handler: $"  ended {ended.UtcDateTime:yyyy-MM-dd HH:mm}Z") : string.Empty)) +
+        $"  {brief.Worktree}{((brief.Activity is { } activity) ? $"  · {activity}" : string.Empty)}");
     /// <summary>Describes a receipt: the run's line, the hand-off after it and what to call next, then its error and
     /// message when it carries them.</summary>
     /// <param name="receipt">The receipt.</param>
     /// <returns>The text.</returns>
     public static string Describe(AgentRunBrief receipt) =>
-        Line(brief: receipt) +
+        ((((Line(brief: receipt) +
         (receipt.Relay switch {
             { Next: { } next, Waiting: true } => $"; {next} waits for this turn to end",
             { Next: { } next } => $"; {next} took over",
             { Held: { } held } => $"; relay held: {Name(reason: held)}",
             _ => string.Empty,
-        }) +
-        ((receipt.Next is { } call) ? $"; next: {call}" : string.Empty) +
-        ((receipt.Error is { } error) ? $"\n  error: {error}" : string.Empty) +
-        ((receipt.Message is { } message) ? $"\n  message:\n{message}" : string.Empty);
+        })) +
+        ((receipt.Next is { } call) ? $"; next: {call}" : string.Empty)) +
+        ((receipt.Error is { } error) ? $"\n  error: {error}" : string.Empty)) +
+        ((receipt.Message is { } message) ? $"\n  message:\n{message}" : string.Empty));
     /// <summary>Describes a stats answer: one line per CLI, model and effort, or one per run of its page.</summary>
     /// <param name="stats">The answer.</param>
     /// <returns>The text.</returns>
@@ -119,11 +120,13 @@ public static class AgentText {
         foreach (var cli in (report.Clis ?? [])) { lines.Add(item: Describe(cli: cli)); }
         if (report.Runs is { } runs) {
             var counts = ((runs.Running is { } running) ? $"{running.Count} running, {runs.Recent.Count} recent" : $"{runs.Recent.Count} ended");
+
             lines.Add(item: $"runs: {counts}, {runs.Older} older{((runs.Before is { } before) ? $" (before {before})" : string.Empty)}");
             lines.AddRange(collection: (runs.Running ?? []).Concat(second: runs.Recent).Select(selector: static run => $"  {Line(brief: run)}"));
         }
         return string.Join(separator: '\n', values: lines);
     }
+
     private static string Describe(AgentMachineReport machine) {
         var text = new StringBuilder();
 
@@ -143,11 +146,12 @@ public static class AgentText {
         if (cli.Default is { Error: { } unreadable }) {
             text.Append(handler: $"; repository default unreadable: {unreadable}");
         } else if (cli.Default is { } chosen) {
-            text.Append(handler: $"; repository default {chosen.Model ?? $"(no model of {chosen.Family})"}{((chosen.Effort is { } effort) ? $" at {effort}" : string.Empty)}");
+            text.Append(handler: $"; repository default {(chosen.Model ?? $"(no model of {chosen.Family})")}{((chosen.Effort is { } effort) ? $" at {effort}" : string.Empty)}");
         }
         if (cli.Models is { } models) { text.Append(handler: $"; models {((models.Count == 0) ? "not listed" : string.Join(separator: ", ", values: models.Select(selector: static model => model.Slug)))}"); }
         return text.ToString();
     }
+
     /// <summary>Describes what a prune removed.</summary>
     /// <param name="report">The report.</param>
     /// <returns>The text.</returns>
@@ -160,6 +164,7 @@ public static class AgentText {
         foreach (var failure in report.Failed) { text.Append(handler: $"\ncould not remove {failure}"); }
         return text.ToString();
     }
+
     /// <summary>A waiting caller's line of what a running turn is doing.</summary>
     internal static string Progress(AgentTurnView view) =>
         $"{view.Run.Id}: running turn {view.Number}, {view.Reading.Events} events{((view.Reading.Activity is { } activity) ? $"; last step: {activity}" : string.Empty)}";

@@ -8,8 +8,11 @@ namespace Puck.Cli.Agents;
 /// leg's state and any successor still due. A hold uses the store's own reason.</summary>
 public sealed record AgentRelayResult(string Id, string Reason, IReadOnlyList<string> Legs, AgentRunState? State = null, string? Next = null, string? Error = null) {
     public int ExitCode => Reason switch {
-        "converged" or "max-legs" => CliExit.Success,
-        "ended" when State == AgentRunState.Succeeded => CliExit.Success,
+        "converged" => 4,
+        "max-legs" => 5,
+        "stopped" => 6,
+        "checks-failed" => 7,
+        "ended" when (State == AgentRunState.Succeeded) => CliExit.Success,
         "pending" => AgentsCommand.StillRunning,
         "no-run" or "not-relay" => 2,
         _ => CliExit.Failed,
@@ -21,7 +24,8 @@ public sealed record AgentRelayResult(string Id, string Reason, IReadOnlyList<st
 internal sealed class AgentRelayWait(AgentRunStore store, TimeProvider clock) {
     private static readonly TimeSpan ReadBound = TimeSpan.FromSeconds(seconds: 10);
     private static readonly TimeSpan Retry = TimeSpan.FromSeconds(seconds: 1);
-    private readonly AgentTurns m_turns = new(store: store, clock: clock);
+
+    private readonly AgentTurns m_turns = new(clock: clock, store: store);
 
     public async Task<AgentRelayResult> WaitAsync(string id, TimeSpan? timeout, CancellationToken cancellationToken) {
         using var signal = new DirectoryChangeSignal(filter: "*.json");
@@ -34,28 +38,31 @@ internal sealed class AgentRelayWait(AgentRunStore store, TimeProvider clock) {
             while (true) {
                 waiting.Token.ThrowIfCancellationRequested();
                 TimeSpan check;
+
                 try {
                     // A blocked filesystem read must not trap the caller. Bound even the number of
                     // stranded reads. A late answer has no side effects and cannot replace a newer one.
                     var snapshot = await Task.Run(function: () => Read(id: id), cancellationToken: waiting.Token)
                         .WaitAsync(timeout: ReadBound, timeProvider: clock, cancellationToken: waiting.Token).ConfigureAwait(continueOnCapturedContext: false);
+
                     (var result, check) = snapshot;
                     if ((result.Reason == "no-run") && (last.Legs.Count > 0)) { throw new IOException(message: AgentRefusals.NoRun(id: id)); }
                     if (result.Reason != "pending") { return result; }
                     last = result;
                     failures = 0;
-                } catch (Exception error) when (error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException or TimeoutException) {
+                } catch (Exception error) when ((error is IOException or InvalidDataException or JsonException or UnauthorizedAccessException or TimeoutException)) {
                     if (++failures >= 3) { return last with { Reason = "unreadable", Error = error.Message }; }
                     await Task.Delay(delay: Retry, timeProvider: clock, cancellationToken: waiting.Token).ConfigureAwait(continueOnCapturedContext: false);
                     continue;
                 }
 
                 var tail = store.RunDirectory(id: last.Legs[^1]);
-                signal.Watch(directories: ((last.Next is { } next) && (last.State != AgentRunState.Running)) ? [tail, store.RunDirectory(id: next)] : [tail]);
+
+                signal.Watch(directories: (((last.Next is { } next) && (last.State != AgentRunState.Running)) ? [tail, store.RunDirectory(id: next)] : [tail]));
                 // A newly installed watch requires an immediate reread to close the read/watch race.
                 if (signal.TakeChanged()) { continue; }
                 try {
-                    await signal.WhenChanged().WaitAsync(timeout: (signal.Blind && (Retry < check) ? Retry : check), timeProvider: clock, cancellationToken: waiting.Token).ConfigureAwait(continueOnCapturedContext: false);
+                    await signal.WhenChanged().WaitAsync(timeout: ((signal.Blind && (Retry < check)) ? Retry : check), timeProvider: clock, cancellationToken: waiting.Token).ConfigureAwait(continueOnCapturedContext: false);
                 } catch (TimeoutException) { }
                 signal.TakeChanged();
             }
@@ -80,20 +87,27 @@ internal sealed class AgentRelayWait(AgentRunStore store, TimeProvider clock) {
         if ((legs.Count == 1) && (request is null)) { return (status with { Reason = "not-relay" }, default); }
         if (held is not null) { return (status with { Reason = AgentText.Name(reason: held.Reason) }, default); }
         if (state == AgentRunState.Lost) {
-            var reason = ((ended?.Number == 0) && (legs.Count > 1)) ? "successor-timeout" : "lost";
+            var reason = (((ended?.Number == 0) && (legs.Count > 1)) ? "successor-timeout" : "lost");
+
             return (status with { Reason = reason, Error = ended?.Error }, default);
         }
         if (state == AgentRunState.Running) {
             var number = store.LastTurn(id: tail.Id);
-            var until = (number == 0) ? (tail.CreatedUtc + AgentRuns.LaunchGrace) :
-                (store.BeatUtc(id: tail.Id, launch: store.Turn(id: tail.Id, turn: number), turn: number, summary: store.Summary(id: tail.Id, turn: number)) + AgentRuns.HeartbeatFresh);
+            var until = ((number == 0) ? (tail.CreatedUtc + AgentRuns.LaunchGrace) :
+                (store.BeatUtc(id: tail.Id, launch: store.Turn(id: tail.Id, turn: number), turn: number, summary: store.Summary(id: tail.Id, turn: number)) + AgentRuns.HeartbeatFresh));
             var remaining = (until - clock.GetUtcNow());
-            return (status, ((remaining is { } live) && (live > TimeSpan.Zero) && (live <= AgentRuns.HeartbeatFresh)) ? live : AgentSupervisor.Heartbeat);
+
+            return (status, (((remaining is { } live) && (live > TimeSpan.Zero) && (live <= AgentRuns.HeartbeatFresh)) ? live : AgentSupervisor.Heartbeat));
         }
-        if (request is null) { return (status with { Reason = "ended", Error = ended?.Error }, default); }
+        if (request is null) {
+            var outcome = ((state == AgentRunState.Succeeded) ? ((ended?.End?.Converged == true) ? "converged" : "ended") : AgentText.Name(state: state));
+
+            return (status with { Reason = outcome, Error = ended?.Error }, default);
+        }
         // A manual request may arrive much later than the end. Repeating a wait never restarts grace.
-        var since = ((ended?.End?.EndedUtc is { } end) && (end > request.RequestedUtc)) ? end : request.RequestedUtc;
+        var since = (((ended?.End?.EndedUtc is { } end) && (end > request.RequestedUtc)) ? end : request.RequestedUtc);
         var left = (AgentRuns.NextLegLaunch - (clock.GetUtcNow() - since));
+
         if (left > TimeSpan.Zero) { return (status, left); }
         // The successor could have appeared between walking the chain and reading the end.
         if (AgentRelays.Successor(store: store, id: tail.Id, relay: request) is not null) {

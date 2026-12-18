@@ -122,7 +122,7 @@ public static class McpCommand {
                 Checkout = world.Checkout,
                 // The World publishes its attachment file in its temporary directory, which must be the one the adapter follows.
                 // The driver and profiler variables the start admitted come first, so none can name a temporary directory.
-                Environment = new Dictionary<string, string?>(collection: (world.Environment ?? new Dictionary<string, string>()).Select(selector: static variable => KeyValuePair.Create(key: variable.Key, value: (string?)variable.Value)), comparer: StringComparer.Ordinal) { ["TEMP"] = world.TemporaryDirectory, ["TMP"] = world.TemporaryDirectory, ["TMPDIR"] = world.TemporaryDirectory },
+                Environment = new Dictionary<string, string?>(collection: (world.Environment ?? new Dictionary<string, string>()).Select(selector: static variable => KeyValuePair.Create(key: variable.Key, value: ((string?)variable.Value))), comparer: StringComparer.Ordinal) { ["TEMP"] = world.TemporaryDirectory, ["TMP"] = world.TemporaryDirectory, ["TMPDIR"] = world.TemporaryDirectory },
                 Holder = world.Holder,
                 Lane = world.Lane,
                 OwnerDevices = world.OwnerPlay,
@@ -162,8 +162,10 @@ public static class McpCommand {
             launch.Dispose();
         }
     }
+
     // How long a measurement start waits for the machine to stay idle before it launches, as `puck measure run` does.
     private static readonly TimeSpan MeasureSettle = TimeSpan.FromSeconds(seconds: 30);
+
     // The build and leases a started World runs under, released together once it has exited: the GPU lease of a windowed
     // World, or the quiet reservation of one started for measurement.
     private sealed class Leases(WorldBuild build, IDisposable? gpu, IDisposable? reservation) : IDisposable {
@@ -179,6 +181,7 @@ public static class McpCommand {
             }
         }
     }
+
     // Runs one mode until its client leaves. The root turns Ctrl+C and SIGTERM into the token with no deadline; this adds
     // Ctrl+Break, so every console interrupt is a graceful drain rather than a tear-down mid-session. A failure that stops
     // the serving is named in the adapter log, where the client's server log reads it, and refuses.
@@ -194,7 +197,7 @@ public static class McpCommand {
 
         try {
             return await serve(arg: stop.Token).ConfigureAwait(continueOnCapturedContext: false);
-        } catch (Exception error) when (!stop.IsCancellationRequested && (error is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or System.Net.Sockets.SocketException or System.Text.Json.JsonException or OperationCanceledException or ArgumentException or InvalidOperationException)) {
+        } catch (Exception error) when ((!stop.IsCancellationRequested && (error is IOException or InvalidDataException or UnauthorizedAccessException or NotSupportedException or System.Net.Sockets.SocketException or System.Text.Json.JsonException or OperationCanceledException or ArgumentException or InvalidOperationException))) {
             Puck.Mcp.AdapterLog.Write(line: $"puck mcp: {error.Message}");
 
             return CliExit.Refused;
@@ -248,7 +251,7 @@ public static class McpCommand {
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
             Schemas: new OperatorAgentSchemas(Probe: AgentJson.ProbeSchema, Receipt: AgentJson.ReceiptSchema, Stats: AgentJson.StatsSchema, Status: AgentJson.StatusSchema),
-            Send: (id, prompt, minutes, token) => With(act: async runs => Receipt(answer: await runs.SendAsync(cancellationToken: token, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
+            Send: (id, prompt, minutes, goal, constraints, token) => With(act: async runs => Receipt(answer: await runs.SendAsync(cancellationToken: token, constraints: constraints, goal: goal, id: id, prompt: prompt, timeoutMinutes: minutes).ConfigureAwait(continueOnCapturedContext: false))),
             Start: (request, token) => With(act: async runs => {
                 var worktree = Path.GetFullPath(basePath: root, path: (request.Worktree ?? "."));
 
@@ -261,7 +264,7 @@ public static class McpCommand {
                 }
                 return Receipt(answer: await runs.StartAsync(cancellationToken: token, request: new AgentStartRequest(
                     Cli: request.Cli, Effort: request.Effort, Extra: request.Args, Id: request.Name, Model: request.Model,
-                    Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
+                    Constraints: request.Constraints, Obligations: request.Obligations, Prompt: request.Prompt, TimeoutMinutes: request.TimeoutMinutes, Worktree: worktree
                 )).ConfigureAwait(continueOnCapturedContext: false));
             }),
             Stats: (listRuns, before, token) => With(act: async runs => {
@@ -277,12 +280,12 @@ public static class McpCommand {
             Stop: (id, token) => With(act: async runs => Receipt(answer: await runs.StopAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false))),
             WaitRelay: (id, token) => With(act: async runs => {
                 var relay = await runs.WaitRelayAsync(cancellationToken: token, id: id).ConfigureAwait(continueOnCapturedContext: false);
+
                 return new OperatorAgentAnswer(Data: AgentJson.Element(relay: relay), Text: AgentText.Describe(relay: relay));
             }),
             Wait: (id, timeout, token) => With(act: async runs => Receipt(answer: await runs.WaitAsync(cancellationToken: token, id: id, timeout: timeout).ConfigureAwait(continueOnCapturedContext: false), message: true))
         );
     }
-
     // Serves the operator tools for one checkout over this process's standard input and output.
     private static async Task<int> ServeAsync(Func<string, OperatorLanguage>? createLanguage, string? attachmentPath, string? checkoutPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
         // A World the adapter starts boots from this checkout or one of its worktrees through the CLI's one World
@@ -290,7 +293,7 @@ public static class McpCommand {
         // waits for the host admission `puck lease` and the gate wait on.
         var checkout = (checkoutPath ?? RepositoryPaths.FindRoot());
         var launch = ((checkout is null) ? null : new OperatorWorldLaunch(Checkout: checkout, Start: StartWorldAsync));
-        var language = (checkout is null) ? null : createLanguage?.Invoke(arg: checkout);
+        var language = ((checkout is null) ? null : createLanguage?.Invoke(arg: checkout));
 
         // Standard output is the protocol's alone: a stray write from any code the worker runs (a compile, a launch)
         // lands on standard error instead of corrupting a reply, unless the call bound a capture (CliConsole.Bind).
@@ -316,6 +319,7 @@ public static class McpCommand {
 
         return CliExit.Success;
     }
+
     /// <summary>Selects and pins the active CLI build across tool calls in one MCP front session. Sources that do not
     /// build keep the serving build. A new session starts on the worktree's last build or the pinned launcher helper.
     /// The store records a failure its own sources caused, so a later call fails without building again.</summary>
@@ -329,7 +333,7 @@ public static class McpCommand {
 
             try {
                 next = await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, resolve: resolve, sources: sources, stale: ((m_selected is null) ? Stale(sources: sources) : null)).ConfigureAwait(continueOnCapturedContext: false);
-            } catch (CliBuildFailedException error) when ((error.Key is not null) && (m_selected is null) && (CliResolver.PinRunningBuild() is { } helper)) {
+            } catch (CliBuildFailedException error) when (((error.Key is not null) && (m_selected is null) && (CliResolver.PinRunningBuild() is { } helper))) {
                 // No build of these tools has ever run here. The helper that accepted the session can also
                 // serve its worker. Never remember that foreign key as a successful build of this worktree.
                 Stale(sources: sources)(error, helper);
@@ -340,23 +344,23 @@ public static class McpCommand {
             m_selected = next;
             return next.Path;
         }
-
         /// <summary>Releases the currently pinned build.</summary>
         public void Dispose() => m_selected?.Dispose();
     }
+
     /// <summary>Selects the checkout's engine for one language call, its last build while the engine's sources do not
     /// build. The caller releases the build once its worker has pinned itself.</summary>
     /// <param name="checkout">The checkout whose engine answers.</param>
     /// <param name="cancellationToken">Cancels the build and its waits.</param>
     /// <returns>The held build.</returns>
     public static async Task<BuildArtifact> SelectEngineAsync(string checkout, CancellationToken cancellationToken) {
-        var sources = await CliSources.ReadAsync(checkout: checkout, engine: true, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false);
+        var sources = await CliSources.ReadAsync(cancellationToken: cancellationToken, checkout: checkout, engine: true).ConfigureAwait(continueOnCapturedContext: false);
 
         return await CliResolver.ResolveOrLastAsync(cancellationToken: cancellationToken, sources: sources, stale: Stale(sources: sources)).ConfigureAwait(continueOnCapturedContext: false);
     }
+
     private static Action<CliBuildFailedException, BuildArtifact> Stale(CliSources sources) => (error, last) =>
         Puck.Mcp.AdapterLog.Write(line: $"[mcp.worker] {sources.Checkout} does not build {sources.ProjectFile} ({error.FirstError}); serving fallback {last.Key}.");
-
     // The front gives one activation at a time its turn, connection included. Hold the selected build until its worker
     // has pinned itself, including the gap between choosing a version and starting the process.
     private static async Task<int> FrontAsync(string checkout, string? attachmentPath, CancellationToken cancellationToken, TimeSpan? toolTimeout = null) {
@@ -378,13 +382,12 @@ public static class McpCommand {
 
     // The seconds the launching client waits for one tool call, which its own configuration names beside its timeout.
     private static Option<int?> ToolTimeoutOption() => CliOptions.OptionalCount<int>(
-        name: "--tool-timeout", minimum: 1, maximum: int.MaxValue,
-        description: "Seconds the client waits for a tool call. The Operator answers pending with the operation id just before this limit. Omit to use the client's default."
+        description: "Seconds the client waits for a tool call. The Operator answers pending with the operation id just before this limit. Omit to use the client's default.", maximum: int.MaxValue, minimum: 1,
+        name: "--tool-timeout"
     );
-
     private static Command WaitCommand() {
         var record = new Argument<string>(name: "record") { Description = "The record path from a pending answer, or its operationId when sharing the Operator's temporary directory." };
-        var command = new Command(name: "wait", description: "Wait for a local Operator operation to end and print its JSON answer.") { record };
+        var command = new Command(description: "Wait for a local Operator operation to end and print its JSON answer.", name: "wait") { record };
 
         command.Detail(detail: """
             Use: puck mcp wait <record>
@@ -394,25 +397,25 @@ public static class McpCommand {
             """);
         command.SetAction(action: async (parse, cancellationToken) => {
             var name = parse.GetRequiredValue(argument: record);
-            if (await OperatorMcpServer.WaitForRecordAsync(record: name, cancellationToken: cancellationToken).ConfigureAwait(continueOnCapturedContext: false) is not { } data) {
+
+            if (await OperatorMcpServer.WaitForRecordAsync(cancellationToken: cancellationToken, record: name).ConfigureAwait(continueOnCapturedContext: false) is not { } data) {
                 return CliExit.Refuse(verb: "mcp wait", what: name, why: "no operation record found. Use the absolute record path from the pending answer.");
             }
             Console.Out.WriteLine(value: data.GetRawText());
             if (data.TryGetProperty(propertyName: "relay", value: out var relay)) { return relay.GetProperty(propertyName: "exitCode").GetInt32(); }
-            return (data.TryGetProperty(propertyName: "isError", value: out var error) && error.GetBoolean()) ? CliExit.Failed : CliExit.Success;
+            return ((data.TryGetProperty(propertyName: "isError", value: out var error) && error.GetBoolean()) ? CliExit.Failed : CliExit.Success);
         });
         return command;
     }
-
     private static Command Mode(bool worker, Func<string, OperatorLanguage>? language) {
         var attach = new Option<string?>("--attach") {
             Description = $"The attachment file printed by `world.control start` in a running World's console, or `{Latest}` (the default) to follow the newest running World across restarts. Each tool call attaches on demand, so the adapter may start before any World.",
         };
         var checkout = new Option<string?>("--checkout") { Description = "The checkout whose Worlds, sources and tests the tools serve; defaults to the one the working directory is in." };
         var toolTimeout = (worker ? null : ToolTimeoutOption());
-        var command = new Command(name: (worker ? "worker" : "operator"), description: (worker
+        var command = new Command(description: (worker
             ? "Serve one build behind a persistent operator front."
-            : "Serve the operator tools to an MCP client over standard input and output, attached to a running World.")) { attach, checkout };
+            : "Serve the operator tools to an MCP client over standard input and output, attached to a running World."), name: (worker ? "worker" : "operator")) { attach, checkout };
 
         if (toolTimeout is not null) { command.Options.Add(item: toolTimeout); }
         command.Hidden = worker;
@@ -440,8 +443,8 @@ public static class McpCommand {
         description: "Serve the Puck operator tools to an MCP client over stdio from this checkout.",
         name: "mcp"
     ) {
-        Mode(worker: false, language: language),
+        Mode(language: language, worker: false),
         WaitCommand(),
-        Mode(worker: true, language: language),
+        Mode(language: language, worker: true),
     };
 }
