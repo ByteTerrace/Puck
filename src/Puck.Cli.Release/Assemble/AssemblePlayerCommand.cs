@@ -368,7 +368,7 @@ public static class AssemblePlayerCommand {
             var spawnPoints = composed.Worlds[0].Definition.SpawnPoints.Count;
 
             CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: new JsonObject {
-                ["meshSet"] = MeshSet(backend: drawnWith, fill: verified[$"fill {drawnWith}"], of: spawnPoints),
+                ["meshSet"] = MeshSet(backend: drawnWith, fill: verified[$"fill {drawnWith}"], of: spawnPoints, present: HoldsMeshes(backend: drawnWith, folder: output)),
                 ["meshPlaces"] = spawnPoints,
                 ["schema"] = "puck.player-build.v1",
                 ["complete"] = (incomplete.Count == 0),
@@ -457,7 +457,7 @@ public static class AssemblePlayerCommand {
                 own["runtime"] = rid;
                 own["backends"] = new JsonArray(JsonValue.Create(value: backend));
                 // The boots and their readings are the other build's; what its set holds of this platform's backend stays.
-                own["meshSet"] = MeshSet(backend: backend, fill: record["checked"]?[$"fill {backend}"], of: ((int?)record["meshPlaces"] ?? 0));
+                own["meshSet"] = MeshSet(backend: backend, fill: record["checked"]?[$"fill {backend}"], of: ((int?)record["meshPlaces"] ?? 0), present: Directory.Exists(path: ChannelCachesCommand.SetDirectory(folder: output, identity: drawn)));
                 own.Remove(propertyName: "checked");
                 own["assembledFrom"] = PlayerAssembly.HostRid;
                 CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: own);
@@ -471,9 +471,14 @@ public static class AssemblePlayerCommand {
     }
     // One line saying what the baked meshes a platform ships hold: where they were baked, of how many places, and how many groups
     // the engine refused, so a player's log tells a whole set from a partial one.
-    internal static string MeshSet(string backend, JsonNode? fill, int of) => ((fill is null)
-        ? $"no {backend} meshes baked with this build"
+    internal static string MeshSet(string backend, JsonNode? fill, int of, bool present) => ((fill is null)
+        ? (present ? $"{backend} meshes kept from an earlier bake or a cache set, how whole unknown" : $"no {backend} meshes shipped")
         : string.Create(provider: CultureInfo.InvariantCulture, handler: $"{backend} meshes baked at {Math.Max(val1: 0, val2: (((int?)fill["places"] ?? 1) - 1))} of {of} places, {((int?)fill["refusedGroups"] ?? 0)} group(s) refused{((((bool?)fill["settled"]) ?? false) ? string.Empty : ", not settled")}"));
+
+    // Whether the folder holds a mesh set of its own build's identity for a backend.
+    private static bool HoldsMeshes(string backend, string folder) =>
+        (ChannelCachesCommand.TryIdentity(backend: backend, folder: folder, identity: out var identity, why: out _) && Directory.Exists(path: ChannelCachesCommand.SetDirectory(folder: folder, identity: identity)) &&
+            Directory.EnumerateFileSystemEntries(path: ChannelCachesCommand.SetDirectory(folder: folder, identity: identity)).Any());
 
     // Removes from the folder's mesh store every set but this build's own, one a backend by its mesh bake identity, and
     // answers each backend's set directory. A rerun keeps cache/, and an earlier build's sets ship nothing but count
