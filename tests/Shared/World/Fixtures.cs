@@ -774,14 +774,7 @@ internal static partial class Fixtures {
             Medium: new WorldLatticeMedium()
         )
     );
-    /// <summary>Serializes the code-built document and REMOVES <c>host.presentation</c>, returning the re-serialized
-    /// bytes. The member has no C# default, so the source-generated context requires it of a document — but a
-    /// generated schema marking a member <c>required</c> proves nothing about the LOADER, which is exactly the
-    /// disagreement this fixture exists to pin: before
-    /// <see cref="Puck.World.WorldJsonContext"/> respected required constructor parameters, an absent
-    /// <c>presentation</c> was silently filled with enum 0 and the document lost the argument. Starts from the
-    /// canonical writer's own output (<see cref="DefaultWorldBytes"/>), so the removal is the only thing that could
-    /// make it refuse.</summary>
+    /// <summary>Omits the presentation preference from an authored host, leaving its display defaults in effect.</summary>
     public static byte[] MissingHostPresentationBytes() => DefaultWorldBytesWithout(
         member: "presentation",
         section: "host"
