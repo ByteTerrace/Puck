@@ -112,4 +112,20 @@ internal sealed class WorldValidationRun {
     public WorldRuleCompilation? Compilation { get; set; }
     // Set by a partition whose refusal leaves nothing after it safe to read (the state expansion).
     public bool Stopped { get; set; }
+    public WorldDocumentInputs Reads { get; set; }
+    public WorldRuleBatch? Rules { get; set; }
+
+    public WorldValidationRun Fork() => new() {
+        Definition = Definition,
+        Before = Before,
+        Delivered = Delivered,
+        Machines = Machines,
+        Deferred = Deferred is null ? null : new List<string>(),
+        ProveCensusOutcomes = ProveCensusOutcomes,
+        RetainCompilation = RetainCompilation,
+        ValidateAdjacencyClaims = ValidateAdjacencyClaims,
+    };
 }
+
+internal sealed record WorldRuleBatch(
+    Puck.State.Rules.CompiledRule[] Programs, WorldFactsCompileContext? Context, List<string> Errors, WorldDocumentInputs Reads);

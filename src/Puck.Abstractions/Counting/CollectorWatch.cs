@@ -21,19 +21,20 @@ namespace Puck.Abstractions.Counting;
 public static class CollectorWatch {
     private const int GcStartEventId = 1;
     private const int RestartBeginEventId = 7;
-    private const int SuspendEndEventId = 8;
     private const int SuspendBeginEventId = 9;
+    private const int SuspendEndEventId = 8;
     // GCStart's Type and Reason values the reading counts: a blocking collection outside a background one, and a
     // collection the process induced (GC.Collect, forced or not).
     private const uint NonConcurrentType = 0u;
-    private const uint InducedReason = 1u;
     private const uint InducedNotForcedReason = 7u;
+    private const uint InducedReason = 1u;
     // GCSuspendEEBegin's Reason values for a collection and for its preparation (SUSPEND_FOR_GC, SUSPEND_FOR_GC_PREP).
     private const ulong SuspendForCollection = 1UL;
     private const ulong SuspendForCollectionPreparation = 6UL;
     private const int TypesNamed = 6;
 
     private static readonly Lock Gate = new();
+
     private static Listener? Watching;
 
     /// <summary>Starts the process's listener, once; later calls do nothing.</summary>
@@ -53,7 +54,6 @@ public static class CollectorWatch {
     /// <summary>Reads the totals since the listener started, or a zero reading before it has.</summary>
     /// <returns>The reading.</returns>
     public static CollectorReading Read() => (Volatile.Read(location: ref Watching)?.Read() ?? default);
-
     /// <summary>Describes what the collections between two readings spent and what the process allocated meanwhile, as
     /// <c>key:value</c> pairs: the pauses, their suspension and work in seconds and the longest of each among those
     /// pauses in milliseconds, the blocking full collections and the induced ones, the runtime's other suspensions and
@@ -69,7 +69,7 @@ public static class CollectorWatch {
         var (mostSuspend, mostWork) = listener.MostBetween(first: since.Pauses, end: now.Pauses);
 
         _ = builder.Append(provider: CultureInfo.InvariantCulture,
-            handler: $"pauses:{now.Pauses - since.Pauses},suspend:{Seconds(ticks: now.SuspendTicks - since.SuspendTicks):0.00}s/most:{Milliseconds(ticks: mostSuspend):0.0}ms,work:{Seconds(ticks: now.WorkTicks - since.WorkTicks):0.00}s/most:{Milliseconds(ticks: mostWork):0.0}ms,blocking-full:{now.BlockingFull - since.BlockingFull},induced:{now.Induced - since.Induced},other-suspensions:{now.OtherSuspensions - since.OtherSuspensions}/{Seconds(ticks: now.OtherTicks - since.OtherTicks):0.00}s");
+            handler: $"pauses:{(now.Pauses - since.Pauses)},suspend:{Seconds(ticks: (now.SuspendTicks - since.SuspendTicks)):0.00}s/most:{Milliseconds(ticks: mostSuspend):0.0}ms,work:{Seconds(ticks: (now.WorkTicks - since.WorkTicks)):0.00}s/most:{Milliseconds(ticks: mostWork):0.0}ms,blocking-full:{(now.BlockingFull - since.BlockingFull)},induced:{(now.Induced - since.Induced)},other-suspensions:{(now.OtherSuspensions - since.OtherSuspensions)}/{Seconds(ticks: (now.OtherTicks - since.OtherTicks)):0.00}s");
         _ = builder.Append(value: ",sampled:[");
         _ = builder.Append(value: listener.DescribeTypes(since: since.Types, named: TypesNamed));
         _ = builder.Append(value: ']');
@@ -82,14 +82,17 @@ public static class CollectorWatch {
     private sealed class Listener : EventListener {
         private readonly Lock m_gate = new();
         private readonly Dictionary<string, long> m_types = new(comparer: StringComparer.Ordinal);
+
         private long m_suspendBegan;
         private long m_suspendEnded;
         private bool m_forCollection;
         private CollectorReading m_reading;
+
         // The latest pauses' suspension and work, by pause number modulo the ring, so a window's longest of each reads
         // the pauses in that window alone, not the longest since the listener started.
         private readonly long[] m_suspends = new long[PauseRing];
         private readonly long[] m_works = new long[PauseRing];
+
         private const int PauseRing = 4096;
 
         // The subscribers each allocation sample is handed to, replaced whole on each change so delivery reads one array
@@ -100,6 +103,7 @@ public static class CollectorWatch {
             lock (m_gate) { m_subscribers = [.. m_subscribers, sample]; }
             return new Subscription(listener: this, sample: sample);
         }
+
         private sealed class Subscription(Listener listener, Action<long, string, long> sample) : IDisposable {
             public void Dispose() {
                 lock (listener.m_gate) { listener.m_subscribers = [.. listener.m_subscribers.Where(predicate: other => !ReferenceEquals(objA: other, objB: sample))]; }
@@ -112,13 +116,12 @@ public static class CollectorWatch {
                 var (suspend, work) = (0L, 0L);
 
                 for (var pause = Math.Max(val1: first, val2: (end - PauseRing)); (pause < end); pause++) {
-                    suspend = Math.Max(val1: suspend, val2: m_suspends[(int)(pause % PauseRing)]);
-                    work = Math.Max(val1: work, val2: m_works[(int)(pause % PauseRing)]);
+                    suspend = Math.Max(val1: suspend, val2: m_suspends[((int)(pause % PauseRing))]);
+                    work = Math.Max(val1: work, val2: m_works[((int)(pause % PauseRing))]);
                 }
                 return (suspend, work);
             }
         }
-
         public CollectorReading Read() {
             lock (m_gate) { return m_reading with { Types = new Dictionary<string, long>(dictionary: m_types, comparer: StringComparer.Ordinal) }; }
         }
@@ -144,8 +147,10 @@ public static class CollectorWatch {
         }
         protected override void OnEventWritten(EventWrittenEventArgs eventData) {
             // The event's own time, taken where it was raised; the dispatch to this thread comes later by an amount that
-            // varies, so the time of delivery would mistime every span.
-            var at = (long)(eventData.TimeStamp.Ticks * (Stopwatch.Frequency / (double)TimeSpan.TicksPerSecond));
+            // varies, so the time of delivery would mistime every span. It stays in the timestamp's own ticks, and only a
+            // span is scaled to Stopwatch ticks: scaling the time itself overflows where Stopwatch counts nanoseconds
+            // (Linux, a factor of 100), which made every event read one saturated time and every span zero.
+            var at = eventData.TimeStamp.Ticks;
 
             lock (m_gate) {
                 switch (eventData.EventId) {
@@ -163,16 +168,16 @@ public static class CollectorWatch {
                     case RestartBeginEventId:
                         if ((m_suspendBegan == 0L) || (m_suspendEnded == 0L)) { break; }
 
-                        var suspend = Math.Max(val1: 0L, val2: (m_suspendEnded - m_suspendBegan));
-                        var work = Math.Max(val1: 0L, val2: (at - m_suspendEnded));
+                        var suspend = StopwatchTicks(span: Math.Max(val1: 0L, val2: (m_suspendEnded - m_suspendBegan)));
+                        var work = StopwatchTicks(span: Math.Max(val1: 0L, val2: (at - m_suspendEnded)));
 
                         if (m_forCollection) {
-                            var pause = (int)(m_reading.Pauses % PauseRing);
+                            var pause = ((int)(m_reading.Pauses % PauseRing));
 
                             (m_suspends[pause], m_works[pause]) = (suspend, work);
                             m_reading = m_reading with { Pauses = (m_reading.Pauses + 1L), SuspendTicks = (m_reading.SuspendTicks + suspend), WorkTicks = (m_reading.WorkTicks + work) };
                         } else {
-                            m_reading = m_reading with { OtherSuspensions = (m_reading.OtherSuspensions + 1L), OtherTicks = (m_reading.OtherTicks + suspend + work) };
+                            m_reading = m_reading with { OtherSuspensions = (m_reading.OtherSuspensions + 1L), OtherTicks = ((m_reading.OtherTicks + suspend) + work) };
                         }
                         (m_suspendBegan, m_suspendEnded) = (0L, 0L);
                         break;
@@ -191,7 +196,7 @@ public static class CollectorWatch {
                             // worker index), so a type a reading names also names who allocates it.
                             var key = string.Concat(str0: name, str1: "@", str2: ThreadKind(name: RuntimeEvents.ThreadNameOf(osThreadId: eventData.OSThreadId)));
 
-                            m_types[key] = (m_types.GetValueOrDefault(key: key) + RuntimeAllocationSampling.Weight(objectSize: (long)Field(eventData: eventData, name: "ObjectSize")));
+                            m_types[key] = (m_types.GetValueOrDefault(key: key) + RuntimeAllocationSampling.Weight(objectSize: ((long)Field(eventData: eventData, name: "ObjectSize"))));
                         }
                         break;
                 }
@@ -203,10 +208,13 @@ public static class CollectorWatch {
             if (subscribers.Length == 0) { return; }
 
             var sampled = ((RuntimeEvents.Field(eventData: eventData, name: "TypeName") as string) ?? "?");
-            var bytes = (long)Field(eventData: eventData, name: "ObjectSize");
+            var bytes = ((long)Field(eventData: eventData, name: "ObjectSize"));
 
             foreach (var subscriber in subscribers) { subscriber(arg1: eventData.OSThreadId, arg2: sampled, arg3: bytes); }
         }
+
+        // A span of TimeSpan ticks in Stopwatch ticks.
+        private static long StopwatchTicks(long span) => ((long)(span * (Stopwatch.Frequency / ((double)TimeSpan.TicksPerSecond))));
         // A thread's name less a trailing worker index ("Puck job worker 3" reads "Puck job worker").
         private static string ThreadKind(string name) => name.TrimEnd(trimChars: "0123456789 ".ToCharArray());
         // A numeric payload field, zero where the event carries none.
@@ -214,7 +222,6 @@ public static class CollectorWatch {
             ((RuntimeEvents.Field(eventData: eventData, name: name) is { } value) ? Convert.ToUInt64(value: value, provider: CultureInfo.InvariantCulture) : 0UL);
     }
 }
-
 /// <summary>What <see cref="CollectorWatch"/> has seen since it started: the collector pauses timed and the stopwatch ticks
 /// they spent suspending threads and working, the blocking full collections, the induced ones, the runtime's other
 /// suspensions (tiered compilation, a debugger, a profiler) and their ticks, and the bytes sampled by type. The longest

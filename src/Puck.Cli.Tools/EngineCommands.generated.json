@@ -1068,10 +1068,10 @@
             },
             {
               "Name": "--backend",
-              "Description": "The backend the World baked on: directx or vulkan.",
+              "Description": "The backend the World baked on: auto (the one this machine runs, Direct3D 12 on Windows and Vulkan elsewhere), directx or vulkan.",
               "Min": 1,
               "Max": 1,
-              "Default": "directx",
+              "Default": "auto",
               "Aliases": []
             },
             {
@@ -2885,10 +2885,9 @@
         },
         {
           "Name": "--suite-jobs",
-          "Description": "Maximum test suites to run at once (default: a quarter of the logical processors). A heavy suite starts first and waits for host admission before it runs.",
+          "Description": "Maximum test suites to run at once. A heavy suite starts first and waits for host admission before it runs. Default: a quarter of the logical processors, at least 1.",
           "Min": 1,
           "Max": 1,
-          "Default": "4",
           "Aliases": []
         }
       ],
@@ -4753,10 +4752,9 @@
         },
         {
           "Name": "--jobs",
-          "Description": "Maximum World processes at once across every proof (default: at most 2). A test-world worker process stays alive across its scenarios and boots each one fresh. Reports keep authored order.",
+          "Description": "Maximum World processes at once across every proof. A test-world worker process stays alive across its scenarios and boots each one fresh. Reports keep authored order. Default: half the logical processors, from 1 to 2.",
           "Min": 1,
           "Max": 1,
-          "Default": "2",
           "Aliases": []
         },
         {
@@ -5545,10 +5543,10 @@
             },
             {
               "Name": "--backend",
-              "Description": "The backend the World baked on, whose bake kernels key the meshes: directx or vulkan.",
+              "Description": "The backend the World baked on, whose bake kernels key the meshes: auto (the one this machine runs, Direct3D 12 on Windows and Vulkan elsewhere), directx or vulkan.",
               "Min": 1,
               "Max": 1,
-              "Default": "directx",
+              "Default": "auto",
               "Aliases": []
             },
             {
@@ -5687,10 +5685,10 @@
             },
             {
               "Name": "--backend",
-              "Description": "The backend whose bake kernels key the meshes: directx or vulkan.",
+              "Description": "The backend whose bake kernels key the meshes: auto (the one this machine runs, Direct3D 12 on Windows and Vulkan elsewhere), directx or vulkan.",
               "Min": 1,
               "Max": 1,
-              "Default": "directx",
+              "Default": "auto",
               "Aliases": []
             },
             {

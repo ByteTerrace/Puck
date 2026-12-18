@@ -21,90 +21,99 @@ public sealed class AgentRelayEndLawTests {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
         scratch.Claim(id: "source", turn: 1);
         Relay(cli: "codex", id: "source", store: store);
         StandInLauncher.End(id: "source", store: store, stream: "failed");
 
-        var resumed = StandInLauncher.Status(await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Retry."));
+        var resumed = StandInLauncher.Status(answer: await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Retry."));
+
         Assert.Equal(2, resumed.Turn);
         Assert.Equal(AgentHoldReason.Failed, resumed.Relay?.Held);
         StandInLauncher.End(id: "source", store: store);
-        Assert.Null(await runs.SettleAsync(cancellationToken: Token, id: "source"));
-        Assert.Null(store.Run(id: "source-codex"));
+        Assert.Null(@object: await runs.SettleAsync(cancellationToken: Token, id: "source"));
+        Assert.Null(@object: store.Run(id: "source-codex"));
     }
-
     [Fact]
     public async Task Send_cannot_overtake_a_hand_off_or_share_the_chain_with_another_writer() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
         scratch.Claim(id: "source", turn: 1);
         Relay(cli: "codex", id: "source", store: store, whenChanged: false);
         StandInLauncher.End(id: "source", store: store);
 
         var refused = await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Continue.");
+
         Assert.Contains("source-codex", refused.Refusal);
-        Assert.Null(store.Turn(id: "source", turn: 2));
-        Assert.Equal("source-codex", Assert.Single(runs.List(running: true, cancellationToken: Token)).Id);
+        Assert.Null(@object: store.Turn(id: "source", turn: 2));
+        Assert.Equal("source-codex", Assert.Single(collection: runs.List(running: true, cancellationToken: Token)).Id);
         StandInLauncher.End(id: "source-codex", store: store);
 
         // Once the chain is idle either session can resume, but the other must wait. Even a new relay
         // from its tail cannot launch while an earlier leg is working again.
-        var resumed = StandInLauncher.Status(await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Continue."));
+        var resumed = StandInLauncher.Status(answer: await runs.SendAsync(cancellationToken: Token, id: "source", prompt: "Continue."));
+
         Assert.Equal(2, resumed.Turn);
         Assert.Contains("source", (await runs.SendAsync(cancellationToken: Token, id: "source-codex", prompt: "Wait.")).Refusal);
         var another = await runs.RelayAsync(cancellationToken: Token, id: "source-codex", request: new AgentRelayRequest(Cli: "agy"));
-        Assert.Contains("source", another.Refusal);
-        Assert.Null(store.Relay(id: "source-codex"));
-        Assert.Equal("source", Assert.Single(runs.List(running: true, cancellationToken: Token)).Id);
-    }
 
+        Assert.Contains("source", another.Refusal);
+        Assert.Null(@object: store.Relay(id: "source-codex"));
+        Assert.Equal("source", Assert.Single(collection: runs.List(running: true, cancellationToken: Token)).Id);
+    }
     [Fact]
     public async Task Two_callers_continuing_different_legs_compete_for_one_chain() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
+
         AgentRuns Caller() => new(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
         scratch.Claim(id: "first", turn: 1);
         StandInLauncher.End(id: "first", store: store);
-        StandInLauncher.Status(await Caller().RelayAsync(cancellationToken: Token, id: "first", request: new AgentRelayRequest(Cli: "codex", Id: "last")));
+        StandInLauncher.Status(answer: await Caller().RelayAsync(cancellationToken: Token, id: "first", request: new AgentRelayRequest(Cli: "codex", Id: "last")));
         StandInLauncher.End(id: "last", store: store);
 
         Task<AgentAnswer> first;
         Task<AgentAnswer> last;
+
         using (var gate = Puck.Abstractions.FileLock.TryAcquire(path: store.FileOf(id: "first", name: "relay.lock"))) {
-            Assert.NotNull(gate);
+            Assert.NotNull(@object: gate);
             first = Caller().SendAsync(cancellationToken: Token, id: "first", prompt: "Go.");
             last = Caller().SendAsync(cancellationToken: Token, id: "last", prompt: "Go.");
-            Assert.False(first.IsCompleted);
-            Assert.False(last.IsCompleted);
-            Assert.Empty(Caller().List(cancellationToken: Token, running: true));
+            Assert.False(condition: first.IsCompleted);
+            Assert.False(condition: last.IsCompleted);
+            Assert.Empty(collection: Caller().List(cancellationToken: Token, running: true));
         }
         var answers = await Task.WhenAll(first, last).WaitAsync(timeout: TimeSpan.FromSeconds(seconds: 10), cancellationToken: Token);
-        var winner = Assert.Single(Caller().List(cancellationToken: Token, running: true));
-        Assert.Equal(2, winner.Turn);
-        Assert.Equal(winner.Id, Assert.Single(answers, static answer => !answer.Refused).Status?.Id);
-        Assert.Contains(winner.Id, Assert.Single(answers, static answer => answer.Refused).Refusal);
-    }
+        var winner = Assert.Single(collection: Caller().List(cancellationToken: Token, running: true));
 
+        Assert.Equal(2, winner.Turn);
+        Assert.Equal(winner.Id, Assert.Single(collection: answers, predicate: static answer => !answer.Refused).Status?.Id);
+        Assert.Contains(winner.Id, Assert.Single(collection: answers, predicate: static answer => answer.Refused).Refusal);
+    }
     [Fact]
     public async Task A_name_taken_while_a_relay_waits_is_not_a_successor_and_the_owner_can_retry() {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
         scratch.Claim(id: "source", turn: 1);
-        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "source", request: new AgentRelayRequest(Cli: "codex", Id: "taken")));
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "source", request: new AgentRelayRequest(Cli: "codex", Id: "taken")));
 
         scratch.Claim(id: "taken", turn: 1);
         var waiting = await runs.StatusAsync(cancellationToken: Token, id: "source");
+
         Assert.Equal("taken", waiting?.Relay?.Next?.Id);
         StandInLauncher.End(id: "source", store: store);
         var refused = await runs.SettleAsync(cancellationToken: Token, id: "source");
 
         Assert.Contains("already exists", refused?.Refusal);
         Assert.Equal(AgentHoldReason.NotStarted, store.RelayHold(id: "source")?.Reason);
-        Assert.Null(store.Run(id: "taken")?.RelayOf);
-        var retried = StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "source", request: new AgentRelayRequest(Cli: "codex", Id: "next")));
-        Assert.Equal(["source", "next"], Assert.IsType<AgentRelayStatus>(retried.Relay).Legs.Select(static leg => leg.Id));
+        Assert.Null(@object: store.Run(id: "taken")?.RelayOf);
+        var retried = StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "source", request: new AgentRelayRequest(Cli: "codex", Id: "next")));
+
+        Assert.Equal(["source", "next"], Assert.IsType<AgentRelayStatus>(@object: retried.Relay).Legs.Select(selector: static leg => leg.Id));
     }
 
     // A run of one turn that ended (exited) with the given event lines and standard error.
@@ -127,8 +136,8 @@ public sealed class AgentRelayEndLawTests {
         { "codex", ["{\"type\":\"thread.started\",\"thread_id\":\"t\"}"], "Error: stream error: Selected model is at capacity. Please try a different model." },
     };
 
-    [Theory]
     [MemberData(memberName: nameof(Refusals))]
+    [Theory]
     public async Task A_turn_the_provider_refused_for_its_account_is_exhausted(string cli, string[] events, string stderr) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
@@ -148,23 +157,22 @@ public sealed class AgentRelayEndLawTests {
         Ended(cli: "claude", events: ["{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"result\":\"Added a rate limit and a quota check to the API client.\",\"session_id\":\"s\"}"], exitCode: 0, id: "said", scratch: scratch);
         // A turn that failed for a reason of its own.
         Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"the build failed: CS0246\"}}"], id: "broke", scratch: scratch);
-        Assert.Equal(expected: AgentRunState.Succeeded, actual: await StateAsync(runs: runs, id: "said"));
-        Assert.Equal(expected: AgentRunState.Failed, actual: await StateAsync(runs: runs, id: "broke"));
+        Assert.Equal(expected: AgentRunState.Succeeded, actual: await StateAsync(id: "said", runs: runs));
+        Assert.Equal(expected: AgentRunState.Failed, actual: await StateAsync(id: "broke", runs: runs));
     }
-
-    [Theory]
     [InlineData("context limit exceeded")]
     [InlineData("retry limit reached")]
     [InlineData("disk quota exceeded")]
+    [Theory]
     public async Task A_local_limit_is_a_failure_and_cannot_start_the_next_CLI(string error) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store, launcher: new StandInLauncher(store: scratch.Store));
 
         Ended(cli: "codex", events: [], id: "leg", scratch: scratch, stderr: error);
         Relay(cli: "claude", id: "leg", store: scratch.Store);
-        Assert.Null(await runs.SettleAsync(cancellationToken: Token, id: "leg"));
+        Assert.Null(@object: await runs.SettleAsync(cancellationToken: Token, id: "leg"));
         Assert.Equal(AgentHoldReason.Failed, scratch.Store.RelayHold(id: "leg")?.Reason);
-        Assert.Null(scratch.Store.Run(id: "leg-claude"));
+        Assert.Null(@object: scratch.Store.Run(id: "leg-claude"));
     }
 
     public static TheoryData<string, string, string[], AgentEndReason, AgentHoldReason> Holds => new() {
@@ -177,8 +185,8 @@ public sealed class AgentRelayEndLawTests {
         { "codex", "codex", ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"You've hit your usage limit.\"}}"], AgentEndReason.Exited, AgentHoldReason.Exhausted },
     };
 
-    [Theory]
     [MemberData(memberName: nameof(Holds))]
+    [Theory]
     public async Task A_relay_fired_as_its_turn_ends_holds_unless_the_leg_succeeded(string cli, string next, string[] events, AgentEndReason reason, AgentHoldReason held) {
         using var scratch = new ScratchStore();
         var runs = new AgentRuns(clock: TimeProvider.System, store: scratch.Store);
@@ -200,7 +208,7 @@ public sealed class AgentRelayEndLawTests {
 
         Ended(cli: "codex", events: ["{\"type\":\"turn.failed\",\"error\":{\"message\":\"Rate limit reached for gpt-6.3-astra.\"}}"], id: "leg", scratch: scratch);
         Relay(cli: "claude", id: "leg", store: scratch.Store);
-        var next = StandInLauncher.Status((await runs.SettleAsync(cancellationToken: Token, id: "leg"))!);
+        var next = StandInLauncher.Status(answer: (await runs.SettleAsync(cancellationToken: Token, id: "leg"))!);
 
         Assert.Null(@object: scratch.Store.RelayHold(id: "leg"));
         Assert.Equal("leg-claude", next.Id);
@@ -224,20 +232,19 @@ public sealed class AgentRelayEndLawTests {
         Assert.Equal(AgentHoldReason.Exhausted, scratch.Store.RelayHold(id: "leg")?.Reason);
         Assert.Equal("leg-codex", scratch.Store.Relay(id: "leg")?.Next);
         // The owner switched accounts and asks again: the old relay is kept aside, the new one is tried at once.
-        var status = StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Note: "Continue.")));
+        var status = StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Note: "Continue.")));
 
         Assert.True(condition: File.Exists(path: scratch.Store.FileOf(id: "leg", name: "relay.1.json")));
         Assert.True(condition: File.Exists(path: scratch.Store.FileOf(id: "leg", name: "relay.1.held.json")));
         Assert.Null(@object: scratch.Store.RelayHold(id: "leg"));
         Assert.Equal(AgentRunState.Exhausted, status.State);
         Assert.Equal("leg-codex", status.Relay?.Legs[1].Id);
-        Assert.NotNull(scratch.Store.Turn(id: "leg-codex", turn: 1));
+        Assert.NotNull(@object: scratch.Store.Turn(id: "leg-codex", turn: 1));
         // A relay not held is still asked only once.
         var again = await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy"));
 
         Assert.Contains(expectedSubstring: "already relayed", actualString: again.Refusal);
     }
-
     // Every queued request ends fired or held: one that nothing would ever fire must be one a caller can ask again.
     [Fact]
     public async Task A_stopped_leg_holds_its_queued_relay_and_a_new_request_fires_at_once() {
@@ -245,24 +252,24 @@ public sealed class AgentRelayEndLawTests {
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new StandInLauncher(store: store));
 
-        StandInLauncher.Status(await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "leg", Prompt: "the goal", Worktree: scratch.Worktree)));
-        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)])));
+        StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "leg", Prompt: "the goal", Worktree: scratch.Worktree)));
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)])));
         // The caller judged a long quiet a stuck agent and stopped it.
-        var stopped = StandInLauncher.Status(await runs.StopAsync(cancellationToken: Token, id: "leg"));
+        var stopped = StandInLauncher.Status(answer: await runs.StopAsync(cancellationToken: Token, id: "leg"));
         var relay = stopped.Relay!;
 
         Assert.Equal(AgentRunState.Stopped, stopped.State);
         Assert.Equal(AgentHoldReason.Stopped, store.RelayHold(id: "leg")?.Reason);
-        Assert.Null(relay.Next);
+        Assert.Null(@object: relay.Next);
         Assert.Equal(AgentHoldReason.Stopped, relay.Held);
-        Assert.False(relay.Converged);
-        Assert.Null(store.Run(id: "leg-codex"));
-        var source = StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy", Note: "The last leg stalled in the build.")));
+        Assert.False(condition: relay.Converged);
+        Assert.Null(@object: store.Run(id: "leg-codex"));
+        var source = StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy", Note: "The last leg stalled in the build.")));
 
         Assert.Equal("leg-agy", source.Relay?.Legs[1].Id);
         Assert.Equal("leg", store.Run(id: "leg-agy")?.RelayOf);
         Assert.Contains("The last leg stalled in the build.", File.ReadAllText(path: store.PromptOf(id: "leg-agy", turn: 1)));
-        Assert.Equal("stopped", ArchivedHold(store: store, id: "leg"));
+        Assert.Equal("stopped", ArchivedHold(id: "leg", store: store));
     }
     [Fact]
     public async Task A_lost_leg_holds_its_queued_relay_when_asked_again() {
@@ -273,12 +280,12 @@ public sealed class AgentRelayEndLawTests {
         // The machine restarted mid-turn: a supervisor record, no supervisor alive, no beat and no end.
         scratch.Claim(id: "leg", supervisor: (int.MaxValue, 1), turn: 1);
         Relay(cli: "codex", id: "leg", store: store);
-        Assert.Equal(AgentRunState.Lost, await StateAsync(runs: runs, id: "leg"));
-        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy")));
+        Assert.Equal(AgentRunState.Lost, await StateAsync(id: "leg", runs: runs));
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "agy")));
 
-        Assert.Equal("lost", ArchivedHold(store: store, id: "leg"));
-        Assert.NotNull(store.Turn(id: "leg-agy", turn: 1));
-        Assert.Null(store.Run(id: "leg-codex"));
+        Assert.Equal("lost", ArchivedHold(id: "leg", store: store));
+        Assert.NotNull(@object: store.Turn(id: "leg-agy", turn: 1));
+        Assert.Null(@object: store.Run(id: "leg-codex"));
     }
     [Fact]
     public async Task A_next_leg_refused_before_it_starts_holds_the_relay_as_not_started() {
@@ -288,16 +295,16 @@ public sealed class AgentRelayEndLawTests {
         var gone = Path.Combine(path1: scratch.Worktree, path2: "removed");
 
         // The worktree the next leg would work in was removed after the leg ended.
-        Assert.True(store.TryCreate(run: scratch.Run(id: "moved") with { Worktree = gone }));
-        Assert.True(store.TryClaimTurn(id: "moved", turn: new AgentTurnRecord(CreatedUtc: DateTimeOffset.UtcNow, Session: null, TimeoutMinutes: null, Turn: 1)));
-        Assert.True(store.TryWritePrompt(id: "moved", prompt: "the goal", turn: 1));
+        Assert.True(condition: store.TryCreate(run: scratch.Run(id: "moved") with { Worktree = gone }));
+        Assert.True(condition: store.TryClaimTurn(id: "moved", turn: new AgentTurnRecord(CreatedUtc: DateTimeOffset.UtcNow, Session: null, TimeoutMinutes: null, Turn: 1)));
+        Assert.True(condition: store.TryWritePrompt(id: "moved", prompt: "the goal", turn: 1));
         StandInLauncher.End(store: store, id: "moved");
         var refused = await runs.RelayAsync(cancellationToken: Token, id: "moved", request: new AgentRelayRequest(Cli: "codex"));
 
         Assert.Contains("does not exist", refused.Refusal);
         Assert.Equal(AgentHoldReason.NotStarted, store.RelayHold(id: "moved")?.Reason);
         Directory.CreateDirectory(path: gone);
-        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "moved", request: new AgentRelayRequest(Cli: "codex")));
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "moved", request: new AgentRelayRequest(Cli: "codex")));
         Assert.Equal("moved", store.Run(id: "moved-codex")?.RelayOf);
     }
     [Fact]
@@ -307,23 +314,24 @@ public sealed class AgentRelayEndLawTests {
         var runs = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new StandInLauncher(store: store));
         var failing = new AgentRuns(clock: TimeProvider.System, store: store, launcher: new FailingLauncher());
 
-        StandInLauncher.Status(await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "leg", Prompt: "the goal", Worktree: scratch.Worktree)));
+        StandInLauncher.Status(answer: await runs.StartAsync(cancellationToken: Token, request: new AgentStartRequest(Cli: "claude", Id: "leg", Prompt: "the goal", Worktree: scratch.Worktree)));
         StandInLauncher.End(store: store, id: "leg");
-        var source = StandInLauncher.Status(await failing.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)])));
+        var source = StandInLauncher.Status(answer: await failing.RelayAsync(cancellationToken: Token, id: "leg", request: new AgentRelayRequest(Cli: "codex", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)])));
         var relay = source.Relay!;
 
         Assert.Equal(AgentRunState.Failed, relay.Legs[1].State);
         Assert.Equal(AgentHoldReason.Failed, relay.Held);
-        Assert.Null(relay.Next);
+        Assert.Null(@object: relay.Next);
         // Another CLI can take the work over from the leg that never ran.
-        StandInLauncher.Status(await runs.RelayAsync(cancellationToken: Token, id: "leg-codex", request: new AgentRelayRequest(Cli: "agy")));
-        Assert.NotNull(store.Turn(id: "leg-codex-agy", turn: 1));
+        StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "leg-codex", request: new AgentRelayRequest(Cli: "agy")));
+        Assert.NotNull(@object: store.Turn(id: "leg-codex-agy", turn: 1));
     }
 
     private sealed class FailingLauncher : IAgentLauncher {
         public bool Installed(AgentCli cli) => true;
         public Task LaunchAsync(AgentRunRecord run, int turn) => throw new IOException(message: "no supervisor for this law");
     }
+
     // The reason of the first hold a replacement request archived.
     private static string? ArchivedHold(AgentRunStore store, string id) {
         using var hold = JsonDocument.Parse(json: File.ReadAllText(path: store.FileOf(id: id, name: "relay.1.held.json")));

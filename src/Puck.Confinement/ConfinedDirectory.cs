@@ -33,7 +33,6 @@ public sealed partial class ConfinedDirectory : IDisposable {
     public ConfinedIdentity Identity => (OperatingSystem.IsWindows()
         ? Windows.Identity(handle: Handle)
         : Linux.Identity(stat: Linux.StatOf(handle: Handle)));
-
     /// <summary>Gets when the held directory's own entries last changed, in UTC, read through its handle: an entry created
     /// in it, renamed into or out of it, or removed moves it; a change to an entry's contents or stamp, or to anything
     /// below a subdirectory, does not.</summary>
@@ -436,6 +435,20 @@ public sealed partial class ConfinedDirectory : IDisposable {
     public bool DeleteChild(string name) {
         RequireName(name: name);
         return RemoveEntry(name: name, parent: Handle);
+    }
+    /// <summary>Moves the file at <paramref name="source"/> to <paramref name="destination"/> only while no entry has that
+    /// name, atomically: of racing movers to one name exactly one succeeds and the rest fail with the first one's file in
+    /// place. On Windows <c>MoveFileEx</c> without replacement is atomic already; on Linux it is <c>renameat2</c> with
+    /// <c>RENAME_NOREPLACE</c>, or a hard link and an unlink where the file system lacks that flag.</summary>
+    /// <param name="source">The file to move.</param>
+    /// <param name="destination">The name it takes, on the same volume.</param>
+    /// <exception cref="IOException">An entry already has the name, or the move fails.</exception>
+    public static void MoveFileNoReplace(string source, string destination) {
+        if (OperatingSystem.IsLinux()) {
+            Linux.RenameNoReplace(destination: destination, source: source);
+        } else {
+            File.Move(destFileName: destination, overwrite: false, sourceFileName: source);
+        }
     }
     /// <summary>Moves this directory, held for removal, to <paramref name="destination"/>/<paramref name="newName"/>. On
     /// Windows the held object itself moves; on Linux the move is made by name relative to <paramref name="parent"/>'s

@@ -26,9 +26,9 @@ public sealed class AgentContractLawTests {
         StandInLauncher.Status(answer: await runs.RelayAsync(cancellationToken: Token, id: "one", request: new AgentRelayRequest(Cli: "codex", Then: [new AgentLegSpec(Cli: AgentCli.Antigravity)])));
         var full = StandInLauncher.Status(answer: await runs.StopAsync(cancellationToken: Token, id: "one-codex"));
 
-        Assert.NotNull(full.Relay);
-        Assert.NotNull(full.Commits);
-        Assert.NotNull(full.Files);
+        Assert.NotNull(@object: full.Relay);
+        Assert.NotNull(@object: full.Commits);
+        Assert.NotNull(@object: full.Files);
         Valid(schema: AgentJson.StatusSchema, value: AgentJson.Element(status: full));
         foreach (var brief in runs.List(cancellationToken: Token, running: false)) { Valid(schema: AgentJson.StatusSchema, value: AgentJson.Element(status: brief)); }
         var stats = await runs.StatsAsync(cancellationToken: Token);
@@ -72,6 +72,7 @@ public sealed class AgentContractLawTests {
         using var scratch = new ScratchStore();
         var store = scratch.Store;
         var runs = new AgentRuns(clock: TimeProvider.System, launcher: new StandInLauncher(store: store), store: store);
+
         AgentRunBrief Receipt(AgentAnswer answer, bool tools = true, bool message = false) => AgentRunBrief.Receipt(message: message, status: StandInLauncher.Status(answer: answer), tools: tools);
         Task<AgentAnswer> WaitAsync(string id) => runs.WaitAsync(cancellationToken: Token, id: id, timeout: TimeSpan.FromMilliseconds(value: 1));
 
@@ -89,7 +90,7 @@ public sealed class AgentContractLawTests {
         Assert.Equal("puck_wait with relay one", Receipt(answer: queued).Next);
         Assert.Equal("puck agents wait one --relay", Receipt(answer: queued, tools: false).Next);
         Assert.Contains("; one-codex waits for this turn to end; next: puck_wait with relay one", AgentText.Describe(receipt: Receipt(answer: queued)));
-        Assert.Null(Receipt(answer: await WaitAsync(id: "one"), message: true).Message);
+        Assert.Null(@object: Receipt(answer: await WaitAsync(id: "one"), message: true).Message);
 
         var stopped = Receipt(answer: await runs.StopAsync(cancellationToken: Token, id: "one"));
 
@@ -102,9 +103,9 @@ public sealed class AgentContractLawTests {
         var waited = await WaitAsync(id: "one-codex");
 
         Assert.Equal(StandInLauncher.Status(answer: waited).Message, Receipt(answer: waited, message: true).Message);
-        Assert.NotNull(Receipt(answer: waited, message: true).Message);
-        Assert.Null(Receipt(answer: waited).Message);
-        Assert.NotNull(Receipt(answer: waited).EndedUtc);
+        Assert.NotNull(@object: Receipt(answer: waited, message: true).Message);
+        Assert.Null(@object: Receipt(answer: waited).Message);
+        Assert.NotNull(value: Receipt(answer: waited).EndedUtc);
         Valid(schema: AgentJson.ReceiptSchema, value: AgentJson.Element(receipt: Receipt(answer: waited, message: true)));
     }
     [Fact]
@@ -121,11 +122,12 @@ public sealed class AgentContractLawTests {
         var receipt = AgentRunBrief.Receipt(status: resumed, tools: true);
 
         Assert.Equal(2, resumed.Relay!.Legs.Count);
-        Assert.Null(receipt.Relay);
+        Assert.Null(@object: receipt.Relay);
         Assert.Equal((AgentRunState.Running, 2, "puck_agent_wait"), (receipt.State, receipt.Turn, receipt.Next));
         Assert.Equal("puck agents wait one", AgentRunBrief.Receipt(status: resumed, tools: false).Next);
         StandInLauncher.End(id: "one", store: store, stream: "resumed");
         var done = StandInLauncher.Status(answer: await runs.WaitAsync(cancellationToken: Token, id: "one", timeout: TimeSpan.Zero));
+
         Assert.Equal("puck_agent_status", AgentRunBrief.Receipt(status: done, tools: true).Next);
     }
     // The schemas name what a caller branches on: every state, every hold reason and every CLI by name, and the members a

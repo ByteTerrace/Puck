@@ -57,16 +57,18 @@ public static class CliWorldDocuments {
     /// <param name="verb">The verb as it prefixes its messages.</param>
     /// <param name="backend">The <c>--backend</c> value.</param>
     /// <param name="extension">The extension, when the backend is known.</param>
-    /// <returns><see langword="true"/> when the backend is <c>directx</c> or <c>vulkan</c>.</returns>
+    /// <returns><see langword="true"/> when the backend is <c>directx</c>, <c>vulkan</c> or <c>auto</c>, the one this machine
+    /// runs as a World does with no backend named: Direct3D 12 on Windows and Vulkan elsewhere.</returns>
     public static bool TryExtension(string verb, string backend, out string extension) {
         extension = (backend switch {
+            "auto" => ShaderBytecode.FileExtension(hostsOnDirectX: OperatingSystem.IsWindows()),
             "directx" => ShaderBytecode.FileExtension(hostsOnDirectX: true),
             "vulkan" => ShaderBytecode.FileExtension(hostsOnDirectX: false),
             _ => string.Empty,
         });
 
         if (extension.Length == 0) {
-            Console.Error.WriteLine(value: $"{verb}: unknown --backend '{backend}'; expected directx or vulkan.");
+            Console.Error.WriteLine(value: $"{verb}: unknown --backend '{backend}'; expected auto, directx or vulkan.");
 
             return false;
         }

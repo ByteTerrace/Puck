@@ -118,7 +118,7 @@ public static partial class DetachedProcess {
         process.StandardInput.Close();
         process.StandardOutput.Close();
         process.StandardError.Close();
-        return new DetachedStart(Detached: (setsid is not null), ProcessId: process.Id, StartTicks: process.StartTime.ToUniversalTime().Ticks);
+        return new DetachedStart(Detached: (setsid is not null), ProcessId: process.Id, StartTicks: RecordedProcess.StartTicksOf(process: process));
     }
 
     // The block CreateProcessW reads: each `name=value` ended by a null, in name order, the block ended by another. Null
@@ -161,7 +161,7 @@ public static partial class DetachedProcess {
         try {
             using var process = System.Diagnostics.Process.GetProcessById(processId: information.ProcessId);
 
-            started = new DetachedStart(Detached: true, ProcessId: information.ProcessId, StartTicks: process.StartTime.ToUniversalTime().Ticks);
+            started = new DetachedStart(Detached: true, ProcessId: information.ProcessId, StartTicks: RecordedProcess.StartTicksOf(process: process));
         } finally {
             CloseHandle(handle: information.Thread);
             CloseHandle(handle: information.Process);

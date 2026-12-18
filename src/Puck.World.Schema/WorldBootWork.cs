@@ -94,7 +94,7 @@ public sealed class WorldBootWork : WorkLedger<WorkCounterSet> {
     /// <see cref="WorldDefinition"/>. A boot whose compiled world is keyed by its composed bytes parses only the drawn
     /// definition, and that <c>DEFN</c> load counts the one parse; a boot that parses its authored definition counts that
     /// parse and not its <c>DEFN</c> load. Either way a boot counts the same parses whether or not it finds a compiled
-    /// world.</summary>
+    /// world. A verified release that reads only its installed product counts no source parse.</summary>
     public static WorkKind Parses { get; } = Registry.Declare(name: "world.boot.parses", unit: "count", workClass: WorkClass.Deterministic);
     /// <summary>Gets the kind counting validation units: one per unit a validation partition judged
     /// (<see cref="WorldDefinitionValidator.Partitions"/>), and one per state row a state write's row walk judged. A

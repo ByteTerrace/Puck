@@ -34,7 +34,6 @@ public static class ChannelServeCommand {
         var root = Path.GetFullPath(path: tree);
 
         if (!Directory.Exists(path: root)) { return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: root), why: "the tree directory does not exist."); }
-        if (megabits is <= 0) { return CliExit.Refuse(verb: Verb, what: $"--limit-mbit {megabits}", why: "is not a rate."); }
 
         var bound = Addresses(lan: lan);
 
@@ -79,7 +78,7 @@ public static class ChannelServeCommand {
         var portOption = CliOptions.Count(defaultValue: DefaultPort, description: "The port to listen on, 1 to 65535.", maximum: 65535, minimum: 1, name: "--port");
         var treeOption = new Option<string>(name: "--tree") { Description = "The channel tree's root.", Required = true };
         var lanOption = new Option<bool>(name: "--lan") { Description = "Also listen on this machine's own network addresses, so other machines install and update from it. Absent, nothing beyond this machine can connect." };
-        var limitOption = new Option<int?>(name: "--limit-mbit") { Description = "Hold every connection together to this many megabits a second, to see what a person on such a line waits." };
+        var limitOption = CliOptions.OptionalCount(description: "Hold every connection together to this many megabits a second, to see what a person on such a line waits.", minimum: 1, name: "--limit-mbit");
         var command = new Command(
             description: "Serve a channel tree (release channels, cache sets, an official tree) over HTTP until Ctrl+C: to this machine, or with --lan to the machines on its network.",
             name: "serve"
