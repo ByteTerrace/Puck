@@ -8,7 +8,7 @@ and outside memory, measured as M3's second number. The arithmetic is `bootstrap
 ## 1. What a world declares
 
 ```puck
-budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }       -- the spelling is lang.md's
+budget { cpu 64 KiB, gpu 1 MiB, tick 20 us @ deck, frame 1 ms @ deck, bake 0 }       -- `tick`, `frame`, `@ deck` and `bake` are language constructs after the slice, not yet in `lang.md` (which has `cpu` and `gpu`)
 ```
 
 | Item | Counts | Held by |
@@ -99,7 +99,8 @@ then, never mid-run (`BUD04`).
 
 What the driver, the Vulkan loader and the window system allocate is outside the proof. Each node measures it at boot and
 reports it beside the proved bound, as M3's second number: the process's private bytes (Windows `PrivateUsage`, Linux
-`RssAnon + RssFile` of `/proc/self/status`) after the stub starts, after the pools are committed, after the Vulkan
+`Private_Clean + Private_Dirty` of `/proc/self/smaps_rollup`, which leaves out shared file mappings that
+`RssFile` would count) after the stub starts, after the pools are committed, after the Vulkan
 instance, after the device, after the swapchain, and after the first plan's pipelines, each logged as
 
 ```

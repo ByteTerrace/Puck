@@ -18,8 +18,35 @@ public static unsafe class GpuLaws {
 
     [Law("gpu/draw-readback")]
     public static void DrawReadback() {
+        var (pixels, device) = Draw(SpirVLaws.Shader("shape", "draw_fragment"));
+        static byte[] Unorm(ReadOnlySpan<float> c) => [.. c.ToArray().Select(v => (byte)Math.Round(v * 255))];
+        void Near(byte[] want, int x, int y, string what) {
+            var got = Pixel(pixels, x, y);
+            Assert.True(want.Zip(got).All(p => Math.Abs(p.First - p.Second) <= 1),
+                $"{what} on {device}: expected {Convert.ToHexString(want)}, got {Convert.ToHexString(got)} (within 1 per channel)");
+        }
+        // the triangle's corners are at + size * (-0.5, -0.5), (0, 0.5), (0.5, -0.5): (0, -0.5), (0.25, 0), (0.5, -0.5)
+        // in normalised device coordinates; its centroid (0.25, -1/3) is pixel (40, 21) of 64
+        Near(Unorm(Push.AsSpan(4, 4)), 40, 21, "the shape's colour at its centre");
+        Near(Unorm(Clear), 4, 4, "the clear colour at a corner");
+        Near(Unorm(Clear), 40, 40, "the clear colour below the shape");
+    }
+
+    [Law("gpu/stripes-readback")]
+    public static void StripesReadback() {
+        var fragment = SpirVLaws.Shader("stripes", "stripes");
+        SpirVLaws.Validate(fragment);
+        var (pixels, device) = Draw(fragment);
+        // @stripe adds 1, 2, 6, 10. The step advances by 1 in the first arm and by 2 in the second.
+        // Blue comes from a second call starting at 8 on both sides. Alpha overwrites the copied blue lane.
+        Assert.Bytes([5, 3, 27, 255], Pixel(pixels, 39, 21), $"early exit on {device}");
+        Assert.Bytes([21, 7, 27, 255], Pixel(pixels, 40, 21), $"bound reached on {device}");
+    }
+
+    static byte[] Pixel(byte[] pixels, int x, int y) => pixels[((y * Size + x) * 4)..((y * Size + x) * 4 + 4)];
+
+    static (byte[] Pixels, string Device) Draw(byte[] fragment) {
         var vertex = SpirVLaws.Shader("shape", "draw_vertex");
-        var fragment = SpirVLaws.Shader("shape", "draw_fragment");
         using var gpu = Gpu.Open();
         var dev = gpu.Device;
 
@@ -174,15 +201,7 @@ public static unsafe class GpuLaws {
         var pixels = new byte[Size * Size * 4];
         Marshal.Copy((nint)mapped, pixels, 0, pixels.Length);
         ((delegate* unmanaged<nint, ulong, void>)gpu.D("vkUnmapMemory"))(dev, bufferMemory);
-        byte[] Pixel(int x, int y) => pixels[((y * Size + x) * 4)..((y * Size + x) * 4 + 4)];
-        static byte[] Unorm(ReadOnlySpan<float> c) => [.. c.ToArray().Select(v => (byte)Math.Round(v * 255))];
-        void Near(byte[] want, byte[] got, string what) => Assert.True(want.Zip(got).All(p => Math.Abs(p.First - p.Second) <= 1),
-            $"{what} on {gpu.DeviceName}: expected {Convert.ToHexString(want)}, got {Convert.ToHexString(got)} (within 1 per channel)");
-        // the triangle's corners are at + size * (-0.5, -0.5), (0, 0.5), (0.5, -0.5): (0, -0.5), (0.25, 0), (0.5, -0.5)
-        // in normalised device coordinates; its centroid (0.25, -1/3) is pixel (40, 21) of 64
-        Near(Unorm(Push.AsSpan(4, 4)), Pixel(40, 21), "the shape's colour at its centre");
-        Near(Unorm(Clear), Pixel(4, 4), "the clear colour at a corner");
-        Near(Unorm(Clear), Pixel(40, 40), "the clear colour below the shape");
+        return (pixels, gpu.DeviceName);
     }
 
     [Law("gpu/compute-dispatch")]

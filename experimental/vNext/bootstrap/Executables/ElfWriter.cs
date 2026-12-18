@@ -245,7 +245,9 @@ public static class ElfWriter {
         }
         image.ReadOnly.Span.CopyTo(s0[ro..]);
         image.Text.Span.CopyTo(s0[text..]);
-        image.Data.Span.CopyTo(s0[data..]);
+        if (!image.Data.IsEmpty) {
+            image.Data.Span.CopyTo(s0[data..]);
+        }
 
         var d = dynamic;
         void Dyn(long tag, long value) {

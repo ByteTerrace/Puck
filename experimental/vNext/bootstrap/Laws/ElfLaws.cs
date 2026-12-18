@@ -182,6 +182,16 @@ public static class ElfLaws {
         }
     }
 
+    // The same inputs on every host, including hosts that cannot execute ELF. An intentional layout change
+    // updates these content names after comparing the two products across hosts.
+    [Law("elf/image-digests")]
+    public static void ImageDigests() {
+        Assert.Equal("a76ceaff5e203ea2177d540bf1c0bf247d8a15c1c401c1ed37545d2ba10f73ec",
+            Formats.Digest.Of(ElfWriter.Write(Hello())).ToString(), "hello ELF SHA-256");
+        Assert.Equal("6141df0740b47c086dca7c697d8eb3fc3d6f2a705b962bbad1c9d4e477eebf73",
+            Formats.Digest.Of(ElfWriter.Write(Traced())).ToString(), "traced ELF SHA-256");
+    }
+
     [Law("elf/hello-runs")]
     public static unsafe void HelloRuns() {
         LinuxOnly();
@@ -256,6 +266,14 @@ public static class ElfLaws {
         c.Emit(0x31, 0xFF);                                                 // xor edi, edi
         c.Call(0);                                                          // exit(0)
         return new ExecutableImage(ExecutablePlatform.Linux, c.Done(), new byte[16], new byte[16], [new("libc.so.6", "exit", "GLIBC_2.2.5"), new("libc.so.6", "write", "GLIBC_2.2.5")], c.Fixups, 0, []);
+    }
+
+    [Law("elf/empty-data")]
+    public static void EmptyData() {
+        // This image calls exit(0) through its import slot. No fixup needs a writable data section.
+        var image = Probe(_ => { }) with { Data = ReadOnlyMemory<byte>.Empty };
+        var elf = ElfWriter.Write(image);
+        Assert.Bytes(elf, ElfWriter.Write(image), "an image without .data written twice");
     }
 
     static void KilledBySegv(ExecutableImage image, string what) {

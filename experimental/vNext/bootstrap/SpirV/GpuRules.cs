@@ -6,7 +6,7 @@ namespace Puck.SpirV;
 /// <summary>A rule every emitted module obeys, with where it comes from: a spec rule, or the driver defect it keeps
 /// the output clear of. Device lowerings (how an operation is expressed for a feature level) live in lowering; these
 /// are the checks on what any lowering may emit, kept apart (Shokado's idea 2: gen_option.inl against gen_quirk.inl).</summary>
-public sealed record GpuRule(string Name, string Source);
+public sealed record GpuRule(string Name, string Source, string Fix);
 
 /// <summary>
 /// Rechecks a SPIR-V module word by word after emission (Shokado's idea 2: "recheck emitted instructions even after a
@@ -17,22 +17,25 @@ public sealed record GpuRule(string Name, string Source);
 /// </summary>
 public static class GpuRules {
     public static IReadOnlyList<GpuRule> Rules { get; } = [
-        new("header", "SPIR-V 1.6 §2.3; spec/frame.md §2: SPIR-V 1.6, Shader capability only, Logical GLSL450"),
-        new("known-opcode", "the subset is the opcode table (Ops.Table); spec/frame.md §2"),
-        new("one-entry", "spec/frame.md §2: one entry point per module, named main"),
-        new("call-free", "choice 17; spec/frame.md §2: a real OpFunctionCall lost the device on NVIDIA (docs/upstream/nvidia-vulkan-spirv-defects.md)"),
-        new("no-signed-remainder", "choice 17; spec/frame.md §2: OpSRem and OpSMod are wrong on NVIDIA for negative operands"),
-        new("proved-division", "spec/frame.md §2: integer division by a divisor proved non-zero, and OpSDiv never MIN / -1"),
-        new("proved-shift", "spec/frame.md §2: shifts by a count proved in [0, 31]"),
-        new("no-dynamic-local-array", "spec/frame.md §2: Function-storage arrays are indexed by constants only (they spill to local memory)"),
-        new("interface-complete", "SPIR-V 1.4+ OpEntryPoint; spec/frame.md §2: every global the entry references is in its interface (lavapipe failed the omission)"),
-        new("stage-legal", "each opcode's row names the execution models it may appear in"),
+        new("header", "SPIR-V 1.6 §2.3 and spec/frame.md §2", "emit a complete SPIR-V 1.6 module with Shader alone and Logical GLSL450"),
+        new("known-opcode", "Ops.Table and spec/frame.md §2", "emit an opcode and operands matching the subset table"),
+        new("one-entry", "spec/frame.md §2", "emit one vertex, fragment or compute entry named main"),
+        new("call-free", "spec/frame.md §2 and docs/upstream/nvidia-vulkan-spirv-defects.md", "inline every function into main"),
+        new("no-signed-remainder", "spec/frame.md §2 and choice 17", "prove the operands non-negative and use unsigned remainder"),
+        new("proved-division", "spec/frame.md §2 and spec/arithmetic.md §3", "use a non-zero constant divisor, excluding signed -1"),
+        new("proved-shift", "spec/frame.md §2 and spec/arithmetic.md §3", "use a constant shift count from 0 to 31"),
+        new("no-dynamic-local-array", "spec/frame.md §2", "index Function-storage arrays with in-range constants"),
+        new("interface-complete", "SPIR-V 1.4+ OpEntryPoint and spec/frame.md §2", "list every referenced global in the entry interface"),
+        new("stage-legal", "Ops.Table execution models", "emit instructions legal for this stage"),
     ];
 
     /// <summary>Checks a module's bytes; throws <c>FRM01</c> naming the first rule it breaks.</summary>
     public static void Check(ReadOnlySpan<byte> blob) {
         var hash = Digest.Of(blob);
-        void Fail(string rule, string detail) => throw new Refusal("FRM01", $"SPIR-V {hash} fails the GPU rule {rule}: {detail}; the back end emitted an invalid module, so fix the emitter, not the shader");
+        void Fail(string name, string detail) {
+            var rule = Rules.Single(r => r.Name == name);
+            throw new Refusal("FRM01", $"SPIR-V {hash} fails the GPU rule {name}: {detail} ({rule.Source}); {rule.Fix}");
+        }
         if (blob.Length % 4 != 0 || blob.Length < 20) {
             Fail("header", $"{blob.Length} bytes is not a whole number of words holding a header");
         }
@@ -88,13 +91,13 @@ public static class GpuRules {
 
         var functions = insts.Count(x => x.Info.Code == Ops.Function);
         if (functions != 1) {
-            Fail("call-free", $"{functions} functions; every function is inlined into main");
+            Fail("call-free", $"{functions} functions");
         }
         var constants = new Dictionary<uint, uint[]>();
-        var arrays = new HashSet<uint>();
-        var pointees = new Dictionary<uint, uint>();
+        var aggregates = new Dictionary<uint, int>();
+        var localPointerTypes = new Dictionary<uint, uint>();
+        var localPointees = new Dictionary<uint, uint>();
         var globals = new HashSet<uint>();
-        var localArrays = new HashSet<uint>();
         var inFunction = false;
         for (var i = 0; i < insts.Count; i++) {
             var (info, at, _) = insts[i];
@@ -112,17 +115,18 @@ public static class GpuRules {
                 case Ops.ConstantComposite:
                     constants[o[1]] = [.. o[2..].ToArray().SelectMany(p => constants.TryGetValue(p, out var l) ? l : [])];
                     break;
-                case Ops.TypeArray:
-                    arrays.Add(o[0]);
+                case Ops.TypeArray or Ops.TypeStruct:
+                    aggregates[o[0]] = i;
                     break;
-                case Ops.TypePointer:
-                    pointees[o[0]] = o[2];
+                case Ops.TypePointer when o[1] == 7: // Function
+                    localPointerTypes[o[0]] = o[2];
                     break;
-                case Ops.Variable:
-                    if (o[2] != 7) {
-                        globals.Add(o[1]);
-                    } else if (pointees.TryGetValue(o[0], out var t) && arrays.Contains(t)) {
-                        localArrays.Add(o[1]);
+                case Ops.Variable when o[2] != 7:
+                    globals.Add(o[1]);
+                    break;
+                case Ops.Variable or Ops.AccessChain or Ops.InBoundsAccessChain:
+                    if (localPointerTypes.TryGetValue(o[0], out var pointee)) {
+                        localPointees[o[1]] = pointee;
                     }
                     break;
             }
@@ -134,10 +138,10 @@ public static class GpuRules {
             }
             switch (info.Code) {
                 case Ops.FunctionCall:
-                    Fail("call-free", $"OpFunctionCall at word {at}; every call is inlined");
+                    Fail("call-free", $"OpFunctionCall at word {at}");
                     break;
                 case Ops.SRem or Ops.SMod:
-                    Fail("no-signed-remainder", $"{info.Name} at word {at}; prove the operands non-negative and use OpUMod");
+                    Fail("no-signed-remainder", $"{info.Name} at word {at}");
                     break;
                 case Ops.SDiv or Ops.UDiv or Ops.UMod: {
                     var ok = constants.TryGetValue(o[3], out var lanes) && lanes.Length > 0 && lanes.All(l => l != 0 && (info.Code != Ops.SDiv || l != uint.MaxValue));
@@ -153,9 +157,28 @@ public static class GpuRules {
                     }
                     break;
                 }
-                case Ops.AccessChain or Ops.InBoundsAccessChain:
-                    if (localArrays.Contains(o[2]) && o[3..].ToArray().Any(x => !constants.ContainsKey(x))) {
-                        Fail("no-dynamic-local-array", $"{info.Name} at word {at} indexes the Function-storage array %{o[2]} by a value that is not a constant");
+                case Ops.AccessChain or Ops.InBoundsAccessChain when localPointees.TryGetValue(o[2], out var type):
+                    // SPIR-V OpAccessChain walks the base pointer's type, one aggregate per index.
+                    // A struct member can itself be an array, reached in this chain or a later one.
+                    foreach (var index in o[3..]) {
+                        if (!aggregates.TryGetValue(type, out var decl)) {
+                            break;
+                        }
+                        var aggregate = Words(decl);
+                        if (!constants.TryGetValue(index, out var value) || value.Length != 1) {
+                            Fail("no-dynamic-local-array", $"{info.Name} at word {at} indexes local type %{type} with non-constant %{index}");
+                            break;
+                        }
+                        if (insts[decl].Info.Code == Ops.TypeArray) {
+                            if (!constants.TryGetValue(aggregate[2], out var length) || length.Length != 1 || value[0] >= length[0]) {
+                                Fail("no-dynamic-local-array", $"{info.Name} at word {at} cannot prove index {value[0]} below the length of local array %{type}");
+                            }
+                            type = aggregate[1];
+                        } else if (value[0] < aggregate.Length - 1) {
+                            type = aggregate[1 + (int)value[0]];
+                        } else {
+                            Fail("no-dynamic-local-array", $"{info.Name} at word {at} selects missing member {value[0]} of local struct %{type}");
+                        }
                     }
                     break;
             }

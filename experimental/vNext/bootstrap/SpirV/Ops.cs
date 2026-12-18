@@ -43,7 +43,11 @@ public static class Ops {
     static readonly Word[] TR = [Word.Type, Word.Result];
     static readonly Word[] TRIds = [Word.Type, Word.Result, Word.Ids];
 
-    static OpInfo Value(ushort code, string name, Stages stages = Stages.All) => new(code, name, TRIds, OpEffect.Value, stages);
+    static readonly Word[] UnaryShape = [Word.Type, Word.Result, Word.Id];
+    static readonly Word[] BinaryShape = [Word.Type, Word.Result, Word.Id, Word.Id];
+
+    static OpInfo Unary(ushort code, string name, Stages stages = Stages.All) => new(code, name, UnaryShape, OpEffect.Value, stages);
+    static OpInfo Binary(ushort code, string name) => new(code, name, BinaryShape, OpEffect.Value);
 
     /// <summary>Every opcode the subset may contain, by number.</summary>
     public static IReadOnlyDictionary<ushort, OpInfo> Table { get; } = new OpInfo[] {
@@ -79,27 +83,29 @@ public static class Ops {
         new(InBoundsAccessChain, "OpInBoundsAccessChain", [Word.Type, Word.Result, Word.Id, Word.Ids], OpEffect.Address),
         new(Decorate, "OpDecorate", [Word.Id, Word.Literal, Word.Literals], OpEffect.Annotation),
         new(MemberDecorate, "OpMemberDecorate", [Word.Id, Word.Literal, Word.Literal, Word.Literals], OpEffect.Annotation),
-        Value(CompositeConstruct, "OpCompositeConstruct"),
+        new(CompositeConstruct, "OpCompositeConstruct", TRIds, OpEffect.Value),
         new(CompositeExtract, "OpCompositeExtract", [Word.Type, Word.Result, Word.Id, Word.Literals], OpEffect.Value),
         new(CompositeInsert, "OpCompositeInsert", [Word.Type, Word.Result, Word.Id, Word.Id, Word.Literals], OpEffect.Value),
-        Value(ConvertFToU, "OpConvertFToU"), Value(ConvertFToS, "OpConvertFToS"), Value(ConvertSToF, "OpConvertSToF"),
-        Value(ConvertUToF, "OpConvertUToF"), Value(FConvert, "OpFConvert"), Value(Bitcast, "OpBitcast"),
-        Value(SNegate, "OpSNegate"), Value(FNegate, "OpFNegate"), Value(IAdd, "OpIAdd"), Value(FAdd, "OpFAdd"),
-        Value(ISub, "OpISub"), Value(FSub, "OpFSub"), Value(IMul, "OpIMul"), Value(FMul, "OpFMul"), Value(UDiv, "OpUDiv"),
-        Value(SDiv, "OpSDiv"), Value(FDiv, "OpFDiv"), Value(UMod, "OpUMod"), Value(SRem, "OpSRem"), Value(SMod, "OpSMod"),
-        Value(FRem, "OpFRem"), Value(FMod, "OpFMod"), Value(LogicalEqual, "OpLogicalEqual"),
-        Value(LogicalNotEqual, "OpLogicalNotEqual"), Value(LogicalOr, "OpLogicalOr"), Value(LogicalAnd, "OpLogicalAnd"),
-        Value(LogicalNot, "OpLogicalNot"), Value(Select, "OpSelect"), Value(IEqual, "OpIEqual"), Value(INotEqual, "OpINotEqual"),
-        Value(UGreaterThan, "OpUGreaterThan"), Value(SGreaterThan, "OpSGreaterThan"),
-        Value(UGreaterThanEqual, "OpUGreaterThanEqual"), Value(SGreaterThanEqual, "OpSGreaterThanEqual"),
-        Value(ULessThan, "OpULessThan"), Value(SLessThan, "OpSLessThan"), Value(ULessThanEqual, "OpULessThanEqual"),
-        Value(SLessThanEqual, "OpSLessThanEqual"), Value(FOrdEqual, "OpFOrdEqual"), Value(FUnordNotEqual, "OpFUnordNotEqual"),
-        Value(FOrdLessThan, "OpFOrdLessThan"), Value(FOrdGreaterThan, "OpFOrdGreaterThan"),
-        Value(FOrdLessThanEqual, "OpFOrdLessThanEqual"), Value(FOrdGreaterThanEqual, "OpFOrdGreaterThanEqual"),
-        Value(ShiftRightLogical, "OpShiftRightLogical"), Value(ShiftRightArithmetic, "OpShiftRightArithmetic"),
-        Value(ShiftLeftLogical, "OpShiftLeftLogical"), Value(BitwiseOr, "OpBitwiseOr"), Value(BitwiseXor, "OpBitwiseXor"),
-        Value(BitwiseAnd, "OpBitwiseAnd"), Value(Not, "OpNot"),
-        Value(DPdx, "OpDPdx", Stages.Fragment), Value(DPdy, "OpDPdy", Stages.Fragment),
+        Unary(ConvertFToU, "OpConvertFToU"), Unary(ConvertFToS, "OpConvertFToS"), Unary(ConvertSToF, "OpConvertSToF"),
+        Unary(ConvertUToF, "OpConvertUToF"), Unary(FConvert, "OpFConvert"), Unary(Bitcast, "OpBitcast"),
+        Unary(SNegate, "OpSNegate"), Unary(FNegate, "OpFNegate"), Binary(IAdd, "OpIAdd"), Binary(FAdd, "OpFAdd"),
+        Binary(ISub, "OpISub"), Binary(FSub, "OpFSub"), Binary(IMul, "OpIMul"), Binary(FMul, "OpFMul"), Binary(UDiv, "OpUDiv"),
+        Binary(SDiv, "OpSDiv"), Binary(FDiv, "OpFDiv"), Binary(UMod, "OpUMod"), Binary(SRem, "OpSRem"), Binary(SMod, "OpSMod"),
+        Binary(FRem, "OpFRem"), Binary(FMod, "OpFMod"), Binary(LogicalEqual, "OpLogicalEqual"),
+        Binary(LogicalNotEqual, "OpLogicalNotEqual"), Binary(LogicalOr, "OpLogicalOr"), Binary(LogicalAnd, "OpLogicalAnd"),
+        Unary(LogicalNot, "OpLogicalNot"),
+        new(Select, "OpSelect", [Word.Type, Word.Result, Word.Id, Word.Id, Word.Id], OpEffect.Value),
+        Binary(IEqual, "OpIEqual"), Binary(INotEqual, "OpINotEqual"),
+        Binary(UGreaterThan, "OpUGreaterThan"), Binary(SGreaterThan, "OpSGreaterThan"),
+        Binary(UGreaterThanEqual, "OpUGreaterThanEqual"), Binary(SGreaterThanEqual, "OpSGreaterThanEqual"),
+        Binary(ULessThan, "OpULessThan"), Binary(SLessThan, "OpSLessThan"), Binary(ULessThanEqual, "OpULessThanEqual"),
+        Binary(SLessThanEqual, "OpSLessThanEqual"), Binary(FOrdEqual, "OpFOrdEqual"), Binary(FUnordNotEqual, "OpFUnordNotEqual"),
+        Binary(FOrdLessThan, "OpFOrdLessThan"), Binary(FOrdGreaterThan, "OpFOrdGreaterThan"),
+        Binary(FOrdLessThanEqual, "OpFOrdLessThanEqual"), Binary(FOrdGreaterThanEqual, "OpFOrdGreaterThanEqual"),
+        Binary(ShiftRightLogical, "OpShiftRightLogical"), Binary(ShiftRightArithmetic, "OpShiftRightArithmetic"),
+        Binary(ShiftLeftLogical, "OpShiftLeftLogical"), Binary(BitwiseOr, "OpBitwiseOr"), Binary(BitwiseXor, "OpBitwiseXor"),
+        Binary(BitwiseAnd, "OpBitwiseAnd"), Unary(Not, "OpNot"),
+        Unary(DPdx, "OpDPdx", Stages.Fragment), Unary(DPdy, "OpDPdy", Stages.Fragment),
         new(Phi, "OpPhi", TRIds, OpEffect.Value),
         new(LoopMerge, "OpLoopMerge", [Word.Id, Word.Id, Word.Literals], OpEffect.Control),
         new(SelectionMerge, "OpSelectionMerge", [Word.Id, Word.Literal], OpEffect.Control),
