@@ -2953,6 +2953,15 @@ source with no stored package does:
 | Names an edited or unshipped source | Compiles live, so authoring keeps its loop. | Refused as unsupported, `[SHADERPKG_ABSENT]`, naming the source, the store and the key. |
 | Names a source whose stored package is damaged | Refused by the package's code; nothing compiles in its place. | The same. |
 
+A player build (a complete player folder, an installed release) always behaves as
+the column without DXC: its shader compiler runs under `ShaderToolchain.None`, which
+finds no tool however the machine is set up, so a `dxc` on a developer's PATH or in
+`PUCK_DXC_BIN` never compiles on a player's device. It shades with the variants its
+release prepared, keyed as a machine with no `dxc` keys them, and the interpreter
+where none applies. Release 4 on a Deck that held a `dxc` spent 96 s of processor in
+its first minute compiling narrower shading variants, which drew clock from the GPU
+on the shared power budget; the prepared variants serve every one of them.
+
 ## Verification
 
 Run `dotnet test tests/Puck.Shaders.Tests -c Release` for manifest, compiler,

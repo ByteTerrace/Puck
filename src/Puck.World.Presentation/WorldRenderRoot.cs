@@ -17,13 +17,14 @@ public sealed class WorldOverlayGlyphs {
     /// <summary>Initializes a new instance of the <see cref="WorldOverlayGlyphs"/> class, loading the shipped pack with
     /// the icon repertoire's extra code points.</summary>
     /// <param name="icons">The world's icon table, whose code points the pack carries beside the font's.</param>
-    public WorldOverlayGlyphs(WorldIconTable icons) {
+    /// <param name="packsDirectory">The directory the pack is cached in, or <see langword="null"/> for beside the font.</param>
+    public WorldOverlayGlyphs(WorldIconTable icons, string? packsDirectory = null) {
         var fontsDirectory = PuckPaths.Shipped(relativePath: "Assets/Fonts");
 
-        // A warm start against the same icon repertoire reads the finished pack beside the font; only a cold,
+        // A warm start against the same icon repertoire reads the finished pack from its cache; only a cold,
         // rebuilt-code or repertoire-changed start generates it (and persists the pack for the next boot) — see
         // WorldIconTable's remarks.
-        Pack = new OverlayGlyphAtlasSet(fontsDirectory: fontsDirectory).LoadOverlayPack(extraCodePoints: icons.ExtraCodePoints);
+        Pack = new OverlayGlyphAtlasSet(fontsDirectory: fontsDirectory, packsDirectory: packsDirectory).LoadOverlayPack(extraCodePoints: icons.ExtraCodePoints);
 
         if (Pack is null) {
             EngineDiagnostics.For(source: "Puck.World.Presentation")?.WriteLine(value: $"[unified-overlay] skipped: no usable overlay font under '{fontsDirectory}'.");
@@ -432,7 +433,6 @@ public static class WorldRenderRoot {
         public string? PendingCapturePath => root.PendingCapturePath;
 
         public HostWait DescribeWait() => m_words.Of(wait: waitingOn().Wait);
-
         public void RequestCapture(FrameCaptureRequest request) => root.RequestCapture(request: request);
         public void Dispose() => root.Dispose();
         // The runtime's loss releases every residency it holds; a released residency's objects, waiting in the device's
@@ -459,7 +459,7 @@ public static class WorldRenderRoot {
                 ElapsedTicks = start,
                 StepTicks = interval,
                 Tick = ((long)presenter.PresentedTick),
-                AccumulatorTicks = WorldSessionMirror.PresentationTicksAt(engineTick, interval, fraction) - start,
+                AccumulatorTicks = (WorldSessionMirror.PresentationTicksAt(alpha: fraction, engineTick: engineTick, intervalTicks: interval) - start),
             };
 
             var produced = root.ProduceFrame(context: in delivered);

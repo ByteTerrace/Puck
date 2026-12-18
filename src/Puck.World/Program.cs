@@ -420,21 +420,28 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     Console.Error.WriteLine(value: $"[run: {playerBuild.Description}; world {worldPath}; saves in {stateRoot.FullPath}{((parseResult.GetValue(option: stateDirOption) is null) ? string.Empty : " (--state-dir)")}]");
     // The device caches are per user rather than under the state root, since each holds a pure function of its inputs and
     // the build, never of a run's state. Their per-user defaults are named here and nowhere else, like the state root's.
-    // A player's build keeps every one of them with its own version, so it and a local build never read each other's.
+    // A player's versions share their device caches in the install's data folder.
     var cacheRoot = (parseResult.GetValue(option: cacheDirOption) ?? playerBuild.CacheDirectory);
     var runsAsPlayer = playerBuild.IsPlayer;
     // A player's install keeps its bakes in its own data folder; --cache-dir names a store of its own.
-    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot, PuckUserDirectory.Resolve(name: "meshes"), installCaches: ((parseResult.GetValue(option: cacheDirOption) is null) ? playerBuild.InstallCaches : null));
+    var installCaches = ((parseResult.GetValue(option: cacheDirOption) is null) ? playerBuild.InstallCaches : null);
+    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot: cacheRoot, installCaches: installCaches, userMeshes: PuckUserDirectory.Resolve(name: "meshes"));
 
-    Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
+    var devices = Puck.Launcher.Release.PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cacheRoot, installCaches: installCaches);
+
+    Puck.Assets.DerivedBytes.DefaultDirectory = devices.Derived;
+    Puck.Assets.DerivedBytes.PackageDirectory = devices.PackageDerived;
     PrepareCodeIdentities();
     var caches = new WorldCacheRoots(
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),
         compiledWorlds: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compiled-worlds") : Path.Join(path1: cacheRoot, path2: "compiled-worlds")),
         meshes: meshes.Writable,
-        pipelines: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "pipelines") : Path.Join(path1: cacheRoot, path2: "pipelines")),
-        shaders: ((cacheRoot is null) ? Puck.Shaders.ShaderCompiler.DefaultCacheDirectory : Path.Join(path1: cacheRoot, path2: "shaders"))
+        pipelines: devices.Pipelines,
+        shaders: devices.Shaders
     ) {
+        Glyphs = devices.Glyphs,
+        // A player build shades with what its release prepared and compiles nothing on the device.
+        CompilesShaders = !runsAsPlayer,
         PackageMeshes = meshes.Package,
         // A player's build starts from the meshes its channel shipped and bakes what they lack. A producer or a check
         // boot of a folder not yet marked complete names its policy.

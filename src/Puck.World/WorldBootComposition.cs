@@ -1580,9 +1580,11 @@ public static class WorldBootComposition {
     /// <c>gpu.pass-pipelines</c> counts.</summary>
     /// <param name="services">The service collection a presentation shape composes.</param>
     private static void AddWorldShaderWork(IServiceCollection services) {
+        // A player build compiles nothing on the device (WorldCacheRoots.CompilesShaders): a toolchain the machine holds
+        // would take the processor, and on a shared power budget the GPU's clock, from play.
         services.TryAddSingleton(implementationFactory: static sp => new ShaderCompiler(
             cacheDirectory: sp.GetRequiredService<WorldCacheRoots>().Shaders,
-            toolchainDirectory: sp.GetRequiredService<WorldDefinition>().Views.ShaderToolchain
+            toolchain: (sp.GetRequiredService<WorldCacheRoots>().CompilesShaders ? new ShaderToolchain(directory: sp.GetRequiredService<WorldDefinition>().Views.ShaderToolchain) : ShaderToolchain.None)
         ) {
             // The compile turns are the host's pool's workers.
             Jobs = sp.GetService<Puck.Hosting.Jobs.JobPool>(),
@@ -2136,7 +2138,7 @@ public static class WorldBootComposition {
         // The overlay's glyph pack, loaded once, and the default render graph, which draws the overlay when the pack
         // loaded. Neither touches the GPU, so the boot's pre-flight (WorldPostBuildWiring) refuses a views.post config
         // that does not bind as a named definition refusal before any hosted service starts.
-        services.AddSingleton<WorldOverlayGlyphs>();
+        services.AddSingleton(implementationFactory: static sp => new WorldOverlayGlyphs(icons: sp.GetRequiredService<WorldIconTable>(), packsDirectory: sp.GetService<WorldCacheRoots>()?.Glyphs));
         services.AddSingleton(implementationFactory: static sp => WorldRootGraph.Compose(
             overlay: (sp.GetRequiredService<WorldOverlayGlyphs>().Pack is not null),
             packages: RenderGraphPackageCatalog.Engine,

@@ -538,7 +538,19 @@ stored tiers under a memory budget. With `--no-bake` (a machine without a GPU)
 one headless boot fills the device-free caches instead, and the mesh store
 stays empty until `channel caches fetch` fills it. The mesh store keys by the
 bake's code and kernel bytecode, never the adapter. The driver's pipeline cache
-is per adapter and is not shipped. The folder's `Puck.World` started with no
+is per adapter and is not shipped. A player boot keeps it, the shader
+compiler's outputs and the overlay's glyph packs in the install's data folder
+(`PlayerBuildLayout.DeviceCacheDirectories`), never in the installed version's,
+so an update keeps them: each is keyed by what it was made from (backend,
+adapter, driver and kernel set; source closure; font, code and repertoire).
+The player reads packaged products such as cartridges and firmware and
+the code walks shipped in `cache/derived/code` without
+stamping them. It keeps additional products and walks under `derived` in the install's
+data cache. Both stores check the module identities before reusing a walk. On
+the Steam Machine's RADV that pipeline cache alone (6.9 MB) turns a 64.8 s cold
+first view into 16.0 s, as Mesa's own disk cache alone does; a release does not
+ship one for a device, which would make every release candidate run on that
+device before it is signed. The folder's `Puck.World` started with no
 arguments opens the world `player.json` names. The verb writes `player.json` at
 its first write (incomplete) and again at its end, and rebuilds only a folder
 that holds one: everything but `cache/` is replaced, and the caches stay, since
@@ -563,7 +575,7 @@ unpacked player folder) writes what it bakes beyond that into its install's own
 `caches/<channel>/meshes`, in the Puck folder or under the installer's `--data`,
 shared by the install's versions and removed by uninstalling; `mesh audit` and
 `bench scene`, which run a folder no install names, use the user's
-`Puck/meshes-players/<version>/meshes`, keyed by the folder's path and record. Pins, cleanup, access
+`Puck/meshes-players/meshes`, shared across versions by bake identity and geometry. Pins, cleanup, access
 stamps, intermediate work and repairs stay in the writable store. A producer
 still fills the incomplete player folder directly. A separate `--cache-dir`
 continues to give an isolated run a private store.

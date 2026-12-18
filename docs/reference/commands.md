@@ -906,7 +906,7 @@ produced frame that finds each of six stages true:
 | `first` | nothing more than that a frame was produced: for the boot, the process started, composed its renderer and produced its first frame |
 | `frame` | the edited document (or a reloaded kernel) rendered with the program its content calls for: a look value shows |
 | `shaded` | every shading program the frame runs drawn with its own kernel: an edited or added shading program's look shows once the specialization that holds it publishes, and until then it draws as a material with no program (`SdfWorldResidency.ShadesWhole`) |
-| `shown` | every mesh group drawing its own geometry at some tier, no stand-in from before the edit and no hole: a changed form shows whole |
+| `shown` | every mesh group showing its current form: its own geometry at some tier, or, while a finer tier of its own still bakes or lands, a mesh of its own shape at another tier (its floor, or the stand-in of a predecessor of the same shape); no stand-in from before the edit and no hole: a changed form shows whole, and an optional refinement in flight holds nothing |
 | `meshes` | the bakes settled at their demanded detail and standing in the mesh region, the fact `world.wait residency` waits on |
 | `lit` | the irradiance volume no longer tracing or relighting: the settled frame |
 
