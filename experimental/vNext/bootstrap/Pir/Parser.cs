@@ -447,6 +447,21 @@ public sealed class Parser {
                 var a = Use();
                 return new Conversion(One(type), Enum.Parse<ConvertOp>(op.Text, true), a);
             }
+            case "prove": {
+                var a = Use();
+                if (!a.Type.IsInt && !a.Type.IsFixed) {
+                    throw Bad(op.Line, op.Column, "an integer or fixed value to prove a range of", a.Type.ToString());
+                }
+                Expect(",");
+                var low = Literals.Value(a.Type.Element, Literal(a.Type.Element));
+                Expect(",");
+                var high = Literals.Value(a.Type.Element, Literal(a.Type.Element));
+                var nonzero = Accept(",");
+                if (nonzero) {
+                    Expect("nonzero");
+                }
+                return new Prove(One(a.Type), a, low, high, nonzero);
+            }
             case "vec": {
                 var type = Type();
                 var parts = new List<Value>();

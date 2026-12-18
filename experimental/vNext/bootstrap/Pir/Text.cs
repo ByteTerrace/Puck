@@ -5,7 +5,7 @@ using Puck.Formats;
 namespace Puck.Pir;
 
 /// <summary>Literal bits to and from text, by type (spec/pir.md §3).</summary>
-static class Literals {
+public static class Literals {
     public static string Print(PType t, ulong bits) => t.Kind switch {
         Kind.Bool => bits != 0 ? "true" : "false",
         Kind.I8 => ((sbyte)bits).ToString(CultureInfo.InvariantCulture),
@@ -21,6 +21,12 @@ static class Literals {
         Kind.F32 => Float(BitConverter.Int32BitsToSingle((int)bits)),
         Kind.F16 => Float((float)BitConverter.UInt16BitsToHalf((ushort)bits)),
         _ => throw new ArgumentException($"no literal of type {t}"),
+    };
+
+    /// <summary>The value behind an integer's, fixed's, snorm16's or bool's bits: what ranges are made of.</summary>
+    public static Int128 Value(PType t, ulong bits) => t.Kind switch {
+        Kind.I8 => (sbyte)bits, Kind.I16 or Kind.Snorm16 => (short)bits, Kind.I32 or Kind.Fixed32 => (int)bits, Kind.I64 or Kind.Fixed => (long)bits,
+        Kind.U8 => (byte)bits, Kind.U16 => (ushort)bits, Kind.U32 => (uint)bits, Kind.Bool => bits & 1, _ => bits,
     };
 
     static string Float(float f) => float.IsPositiveInfinity(f) ? "inf" : float.IsNegativeInfinity(f) ? "-inf"
@@ -171,6 +177,10 @@ public static class Printer {
                 break;
             case Conversion c:
                 sb.Append(c.Result).Append(" = ").Append(Lower(c.Op)).Append(' ').Append(c.Result.Type).Append(", ").Append(c.A);
+                break;
+            case Prove p:
+                sb.Append(p.Result).Append(" = prove ").Append(p.A).Append(", ").Append(Literals.Print(p.A.Type.Element, (ulong)(p.Low & ulong.MaxValue)))
+                    .Append(", ").Append(Literals.Print(p.A.Type.Element, (ulong)(p.High & ulong.MaxValue))).Append(p.NotZero ? ", nonzero" : "");
                 break;
             case Construct c:
                 sb.Append(c.Result).Append(" = vec ").Append(c.Result.Type).Append(", ").Append(Names(c.Parts));

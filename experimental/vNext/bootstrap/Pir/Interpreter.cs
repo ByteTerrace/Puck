@@ -75,6 +75,14 @@ public sealed class Interpreter(Module module, byte[] memory) {
             case Conversion c:
                 Set(c.Result, [.. V(c.A).Select(a => Convert(c.Op, c.A.Type.Element, c.Result.Type.Element, a))]);
                 break;
+            case Prove p: {
+                var v = V(p.A);
+                if (v.Any(x => x < p.Low || x > p.High || (p.NotZero && x == 0))) {
+                    throw new Refusal("PIR13", $"{p.Result} is proved from {p.Low} to {p.High}{(p.NotZero ? " and not zero" : "")} and holds {string.Join(", ", v)}; the front end's proof is wrong");
+                }
+                Set(p.Result, v);
+                break;
+            }
             case Construct c:
                 Set(c.Result, [.. c.Parts.Select(p => V(p)[0])]);
                 break;

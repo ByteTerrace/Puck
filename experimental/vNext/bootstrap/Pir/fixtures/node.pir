@@ -15,7 +15,10 @@ extern @GetStdHandle win64 "kernel32.dll" "GetStdHandle" (u32) -> (ptr) effect n
 extern @printf sysv "libc.so.6" "printf" version "GLIBC_2.2.5" (ptr, ...) -> (i32) effect node
 
 fn @prime(%i: u32) -> (u32) effect pure {
-  %p = lookup u32, @primes, %i
+  %three = const u32 3
+  %m = min %i, %three
+  %at = prove %m, 0, 3
+  %p = lookup u32, @primes, %at
   %a = call @Answer.answer() -> (u32)
   %r = add.wrap %p, %a
   return %r

@@ -28,6 +28,7 @@ public static class Verifier {
             Require.That(symbols.TryAdd(t.Name, t.Element), "PIR12", $"table @{t.Name} is declared twice; name each table once");
             Require.That(!t.Element.IsVector && t.Element.Kind != Kind.Ptr && t.Values.Count > 0, "PIR04", $"table @{t.Name} holds {t.Values.Count} of {t.Element}; a table holds at least one scalar, and no pointers");
         }
+        var tables = m.Tables.ToDictionary(t => t.Name, StringComparer.Ordinal);
         foreach (var c in m.Cells) {
             Require.That(symbols.TryAdd(c, null), "PIR12", $"cell @{c} is declared twice; name each cell once");
         }
@@ -38,7 +39,7 @@ public static class Verifier {
             }
         }
         foreach (var f in m.Functions) {
-            new FunctionCheck(f, functions, pushes, externals, symbols).Run();
+            new FunctionCheck(f, functions, pushes, externals, symbols, tables).Run();
         }
         Acyclic(m, functions);
         // A pure function that uses floats may not be called from sim code (spec/pir.md §4, effects).
@@ -119,9 +120,11 @@ public static class Verifier {
         }
     }
 
-    sealed class FunctionCheck(Function f, Dictionary<string, Function> functions, Dictionary<string, PushBlock> pushes, Dictionary<string, External> externals, Dictionary<string, PType?> symbols) {
+    sealed class FunctionCheck(Function f, Dictionary<string, Function> functions, Dictionary<string, PushBlock> pushes, Dictionary<string, External> externals, Dictionary<string, PType?> symbols, Dictionary<string, Table> tables) {
         readonly HashSet<string> names = new(StringComparer.Ordinal);
         readonly List<HashSet<string>> scopes = [];
+        /// <summary>What is proved of a value (spec/pir.md §3.3): a constant's own lanes, or a prove's range.</summary>
+        readonly Dictionary<string, (Int128 Low, Int128 High, bool NotZero)> facts = new(StringComparer.Ordinal);
 
         string Where => $"in @{f.Name}";
 
@@ -225,6 +228,7 @@ public static class Verifier {
             }
             Effects(instr);
             Typecheck(instr);
+            Facts(instr);
             switch (instr) {
                 case If i: {
                     Require.That(i.Else is not null || i.Results.Count == 0, "PIR05", $"{Where}: an if with results needs an else region that yields them; add 'else {{ yield ... }}'");
@@ -259,6 +263,43 @@ public static class Verifier {
             }
             foreach (var d in instr.Defines) {
                 Define(d);
+            }
+        }
+
+        /// <summary>Division, shifts and table reads rest on a proof, which is here or the module is refused (PIR13).</summary>
+        void Facts(Instr instr) {
+            (Int128 Low, Int128 High, bool NotZero) Known(Value v) => facts.TryGetValue(v.Name, out var f) ? f : (Int128.MinValue, Int128.MaxValue, false);
+            switch (instr) {
+                case Const c when c.Result.Type is { IsInt: true } or { IsFixed: true }: {
+                    var lanes = c.Lanes.Select(l => Literals.Value(c.Result.Type.Element, l)).ToList();
+                    facts[c.Result.Name] = (lanes.Min(), lanes.Max(), lanes.All(l => l != 0));
+                    break;
+                }
+                case Prove p:
+                    Require.That(p.Low <= p.High, "PIR04", $"{Where}: prove gives {p.A} a range from {p.Low} to {p.High}, which is empty; give the lower bound first");
+                    facts[p.Result.Name] = (p.Low, p.High, p.NotZero || p.Low > 0 || p.High < 0);
+                    break;
+                case Binary { Op: Arith.Div or Arith.Rem } b when !b.A.Type.IsFloat: {
+                    var (low, high, notZero) = Known(b.B);
+                    Require.That(notZero, "PIR13", $"{Where}: {Name(instr)} {b.Result} divides by {b.B}, which nothing here proves non-zero; divide by a constant, or by a 'prove {b.B}, low, high, nonzero' of it");
+                    if (b.A.Type.IsSigned) {
+                        var least = Int.MinOf(Enum.Parse<IntType>(b.A.Type.Kind.ToString()));
+                        Require.That(low > -1 || high < -1 || Known(b.A).Low is var l && l > least && l != Int128.MinValue, "PIR13", $"{Where}: {Name(instr)} {b.Result} may divide {b.A.Type.Element}'s least value by -1, which has no answer; prove the divisor above -1, or the dividend above {least}");
+                    }
+                    break;
+                }
+                case Binary { Op: Arith.Shl or Arith.Shr } b: {
+                    var (low, high, _) = Known(b.B);
+                    var width = Width(b.Result.Type);
+                    Require.That(low >= 0 && high < width, "PIR13", $"{Where}: {Name(instr)} {b.Result} shifts by {b.B}, which nothing here proves from 0 to {width - 1}; shift by a constant, or by a 'prove {b.B}, 0, {width - 1}' of it");
+                    break;
+                }
+                case Lookup l: {
+                    var (low, high, _) = Known(l.Index);
+                    var count = tables[l.Table].Values.Count;
+                    Require.That(low >= 0 && high < count, "PIR13", $"{Where}: lookup {l.Result} reads @{l.Table} at {l.Index}, which nothing here proves from 0 to {count - 1}; use a constant, or a 'prove {l.Index}, 0, {count - 1}' of it");
+                    break;
+                }
             }
         }
 
@@ -351,6 +392,9 @@ public static class Verifier {
                     break;
                 case Conversion c:
                     Is(Converts(c.Op, c.A.Type, c.Result.Type), $"cannot take {c.A.Type} to {c.Result.Type}; spec/pir.md §3 lists each conversion's pairs");
+                    break;
+                case Prove p:
+                    Is(p.Result.Type == p.A.Type && (p.A.Type.IsInt || p.A.Type.IsFixed), $"proves a range of an integer or fixed value and gives it back, not {p.A.Type} to {p.Result.Type}");
                     break;
                 case Construct c:
                     Is(c.Result.Type.IsVector && c.Parts.Count == c.Result.Type.Lanes && c.Parts.All(p => p.Type == c.Result.Type.Element), $"builds {c.Result.Type} from {c.Parts.Count} parts of types {string.Join(", ", c.Parts.Select(p => p.Type))}; give one {c.Result.Type.Element} per lane");

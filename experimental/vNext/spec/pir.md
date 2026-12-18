@@ -98,6 +98,31 @@ after the push blocks, before the functions, in this order:
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | an address as the number it is, and back |
 | `%r = callptr win64 %f(%a) -> (u32)` | `CallPointer` | `node` | a call through an address, by a convention (`puck` for a HostTable entry); `callptr sysv variadic %f(…)` for a variadic one |
 
+### 3.3 Proved facts
+
+The front end proves every divisor non-zero, every `MIN / -1` out, every shift count below the width and every table
+index in range (arithmetic.md §3), and PIR carries the proofs, so a back end never takes one on trust and never adds a
+guard:
+
+| Text | Record | Meaning |
+|---|---|---|
+| `%d = prove %b, 1, 8` | `Prove` | `%d` is `%b` unchanged, and lies from 1 to 8 (each lane of a vector) |
+| `%d = prove %b, -8, 8, nonzero` | `Prove` | the same, and no lane is zero |
+
+The bounds are literals of the value's type: an integer, or a `fixed` (whose raw value the range is of). A fact is
+about the new value, so it holds exactly where that value is visible: a divisor that a condition guards is proved inside
+the guarded arm and cannot leave it (the π-nodes of Bodík, Gupta and Sarkar's *ABCD*, PLDI 2000). A back end gives the
+result the operand's register or id. The verifier knows a constant's value and a `prove`'s range, and nothing else,
+and requires (`PIR13`):
+
+- `div` and `rem` (integer and fixed): the divisor is non-zero; for signed integers also that it is never -1, or the
+  dividend never the type's least value;
+- `shl` and `shr`: the count is from 0 to the width less one;
+- `lookup`: the index is from 0 to the table's last element.
+
+A `.sat` or `.wrap` operation whose exact result the front end proved in range is written plain, so one that remains can
+leave the range; its operands carry `prove` where their ranges are narrower than their type.
+
 ## 4. Effects and the verifier
 
 The effect is written on each function (the front end infers it from the block it came from, choice 20). What each
@@ -129,9 +154,11 @@ A foreign external is callable from `node` only; a Puck external carries its exp
 | `PIR10` | stage entries: effect `gpu`, every parameter and result bound as §5 allows, the push block declared and read by its members' names and types, its offsets those of the gpu layout rule |
 | `PIR11` | the GPU subset: no signed `rem`, no type outside it |
 | `PIR12` | names of functions and push blocks are unique in the module |
+| `PIR13` | each divisor, shift count and table index is a constant or proved in range (§3.3) |
 
-The texts are `Verifier.cs`'s; each states the fix. Range proofs (indices, divisors, `MIN / -1`, shift counts) belong
-to the front end, which writes plain `add`/`div` only where it proved them (spec/arithmetic.md §3).
+The texts are `Verifier.cs`'s; each states the fix. Making the range proofs belongs to the front end, which writes a
+plain `add` only where it proved the result in range (spec/arithmetic.md §3); §3.3's facts carry the ones a back end
+rests on.
 
 ## 5. GPU entries, bindings and push blocks
 
@@ -181,7 +208,7 @@ generator emits no `OpFunctionCall` and no `OpSRem`; and which SPIR-V version it
 
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
 clamp(pos + vel, −1, 1)`, reading the seat through `TickEnv.read[0]`), `@draw_vertex` and `@draw_fragment` with the
-push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with merged results inside a counted loop,
+push block of `spec/vectors/layout/push-draw`. `node.pir` has every form of §3.2. `control.pir` exercises an `if` with merged results inside a counted loop, proved facts,
 an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 
@@ -192,7 +219,7 @@ tick over a stick trace).
 
 ## Refusals
 
-`PIR01`–`PIR12`, §4's table; each text is `Verifier.cs`'s or `Parser.cs`'s, and states the fix.
+`PIR01`–`PIR13`, §4's table; each text is `Verifier.cs`'s or `Parser.cs`'s, and states the fix.
 
 ## Vectors
 

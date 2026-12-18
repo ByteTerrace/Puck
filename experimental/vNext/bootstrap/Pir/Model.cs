@@ -102,6 +102,17 @@ public sealed record Conversion(Value Result, ConvertOp Op, Value A) : Instr {
     public override IEnumerable<Value> Uses => [A];
 }
 
+/// <summary>
+/// A fact the front end proved (spec/pir.md §3.3): the result is <see cref="A"/> unchanged, and lies from
+/// <see cref="Low"/> to <see cref="High"/> (an integer's value, a fixed's raw value), and is not zero when
+/// <see cref="NotZero"/> says so. The fact holds where the result is visible, so a condition's proof stays in its arm:
+/// the π-nodes of Bodík, Gupta and Sarkar, <i>ABCD</i>, PLDI 2000.
+/// </summary>
+public sealed record Prove(Value Result, Value A, Int128 Low, Int128 High, bool NotZero) : Instr {
+    public override IEnumerable<Value> Defines => [Result];
+    public override IEnumerable<Value> Uses => [A];
+}
+
 public sealed record Construct(Value Result, Seq<Value> Parts) : Instr {
     public override IEnumerable<Value> Defines => [Result];
     public override IEnumerable<Value> Uses => Parts;
