@@ -1,0 +1,6 @@
+probe=emit-wx-exec status=PASS os=Microsoft Windows 10.0.26300
+pmx_total_bytes=299 text_bytes=75 rodata_bytes=16 header_plus_sec=208 mapped_bytes=12288
+functional_checks=PASS (pos=3.0->196608, clamp_max=655360, clamp_min=-655360, callbacks=100543, acc=19660800000)
+sha256_verify_us median=0.50 p95=0.60 max=3.30
+wx_map_call_unmap_us_500 median=7.10 p95=8.60 max=21.10
+direct_puckcall_with_iat_cb_ns_100k avg=112.08

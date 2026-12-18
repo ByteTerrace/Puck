@@ -1,0 +1,11 @@
+<Project>
+    <!-- Probes stand alone: this file stops MSBuild's upward search so nothing of the old Puck's build (analyzers,
+         locked restore, shared targets) applies. Release by default, like the repository. -->
+    <PropertyGroup>
+        <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+        <Nullable>enable</Nullable>
+        <ImplicitUsings>enable</ImplicitUsings>
+        <InvariantGlobalization>true</InvariantGlobalization>
+    </PropertyGroup>
+</Project>

@@ -1,0 +1,26 @@
+# Emit on Windows (no linker, no C++ tools): dotnet run --project experimental/vNext/design/probes/attack-elf-dlopen -c Release -- <outdir>
+# Run on Linux: cp <outdir>/puck-elf-stub /tmp && chmod +x /tmp/puck-elf-stub && /tmp/puck-elf-stub
+# Machine: WSL2 Ubuntu 24.04, kernel 6.18.58.1-microsoft-standard-WSL2, glibc 2.39, Vulkan loader 1.3.275, Mesa ICDs.
+wrote ...\puck-elf-stub bytes=4608 code_bytes=267 imports=printf,dlopen,dlsym,dlerror,system,exit relocs=6 (R_X86_64_GLOB_DAT)
+puck-elf: threads=1
+puck-elf: loaded_so=ld-linux-x86-64.so.2 libLLVM.so.20.1 libVkLayer_MESA_device_select.so libX11-xcb.so.1.0.0 libXau.so.6.0.0 libXdmcp.so.6.0.0 libbsd.so.0.12.1 libc.so.6 libdrm.so.2.125.0 libdrm_amdgpu.so.1.125.0 libedit.so.2.0.72 libelf-0.190.so libexpat.so.1.9.1 libffi.so.8.1.4 libgcc_s.so.1 libicudata.so.74.2 libicuuc.so.74.2 liblzma.so.5.4.5 libm.so.6 libmd.so.0.1.0 libstdc++.so.6.0.33 libtinfo.so.6.4 libvulkan.so.1.3.275 libvulkan_asahi.so libvulkan_gfxstream.so libvulkan_intel.so libvulkan_intel_hasvk.so libvulkan_lvp.so libvulkan_nouveau.so libvulkan_radeon.so libvulkan_virtio.so libwayland-client.so.0.22.0 libxcb-dri3.so.0.1.0 libxcb-present.so.0.0.0 libxcb-randr.so.0.1.0 libxcb-shm.so.0.0.0 libxcb-sync.so.1.0.0 libxcb-xfixes.so.0.0.0 libxcb.so.1.1.0 libxml2.so.2.9.14 libxshmfence.so.1.0.0 libz.so.1.3 libzstd.so.1.5.5
+puck-elf: emitted ELF64 entered via ld.so; calling dlopen("libvulkan.so.1")
+puck-elf: dlopen handle=0x2380a2e0
+puck-elf: vkCreateInstance=0
+puck-elf: vkEnumeratePhysicalDevices=0 count=1
+exit=0
+# (system()'s output prints first because the stub's own stdout is buffered until exit.)
+# readelf -l: PHDR, INTERP [/lib64/ld-linux-x86-64.so.2], LOAD R E 0x400000, LOAD RW 0x401000, DYNAMIC, GNU_STACK RW
+# readelf -d: NEEDED libc.so.6, HASH, STRTAB, SYMTAB, STRSZ, SYMENT, RELA, RELASZ=144, RELAENT
+
+# ldd /usr/lib/x86_64-linux-gnu/libvulkan_radeon.so (RADV as Ubuntu builds it), selected:
+libLLVM.so.20.1 libelf.so.1 libxcb-dri3.so.0 libwayland-client.so.0 libz.so.1 libzstd.so.1 libdrm.so.2 libxcb.so.1 libX11-xcb.so.1 libxcb-present.so.0 libxcb-xfixes.so.0 libxcb-sync.so.1 libxcb-randr.so.0 libxcb-shm.so.0 libexpat.so.1 libdrm_amdgpu.so.1 libstdc++.so.6 libgcc_s.so.1
+
+# python3 -I wl_listener.py under WSLg (WAYLAND_DISPLAY=wayland-0): can a listener be re-pointed after a code swap?
+proxy 0x177d1120 already has listener
+wayland_display=wayland-0 connected=True
+first_add_listener=0 second_add_listener=-1 (-1 = refused: a listener into old code cannot be re-pointed)
+
+# Linux overcommit (vm.overcommit_memory=0, MemTotal 7.8 GiB, swap 2 GiB):
+mmap 12 GiB anonymous: OSError ENOMEM (heuristic refuses one mapping larger than RAM+swap)
+two_6GiB_mmaps=ok total=12GiB > MemTotal 7.8GiB + swap 2GiB: Linux heuristic overcommit admits reservations it cannot back
