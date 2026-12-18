@@ -1,4 +1,5 @@
 using System.Text.RegularExpressions;
+using Puck.Abstractions.Counting;
 using Puck.Testing;
 using Xunit;
 
@@ -11,6 +12,18 @@ namespace Puck.World.Tests;
 /// as many refusals as those sources tag.
 /// </summary>
 public sealed partial class RefusalCatalogAnchorLawTests {
+    [Fact]
+    public void FindingARefusalDoesNotAllocateTheSourceOrItsLongestLine() {
+        using var repository = new TemporaryDirectory();
+        _ = repository.WriteText("src/Puck.World/Puck.World.csproj", "<Project />");
+        _ = repository.WriteText("src/Puck.World/Tag.cs", new string(' ', (1 << 19) - 3) + "[Refusal(\"door\")]\n");
+
+        void Scan() => Assert.Equal("Puck.World", Assert.Single(RefusalDeclaringProjects.Of(repository.RootPath)));
+
+        Scan();
+        Assert.InRange(AllocationWindow.Measure(Scan), 0L, 128L << 10);
+    }
+
     [GeneratedRegex(pattern: @"^\s*\[Refusal\(", options: RegexOptions.Multiline)]
     private static partial Regex RefusalTag();
 
