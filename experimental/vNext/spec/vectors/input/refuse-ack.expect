@@ -1,0 +1,5 @@
+meaning: an acknowledgement of 3 when 3 is already acknowledged
+defect: the port state says acked 3
+expect: refuse INP09
+in.plan: ports
+in.port-state: 0:3:0 1:3:6

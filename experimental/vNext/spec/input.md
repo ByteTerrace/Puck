@@ -1,0 +1,209 @@
+# Input
+
+One recorded input per world per tick (choice 4) carries device commands, deliveries from other worlds and plan
+switches, so replay, replication, catch-up, transfer and hot update are one mechanism. This file defines `TickInput`,
+the chain and its genesis, the lease, the checkpoint, the port states that sampled exports and event ports keep in the
+arena with their deliveries and acknowledgements, prepare acknowledgements, `switch`, and the per-release report. The
+code is `bootstrap/Formats/Input.cs`.
+
+## 1. Identities
+
+```
+WorldId = SHA-256(tag("puck.world.v1") ‖ owner key[32] ‖ str family ‖ nonce[16])    fixed at genesis; survives every update
+NodeId  = an Ed25519 public key (32 bytes), made when a node is installed
+```
+
+A world has one authority at a time (its lease holder, §4), and each node runs each world as authority, replica (it
+applies the authority's stream and reaches the same hashes) or observer (it receives exports only). Each world counts
+its own ticks from 1; nothing assumes a clock shared across worlds or machines.
+
+## 2. `TickInput`
+
+The authority seals `TickInput_t` before tick `t` runs anywhere. Little-endian, packed, canonical:
+
+```
+u64  tick
+u8   flags                   bit 0: a switch follows; every other bit zero
+D    switch plan             only with bit 0: the full hash of the plan tick t runs under (spec/plan.md §2)
+u16  n, routes[n]            {u16 port, D world}: the authority re-points an event port (§5); sorted by port, unique
+u16  n, commands[n]          {u16 seat, u16 length, bytes}: sorted by seat, unique; length = the seat layout's size;
+                             a command of all zero bytes is omitted (an absent seat is neutral, all zero)
+u16  n, samples[n]           {u16 port, D sender world, u64 sender tick, u32 length, bytes}: sorted by port, unique;
+                             sampled inbound ports only; length = the port's record size
+u16  n, events[n]            {u16 port, D sender world, u64 seq, u32 length, bytes}: sorted by port then seq;
+                             event inbound ports only; per port, seqs consecutive from its floor + 1, at most capacity,
+                             length ≤ the port's max bytes
+u16  n, acks[n]              {u16 port, u64 floor}: sorted by port, unique; event outbound ports only
+```
+
+Seat and port numbers index the plan's sorted `seats` and `ports` (`spec/plan.md` §2) of the plan tick `t` runs under:
+the switch's plan when there is one. Nothing in a `TickInput` names a plan by index: a switch names the plan by its full
+hash, and the chain names the plan of every tick (the attack on C 1's two readings of index 1 cannot arise).
+
+## 3. The chain
+
+```
+chain_0 = SHA-256(tag("puck.chain.genesis.v1") ‖ world[32] ‖ genesis plan[32])
+chain_t = SHA-256(tag("puck.chain.v1") ‖ chain_{t-1} ‖ world[32] ‖ u32 epoch ‖ u64 t ‖ plan_t[32] ‖ u32 n ‖ TickInput_t[n])
+```
+
+`plan_t` is the plan that computed tick `t`: the switch's plan when its migration succeeded, the running plan when the
+migration refused (§6). `epoch` is the lease epoch under which the authority sealed `t`. Authority metadata (epoch,
+holder, replica set) is in the chain and the lease, never in the state hash (`spec/layout.md` §9), so a replay on one
+machine and a stream that crossed an authority transfer give the same state hashes. Every node publishes
+`(t, chain_t, state_t)` per tick; equal pairs mean equal inputs, equal computation and equal state.
+
+## 4. Lease and checkpoint
+
+```
+lease body  = tag("puck.lease.v1") ‖ world[32] ‖ u32 epoch ‖ holder[32] ‖ u64 from tick ‖ checkpoint[32] ‖ previous lease[32]
+lease       = lease body ‖ signer[32] ‖ signature[64]
+checkpoint  = tag("puck.checkpoint.v1") ‖ world[32] ‖ u32 epoch ‖ u64 tick ‖ chain[32] ‖ plan[32] ‖ state[32] ‖ snapshot[32]
+```
+
+- The **lease** at epoch 0 is signed by the owner key, with `from tick = 1`, checkpoint and previous lease zero. Epoch
+  `e + 1` is signed by the holder of epoch `e`. Its signature is Ed25519 (RFC 8032) by `signer` over the lease body's
+  exact bytes; P3 implements it, and the vectors here give the signing input only. A lease's name is the SHA-256 of its
+  bytes, which the next lease's `previous lease` names.
+- A **checkpoint** is a product: the chain, plan and state hash after `tick`, and `snapshot`, the hash of the arena's raw
+  bytes (a product too). Pending events, acknowledgement floors and routes are in the arena, so the checkpoint carries
+  them.
+- **Authority transfer** (choice 3): the holder seals tick `t`, persists the checkpoint at `t` and its input log, then
+  signs the lease for `epoch + 1`, `holder = B`, `from tick = t + 1`, naming the checkpoint. B checks the lease chain,
+  then either finds its own `(chain_t, state_t)` equal to the checkpoint's or fetches the snapshot and the inputs since;
+  only then does it sequence `t + 1`. Replicas accept a stream only from the current lease's holder.
+
+## 5. Ports
+
+Port states live in the world block at the offsets the plan gives (`spec/plan.md` §2), laid out exactly as below, so
+they are hashed state. `c` is the port's capacity, `m` its max bytes, `e = round(16 + m, 8)` an entry's stride.
+
+**Sampled inbound** (kind 1), size `round(40 + record size, 8)`:
+
+```
+0   D    sender world      of the newest recorded sample (zero before the first)
+32  u64  sender tick       0 before the first
+40  ...  record bytes      the newest recorded sample
+```
+
+A sample is the newest completed record of the sender's export, at least one tick old, chosen by the receiver's
+authority and recorded in `TickInput`. Between samples the port keeps the last one; the tick reads the port, never the
+network.
+
+**Event outbound** (kind 3), size `48 + c × e`:
+
+```
+0   u64  next seq          the seq the next event gets; starts at 1
+8   u64  acked             the highest seq the destination acknowledged; starts at 0
+16  D    destination       the world it delivers to (zero: unbound; set by a route record)
+48  entries[c]             {u64 seq (0 = empty), u32 length, u32 0, bytes[m]}, the entry for seq s at index s mod c
+```
+
+**Event inbound** (kind 2), size `48 + c × e`:
+
+```
+0   D    source world      the world it accepts events from (zero: unbound; set by a route record)
+32  u64  floor             the highest seq delivered from that source
+40  u32  count             events delivered this tick
+44  u32  0
+48  entries[c]             this tick's deliveries in order: {u64 seq, u32 length, u32 0, bytes[m]}
+```
+
+**Applying a `TickInput`** (`spec/plan.md` §4 step 3), in this order, to the world block of the plan the tick runs
+under:
+
+1. **Clear** every seat's command and every inbound event port's `count` and entries.
+2. **Routes:** set the port's world. An inbound port whose source changes resets its `floor` to 0. An outbound port may
+   change destination only with nothing pending (`acked = next seq - 1`, else `INP15`); it then resets `next seq` to 1
+   and `acked` to 0, so the new pair starts at seq 1 on both sides.
+3. **Commands:** each into its seat.
+4. **Samples:** `sender world`, `sender tick` and the record bytes into the port.
+5. **Events:** each port's events, in seq order, into its entries; `count` and `floor` follow.
+6. **Acknowledgements**, as below.
+
+Rules, all deterministic because each acts only on hashed state and recorded input:
+
+- **Emit** (by an instance's tick, through its `write` pointer): refused, and the tick told so, when `next seq - acked
+  - 1 = c` (full); otherwise the entry `next seq mod c` is written and `next seq` grows. Within a tick, events are
+  ordered by schedule position then emission order (choice 8's per-rule segments merged in schedule order give the same
+  bytes).
+- **Retransmit:** the sender's node sends every pending entry (`acked < seq < next seq`) to the destination's authority
+  until an acknowledgement arrives; this is transport, not state.
+- **Deliver** (step 3 of a tick): an inbound port's entries and count are cleared, then its recorded events copied in;
+  each must come from `source world` (`INP16` otherwise) with `seq = floor + 1, floor + 2, …`; `floor` becomes the last. The receiving
+  authority records only the next seqs it lacks, so a duplicate is never recorded (deduplication by
+  `(source, port, seq)`, the event's token).
+- **Acknowledge:** after the receiver's tick commits, its authority sends its `floor` to the sender's authority, which
+  records `ack {port, floor}`; applying it zeroes the entries `acked + 1 … floor` and sets `acked = floor`. A recorded
+  floor is `> acked` and `< next seq` (`INP09`).
+- **Route:** a route record sets an event port's world; an inbound port's floor resets to 0 when its source changes.
+  Crossing (`std.cross`, choice 3) rebinds ports this way, and only the source aborts a crossing.
+
+## 6. Prepare, switch and report
+
+A hot update (choice 10) moves a world from the running plan A to a candidate B in three steps.
+
+**Prepare**, off the frame, on every node of the world's set: fetch, verify and map B; build its pipelines; check driver
+statistics (`spec/frame.md` §2); reserve everything B needs alongside A (`spec/budget.md` §4); then send the authority:
+
+```
+prepare body = tag("puck.prepare.v1") ‖ world[32] ‖ u32 epoch ‖ node[32] ‖ predecessor plan[32] ‖ candidate plan[32] ‖
+               u32 status (1 ready, 2 refused) ‖ str reason ('' when ready)
+prepare      = prepare body ‖ signature[64]          Ed25519 by the node's key over the body
+```
+
+**Commit:** the authority writes `switch B` into `TickInput_T` only after every replica in the set acknowledged ready for
+`(A, B)`. A replica that has not acknowledged by the authority's prepare deadline (in the authority's ticks) leaves the
+set and rejoins by snapshot; a refusal from any replica, or the deadline passing with the authority itself unprepared,
+aborts: no switch is written, and A continues with nothing to undo.
+
+**At T**, every node runs the migration (`spec/plan.md` §6). A data-dependent refusal is the same on every node: tick
+`T` runs under A with neutral input (its records index B's tables, so they are dropped), `plan_T = A`, the refusal's
+text is reported, and A's arena was never written. Rollback is a forward
+switch to a plan whose migration from the running one exists.
+
+**Report:** each world's authority posts one report per release to the channel (`spec/channel.md` §6). The channel's
+head is not the running plan: a joiner takes the plan the world's reports accepted.
+
+```
+puck-report 1
+world <64 hex>
+node <64 hex>
+epoch <decimal>
+release <64 hex>                 the manifest's hash
+plan <64 hex>                    the candidate plan
+outcome accepted <tick>          or: outcome refused <tick, or 'prepare'> <reason, to the end of the line>
+signature <128 hex>              Ed25519 by the node over every byte above this line
+```
+
+ASCII, LF line endings, exactly these lines in this order, decimals without leading zeros, hex lowercase.
+
+## Refusals
+
+| Code | Text |
+|---|---|
+| `INP01` | `TickInput ends inside {field}; the record is truncated: fetch the stream again from the authority` |
+| `INP02` | `TickInput flags are {flags}; only bit 0 (switch) is defined, so clear the others` |
+| `INP03` | `{list} is not sorted or has a duplicate {key}; the authority must sort and deduplicate before sealing` |
+| `INP04` | `seat {seat} has {length} command bytes but its layout is {size}; quantize the command to the seat's type` |
+| `INP05` | `seat {seat}'s command is all zero bytes, which is the absent command; omit it` |
+| `INP06` | `{kind} names port {port}, which is not a {expected} port of the plan; record it against the right port` |
+| `INP07` | `port {port}'s sample has {length} bytes but its record is {size}; record the whole export record` |
+| `INP08` | `port {port}'s event seq {seq} does not follow {floor}, or exceeds the capacity {capacity}, or has {length} bytes over {max}; record only the next events, in order` |
+| `INP09` | `port {port}'s acknowledgement {floor} is not above {acked} and below {next}; record only new floors` |
+| `INP10` | `TickInput has {n} bytes after its end; nothing follows the acknowledgements` |
+| `INP11` | `the stream's tick {tick} does not follow {previous}; ticks are consecutive from 1` |
+| `INP12` | `report line {n} is '{line}' but must be '{expected}'; write the report as spec/input.md §6 does` |
+| `INP14` | `{what} is not a value of its type ({reason}); quantize it to the type (an axis to [-32767, 32767]) before recording it` |
+| `INP15` | `port {port} changes destination with {n} events pending; wait for their acknowledgement before re-routing` |
+| `INP16` | `port {port}'s event comes from {sender}, not its source {source}; record events from the port's source only` |
+| `INP13` | `prepare status {status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does` |
+
+## Vectors
+
+`spec/vectors/input/`: the slice's first ticks (the empty input; a full-right stick; a stick with buttons), a tick with
+a switch, a tick with every record kind against a plan with ports, and refusals for `INP01`–`INP10`.
+`spec/vectors/chain/slice-trace.txt`: the slice's golden trace, genesis then 600 ticks with each `TickInput`, chain and
+state hash, across the constant edit's switch at tick 301 (law `chain/slice-trace`); law `chain/plan-in-chain` shows the
+attack on C 1's case (one input under two plans chains differently). `spec/vectors/lease/`,
+`checkpoint/`, `prepare/` and `report/` give the signing input of each, Ed25519 left to P3's laws.

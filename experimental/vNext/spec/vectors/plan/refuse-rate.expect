@@ -1,0 +1,3 @@
+meaning: a rate of 11, which does not divide 50400
+defect: rate 11
+expect: refuse PLN04

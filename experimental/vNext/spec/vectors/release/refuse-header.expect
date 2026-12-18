@@ -1,0 +1,4 @@
+meaning: the first line names version 2
+defect: the first line names version 2
+expect: refuse REL01
+in.kind: manifest

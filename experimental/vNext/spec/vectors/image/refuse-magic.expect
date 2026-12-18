@@ -1,0 +1,3 @@
+meaning: an image whose magic starts with Q
+defect: byte 0 is 'Q'
+expect: refuse PKM02

@@ -1,0 +1,3 @@
+meaning: an image whose text would extend to 2^31 - 4096
+defect: text size, const RVA and binding RVA 0x7ffff000 (the bytes then end early, but the extent is checked first)
+expect: refuse PKM12

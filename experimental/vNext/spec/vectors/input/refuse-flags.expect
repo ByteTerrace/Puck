@@ -1,0 +1,3 @@
+meaning: flags with bit 1 set
+defect: byte 8 is 2
+expect: refuse INP02

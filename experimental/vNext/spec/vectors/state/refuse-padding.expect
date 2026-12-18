@@ -1,0 +1,6 @@
+meaning: a byte between the world block (6 bytes) and shape (at 64) set
+defect: byte 7 is 1
+expect: refuse LAY10
+in.plan: slice
+in.world: 6adffdc80fda66420446411d653ccfdde10a06598641fe536064766446873f61
+in.tick: 1

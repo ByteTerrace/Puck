@@ -1,0 +1,3 @@
+meaning: target 2, which no image has
+defect: the u32 at 16 is 2
+expect: refuse PKM03

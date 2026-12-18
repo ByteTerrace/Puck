@@ -1,0 +1,5 @@
+meaning: a checkpoint of the slice (stand-in chain and state values): the product a lease names
+expect: accept
+sha256: 0fad9be0bceb6b01f1a5886947361bcb99ad49be59fa17019750a8e17cc63e31
+tick: 300
+state: 73dcb64e3cef333dee02e86ef877a8e292f08eaae9d3e8af77ea8372edd92e86

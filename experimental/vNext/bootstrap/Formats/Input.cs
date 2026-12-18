@@ -1,0 +1,292 @@
+using System.Globalization;
+using System.Text;
+
+namespace Puck.Formats;
+
+public static class WorldId {
+    public static Digest Make(Digest owner, string family, ReadOnlySpan<byte> nonce) {
+        if (nonce.Length != 16) {
+            throw new ArgumentException("a world nonce is 16 bytes");
+        }
+        return Hash.Tagged("puck.world.v1", new ByteWriter().D(owner).Str(family).Bytes(nonce).ToArray());
+    }
+}
+
+public sealed record Route(ushort Port, Digest World);
+public sealed record Command(ushort Seat, byte[] Bytes) {
+    public bool Equals(Command? o) => o is not null && Seat == o.Seat && Bytes.AsSpan().SequenceEqual(o.Bytes);
+    public override int GetHashCode() => Seat;
+}
+public sealed record Sample(ushort Port, Digest Sender, ulong SenderTick, byte[] Bytes) {
+    public bool Equals(Sample? o) => o is not null && Port == o.Port && Sender == o.Sender && SenderTick == o.SenderTick && Bytes.AsSpan().SequenceEqual(o.Bytes);
+    public override int GetHashCode() => Port;
+}
+public sealed record Event(ushort Port, Digest Sender, ulong Seq, byte[] Bytes) {
+    public bool Equals(Event? o) => o is not null && Port == o.Port && Sender == o.Sender && Seq == o.Seq && Bytes.AsSpan().SequenceEqual(o.Bytes);
+    public override int GetHashCode() => Port;
+}
+public sealed record Ack(ushort Port, ulong Floor);
+
+/// <summary>One world's input for one tick (spec/input.md §2).</summary>
+public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Seq<Command> Commands, Seq<Sample> Samples, Seq<Event> Events, Seq<Ack> Acks) {
+    public static TickInput Empty(ulong tick) => new(tick, null, Seq<Route>.Empty, Seq<Command>.Empty, Seq<Sample>.Empty, Seq<Event>.Empty, Seq<Ack>.Empty);
+
+    public byte[] Encode() {
+        var w = new ByteWriter().U64(Tick).U8(Switch is null ? 0 : 1);
+        if (Switch is { } plan) {
+            w.D(plan);
+        }
+        w.U16(Routes.Count);
+        foreach (var r in Routes) {
+            w.U16(r.Port).D(r.World);
+        }
+        w.U16(Commands.Count);
+        foreach (var c in Commands) {
+            w.U16(c.Seat).U16(c.Bytes.Length).Bytes(c.Bytes);
+        }
+        w.U16(Samples.Count);
+        foreach (var s in Samples) {
+            w.U16(s.Port).D(s.Sender).U64(s.SenderTick).U32(s.Bytes.Length).Bytes(s.Bytes);
+        }
+        w.U16(Events.Count);
+        foreach (var e in Events) {
+            w.U16(e.Port).D(e.Sender).U64(e.Seq).U32(e.Bytes.Length).Bytes(e.Bytes);
+        }
+        w.U16(Acks.Count);
+        foreach (var a in Acks) {
+            w.U16(a.Port).U64(a.Floor);
+        }
+        return w.ToArray();
+    }
+
+    /// <summary>Reads a TickInput, checking its own canonical form (INP01-INP03, INP05, INP10).</summary>
+    public static TickInput Decode(ReadOnlySpan<byte> bytes) {
+        var r = new ByteReader(bytes, "INP01", "TickInput");
+        var tick = r.U64("tick");
+        var flags = r.U8("flags");
+        Require.That(flags <= 1, "INP02", $"TickInput flags are {flags}; only bit 0 (switch) is defined, so clear the others");
+        Digest? sw = flags == 1 ? r.D("switch plan") : null;
+        var routes = new List<Route>();
+        for (int i = 0, n = r.U16("route count"); i < n; i++) {
+            routes.Add(new Route(r.U16("route port"), r.D("route world")));
+        }
+        var commands = new List<Command>();
+        for (int i = 0, n = r.U16("command count"); i < n; i++) {
+            var seat = r.U16("command seat");
+            var len = r.U16("command length");
+            commands.Add(new Command(seat, r.Bytes(len, "command bytes").ToArray()));
+        }
+        var samples = new List<Sample>();
+        for (int i = 0, n = r.U16("sample count"); i < n; i++) {
+            var port = r.U16("sample port");
+            var sender = r.D("sample sender");
+            var st = r.U64("sample sender tick");
+            var len = (int)Math.Min(r.U32("sample length"), int.MaxValue);
+            samples.Add(new Sample(port, sender, st, r.Bytes(len, "sample bytes").ToArray()));
+        }
+        var events = new List<Event>();
+        for (int i = 0, n = r.U16("event count"); i < n; i++) {
+            var port = r.U16("event port");
+            var sender = r.D("event sender");
+            var seq = r.U64("event seq");
+            var len = (int)Math.Min(r.U32("event length"), int.MaxValue);
+            events.Add(new Event(port, sender, seq, r.Bytes(len, "event bytes").ToArray()));
+        }
+        var acks = new List<Ack>();
+        for (int i = 0, n = r.U16("ack count"); i < n; i++) {
+            acks.Add(new Ack(r.U16("ack port"), r.U64("ack floor")));
+        }
+        if (r.Remaining > 0) {
+            throw new Refusal("INP10", $"TickInput has {r.Remaining} bytes after its end; nothing follows the acknowledgements");
+        }
+        Increasing("routes", routes.Select(x => (ulong)x.Port), "port");
+        Increasing("commands", commands.Select(x => (ulong)x.Seat), "seat");
+        Increasing("samples", samples.Select(x => (ulong)x.Port), "port");
+        Increasing("acks", acks.Select(x => (ulong)x.Port), "port");
+        for (var i = 1; i < events.Count; i++) {
+            var ok = events[i].Port > events[i - 1].Port || (events[i].Port == events[i - 1].Port && events[i].Seq > events[i - 1].Seq);
+            Require.That(ok, "INP03", $"events is not sorted or has a duplicate (port, seq) ({events[i].Port}, {events[i].Seq}); the authority must sort and deduplicate before sealing");
+        }
+        foreach (var c in commands) {
+            Require.That(c.Bytes.AsSpan().IndexOfAnyExcept((byte)0) >= 0, "INP05", $"seat {c.Seat}'s command is all zero bytes, which is the absent command; omit it");
+        }
+        return new TickInput(tick, sw, routes.ToArray(), commands.ToArray(), samples.ToArray(), events.ToArray(), acks.ToArray());
+    }
+
+    /// <summary>Recorded bytes are values of their type (INP14): no snorm16 -32768, no bool 2, zero padding.</summary>
+    static void Value(LayoutDescriptor layout, byte[] bytes, string what) {
+        try {
+            Restore.Check(layout, bytes);
+        } catch (Refusal r) when (r.Code == "LAY10") {
+            throw new Refusal("INP14", $"{what} is not a value of its type ({r.Text[..r.Text.IndexOf(';')]}); quantize it to the type (an axis to [-32767, 32767]) before recording it");
+        }
+    }
+
+    static void Increasing(string list, IEnumerable<ulong> keys, string key) {
+        ulong? prev = null;
+        foreach (var k in keys) {
+            Require.That(prev is null || k > prev, "INP03", $"{list} is not sorted or has a duplicate {key} {k}; the authority must sort and deduplicate before sealing");
+            prev = k;
+        }
+    }
+
+    /// <summary>
+    /// Checks the input against the plan tick t runs under and the world block's port state before the tick
+    /// (INP04, INP06-INP09). <paramref name="portState"/> gives (floor or acked, next seq) for a port; null skips those checks.
+    /// </summary>
+    public void Check(Plan plan, Func<int, LayoutDescriptor> seatLayout, Func<ushort, (ulong Floor, ulong NextSeq)>? portState = null) {
+        foreach (var c in Commands) {
+            Require.That(c.Seat < plan.Seats.Count, "INP06", $"a command names port {c.Seat}, which is not a seat port of the plan; record it against the right port");
+            var size = seatLayout(c.Seat).Size;
+            Require.That(c.Bytes.Length == size, "INP04", $"seat {c.Seat} has {c.Bytes.Length} command bytes but its layout is {size}; quantize the command to the seat's type");
+            Value(seatLayout(c.Seat), c.Bytes, $"seat {c.Seat}'s command");
+        }
+        Port PortOf(ushort port, PortKind kind, string what) {
+            var ok = port < plan.Ports.Count && plan.Ports[port].Kind == kind;
+            Require.That(ok, "INP06", $"{what} names port {port}, which is not a {kind} port of the plan; record it against the right port");
+            return plan.Ports[port];
+        }
+        foreach (var s in Samples) {
+            var p = PortOf(s.Port, PortKind.SampledIn, "a sample");
+            Require.That(s.Bytes.Length == p.MaxBytes, "INP07", $"port {s.Port}'s sample has {s.Bytes.Length} bytes but its record is {p.MaxBytes}; record the whole export record");
+        }
+        foreach (var group in Events.GroupBy(e => e.Port)) {
+            var p = PortOf(group.Key, PortKind.EventIn, "an event");
+            var floor = portState?.Invoke(group.Key).Floor;
+            var k = 0;
+            foreach (var e in group) {
+                k++;
+                var ok = (floor is null || e.Seq == floor + (ulong)k) && k <= p.Capacity && e.Bytes.Length <= p.MaxBytes;
+                Require.That(ok, "INP08", $"port {e.Port}'s event seq {e.Seq} does not follow {floor}, or exceeds the capacity {p.Capacity}, or has {e.Bytes.Length} bytes over {p.MaxBytes}; record only the next events, in order");
+            }
+        }
+        foreach (var a in Acks) {
+            PortOf(a.Port, PortKind.EventOut, "an acknowledgement");
+            if (portState?.Invoke(a.Port) is var (acked, next)) {
+                Require.That(a.Floor > acked && a.Floor < next, "INP09", $"port {a.Port}'s acknowledgement {a.Floor} is not above {acked} and below {next}; record only new floors");
+            }
+        }
+        foreach (var rt in Routes) {
+            var ok = rt.Port < plan.Ports.Count && plan.Ports[rt.Port].Kind is PortKind.EventIn or PortKind.EventOut;
+            Require.That(ok, "INP06", $"a route names port {rt.Port}, which is not an event port of the plan; record it against the right port");
+        }
+    }
+}
+
+/// <summary>The chain (spec/input.md §3).</summary>
+public static class Chain {
+    public static Digest Genesis(Digest world, Digest plan) =>
+        Hash.Tagged("puck.chain.genesis.v1", new ByteWriter().D(world).D(plan).ToArray());
+
+    public static Digest Next(Digest previous, Digest world, uint epoch, ulong tick, Digest plan, ReadOnlySpan<byte> input) =>
+        Hash.Tagged("puck.chain.v1", new ByteWriter().D(previous).D(world).U32(epoch).U64(tick).D(plan).U32(input.Length).Bytes(input).ToArray());
+}
+
+/// <summary>The lease's signing input and record (spec/input.md §4). The signature is Ed25519, P3's.</summary>
+public sealed record Lease(Digest World, uint Epoch, Digest Holder, ulong FromTick, Digest Checkpoint, Digest Previous) {
+    public byte[] Body() => new ByteWriter().Bytes(Hash.Tag("puck.lease.v1")).D(World).U32(Epoch).D(Holder).U64(FromTick).D(Checkpoint).D(Previous).ToArray();
+    public byte[] Signed(Digest signer, ReadOnlySpan<byte> signature) {
+        if (signature.Length != 64) {
+            throw new ArgumentException("an Ed25519 signature is 64 bytes");
+        }
+        return new ByteWriter().Bytes(Body()).D(signer).Bytes(signature).ToArray();
+    }
+
+    public static int BodySize => Hash.Tag("puck.lease.v1").Length + 32 + 4 + 32 + 8 + 32 + 32;
+
+    /// <summary>Reads a lease body: the signing input.</summary>
+    public static Lease DecodeBody(ReadOnlySpan<byte> bytes) {
+        var tag = Hash.Tag("puck.lease.v1");
+        Require.That(bytes.Length == BodySize && bytes[..tag.Length].SequenceEqual(tag), "INP01", $"a lease body is {BodySize} bytes starting with its tag, not {bytes.Length}; the record is truncated: fetch it again");
+        var r = new ByteReader(bytes, "INP01", "lease") { Position = tag.Length };
+        return new Lease(r.D("world"), r.U32("epoch"), r.D("holder"), r.U64("from tick"), r.D("checkpoint"), r.D("previous lease"));
+    }
+
+    public static (Lease Lease, Digest Signer, byte[] Signature) Decode(ReadOnlySpan<byte> bytes) {
+        var tag = Hash.Tag("puck.lease.v1");
+        Require.That(bytes.Length == tag.Length + 32 + 4 + 32 + 8 + 32 + 32 + 32 + 64 && bytes[..tag.Length].SequenceEqual(tag), "INP01",
+            $"a lease is {tag.Length + 236} bytes starting with its tag, not {bytes.Length}; the record is truncated: fetch it again");
+        var r = new ByteReader(bytes, "INP01", "lease") { Position = tag.Length };
+        var lease = new Lease(r.D("world"), r.U32("epoch"), r.D("holder"), r.U64("from tick"), r.D("checkpoint"), r.D("previous lease"));
+        return (lease, r.D("signer"), r.Bytes(64, "signature").ToArray());
+    }
+}
+
+/// <summary>A checkpoint (spec/input.md §4): a product.</summary>
+public sealed record Checkpoint(Digest World, uint Epoch, ulong Tick, Digest Chain, Digest Plan, Digest State, Digest Snapshot) {
+    public byte[] Encode() => new ByteWriter().Bytes(Hash.Tag("puck.checkpoint.v1")).D(World).U32(Epoch).U64(Tick).D(Chain).D(Plan).D(State).D(Snapshot).ToArray();
+
+    public static Checkpoint Decode(ReadOnlySpan<byte> bytes) {
+        var tag = Hash.Tag("puck.checkpoint.v1");
+        Require.That(bytes.Length == tag.Length + 32 + 4 + 8 + 32 * 4 && bytes[..tag.Length].SequenceEqual(tag), "INP01",
+            $"a checkpoint is {tag.Length + 172} bytes starting with its tag, not {bytes.Length}; the record is truncated: fetch it again");
+        var r = new ByteReader(bytes, "INP01", "checkpoint") { Position = tag.Length };
+        return new Checkpoint(r.D("world"), r.U32("epoch"), r.U64("tick"), r.D("chain"), r.D("plan"), r.D("state"), r.D("snapshot"));
+    }
+}
+
+/// <summary>A prepare acknowledgement's signing input (spec/input.md §6).</summary>
+public sealed record Prepare(Digest World, uint Epoch, Digest Node, Digest Predecessor, Digest Candidate, uint Status, string Reason) {
+    public const uint Ready = 1, Refused = 2;
+    public byte[] Body() => new ByteWriter().Bytes(Hash.Tag("puck.prepare.v1")).D(World).U32(Epoch).D(Node).D(Predecessor).D(Candidate).U32(Status).Str(Reason).ToArray();
+
+    /// <summary>Reads a prepare body: the signing input.</summary>
+    public static Prepare DecodeBody(ReadOnlySpan<byte> bytes) {
+        var tag = Hash.Tag("puck.prepare.v1");
+        Require.That(bytes.Length > tag.Length && bytes[..tag.Length].SequenceEqual(tag), "INP01", "a prepare body starts with its tag; the record is truncated or not a prepare: fetch it again");
+        var r = new ByteReader(bytes, "INP01", "prepare") { Position = tag.Length };
+        var p = new Prepare(r.D("world"), r.U32("epoch"), r.D("node"), r.D("predecessor"), r.D("candidate"), r.U32("status"), r.Str("reason", "INP01"));
+        r.End("INP10");
+        Require.That(p.Status is Ready or Refused && (p.Status == Ready) == (p.Reason.Length == 0), "INP13", $"prepare status {p.Status} must be 1 (ready, with no reason) or 2 (refused, with a reason); write the prepare as spec/input.md §6 does");
+        return p;
+    }
+}
+
+/// <summary>The per-release report (spec/input.md §6), text; the signature line is P3's.</summary>
+public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Release, Digest Plan, bool Accepted, ulong? Tick, string Reason) {
+    public string SigningInput() {
+        var outcome = Accepted ? $"accepted {Tick}" : $"refused {(Tick is { } t ? t.ToString(CultureInfo.InvariantCulture) : "prepare")} {Reason}";
+        return $"puck-report 1\nworld {World}\nnode {Node}\nepoch {Epoch}\nrelease {Release}\nplan {Plan}\noutcome {outcome}\n";
+    }
+
+    /// <summary>Reads a report (the signing input, then 'signature' and 128 hex digits), giving the report and the signature.</summary>
+    public static (Report Report, byte[] Signature) Decode(string text) {
+        var lines = text.Split('\n');
+        Require.That(lines.Length == 9 && lines[^1] == "", "INP12", $"the report has {lines.Length - 1} lines (and must end with a newline) but a report has 8; write the report as spec/input.md §6 does");
+        string Line(int n, string key) {
+            var l = lines[n];
+            Require.That(l.StartsWith(key + " ", StringComparison.Ordinal), "INP12", $"report line {n + 1} is '{l}' but must be '{key} ...'; write the report as spec/input.md §6 does");
+            return l[(key.Length + 1)..];
+        }
+        Require.That(lines[0] == "puck-report 1", "INP12", $"report line 1 is '{lines[0]}' but must be 'puck-report 1'; write the report as spec/input.md §6 does");
+        var world = Digest.Parse(Line(1, "world"), "INP12", "world");
+        var node = Digest.Parse(Line(2, "node"), "INP12", "node");
+        var epoch = Decimal(Line(3, "epoch"), 4);
+        var release = Digest.Parse(Line(4, "release"), "INP12", "release");
+        var plan = Digest.Parse(Line(5, "plan"), "INP12", "plan");
+        var outcome = Line(6, "outcome");
+        Report report;
+        if (outcome.StartsWith("accepted ", StringComparison.Ordinal)) {
+            report = new Report(world, node, (uint)epoch, release, plan, true, Decimal(outcome[9..], 7), "");
+        } else {
+            Require.That(outcome.StartsWith("refused ", StringComparison.Ordinal), "INP12", $"report line 7 is 'outcome {outcome}' but must be 'outcome accepted <tick>' or 'outcome refused <tick|prepare> <reason>'; write the report as spec/input.md §6 does");
+            var rest = outcome[8..];
+            var space = rest.IndexOf(' ');
+            Require.That(space > 0 && space < rest.Length - 1, "INP12", $"report line 7 is 'outcome {outcome}' but a refusal needs a tick or 'prepare' and a reason; write the report as spec/input.md §6 does");
+            var when = rest[..space];
+            report = new Report(world, node, (uint)epoch, release, plan, false, when == "prepare" ? null : Decimal(when, 7), rest[(space + 1)..]);
+        }
+        var sig = Line(7, "signature");
+        Require.That(sig.Length == 128 && Hex.IsLower(sig), "INP12", "report line 8 is the signature, 128 lowercase hex digits; write the report as spec/input.md §6 does");
+        Require.That(report.SigningInput() + $"signature {sig}\n" == text, "INP12", "report line 1 is not canonical; write the report as spec/input.md §6 does");
+        return (report, Convert.FromHexString(sig));
+    }
+
+    static ulong Decimal(string s, int line) {
+        var ok = s.Length > 0 && s.All(char.IsAsciiDigit) && (s == "0" || s[0] != '0') && ulong.TryParse(s, CultureInfo.InvariantCulture, out _);
+        Require.That(ok, "INP12", $"report line {line} holds '{s}', not a decimal without leading zeros; write the report as spec/input.md §6 does");
+        return ulong.Parse(s, CultureInfo.InvariantCulture);
+    }
+
+    public static string Utf8(byte[] b) => Encoding.UTF8.GetString(b);
+}

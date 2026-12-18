@@ -1,0 +1,8 @@
+meaning: std.input's Stick seat type: x, y snorm16 and buttons u16, 6 bytes
+expect: accept
+sha256: ddbd11f0760b915d4a2ad5f32d43c8aa0691bdabcf4002d8f65d2523bd6b6872
+rule: state
+size: 6
+align: 2
+fields: x@0:snorm16 y@2:snorm16 buttons@4:u16
+default-runs: 0

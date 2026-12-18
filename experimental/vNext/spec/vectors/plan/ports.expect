@@ -1,0 +1,13 @@
+meaning: a zone with a sampled inbound port, an inbound and an outbound event port, and a sampled export
+expect: accept
+sha256: 653f8cbfd330c48ae36a6fe197e707281b619adf545e33a86b14ad31f2f8f667
+kind: world
+os: any
+family: zone
+sim-plan: b003b6eef0a58958f16ba6bd555719945b4d548dd0c694930d05bc166d48ab13
+present-schema: 0ccfd127101f751ae1f1a53e4856975f44936bb441d63233d6d71e4ce28d4f65
+arena-digest: 1dad5aa85526e2ba901ece2b685d0f794094a124e99e856d3743451acc85ab33
+code: 1:4a7e331f[]
+blocks: _world@0+536 shape@576+32
+migrations: 
+cpu-need: 34764

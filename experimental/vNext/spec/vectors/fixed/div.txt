@@ -1,0 +1,26 @@
+# fixed div: `div <type> <raw a> <raw b> = <raw result>`; result = RNE(a·65536 / b), saturated (spec/arithmetic.md §2).
+div fixed 65536 65536 = 65536                 # 1 / 1
+div fixed 65536 131072 = 32768                # 1 / 2 = 0.5
+div fixed 65536 196608 = 21845                # 1 / 3 = 21845.33 → 21845
+div fixed 131072 196608 = 43691               # 2 / 3 = 43690.67 → 43691
+div fixed 1 131072 = 0                        # 1 ulp / 2 = 0.5 ulp: tie, to even 0
+div fixed 3 131072 = 2                        # 1.5 ulp: tie, to even 2
+div fixed 5 131072 = 2                        # 2.5 ulp: tie, to even 2
+div fixed -1 131072 = 0                       # -0.5 ulp: tie, to even 0
+div fixed -3 131072 = -2                      # -1.5 ulp: tie, to even -2
+div fixed 3 -131072 = -2                      # a negative divisor: -1.5 ulp, to even -2
+div fixed -7 131072 = -4                      # -3.5 ulp: tie, to even -4
+div fixed 65536 -65536 = -65536               # 1 / -1
+div fixed -65536 -65536 = 65536
+div fixed 9223372036854775807 1 = 9223372036854775807        # MAX / 1 ulp: quotient 2^79-ish saturates (bare idiv faults)
+div fixed 9223372036854775807 -1 = -9223372036854775807      # MAX / -1 ulp: saturates at -MAX
+div fixed -9223372036854775807 -1 = 9223372036854775807      # -MAX / -1 ulp: saturates at MAX, no MIN/-1 fault
+div fixed -9223372036854775807 1 = -9223372036854775807
+div fixed 9223372036854775807 65536 = 9223372036854775807    # MAX / 1 = MAX
+div fixed 9223372036854775807 131072 = 4611686018427387904   # MAX / 2 = 4611686018427387903.5: tie, to even ...904
+div fixed 1 9223372036854775807 = 0                          # tiny over huge
+div fixed 0 65536 = 0
+div fixed32 65536 196608 = 21845
+div fixed32 2147483647 1 = 2147483647         # fixed32 saturates too
+div fixed32 -2147483647 1 = -2147483647
+div fixed32 1 131072 = 0

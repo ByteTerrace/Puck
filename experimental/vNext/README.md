@@ -3,6 +3,29 @@
 The next Puck, rewritten from the ground up. The rest of the repository is the old Puck: read it for knowledge, never
 build or port it from here.
 
-- `design/choice.md`: the core as chosen, each decision with its source.
-- `design/claude/`, `design/codex/`, `design/agy/`: the three independent designs of the core it drew on, each with
-  the attack another model made on it (`attack.md`) and the probes both ran (`probes/`, each with its results).
+- `design/choice.md`: the core as chosen, each decision with its source. `design/claude/`, `design/codex/`,
+  `design/agy/`: the three designs it drew on, each with its attack and probes. `design/syntax/`: the syntax test
+  (form A chosen).
+- `spec/`: the normative interfaces the slice's pieces build to, byte-exact where bytes cross a boundary, with golden
+  vectors in `spec/vectors/`. Start at `spec/README.md`, which traces every decision of `choice.md` to its section.
+- `bootstrap/`: the C# bootstrap libraries and tools. `Formats` reads and writes every format of the spec and holds the
+  fixed-point reference evaluator; `Pir` is PIR (records, text form, verifier, a reference interpreter) with the slice's
+  tick and shaders as fixtures; `Laws` is the law runner.
+- `src/` (code in the language) and `worlds/` come later, from the pieces.
+
+## Build and laws
+
+vNext has its own build: `Directory.Build.props` and `.targets` here import nothing from the repository root (with
+`Directory.Build.rsp`, `.editorconfig`, `nuget.config` and `global.json` they stop every upward search), target
+`net11.0`, treat warnings as errors, build deterministically, and take **no NuGet packages at all**: the targets refuse
+any package reference, any project reference and any source file outside `experimental/vNext`.
+
+```
+dotnet build experimental/vNext/vNext.slnx -c Release
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release              # every law; name filters may follow
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --list
+dotnet run --project experimental/vNext/bootstrap/Laws -c Release -- --write-vectors   # rewrite the generated vectors
+```
+
+The runner prints one line per law and exits non-zero when any fails. `global.json` here applies when the current
+directory is inside `experimental/vNext`; from the repository root the root's `global.json` picks the same SDK.

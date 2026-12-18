@@ -1,0 +1,5 @@
+meaning: a refusal at prepare with its reason (signing input)
+expect: accept
+sha256: c56b81450efc7f169dfccb65f9c6669f8b1f80e3c6af474ed66450d3d413753f
+status: 2
+reason: pipeline draw on RADV reports Scratch Memory Size = 1024

@@ -1,0 +1,105 @@
+# Channel
+
+The channel's interface (choice 15): HTTP/1.1 over plain sockets, with integrity from hashes and signatures, never from
+the transport. It realises choice 15's endpoints with HTTP's own standard mechanisms wherever one fits (the owner's
+14:36 ruling: reuse before inventing): conditional requests (RFC 9110 §13) for compare-and-swap and for the long-poll,
+`Prefer: wait` (RFC 7240 §4.3) for the long-poll's duration, byte ranges (RFC 9110 §14) for partial fetches, and
+`immutable` (RFC 8246) for objects. Messages follow RFC 9112. The server is P3's C# bootstrap tool, on developer
+machines, never on players; the node serves its own store once the language holds. The message reader and writer the
+vectors use are `bootstrap/Formats/Http.cs`.
+
+## 1. Messages
+
+- `HTTP/1.1` only. Every request carries `Host`. A request with a body carries `Content-Length`; `Transfer-Encoding` is
+  refused with 501. Every response carries `Content-Length` (never chunked). Header names are case-insensitive; the
+  vectors write them as below. Connections are persistent (`keep-alive`).
+- The header block is at most 8 KiB (431 otherwise). Paths use lowercase hex for hashes; anything else is 404.
+- A wrong method gets 405 with `Allow`. Bodies of texts (manifests, certificates, reports, build associations) are
+  `Content-Type: text/plain; charset=us-ascii`; objects are `application/octet-stream`.
+
+## 2. The head: `GET /c/<channel>/head`
+
+| Request | Response |
+|---|---|
+| plain | `200` with the head manifest and `ETag: "<manifest name>"`; `404` when the channel has none |
+| `If-None-Match: "<name>"` and `Prefer: wait=25` (the long-poll) | the server holds the request until the head's name differs, then `200` with the new head; after the wait (at most 25 s, and `Preference-Applied: wait=25`), `304 Not Modified` with `ETag: "<name>"` |
+
+Choice 15's `?after=<sequence>` long-poll is this conditional GET: the client names the head it has by its ETag. The
+client verifies every head it is given (`spec/release.md` §3); the server is not trusted.
+
+## 3. Publishing a head: `PUT /c/<channel>/head`
+
+Compare-and-swap (choice 15's `POST … with compare-and-swap on parent and sequence`), as HTTP's conditional PUT:
+
+| Request | Response |
+|---|---|
+| the manifest, with `If-Match: "<parent's name>"` | `200` with `ETag: "<new name>"` when the head is that parent; `412 Precondition Failed` (with the current head's `ETag`) when another publisher got there first: recompose on the new head and retry |
+| the first manifest of a channel, with `If-None-Match: *` | `200` if the channel has no head, else `412` |
+| a manifest that is not the parent's successor, does not parse, or whose certificate or signature fails | `422` with the refusal's text (`spec/release.md`) |
+| a manifest whose closure names objects the server lacks | `409` with the missing hashes, one per line: push them, then retry |
+
+## 4. Objects: `/o/<hash>`
+
+| Request | Response |
+|---|---|
+| `GET` | `200` with the bytes, `ETag: "<hash>"`, `Cache-Control: public, max-age=31536000, immutable`; `404` if absent |
+| `GET` with `Range: bytes=<first>-<last>` | `206` with `Content-Range: bytes <first>-<last>/<length>`; `416` when unsatisfiable |
+| `HEAD` | `200` with `Content-Length` and no body; `404` |
+| `PUT` with the bytes | the server hashes them: `201` stored, `200` already present, `422` when they do not hash to `<hash>`, `413` over its limit |
+
+A client streams an object into its store while hashing it and keeps it only if the hash equals the name
+(`spec/abi.md` §5, `fetch`).
+
+## 5. Build associations: `/d/<build_key>`
+
+`GET` returns `200` with a signed **build association** (`404` if none); `PUT` with `If-None-Match: *` publishes one
+(`412` if one exists: associations are immutable). A machine that finds one fetches the outputs and does not compile:
+
+```
+puck-build 1
+channel <name>                    the channel whose signers may vouch for it
+key <build_key>
+image <hash> <size>
+interface <hash> <size>
+shader <hash> <size>              zero or more, sorted by hash
+signer <hash>                     a certificate (spec/release.md §2)
+signature <128 hex>               Ed25519 by its key over every byte above this line
+```
+
+A node accepts an association only from a certificate its root allows for the association's channel (`REL11`–`REL13`),
+for the build_key it computed itself from trusted inputs (`spec/plan.md` §1), so a forged one cannot substitute outputs (the attack on C 4).
+
+## 6. Reports: `/r/<channel>`
+
+`POST` with one report (`spec/input.md` §6) gives `201` and the report's number, assigned in arrival order from 1, in
+`Location: /r/<channel>/<n>`; `GET /r/<channel>/<n>` gives that one report. `GET /r/<channel>?after=<n>` gives `200` with every report numbered after `n`, each as a
+line `report <number> <length>` and then `<length>` bytes of report; with `Prefer: wait=25` and none newer, the server
+holds the request and gives `204` after the wait. A joiner reads the reports to find the plan its world accepted.
+
+## 7. Open
+
+- **The input relay.** A world's `TickInput` stream from its authority to replicas, prepare acknowledgements, and event
+  deliveries between authorities need a transport. The candidate is the same subset: `GET /w/<world>/input` long-polled
+  by ETag on the authority's node, `POST` for deliveries. The test that settles it: the four-machine M2 run, ten thousand
+  ticks with a mid-run update, its stall and catch-up times logged.
+- **TLS** before any channel leaves the LAN (choice 15): integrity does not depend on it, confidentiality does.
+
+## Refusals
+
+The server's refusals are HTTP statuses with the texts above; the message reader's own:
+
+| Code | Text |
+|---|---|
+| `CHN01` | `the message ends inside its {part}; read until the blank line and then Content-Length bytes` |
+| `CHN02` | `'{line}' is not an HTTP/1.1 {kind} line; write '{expected}'` |
+| `CHN03` | `header line '{line}' is not 'Name: value'; write one header per line` |
+| `CHN04` | `the message has a body but no Content-Length, or Transfer-Encoding: the channel takes neither chunked bodies nor bodies without a length` |
+| `CHN05` | `{target} is not a channel path (/c/<channel>/head, /o/<hash>, /d/<build_key>, /r/<channel>, /r/<channel>/<n>); fix the path` |
+| `CHN06` | `{method} is not allowed on {target}; use {allow}` |
+| `CHN07` | `the header block is over 8 KiB; send fewer or shorter headers` |
+
+## Vectors
+
+`spec/vectors/channel/*.hex` (hex, because HTTP lines end in CRLF): each endpoint's request and response, the long-poll
+and its `304`, a range and its `206`, the compare-and-swap's `200` and `412`, a build association fetch, a report post and
+a report read; refusals for `CHN01`–`CHN07`. The build association's text is `spec/vectors/release/build.txt`.

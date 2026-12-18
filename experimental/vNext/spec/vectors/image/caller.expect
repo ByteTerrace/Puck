@@ -1,0 +1,11 @@
+meaning: imports answer's export 0 into slot 0 and returns its result + 1000 (call [rip+slot]; add eax, [rip+const])
+expect: accept
+sha256: 6085c691bcb95f572ac0090d4398f749a2bbd0b7bdbe48060d588d5d63d6c65f
+interface: 300b3ede5b4b2e246aecf9241d983b3854329c29d514b18625b7aa8a7c885307
+text-size: 18
+const-rva: 4096
+binding-rva: 8192
+extent: 12288
+imports: 22b452ba#0
+exports: #0@0+18
+unwind: 0-18:4104

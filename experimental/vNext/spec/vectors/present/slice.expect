@@ -1,0 +1,7 @@
+meaning: a slot of the slice's 16-byte present block (shape.pos): publication 7, tick 2, the slice's present schema, previous half valid; latest would be (7 << 2) | slot
+expect: accept
+sha256: f245df42c033f02d9d39367e19161197b0fb13f089c01f854ead6dae94f9d53d
+in.present-size: 16
+publication: 7
+tick: 2
+flags: 1

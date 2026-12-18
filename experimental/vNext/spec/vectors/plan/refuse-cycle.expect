@@ -1,0 +1,3 @@
+meaning: code entries 0 and 1 import each other
+defect: a two-entry import cycle
+expect: refuse PLN06

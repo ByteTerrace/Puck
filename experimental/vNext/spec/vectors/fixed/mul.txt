@@ -1,0 +1,28 @@
+# fixed mul: `mul <type> <raw a> <raw b> = <raw result>` (spec/arithmetic.md §2). Raw values are signed decimal
+# integers; value = raw / 65536. Every result is RNE(a·b / 65536), then saturated to ±(2^k - 1).
+mul fixed 65536 65536 = 65536                 # 1 × 1 = 1
+mul fixed 98304 65536 = 98304                 # 1.5 × 1 = 1.5
+mul fixed 32768 1 = 0                         # 0.5 × 1 ulp = 0.5 ulp: a tie, to even 0 (half-up would give 1)
+mul fixed 98304 1 = 2                         # 1.5 × 1 ulp = 1.5 ulp: a tie, to even 2
+mul fixed 163840 1 = 2                        # 2.5 ulp: tie, to even 2
+mul fixed -32768 1 = 0                        # -0.5 ulp: tie, to even 0
+mul fixed -98304 1 = -2                       # -1.5 ulp: tie, to even -2 (the attack on X 6's -3.5 case, scaled)
+mul fixed -163840 1 = -2                      # -2.5 ulp: tie, to even -2
+mul fixed -229376 1 = -4                      # -3.5 ulp: tie, to even -4
+mul fixed 32769 1 = 1                         # just above a tie rounds up
+mul fixed 32767 1 = 0                         # just below a tie rounds down
+mul fixed -32769 1 = -1
+mul fixed 58982 58982 = 53083                 # 0.9 × 0.9 (raw 58982 each): 3478876324 / 65536 = 53083.44 → 53083
+mul fixed 262 65534 = 262                     # 0.004 × 0.99997: 17169908 / 65536 = 261.99 → 262
+mul fixed 1099511627776 1099511627776 = 9223372036854775807   # 2^24 × 2^24 = 2^48 saturates (wrapping would give 0)
+mul fixed -1099511627776 1099511627776 = -9223372036854775807 # saturates at the symmetric minimum
+mul fixed 9223372036854775807 65536 = 9223372036854775807     # MAX × 1 = MAX
+mul fixed 9223372036854775807 -65536 = -9223372036854775807   # MAX × -1 = -MAX, in range
+mul fixed 9223372036854775807 9223372036854775807 = 9223372036854775807
+mul fixed 0 9223372036854775807 = 0
+mul fixed32 65536 65536 = 65536
+mul fixed32 32768 1 = 0                       # fixed32 ties to even as well
+mul fixed32 98304 1 = 2
+mul fixed32 16777216 16777216 = 2147483647    # 256 × 256 = 65536 saturates fixed32 at 2^31 - 1
+mul fixed32 -16777216 16777216 = -2147483647
+mul fixed32 2147483647 -65536 = -2147483647

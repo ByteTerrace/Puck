@@ -1,0 +1,3 @@
+meaning: caller's import of kind 3
+defect: the u32 at 192 (import 0's kind) is 3
+expect: refuse PKM07

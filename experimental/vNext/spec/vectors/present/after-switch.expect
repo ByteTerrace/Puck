@@ -1,0 +1,7 @@
+meaning: the first slot after a switch that changed the schema: flags 0, so the frame draws the current half alone
+expect: accept
+sha256: 165959bbad6eb0fb06d07cb865e5fc4b0bbabb1f77ee1b397b864a19f16bf958
+in.present-size: 16
+publication: 7
+tick: 2
+flags: 0

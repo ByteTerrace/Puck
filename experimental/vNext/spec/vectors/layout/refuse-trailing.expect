@@ -1,0 +1,3 @@
+meaning: slice-shape with one byte after its end
+defect: one zero byte appended
+expect: refuse LAY99

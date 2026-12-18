@@ -1,0 +1,3 @@
+meaning: events out of seq order
+defect: seq 5 before seq 4
+expect: refuse INP03

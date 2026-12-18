@@ -1,0 +1,53 @@
+# Golden vectors
+
+Every format and rule in `spec/` has vectors here, positive and refusal, and every vector is checked by a law in
+`bootstrap/Laws` (`dotnet run --project experimental/vNext/bootstrap/Laws`). P1, P2 and P3 check their own
+implementations against these same files.
+
+## Two kinds
+
+**Byte vectors** (`<format>/<case>.hex` or `<case>.txt`, beside `<case>.expect`) hold one instance of a format:
+
+- `.hex`: the exact bytes as pairs of hex digits separated by any whitespace; `#` starts a comment that runs to the end
+  of the line. Comments annotate fields; they are not bytes.
+- `.txt`: the exact bytes of a text format (a manifest, PIR text), LF line endings, nothing added.
+- `.expect`: lines of `key: value`. Every file has `meaning:` (what the case shows) and `expect:` (`accept`, or
+  `refuse <CODE>`). An accepted case may add derived values its law checks (`sha256:` of the exact bytes, decoded
+  fields, a state hash); a refused case may add `at:` (the field the reader stops at).
+
+Positive byte vectors are written by the writers in `bootstrap/Formats` from the models in
+`bootstrap/Laws/Vectors.cs` (`dotnet run --project experimental/vNext/bootstrap/Laws -- --write-vectors`); their laws
+check that the committed bytes equal the writer's, that the reader accepts them, and that reading then writing gives
+the same bytes. Refusal vectors are made by hand from a positive one, one defect each, and their laws check that the
+reader refuses with the stated code.
+
+**Table vectors** (`<rule>/<case>.txt`) hold many cases of one rule, one per line: `op operands = result` or
+`op operands = refuse CODE`, with `#` comments. The law for the file runs every line. The grammar of each table is given
+at the top of the file.
+
+## Index
+
+| Directory | Kind | Spec | Laws |
+|---|---|---|---|
+| `fixed/` | table | `arithmetic.md` | `fixed/<file>`, `fixed/rational-agrees`, `fixed/shortest-round-trips` |
+| `abi/` | table | `abi.md` | `abi/locate`, `abi/signatures`, `abi/host` |
+| `layout/` | bytes | `layout.md` §4 | `layout/<case>` |
+| `restore/` | bytes | `layout.md` §8 | `restore/<case>` |
+| `present/` | bytes | `layout.md` §10 | `present/<case>` |
+| `state/` | bytes | `layout.md` §9, `plan.md` §3 | `state/<case>` |
+| `image/` | bytes | `image.md` | `image/<case>`, and `image/run-*`, which map the fixture images and call them |
+| `plan/` | bytes | `plan.md` | `plan/<case>`, `plan/edits`, `plan/migrate-runs`, `plan/shrink-refuses` |
+| `source/` | table | `plan.md` §1 | `source/keys` |
+| `frame/` | bytes | `frame.md` §4 | `frame/<case>` |
+| `budget` | (laws) | `budget.md` §3 | `budget/need` |
+| `input/` | bytes | `input.md` §2, §5 | `input/<case>` |
+| `chain/` | generated table | `input.md` §3 | `chain/slice-trace` (600 ticks across a switch), `chain/plan-in-chain` |
+| `lease/`, `checkpoint/`, `prepare/` | bytes | `input.md` §4, §6 | `<dir>/<case>` |
+| `report/` | text | `input.md` §6 | `report/<case>` |
+| `release/` | text | `release.md`, `channel.md` §5 | `release/<case>`, `release/accept`, `release/selector` |
+| `channel/` | bytes (CRLF) | `channel.md` | `channel/<case>` |
+
+Signed texts (manifests, certificates, build associations, reports) and signing inputs (leases, prepares) carry
+placeholder signatures of zeros: Ed25519 is P3's, whose laws sign these exact inputs and verify them.
+
+`bootstrap/Pir/fixtures` holds PIR text (`pir.md` §7): laws `pir/<fixture>`, `pir/refuse-<fixture>`, `pir/tick-runs`.

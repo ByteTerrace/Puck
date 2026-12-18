@@ -1,0 +1,4 @@
+# tick 2: x = -32767, y = 16384, buttons = 1
+# 29 bytes; the comment after each line is the offset of its first byte
+02 00 00 00 00 00 00 00 00 00 00 01 00 00 00 06 # 0000
+00 01 80 00 40 01 00 00 00 00 00 00 00          # 0010

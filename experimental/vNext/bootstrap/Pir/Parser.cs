@@ -1,0 +1,544 @@
+using System.Globalization;
+using Puck.Formats;
+
+namespace Puck.Pir;
+
+/// <summary>Reads PIR text (spec/pir.md §3) into records. Comments run from <c>#</c> to the end of the line.</summary>
+public sealed class Parser {
+    enum T { Word, Value, Func, Number, Punct, End }
+
+    readonly record struct Token(T Kind, string Text, int Line, int Column);
+
+    readonly List<Token> tokens = [];
+    int at;
+    // The values in scope, innermost region last; a use must find its name here (PIR03).
+    readonly List<Dictionary<string, Value>> scopes = [];
+    readonly HashSet<string> defined = new(StringComparer.Ordinal);
+    readonly Dictionary<string, PushBlock> pushBlocks = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (Seq<PType> Params, Seq<PType> Results)> signatures = new(StringComparer.Ordinal);
+    string? currentPush;
+
+    Parser(string text) => Lex(text);
+
+    public static Module Parse(string text) => new Parser(text).Module();
+
+    void Lex(string s) {
+        int line = 1, col = 1, i = 0;
+        while (i < s.Length) {
+            var c = s[i];
+            if (c == '\n') { line++; col = 1; i++; continue; }
+            if (c is ' ' or '\t' or '\r') { i++; col++; continue; }
+            if (c == '#') { while (i < s.Length && s[i] != '\n') { i++; } continue; }
+            var start = i;
+            var startCol = col;
+            T kind;
+            if (c is '%' or '@') {
+                i++;
+                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] is '_' or '.')) { i++; }
+                kind = c == '%' ? T.Value : T.Func;
+            } else if (char.IsAsciiDigit(c) || (c == '-' && i + 1 < s.Length && (char.IsAsciiDigit(s[i + 1]) || s[i + 1] == 'i'))) {
+                i++;
+                if (c == '-' && s[i] == 'i') {
+                    while (i < s.Length && char.IsAsciiLetter(s[i])) { i++; }
+                } else {
+                    while (i < s.Length && (char.IsAsciiDigit(s[i]) || s[i] == '.' || s[i] is 'e' or 'E' || ((s[i] is '+' or '-') && s[i - 1] is 'e' or 'E'))) { i++; }
+                }
+                kind = T.Number;
+            } else if (char.IsAsciiLetter(c) || c == '_') {
+                while (i < s.Length && (char.IsAsciiLetterOrDigit(s[i]) || s[i] == '_')) { i++; }
+                kind = T.Word;
+            } else if (c == '-' && i + 1 < s.Length && s[i + 1] == '>') {
+                i += 2;
+                kind = T.Punct;
+            } else if ("(){}<>,:=+.".Contains(c)) {
+                i++;
+                kind = T.Punct;
+            } else {
+                throw Bad(line, col, "a token", c.ToString());
+            }
+            tokens.Add(new Token(kind, s[start..i], line, startCol));
+            col += i - start;
+        }
+        tokens.Add(new Token(T.End, "end of text", line, col));
+    }
+
+    static Refusal Bad(int line, int col, string expected, string found) =>
+        new("PIR01", $"line {line}, column {col}: expected {expected} but found '{found}'; write it as spec/pir.md §3 shows");
+
+    Token Peek => tokens[at];
+    Refusal Expected(string what) => Bad(Peek.Line, Peek.Column, what, Peek.Text);
+
+    Token Take(T kind, string what) {
+        if (Peek.Kind != kind) {
+            throw Expected(what);
+        }
+        return tokens[at++];
+    }
+
+    void Expect(string text) {
+        if (Peek.Text != text || Peek.Kind is T.Value or T.Func or T.Number) {
+            throw Expected($"'{text}'");
+        }
+        at++;
+    }
+
+    bool Accept(string text) {
+        if (Peek.Text == text && Peek.Kind is T.Word or T.Punct) {
+            at++;
+            return true;
+        }
+        return false;
+    }
+
+    int Int(string what) {
+        var t = Take(T.Number, what);
+        if (!int.TryParse(t.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)) {
+            throw Bad(t.Line, t.Column, what, t.Text);
+        }
+        return n;
+    }
+
+    Module Module() {
+        Expect("module");
+        var name = Take(T.Word, "the module's name").Text;
+        var pushes = new List<PushBlock>();
+        var functions = new List<Function>();
+        // Signatures first, so a call may name a function defined later.
+        var save = at;
+        while (Peek.Kind != T.End) {
+            if (Peek.Text == "fn") {
+                at++;
+                var fname = Take(T.Func, "a function name, @name").Text[1..];
+                Expect("(");
+                var ps = new List<PType>();
+                while (!Accept(")")) {
+                    if (ps.Count > 0) { Expect(","); }
+                    Take(T.Value, "a parameter, %name");
+                    Expect(":");
+                    ps.Add(Type());
+                    SkipBinding();
+                }
+                Expect("->");
+                var rs = ResultTypes(out _);
+                signatures.TryAdd(fname, (ps.ToArray(), rs.ToArray()));
+            }
+            at++;
+        }
+        at = save;
+        while (Peek.Kind != T.End) {
+            if (Peek.Text == "push") {
+                var p = Push();
+                pushBlocks[p.Name] = p;
+                pushes.Add(p);
+            } else if (Peek.Text == "fn") {
+                functions.Add(Function());
+            } else {
+                throw Expected("'push' or 'fn'");
+            }
+        }
+        return new Module(name, pushes.ToArray(), functions.ToArray());
+    }
+
+    void SkipBinding() {
+        if (Peek.Kind == T.Func) {
+            at++;
+            if (Accept("(")) {
+                Int("a location");
+                Expect(")");
+            }
+        }
+    }
+
+    Binding? Binding() {
+        if (Peek.Kind != T.Func) {
+            return null;
+        }
+        var name = tokens[at++].Text[1..];
+        if (Accept("(")) {
+            var n = Int("a location number");
+            Expect(")");
+            return new Binding(name, n);
+        }
+        return new Binding(name);
+    }
+
+    List<PType> ResultTypes(out List<Binding?> bindings) {
+        Expect("(");
+        var rs = new List<PType>();
+        bindings = [];
+        while (!Accept(")")) {
+            if (rs.Count > 0) { Expect(","); }
+            rs.Add(Type());
+            bindings.Add(Binding());
+        }
+        return rs;
+    }
+
+    PType Type() {
+        var t = Take(T.Word, "a type");
+        if (t.Text is "vec2" or "vec3" or "vec4") {
+            Expect("<");
+            var e = Take(T.Word, "a scalar type");
+            Expect(">");
+            return PType.Vec(Scalar(e), t.Text[3] - '0');
+        }
+        return PType.Of(Scalar(t));
+    }
+
+    static Kind Scalar(Token t) => Enum.TryParse<Kind>(t.Text, ignoreCase: true, out var k) && PType.Name(k) == t.Text
+        ? k : throw Bad(t.Line, t.Column, "a type (bool, i8..u64, fixed, fixed32, snorm16, f16, f32, ptr, vecN<...>)", t.Text);
+
+    PushBlock Push() {
+        Expect("push");
+        var name = Take(T.Word, "the push block's name").Text;
+        Expect("size");
+        var size = Int("the push block's size");
+        Expect("{");
+        var members = new List<PushMember>();
+        while (!Accept("}")) {
+            var off = Int("a member's offset");
+            var m = Take(T.Word, "a member's name").Text;
+            Expect(":");
+            members.Add(new PushMember(off, m, Type()));
+        }
+        return new PushBlock(name, size, members.ToArray());
+    }
+
+    Function Function() {
+        Expect("fn");
+        var name = Take(T.Func, "a function name, @name").Text[1..];
+        defined.Clear();
+        scopes.Clear();
+        scopes.Add([]);
+        Expect("(");
+        var ps = new List<Value>();
+        var pb = new List<Binding?>();
+        while (!Accept(")")) {
+            if (ps.Count > 0) { Expect(","); }
+            var v = Take(T.Value, "a parameter, %name");
+            Expect(":");
+            var value = Define(v, Type());
+            ps.Add(value);
+            pb.Add(Binding());
+        }
+        Expect("->");
+        var rs = ResultTypes(out var rb);
+        Expect("effect");
+        var et = Take(T.Word, "an effect (pure, sim, present, gpu, node)");
+        var effect = Enum.TryParse<Effect>(et.Text, true, out var e) && e.ToString().ToLowerInvariant() == et.Text ? e : throw Bad(et.Line, et.Column, "an effect (pure, sim, present, gpu, node)", et.Text);
+        var stage = Stage.None;
+        var local = new List<int>();
+        if (Accept("stage")) {
+            var st = Take(T.Word, "a stage (vertex, fragment, compute)");
+            stage = st.Text switch { "vertex" => Stage.Vertex, "fragment" => Stage.Fragment, "compute" => Stage.Compute, _ => throw Bad(st.Line, st.Column, "a stage (vertex, fragment, compute)", st.Text) };
+            if (stage == Stage.Compute) {
+                Expect("local");
+                Expect("(");
+                local.Add(Int("a workgroup size"));
+                Expect(",");
+                local.Add(Int("a workgroup size"));
+                Expect(",");
+                local.Add(Int("a workgroup size"));
+                Expect(")");
+            }
+        }
+        string? push = null;
+        if (Accept("push")) {
+            push = Take(T.Word, "a push block's name").Text;
+        }
+        currentPush = push;
+        Expect("{");
+        var body = Body();
+        return new Function(name, pb.ToArray(), rs.ToArray(), rb.ToArray(), effect, stage, push, new Region(ps.ToArray(), body), local.ToArray());
+    }
+
+    Value Define(Token t, PType type) {
+        var name = t.Text[1..];
+        if (!defined.Add(name)) {
+            throw new Refusal("PIR02", $"line {t.Line}: %{name} is defined twice; SSA values are defined once per function, so rename one");
+        }
+        var v = new Value(name, type);
+        scopes[^1][name] = v;
+        return v;
+    }
+
+    Value Use(string what = "a value, %name") {
+        var t = Take(T.Value, what);
+        var name = t.Text[1..];
+        for (var i = scopes.Count - 1; i >= 0; i--) {
+            if (scopes[i].TryGetValue(name, out var v)) {
+                return v;
+            }
+        }
+        throw new Refusal("PIR03", $"line {t.Line}: %{name} is used where no definition reaches it (undefined, defined later, or inside another region); define it before this use in this region or an enclosing one");
+    }
+
+    /// <summary>A region's instructions up to and including '}'.</summary>
+    Seq<Instr> Body() {
+        var body = new List<Instr>();
+        while (!Accept("}")) {
+            body.Add(Instr());
+        }
+        return body.ToArray();
+    }
+
+    Seq<Instr> Region(IEnumerable<(Token Name, PType Type)> parameters, out Seq<Value> values) {
+        scopes.Add([]);
+        values = parameters.Select(p => Define(p.Name, p.Type)).ToArray();
+        Expect("{");
+        var body = Body();
+        scopes.RemoveAt(scopes.Count - 1);
+        return body;
+    }
+
+    Instr Instr() {
+        var results = new List<Token>();
+        if (Peek.Kind == T.Value) {
+            results.Add(tokens[at++]);
+            while (Accept(",")) {
+                results.Add(Take(T.Value, "a result, %name"));
+            }
+            Expect("=");
+        }
+        var op = Take(T.Word, "an operation");
+        var r = results.Count > 0 ? results[0] : default;
+        Value One(PType type) {
+            if (results.Count != 1) {
+                throw Bad(op.Line, op.Column, $"one result for '{op.Text}'", $"{results.Count} results");
+            }
+            return Define(r, type);
+        }
+        void None() {
+            if (results.Count != 0) {
+                throw Bad(op.Line, op.Column, $"no result for '{op.Text}'", $"{results.Count} results");
+            }
+        }
+        switch (op.Text) {
+            case "const": {
+                var type = Type();
+                var lanes = new List<ulong>();
+                if (type.IsVector) {
+                    Expect("(");
+                    for (var i = 0; i < type.Lanes; i++) {
+                        if (i > 0) { Expect(","); }
+                        lanes.Add(Literal(type.Element));
+                    }
+                    Expect(")");
+                } else {
+                    lanes.Add(Literal(type));
+                }
+                return new Const(One(type), lanes.ToArray());
+            }
+            case "add" or "sub" or "mul" or "div" or "rem" or "min" or "max" or "and" or "or" or "xor" or "shl" or "shr": {
+                var mode = Mode.Proved;
+                if (Accept(".")) {
+                    var m = Take(T.Word, "'wrap' or 'sat'");
+                    mode = m.Text switch { "wrap" => Mode.Wrap, "sat" => Mode.Sat, _ => throw Bad(m.Line, m.Column, "'wrap' or 'sat'", m.Text) };
+                }
+                var a = Use();
+                Expect(",");
+                var b = Use();
+                return new Binary(One(Types.Broadcast(a.Type, b.Type)), Enum.Parse<Arith>(op.Text, true), mode, a, b);
+            }
+            case "neg" or "abs" or "not": {
+                var a = Use();
+                return new Unary(One(a.Type), Enum.Parse<UnaryOp>(op.Text, true), a);
+            }
+            case "eq" or "ne" or "lt" or "le" or "gt" or "ge": {
+                var a = Use();
+                Expect(",");
+                var b = Use();
+                return new Compare(One(PType.Bool), Enum.Parse<Cmp>(op.Text, true), a, b);
+            }
+            case "select": {
+                var c = Use();
+                Expect(",");
+                var a = Use();
+                Expect(",");
+                var b = Use();
+                return new Select(One(a.Type), c, a, b);
+            }
+            case "clamp": {
+                var x = Use();
+                Expect(",");
+                var lo = Use();
+                Expect(",");
+                var hi = Use();
+                return new Clamp(One(x.Type), x, lo, hi);
+            }
+            case "convert" or "round" or "floor" or "narrow" or "wrap": {
+                var type = Type();
+                Expect(",");
+                var a = Use();
+                return new Conversion(One(type), Enum.Parse<ConvertOp>(op.Text, true), a);
+            }
+            case "vec": {
+                var type = Type();
+                var parts = new List<Value>();
+                while (Accept(",")) {
+                    parts.Add(Use());
+                }
+                return new Construct(One(type), parts.ToArray());
+            }
+            case "extract": {
+                var v = Use();
+                Expect(",");
+                var lane = Int("a lane");
+                return new Extract(One(v.Type.Element), v, lane);
+            }
+            case "insert": {
+                var v = Use();
+                Expect(",");
+                var lane = Int("a lane");
+                Expect(",");
+                var x = Use();
+                return new Insert(One(v.Type), v, lane, x);
+            }
+            case "load": {
+                var type = Type();
+                Expect(",");
+                var a = Use();
+                Expect("+");
+                return new Load(One(type), a, Int("a byte offset"));
+            }
+            case "store": {
+                None();
+                var v = Use();
+                Expect(",");
+                var a = Use();
+                Expect("+");
+                return new Store(v, a, Int("a byte offset"));
+            }
+            case "offset": {
+                var a = Use();
+                Expect("+");
+                return new Offset(One(PType.Ptr), a, Int("a byte offset"));
+            }
+            case "push": {
+                var block = Take(T.Word, "a push block's name").Text;
+                Expect(".");
+                var member = Take(T.Word, "a push member's name").Text;
+                Expect(":");
+                return new PushLoad(One(Type()), block, member);
+            }
+            case "call": {
+                var callee = Take(T.Func, "a function, @name");
+                var name = callee.Text[1..];
+                Expect("(");
+                var args = new List<Value>();
+                while (!Accept(")")) {
+                    if (args.Count > 0) { Expect(","); }
+                    args.Add(Use());
+                }
+                var types = new List<PType>();
+                if (Accept("->")) {
+                    types = ResultTypes(out _);
+                }
+                if (types.Count != results.Count) {
+                    throw Bad(callee.Line, callee.Column, $"{results.Count} result types after the call", $"{types.Count}");
+                }
+                return new Call(results.Select((t, i) => Define(t, types[i])).ToArray(), name, args.ToArray());
+            }
+            case "if": {
+                var c = Use();
+                var types = Peek.Text == "->" ? Arrow() : [];
+                var then = Region([], out _);
+                Seq<Instr>? els = null;
+                if (Accept("else")) {
+                    els = Region([], out _);
+                }
+                if (types.Count != results.Count) {
+                    throw Bad(op.Line, op.Column, $"{results.Count} result types after the if", $"{types.Count}");
+                }
+                var defs = results.Select((t, i) => Define(t, types[i])).ToArray();
+                return new If(defs, c, new Region(Seq<Value>.Empty, then), els is null ? null : new Region(Seq<Value>.Empty, els));
+            }
+            case "loop": {
+                Token? index = null;
+                if (Peek.Kind == T.Value) {
+                    index = tokens[at++];
+                }
+                Expect("bound");
+                var boundTok = Take(T.Number, "the loop's bound");
+                if (!long.TryParse(boundTok.Text, NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var bound)) {
+                    throw Bad(boundTok.Line, boundTok.Column, "the loop's bound, an integer", boundTok.Text);
+                }
+                var carried = new List<(Token, PType)>();
+                var inits = new List<Value>();
+                if (Accept("carry")) {
+                    Expect("(");
+                    while (!Accept(")")) {
+                        if (carried.Count > 0) { Expect(","); }
+                        var v = Take(T.Value, "a carried value, %name");
+                        Expect(":");
+                        var type = Type();
+                        Expect("=");
+                        inits.Add(Use("its initial value"));
+                        carried.Add((v, type));
+                    }
+                }
+                var types = Peek.Text == "->" ? Arrow() : [];
+                var ps = new List<(Token, PType)>();
+                if (index is { } ix) {
+                    ps.Add((ix, PType.U32));
+                }
+                ps.AddRange(carried);
+                var body = Region(ps, out var values);
+                if (types.Count != results.Count) {
+                    throw Bad(op.Line, op.Column, $"{results.Count} result types after the loop", $"{types.Count}");
+                }
+                var defs = results.Select((t, i) => Define(t, types[i])).ToArray();
+                return new Loop(defs, index is not null, bound, inits.ToArray(), new Region(values, body));
+            }
+            case "yield":
+                None();
+                return new Yield(Values());
+            case "return":
+                None();
+                return new Return(Values());
+            case "next": {
+                None();
+                var vs = Values();
+                Value? w = Accept("while") ? Use("the loop's condition") : null;
+                return new Next(vs, w);
+            }
+            default:
+                throw Bad(op.Line, op.Column, "an operation (spec/pir.md §3)", op.Text);
+        }
+    }
+
+    List<PType> Arrow() {
+        Expect("->");
+        return ResultTypes(out _);
+    }
+
+    Seq<Value> Values() {
+        var vs = new List<Value>();
+        if (Peek.Kind == T.Value) {
+            vs.Add(Use());
+            while (Accept(",")) {
+                vs.Add(Use());
+            }
+        }
+        return vs.ToArray();
+    }
+
+    ulong Literal(PType type) {
+        var t = Peek;
+        if (t.Kind is not (T.Number or T.Word)) {
+            throw Expected($"a {type} literal");
+        }
+        at++;
+        try {
+            return Literals.Parse(type, t.Text) ?? throw Bad(t.Line, t.Column, $"a {type} literal", t.Text);
+        } catch (Refusal r) when (r.Code == "FIX03") {
+            throw Bad(t.Line, t.Column, $"a {type} literal in range ({r.Text})", t.Text);
+        }
+    }
+}
+
+/// <summary>Type rules shared by the parser (result types) and the verifier (checks).</summary>
+public static class Types {
+    /// <summary>A binary op's result: the vector when one operand is a vector of the other's scalar.</summary>
+    public static PType Broadcast(PType a, PType b) => a.IsVector ? a : b.IsVector ? b : a;
+}

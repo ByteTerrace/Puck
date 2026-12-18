@@ -1,0 +1,7 @@
+# present: the length, no body
+# 80 bytes; the comment after each line is the offset of its first byte
+48 54 54 50 2f 31 2e 31 20 32 30 30 20 4f 4b 0d # 0000
+0a 43 6f 6e 74 65 6e 74 2d 54 79 70 65 3a 20 61 # 0010
+70 70 6c 69 63 61 74 69 6f 6e 2f 6f 63 74 65 74 # 0020
+2d 73 74 72 65 61 6d 0d 0a 43 6f 6e 74 65 6e 74 # 0030
+2d 4c 65 6e 67 74 68 3a 20 32 34 30 0d 0a 0d 0a # 0040

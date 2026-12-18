@@ -1,0 +1,4 @@
+meaning: a 4-byte command for a 6-byte Stick
+defect: command length 4
+expect: refuse INP04
+in.plan: slice

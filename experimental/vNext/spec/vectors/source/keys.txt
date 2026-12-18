@@ -1,0 +1,10 @@
+# source_hash and build_key (spec/plan.md §1).
+#   source <path>=<text> [<path>=<text>...] = <source_hash>      text in C-style escapes (\n); files in any order
+#   build <files> | <compiler text> | <target> | <options or -> | <name>:<interface text> ... = <build_key>
+# where '<x> text' means SHA-256 of that ASCII text stands in for the digest.
+source shape.pk=module\sshape\n = df1b44955b854cf5aaeb6ee2189e71ed1647808253c7171d45a5876796005bec
+source b.pk=b a.pk=a = bd9f9e625bac0107ef07a3c9f8ad0a9e1755f2afc36480ad2db05f6a0c96b4c7                                 # sorted by path: a.pk first, whatever the order given
+source a.pk=a b.pk=b = bd9f9e625bac0107ef07a3c9f8ad0a9e1755f2afc36480ad2db05f6a0c96b4c7                                 # the same set: the same hash
+build shape.pk=module\sshape\n | a compiler | x86-64-v3+spirv-1.6 | - | std.fixed:fixed-iface std.input:input-iface = 56ae2e6253a1fb78c3a9d43bda2dc3808c9a11a17a2eff650a30526d1ab7bac7
+build shape.pk=module\sshape\n | a compiler | x86-64-v3+spirv-1.6 | - | std.fixed:input-iface std.input:fixed-iface = e8b2287753f023467a38ec13a01ec33d407a80395dd40d2e62c2630ff39c92a1   # swapped imports: another key (the attack on C 4)
+build shape.pk=module\sshape\n | another compiler | x86-64-v3+spirv-1.6 | - | std.fixed:fixed-iface std.input:input-iface = e201cef6fd960c2d7fd608e6602e5f3dbe699a9af7347fafe6ac824a7a716aaa

@@ -1,0 +1,3 @@
+meaning: POST to an object, which takes GET, HEAD and PUT
+defect: POST to an object, which takes GET, HEAD and PUT
+expect: refuse CHN06

@@ -1,0 +1,4 @@
+meaning: free pool slot 1 holds a non-zero byte: free slots are zeroed
+defect: byte 56 is 1
+expect: refuse LAY10
+in.layout: rich

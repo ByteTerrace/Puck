@@ -1,0 +1,7 @@
+meaning: tick 2: x = -32767, y = 16384, buttons = 1
+expect: accept
+sha256: 10d5b0765a0a183938c2ddd51727ad8f7c5e365a1c8ce9750667c0704cd090f8
+in.plan: slice
+tick: 2
+switch: none
+records: routes 0 commands 1 samples 0 events 0 acks 0
