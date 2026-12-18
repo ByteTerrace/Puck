@@ -21,14 +21,19 @@ public static class Verifier {
             new FunctionCheck(f, functions, pushes).Run();
         }
         Acyclic(m, functions);
-        // A pure function that uses floats may not be called from sim code (spec/pir.md §4, effects).
-        foreach (var f in m.Functions.Where(f => f.Effect == Effect.Sim)) {
-            foreach (var callee in Calls(f.Body)) {
-                if (functions.TryGetValue(callee, out var g) && g.Effect == Effect.Pure && UsesFloat(g, functions)) {
-                    throw new Refusal("PIR08", $"@{f.Name} (sim) calls @{g.Name}, a pure function that uses floats; simulation must give the same bits on every machine, so compute in fixed point or move the call into present code");
-                }
+        // Pure helpers still have to be legal at each inlining site. Check once per target
+        // effect even when many paths through the call graph reach the same helper.
+        var seen = new HashSet<(string, Effect)>();
+        void CheckHelpers(Function caller, Effect effect) {
+            foreach (var name in Calls(caller.Body)) {
+                var helper = functions[name];
+                if (helper.Effect != Effect.Pure || !seen.Add((name, effect))) continue;
+                new FunctionCheck(helper with { Effect = effect }, functions, pushes).Run();
+                CheckHelpers(helper, effect);
             }
         }
+        foreach (var f in m.Functions.Where(f => f.Effect is Effect.Sim or Effect.Gpu))
+            CheckHelpers(f, f.Effect);
     }
 
     static void CheckPushLayout(PushBlock p) {
@@ -68,11 +73,6 @@ public static class Verifier {
                 }
             }
         }
-    }
-
-    static bool UsesFloat(Function f, Dictionary<string, Function> all) {
-        static bool In(Region r) => r.Params.Any(p => p.Type.IsFloat) || r.Body.Any(i => i.Defines.Any(v => v.Type.IsFloat) || i.Regions.Any(In));
-        return f.Results.Any(t => t.IsFloat) || In(f.Body) || Calls(f.Body).Any(c => all.TryGetValue(c, out var g) && g != f && UsesFloat(g, all));
     }
 
     static void Acyclic(Module m, Dictionary<string, Function> functions) {

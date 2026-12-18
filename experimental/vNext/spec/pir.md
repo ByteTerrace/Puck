@@ -125,7 +125,7 @@ allows:
 | `PIR08` | the effect allows each type and memory access, and a `sim` function calls no `pure` function that uses floats |
 | `PIR09` | calls name a defined, non-entry function of an effect the caller's allows (§4's table), and nothing recurses |
 | `PIR10` | stage entries: effect `gpu`, every parameter and result bound as §5 allows, the push block declared and read by its members' names and types, its offsets those of the gpu layout rule |
-| `PIR11` | the GPU subset: no signed `rem`, no type outside it |
+| `PIR11` | the GPU subset, including every transitively called `pure` helper: no signed `rem`, no type outside it |
 | `PIR12` | names of functions and push blocks are unique in the module |
 
 The texts are `Verifier.cs`'s; each states the fix. Range proofs (indices, divisors, `MIN / -1`, shift counts) belong
