@@ -1,6 +1,5 @@
 using Puck.Abstractions.Pacing;
 using Puck.Abstractions.Presentation;
-using Puck.Hosting;
 using Puck.Launcher;
 using Puck.Shaders;
 using Puck.World.Client;
