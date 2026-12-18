@@ -107,9 +107,11 @@ public sealed partial class WorldOutputHub {
 
         Narrate(channel: channel, text: text);
     }
-    // Stamps the folds with a delivered tick, and narrates the count of each kind that has gone FoldQuietTicks without
-    // another line.
-    private void SettleFolds(ulong tick) {
+    /// <summary>Stamps the folds (<see cref="NarrateFolded"/>) with a tick and narrates the count of each kind that has
+    /// gone <see cref="FoldQuietTicks"/> without another line. A hub settles its folds at each snapshot it delivers; a
+    /// peer's hub that delivers none (the machine host's) is settled by its owner's own steps.</summary>
+    /// <param name="tick">The tick, which only grows.</param>
+    public void SettleFolds(ulong tick) {
         List<FoldedKind>? settled = null;
 
         lock (m_narrationLock) {

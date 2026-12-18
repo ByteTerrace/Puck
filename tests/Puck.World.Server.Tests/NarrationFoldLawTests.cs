@@ -43,4 +43,20 @@ public sealed class NarrationFoldLawTests {
         hub.NarrateFolded(alike: "machines whose library holds no title 3 run their own content", channel: "machine", kind: "machine:no-title:3", subject: "'tv-13'", text: "[machine: 'tv-13' library holds no title 3; it runs its own content]");
         Assert.Equal(expected: "[machine: 'tv-13' library holds no title 3; it runs its own content]", actual: lines.Texts[3]);
     }
+    // A peer's hub that delivers no snapshots (the machine host's) is settled by its owner's steps.
+    [Fact]
+    public void AHubThatDeliversNoSnapshotsIsSettledByItsOwnersSteps() {
+        var hub = new WorldOutputHub();
+        var lines = new Lines();
+
+        using var lease = hub.AttachNarrationSink(sink: lines);
+
+        for (var machine = 1; (machine <= 3); machine++) {
+            hub.NarrateFolded(alike: "machines alike", channel: "machine", kind: "machine:no-title", subject: $"'m-{machine}'", text: $"[machine: 'm-{machine}']");
+        }
+        hub.SettleFolds(tick: (WorldOutputHub.FoldQuietTicks - 1UL));
+        Assert.Single(collection: lines.Texts);
+        hub.SettleFolds(tick: WorldOutputHub.FoldQuietTicks);
+        Assert.Equal(expected: ["[machine: 'm-1']", "[machine: 2 more machines alike, the last 'm-3']"], actual: lines.Texts);
+    }
 }
