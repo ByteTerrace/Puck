@@ -122,17 +122,35 @@ public sealed class ProductionLoweringTests {
             d => Assert.True(condition: (d.Span.Line > 0))
         );
     }
+    // A copy of a bound value charges every node it copies, so a short source that copies one value many times spends the
+    // work its output costs, and a copy past what the budget has left is refused. Proved in two halves of a few thousand
+    // nodes: the compile charges each copy its size, and the budget refuses a copy it has no room for. A document copied
+    // past WorkLimit itself builds every copy the budget admits before the refusal, 64 million nodes and about 4.5 GB,
+    // since an owned copy is a JSON node of its own (the shared, immutable values that would avoid it are the compiler's
+    // to adopt, not this law's).
     [Fact]
     public void RepeatedCopiesCannotBypassTheWorkBudget() {
-        var result = WorldCompileSession.Shared.Compile(
-            cancellationToken: TestContext.Current.CancellationToken,
-            source: "let a = range(0, 10000)\n_value: map(range(0, 8000), i => a)"
+        const int Length = 1000;
+        const int Copies = 200;
+        var cancellation = TestContext.Current.CancellationToken;
+        var once = new WorldCompileSession().Compile(cancellationToken: cancellation, source: $"let a = range(0, {Length})\n_value: map(range(0, 1), i => a)");
+        var repeated = new WorldCompileSession().Compile(cancellationToken: cancellation, source: $"let a = range(0, {Length})\n_value: map(range(0, {Copies}), i => a)");
+
+        Assert.True(condition: repeated.Success, userMessage: repeated.Diagnostics.FormatReport(filePath: "copies.puck"));
+        // Each further copy charges its array and every element in it.
+        Assert.True(
+            condition: ((repeated.EvaluationWork - once.EvaluationWork) >= ((Copies - 1) * (Length + 1L))),
+            userMessage: $"{Copies} copies charged {repeated.EvaluationWork} work; one charged {once.EvaluationWork}"
         );
 
-        Assert.Contains(
-            collection: result.Diagnostics,
-            filter: d => (d.Code == PuckDiagnosticCodes.EvaluationLimit)
-        );
+        var budget = new Puck.Transpiler.Lowering.DocumentEvaluationBudget();
+        var value = repeated.RequireJson()["_value"]![0]!;
+
+        budget.Spend(count: (Puck.Transpiler.Lowering.DocumentEvaluationBudget.WorkLimit - Length), span: default);
+
+        var refusal = Assert.Throws<Puck.Transpiler.Lowering.DocumentEvaluationException>(testCode: () => budget.Copy(span: default, value: value));
+
+        Assert.Equal(expected: PuckDiagnosticCodes.EvaluationLimit, actual: refusal.Code);
     }
     [Fact]
     public void TemplateArgumentsCaptureEachCallerIteration() {
