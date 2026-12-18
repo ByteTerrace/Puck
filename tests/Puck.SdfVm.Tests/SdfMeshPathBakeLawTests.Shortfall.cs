@@ -521,8 +521,8 @@ public sealed partial class SdfMeshPathBakeLawTests {
             if (bake.TryTake(bake.Program, out var batch)) { bake.Complete(batch, Answer(batch, materials, shapes)); }
             return false;
         });
-        // No room from the drawn rung on: the next rung the ladder fills is refused.
-        account.SetHostBar(exceedsCapacity ? 1 : 1L << 30, includeAuthoring: true);
+        // Keep enough room to stage the existing draw while denying the next readback window.
+        account.SetHostBar(exceedsCapacity ? SdfMeshPathBake.ReadbackBytes / 2 : 1L << 30, includeAuthoring: true);
         using var other = account.CreateOwner("other", memoryClass: MemoryClass.Workspace, allowance: MemoryAllowance.Authoring);
         if (!exceedsCapacity) { Assert.True(other.TryReserve(480L << 20)); }
         TestLiveness.Until(reason: () => $"{bake.DescribeUnsettled()} {bake.DescribeResidency(100f)}", step: () => {
@@ -533,7 +533,7 @@ public sealed partial class SdfMeshPathBakeLawTests {
             Step();
             if (!exceedsCapacity) { Assert.False(bake.DetailSettled, bake.DescribeUnsettled()); }
         }
-        Assert.Equal(exceedsCapacity, bake.DetailSettled);
+        Assert.True(bake.DetailSettled == exceedsCapacity, bake.DescribeUnsettled());
         Assert.True(bake.DrawsOwn);
         var whileShort = bake.DescribeResidency(100f);
         Assert.True(SdfMeshStore.WaitForWrites(TestLiveness.Bound));
