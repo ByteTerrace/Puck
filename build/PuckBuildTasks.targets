@@ -35,22 +35,27 @@
     <UsingTask AssemblyFile="$(PuckBuildTasksAssembly)" TaskName="PuckBuildTask" />
     <UsingTask AssemblyFile="$(PuckBuildTasksAssembly)" TaskName="CopyRefAssembly" Override="true" />
 
-    <!-- Runs before every target that calls the task, and compiles nothing once the assembly exists. A compile writes a
-         directory of its own and moves the assembly into place only if no other node got there first, so two nodes that
-         race on a fresh source both finish with the same file. -->
-    <Target Name="PuckCompileBuildTasks" Condition="!Exists('$(PuckBuildTasksAssembly)')"
-            BeforeTargets="PuckStampSourceRevision;PuckArchitectureCheck;PuckArchitectureDeniedApiCheck;CompileShaders;CollectShaderBytecode;CompileDirect3D11Kernels;CollectDirect3D11KernelBytecode;CopyFilesToOutputDirectory">
-        <PropertyGroup>
-            <_PuckBuildTasksStaging>$(MSBuildThisFileDirectory)obj/build-tasks/$(_PuckBuildTasksHash).$([System.Guid]::NewGuid().ToString('N'))/</_PuckBuildTasksStaging>
-        </PropertyGroup>
+    <!-- The formatter asks for these same inputs even when the assembly is already current. -->
+    <Target Name="PuckBuildTaskInputs">
         <ItemGroup>
+            <_PuckBuildTasksSource Include="$(PuckBuildTasksSource);$(PuckArchitectureSource);$(PuckSourceTreeSource)" />
             <_PuckBuildTasksReference Include="$(PuckBuildTasksReferenceDirectory)mscorlib.dll;$(PuckBuildTasksReferenceDirectory)netstandard.dll" />
             <_PuckBuildTasksReference Include="$(PuckBuildTasksReferenceDirectory)Microsoft.Build.Framework.dll;$(PuckBuildTasksReferenceDirectory)Microsoft.Build.Utilities.Core.dll" />
             <_PuckBuildTasksReference Include="$(PuckBuildTasksNetFrameworkToolsDirectory)System.Collections.Immutable.dll;$(PuckBuildTasksNetFrameworkToolsDirectory)System.Reflection.Metadata.dll" />
         </ItemGroup>
+    </Target>
+
+    <!-- Runs before every target that calls the task, and compiles nothing once the assembly exists. A compile writes a
+         directory of its own and moves the assembly into place only if no other node got there first, so two nodes that
+         race on a fresh source both finish with the same file. -->
+    <Target Name="PuckCompileBuildTasks" Condition="!Exists('$(PuckBuildTasksAssembly)')" DependsOnTargets="PuckBuildTaskInputs"
+            BeforeTargets="PuckStampSourceRevision;PuckArchitectureCheck;PuckArchitectureDeniedApiCheck;CompileShaders;CollectShaderBytecode;CompileDirect3D11Kernels;CollectDirect3D11KernelBytecode;CopyFilesToOutputDirectory">
+        <PropertyGroup>
+            <_PuckBuildTasksStaging>$(MSBuildThisFileDirectory)obj/build-tasks/$(_PuckBuildTasksHash).$([System.Guid]::NewGuid().ToString('N'))/</_PuckBuildTasksStaging>
+        </PropertyGroup>
         <MakeDir Directories="$(_PuckBuildTasksStaging)" />
         <Csc Deterministic="true" DisabledWarnings="1701;1702" NoConfig="true" NoLogo="true" NoStandardLib="true" Optimize="true"
-             OutputAssembly="$(_PuckBuildTasksStaging)Puck.BuildTasks.dll" References="@(_PuckBuildTasksReference)" Sources="$(PuckBuildTasksSource);$(PuckArchitectureSource);$(PuckSourceTreeSource)"
+             OutputAssembly="$(_PuckBuildTasksStaging)Puck.BuildTasks.dll" References="@(_PuckBuildTasksReference)" Sources="@(_PuckBuildTasksSource)"
              TargetType="library" UseSharedCompilation="true" />
         <MakeDir Directories="$([System.IO.Path]::GetDirectoryName('$(PuckBuildTasksAssembly)'))" />
         <Copy Condition="!Exists('$(PuckBuildTasksAssembly)')" ContinueOnError="true" DestinationFiles="$(PuckBuildTasksAssembly)" SourceFiles="$(_PuckBuildTasksStaging)Puck.BuildTasks.dll" />
