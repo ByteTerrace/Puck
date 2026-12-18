@@ -22,7 +22,7 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
     private readonly PresentationCapture m_capture;
     private readonly SurfaceCompositor m_compositor;
     private readonly VulkanRenderer m_renderer;
-    // The cycle the latest query reported, the version a change to it moves, and the presents since it was last read.
+    // The last observed cycle, its version and the presents since it was last read.
     private DisplaySignalTiming m_refreshCycle;
     private ulong m_displayVersion;
     private int m_presentsSinceRefreshRead;
@@ -111,7 +111,13 @@ public sealed class VulkanSurfacePresenter : ISurfacePresenter, IPresentSurfaceR
 
         if (++m_presentsSinceRefreshRead >= RefreshReadPresents) {
             m_presentsSinceRefreshRead = 0;
-            if (m_renderer.RefreshCycle != m_refreshCycle) { m_displayVersion++; }
+            // A window with a known signal never queries the presenter. Remember the sample here too, so
+            // a constant cycle cannot keep invalidating the window's timing every 45 frames.
+            var cycle = m_renderer.RefreshCycle;
+            if (cycle != m_refreshCycle) {
+                m_refreshCycle = cycle;
+                m_displayVersion++;
+            }
         }
 
         return presented;
