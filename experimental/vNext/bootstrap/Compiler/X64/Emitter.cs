@@ -375,6 +375,25 @@ public sealed class Emitter {
                 }
                 break;
             }
+            case Code.Atomic: {
+                // Each gives the word that was there in rax; a 32-bit form clears rax's upper half, which is how a u32 is held.
+                var at = new Mem(Read(o.Uses[0], R11), o.Number);
+                var size = Selector.Size(o.Kind);
+                if (o.AtomicOp == AtomicOp.SwapIf) {
+                    var x = Read(o.Uses[2], R10);
+                    Into(Rax, o.Uses[1]);
+                    a.LockedSwapIfRax(at, x, size);
+                } else {
+                    Into(Rax, o.Uses[1]);
+                    if (o.AtomicOp == AtomicOp.Add) {
+                        a.LockedAdd(at, Rax, size);
+                    } else {
+                        a.Exchange(at, Rax, size);
+                    }
+                }
+                Write(o.Defines[0], Rax);
+                break;
+            }
             case Code.Advance:
                 Advance(o);
                 break;

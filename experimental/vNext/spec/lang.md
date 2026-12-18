@@ -166,6 +166,11 @@ fn line(host: Host) { host.log("ready", length("ready")) }
 - `ptr` is an address: `load(u32, p + 4)`, `store(u32, p, x)`, `null`, `u64(p)` and `ptr(n)`. `stack(64)` is a zeroed buffer of the
   function's own; `"text"` the address of UTF-8 bytes and a zero, `length("text")` their count without it; `cell context`
   64 bytes the stub owns (`abi.md` §7), `address(context)` where they are.
+- **Words that threads share:** `exchange(u64, p, x)` writes `x`, `add(u32, p, x)` adds it with wrapping, and `swap_if(u64, p, expected, x)`
+  writes it only over `expected`. Each reads and writes a `u32` or `u64` at a multiple of its size as one step, gives the word that was
+  there, and is seen by every thread in one order, which no `load` or `store` around it crosses. Plain loads stay in order, and so
+  do plain stores: write a block, then `store` the word that says it is ready, and whoever `load`s that word sees the block. Only a
+  `load` may be seen before an earlier `store`; where that matters, make the store an `exchange` (`pir.md` §3.4).
 - `export fn` is what another module's `import` calls as `Words.output()`. An exported function passes numbers, bools and addresses.
 - `host: Host` is the HostTable (`abi.md` §5): its entries are called by name.
 - `foreign win64` or `foreign sysv` declares foreign functions (`abi.md` §2). With a library, an executable imports them
@@ -236,7 +241,7 @@ For example, `sat(round(old.pos))` rounds a fixed vector to whole numbers and sa
 | `T009` `T010` `T011` `T012` | an input that is no device record; an empty struct; a table used whole; a type no foreign call takes |
 | `T013` `T014` `T015` `T016` | a vector of non-numbers; a type not in the language yet; a constant of the wrong kind; a table of the wrong length |
 | `T017` `T018` `T019` `T020` | a type no export passes; the wrong number of arguments; a conversion that changes nothing; an index on no table |
-| `T021` `T022` `T023` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes |
+| `T021` `T022` `T023` `T024` | a struct's members; a value nothing takes, or a call that gives none; a push block over 128 bytes; an atomic on no `u32` or `u64` |
 | `E001` `E002` `E003` `E004` | a float in simulation; node code in simulation; a type or call no shader has; recursion |
 | `E005` `E006` `E007` | live state in a pass; `corner` outside a vertex; a push member that is computed |
 | `R001` `R002` `R003` `R004` | a result that may not fit; a divisor that may be zero; the least value over -1; a shift past the width |

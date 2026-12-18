@@ -12,7 +12,7 @@ public readonly record struct Operand(int Register, ulong Constant) {
 
 public enum Code : byte {
     Label, Jump, JumpUnless, Moves, Parameters, Return, Call,
-    Arith, Unary, Compare, Select, Convert, Load, Store, Advance, Table, AddressOf, Buffer,
+    Arith, Unary, Compare, Select, Convert, Load, Store, Atomic, Advance, Table, AddressOf, Buffer,
 }
 
 /// <summary>
@@ -31,6 +31,7 @@ public sealed class Operation(Code code, int[] defines, Operand[] uses) {
     public UnaryOp UnaryOp { get; init; }
     public Cmp Cmp { get; init; }
     public ConvertOp ConvertOp { get; init; }
+    public AtomicOp AtomicOp { get; init; }
     /// <summary>A byte offset, a stride, a label's number or a buffer's place.</summary>
     public int Number { get; init; }
     public Symbol Symbol { get; init; }
@@ -268,6 +269,11 @@ public sealed class Selector {
                 for (var k = 0; k < v.Length; k++) {
                     Add(new Operation(Code.Store, [], [at, v[k]]) { Number = s.Offset + k * size, Kind = s.Stored.Type.Kind });
                 }
+                break;
+            }
+            case Atomic x: {
+                var uses = x.Uses.Select(One).ToArray();
+                Add(new Operation(Code.Atomic, [Define(x.Result)[0].Register], uses) { AtomicOp = x.Op, Number = x.Offset, Kind = x.Result.Type.Kind });
                 break;
             }
             case Offset o: {

@@ -18,6 +18,7 @@ public sealed partial class Checker {
     static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
         ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
         ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1,
+        ["exchange"] = 3, ["add"] = 3, ["swap_if"] = 4,
     };
 
     Expr Call(Syntax s, Ty? want) {
@@ -231,6 +232,20 @@ public sealed partial class Checker {
                 return type is null || at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
             }
             case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Stand(s.Span, "0"));
+            case "exchange" or "add" or "swap_if": {
+                Node(s.Span, "it changes memory that threads share");
+                var type = MemoryType(first);
+                var word = type ?? Ty.U64;
+                var operands = args.Skip(1).Select((a, i) => Unwrapped(() => i == 0 ? Coerce(Bind(a.Value, Ty.Ptr), Ty.Ptr, a.Value.Span) : Coerce(Bind(a.Value, word), word, a.Value.Span))).ToList();
+                if (type is null || operands.Any(o => o.Type.IsUnknown)) {
+                    return UnknownValue;
+                }
+                if (type != Ty.U32 && type != Ty.U64) {
+                    return Bad("T024", first.Span, $"threads share whole words, u32 or u64, and this is {type}", Stand(s.Span, Zero(type)));
+                }
+                var op = name switch { "exchange" => AtomicOp.Exchange, "add" => AtomicOp.Add, _ => AtomicOp.SwapIf };
+                return new AtomicUpdate(type, op, operands[0], op == AtomicOp.SwapIf ? operands[1] : null, operands[^1]);
+            }
             case "stack": {
                 var bytes = Whole(first, "a buffer's size");
                 Node(s.Span, "it takes the address of a buffer");

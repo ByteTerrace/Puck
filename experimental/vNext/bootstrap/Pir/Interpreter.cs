@@ -112,6 +112,17 @@ public sealed class Interpreter(Module module, byte[] memory) {
                 }
                 break;
             }
+            case Atomic a: {
+                // One thread runs here, so each step is whole by itself.
+                var at = (int)V(a.Address)[0] + a.Offset;
+                var (t, x) = (a.Result.Type, V(a.Operand)[0]);
+                var was = Read(t, at);
+                if (a.Op != AtomicOp.SwapIf || was == V(a.Expected!)[0]) {
+                    Write(t, at, a.Op == AtomicOp.Add ? Int.Wrap(IT(t), was + x) : x);
+                }
+                Set(a.Result, [was]);
+                break;
+            }
             case Offset o:
                 Set(o.Result, [V(o.Address)[0] + o.Bytes]);
                 break;

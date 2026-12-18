@@ -118,6 +118,7 @@ after the push blocks, before the functions, in this order:
 | `%p = address @k` | `AddressOf` | `node` | the address of a table, a cell or a CPU function in its declared convention (the body for Puck, the inbound thunk for a foreign callback) |
 | `%p = stack 64` | `Stack` | `node` | that many zeroed bytes in the function's frame, 16-aligned; zeroed each time it runs |
 | `%n = convert u64, %p` / `%p = convert ptr, %n` | `Conversion` | `node` | an address as the number it is, and back |
+| `%w = atomic.exchange u64, %p + 0, %x` (also `add`), `atomic.swap_if u64, %p + 0, %e, %x` | `Atomic` | `node` | a word read and written as one step (§3.4) |
 | `%r = callptr win64 %f(%a) -> (u32)` | `CallPointer` | `node` | a call through an address, by a convention (`puck` for a HostTable entry); `callptr sysv variadic %f(…)` for a variadic one |
 
 ### 3.3 Proved facts
@@ -144,6 +145,24 @@ and requires (`PIR13`):
 
 A `.sat` or `.wrap` operation whose exact result the front end proved in range is written plain, so one that remains can
 leave the range; its operands carry `prove` where their ranges are narrower than their type.
+
+### 3.4 Words that threads share
+
+`atomic.exchange` writes `%x`, `atomic.add` adds it modulo 2^w, and `atomic.swap_if` writes it where the word equals `%e`. The type is
+`u32` or `u64` and the address a multiple of its size. Each gives the word that was there. Each is **sequentially
+consistent**: all of them, with the plain loads of the words they write, have one order that every thread sees, as
+C++'s `memory_order_seq_cst` gives (ISO C++ [atomics.order]).
+
+Node code's plain `load` and `store` of 1, 2, 4 or 8 bytes at a multiple of their size are whole, and keep x86-64's
+order (Intel SDM vol. 3 §9.2; Sewell et al., *x86-TSO*, CACM 2010): loads stay in order, stores stay in order, and no
+store is seen before an earlier load. So a `store` releases and a `load` acquires. Only a load may be seen before an
+earlier store to another place, and never across an atomic. The front end and back end keep the order of the source,
+and drop a load only when nothing uses it. An image for ISA 2 gives node code the same with `ldar` and `stlr`, or
+their RCpc forms.
+
+ISA 1 emits `xchg`, `lock xadd` and `lock cmpxchg`, each a full barrier, and a plain `mov` for the rest, which is the
+published mapping of these orders to x86. The laws `atomic/` run each against C#'s `Interlocked`, under contention,
+and in the store-buffer litmus: plain stores are shown being passed on the machine at hand, exchanges never.
 
 ## 4. Effects and the verifier
 

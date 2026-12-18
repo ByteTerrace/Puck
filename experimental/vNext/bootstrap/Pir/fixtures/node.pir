@@ -1,5 +1,5 @@
 # What only CPU code has (spec/pir.md §3.2), and only the node mostly: a read-only table, a data cell, externals of
-# both kinds, a frame buffer, strided addresses, calls through an address, and a function the OS enters.
+# both kinds, a frame buffer, strided addresses, words threads share, calls through an address, and a function the OS enters.
 module node
 
 table @primes u32 [2, 3, 5, 7]
@@ -39,6 +39,9 @@ fn @run(%host: ptr, %arena: ptr) -> (u32) effect node {
   store %h, %cell + 0
   %bits = convert u64, %h
   store %bits, %cell + 8
+  %was = atomic.exchange u64, %cell + 16, %bits
+  %before = atomic.add u32, %cell + 24, %one
+  %held = atomic.swap_if u64, %cell + 16, %was, %n
   %c = call @printf(%s, %n) -> (i32)
   %callback = address @window
   %t = load ptr, %host + 72
