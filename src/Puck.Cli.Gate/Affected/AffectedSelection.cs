@@ -25,8 +25,9 @@ public sealed record AffectedCanary(string Directory, IReadOnlyList<string> File
 /// <c>test</c> blocks, changed disclosure fixtures, and the fixture beside a changed <c>.puck</c> world; ordinal
 /// order.</param>
 /// <param name="DocsCheck">Whether <c>puck docs check</c> must run: a change touched a page of the documentation corpus
-/// (<see cref="DocsCorpus"/>), a C# source whose declarations a page may cite, or deleted a file a page may link.</param>
-public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, IReadOnlyList<string> Suites, IReadOnlyList<string> Tests, bool DocsCheck = false);
+/// (<see cref="DocsCorpus"/>), a C# source whose declarations a page may cite, or deleted a file outside experimental.</param>
+/// <param name="VNext">Whether to build the independent vNext solution and run its laws.</param>
+public sealed record AffectedPlan(IReadOnlyList<BaselineArtifact> Baselines, IReadOnlyList<string> Canaries, IReadOnlyList<string> CanaryChecks, bool Everything, IReadOnlyList<string> Suites, IReadOnlyList<string> Tests, bool DocsCheck, bool VNext);
 /// <summary>
 /// Chooses the suites and canaries a set of changed files needs, and nothing wider. Suites follow the project graph:
 /// a changed project and every project that references it, transitively. Canaries follow the files their manifests name
@@ -37,8 +38,9 @@ public static class AffectedSelection {
     // Changing any of these changes how every project builds, so it reaches every suite; it reaches the canaries only
     // when it is an input of the World build (worldInput), since a canary runs nothing but that build.
     private static readonly string[] BuildInfrastructure = ["build/", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "global.json", "Puck.slnx", "NuGet.config"];
-    // Trees whose changes no suite or canary observes: prose, agent material, editors, quarantine.
-    private static readonly string[] Inert = ["docs/", ".claude/", "editors/", "experimental/"];
+    // Trees whose changes no suite or canary observes: prose, agent material, editors.
+    private static readonly string[] Inert = ["docs/", ".claude/", "editors/"];
+    internal const string VNextRoot = "experimental/vNext";
 
     /// <summary>Trees a change in which reaches only the projects whose project files declare them, with an item that
     /// includes the changed file (<c>PuckAffectedInput</c>), never the projects whose sources merely name them: the
@@ -116,6 +118,7 @@ public static class AffectedSelection {
     ) {
         var everything = false;
         var docsCheck = false;
+        var vNext = false;
         var worldBuild = false;
         var seeds = new HashSet<string>(comparer: StringComparer.OrdinalIgnoreCase);
         // Projects a change reaches alone, without the projects that reference them: a project's own restore lock.
@@ -128,6 +131,12 @@ public static class AffectedSelection {
         var owners = projects.OrderByDescending(keySelector: static project => project.Directory.Length).ToArray();
 
         foreach (var path in changed) {
+            // vNext owns its whole tree, including trivia, prose and deletions. No experimental
+            // path is an input to the root checks.
+            if (IsUnder(path: path, directory: "experimental")) {
+                vNext |= IsUnder(path: path, directory: VNextRoot);
+                continue;
+            }
             if (triviaOnly?.Invoke(arg: path) == true) {
                 continue;
             }
@@ -272,7 +281,8 @@ public static class AffectedSelection {
             Everything: everything,
             Suites: [.. reached.Where(predicate: static project => project.IsSuite).Select(selector: static project => project.Name).Order(comparer: StringComparer.Ordinal)],
             Tests: [.. tests],
-            DocsCheck: docsCheck
+            DocsCheck: docsCheck,
+            VNext: vNext
         );
     }
 }

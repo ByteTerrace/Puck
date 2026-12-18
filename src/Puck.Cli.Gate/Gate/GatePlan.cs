@@ -6,7 +6,7 @@ namespace Puck.Cli.Gate;
 
 /// <summary>What a gate step runs, and so when the plan takes it: the plan-driven kinds run only when the change's
 /// <see cref="AffectedPlan"/> chose something for them.</summary>
-public enum GateStepKind { Locks, Build, Analysis, FileApp, Suites, Tests, CanaryChecks, DocsCheck, Puck, DeviceSuite, Baseline, Canaries }
+public enum GateStepKind { Locks, Build, Analysis, FileApp, VNextBuild, VNextLaws, Suites, Tests, CanaryChecks, DocsCheck, Puck, DeviceSuite, Baseline, Canaries }
 public sealed record GateStep(string Name, GateStepKind Kind, string[] Arguments, bool Heavy = false, bool Gpu = false, bool Sources = false);
 /// <summary>The ordered batch qualification, shared by execution, help and the documentation laws.</summary>
 public static class GatePlan {
@@ -33,6 +33,8 @@ public static class GatePlan {
         // binaries the build just wrote.
         new("trim analysis", GateStepKind.Analysis, ["build", "build/AotAnalysis.proj", CliOptions.NoNodeReuse, "-v", "q", "-nologo"], Heavy: true),
         new("bootstrap", GateStepKind.FileApp, FileAppArguments),
+        new("vNext build", GateStepKind.VNextBuild, AffectedCommand.VNextBuildArguments, Heavy: true),
+        new("vNext laws", GateStepKind.VNextLaws, AffectedCommand.VNextLawArguments, Heavy: true),
         new("suites", GateStepKind.Suites, [.. SuiteArguments(suite: "<suite>"), .. CliTestRun.CpuSelection], Heavy: true),
         new("tests", GateStepKind.Tests, ["test", "<test-paths>"], Heavy: true),
         new("canary manifests", GateStepKind.CanaryChecks, [.. AffectedCommand.CanaryCheckArguments(directories: ["<canaries>"])]),
@@ -74,6 +76,8 @@ public static class GatePlan {
     // When a step runs, as its help line says it.
     private static string When(GateStep step) => step.Kind switch {
         GateStepKind.Locks => " (by the running gate, before anything builds)",
+        GateStepKind.VNextBuild => " (only for changes under experimental/vNext/, including --fast)",
+        GateStepKind.VNextLaws => " (after vNext build, adding -- --fast with --fast or -- --require gpu/ with --gpu)",
         GateStepKind.Suites => " (by the running gate, for each suite the change reaches, up to --suite-jobs at once)",
         GateStepKind.Tests => " (only when the change reaches a test path)",
         GateStepKind.CanaryChecks => " (only when a canary manifest's prose alone changed)",
@@ -84,8 +88,8 @@ public static class GatePlan {
     };
 
     public static string Detail() => ("Steps, in order:\n" + string.Join(separator: "\n", values: Steps.Select(selector: (step, index) =>
-        $"  {(index + 1)}. {step.Name}: {((step.Kind is GateStepKind.Build or GateStepKind.Analysis or GateStepKind.FileApp or GateStepKind.DeviceSuite or GateStepKind.Suites) ? "dotnet " : "puck ")}{string.Join(separator: ' ', values: step.Arguments.Select(selector: Quoted))}{When(step: step)}.")));
-    /// <summary>Build just the suites the fast gate will run, leaving expensive qualification to the full gate.</summary>
+        $"  {(index + 1)}. {step.Name}: {((step.Kind is GateStepKind.Build or GateStepKind.Analysis or GateStepKind.FileApp or GateStepKind.VNextBuild or GateStepKind.VNextLaws or GateStepKind.DeviceSuite or GateStepKind.Suites) ? "dotnet " : "puck ")}{string.Join(separator: ' ', values: step.Arguments.Select(selector: Quoted))}{When(step: step)}.")));
+    /// <summary>Build only selected light suites and vNext, deferring heavy suites and slow laws to the full gate.</summary>
     /// <param name="plan">The expanded change-scoped steps.</param>
     /// <returns>The fast steps, in order.</returns>
     public static IEnumerable<GateStep> Fast(IEnumerable<GateStep> plan) {
@@ -98,7 +102,9 @@ public static class GatePlan {
                         Arguments: ["build", SuiteArguments(suite: suite)[2], "-c", CliOptions.DefaultConfiguration, CliOptions.NoNodeReuse, "-v", "q", "-nologo"], Heavy: true);
                 }
                 if (selected.Length > 0) { yield return step with { Arguments = selected }; }
-            } else if ((step.Kind == GateStepKind.DocsCheck) || step.Sources) {
+            } else if (step.Kind == GateStepKind.VNextLaws) {
+                yield return step with { Arguments = [.. step.Arguments, "--", "--fast"] };
+            } else if ((step.Kind is GateStepKind.VNextBuild or GateStepKind.DocsCheck) || step.Sources) {
                 yield return step;
             }
         }
@@ -117,6 +123,14 @@ public static class GatePlan {
             if ((step.Gpu && !gpu) || (step.Sources && !sources)) { continue; }
 
             switch (step.Kind) {
+                case GateStepKind.VNextBuild:
+                    if (affected.VNext) { yield return step; }
+                    continue;
+                case GateStepKind.VNextLaws:
+                    if (affected.VNext) {
+                        yield return (gpu ? step with { Arguments = [.. step.Arguments, "--", "--require", "gpu/"] } : step);
+                    }
+                    continue;
                 case GateStepKind.Suites:
                     if (affected.Suites.Count > 0) { yield return step with { Arguments = [.. affected.Suites] }; }
                     continue;
