@@ -1,0 +1,703 @@
+using Puck.Formats;
+using Puck.Pir;
+using Binding = Puck.Pir.Binding;
+
+namespace Puck.Compiler;
+
+/// <summary>
+/// Lowers a checked module to PIR. A variable is the set of PIR values it holds now; where control meets, the values
+/// that differ become results (an <c>if</c>'s yields, a loop's carried values), so the form is SSA as it is made, the
+/// structured case of Braun et al. (2013) and Brandis and Mössenböck (1994). PIR has no early exit, so leaving a block
+/// sets a flag that guards what is left of the block.
+/// </summary>
+public sealed class Lowering {
+    readonly ModuleSymbol module;
+
+    Lowering(ModuleSymbol module) => this.module = module;
+
+    /// <summary>The module's PIR, verified: the CPU code, and the pass's two entries with their push block.</summary>
+    public static Module Lower(ModuleSymbol module) {
+        var made = Optimizer.Run(new Lowering(module).Module());
+        Verifier.Verify(made);
+        return made;
+    }
+
+    Module Module() {
+        var all = new List<Function>();
+        if (module.Tick is { } tick) {
+            all.Add(Simulation(tick));
+        }
+        foreach (var f in module.Functions) {
+            all.Add(Plain(f));
+        }
+        if (module.Migrate is { } migrate) {
+            all.Add(Migration(migrate));
+        }
+        if (module.Entry is { } entry) {
+            all.Add(Plain(entry));
+        }
+        var pushes = new List<PushBlock>();
+        if (module.Pass is { } pass) {
+            if (pass.Push.Count > 0) {
+                pushes.Add(Block(pass));
+            }
+            foreach (var (f, stage) in new[] { (pass.Vertex, Stage.Vertex), (pass.Fragment, Stage.Fragment) }) {
+                if (f is not null) {
+                    all.Add(Shader(f, stage, pass));
+                }
+            }
+        }
+        return new Module(module.Name, pushes.ToArray(), all.ToArray()) {
+            Tables = module.Tables.ToArray(),
+            Cells = module.Cells.ToArray(),
+            Externals = module.Externals.Select(e => new External(e.Name, e.Convention, e.Library ?? "", e.Symbol, e.Version,
+                e.Parameters.Select(p => p.Pir!).ToArray(), e.Result == Ty.None ? Seq<PType>.Empty : new[] { e.Result.Pir! }, e.Variadic, e.Effect)).ToArray(),
+        };
+    }
+
+    /// <summary>The pass's push block, at the offsets the gpu rule gives (spec/layout.md §2).</summary>
+    public static PushBlock Block(PassSymbol pass) {
+        var (size, _, offsets) = Measure.Struct(new StructType(pass.Push.Select(p => new Field(p.Variable.Name, p.Variable.Type.ToLayout())).ToArray()), LayoutRule.Gpu);
+        return new PushBlock(pass.Name, size, pass.Push.Select((p, i) => new PushMember(offsets[i], p.Variable.Name, p.Variable.Type.Pir!)).ToArray());
+    }
+
+    static Seq<Binding?> Unbound(int n) => new Binding?[n];
+
+    /// <summary>tick(self, env): state from self, each input through env's read pointers (spec/abi.md §1).</summary>
+    Function Simulation(FunctionSymbol f) {
+        var b = new Body(this, f);
+        var (self, env) = (b.Parameter("self", PType.Ptr), b.Parameter("env", PType.Ptr));
+        var layout = module.State;
+        foreach (var field in module.Fields) {
+            b.Set(field.Variable, b.LoadAll(layout!, field.Variable.Index, field.Variable.Type, self));
+        }
+        foreach (var input in module.Inputs) {
+            var at = b.Emit(v => new Load(v, env, 24 + 8 * input.Index), input.Name, PType.Ptr);
+            b.Set(input, b.LoadAll(new LayoutDescriptor(LayoutRule.State, (StructType)input.Type.ToLayout()), -1, input.Type, at));
+        }
+        b.Run(f.Body);
+        foreach (var field in module.Fields.Where(x => b.Writes(f.Body, x.Variable))) {
+            b.StoreAll(layout!, field.Variable.Index, b.Get(field.Variable), self);
+        }
+        return b.Finish("tick", Seq<PType>.Empty, Effect.Sim, []);
+    }
+
+    /// <summary>migrate(old, new, env) -> u32: every field from the old block into the new one; 0 accepts.</summary>
+    Function Migration(FunctionSymbol f) {
+        var b = new Body(this, f);
+        var (old, made) = (b.Parameter("old", PType.Ptr), b.Parameter("new", PType.Ptr));
+        b.Parameter("env", PType.Ptr);
+        b.Old = old;
+        b.Run(f.Body);
+        foreach (var field in module.Fields) {
+            b.StoreAll(module.State!, field.Variable.Index, b.Get(field.Variable), made);
+        }
+        return b.Finish("migrate", new[] { PType.U32 }, Effect.Sim, [b.Constant(PType.U32, 0)]);
+    }
+
+    Function Plain(FunctionSymbol f) {
+        var b = new Body(this, f);
+        foreach (var p in f.Parameters) {
+            var leaves = p.Type.Leaves.ToList();
+            b.Set(p, [.. leaves.Select((t, i) => b.Parameter(leaves.Count == 1 ? p.Name : $"{p.Name}_{i}", t))]);
+        }
+        var results = f.Result.Leaves.ToArray();
+        b.Run(f.Body);
+        return b.Finish(f.Name, results, f.Effect, b.Returned()) with { Inbound = f.Inbound };
+    }
+
+    Function Shader(FunctionSymbol f, Stage stage, PassSymbol pass) {
+        var b = new Body(this, f);
+        var bindings = new List<Binding?>();
+        foreach (var p in f.Parameters) {
+            b.Set(p, [b.Parameter(p.Name, PType.I32)]);
+            bindings.Add(new Binding(p.Index == 0 ? "vertex_index" : "instance_index"));
+        }
+        foreach (var m in pass.Push) {
+            b.Set(m.Variable, [b.Emit(v => new PushLoad(v, pass.Name, m.Variable.Name), m.Variable.Name, m.Variable.Type.Pir!)]);
+        }
+        b.Run(f.Body);
+        return b.Finish(f.Name, f.Result.Leaves.ToArray(), Effect.Gpu, b.Returned()) with {
+            ParamBindings = bindings.ToArray(),
+            ResultBindings = new Binding?[] { stage == Stage.Vertex ? new Binding("position") : Binding.At(0) },
+            Stage = stage,
+            Push = pass.Push.Count > 0 ? pass.Name : null,
+        };
+    }
+
+    /// <summary>One function being made.</summary>
+    sealed class Body {
+        const int Continues = 1, Breaks = 2, Returns = 3;
+
+        readonly Lowering owner;
+        readonly FunctionSymbol function;
+        readonly List<Value> parameters = [];
+        readonly Dictionary<string, int> names = new(StringComparer.Ordinal);
+        readonly Stack<(List<Instr> Instrs, Dictionary<(PType, Seq<ulong>), Value> Constants)> regions = [];
+        Dictionary<Variable, Value[]> now = [];
+        /// <summary>Whether, and how, the code has left what encloses it: one of the three above, or 0.</summary>
+        readonly Variable left = new("left", Ty.U32, VariableKind.Local, default);
+        readonly Variable result;
+        readonly bool flagged;
+
+        public Value? Old { get; set; }
+
+        public Body(Lowering owner, FunctionSymbol function) {
+            (this.owner, this.function) = (owner, function);
+            result = new Variable("result", function.Result, VariableKind.Local, default);
+            flagged = NeedsFlag(function.Body, false);
+            regions.Push(([], []));
+            if (flagged) {
+                Set(left, [Constant(PType.U32, 0)]);
+            }
+            if (function.Result != Ty.None) {
+                Set(result, Zeros(function.Result));
+            }
+        }
+
+        // ---- values and instructions
+
+        string Fresh(string name) {
+            var n = names.GetValueOrDefault(name);
+            names[name] = n + 1;
+            return n == 0 ? name : Fresh($"{name}.{n + 1}");
+        }
+
+        public Value Parameter(string name, PType type) {
+            var v = new Value(Fresh(name), type);
+            parameters.Add(v);
+            return v;
+        }
+
+        public void Set(Variable v, Value[] values) => now[v] = values;
+        public Value[] Get(Variable v) => now[v];
+        void Add(Instr i) => regions.Peek().Instrs.Add(i);
+
+        public Value Emit(Func<Value, Instr> make, string name, PType type) {
+            var v = new Value(Fresh(name), type);
+            Add(make(v));
+            return v;
+        }
+
+        public Value Constant(PType type, params ulong[] lanes) {
+            var key = (type, new Seq<ulong>(lanes.Length == type.Lanes ? lanes : Enumerable.Repeat(lanes[0], type.Lanes)));
+            foreach (var r in regions) {
+                if (r.Constants.TryGetValue(key, out var known)) {
+                    return known;
+                }
+            }
+            var v = Emit(x => new Const(x, key.Item2), "c", type);
+            regions.Peek().Constants.Add(key, v);
+            return v;
+        }
+
+        Value[] Zeros(Ty type) => [.. type.Leaves.Where(l => l.Kind != Kind.Ptr || !l.IsVector).Select(Zero)];
+
+        /// <summary>PIR has no address literals: a null is the u64 zero, converted.</summary>
+        Value Zero(PType type) => type.Kind == Kind.Ptr ? Emit(v => new Conversion(v, ConvertOp.Convert, Constant(PType.Of(Kind.U64), 0)), "null", PType.Ptr) : Constant(type, 0);
+
+        /// <summary>Every leaf of a field (or, at -1, of the whole block) from memory.</summary>
+        public Value[] LoadAll(LayoutDescriptor layout, int field, Ty type, Value at) => [.. type.Leaves.Select((t, i) =>
+            Emit(v => new Load(v, at, field < 0 ? RecordOffset(layout, i) : ModuleSymbol.OffsetOf(layout, field, i)), field < 0 ? layout.Root.Fields[i].Key : layout.Root.Fields[field].Key, t))];
+
+        static int RecordOffset(LayoutDescriptor layout, int leaf) => ModuleSymbol.OffsetOf(layout, leaf, 0);
+
+        public void StoreAll(LayoutDescriptor layout, int field, Value[] values, Value at) {
+            for (var i = 0; i < values.Length; i++) {
+                Add(new Pir.Store(values[i], at, ModuleSymbol.OffsetOf(layout, field, i)));
+            }
+        }
+
+        public Value[] Returned() => function.Result == Ty.None ? [] : now[result];
+
+        public Function Finish(string name, Seq<PType> results, Effect effect, Value[] returned) {
+            Add(new Return(returned));
+            return new Function(name, Unbound(parameters.Count), results, Unbound(results.Count), effect, Stage.None, null,
+                new Region(parameters.ToArray(), regions.Pop().Instrs.ToArray()), Seq<int>.Empty);
+        }
+
+        // ---- statements
+
+        /// <summary>Whether a list of statements can leave its block early.</summary>
+        static bool MayLeave(Statement s) => s switch {
+            Leave or Break or Continue => true,
+            Branch b => b.Then.Any(MayLeave) || b.Else.Any(MayLeave),
+            Count c => c.Body.Any(MayReturn),
+            Repeat r => r.Body.Any(MayReturn),
+            _ => false,
+        };
+
+        static bool MayReturn(Statement s) => s switch {
+            Leave => true,
+            Branch b => b.Then.Any(MayReturn) || b.Else.Any(MayReturn),
+            Count c => c.Body.Any(MayReturn),
+            Repeat r => r.Body.Any(MayReturn),
+            _ => false,
+        };
+
+        /// <summary>A flag is needed only where something is left to skip: after an early exit, or inside a loop.</summary>
+        static bool NeedsFlag(Seq<Statement> list, bool inLoop) {
+            for (var i = 0; i < list.Count; i++) {
+                if (MayLeave(list[i]) && (inLoop || i < list.Count - 1)) {
+                    return true;
+                }
+                var nested = list[i] switch {
+                    Branch b => NeedsFlag(b.Then, inLoop) || NeedsFlag(b.Else, inLoop),
+                    Count c => NeedsFlag(c.Body, true),
+                    Repeat r => NeedsFlag(r.Body, true),
+                    _ => false,
+                };
+                if (nested) {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        public bool Writes(Seq<Statement> list, Variable v) => Written(list).Contains(v);
+
+        HashSet<Variable> Written(IEnumerable<Statement> list) {
+            var set = new HashSet<Variable>();
+            void Visit(Statement s) {
+                switch (s) {
+                    case Store x: set.Add(x.Place.Root); break;
+                    case Leave:
+                        set.Add(result);
+                        set.Add(left);
+                        break;
+                    case Break or Continue: set.Add(left); break;
+                    case Branch b:
+                        foreach (var x in b.Then.Concat(b.Else)) { Visit(x); }
+                        break;
+                    case Count c:
+                        foreach (var x in c.Body) { Visit(x); }
+                        break;
+                    case Repeat r:
+                        foreach (var x in r.Body) { Visit(x); }
+                        break;
+                }
+            }
+            foreach (var s in list) {
+                Visit(s);
+            }
+            return set;
+        }
+
+        /// <summary>The variables that live outside a block and that it writes, in a fixed order.</summary>
+        List<Variable> Merged(IEnumerable<Statement> list) {
+            var written = Written(list);
+            return [.. now.Keys.Where(written.Contains)];
+        }
+
+        public void Run(Seq<Statement> list) => Run(list, 0);
+
+        void Run(Seq<Statement> list, int from) {
+            for (var i = from; i < list.Count; i++) {
+                Statement(list[i]);
+                if (i + 1 < list.Count && MayLeave(list[i])) {
+                    var rest = list.Skip(i + 1).ToArray();
+                    var here = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, 0)), "here", PType.Bool);
+                    Either(here, Merged(rest), () => Run(rest, 0), () => { });
+                    return;
+                }
+            }
+        }
+
+        /// <summary>An if: both arms give the merged variables' values, which become its results.</summary>
+        void Either(Value condition, List<Variable> merged, Action then, Action otherwise) {
+            var before = now;
+            Region Arm(Action body) {
+                now = new Dictionary<Variable, Value[]>(before);
+                regions.Push(([], []));
+                body();
+                var yields = merged.SelectMany(v => now[v]).ToArray();
+                Add(new Yield(yields));
+                return new Region(Seq<Value>.Empty, regions.Pop().Instrs.ToArray());
+            }
+            var a = Arm(then);
+            var b = Arm(otherwise);
+            now = before;
+            var results = merged.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
+            Add(new If(results.SelectMany(r => r).ToArray(), condition, a, results.Count == 0 && b.Body.Count == 1 ? null : b));
+            for (var i = 0; i < merged.Count; i++) {
+                now[merged[i]] = results[i];
+            }
+        }
+
+        void Statement(Statement s) {
+            switch (s) {
+                case Declare d:
+                    now[d.Variable] = Zeros(d.Variable.Type);
+                    break;
+                case Store x:
+                    Store(x.Place, Eval(x.Value));
+                    break;
+                case Branch b: {
+                    var condition = One(b.Condition);
+                    Either(condition, Merged(b.Then.Concat(b.Else)), () => Run(b.Then), () => Run(b.Else));
+                    break;
+                }
+                case Count c:
+                    Counted(c);
+                    break;
+                case Repeat r: {
+                    var merged = Merged(r.Body);
+                    Either(One(r.Condition), merged, () => Loop(merged, r.Bound, null, () => Run(r.Body), r.Body.Any(MayLeaveLoop), () => One(r.Condition)), () => { });
+                    AfterLoop(r.Body);
+                    break;
+                }
+                case Leave l:
+                    if (l.Value is { } value) {
+                        now[result] = Eval(value);
+                    }
+                    Flag(Returns);
+                    break;
+                case Break:
+                    Flag(Breaks);
+                    break;
+                case Continue:
+                    Flag(Continues);
+                    break;
+                case Do d:
+                    Eval(d.Call);
+                    break;
+                case MemoryWrite w: {
+                    var at = One(w.At);
+                    Add(new Pir.Store(One(w.Value), at, 0));
+                    break;
+                }
+            }
+        }
+
+        static bool MayLeaveLoop(Statement s) => s switch {
+            Leave or Break or Continue => true,
+            Branch b => b.Then.Any(MayLeaveLoop) || b.Else.Any(MayLeaveLoop),
+            Count c => c.Body.Any(MayReturn),
+            Repeat r => r.Body.Any(MayReturn),
+            _ => false,
+        };
+
+        void Flag(ulong how) {
+            if (flagged) {
+                now[left] = [Constant(PType.U32, how)];
+            }
+        }
+
+        void Store(Place p, Value[] values) {
+            var all = now.TryGetValue(p.Root, out var known) ? (Value[])known.Clone() : Zeros(p.Root.Type);
+            if (p.Lane >= 0) {
+                all[p.Leaf] = Emit(v => new Insert(v, all[p.Leaf], p.Lane, values[0]), p.Root.Name, all[p.Leaf].Type);
+            } else {
+                values.CopyTo(all, p.Leaf);
+            }
+            now[p.Root] = all;
+        }
+
+        /// <summary>for i in a..b: a constant count is the loop's own bound; otherwise the end is tested each time.</summary>
+        void Counted(Count c) {
+            var type = c.First.Type.Pir!;
+            var (first, last) = (c.First is Literal a ? a.Range.Low : (Int128?)null, c.Last is Literal b ? b.Range.Low : (Int128?)null);
+            var merged = Merged(c.Body);
+            var leaves = c.Body.Any(MayLeaveLoop);
+            if (first is { } f && last is { } l) {
+                if (l <= f) {
+                    return;
+                }
+                var start = One(c.First);
+                Loop(merged, (long)Int128.Min(l - f, c.Bound), index => {
+                    var step = type == PType.U32 ? index : Emit(v => new Conversion(v, Widens(type) ? ConvertOp.Convert : ConvertOp.Wrap, index), "step", type);
+                    now[c.Counter] = [f == 0 ? step : Emit(v => new Binary(v, Arith.Add, Mode.Proved, start, step), c.Counter.Name, type)];
+                }, () => Run(c.Body), leaves, null);
+            } else {
+                var (start, end) = (One(c.First), One(c.Last));
+                var any = Emit(v => new Compare(v, Cmp.Lt, start, end), "any", PType.Bool);
+                Either(any, merged, () => {
+                    now[c.Counter] = [start];
+                    Loop([c.Counter, .. merged], c.Bound, null, () => Run(c.Body), leaves, () => {
+                        now[c.Counter] = [Emit(v => new Binary(v, Arith.Add, Mode.Proved, now[c.Counter][0], Constant(type, 1)), c.Counter.Name, type)];
+                        return Emit(v => new Compare(v, Cmp.Lt, now[c.Counter][0], end), "more", PType.Bool);
+                    });
+                }, () => { });
+            }
+            AfterLoop(c.Body);
+        }
+
+        static bool Widens(PType t) => t.Kind is Kind.I64 or Kind.U64;
+
+        /// <summary>
+        /// A loop that carries <paramref name="merged"/>. <paramref name="again"/> says whether to run once more and is
+        /// asked only where the body did not leave; null runs it to its bound.
+        /// </summary>
+        void Loop(List<Variable> merged, long bound, Action<Value>? index, Action body, bool leaves, Func<Value>? again) {
+            if (leaves && !merged.Contains(left)) {
+                merged = [.. merged, left];
+            }
+            var before = now;
+            var inits = merged.SelectMany(v => before[v]).ToArray();
+            now = new Dictionary<Variable, Value[]>(before);
+            var ps = new List<Value>();
+            if (index is not null) {
+                ps.Add(new Value(Fresh("k"), PType.U32));
+            }
+            foreach (var v in merged) {
+                now[v] = [.. before[v].Select(x => new Value(Fresh(v.Name), x.Type))];
+                ps.AddRange(now[v]);
+            }
+            regions.Push(([], []));
+            index?.Invoke(ps[0]);
+            if (leaves) {
+                now[left] = [Constant(PType.U32, 0)];
+            }
+            body();
+            Value? more = null;
+            if (leaves) {
+                // Left by continue or not at all: go on, if there is more.
+                var stays = Emit(v => new Compare(v, Cmp.Lt, now[left][0], Constant(PType.U32, Breaks)), "stays", PType.Bool);
+                if (again is null) {
+                    more = stays;
+                } else {
+                    var ask = new Variable("more", Ty.Bool, VariableKind.Local, default);
+                    now[ask] = [Constant(PType.Bool, 0)];
+                    Either(stays, [ask, .. merged.Where(v => v != left)], () => now[ask] = [again()], () => { });
+                    more = now[ask][0];
+                }
+            } else if (again is not null) {
+                more = again();
+            }
+            Add(new Next(merged.SelectMany(v => now[v]).ToArray(), more));
+            var region = new Region(ps.ToArray(), regions.Pop().Instrs.ToArray());
+            now = before;
+            var results = merged.Select(v => now[v].Select(x => new Value(Fresh(v.Name), x.Type)).ToArray()).ToList();
+            Add(new Pir.Loop(results.SelectMany(r => r).ToArray(), index is not null, bound, inits, region));
+            for (var i = 0; i < merged.Count; i++) {
+                now[merged[i]] = results[i];
+            }
+        }
+
+        /// <summary>A break or continue ends with its loop; a return goes on leaving.</summary>
+        void AfterLoop(Seq<Statement> body) {
+            if (!body.Any(MayLeaveLoop)) {
+                return;
+            }
+            if (!body.Any(MayReturn)) {
+                now[left] = [Constant(PType.U32, 0)];
+                return;
+            }
+            var returned = Emit(v => new Compare(v, Cmp.Eq, now[left][0], Constant(PType.U32, Returns)), "returned", PType.Bool);
+            now[left] = [Emit(v => new Select(v, returned, Constant(PType.U32, Returns), Constant(PType.U32, 0)), "left", PType.U32)];
+        }
+
+        // ---- expressions
+
+        Value One(Expr e) => Eval(e)[0];
+
+        Value[] Eval(Expr e) {
+            switch (e) {
+                case Literal l when l.Type == Ty.Ptr:
+                    return [Zero(PType.Ptr)];
+                case Literal l:
+                    return [Constant(l.Type.Pir!, [.. l.Lanes])];
+                case Read r: {
+                    var values = r.Place.Root.Kind == VariableKind.Old ? Previous(r.Place.Root) : now[r.Place.Root];
+                    return r.Place.Lane >= 0 ? [Lane(values[r.Place.Leaf], r.Place.Lane)] : values[r.Place.Leaf..(r.Place.Leaf + r.Place.Count)];
+                }
+                case Operate o: {
+                    var (a, b) = (One(o.A), One(o.B));
+                    if (o.Type.Pir is { IsFloat: false } t) {
+                        // What the back ends rest on travels with the operand (spec/pir.md §3.3).
+                        if (o.Op is Arith.Div or Arith.Rem or Arith.Shl or Arith.Shr) {
+                            b = Proved(b, o.B, true);
+                        }
+                        if (o.Op is Arith.Div or Arith.Rem && t.IsSigned && o.B.Range.Low <= -1 && o.B.Range.High >= -1) {
+                            a = Proved(a, o.A, true);
+                        }
+                        if (o.Mode == Mode.Sat) {
+                            (a, b) = (Proved(a, o.A, false), Proved(b, o.B, false));
+                        }
+                    }
+                    return [Emit(v => new Binary(v, o.Op, o.Mode, a, b), "t", o.Type.Pir!)];
+                }
+                case Apply a: {
+                    var x = One(a.A);
+                    return [Emit(v => new Pir.Unary(v, a.Op, x), "t", a.Type.Pir!)];
+                }
+                case Comparison c: {
+                    var (a, b) = (One(c.A), One(c.B));
+                    return [Emit(v => new Compare(v, c.Op, a, b), "t", PType.Bool)];
+                }
+                case Logic l: {
+                    var a = One(l.A);
+                    if (l.B.Eager) {
+                        var b = One(l.B);
+                        return [Emit(v => new Binary(v, l.And ? Arith.And : Arith.Or, Mode.Proved, a, b), "t", PType.Bool)];
+                    }
+                    return Chosen(a, Ty.Bool, () => l.And ? [One(l.B)] : [Constant(PType.Bool, 1)], () => l.And ? [Constant(PType.Bool, 0)] : [One(l.B)]);
+                }
+                case Choose c: {
+                    var condition = One(c.Condition);
+                    if (c.A.Eager && c.B.Eager) {
+                        var (a, b) = (Eval(c.A), Eval(c.B));
+                        return [.. a.Zip(b, (x, y) => Emit(v => new Pir.Select(v, condition, x, y), "t", x.Type))];
+                    }
+                    return Chosen(condition, c.Type, () => Eval(c.A), () => Eval(c.B));
+                }
+                case Limit l: {
+                    var (x, lo, hi) = (One(l.X), One(l.Low), One(l.High));
+                    return [Emit(v => new Clamp(v, x, lo, hi), "t", l.Type.Pir!)];
+                }
+                case Cast c: {
+                    var x = One(c.A);
+                    return [Emit(v => new Conversion(v, c.Op, x), "t", c.Type.Pir!)];
+                }
+                case Build b when b.Type is Ty.Record:
+                    return [.. b.Parts.SelectMany(Eval)];
+                case Build b: {
+                    var lanes = b.Parts.Select(One).ToList().SelectMany(v => v.Type.IsVector ? Enumerable.Range(0, v.Type.Lanes).Select(i => Lane(v, i)) : [v]).ToArray();
+                    return [Emit(v => new Construct(v, lanes), "t", b.Type.Pir!)];
+                }
+                case Pick p: {
+                    var values = Eval(p.From);
+                    return p.Lane >= 0 ? [Lane(values[p.Leaf], p.Lane)] : values[p.Leaf..(p.Leaf + p.Count)];
+                }
+                case TableRead t: {
+                    var at = Proved(One(t.At), t.At, true);
+                    return [Emit(v => new Lookup(v, t.Table, at), "t", t.Type.Pir!)];
+                }
+                case MemoryRead m: {
+                    var at = One(m.At);
+                    return [Emit(v => new Load(v, at, 0), "t", m.Type.Pir!)];
+                }
+                case Advance a: {
+                    var from = One(a.From);
+                    if (a.By is Literal n && n.Range.Low >= 0 && n.Range.Low <= int.MaxValue) {
+                        return [Emit(v => new Offset(v, from, (int)n.Range.Low), "p", PType.Ptr)];
+                    }
+                    var by = One(a.By);
+                    return [Emit(v => new Indexed(v, from, by, 1), "p", PType.Ptr)];
+                }
+                case SymbolAddress s:
+                    return [Emit(v => new AddressOf(v, s.Symbol), "p", PType.Ptr)];
+                case Buffer b:
+                    return [Emit(v => new Pir.Stack(v, b.Bytes), "p", PType.Ptr)];
+                case Corner c: {
+                    // ((i - 1) / 2, 1/2 at i = 1 and -1/2 elsewhere): shape.pir's corner.
+                    var i = One(c.At);
+                    var one = Constant(PType.I32, 1);
+                    var half = Constant(PType.F32, Bits(0.5f));
+                    var from = Emit(v => new Binary(v, Arith.Sub, Mode.Wrap, i, one), "t", PType.I32);
+                    var x = Emit(v => new Conversion(v, ConvertOp.Convert, from), "t", PType.F32);
+                    var across = Emit(v => new Binary(v, Arith.Mul, Mode.Proved, x, half), "x", PType.F32);
+                    var top = Emit(v => new Compare(v, Cmp.Eq, i, one), "top", PType.Bool);
+                    var up = Emit(v => new Pir.Select(v, top, half, Constant(PType.F32, Bits(-0.5f))), "y", PType.F32);
+                    return [Emit(v => new Construct(v, new[] { across, up }), "corner", PType.Vec(Kind.F32, 2))];
+                }
+                case Invoke i: return Call(i);
+                default: throw new InvalidOperationException($"{e.GetType().Name} reached lowering; the checker lets it through only where it has a meaning");
+            }
+        }
+
+        /// <summary>The value with what the checker proved of it; only where it says something, unless it must.</summary>
+        Value Proved(Value v, Expr e, bool always) {
+            if (e is Literal || (!always && e.Range.Low <= Range.Of(v.Type.Element).Low && e.Range.High >= Range.Of(v.Type.Element).High)) {
+                return v;
+            }
+            return Emit(x => new Prove(x, v, e.Range.Low, e.Range.High, e.Range.ExcludesZero && e.Range.Low < 0 && e.Range.High > 0), v.Name.Split('.')[0], v.Type);
+        }
+
+        static ulong Bits(float f) => (uint)BitConverter.SingleToInt32Bits(f);
+        Value Lane(Value v, int lane) => Emit(x => new Extract(x, v, lane), "t", v.Type.Element);
+
+        Value[] Chosen(Value condition, Ty type, Func<Value[]> a, Func<Value[]> b) {
+            var chosen = new Variable("t", type, VariableKind.Local, default);
+            now[chosen] = Zeros(type);
+            Either(condition, [chosen], () => now[chosen] = a(), () => now[chosen] = b());
+            var values = now[chosen];
+            now.Remove(chosen);
+            return values;
+        }
+
+        readonly Dictionary<int, Value[]> previous = [];
+
+        Value[] Previous(Variable v) {
+            // The old block does not change, so each field is read once where no arm hides it.
+            if (regions.Count > 1) {
+                return LoadAll(owner.module.Previous!, v.Index, v.Type, Old!);
+            }
+            if (!previous.TryGetValue(v.Index, out var values)) {
+                previous.Add(v.Index, values = LoadAll(owner.module.Previous!, v.Index, v.Type, Old!));
+            }
+            return values;
+        }
+
+        Value[] Call(Invoke i) {
+            var args = i.Args.SelectMany(Eval).ToList();
+            Value[] Results(IEnumerable<PType> types) => [.. types.Select(t => new Value(Fresh("r"), t))];
+            var results = Results(i.Type.Leaves);
+            switch (i.Callee) {
+                case Callee.Local l:
+                    Add(new Pir.Call(results, l.Function.Name, args.ToArray()));
+                    break;
+                case Callee.Outside o:
+                    Add(new Pir.Call(results, o.External.Name, args.ToArray()));
+                    break;
+                case Callee.HostEntry h: {
+                    var entry = Emit(v => new Load(v, args[0], HostTable.Offset(h.Index)), HostTable.Entries[h.Index].Name, PType.Ptr);
+                    Add(new CallPointer(results, Convention.Puck, false, entry, args.Skip(1).ToArray()));
+                    break;
+                }
+                case Callee.Pointer p:
+                    Add(new CallPointer(results, p.External.Convention, p.External.Variadic, args[0], args.Skip(1).ToArray()));
+                    break;
+            }
+            return results;
+        }
+    }
+}
+
+/// <summary>Removes what nothing uses: the loads of fields a tick never reads, and constants folded away.</summary>
+public static class Optimizer {
+    public static Module Run(Module m) => m with { Functions = m.Functions.Select(Clean).ToArray() };
+
+    static Function Clean(Function f) {
+        while (true) {
+            var used = new HashSet<string>(StringComparer.Ordinal);
+            Collect(f.Body, used);
+            var removed = false;
+            var body = Filter(f.Body, used, ref removed);
+            if (!removed) {
+                return f;
+            }
+            f = f with { Body = body };
+        }
+    }
+
+    static void Collect(Region r, HashSet<string> used) {
+        foreach (var i in r.Body) {
+            foreach (var u in i.Uses) {
+                used.Add(u.Name);
+            }
+            foreach (var n in i.Regions) {
+                Collect(n, used);
+            }
+        }
+    }
+
+    static Region Filter(Region r, HashSet<string> used, ref bool removed) {
+        var kept = new List<Instr>();
+        foreach (var i in r.Body) {
+            if (Pure(i) && !i.Defines.Any(d => used.Contains(d.Name))) {
+                removed = true;
+                continue;
+            }
+            kept.Add(i switch {
+                If x => x with { Then = Filter(x.Then, used, ref removed), Else = x.Else is null ? null : Filter(x.Else, used, ref removed) },
+                Loop l => l with { Body = Filter(l.Body, used, ref removed) },
+                _ => i,
+            });
+        }
+        return r with { Body = kept.ToArray() };
+    }
+
+    /// <summary>An instruction whose only effect is its results. A proved division cannot trap.</summary>
+    static bool Pure(Instr i) => !i.IsTerminator && i is not (Pir.Store or Pir.Call or CallPointer) && i.Regions.All(r => r.Body.All(x => x.IsTerminator || Pure(x)));
+}

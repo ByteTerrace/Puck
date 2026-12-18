@@ -1,0 +1,477 @@
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+public sealed partial class Checker {
+    readonly record struct Argument(string? Name, Syntax Value, Syntax Node);
+
+    static List<Argument> ArgumentsOf(Syntax call) {
+        var list = new List<Argument>();
+        foreach (var a in call.Child(SyntaxKind.Arguments)?.All(SyntaxKind.Argument) ?? []) {
+            list.Add(new Argument(a.Token(TokenKind.Assign) is not null ? NameOf(a, 0) : null, a.Nodes[^1], a));
+        }
+        return list;
+    }
+
+    static readonly string[] Conversions = ["i8", "i16", "i32", "i64", "u8", "u16", "u32", "u64", "fixed", "fixed32", "f32", "ptr"];
+    static readonly Dictionary<string, int> BuiltIns = new(StringComparer.Ordinal) {
+        ["clamp"] = 3, ["min"] = 2, ["max"] = 2, ["abs"] = 1, ["wide"] = 1, ["narrow"] = 1, ["round"] = 1, ["floor"] = 1, ["wrap"] = 1, ["sat"] = 1,
+        ["shown"] = 1, ["corner"] = 1, ["load"] = 2, ["store"] = 3, ["stack"] = 1, ["address"] = 1, ["length"] = 1,
+    };
+
+    Expr Call(Syntax s, Ty? want) {
+        var callee = s.Nodes[0];
+        if (callee.Kind == SyntaxKind.Select) {
+            return MemberCall(s, callee);
+        }
+        if (callee.Kind != SyntaxKind.Name) {
+            return Bad("T020", callee.Span, "only a name is called", Replace(s.Span, callee.Text));
+        }
+        var name = callee.Text;
+        if (functions.TryGetValue(name, out var f)) {
+            return FunctionCall(s, f);
+        }
+        if (externals.TryGetValue(name, out var e)) {
+            return ForeignCall(s, e);
+        }
+        if (records.TryGetValue(name, out var r)) {
+            return RecordValue(s, r);
+        }
+        if (Conversions.Contains(name) || BuiltIns.ContainsKey(name)) {
+            return BuiltIn(s, name, want);
+        }
+        if (declared.TryGetValue(name, out var other) || locals.ContainsKey(name)) {
+            return Bad("N008", callee.Span, $"'{name}' is {(other.What is null ? "a value" : other.What)}, not a function", Replace(s.Span, name));
+        }
+        var near = Nearest.To(name, functions.Keys.Concat(externals.Keys).Concat(BuiltIns.Keys).Concat(Conversions));
+        return Bad("N001", callee.Span, $"no function is named '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(s.Span, "0") : Replace(callee.Span, near));
+    }
+
+    /// <summary>Checks a count of arguments; a fix adds zeros or cuts what is extra.</summary>
+    bool Counted(Syntax s, string name, int need, IReadOnlyList<Ty>? types = null, bool more = false) {
+        var args = ArgumentsOf(s);
+        if (args.Count == need || (more && args.Count > need)) {
+            return true;
+        }
+        var list = s.Child(SyntaxKind.Arguments)!.Value;
+        var kept = args.Take(need).Select(a => a.Node.Text).Concat(Enumerable.Range(args.Count, Math.Max(0, need - args.Count)).Select(i => types is null ? "0" : Zero(types[i])));
+        Error("T018", s.Span, $"'{name}' takes {need} argument{(need == 1 ? "" : "s")}, and this gives {args.Count}", Replace(list.Span, $"({string.Join(", ", kept)})"));
+        return false;
+    }
+
+    Expr FunctionCall(Syntax s, FunctionSymbol f) {
+        if (where == Where.Constant) {
+            return Bad("A004", s.Span, "a constant is known when the module compiles, and a function runs later", Replace(s.Span, Zero(f.Result)));
+        }
+        if (f.Inbound != Convention.Puck) {
+            return Bad("N008", s.Span, $"'{f.Name}' is entered by foreign code, not called; its address is address({f.Name})", Replace(s.Span, $"address({f.Name})"));
+        }
+        if (!Counted(s, f.Name, f.Parameters.Count, f.Parameters.Select(p => p.Type).ToList())) {
+            return UnknownValue;
+        }
+        var args = Arguments(s, f.Parameters.Select(p => p.Type).ToList());
+        current.Calls.Add((f, s.Span));
+        return args is null || f.Result.IsUnknown ? UnknownValue : new Invoke(new Callee.Local(f), args);
+    }
+
+    Seq<Expr>? Arguments(Syntax s, IReadOnlyList<Ty> types) => Unwrapped(() => {
+        var args = ArgumentsOf(s);
+        var values = args.Select((a, i) => i < types.Count ? Coerce(Bind(a.Value, types[i]), types[i], a.Value.Span) : Bind(a.Value, null)).ToArray();
+        return values.Any(v => v.Type.IsUnknown) ? null : new Seq<Expr>(values);
+    });
+
+    Expr ForeignCall(Syntax s, ExternalSymbol e) {
+        var types = e.Parameters.ToList();
+        if (e.Library is null) {
+            types.Insert(0, Ty.Ptr);
+        }
+        if (!Counted(s, e.Name, types.Count, types, e.Variadic)) {
+            return UnknownValue;
+        }
+        Node(s.Span, $"'{e.Name}' is a foreign call");
+        var args = Arguments(s, types);
+        foreach (var (a, i) in (args ?? Seq<Expr>.Empty).Select((a, i) => (a, i)).Skip(types.Count)) {
+            if (AbiOf(a.Type) is null or AbiType.F32) {
+                var node = ArgumentsOf(s)[i].Value;
+                return Bad("T012", node.Span, $"an argument past '...' is an integer, bool or ptr, not {a.Type}", Replace(node.Span, "0"));
+            }
+        }
+        if (args is null || e.Result.IsUnknown) {
+            return UnknownValue;
+        }
+        if (e.Library is null) {
+            return new Invoke(new Callee.Pointer(e), args);
+        }
+        Use(e);
+        current.OutsideCalls.Add((e, s.Span));
+        return new Invoke(new Callee.Outside(e), args);
+    }
+
+    void Use(ExternalSymbol e) {
+        if (!module.Externals.Contains(e)) {
+            module.Externals.Add(e);
+        }
+    }
+
+    /// <summary><c>Module.function(...)</c> or <c>host.entry(...)</c>.</summary>
+    Expr MemberCall(Syntax s, Syntax callee) {
+        if (callee.Nodes.Count == 0 || callee.Token(TokenKind.Name) is not { } member) {
+            return UnknownValue;
+        }
+        var name = callee.TextOf(member);
+        var left = callee.Nodes[0];
+        if (left.Kind == SyntaxKind.Name && module.Imports.Contains(left.Text) && imports.TryGetValue(left.Text, out var import)) {
+            var export = import.Exports.FirstOrDefault(x => x.Name == name);
+            if (export is null || name is "tick") {
+                var near = Nearest.To(name, import.Exports.Select(x => x.Name).Where(x => x != "tick"));
+                return Bad("N010", member.Span, $"module '{left.Text}' exports no function '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(s.Span, "0") : Replace(member.Span, near));
+            }
+            var types = export.Signature.Args.Select(TypeOf).ToList();
+            if (!Counted(s, $"{left.Text}.{name}", types.Count, types)) {
+                return UnknownValue;
+            }
+            var args = Arguments(s, types);
+            var symbol = new ExternalSymbol($"{left.Text}.{name}", Convention.Puck, left.Text, name, null, types.ToArray(), export.Signature.Result is { } r ? TypeOf(r) : Ty.None, false, export.Effect, default);
+            Use(symbol);
+            current.OutsideCalls.Add((symbol, s.Span));
+            if (export.Effect == Effect.Node) {
+                current.Node ??= (s.Span, $"it calls '{symbol.Name}', which is node code");
+            }
+            return args is null ? UnknownValue : new Invoke(new Callee.Outside(symbol), args);
+        }
+        var host = Bind(left, null);
+        if (host.Type != Ty.Host) {
+            return host.Type.IsUnknown ? host : Bad("N010", member.Span, $"{host.Type} has no function '{name}'", Replace(s.Span, left.Text));
+        }
+        var entries = HostTable.Entries;
+        var i = Enumerable.Range(0, entries.Count).FirstOrDefault(k => entries[k].Name == name, -1);
+        if (i < 0) {
+            var near = Nearest.To(name, entries.Select(x => x.Name)) ?? "log";
+            return Bad("N010", member.Span, $"the host has no entry '{name}'; did you mean '{near}'?", Replace(member.Span, near));
+        }
+        var signature = Formats.Signature.Parse(entries[i].Signature);
+        var want = signature.Args.Select(TypeOf).ToList();
+        if (!Counted(s, $"host.{name}", want.Count, want)) {
+            return UnknownValue;
+        }
+        Node(s.Span, "it calls the host");
+        var given = Arguments(s, want);
+        return given is null ? UnknownValue : new Invoke(new Callee.HostEntry(i, signature.Result is { } result ? TypeOf(result) : Ty.None), given.Prepend(host).ToArray());
+    }
+
+    static Ty TypeOf(AbiType t) => new Ty.Plain(PType.Of(Enum.Parse<Kind>(t.ToString())));
+
+    Expr RecordValue(Syntax s, Ty.Record r) {
+        var args = ArgumentsOf(s);
+        var parts = new Expr?[r.Members.Count];
+        var bad = false;
+        foreach (var a in args) {
+            var i = a.Name is null ? -1 : r.Find(a.Name);
+            if (i < 0 || parts[i] is not null) {
+                return Bad("T021", a.Node.Span, a.Name is null ? $"a {r.Name} names its members: {string.Join(", ", r.Members.Select(m => $"{m.Name} = ..."))}"
+                    : i < 0 ? $"{r.Name} has no member '{a.Name}'" : $"'{a.Name}' is given twice", Replace(s.Span, Zero(r)));
+            }
+            parts[i] = Unwrapped(() => Coerce(Bind(a.Value, r.Members[i].Type), r.Members[i].Type, a.Value.Span));
+            bad |= parts[i]!.Type.IsUnknown;
+        }
+        var missing = Enumerable.Range(0, parts.Length).Where(i => parts[i] is null).Select(i => r.Members[i]).ToList();
+        if (missing.Count > 0) {
+            var list = s.Child(SyntaxKind.Arguments)!.Value;
+            return Bad("T021", s.Span, $"{r.Name} needs a value for {string.Join(", ", missing.Select(m => $"'{m.Name}'"))}",
+                Insert(list.Span.End - 1, (args.Count > 0 ? ", " : "") + string.Join(", ", missing.Select(m => $"{m.Name} = {Zero(m.Type)}"))));
+        }
+        return bad ? UnknownValue : new Build(r, parts.Select(p => p!).ToArray());
+    }
+
+    Expr BuiltIn(Syntax s, string name, Ty? want) {
+        var need = BuiltIns.GetValueOrDefault(name, 1);
+        if (!Counted(s, name, need)) {
+            return UnknownValue;
+        }
+        var args = ArgumentsOf(s);
+        var first = args[0].Value;
+        switch (name) {
+            case "wrap": {
+                var saved = wrapping;
+                wrapping = true;
+                var value = Bind(first, want);
+                wrapping = saved;
+                return value;
+            }
+            case "sat": return Saturated(s, first, want);
+            case "clamp": return Unwrapped(() => Clamped(s, args, want));
+            case "min" or "max": {
+                var (a, b) = Unwrapped(() => Pair(first, args[1].Value, want));
+                return Least(s, name == "min" ? Arith.Min : Arith.Max, a, b, first, args[1].Value);
+            }
+            case "abs": {
+                var a = Unwrapped(() => Bind(first, want));
+                return Absolute(a, s, first);
+            }
+            case "wide" or "narrow": {
+                var target = name == "wide" ? Kind.Fixed : Kind.Fixed32;
+                var a = Unwrapped(() => Bind(first, want?.Pir is { } w ? new Ty.Plain(w with { Kind = name == "wide" ? Kind.Fixed32 : Kind.Fixed }) : name == "wide" ? Ty.Fixed32 : Ty.Fixed));
+                if (a.Type.IsUnknown) {
+                    return a;
+                }
+                if (a.Type.Pir is not { IsFixed: true } t) {
+                    return Bad("T001", first.Span, $"'{name}' takes a {(name == "wide" ? "fixed32" : "fixed")}, and this is {a.Type}", Replace(s.Span, ConvertText(a.Type, new Ty.Plain((a.Type.Pir ?? PType.Fixed) with { Kind = target }), first.Text)));
+                }
+                return t.Kind == target ? Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, first.Text)) : Converted(new Ty.Plain(t with { Kind = target }), a, Mode.Sat, s.Span, first);
+            }
+            case "round" or "floor": return Rounded(s, name, first, want, Mode.Proved);
+            case "shown": return ShownValue(s, first);
+            case "corner": {
+                var a = Unwrapped(() => Coerce(Bind(first, Ty.I32), Ty.I32, first.Span));
+                return where != Where.Shader ? Bad("E006", s.Span, "corner gives a vertex its place, so only a vertex block uses it", Replace(s.Span, "(0, 0)"))
+                    : a.Type.IsUnknown ? a : new Corner(a);
+            }
+            case "load": {
+                var type = MemoryType(first);
+                var at = Unwrapped(() => Coerce(Bind(args[1].Value, Ty.Ptr), Ty.Ptr, args[1].Value.Span));
+                Node(s.Span, "it reads memory");
+                return type is null || at.Type.IsUnknown ? UnknownValue : new MemoryRead(type, at);
+            }
+            case "store": return Bad("T022", s.Span, "store writes memory and gives no value; write it as a statement of its own", Replace(s.Span, "0"));
+            case "stack": {
+                var bytes = Whole(first, "a buffer's size");
+                Node(s.Span, "it takes the address of a buffer");
+                if (bytes > 1 << 20) {
+                    return Bad("R008", first.Span, $"a buffer of {bytes} bytes is over 1048576, the most one function's frame holds; reserve it from a pool", Replace(first.Span, "1048576"));
+                }
+                return bytes is null ? UnknownValue : new Buffer((int)bytes.Value);
+            }
+            case "address": {
+                var symbol = first.Kind == SyntaxKind.Name ? first.Text : "";
+                if (constants.ContainsKey(symbol)) {
+                    Constant(symbol, first.Span);
+                }
+                if (!tables.ContainsKey(symbol) && !module.Cells.Contains(symbol) && !(functions.TryGetValue(symbol, out var g) && g.Inbound != Convention.Puck)) {
+                    var near = Nearest.To(symbol, tables.Keys.Concat(module.Cells).Concat(functions.Values.Where(x => x.Inbound != Convention.Puck).Select(x => x.Name)));
+                    return Bad("N008", first.Span, "only a table, a cell or a function foreign code enters has an address", near is null ? Replace(s.Span, "null") : Replace(first.Span, near));
+                }
+                Node(s.Span, "it takes an address");
+                return new SymbolAddress(symbol);
+            }
+            case "length": return first.Kind != SyntaxKind.Text ? Bad("T001", first.Span, "length counts a text's bytes, and this is not a text in quotes", Replace(s.Span, "0"))
+                : Constant(Ty.U64, System.Text.Encoding.UTF8.GetByteCount(Unquote(first.Text)));
+            default: return Conversion(s, name, first, wrapping ? Mode.Wrap : Mode.Proved);
+        }
+    }
+
+    Ty? MemoryType(Syntax s) {
+        if (s.Kind == SyntaxKind.Name && Plains.TryGetValue(s.Text, out var t) && t.Pir is not null && t != Ty.Host) {
+            return t;
+        }
+        var near = s.Kind == SyntaxKind.Name ? Nearest.To(s.Text, Plains.Keys.Where(k => k != "Host")) : null;
+        Error("N001", s.Span, "memory is read and written by a type's name, such as u32, first", Replace(s.Span, near ?? "u32"));
+        return null;
+    }
+
+    /// <summary>One operation that saturates: + - * on whole numbers, or a conversion.</summary>
+    Expr Saturated(Syntax s, Syntax inner, Ty? want) {
+        while (inner.Kind == SyntaxKind.Group && inner.Nodes.Count == 1) {
+            inner = inner.Nodes[0];
+        }
+        return Unwrapped(() => {
+            if (inner.Kind == SyntaxKind.Binary && inner.Operator is { Kind: TokenKind.Plus or TokenKind.Minus or TokenKind.Star }) {
+                return Binary(inner, want, Mode.Sat);
+            }
+            if (inner.Kind == SyntaxKind.Invoke && inner.Nodes[0].Kind == SyntaxKind.Name && ArgumentsOf(inner) is [var only]) {
+                var name = inner.Nodes[0].Text;
+                if (name is "round" or "floor") {
+                    return Rounded(inner, name, only.Value, want, Mode.Sat);
+                }
+                if (Conversions.Contains(name)) {
+                    return Conversion(inner, name, only.Value, Mode.Sat);
+                }
+            }
+            return Bad("T019", s.Span, "sat takes one +, -, * or conversion, since a sum that saturates twice is not the sum saturated", Replace(s.Span, inner.Text));
+        });
+    }
+
+    Expr Clamped(Syntax s, List<Argument> args, Ty? want) {
+        var (x, lo, hi) = (args[0].Value, args[1].Value, args[2].Value);
+        var value = Bind(x, want);
+        if (value.Type.IsUnknown) {
+            return value;
+        }
+        if (value.Type.Pir is not { IsNumeric: true } t) {
+            return Bad("T006", x.Span, $"clamp takes numbers, and this is {value.Type}", Replace(s.Span, x.Text));
+        }
+        Expr Edge(Syntax e) {
+            var single = e.Kind != SyntaxKind.Group || e.Nodes.Count == 1;
+            var edge = Bind(e, single ? new Ty.Plain(t.Element) : value.Type);
+            return edge.Type.Pir == t.Element && t.IsVector ? Vector(new Ty.Plain(t), [.. Enumerable.Repeat(edge, t.Lanes)]) : Coerce(edge, value.Type, e.Span);
+        }
+        var (low, high) = (Edge(lo), Edge(hi));
+        if (low.Type.IsUnknown || high.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        if (!t.IsFloat && low.Range.High > high.Range.Low) {
+            var laned = low is Literal a && high is Literal b && t.IsVector && a.Lanes.Zip(b.Lanes).All(p => ValueOf(t.Element, p.First) <= ValueOf(t.Element, p.Second));
+            if (!laned) {
+                return Bad("R006", s.Span, low is Literal && high is Literal ? "clamp's lower bound is above its upper bound" : "clamp's lower bound is not proved at or below its upper bound",
+                    low is Literal && high is Literal ? [Replace(lo.Span, hi.Text), Replace(hi.Span, lo.Text)] : [Replace(s.Span, $"min(max({x.Text}, {lo.Text}), {hi.Text})")]);
+            }
+        }
+        var limited = new Limit(value.Type, value, low, high);
+        return t.IsFloat ? limited : limited with { Range = Range.Arith(Arith.Min, Range.Arith(Arith.Max, value.Range, low.Range), high.Range) };
+    }
+
+    Expr Least(Syntax s, Arith op, Expr a, Expr b, Syntax l, Syntax r) {
+        if (a.Type.IsUnknown || b.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        if (a.Type.Pir is not { IsNumeric: true } ta) {
+            return Bad("T006", l.Span, $"{(op == Arith.Min ? "min" : "max")} takes numbers, and this is {a.Type}", Replace(s.Span, l.Text));
+        }
+        if (a.Type != b.Type && !(b.Type.Pir is { } tb && tb.Element == ta.Element && (tb.IsVector != ta.IsVector))) {
+            return Mismatch(a.Type, b.Type, l, r);
+        }
+        var type = new Ty.Plain(Types.Broadcast(ta, b.Type.Pir!));
+        var value = new Operate(type, op, Mode.Proved, a, b);
+        return ta.IsFloat ? value : value with { Range = Range.Arith(op, a.Range, b.Range) };
+    }
+
+    Expr Absolute(Expr a, Syntax s, Syntax inner) {
+        if (a.Type.IsUnknown) {
+            return a;
+        }
+        if (a.Type.Pir is not { IsNumeric: true } t) {
+            return Bad("T006", inner.Span, $"abs takes a number, and this is {a.Type}", Replace(s.Span, inner.Text));
+        }
+        if (t.IsInt && !t.IsSigned) {
+            return Bad("T019", s.Span, $"a {a.Type} is never negative", Replace(s.Span, inner.Text));
+        }
+        var full = Range.Of(t.Element);
+        if (t.IsInt && a.Range.Low == full.Low) {
+            return Bad("R001", inner.Span, $"{t.Element}'s least value has no positive twin, and it is not ruled out", Replace(inner.Span, t.IsVector ? Zero(a.Type) : $"max({inner.Text}, {full.Low + 1})"));
+        }
+        var value = new Apply(a.Type, UnaryOp.Abs, a);
+        if (t.IsFloat) {
+            return value;
+        }
+        var (low, high) = (Int128.Abs(a.Range.Low), Int128.Abs(a.Range.High));
+        return value with { Range = new Range(a.Range.Low <= 0 && a.Range.High >= 0 ? 0 : Int128.Min(low, high), Int128.Max(low, high), a.Range.ExcludesZero) };
+    }
+
+    /// <summary><c>round</c> and <c>floor</c>: a fixed value to a whole number, i64 unless the place wants another.</summary>
+    Expr Rounded(Syntax s, string name, Syntax inner, Ty? want, Mode mode) {
+        var a = Unwrapped(() => Bind(inner, null));
+        if (a.Type.IsUnknown) {
+            return a;
+        }
+        if (a.Type.Pir is not { IsFixed: true } t) {
+            return Bad("T001", inner.Span, $"'{name}' takes a fixed, and this is {a.Type}", Replace(s.Span, inner.Text));
+        }
+        var ft = t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+        Int128 To(Int128 raw) => name == "round" ? Formats.Fixed.RoundToInt(ft, (long)raw) : Formats.Fixed.FloorToInt(ft, (long)raw);
+        var range = new Range(To(a.Range.Low), To(a.Range.High));
+        var wide = new Ty.Plain(t with { Kind = Kind.I64 });
+        var target = want?.Pir is { IsInt: true } w ? w.Element : wide.Type.Element;
+        var op = name == "round" ? ConvertOp.Round : ConvertOp.Floor;
+        if (range.Within(Range.Of(target))) {
+            return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), op, a) { Range = range };
+        }
+        mode = mode == Mode.Proved && wrapping ? Mode.Wrap : mode;
+        if (mode == Mode.Proved) {
+            return Bad("R007", s.Span, $"this lies from {range.Low} to {range.High}, and {target} holds less; prove it smaller, or write sat(...)", Replace(s.Span, $"sat({s.Text})"));
+        }
+        return new Cast(new Ty.Plain(target with { Lanes = t.Lanes }), mode == Mode.Sat ? ConvertOp.Narrow : ConvertOp.Wrap, new Cast(wide, op, a) { Range = range });
+    }
+
+    /// <summary>A conversion by its type's name: <c>u8(x)</c>, <c>fixed(n)</c>, <c>f32(i)</c>.</summary>
+    Expr Conversion(Syntax s, string name, Syntax inner, Mode mode) {
+        var scalar = Plains[name].Pir!;
+        if (Flexible(inner)) {
+            return Bind(inner, new Ty.Plain(scalar));
+        }
+        var a = Bind(inner, null);
+        if (a.Type.IsUnknown) {
+            return a;
+        }
+        if (scalar.IsFloat) {
+            Floats(s.Span, s.Span, "0");
+        }
+        var t = a.Type.Pir;
+        var to = new Ty.Plain(scalar with { Lanes = t?.Lanes ?? 1 });
+        if (to == a.Type) {
+            return Bad("T019", s.Span, $"this is {a.Type} already", Replace(s.Span, inner.Text));
+        }
+        if (a.Type == Ty.Bool && scalar.IsInt) {
+            return new Choose(to, a, Constant(to, 1), Constant(to, 0)) { Range = new Range(0, 1) };
+        }
+        var pointer = (a.Type == Ty.Ptr && scalar == Ty.U64.Pir) || (a.Type == Ty.U64 && scalar == PType.Ptr);
+        if (pointer) {
+            Node(s.Span, "it computes an address");
+            return new Cast(to, ConvertOp.Convert, a);
+        }
+        if (t is not { IsNumeric: true } || scalar == PType.Ptr || (t.IsFloat && !scalar.IsFloat) || (t.IsFixed && scalar.IsInt)) {
+            return Bad("T001", inner.Span, t is { IsFixed: true } ? $"a fraction becomes a whole number by round or floor, not {name}" : $"no conversion takes {a.Type} to {to}", Replace(s.Span, t is { IsFixed: true, IsVector: false } ? $"round({inner.Text})" : Zero(to)));
+        }
+        return Converted(to, a, mode, s.Span, inner);
+    }
+
+    Expr Converted(Ty.Plain to, Expr a, Mode mode, Span span, Syntax inner) {
+        var (from, t) = (a.Type.Pir!, to.Type);
+        if (t.IsFloat) {
+            return new Cast(to, ConvertOp.Convert, a);
+        }
+        if (from.IsFixed) {
+            return t.Kind == Kind.Fixed ? new Cast(to, ConvertOp.Convert, a) { Range = a.Range }
+                : a is Literal c ? Fixeds(to, c.Lanes.Select(x => Formats.Fixed.ToFixed32((long)ValueOf(from.Element, x))))
+                : new Cast(to, ConvertOp.Narrow, a) { Range = new Range(Formats.Fixed.ToFixed32((long)a.Range.Low), Formats.Fixed.ToFixed32((long)a.Range.High)) };
+        }
+        if (t.IsFixed) {
+            var ft = t.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+            return new Cast(to, ConvertOp.Convert, a) { Range = new Range(Formats.Fixed.FromInt(ft, a.Range.Low), Formats.Fixed.FromInt(ft, a.Range.High), a.Range.ExcludesZero) };
+        }
+        var full = Range.Of(t.Element);
+        if (a is Literal l && a.Range.Within(full)) {
+            return Vectorized(to, l.Lanes.Select(x => Constant(new Ty.Plain(t.Element), ValueOf(from.Element, x))));
+        }
+        var exact = (from.IsSigned == t.IsSigned && Int.Width(Range.IntOf(from.Element)) <= Int.Width(Range.IntOf(t.Element))) || (!from.IsSigned && Int.Width(Range.IntOf(from.Element)) < Int.Width(Range.IntOf(t.Element)));
+        if (exact) {
+            return new Cast(to, ConvertOp.Convert, a) { Range = a.Range };
+        }
+        if (a.Range.Within(full)) {
+            return new Cast(to, ConvertOp.Wrap, a) { Range = a.Range };  // proved to fit: the low bits are the value
+        }
+        return mode switch {
+            Mode.Wrap => new Cast(to, ConvertOp.Wrap, a),
+            Mode.Sat => new Cast(to, ConvertOp.Narrow, a) { Range = a.Range.Meet(full) is { IsEmpty: false } r ? r : full },
+            _ => Bad("R001", span, $"this lies from {a.Range.Low} to {a.Range.High}, and {to} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(span, $"wrap({Ty.Spell(t.Element)}({inner.Text}))")),
+        };
+    }
+
+    static Expr Vectorized(Ty.Plain to, IEnumerable<Literal> lanes) {
+        var list = lanes.ToList();
+        return list.Count == 1 ? list[0] : Vector(to, [.. list]);
+    }
+
+    Expr ShownValue(Syntax s, Syntax inner) {
+        if (where != Where.Push) {
+            if (where == Where.Shader) {
+                return Bad("E005", s.Span, "a shader reads state only through the push block; show it there", Replace(s.Span, inner.Text));
+            }
+            Floats(s.Span, s.Span, inner.Text);
+            return UnknownValue;
+        }
+        var saved = where;
+        where = Where.Tick;  // the argument names live state, as the tick sees it
+        var value = Bind(inner, null);
+        where = saved;
+        if (value.Type.IsUnknown) {
+            return value;
+        }
+        if (value is not Read { Place: { Root.Kind: VariableKind.State } p }) {
+            return Bad("E007", inner.Span, "shown takes a state field or a part of one; compute with it in the tick or the vertex", Replace(s.Span, "0"));
+        }
+        if (Presented(value.Type) is not { } type) {
+            return Bad("E007", inner.Span, $"a {value.Type} cannot be shown; show a fixed, i32 or u32", Replace(s.Span, "0"));
+        }
+        return new Shown(p, type);
+    }
+}

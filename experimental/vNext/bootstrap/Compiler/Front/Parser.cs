@@ -1,0 +1,934 @@
+namespace Puck.Compiler;
+
+/// <summary>
+/// The parser: recursive descent over spec/lang.md's grammar, precedence climbing for expressions (Clarke 1986), and
+/// recovery by single-token insertion and deletion, then by skipping to the next item. It never throws and always
+/// ends: every loop takes a token or leaves.
+/// </summary>
+public sealed class Parser {
+    /// <summary>Words no declaration may take, since an expression or statement starts or continues with them.</summary>
+    public static readonly HashSet<string> Reserved = new(StringComparer.Ordinal) {
+        "let", "var", "if", "then", "else", "for", "in", "while", "bound", "return", "break", "continue",
+        "true", "false", "null", "not", "and", "or", "old",
+    };
+
+    static readonly string[] Items = ["import", "input", "state", "const", "struct", "tick", "migrate", "fn", "export", "foreign", "cell", "entry", "pass"];
+    static readonly string[] WorldItems = ["rate", "seat", "port", "export", "budget"];
+    const int MaxDepth = 200;
+
+    readonly Source source;
+    readonly Diagnostics diagnostics;
+    readonly Token[] tokens;
+    readonly Tree tree;
+    readonly List<int> pending = [];
+    int at;
+    int lastError = -1;
+    int depth;
+
+    Parser(Source source, Diagnostics diagnostics) {
+        this.source = source;
+        this.diagnostics = diagnostics;
+        tokens = Lexer.Scan(source, diagnostics);
+        tree = new Tree(source, tokens);
+    }
+
+    public static Tree Parse(Source source, Diagnostics diagnostics) {
+        var p = new Parser(source, diagnostics);
+        p.File();
+        return p.tree;
+    }
+
+    // ---- tokens and nodes
+
+    TokenKind Kind => tokens[at].Kind;
+    TokenKind KindAt(int ahead) => at + ahead < tokens.Length ? tokens[at + ahead].Kind : TokenKind.End;
+    string Word => tokens[at].Kind == TokenKind.Name ? source.Slice(tokens[at].Span) : "";
+    bool Is(string word) => Word == word;
+
+    int Mark() => pending.Count;
+
+    void Take() {
+        if (Kind != TokenKind.End) {
+            pending.Add(at++);
+        }
+    }
+
+    /// <summary>Makes a node of everything since <paramref name="mark"/>.</summary>
+    void Close(int mark, SyntaxKind kind) {
+        var first = -1;
+        var end = -1;
+        for (var i = mark; i < pending.Count; i++) {
+            var (f, e) = pending[i] >= 0 ? (pending[i], pending[i] + 1) : (tree.Nodes[~pending[i]].First, tree.Nodes[~pending[i]].End);
+            if (f != e) {
+                first = first < 0 ? f : first;
+                end = e;
+            }
+        }
+        var start = tree.Children.Count;
+        for (var i = mark; i < pending.Count; i++) {
+            tree.Children.Add(pending[i]);
+        }
+        tree.Nodes.Add(first < 0 ? new Tree.Node(kind, start, pending.Count - mark, at, at) : new Tree.Node(kind, start, pending.Count - mark, first, end));
+        pending.RemoveRange(mark, pending.Count - mark);
+        pending.Add(~(tree.Nodes.Count - 1));
+    }
+
+    int AfterPrevious => at == 0 ? 0 : tokens[at - 1].End;
+
+    /// <summary>Reports at most one syntax error per token.</summary>
+    void Report(string code, Span span, string problem, params Edit[] fix) {
+        if (lastError != at) {
+            lastError = at;
+            diagnostics.Add(code, source, span, problem, fix);
+        }
+    }
+
+    string Found => Kind == TokenKind.End ? "the end of the file" : $"'{source.Slice(tokens[at].Span)}'";
+
+    /// <summary>The expected token is absent: report it with the insertion that supplies it.</summary>
+    void Missing(string expected, string insert) {
+        var tight = insert is ")" or "]" or "," or ":" or ">" or ".";
+        var place = AfterPrevious;
+        Report("S001", Kind == TokenKind.End ? Span.At(place) : tokens[at].Span, $"expected {expected} but found {Found}", new Edit(Span.At(place), tight ? insert : " " + insert));
+    }
+
+    bool Expect(TokenKind kind, string text) {
+        if (Kind == kind) {
+            Take();
+            return true;
+        }
+        // One stray token before the expected one: delete it.
+        if (KindAt(1) == kind && Kind is not (TokenKind.End or TokenKind.CloseBrace or TokenKind.Name or TokenKind.Number)) {
+            Report("S002", tokens[at].Span, $"{Found} does not belong before '{text}'", new Edit(tokens[at].Span, ""));
+            var m = Mark();
+            Take();
+            Close(m, SyntaxKind.Error);
+            Take();
+            return true;
+        }
+        Missing($"'{text}'", text);
+        return false;
+    }
+
+    bool Accept(TokenKind kind) {
+        if (Kind != kind) {
+            return false;
+        }
+        Take();
+        return true;
+    }
+
+    void Keyword(string word) {
+        if (Is(word)) {
+            Take();
+        } else {
+            Missing($"'{word}'", word);
+        }
+    }
+
+    /// <summary>A declared name: a direct token of the declaration.</summary>
+    void DeclaredName(string what, string example) {
+        if (Kind != TokenKind.Name) {
+            Missing($"a name for {what}", example);
+            return;
+        }
+        if (Reserved.Contains(Word)) {
+            Report("S003", tokens[at].Span, $"'{Word}' is a word of the language and cannot name {what}", new Edit(tokens[at].Span, Word + "_"));
+        }
+        Take();
+    }
+
+    // ---- files, modules and worlds
+
+    void File() {
+        while (Kind != TokenKind.End) {
+            if (Is("module")) {
+                Module();
+            } else if (Is("world")) {
+                World();
+            } else if (Items.Contains(Word)) {
+                Report("S004", tokens[at].Span, $"'{Word}' is outside a module", new Edit(Span.At(tokens[at].Start), "module Main\n"));
+                var m = Mark();
+                ModuleItems();
+                Close(m, SyntaxKind.Error);
+            } else {
+                Skip("'module' or 'world'", ["module", "world"], () => Is("module") || Is("world") || Items.Contains(Word));
+            }
+        }
+        pending.Add(at);  // the end token, which holds the last trivia
+        var start = tree.Children.Count;
+        tree.Children.AddRange(pending);
+        tree.Nodes.Add(new Tree.Node(SyntaxKind.File, start, pending.Count, 0, tokens.Length));
+    }
+
+    /// <summary>
+    /// Skips what starts no item, to the next place <paramref name="stop"/> holds, matching braces. A misspelt word is
+    /// replaced by the nearest; anything else is removed.
+    /// </summary>
+    void Skip(string expected, string[] words, Func<bool> stop) {
+        var m = Mark();
+        var first = tokens[at].Span;
+        var found = Found;
+        var near = Kind == TokenKind.Name ? Nearest.To(Word, words) : null;
+        var errorAt = at;
+        var level = 0;
+        do {
+            if (Kind == TokenKind.OpenBrace) {
+                level++;
+            } else if (Kind == TokenKind.CloseBrace && level > 0) {
+                level--;
+            }
+            Take();
+        } while (Kind != TokenKind.End && (level > 0 || !(stop() || Kind == TokenKind.CloseBrace)));
+        if (lastError != errorAt) {
+            lastError = errorAt;
+            var all = new Span(first.Start, AfterPrevious);
+            diagnostics.Add("S004", source, first, $"expected {expected} but found {found}" + (near is null ? "" : $"; did you mean '{near}'?"),
+                near is null ? new Edit(all, "") : new Edit(first, near));
+        }
+        Close(m, SyntaxKind.Error);
+    }
+
+    void Module() {
+        var m = Mark();
+        Take();
+        DeclaredName("the module", "Main");
+        ModuleItems();
+        Close(m, SyntaxKind.Module);
+    }
+
+    void ModuleItems() {
+        while (Kind != TokenKind.End && !Is("module") && !Is("world")) {
+            var m = Mark();
+            switch (Word) {
+                case "import":
+                    Take();
+                    DeclaredName("the imported module", "Other");
+                    Close(m, SyntaxKind.Import);
+                    break;
+                case "input":
+                    Take();
+                    DeclaredName("the input", "stick");
+                    Expect(TokenKind.Colon, ":");
+                    Type();
+                    Close(m, SyntaxKind.Input);
+                    break;
+                case "state":
+                    State();
+                    break;
+                case "const":
+                    Take();
+                    DeclaredName("the constant", "value");
+                    Expect(TokenKind.Colon, ":");
+                    Type();
+                    Expect(TokenKind.Assign, "=");
+                    Expression();
+                    Close(m, SyntaxKind.Constant);
+                    break;
+                case "struct":
+                    Struct();
+                    break;
+                case "tick":
+                    Take();
+                    Block();
+                    Close(m, SyntaxKind.Tick);
+                    break;
+                case "migrate":
+                    Take();
+                    Block();
+                    Close(m, SyntaxKind.Migrate);
+                    break;
+                case "fn" or "export":
+                    if (Is("export")) {
+                        Take();
+                    }
+                    Keyword("fn");
+                    DeclaredName("the function", "f");
+                    Parameters();
+                    Result();
+                    Block();
+                    Close(m, SyntaxKind.Function);
+                    break;
+                case "foreign":
+                    Foreign();
+                    break;
+                case "cell":
+                    Take();
+                    DeclaredName("the cell", "context");
+                    Close(m, SyntaxKind.Cell);
+                    break;
+                case "entry":
+                    Take();
+                    Parameters();
+                    Result();
+                    Block();
+                    Close(m, SyntaxKind.Entry);
+                    break;
+                case "pass":
+                    Pass();
+                    break;
+                default:
+                    Skip("an item (input, state, const, tick, pass, fn, ...)", [.. Items, "module", "world"], () => Items.Contains(Word) || Is("module") || Is("world"));
+                    if (Kind == TokenKind.CloseBrace) {
+                        Stray("an item");
+                    }
+                    break;
+            }
+        }
+    }
+
+    void State() {
+        var m = Mark();
+        Take();
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+            var f = Mark();
+            if (Is("retired") && KindAt(1) == TokenKind.Name) {
+                Take();
+                NameList("a retired field");
+                Close(f, SyntaxKind.Retired);
+            } else if (Kind == TokenKind.Name) {
+                DeclaredName("the field", "field");
+                Expect(TokenKind.Colon, ":");
+                Type();
+                if (Accept(TokenKind.Assign)) {
+                    Expression();
+                }
+                if (Is("from")) {
+                    var l = Mark();
+                    Take();
+                    NameList("the field's earlier name");
+                    Close(l, SyntaxKind.Lineage);
+                }
+                Close(f, SyntaxKind.Field);
+            } else {
+                Stray("a field (name: type = default)");
+            }
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.State);
+    }
+
+    void NameList(string what) {
+        do {
+            var n = Mark();
+            DeclaredName(what, "name");
+            Close(n, SyntaxKind.Name);
+        } while (Accept(TokenKind.Comma));
+    }
+
+    /// <summary>One token that starts nothing here: remove it.</summary>
+    void Stray(string expected) {
+        Report("S002", tokens[at].Span, $"expected {expected} but found {Found}", new Edit(tokens[at].Span, ""));
+        var m = Mark();
+        Take();
+        Close(m, SyntaxKind.Error);
+    }
+
+    /// <summary>An item's word where a block continues: the block's closing brace is missing.</summary>
+    bool StartsItem() => Kind == TokenKind.Name && (Items.Contains(Word) || Word is "module" or "world")
+        && (KindAt(1) == TokenKind.Name || (KindAt(1) == TokenKind.OpenBrace && Word is "state" or "tick" or "migrate"));
+
+    void Struct() {
+        var m = Mark();
+        Take();
+        DeclaredName("the struct", "Record");
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+            if (Kind != TokenKind.Name) {
+                Stray("a member (name: type)");
+                continue;
+            }
+            var f = Mark();
+            DeclaredName("the member", "member");
+            Expect(TokenKind.Colon, ":");
+            Type();
+            Close(f, SyntaxKind.Member);
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Struct);
+    }
+
+    void Parameters() {
+        var m = Mark();
+        if (!Expect(TokenKind.OpenParen, "(")) {
+            Close(m, SyntaxKind.Parameters);
+            return;
+        }
+        while (Kind is not (TokenKind.End or TokenKind.CloseParen or TokenKind.OpenBrace)) {
+            if (Accept(TokenKind.Ellipsis)) {
+                break;
+            }
+            if (Kind != TokenKind.Name) {
+                Stray("a parameter (name: type)");
+                continue;
+            }
+            var p = Mark();
+            DeclaredName("the parameter", "x");
+            Expect(TokenKind.Colon, ":");
+            Type();
+            Close(p, SyntaxKind.Parameter);
+            if (Kind is not (TokenKind.CloseParen or TokenKind.OpenBrace or TokenKind.End)) {
+                Expect(TokenKind.Comma, ",");
+            }
+        }
+        Expect(TokenKind.CloseParen, ")");
+        Close(m, SyntaxKind.Parameters);
+    }
+
+    void Result() {
+        if (Accept(TokenKind.Arrow)) {
+            Type();
+        }
+    }
+
+    void Foreign() {
+        var m = Mark();
+        Take();
+        DeclaredName("the calling convention (win64 or sysv)", "win64");
+        Accept(TokenKind.String);
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
+            if (!Is("fn")) {
+                if (StartsItem()) {
+                    break;
+                }
+                Stray("a foreign function (fn Name(...) -> type)");
+                continue;
+            }
+            var f = Mark();
+            Take();
+            DeclaredName("the foreign function", "Function");
+            Parameters();
+            Result();
+            if (Is("as")) {
+                Take();
+                Expect(TokenKind.String, "\"symbol\"");
+            }
+            if (Is("version")) {
+                Take();
+                Expect(TokenKind.String, "\"GLIBC_2.34\"");
+            }
+            if (Kind == TokenKind.OpenBrace) {
+                Block();
+            }
+            Close(f, SyntaxKind.ForeignFunction);
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Foreign);
+    }
+
+    void Pass() {
+        var m = Mark();
+        Take();
+        DeclaredName("the pass", "draw");
+        Expect(TokenKind.Colon, ":");
+        DeclaredName("the pass's kind", "graphics");
+        Arguments();
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+            var p = Mark();
+            switch (Word) {
+                case "push":
+                    Take();
+                    Expect(TokenKind.OpenBrace, "{");
+                    while (Kind is not (TokenKind.End or TokenKind.CloseBrace)) {
+                        if (Kind != TokenKind.Name) {
+                            Stray("a push member (name: type = value)");
+                            continue;
+                        }
+                        var f = Mark();
+                        DeclaredName("the push member", "at");
+                        Expect(TokenKind.Colon, ":");
+                        Type();
+                        Expect(TokenKind.Assign, "=");
+                        Expression();
+                        Close(f, SyntaxKind.PushMember);
+                        if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
+                            Expect(TokenKind.Comma, ",");
+                        }
+                    }
+                    Expect(TokenKind.CloseBrace, "}");
+                    Close(p, SyntaxKind.Push);
+                    break;
+                case "vertex" or "fragment":
+                    var kind = Is("vertex") ? SyntaxKind.Vertex : SyntaxKind.Fragment;
+                    Take();
+                    if (Kind == TokenKind.OpenParen || kind == SyntaxKind.Vertex) {
+                        Parameters();
+                    }
+                    Expect(TokenKind.Arrow, "->");
+                    DeclaredName("the stage's output", kind == SyntaxKind.Vertex ? "position" : "color0");
+                    Block();
+                    Close(p, kind);
+                    break;
+                case "draw":
+                    Take();
+                    Expect(TokenKind.Number, "3");
+                    Close(p, SyntaxKind.Draw);
+                    break;
+                default:
+                    Skip("push, vertex, fragment or draw", ["push", "vertex", "fragment", "draw"], () => Word is "push" or "vertex" or "fragment" or "draw" || StartsItem());
+                    break;
+            }
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Pass);
+    }
+
+    void World() {
+        var m = Mark();
+        Take();
+        DeclaredName("the world", "Main");
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !Is("world") && !Is("module")) {
+            var p = Mark();
+            switch (Word) {
+                case "rate":
+                    Take();
+                    Expect(TokenKind.Number, "60");
+                    Close(p, SyntaxKind.Rate);
+                    break;
+                case "seat":
+                    Take();
+                    DeclaredName("the seat", "pad");
+                    Expect(TokenKind.Colon, ":");
+                    Type();
+                    Close(p, SyntaxKind.Seat);
+                    break;
+                case "port":
+                    Take();
+                    DeclaredName("the port", "link");
+                    Expect(TokenKind.Colon, ":");
+                    Type();
+                    Keyword("from");
+                    DeclaredName("the sending world", "World");
+                    Expect(TokenKind.Dot, ".");
+                    DeclaredName("its export", "intent");
+                    Close(p, SyntaxKind.Port);
+                    break;
+                case "export":
+                    Take();
+                    DeclaredName("the export", "drive");
+                    Expect(TokenKind.Colon, ":");
+                    Type();
+                    Expect(TokenKind.Assign, "=");
+                    Expression();
+                    Close(p, SyntaxKind.Export);
+                    break;
+                case "budget":
+                    Budget();
+                    break;
+                default:
+                    if (Kind == TokenKind.Name && KindAt(1) is TokenKind.OpenParen or TokenKind.Colon) {
+                        DeclaredName("the instance", "Module");
+                        if (Accept(TokenKind.Colon)) {
+                            DeclaredName("the module", "Module");
+                        }
+                        Arguments();
+                        if (Is("from")) {
+                            var l = Mark();
+                            Take();
+                            NameList("the instance's earlier name");
+                            Close(l, SyntaxKind.Lineage);
+                        }
+                        Close(p, SyntaxKind.Instance);
+                    } else {
+                        Skip("rate, seat, port, export, budget or an instance", WorldItems, () => WorldItems.Contains(Word) || Is("world") || Is("module") || (Kind == TokenKind.Name && KindAt(1) == TokenKind.OpenParen));
+                    }
+                    break;
+            }
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.World);
+    }
+
+    void Budget() {
+        var m = Mark();
+        Take();
+        Expect(TokenKind.OpenBrace, "{");
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !Is("world") && !Is("module")) {
+            if (Kind != TokenKind.Name) {
+                Stray("a budget (name amount unit)");
+                continue;
+            }
+            var b = Mark();
+            DeclaredName("the budget", "cpu");
+            Expect(TokenKind.Number, "1");
+            if (Kind == TokenKind.Name) {
+                Take();
+            }
+            if (Accept(TokenKind.At)) {
+                DeclaredName("the device profile", "deck");
+            }
+            Close(b, SyntaxKind.BudgetItem);
+            if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
+                Expect(TokenKind.Comma, ",");
+            }
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Budget);
+    }
+
+    // ---- types
+
+    void Type() {
+        var m = Mark();
+        if (++depth > MaxDepth) {
+            TooDeep();
+            depth--;
+            return;
+        }
+        if (Accept(TokenKind.OpenBracket)) {
+            Type();
+            Expect(TokenKind.Semicolon, ";");
+            Expression();
+            Expect(TokenKind.CloseBracket, "]");
+            Close(m, SyntaxKind.ArrayType);
+        } else if (Kind != TokenKind.Name || Reserved.Contains(Word)) {
+            Missing("a type", "fixed");
+            Close(m, SyntaxKind.Missing);
+        } else {
+            Take();
+            if (Accept(TokenKind.Less)) {
+                do {
+                    if (Kind == TokenKind.Number) {
+                        var n = Mark();
+                        Take();
+                        Close(n, SyntaxKind.Number);
+                    } else {
+                        Type();
+                    }
+                } while (Accept(TokenKind.Comma));
+                Expect(TokenKind.Greater, ">");
+            }
+            Close(m, SyntaxKind.NamedType);
+        }
+        depth--;
+    }
+
+    // ---- statements
+
+    void Block() {
+        var m = Mark();
+        if (!Expect(TokenKind.OpenBrace, "{")) {
+            Close(m, SyntaxKind.Block);
+            return;
+        }
+        while (Kind is not (TokenKind.End or TokenKind.CloseBrace) && !StartsItem()) {
+            Statement();
+        }
+        Expect(TokenKind.CloseBrace, "}");
+        Close(m, SyntaxKind.Block);
+    }
+
+    void Statement() {
+        var m = Mark();
+        if (++depth > MaxDepth) {
+            TooDeep();
+            depth--;
+            return;
+        }
+        switch (Word) {
+            case "let" or "var":
+                var isLet = Is("let");
+                Take();
+                DeclaredName("the value", "x");
+                if (Accept(TokenKind.Colon)) {
+                    Type();
+                }
+                if (isLet) {
+                    Expect(TokenKind.Assign, "=");
+                    Expression();
+                } else if (Accept(TokenKind.Assign)) {
+                    Expression();
+                }
+                Close(m, isLet ? SyntaxKind.Let : SyntaxKind.Var);
+                break;
+            case "if":
+                If(m);
+                break;
+            case "for":
+                Take();
+                DeclaredName("the loop's counter", "i");
+                if (Accept(TokenKind.Colon)) {
+                    Type();
+                }
+                Keyword("in");
+                Expression();
+                Expect(TokenKind.Range, "..");
+                Expression();
+                if (Is("bound")) {
+                    Take();
+                    Expression();
+                }
+                Block();
+                Close(m, SyntaxKind.For);
+                break;
+            case "while":
+                Take();
+                Expression();
+                if (Is("bound")) {
+                    Take();
+                    Expression();
+                } else {
+                    Report("S005", tokens[at].Span, "a while loop states the most times it runs, with 'bound'", new Edit(Span.At(AfterPrevious), " bound 64"));
+                    Close(Mark(), SyntaxKind.Missing);
+                }
+                Block();
+                Close(m, SyntaxKind.While);
+                break;
+            case "return":
+                Take();
+                if (Kind is not (TokenKind.CloseBrace or TokenKind.End)) {
+                    Expression();
+                }
+                Close(m, SyntaxKind.Return);
+                break;
+            case "break" or "continue":
+                var kind = Is("break") ? SyntaxKind.Break : SyntaxKind.Continue;
+                Take();
+                Close(m, kind);
+                break;
+            default:
+                if (!StartsExpression) {
+                    Stray("a statement");
+                    break;
+                }
+                Expression();
+                EndStatement(m);
+                break;
+        }
+        depth--;
+    }
+
+    /// <summary>After an expression at a statement's start: an assignment, a block's value, or a call.</summary>
+    void EndStatement(int m) {
+        if (Accept(TokenKind.Assign)) {
+            Expression();
+            Close(m, SyntaxKind.Assign);
+        } else {
+            Close(m, Kind == TokenKind.CloseBrace ? SyntaxKind.Value : SyntaxKind.Call);
+        }
+    }
+
+    void If(int m) {
+        Take();
+        Expression();
+        if (Is("then")) {
+            ThenElse(m);
+            EndStatement(m);
+            return;
+        }
+        Block();
+        if (Is("else")) {
+            Take();
+            if (Is("if")) {
+                var nested = Mark();
+                if (++depth > MaxDepth) {
+                    TooDeep();
+                } else {
+                    If(nested);
+                }
+                depth--;
+            } else {
+                Block();
+            }
+        }
+        Close(m, SyntaxKind.If);
+    }
+
+    // ---- expressions
+
+    bool StartsExpression => Kind switch {
+        TokenKind.Name => !Reserved.Contains(Word) || Word is "if" or "true" or "false" or "null" or "not" or "old",
+        TokenKind.Number or TokenKind.String or TokenKind.OpenParen or TokenKind.Minus or TokenKind.Tilde => true,
+        _ => false,
+    };
+
+    void TooDeep() {
+        var m = Mark();
+        var start = tokens[at].Start;
+        var level = 0;
+        do {
+            level += Kind is TokenKind.OpenParen or TokenKind.OpenBrace ? 1 : Kind is TokenKind.CloseParen or TokenKind.CloseBrace ? -1 : 0;
+            Take();
+        } while (Kind != TokenKind.End && (level > 0 || Kind is not (TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.Comma)));
+        var span = new Span(start, Math.Max(start, AfterPrevious));
+        Report("S006", span, $"this is nested more than {MaxDepth} deep; name a part with 'let'", new Edit(span, "0"));
+        Close(m, SyntaxKind.Error);
+    }
+
+    void Expression() {
+        if (++depth > MaxDepth) {
+            TooDeep();
+        } else if (Is("if")) {
+            var m = Mark();
+            Take();
+            Expression();
+            ThenElse(m);
+        } else {
+            Climb(1);
+        }
+        depth--;
+    }
+
+    void ThenElse(int m) {
+        Keyword("then");
+        Expression();
+        Keyword("else");
+        Expression();
+        Close(m, SyntaxKind.Conditional);
+    }
+
+    int Precedence() => Kind switch {
+        TokenKind.Name => Word switch { "or" => 1, "and" => 2, _ => 0 },
+        TokenKind.Equal or TokenKind.NotEqual or TokenKind.Less or TokenKind.LessEqual or TokenKind.Greater or TokenKind.GreaterEqual => 4,
+        TokenKind.Pipe => 5,
+        TokenKind.Caret => 6,
+        TokenKind.Ampersand => 7,
+        TokenKind.ShiftLeft or TokenKind.ShiftRight => 8,
+        TokenKind.Plus or TokenKind.Minus => 9,
+        TokenKind.Star or TokenKind.Slash or TokenKind.Percent => 10,
+        _ => 0,
+    };
+
+    void Climb(int minimum) {
+        var m = Mark();
+        Prefix();
+        var compared = false;
+        var right = Span.At(AfterPrevious);
+        while (true) {
+            var p = Precedence();
+            var doubled = Kind is TokenKind.Ampersand or TokenKind.Pipe && KindAt(1) == Kind && tokens[at + 1].Trivia == 0;
+            if (doubled) {
+                p = Kind == TokenKind.Ampersand ? 2 : 1;
+            }
+            if (p == 0 || p < minimum) {
+                return;
+            }
+            if (doubled) {
+                var word = Kind == TokenKind.Ampersand ? "and" : "or";
+                var both = Span.Between(tokens[at].Span, tokens[at + 1].Span);
+                Report("S007", both, $"write '{word}', not '{source.Slice(both)}'", new Edit(both, word));
+                Take();
+            }
+            if (p == 4) {
+                if (compared) {
+                    Report("S008", tokens[at].Span, "comparisons do not chain; join two with 'and'", new Edit(Span.At(tokens[at].Start), $"and {source.Slice(right)} "));
+                }
+                compared = true;
+            }
+            Take();
+            var start = tokens[at].Start;
+            Climb(p + 1);
+            right = new Span(Math.Min(start, AfterPrevious), AfterPrevious);
+            Close(m, SyntaxKind.Binary);
+        }
+    }
+
+    void Prefix() {
+        if (Kind is not (TokenKind.Minus or TokenKind.Tilde) && !Is("not")) {
+            Postfix();
+            return;
+        }
+        var m = Mark();
+        var word = Is("not");
+        Take();
+        if (++depth > MaxDepth) {
+            TooDeep();
+        } else if (word) {
+            Climb(3);
+        } else {
+            Prefix();
+        }
+        depth--;
+        Close(m, SyntaxKind.Unary);
+    }
+
+    void Postfix() {
+        var m = Mark();
+        switch (Kind) {
+            case TokenKind.Number:
+                Take();
+                Close(m, SyntaxKind.Number);
+                break;
+            case TokenKind.String:
+                Take();
+                Close(m, SyntaxKind.Text);
+                break;
+            case TokenKind.Name when StartsExpression && !Is("if"):
+                Take();
+                Close(m, SyntaxKind.Name);
+                break;
+            case TokenKind.OpenParen:
+                Take();
+                if (Kind != TokenKind.CloseParen) {
+                    do {
+                        Expression();
+                    } while (Accept(TokenKind.Comma));
+                }
+                Expect(TokenKind.CloseParen, ")");
+                Close(m, SyntaxKind.Group);
+                break;
+            default:
+                Missing("a value", "0");
+                Close(m, SyntaxKind.Missing);
+                return;
+        }
+        while (true) {
+            if (Kind == TokenKind.Dot) {
+                Take();
+                if (Kind == TokenKind.Name) {
+                    Take();
+                } else {
+                    Missing("a member's name", "x");
+                }
+                Close(m, SyntaxKind.Select);
+            } else if (Kind == TokenKind.OpenParen) {
+                Arguments();
+                Close(m, SyntaxKind.Invoke);
+            } else if (Kind == TokenKind.OpenBracket) {
+                Take();
+                Expression();
+                Expect(TokenKind.CloseBracket, "]");
+                Close(m, SyntaxKind.Element);
+            } else {
+                return;
+            }
+        }
+    }
+
+    /// <summary><c>(a, name = b)</c>, for calls, struct values, instances and a pass's settings.</summary>
+    void Arguments() {
+        var m = Mark();
+        if (!Expect(TokenKind.OpenParen, "(")) {
+            Close(m, SyntaxKind.Arguments);
+            return;
+        }
+        while (Kind is not (TokenKind.End or TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace)) {
+            var a = Mark();
+            if (Kind == TokenKind.Name && KindAt(1) == TokenKind.Assign) {
+                Take();
+                Take();
+            }
+            if (!StartsExpression) {
+                Stray("a value");
+                Close(a, SyntaxKind.Error);
+                continue;
+            }
+            Expression();
+            Close(a, SyntaxKind.Argument);
+            if (Kind is TokenKind.CloseParen or TokenKind.CloseBrace or TokenKind.OpenBrace or TokenKind.End) {
+                break;
+            }
+            if (Kind == TokenKind.Comma || StartsExpression) {
+                Expect(TokenKind.Comma, ",");
+            } else {
+                break;
+            }
+        }
+        Expect(TokenKind.CloseParen, ")");
+        Close(m, SyntaxKind.Arguments);
+    }
+}

@@ -1,0 +1,798 @@
+using System.Globalization;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler;
+
+/// <summary>What is known at a point of the code: proved ranges, what is assigned, and whether the point is reached.</summary>
+sealed class Flow {
+    readonly Dictionary<(Variable Root, int Leaf), Range> ranges = [];
+    readonly HashSet<Variable> assigned = [];
+    public bool Dead { get; set; }
+
+    public Flow Clone() {
+        var f = new Flow { Dead = Dead };
+        foreach (var (k, v) in ranges) {
+            f.ranges.Add(k, v);
+        }
+        f.assigned.UnionWith(assigned);
+        return f;
+    }
+
+    public bool Assigned(Variable v) => assigned.Contains(v);
+    public void Assign(Variable v) => assigned.Add(v);
+
+    public Range Of(Place p) => p.Type.Scalar is { } t
+        ? p.Lane < 0 && ranges.TryGetValue((p.Root, p.Leaf), out var r) ? r : Range.Of(t)
+        : default;
+
+    public void Know(Place p, Range r) {
+        if (p.Lane < 0 && p.Count == 1 && p.Type.Scalar is not null && !r.IsEmpty) {
+            ranges[(p.Root, p.Leaf)] = r;
+        }
+    }
+
+    /// <summary>Forgets a variable's ranges: a loop may have changed it.</summary>
+    public void Forget(Variable v) {
+        foreach (var k in ranges.Keys.Where(k => k.Root == v).ToList()) {
+            ranges.Remove(k);
+        }
+    }
+
+    /// <summary>What holds whichever of two paths was taken.</summary>
+    public static Flow Join(Flow a, Flow b) {
+        if (a.Dead || b.Dead) {
+            return (a.Dead ? b : a).Clone();
+        }
+        var f = new Flow();
+        foreach (var (k, v) in a.ranges) {
+            if (b.ranges.TryGetValue(k, out var w)) {
+                f.ranges.Add(k, v.Join(w));
+            }
+        }
+        f.assigned.UnionWith(a.assigned.Intersect(b.assigned));
+        return f;
+    }
+}
+
+public sealed partial class Checker {
+    readonly Dictionary<string, Variable> locals = new(StringComparer.Ordinal);
+    /// <summary>Inside <c>wrap(...)</c>: integer + - * and conversions keep the low bits.</summary>
+    bool wrapping;
+
+    Expr Bind(Syntax s, Ty? want) {
+        switch (s.Kind) {
+            case SyntaxKind.Number: return Number(s, want, false);
+            case SyntaxKind.Text: return String(s);
+            case SyntaxKind.Name: return Named(s);
+            case SyntaxKind.Group: return s.Nodes.Count == 1 ? Bind(s.Nodes[0], want) : Tuple(s, want);
+            case SyntaxKind.Unary: return Unary(s, want);
+            case SyntaxKind.Binary: return Binary(s, want, Mode.Proved);
+            case SyntaxKind.Conditional: return Conditional(s, want);
+            case SyntaxKind.Select: return Selected(s);
+            case SyntaxKind.Element: return Element(s);
+            case SyntaxKind.Invoke: return Call(s, want);
+            default: return UnknownValue;
+        }
+    }
+
+    // ---- literals
+
+    /// <summary>The type a number takes when nothing around it says.</summary>
+    Ty Default(bool whole) => whole ? Ty.I32 : where is Where.Shader or Where.Push ? Ty.Float : Ty.Fixed;
+
+    Expr Number(Syntax s, Ty? want, bool negative) {
+        var text = s.Text;
+        var hex = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase);
+        if (!hex) {
+            var end = text.AsSpan().IndexOfAnyExcept("0123456789.");
+            text = end < 0 ? text : text[..end];
+        }
+        var whole = hex || !text.Contains('.');
+        var type = want?.Pir is { } w && (w.IsNumeric || w.Kind == Kind.Snorm16) ? w.Element : Default(whole).Pir!;
+        if (hex) {
+            var digits = new string([.. text.Skip(2).TakeWhile(char.IsAsciiHexDigit)]);
+            text = UInt128.TryParse(digits, NumberStyles.HexNumber, CultureInfo.InvariantCulture, out var h) ? h.ToString(CultureInfo.InvariantCulture) : new string('9', 40);
+        }
+        if (negative) {
+            text = "-" + text;
+        }
+        var ty = new Ty.Plain(type);
+        if (type.IsFixed) {
+            var ft = type.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+            try {
+                return Constant(ty, Formats.Fixed.Literal(ft, text));
+            } catch (Refusal) {
+                var limit = (negative ? "-" : "") + (Formats.Fixed.Max(ft) >> 16).ToString(CultureInfo.InvariantCulture);
+                return Bad("T002", s.Span, $"{text} is outside {ty}'s range, ±{Formats.Fixed.Max(ft) >> 16}", Replace(s.Span, limit.TrimStart('-')));
+            }
+        }
+        if (type.IsFloat) {
+            return new Literal(ty, new[] { (ulong)(uint)BitConverter.SingleToInt32Bits(float.Parse(text, CultureInfo.InvariantCulture)) });
+        }
+        if (!whole) {
+            var rounded = Math.Round(decimal.TryParse(text, CultureInfo.InvariantCulture, out var d) ? d : 0).ToString(CultureInfo.InvariantCulture);
+            return Bad("T003", s.Span, $"{text} is not a whole number, and {ty} holds whole numbers", Replace(s.Span, rounded.TrimStart('-')));
+        }
+        var range = Range.Of(type);
+        if (text.Length > 30 || !Int128.TryParse(text, CultureInfo.InvariantCulture, out var n) || n < range.Low || n > range.High) {
+            var limit = Int128.Abs(negative ? range.Low : range.High).ToString(CultureInfo.InvariantCulture);
+            return Bad("T002", s.Span, $"{text} is outside {ty}'s range, {range.Low} to {range.High}", Replace(s.Span, limit));
+        }
+        return Constant(ty, n);
+    }
+
+    Expr Bad(string code, Span span, string problem, params Edit[] fix) {
+        Error(code, span, problem, fix);
+        return UnknownValue;
+    }
+
+    /// <summary>A scalar constant from its value (an integer, a fixed's raw value, a bool's 0 or 1).</summary>
+    static Literal Constant(Ty type, Int128 value) {
+        var bits = type.Scalar!.Kind switch {
+            Kind.Bool => 1, Kind.I8 or Kind.U8 => 8, Kind.I16 or Kind.U16 or Kind.Snorm16 => 16, Kind.I32 or Kind.U32 or Kind.Fixed32 => 32, _ => 64,
+        };
+        return new Literal(type, new[] { (ulong)(value & (((Int128)1 << bits) - 1)) }) { Range = Range.Exactly(value) };
+    }
+
+    Expr String(Syntax s) {
+        var text = Unquote(s.Text);
+        if (!strings.TryGetValue(text, out var name)) {
+            name = $"text_{strings.Count}";
+            strings.Add(text, name);
+            module.Tables.Add(new Table(name, PType.Of(Kind.U8), System.Text.Encoding.UTF8.GetBytes(text + "\0").Select(b => (ulong)b).ToArray()));
+        }
+        Node(s.Span, "it takes the address of text");
+        return new SymbolAddress(name);
+    }
+
+    /// <summary>Node code: raw memory, the host, foreign calls. A tick or shader may hold none of it.</summary>
+    void Node(Span span, string what) {
+        if (where is Where.Tick or Where.Migrate) {
+            Error("E002", span, $"{what}, and simulation reaches neither memory, the host nor foreign code", Replace(span, "null"));
+        } else if (where is Where.Shader or Where.Push) {
+            Error("E003", span, $"{what}, and shaders reach no memory; push the value instead", Replace(span, "0"));
+        }
+        current.Node ??= (span, what);
+    }
+
+    /// <summary>A float: in a tick it may reach only presentation, and v1's ticks have no presentation output.</summary>
+    void Floats(Span span, Span fixSpan, string fix) {
+        if (where is Where.Tick or Where.Migrate or Where.Constant) {
+            Error("E001", span, "simulation uses no floats: a float may reach only presentation, and a tick presents nothing; use fixed, or compute it in the pass", Replace(fixSpan, fix));
+        }
+        current.Float ??= span;
+    }
+
+    static bool Flexible(Syntax s) => s.Kind switch {
+        SyntaxKind.Number => true,
+        SyntaxKind.Group or SyntaxKind.Unary or SyntaxKind.Binary => s.Nodes.Count > 0 && s.Nodes.All(Flexible) && !(s.Kind == SyntaxKind.Unary && s.Has("not")),
+        _ => false,
+    };
+
+    /// <summary>A tuple: a vector from numbers and shorter vectors, joined in order.</summary>
+    Expr Tuple(Syntax s, Ty? want) {
+        var target = want?.Pir is { IsVector: true } v ? v : null;
+        var element = target is { } t ? new Ty.Plain(t.Element) : null;
+        if (element is null) {
+            // Nothing outside says: the first part that is not a bare number does.
+            foreach (var n in s.Nodes.Where(n => !Flexible(n))) {
+                if (Probe(n).Pir is { } p) {
+                    element = new Ty.Plain(p.Element);
+                    break;
+                }
+            }
+            element ??= new Ty.Plain((where is Where.Shader or Where.Push ? Ty.Float : Ty.Fixed).Pir!);
+        }
+        var parts = new List<Expr>();
+        var lanes = 0;
+        foreach (var n in s.Nodes) {
+            var e = Bind(n, element);
+            if (e.Type.IsUnknown) {
+                return UnknownValue;
+            }
+            if (e.Type.Pir is not { } p || p.Element != element.Type) {
+                return Bad("T001", n.Span, $"this part is {e.Type}, and the vector holds {element}", Replace(n.Span, ConvertText(e.Type, element, n.Text)));
+            }
+            parts.Add(e);
+            lanes += p.Lanes;
+        }
+        var need = target?.Lanes ?? lanes;
+        if (want is Ty.Record r) {
+            return Bad("T001", s.Span, $"{r.Name} is a struct; name its members", Replace(s.Span, Zero(r)));
+        }
+        if (lanes != need || lanes is < 2 or > 4) {
+            var goal = Math.Clamp(need, 2, 4);
+            return Bad("T004", s.Span, $"{(target is null ? "a vector" : want!.ToString())} has {(target is null ? "2 to 4" : need)} values, and this has {lanes}",
+                lanes < goal ? Insert(s.Span.End - (s.Text.EndsWith(')') ? 1 : 0), string.Concat(Enumerable.Repeat(s.Nodes.Count == 0 ? "0, " : ", 0", goal - lanes)).TrimEnd(' ', ',')) : Replace(s.Span, Zero(new Ty.Plain(PType.Vec(element.Type.Kind, goal)))));
+        }
+        return Vector(new Ty.Plain(PType.Vec(element.Type.Kind, lanes)), parts);
+    }
+
+    /// <summary>An expression's type, learned without reporting or recording anything.</summary>
+    Ty Probe(Syntax s) {
+        var quiet = new Checker(module.Syntax, new Diagnostics(), imports, module.Previous) { where = where, flow = flow.Clone(), wrapping = wrapping };
+        foreach (var (k, v) in declared) { quiet.declared[k] = v; }
+        foreach (var (k, v) in records) { quiet.records[k] = v; }
+        foreach (var (k, v) in constants) { quiet.constants[k] = v; }
+        foreach (var (k, v) in constantValues) { quiet.constantValues[k] = v; }
+        foreach (var (k, v) in tables) { quiet.tables[k] = v; }
+        foreach (var (k, v) in functions) { quiet.functions[k] = v; }
+        foreach (var (k, v) in externals) { quiet.externals[k] = v; }
+        foreach (var (k, v) in locals) { quiet.locals[k] = v; }
+        quiet.module.Fields.AddRange(module.Fields);
+        quiet.module.Inputs.AddRange(module.Inputs);
+        return quiet.Bind(s, null).Type;
+    }
+
+    static Expr Vector(Ty.Plain type, List<Expr> parts) {
+        if (parts.All(p => p is Literal)) {
+            var range = parts.Select(p => p.Range).Aggregate((a, b) => a.Join(b));
+            return new Literal(type, parts.SelectMany(p => ((Literal)p).Lanes).ToArray()) { Range = range };
+        }
+        return new Build(type, parts.ToArray());
+    }
+
+    // ---- names and members
+
+    Expr Named(Syntax s) {
+        var name = s.Text;
+        switch (name) {
+            case "true" or "false": return Constant(Ty.Bool, name == "true" ? 1 : 0);
+            case "null":
+                Node(s.Span, "it names an address");
+                return Constant(Ty.Ptr, 0);
+            case "old":
+                return Bad("N007", s.Span, where == Where.Migrate ? "'old' is the previous state; read one of its fields" : "'old' is the previous state, which only a migrate reads", Replace(s.Span, "0"));
+        }
+        if (Find(name) is { } v) {
+            return ReadOf(v, s.Span);
+        }
+        if (constants.ContainsKey(name)) {
+            var value = Constant(name, s.Span);
+            if (tables.ContainsKey(name)) {
+                return Bad("T011", s.Span, $"'{name}' is a table; read one element", Insert(s.Span.End, "[0]"));
+            }
+            return value;
+        }
+        if (declared.TryGetValue(name, out var other)) {
+            return Bad("N008", s.Span, $"'{name}' is {other.What}, not a value", functions.TryGetValue(name, out var f) && f.Parameters.Count == 0 ? Insert(s.Span.End, "()") : Replace(s.Span, "0"));
+        }
+        var near = Nearest.To(name, Visible());
+        return Bad("N001", s.Span, $"nothing is named '{name}' here" + (near is null ? "" : $"; did you mean '{near}'?"), Replace(s.Span, near ?? "0"));
+    }
+
+    IEnumerable<string> Visible() => locals.Keys.Concat(constants.Keys)
+        .Concat(where is Where.Tick ? module.Fields.Select(f => f.Variable.Name).Concat(module.Inputs.Select(i => i.Name)) : []);
+
+    Variable? Find(string name) => locals.TryGetValue(name, out var v) ? v
+        : module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Variable ?? module.Inputs.FirstOrDefault(i => i.Name == name);
+
+    static Place Whole(Variable v) => new(v, 0, v.Type.Leaves.Count(), -1, v.Type);
+
+    Expr ReadOf(Variable v, Span span) {
+        if (v.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        if (v.Kind is VariableKind.State or VariableKind.Input && where != Where.Tick) {
+            return OutOfReach(v, span);
+        }
+        if (v.Kind == VariableKind.Local && !flow.Assigned(v)) {
+            return Bad("A001", span, $"'{v.Name}' is read before it has a value on every path", Insert(v.Span.End + DeclaredTypeLength(v), $" = {Zero(v.Type)}"));
+        }
+        return ReadPlace(Whole(v));
+    }
+
+    /// <summary>How far past a variable's name its declared type reaches, so a fix can add a value after it.</summary>
+    int DeclaredTypeLength(Variable v) => declaredTypes.TryGetValue(v, out var end) ? end - v.Span.End : 0;
+
+    readonly Dictionary<Variable, int> declaredTypes = [];
+
+    Expr ReadPlace(Place p) {
+        var range = flow.Of(p);
+        var read = new Read(p);
+        // A stick's axis is a snorm16 in the record and a number from -1 to 1 in the language (spec/arithmetic.md §2).
+        return p.Type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, read) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) }
+            : p.Type.Scalar is null ? read : read with { Range = range };
+    }
+
+    /// <summary>State and inputs belong to the tick; each other place has its own way to them.</summary>
+    Expr OutOfReach(Variable v, Span span) {
+        var what = v.Kind == VariableKind.State ? "state" : "an input";
+        switch (where) {
+            case Where.Migrate when v.Kind == VariableKind.State:
+                return Bad("N009", span, $"a migrate reads the previous state, through 'old', not the state it is making", Insert(span.Start, "old."));
+            case Where.Push when v.Kind == VariableKind.State:
+                return Bad("E005", span, $"the frame reads state only as it was shown; '{v.Name}' is live state", Replace(span, $"shown({v.Name})"));
+            case Where.Shader when v.Kind == VariableKind.State && module.Pass is not null: {
+                var shown = Presented(v.Type);
+                if (shown is null) {
+                    break;
+                }
+                var name = Fresh(v.Name);
+                return Bad("E005", span, $"a shader reads state only through the push block; push 'shown({v.Name})'", pushAt is { } at
+                    ? [Insert(at, $" {name}: {shown} = shown({v.Name}){(pushEmpty ? "" : ",")}"), Replace(span, name)]
+                    : [Insert(passBodyAt, $" push {{ {name}: {shown} = shown({v.Name}) }}"), Replace(span, name)]);
+            }
+            case Where.Function: {
+                var name = Fresh(v.Name);
+                var open = current.Syntax.Child(SyntaxKind.Parameters)?.Token(TokenKind.OpenParen);
+                if (open is { } o && v.Type is not Ty.Record) {
+                    return Bad("N009", span, $"a function sees its parameters, not {what}; pass '{v.Name}' in", Insert(o.End, $"{name}: {v.Type}{(current.Parameters.Count > 0 ? ", " : "")}"), Replace(span, name));
+                }
+                break;
+            }
+        }
+        return Bad("N009", span, $"'{v.Name}' is {what}, which only the tick reads", Replace(span, Zero(v.Type)));
+    }
+
+    int? pushAt;
+    bool pushEmpty;
+    int passBodyAt;
+
+    /// <summary>The type a state value has once shown: fixed numbers become f32, i32 and u32 stay.</summary>
+    static Ty? Presented(Ty type) => type.Pir is not { } t ? null : t.IsFixed ? new Ty.Plain(t with { Kind = Kind.F32 })
+        : t.Kind is Kind.I32 or Kind.U32 ? type : null;
+
+    Expr Selected(Syntax s) {
+        if (s.Nodes.Count == 0 || s.Token(TokenKind.Name) is not { } member) {
+            return UnknownValue;
+        }
+        var name = s.TextOf(member);
+        if (s.Nodes[0] is { Kind: SyntaxKind.Name, Text: "old" } && where == Where.Migrate) {
+            return Old(name, member.Span);
+        }
+        var from = Bind(s.Nodes[0], null);
+        return Member(from, name, member.Span, s.Span);
+    }
+
+    Expr Old(string name, Span span) {
+        if (module.Previous is not { } previous) {
+            return UnknownValue;
+        }
+        var fields = previous.Root.Fields;
+        var i = Enumerable.Range(0, fields.Count).FirstOrDefault(k => fields[k].Key == name, -1);
+        if (i < 0) {
+            var renamed = module.Fields.FirstOrDefault(f => f.Variable.Name == name)?.Was.FirstOrDefault(w => fields.Any(f => f.Key == w));
+            var near = renamed ?? Nearest.To(name, fields.Select(f => f.Key));
+            return Bad("N001", span, $"the previous state has no field '{name}'" + (near is null ? "" : $"; did you mean '{near}'?"), near is null ? Replace(new Span(span.Start - 4, span.End), "0") : Replace(span, near));
+        }
+        var v = new Variable(name, Ty.FromLayout(fields[i].Type), VariableKind.Old, span, i);
+        return v.Type.IsUnknown ? UnknownValue : ReadPlace(Whole(v));
+    }
+
+    Expr Member(Expr from, string name, Span span, Span all) {
+        if (from.Type.IsUnknown) {
+            return from;
+        }
+        if (from.Type is Ty.Record r) {
+            if (r == Ty.Stick && name == "dir") {
+                return new Build(Ty.Vec2, new[] { Member(from, "x", span, all), Member(from, "y", span, all) });
+            }
+            var i = r.Find(name);
+            if (i < 0) {
+                var near = Nearest.To(name, r.Members.Select(m => m.Name)) ?? r.Members[0].Name;
+                return Bad("N010", span, $"{r.Name} has no member '{name}'; it has {string.Join(", ", r.Members.Select(m => m.Name))}", Replace(span, near));
+            }
+            var leaf = r.Members.Take(i).Sum(m => m.Type.Leaves.Count());
+            var type = r.Members[i].Type;
+            return Part(from, type, leaf, type.Leaves.Count(), -1);
+        }
+        if (from.Type.Pir is { IsVector: true } v) {
+            var lane = name is "x" or "y" or "z" or "w" ? "xyzw".IndexOf(name[0]) : -1;
+            if (lane < 0 || lane >= v.Lanes) {
+                return Bad("N010", span, $"{from.Type} has no member '{name}'; it has {string.Join(", ", "xyzw"[..v.Lanes].ToCharArray())}", Replace(span, "x"));
+            }
+            return Part(from, new Ty.Plain(v.Element), 0, 1, lane);
+        }
+        if (from.Type == Ty.Host) {
+            return Bad("N008", all, "a host entry is called, not read", Insert(all.End, "()"));
+        }
+        return Bad("N010", span, $"{from.Type} has no members", Replace(all, Text(new Span(all.Start, span.Start - 1))));
+    }
+
+    Expr Part(Expr from, Ty type, int leaf, int count, int lane) {
+        if (from is Read { Place: var p }) {
+            return ReadPlace(new Place(p.Root, p.Leaf + leaf, count, lane, type));
+        }
+        if (from is Literal l && lane >= 0) {
+            return new Literal(type, new[] { l.Lanes[lane] }) { Range = Known(type, l.Lanes[lane]) };
+        }
+        var pick = new Pick(type, from, leaf, count, lane);
+        return type.Scalar?.Kind == Kind.Snorm16 ? new Cast(Ty.Fixed, ConvertOp.Convert, pick) { Range = new Range(-Formats.Fixed.One, Formats.Fixed.One) } : pick;
+    }
+
+    static Range Known(Ty type, ulong bits) => type.Scalar is { IsFloat: false } t ? Range.Exactly(ValueOf(t, bits)) : default;
+
+    /// <summary>A scalar's value from PIR's bits.</summary>
+    internal static Int128 ValueOf(PType t, ulong bits) => t.Kind switch {
+        Kind.I8 => (sbyte)bits, Kind.I16 or Kind.Snorm16 => (short)bits, Kind.I32 or Kind.Fixed32 => (int)bits, Kind.I64 or Kind.Fixed => (long)bits,
+        Kind.U8 => (byte)bits, Kind.U16 => (ushort)bits, Kind.U32 => (uint)bits, _ => bits,
+    };
+
+    Expr Element(Syntax s) {
+        if (s.Nodes.Count < 2) {
+            return UnknownValue;
+        }
+        var name = s.Nodes[0].Kind == SyntaxKind.Name ? s.Nodes[0].Text : "";
+        if (constants.ContainsKey(name)) {
+            Constant(name, s.Nodes[0].Span);
+        }
+        if (!tables.TryGetValue(name, out var table)) {
+            var from = Bind(s.Nodes[0], null);
+            return from.Type.IsUnknown ? from : Bad("T020", s.Span, $"only a table is read by index, and this is {from.Type}", Replace(s.Span, s.Nodes[0].Text));
+        }
+        var at = Unwrapped(() => Bind(s.Nodes[1], Ty.U32));
+        if (at.Type.IsUnknown) {
+            return at;
+        }
+        if (at.Type.Scalar is not { IsInt: true } t) {
+            return Bad("T001", s.Nodes[1].Span, $"a table is read by a whole number, and this is {at.Type}", Replace(s.Nodes[1].Span, "0"));
+        }
+        var last = table.Values.Count - 1;
+        if (!at.Range.Within(new Range(0, last))) {
+            var text = s.Nodes[1].Text;
+            return Bad("R005", s.Nodes[1].Span, $"this index is proved only to lie from {at.Range.Low} to {at.Range.High}, and '{name}' has elements 0 to {last}",
+                Replace(s.Nodes[1].Span, t.IsSigned ? $"clamp({text}, 0, {last})" : $"min({text}, {last})"));
+        }
+        if (where is Where.Shader or Where.Push) {
+            return Bad("E003", s.Span, "a shader cannot read a table yet; compute the value, or push it", Replace(s.Span, "0"));
+        }
+        current.OutsideGpu ??= (s.Span, "a table");
+        var ty = new Ty.Plain(table.Element);
+        var read = new TableRead(ty, name, at);
+        return table.Element.IsFloat ? read : read with { Range = table.Values.Select(v => Range.Exactly(ValueOf(table.Element, v))).Aggregate((a, b) => a.Join(b)) };
+    }
+
+    T Unwrapped<T>(Func<T> bind) {
+        var saved = wrapping;
+        wrapping = false;
+        var value = bind();
+        wrapping = saved;
+        return value;
+    }
+
+    // ---- operators
+
+    Expr Unary(Syntax s, Ty? want) {
+        if (s.Nodes.Count == 0 || s.Operator is not { } op) {
+            return UnknownValue;
+        }
+        var inner = s.Nodes[0];
+        if (s.Has("not")) {
+            var b = Coerce(Bind(inner, Ty.Bool), Ty.Bool, inner.Span);
+            return b.Type.IsUnknown ? b : b is Literal l ? Constant(Ty.Bool, 1 - (Int128)l.Lanes[0]) : new Apply(Ty.Bool, UnaryOp.Not, b);
+        }
+        if (op.Kind == TokenKind.Minus && inner.Kind == SyntaxKind.Number) {
+            return Number(inner, want, true);
+        }
+        var a = Bind(inner, want);
+        if (a.Type.IsUnknown) {
+            return a;
+        }
+        if (op.Kind == TokenKind.Tilde) {
+            return a.Type.Pir is { IsInt: true } ? new Apply(a.Type, UnaryOp.Not, a)
+                : Bad("T006", s.Span, $"'~' flips a whole number's bits, and this is {a.Type}", Replace(s.Span, a.Type == Ty.Bool ? $"not {inner.Text}" : inner.Text));
+        }
+        if (a.Type.Pir is not { } t || !t.IsNumeric) {
+            return Bad("T006", s.Span, $"'-' takes a number, and this is {a.Type}", Replace(s.Span, inner.Text));
+        }
+        if (t.IsInt) {
+            return Arithmetic(Arith.Sub, Constant(new Ty.Plain(t.Element), 0), a, inner.Span, inner.Span, s.Span, Mode.Proved);
+        }
+        if (a is Literal c && t.IsFixed) {
+            return Fixeds(a.Type, c.Lanes.Select(x => -(long)ValueOf(t.Element, x)));
+        }
+        return new Apply(a.Type, UnaryOp.Neg, a) { Range = t.IsFixed ? new Range(-a.Range.High, -a.Range.Low, a.Range.NotZero) : default };
+    }
+
+    static Literal Fixeds(Ty type, IEnumerable<long> raw) {
+        var t = type.Pir!;
+        var values = raw.ToList();
+        return new Literal(type, values.Select(v => t.Kind == Kind.Fixed32 ? (uint)(int)v : (ulong)v).ToArray()) {
+            Range = values.Select(v => Range.Exactly(v)).Aggregate((a, b) => a.Join(b)),
+        };
+    }
+
+    static Arith? ArithOf(TokenKind k) => k switch {
+        TokenKind.Plus => Arith.Add, TokenKind.Minus => Arith.Sub, TokenKind.Star => Arith.Mul, TokenKind.Slash => Arith.Div, TokenKind.Percent => Arith.Rem,
+        TokenKind.Ampersand => Arith.And, TokenKind.Pipe => Arith.Or, TokenKind.Caret => Arith.Xor, TokenKind.ShiftLeft => Arith.Shl, TokenKind.ShiftRight => Arith.Shr,
+        _ => null,
+    };
+
+    static Cmp? CompareOf(TokenKind k) => k switch {
+        TokenKind.Equal => Cmp.Eq, TokenKind.NotEqual => Cmp.Ne, TokenKind.Less => Cmp.Lt, TokenKind.LessEqual => Cmp.Le, TokenKind.Greater => Cmp.Gt, TokenKind.GreaterEqual => Cmp.Ge,
+        _ => null,
+    };
+
+    /// <summary>Binds two operands, each number taking its type from the other side.</summary>
+    (Expr A, Expr B) Pair(Syntax l, Syntax r, Ty? want) {
+        static Ty Hint(Ty t, Syntax literal) => literal.Kind != SyntaxKind.Group || literal.Nodes.Count == 1 ? t.Pir is { IsVector: true } v ? new Ty.Plain(v.Element) : t : t;
+        if (Flexible(l) && !Flexible(r)) {
+            var b = Bind(r, want);
+            return (b.Type.IsUnknown ? UnknownValue : Bind(l, Hint(b.Type, l)), b);
+        }
+        var a = Bind(l, want);
+        if (Flexible(r) && !Flexible(l)) {
+            return (a, a.Type.IsUnknown ? UnknownValue : Bind(r, Hint(a.Type, r)));
+        }
+        return (a, Bind(r, want ?? (a.Type.IsUnknown ? null : a.Type)));
+    }
+
+    Expr Binary(Syntax s, Ty? want, Mode mode) {
+        if (s.Nodes.Count < 2 || s.Operator is not { } op) {
+            return UnknownValue;
+        }
+        var (l, r) = (s.Nodes[0], s.Nodes[^1]);
+        if (ArithOf(op.Kind) is { } arith && !(s.Has("and") || s.Has("or")) && !Doubled(s)) {
+            var (a, b) = Pair(l, r, want);
+            return Arithmetic(arith, a, b, l.Span, r.Span, s.Span, mode);
+        }
+        if (CompareOf(op.Kind) is { } cmp) {
+            var (a, b) = Unwrapped(() => Pair(l, r, null));
+            return Compared(cmp, a, b, l, r, s);
+        }
+        var and = s.Has("and") || op.Kind == TokenKind.Ampersand;
+        var left = Coerce(Bind(l, Ty.Bool), Ty.Bool, l.Span);
+        var saved = flow;
+        flow = flow.Clone();
+        Narrow(left, and);
+        var right = Coerce(Bind(r, Ty.Bool), Ty.Bool, r.Span);
+        flow = saved;
+        return left.Type.IsUnknown || right.Type.IsUnknown ? UnknownValue : new Logic(and, left, right);
+    }
+
+    /// <summary>A doubled <c>&amp;&amp;</c> or <c>||</c>, already reported: it meant the word.</summary>
+    static bool Doubled(Syntax s) => s.Token(TokenKind.Ampersand, 1) is not null || s.Token(TokenKind.Pipe, 1) is not null;
+
+    Expr Compared(Cmp cmp, Expr a, Expr b, Syntax l, Syntax r, Syntax s) {
+        if (a.Type.IsUnknown || b.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        if (a.Type != b.Type) {
+            return Mismatch(a.Type, b.Type, l, r);
+        }
+        if (a.Type.Pir is not { IsVector: false } t) {
+            return Bad("T007", s.Span, $"only single values compare, and these are {a.Type}; compare their members", a.Type.Pir is null ? Replace(s.Span, "false") : Replace(s.Span, $"{Wrap(l)}.x {s.TextOf(s.Operator!.Value)} {Wrap(r)}.x"));
+        }
+        if (t.Kind is Kind.Bool or Kind.Ptr && cmp is not (Cmp.Eq or Cmp.Ne)) {
+            return Bad("T007", s.Operator!.Value.Span, $"{a.Type} has no order; compare with == or !=", Replace(s.Operator!.Value.Span, "=="));
+        }
+        if (t.Kind == Kind.Ptr) {
+            (a, b) = (new Cast(Ty.U64, ConvertOp.Convert, a), new Cast(Ty.U64, ConvertOp.Convert, b));
+        }
+        if (a is Literal x && b is Literal y && !t.IsFloat) {
+            var (p, q) = (ValueOf(t, x.Lanes[0]), ValueOf(t, y.Lanes[0]));
+            return Constant(Ty.Bool, cmp switch { Cmp.Eq => p == q, Cmp.Ne => p != q, Cmp.Lt => p < q, Cmp.Le => p <= q, Cmp.Gt => p > q, _ => p >= q } ? 1 : 0);
+        }
+        return new Comparison(cmp, a, b);
+    }
+
+    static string Wrap(Syntax s) => s.Kind is SyntaxKind.Binary or SyntaxKind.Unary or SyntaxKind.Conditional ? $"({s.Text})" : s.Text;
+
+    /// <summary>Two types that must be one: the fix converts the side that converts without loss.</summary>
+    Expr Mismatch(Ty a, Ty b, Syntax l, Syntax r) {
+        if (Narrower(a, b)) {
+            return Bad(a.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", l.Span, $"this is {a} and the other side is {b}", Replace(l.Span, ConvertText(a, b, l.Text)));
+        }
+        return Bad(b.Pir?.Kind == Kind.Fixed32 ? "T005" : "T001", r.Span, $"this is {b} and the other side is {a}", Replace(r.Span, ConvertText(b, a, r.Text)));
+    }
+
+    static bool Narrower(Ty a, Ty b) {
+        static int Rank(Ty t) => t.Pir is not { } p ? 0 : p.Kind switch {
+            Kind.Bool => 1, Kind.U8 => 2, Kind.I8 => 3, Kind.U16 => 4, Kind.I16 => 5, Kind.U32 => 6, Kind.I32 => 7, Kind.U64 => 8, Kind.I64 => 9, Kind.Fixed32 => 10, Kind.Fixed => 11, Kind.F32 => 12, _ => 13,
+        };
+        return Rank(a) < Rank(b);
+    }
+
+    /// <summary>A conversion as the source writes it; where none exists, a value of the wanted type.</summary>
+    static string ConvertText(Ty from, Ty to, string text) {
+        if (from.Pir is not { } a || to.Pir is not { } b) {
+            return Zero(to);
+        }
+        if (a.Element == b.Element && a.IsVector != b.IsVector) {
+            return b.IsVector ? "(" + string.Join(", ", Enumerable.Repeat(text, b.Lanes)) + ")" : $"({text}).x";
+        }
+        if (a.Lanes != b.Lanes) {
+            return Zero(to);
+        }
+        return (a.Kind, b.Kind) switch {
+            (Kind.Fixed32, Kind.Fixed) => $"wide({text})",
+            (Kind.Fixed, Kind.Fixed32) => $"narrow({text})",
+            (Kind.Bool, _) when !b.IsVector && b.IsNumeric => $"(if {text} then 1 else 0)",
+            (_, Kind.Bool) when !a.IsVector && (a.IsNumeric || a.Kind == Kind.Ptr) => a.Kind == Kind.Ptr ? $"({text}) != null" : $"({text}) != 0",
+            _ when a.IsInt && (b.IsFixed || b.IsInt || b.IsFloat) && !b.IsVector => $"{Ty.Spell(b)}({text})",
+            (Kind.Ptr, Kind.U64) => $"u64({text})",
+            (Kind.U64, Kind.Ptr) => $"ptr({text})",
+            _ when a.IsFixed && b.IsInt => $"round({text})",
+            _ => Zero(to),
+        };
+    }
+
+    Expr Arithmetic(Arith op, Expr a, Expr b, Span left, Span right, Span all, Mode mode) {
+        if (a.Type.IsUnknown || b.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        if (a.Type == Ty.Ptr && op == Arith.Add && b.Type.Scalar is { IsInt: true }) {
+            Node(all, "it computes an address");
+            return new Advance(a, b);
+        }
+        foreach (var (e, span) in new[] { (a, left), (b, right) }) {
+            if (e.Type.Pir is not { IsNumeric: true } p) {
+                var word = e.Type == Ty.Bool && op is Arith.And or Arith.Or ? op == Arith.And ? "and" : "or" : null;
+                return Bad("T006", span, $"arithmetic takes numbers, and this is {e.Type}" + (word is null ? "" : $"; '{word}' joins bools"),
+                    word is null ? Replace(span, ConvertText(e.Type, Ty.I32, Text(span))) : Replace(all, $"{Text(left)} {word} {Text(right)}"));
+            }
+            if (p.Kind == Kind.Fixed32 && op is Arith.Add or Arith.Sub or Arith.Mul or Arith.Div) {
+                return Bad("T005", span, "widen a fixed32 before arithmetic, so the sum is kept in full", Replace(span, $"wide({Text(span)})"));
+            }
+        }
+        var (ta, tb) = (a.Type.Pir!, b.Type.Pir!);
+        if (ta.Element != tb.Element || (ta.IsVector && tb.IsVector && ta.Lanes != tb.Lanes)) {
+            var other = ta.Element != tb.Element ? (A: new Ty.Plain(tb.Element with { Lanes = ta.Lanes }), B: new Ty.Plain(ta.Element with { Lanes = tb.Lanes })) : (A: b.Type, B: a.Type);
+            return Narrower(a.Type, b.Type)
+                ? Bad("T001", left, $"this is {a.Type} and the other side is {b.Type}", Replace(left, ConvertText(a.Type, other.A, Text(left))))
+                : Bad("T001", right, $"this is {b.Type} and the other side is {a.Type}", Replace(right, ConvertText(b.Type, other.B, Text(right))));
+        }
+        var type = new Ty.Plain(Types.Broadcast(ta, tb));
+        var t = type.Type.Element;
+        if (op is Arith.And or Arith.Or or Arith.Xor or Arith.Shl or Arith.Shr or Arith.Rem && !t.IsInt) {
+            return Bad("T006", all, $"'{Text(new Span(left.End, right.Start)).Trim()}' takes whole numbers, and this is {type}", op == Arith.Rem && t.Kind == Kind.Fixed && !type.Type.IsVector
+                ? Replace(all, $"({Text(left)} - ({Text(right)}) * fixed(floor(({Text(left)}) / ({Text(right)}))))") : Replace(all, Text(left)));
+        }
+        if (t.IsFloat) {
+            return new Operate(type, op, Mode.Proved, a, b);
+        }
+        if (op is Arith.Div or Arith.Rem && !b.Range.ExcludesZero) {
+            return Bad("R002", right, "this divisor is not proved non-zero; guard the division, or give zero a meaning", Replace(right, type.Type.IsVector && tb.IsVector ? Nonzero(tb) : $"(if {Text(right)} == 0 then 1 else {Text(right)})"));
+        }
+        return t.IsFixed ? FixedArithmetic(op, type, a, b) : IntegerArithmetic(op, type, a, b, left, right, all, mode);
+    }
+
+    static string Nonzero(PType t) => "(" + string.Join(", ", Enumerable.Repeat("1", t.Lanes)) + ")";
+
+    static Expr FixedArithmetic(Arith op, Ty.Plain type, Expr a, Expr b) {
+        var ft = type.Type.Kind == Kind.Fixed ? FixedType.Fixed : FixedType.Fixed32;
+        if (a is Literal x && b is Literal y) {
+            var t = type.Type.Element;
+            return Fixeds(type, Enumerable.Range(0, type.Type.Lanes).Select(i => {
+                var (p, q) = ((long)ValueOf(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), (long)ValueOf(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
+                return op switch { Arith.Add => Formats.Fixed.Add(ft, p, q), Arith.Sub => Formats.Fixed.Sub(ft, p, q), Arith.Mul => Formats.Fixed.Mul(ft, p, q), _ => Formats.Fixed.Div(ft, p, q) };
+            }));
+        }
+        return new Operate(type, op, Mode.Proved, a, b) { Range = Range.Fixed(op, ft, a.Range, b.Range) };
+    }
+
+    Expr IntegerArithmetic(Arith op, Ty.Plain type, Expr a, Expr b, Span left, Span right, Span all, Mode mode) {
+        var t = type.Type.Element;
+        var full = Range.Of(t);
+        if (op is Arith.Shl or Arith.Shr && !b.Range.Within(new Range(0, Int.Width(Range.IntOf(t)) - 1))) {
+            var most = Int.Width(Range.IntOf(t)) - 1;
+            return Bad("R004", right, $"this count is proved only to lie from {b.Range.Low} to {b.Range.High}, and {t} shifts by 0 to {most}", Replace(right, $"({Text(right)} & {most})"));
+        }
+        if (op is Arith.Div or Arith.Rem && t.IsSigned && a.Range.Low == full.Low && b.Range.Low <= -1 && b.Range.High >= -1) {
+            return Bad("R003", left, $"{t}'s least value over -1 has no {t} answer, and neither is ruled out", Replace(left, $"max({Text(left)}, {full.Low + 1})"));
+        }
+        var exact = Range.Arith(op, a.Range, b.Range);
+        var checkedOp = op is Arith.Add or Arith.Sub or Arith.Mul;
+        if (checkedOp && mode == Mode.Proved) {
+            mode = wrapping ? Mode.Wrap : Mode.Proved;
+            if (mode == Mode.Proved && !exact.Within(full)) {
+                var word = op switch { Arith.Add => "sum", Arith.Sub => "difference", _ => "product" };
+                return Bad("R001", all, $"this {word} lies from {exact.Low} to {exact.High}, and {t} holds {full.Low} to {full.High}; prove it smaller, or write wrap(...) or sat(...)", Replace(all, $"wrap({Text(all)})"));
+            }
+        }
+        if (exact.Within(full)) {
+            mode = Mode.Proved;  // nothing to wrap or saturate
+        }
+        var range = exact.Within(full) ? exact : mode == Mode.Sat ? new Range(Int128.Clamp(exact.Low, full.Low, full.High), Int128.Clamp(exact.High, full.Low, full.High)) : full;
+        if (a is Literal x && b is Literal y) {
+            var it = Range.IntOf(t);
+            var form = mode switch { Mode.Wrap => ".wrap", Mode.Sat => ".sat", _ => "" };
+            var values = Enumerable.Range(0, type.Type.Lanes).Select(i => {
+                var (p, q) = (ValueOf(t, x.Lanes[x.Lanes.Count == 1 ? 0 : i]), ValueOf(t, y.Lanes[y.Lanes.Count == 1 ? 0 : i]));
+                return op switch {
+                    Arith.Add => Int.Arith(it, "add" + form, p, q), Arith.Sub => Int.Arith(it, "sub" + form, p, q), Arith.Mul => Int.Arith(it, "mul" + form, p, q),
+                    Arith.Div => Int.Div(it, p, q), Arith.Rem => Int.Rem(it, p, q), Arith.And => p & q, Arith.Or => p | q, Arith.Xor => p ^ q,
+                    Arith.Shl => Int.Shl(it, p, (int)q), _ => Int.Shr(it, p, (int)q),
+                };
+            }).ToList();
+            var one = new Ty.Plain(t);
+            return values.Count == 1 ? Constant(type, values[0]) : Vector(type, [.. values.Select(v => (Expr)Constant(one, v))]);
+        }
+        return new Operate(type, op, checkedOp ? mode : Mode.Proved, a, b) { Range = range };
+    }
+
+    Expr Conditional(Syntax s, Ty? want) {
+        if (s.Nodes.Count < 3) {
+            return UnknownValue;
+        }
+        var condition = Unwrapped(() => Coerce(Bind(s.Nodes[0], Ty.Bool), Ty.Bool, s.Nodes[0].Span));
+        Expr Arm(Syntax arm, bool truth, Ty? type) {
+            var saved = flow;
+            flow = flow.Clone();
+            Narrow(condition, truth);
+            var value = Bind(arm, type);
+            flow = saved;
+            return value;
+        }
+        var (l, r) = (s.Nodes[1], s.Nodes[2]);
+        Expr a, b;
+        if (Flexible(l) && !Flexible(r)) {
+            b = Arm(r, false, want);
+            a = Arm(l, true, b.Type.IsUnknown ? want : b.Type);
+        } else {
+            a = Arm(l, true, want);
+            b = Arm(r, false, a.Type.IsUnknown ? want : a.Type);
+        }
+        if (condition.Type.IsUnknown || a.Type.IsUnknown || b.Type.IsUnknown) {
+            return UnknownValue;
+        }
+        if (a.Type != b.Type) {
+            return Mismatch(a.Type, b.Type, l, r);
+        }
+        var chosen = new Choose(a.Type, condition, a, b);
+        return a.Type.Pir is null ? chosen : chosen with { Range = a.Range.Join(b.Range) };
+    }
+
+    // ---- what a condition proves
+
+    /// <summary>Narrows the flow by a condition's truth (choice 20: a comparison narrows a range).</summary>
+    void Narrow(Expr condition, bool truth) {
+        switch (condition) {
+            case Logic l when l.And == truth:
+                Narrow(l.A, truth);
+                Narrow(l.B, truth);
+                break;
+            case Apply { Op: UnaryOp.Not } n:
+                Narrow(n.A, !truth);
+                break;
+            case Comparison c when c.A.Type.Scalar is { IsFloat: false }: {
+                var op = truth ? c.Op : c.Op switch { Cmp.Eq => Cmp.Ne, Cmp.Ne => Cmp.Eq, Cmp.Lt => Cmp.Ge, Cmp.Le => Cmp.Gt, Cmp.Gt => Cmp.Le, _ => Cmp.Lt };
+                var (a, b) = (c.A.Range, c.B.Range);
+                var (low, high) = (Int128.MinValue, Int128.MaxValue);
+                switch (op) {
+                    case Cmp.Lt: Refine(c.A, new(low, b.High - 1)); Refine(c.B, new(a.Low + 1, high)); break;
+                    case Cmp.Le: Refine(c.A, new(low, b.High)); Refine(c.B, new(a.Low, high)); break;
+                    case Cmp.Gt: Refine(c.A, new(b.Low + 1, high)); Refine(c.B, new(low, a.High - 1)); break;
+                    case Cmp.Ge: Refine(c.A, new(b.Low, high)); Refine(c.B, new(low, a.High)); break;
+                    case Cmp.Eq: Refine(c.A, b); Refine(c.B, a); break;
+                    default: Exclude(c.A, b); Exclude(c.B, a); break;
+                }
+                break;
+            }
+        }
+    }
+
+    void Refine(Expr e, Range r) {
+        if (e is Read { Place: var p }) {
+            flow.Know(p, flow.Of(p).Meet(r));
+        } else if (e is Cast { Op: ConvertOp.Convert, A: var inner } && inner.Type.Scalar is { IsInt: true } && e.Type.Scalar is { IsInt: true }) {
+            Refine(inner, r);
+        }
+    }
+
+    void Exclude(Expr e, Range r) {
+        if (r.Low != r.High || e is not Read { Place: var p }) {
+            return;
+        }
+        var known = flow.Of(p);
+        flow.Know(p, r.Low == 0 ? known.Without0() : known.Low == r.Low ? known with { Low = known.Low + 1 } : known.High == r.Low ? known with { High = known.High - 1 } : known);
+    }
+
+    // ---- fitting a value to its place
+
+    static bool Same(Ty a, Ty b) => a == b || (a is Ty.Record x && b is Ty.Record y && (x.Name == "old" || y.Name == "old")
+        && x.Members.Count == y.Members.Count && x.Members.Zip(y.Members).All(p => p.First.Name == p.Second.Name && Same(p.First.Type, p.Second.Type)));
+
+    Expr Coerce(Expr e, Ty want, Span span) {
+        if (e.Type.IsUnknown || want.IsUnknown) {
+            return UnknownValue;
+        }
+        if (Same(e.Type, want)) {
+            return e;
+        }
+        var code = (e.Type.Pir?.Kind, want.Pir?.Kind) is (Kind.Fixed32, Kind.Fixed) or (Kind.Fixed, Kind.Fixed32) ? "T005" : "T001";
+        return Bad(code, span, $"this is {e.Type}, and {want} is needed here", Replace(span, ConvertText(e.Type, want, Text(span))));
+    }
+}

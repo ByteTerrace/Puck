@@ -1,0 +1,1015 @@
+using Puck.Pir;
+
+namespace Puck.Compiler.X64;
+
+/// <summary>A function's bytes: what is left to patch, its Windows unwind data (null for a leaf without a frame), and its frame.</summary>
+public sealed record FunctionCode(string Name, byte[] Code, List<Fixup> Fixups, byte[]? Unwind, int FrameBytes, IReadOnlyList<string> Callees);
+
+/// <summary>
+/// A frame's prologue and its UNWIND_INFO, made together so they cannot disagree (Microsoft's x64 exception handling,
+/// version 1). Every frame begins <c>push rbp; mov rbp, rsp</c>, so an rbp walker follows the chain; the unwinder
+/// follows rsp, which the body never moves.
+/// </summary>
+public sealed class Frame(Assembler a) {
+    readonly List<(int At, int Slots, byte[] Bytes)> codes = [];
+    public int PrologueSize { get; private set; }
+
+    void Record(int operation, int info, params ushort[] more) =>
+        codes.Add((a.Position, 1 + more.Length, [(byte)(info << 4 | operation), .. more.SelectMany(BitConverter.GetBytes)]));
+
+    public void Push(Gpr r) {
+        a.Push(r);
+        Record(0, (int)r);
+    }
+
+    public void Link() {
+        Push(Gpr.Rbp);
+        a.Move(Gpr.Rbp, Gpr.Rsp);
+    }
+
+    /// <summary>
+    /// Takes <paramref name="bytes"/> of stack. Past a page it first touches every page on the way down, each at most
+    /// 4096 bytes below the last (spec/abi.md §1), as Windows' own <c>__chkstk</c> does, so a guard page is never skipped.
+    /// </summary>
+    public void Take(int bytes) {
+        if (bytes == 0) {
+            return;
+        }
+        const int Page = 4096;
+        var pages = bytes / Page;
+        if (pages is > 0 and <= 8) {
+            for (var p = 1; p <= pages; p++) {
+                a.Touch(new Mem(Gpr.Rsp, -p * Page));
+            }
+        } else if (pages > 8) {
+            var again = a.NewLabel();
+            a.Address(Gpr.R11, new Mem(Gpr.Rsp, -pages * Page));
+            a.Move(Gpr.Rax, Gpr.Rsp);
+            a.Bind(again);
+            a.Arith(Alu.Sub, Gpr.Rax, Page);
+            a.Touch(new Mem(Gpr.Rax, 0));
+            a.Arith(Alu.Cmp, Gpr.Rax, Gpr.R11);
+            a.Jump(Cc.NotEqual, again);
+        }
+        a.Arith(Alu.Sub, Gpr.Rsp, bytes);
+        if (bytes <= 128) {
+            Record(2, bytes / 8 - 1);
+        } else if (bytes < 512 * 1024) {
+            Record(1, 0, (ushort)(bytes / 8));
+        } else {
+            Record(1, 1, (ushort)(bytes & 0xFFFF), (ushort)(bytes >> 16));
+        }
+    }
+
+    public void Save(Xmm r, int offset) {
+        a.SaveAligned(new Mem(Gpr.Rsp, offset), r);
+        Record(8, (int)r, (ushort)(offset / 16));
+    }
+
+    public void End() => PrologueSize = a.Position;
+
+    /// <summary>UNWIND_INFO: version 1, no handler, the codes last first, padded to an even count.</summary>
+    public byte[] Unwind(Func<int, int> place) {
+        var count = codes.Sum(c => c.Slots);
+        var bytes = new List<byte> { 1, checked((byte)place(PrologueSize)), checked((byte)count), 0 };
+        foreach (var (at, _, code) in Enumerable.Reverse(codes)) {
+            bytes.Add(checked((byte)place(at)));
+            bytes.AddRange(code);
+        }
+        while (bytes.Count % 4 != 0) {
+            bytes.Add(0);
+        }
+        return [.. bytes];
+    }
+}
+
+/// <summary>A place a parallel move reads or writes.</summary>
+public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Constant) {
+    public static Spot Of(Gpr r) => new(0, (int)r, default, 0);
+    public static Spot Of(Xmm r) => new(1, (int)r, default, 0);
+    public static Spot At(Mem m) => new(2, 0, m, 0);
+    public static Spot Const(ulong v) => new(3, 0, default, v);
+    public Gpr Gpr => (Gpr)Number;
+    public Xmm Xmm => (Xmm)Number;
+}
+
+public static class ParallelMove {
+    /// <summary>
+    /// Moves that happen at once, in an order that never reads what it already wrote; a cycle goes through r10 (or
+    /// xmm15), and memory to memory through rax. Moves only: the flags survive.
+    /// </summary>
+    public static void Emit(Assembler a, IEnumerable<(Spot To, Spot From)> moves) {
+        var pending = moves.Where(m => m.To != m.From).ToList();
+        while (pending.Count > 0) {
+            var ready = pending.FindIndex(m => pending.All(o => o.From != m.To));
+            if (ready >= 0) {
+                One(a, pending[ready].To, pending[ready].From);
+                pending.RemoveAt(ready);
+                continue;
+            }
+            var held = pending[0].To;
+            var spare = held.Kind == 1 ? Spot.Of(Xmm.X15) : Spot.Of(Gpr.R10);
+            One(a, spare, held);
+            for (var i = 0; i < pending.Count; i++) {
+                if (pending[i].From == held) {
+                    pending[i] = (pending[i].To, spare);
+                }
+            }
+        }
+    }
+
+    static void One(Assembler a, Spot to, Spot from) {
+        switch (to.Kind, from.Kind) {
+            case (0, 0): a.Move(to.Gpr, from.Gpr); break;
+            case (0, 2): a.Load(to.Gpr, from.Memory); break;
+            case (0, 3): a.Move(to.Gpr, from.Constant); break;
+            case (0, 1): a.Move(to.Gpr, from.Xmm); break;
+            case (1, 1): a.Move(to.Xmm, from.Xmm); break;
+            case (1, 2): a.Load(to.Xmm, from.Memory); break;
+            case (1, 0): a.Move(to.Xmm, from.Gpr); break;
+            case (1, 3):
+                a.Move(Gpr.Rax, from.Constant);
+                a.Move(to.Xmm, Gpr.Rax);
+                break;
+            case (2, 0): a.Store(to.Memory, from.Gpr, 8); break;
+            case (2, 1): a.Store(to.Memory, from.Xmm); break;
+            case (2, 2):
+                a.Load(Gpr.Rax, from.Memory);
+                a.Store(to.Memory, Gpr.Rax, 8);
+                break;
+            case (2, 3) when (long)from.Constant is >= int.MinValue and <= int.MaxValue:
+                a.Store(to.Memory, (int)(long)from.Constant, 8);
+                break;
+            case (2, 3):
+                a.Move(Gpr.Rax, from.Constant);
+                a.Store(to.Memory, Gpr.Rax, 8);
+                break;
+        }
+    }
+}
+
+/// <summary>
+/// Machine operations to x86-64. Each reads its operands from wherever they live and leaves its result where it
+/// belongs; rax, rdx, r10, r11, xmm14 and xmm15 are its own. Fixed-point sequences are spec/arithmetic.md's rules:
+/// the exact result in 128 bits, rounded once to even, then saturated; what saturates is out of the way, at the end.
+/// </summary>
+public sealed class Emitter {
+    const Gpr Rax = Gpr.Rax, Rdx = Gpr.Rdx, R10 = Gpr.R10, R11 = Gpr.R11;
+    const ulong MaxFixed = long.MaxValue;
+
+    readonly Assembler a = new();
+    readonly MachineFunction f;
+    readonly Allocator.Result homes;
+    readonly Label[] labels;
+    readonly List<Action> cold = [];
+    readonly List<string> callees = [];
+    readonly int[] buffers;
+    readonly int frame;
+    readonly bool framed;
+    readonly Frame prologue;
+
+    Emitter(MachineFunction f, bool needsFrame) {
+        this.f = f;
+        homes = Allocator.Allocate(f);
+        labels = [.. Enumerable.Range(0, f.Labels).Select(_ => a.NewLabel())];
+        prologue = new Frame(a);
+        var below = 8 * (homes.Saved.Length + homes.Slots);
+        buffers = new int[f.Buffers.Count];
+        for (var i = 0; i < buffers.Length; i++) {
+            below = (below + f.Buffers[i] + 15) / 16 * 16;
+            buffers[i] = below;
+        }
+        below += 8 * f.OutgoingSlots;
+        below = (below + 15) / 16 * 16;
+        frame = below - 8 * homes.Saved.Length;
+        framed = needsFrame || f.MakesCalls || below > 0;
+    }
+
+    public static FunctionCode Emit(MachineFunction f) {
+        var stacked = f.Operations.Any(o => o.Code is Code.Parameters or Code.Return && o.Call!.Arguments.Concat(o.Call.Results).Any(p => p.Kind == PlaceKind.Stack));
+        return new Emitter(f, stacked).Run();
+    }
+
+    FunctionCode Run() {
+        if (framed) {
+            prologue.Link();
+            foreach (var r in homes.Saved) {
+                prologue.Push(r);
+            }
+            prologue.Take(frame);
+            prologue.End();
+        }
+        for (var i = 0; i < f.Operations.Count; i++) {
+            One(f.Operations[i], i + 1 < f.Operations.Count ? f.Operations[i + 1] : null);
+        }
+        foreach (var c in cold) {
+            c();
+        }
+        var (code, fixups, place) = a.Finish();
+        return new FunctionCode(f.Name, code, fixups, framed ? prologue.Unwind(place) : null, framed ? 16 + 8 * homes.Saved.Length + frame : 8, callees);
+    }
+
+    void Epilogue() {
+        if (framed) {
+            if (frame > 0) {
+                a.Arith(Alu.Add, Gpr.Rsp, frame);
+            }
+            foreach (var r in homes.Saved.Reverse()) {
+                a.Pop(r);
+            }
+            a.Pop(Gpr.Rbp);
+        }
+        a.Return();
+    }
+
+    // ---- operands
+
+    Mem Slot(int n) => new(Gpr.Rbp, -8 * (homes.Saved.Length + 1 + n));
+    Home HomeOf(Operand o) => homes.Homes[o.Register];
+    Spot SpotOf(Operand o) => o.IsConstant ? Spot.Const(o.Constant) : SpotOf(o.Register);
+    Spot SpotOf(int register) {
+        var h = homes.Homes[register];
+        return !h.InRegister ? Spot.At(Slot(h.Number)) : f.IsFloat[register] ? Spot.Of((Xmm)h.Number) : Spot.Of((Gpr)h.Number);
+    }
+
+    Spot SpotOf(Place p, bool incoming) => p.Kind switch {
+        PlaceKind.Gpr => Spot.Of((Gpr)p.Number),
+        PlaceKind.Xmm => Spot.Of((Xmm)p.Number),
+        _ => Spot.At(incoming ? new Mem(Gpr.Rbp, 16 + 8 * p.Number) : new Mem(Gpr.Rsp, 8 * p.Number)),
+    };
+
+    bool In(Operand o, Gpr r) => !o.IsConstant && HomeOf(o) is { InRegister: true } h && (Gpr)h.Number == r;
+    static bool Small(ulong v) => (long)v is >= int.MinValue and <= int.MaxValue;
+
+    void Into(Gpr d, Operand o) => ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o))]);
+
+    /// <summary>The register an operand is in, or the scratch one it is brought to.</summary>
+    Gpr Read(Operand o, Gpr scratch) {
+        if (!o.IsConstant && HomeOf(o).InRegister) {
+            return (Gpr)HomeOf(o).Number;
+        }
+        Into(scratch, o);
+        return scratch;
+    }
+
+    /// <summary>Where a result is made: its own register, or a scratch one that <see cref="Write"/> then stores.</summary>
+    Gpr Target(int define, Gpr scratch) => homes.Homes[define].InRegister ? (Gpr)homes.Homes[define].Number : scratch;
+    void Write(int define, Gpr from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
+    void Write(int define, Xmm from) => ParallelMove.Emit(a, [(SpotOf(define), Spot.Of(from))]);
+
+    /// <summary>d op= o, through <paramref name="scratch"/> only for a constant too wide to encode.</summary>
+    void With(Alu op, Gpr d, Operand o, Gpr scratch = R11) {
+        if (o.IsConstant && Small(o.Constant)) {
+            a.Arith(op, d, (int)(long)o.Constant);
+        } else if (o.IsConstant) {
+            a.Move(scratch, o.Constant);
+            a.Arith(op, d, scratch);
+        } else if (HomeOf(o).InRegister) {
+            a.Arith(op, d, (Gpr)HomeOf(o).Number);
+        } else {
+            a.Arith(op, d, Slot(HomeOf(o).Number));
+        }
+    }
+
+    Xmm Read(Operand o, Xmm scratch) {
+        if (!o.IsConstant && HomeOf(o).InRegister) {
+            return (Xmm)HomeOf(o).Number;
+        }
+        ParallelMove.Emit(a, [(Spot.Of(scratch), SpotOf(o))]);
+        return scratch;
+    }
+
+    /// <summary>Extends a result to 64 bits by its kind: every register holds an extended value.</summary>
+    void Normalize(Gpr d, Kind k) {
+        if (Selector.Size(k) < 8) {
+            a.Extend(d, d, Selector.Size(k), Selector.Signed(k));
+        }
+    }
+
+    // ---- operations
+
+    void One(Operation o, Operation? next) {
+        switch (o.Code) {
+            case Code.Label:
+                a.Bind(labels[o.Number]);
+                break;
+            case Code.Jump:
+                if (next is not { Code: Code.Label } || next.Number != o.Number) {
+                    a.Jump(labels[o.Number]);
+                }
+                break;
+            case Code.JumpUnless:
+                JumpUnless(o);
+                break;
+            case Code.Moves:
+                ParallelMove.Emit(a, o.Defines.Zip(o.Uses, (d, u) => (SpotOf(d), SpotOf(u))));
+                break;
+            case Code.Parameters:
+                ParallelMove.Emit(a, o.Defines.Zip(o.Call!.Arguments, (d, p) => (SpotOf(d), SpotOf(p, true))));
+                break;
+            case Code.Return:
+                ParallelMove.Emit(a, o.Uses.Zip(o.Call!.Results, (u, p) => (SpotOf(p, true), SpotOf(u))));
+                Epilogue();
+                break;
+            case Code.Call:
+                Call(o);
+                break;
+            case Code.Arith when o.Kind == Kind.F32:
+                FloatArith(o);
+                break;
+            case Code.Arith when o.Kind is Kind.Fixed or Kind.Fixed32 && o.Arith is not (Arith.Min or Arith.Max):
+                FixedArith(o);
+                break;
+            case Code.Arith:
+                IntegerArith(o);
+                break;
+            case Code.Unary:
+                Unary(o);
+                break;
+            case Code.Compare: {
+                if (o.Kind == Kind.F32) {
+                    FloatCompare(o);
+                    break;
+                }
+                var c = Compared(o);
+                a.SetByte(c, Rax);
+                a.Extend(Target(o.Defines[0], Rax), Rax, 1, false);
+                Write(o.Defines[0], Target(o.Defines[0], Rax));
+                break;
+            }
+            case Code.Select:
+                Select(o);
+                break;
+            case Code.Convert:
+                Convert(o);
+                break;
+            case Code.Load: {
+                var at = new Mem(Read(o.Uses[0], R11), o.Number);
+                if (o.Kind == Kind.F32) {
+                    var x = homes.Homes[o.Defines[0]].InRegister ? (Xmm)homes.Homes[o.Defines[0]].Number : Xmm.X15;
+                    a.Load(x, at);
+                    Write(o.Defines[0], x);
+                } else {
+                    var d = Target(o.Defines[0], Rax);
+                    a.Load(d, at, Selector.Size(o.Kind), Selector.Signed(o.Kind));
+                    Write(o.Defines[0], d);
+                }
+                break;
+            }
+            case Code.Store: {
+                var at = new Mem(Read(o.Uses[0], R11), o.Number);
+                var size = Selector.Size(o.Kind);
+                if (o.Uses[1].IsConstant && size >= 4 && (size == 4 || Small(o.Uses[1].Constant))) {
+                    a.Store(at, (int)(uint)o.Uses[1].Constant, size);
+                } else if (o.Kind == Kind.F32 && !o.Uses[1].IsConstant) {
+                    a.Store(at, Read(o.Uses[1], Xmm.X15));
+                } else {
+                    a.Store(at, Read(o.Uses[1], Rax), size);
+                }
+                break;
+            }
+            case Code.Advance:
+                Advance(o);
+                break;
+            case Code.Table: {
+                var d = Target(o.Defines[0], Rax);
+                var size = Selector.Size(o.Kind);
+                a.Address(R11, Mem.Of(o.Symbol));
+                var at = o.Uses[0].IsConstant ? new Mem(R11, (int)o.Uses[0].Constant * size) : new Mem(R11, 0, Read(o.Uses[0], Rax), (byte)size);
+                if (o.Kind == Kind.F32) {
+                    a.Load(Rax, at, 4, false);
+                    Write(o.Defines[0], Rax);
+                } else {
+                    a.Load(d, at, size, Selector.Signed(o.Kind));
+                    Write(o.Defines[0], d);
+                }
+                break;
+            }
+            case Code.AddressOf: {
+                var d = Target(o.Defines[0], Rax);
+                if (o.Number == 1) {
+                    a.Load(d, Mem.Of(o.Symbol));  // an image's cell: its slot holds the cell's address
+                } else {
+                    a.Address(d, Mem.Of(o.Symbol));
+                }
+                Write(o.Defines[0], d);
+                break;
+            }
+            case Code.Buffer:
+                Buffer(o);
+                break;
+        }
+    }
+
+    void Call(Operation o) {
+        var call = o.Call!;
+        var moves = call.Arguments.Select((p, i) => (SpotOf(p, false), SpotOf(o.Uses[i]))).ToList();
+        if (o.Uses.Length > call.Arguments.Length) {
+            moves.Add((Spot.Of(R11), SpotOf(o.Uses[^1])));
+        }
+        ParallelMove.Emit(a, moves);
+        if (call.Thunk is { } thunk) {
+            if (call.Target is { } through) {
+                a.Load(R11, Mem.Of(through));
+            }
+            a.Call(thunk);
+            callees.Add(thunk.Name);
+        } else if (call.Target is not { } target) {
+            a.Call(R11);
+        } else if (call.ThroughSlot) {
+            a.Call(Mem.Of(target));
+        } else {
+            a.Call(target);
+            callees.Add(target.Name);
+        }
+        ParallelMove.Emit(a, o.Defines.Zip(call.Results, (d, p) => (SpotOf(d), SpotOf(p, false))));
+    }
+
+    void Advance(Operation o) {
+        var (from, by, d) = (o.Uses[0], o.Uses[1], Target(o.Defines[0], Rax));
+        if (by.IsConstant && (Int128)(long)by.Constant * o.Number is var bytes && bytes >= int.MinValue && bytes <= int.MaxValue) {
+            a.Address(d, new Mem(Read(from, R10), (int)bytes));
+        } else if (o.Number is 1 or 2 or 4 or 8) {
+            a.Address(d, new Mem(Read(from, R10), 0, Read(by, R11), (byte)o.Number));
+        } else {
+            Into(Rax, by);
+            a.Move(R11, (ulong)o.Number);
+            a.Multiply(Rax, R11);
+            With(Alu.Add, Rax, from);
+            a.Move(d, Rax);
+        }
+        Write(o.Defines[0], d);
+    }
+
+    /// <summary>A frame buffer, zeroed each time its place in the code runs.</summary>
+    void Buffer(Operation o) {
+        var at = new Mem(Gpr.Rbp, -buffers[o.Number]);
+        var bytes = (f.Buffers[o.Number] + 15) / 16 * 16;
+        a.Zero(Xmm.X15);
+        if (bytes <= 256) {
+            for (var i = 0; i < bytes; i += 16) {
+                a.StoreAll(at with { Disp = at.Disp + i }, Xmm.X15);
+            }
+        } else {
+            var again = a.NewLabel();
+            a.Address(R10, at);
+            a.Address(R11, at with { Disp = at.Disp + bytes });
+            a.Bind(again);
+            a.StoreAll(new Mem(R10, 0), Xmm.X15);
+            a.Arith(Alu.Add, R10, 16);
+            a.Arith(Alu.Cmp, R10, R11);
+            a.Jump(Cc.NotEqual, again);
+        }
+        var d = Target(o.Defines[0], Rax);
+        a.Address(d, at);
+        Write(o.Defines[0], d);
+    }
+
+    // ---- integers
+
+    static bool Commutes(Arith op) => op is Arith.Add or Arith.Mul or Arith.And or Arith.Or or Arith.Xor;
+
+    void IntegerArith(Operation o) {
+        var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
+        if (o.Mode == Mode.Sat && o.Arith is Arith.Add or Arith.Sub or Arith.Mul) {
+            Saturate(o);
+            return;
+        }
+        if (o.Arith is Arith.Div or Arith.Rem) {
+            Divide(o);
+            return;
+        }
+        var d = Target(o.Defines[0], Rax);
+        if (o.Arith is Arith.Shl or Arith.Shr) {
+            var op = o.Arith == Arith.Shl ? Shift.Left : Selector.Signed(k) ? Shift.ArithmeticRight : Shift.Right;
+            if (y.IsConstant) {
+                Into(d, x);
+                a.Shifted(op, d, (int)y.Constant);
+            } else {
+                a.Shifted(op, d, Read(x, Rax), Read(y, R10));
+            }
+            if (o.Arith == Arith.Shl) {
+                Normalize(d, k);
+            }
+            Write(o.Defines[0], d);
+            return;
+        }
+        if (In(y, d) && !In(x, d)) {
+            if (Commutes(o.Arith)) {
+                (x, y) = (y, x);
+            } else {
+                d = Rax;
+            }
+        }
+        if (o.Arith is Arith.Min or Arith.Max) {
+            Into(d, x);
+            var other = Read(y, R10);
+            a.Arith(Alu.Cmp, d, other);
+            var signed = Selector.Signed(k);
+            a.Select(o.Arith == Arith.Min ? signed ? Cc.Greater : Cc.Above : signed ? Cc.Less : Cc.Below, d, other);
+            Write(o.Defines[0], d);
+            return;
+        }
+        if (o.Arith == Arith.Add && !x.IsConstant && HomeOf(x).InRegister && !In(x, d) && (y.IsConstant ? Small(y.Constant) : HomeOf(y).InRegister)) {
+            var from = (Gpr)HomeOf(x).Number;
+            a.Address(d, y.IsConstant ? new Mem(from, (int)(long)y.Constant) : new Mem(from, 0, (Gpr)HomeOf(y).Number));
+        } else {
+            Into(d, x);
+            switch (o.Arith) {
+                case Arith.Mul when !y.IsConstant && !HomeOf(y).InRegister: a.Multiply(d, Slot(HomeOf(y).Number)); break;
+                case Arith.Mul: a.Multiply(d, Read(y, R10)); break;
+                default: With(o.Arith switch { Arith.Add => Alu.Add, Arith.Sub => Alu.Sub, Arith.And => Alu.And, Arith.Or => Alu.Or, _ => Alu.Xor }, d, y); break;
+            }
+        }
+        if (o.Mode == Mode.Wrap) {
+            Normalize(d, k);
+        }
+        Write(o.Defines[0], d);
+    }
+
+    /// <summary>The proofs rule out a zero divisor and MIN / -1 (PIR13), so neither form can fault.</summary>
+    void Divide(Operation o) {
+        var (signed, wide) = (Selector.Signed(o.Kind), Selector.Size(o.Kind) == 8);
+        var by = Read(o.Uses[1], R10);
+        Into(Rax, o.Uses[0]);
+        if (signed) {
+            a.SignIntoRdx(wide);
+        } else {
+            a.Zero(Rdx);
+        }
+        a.Divide(by, signed, wide);
+        var from = o.Arith == Arith.Div ? Rax : Rdx;
+        if (signed && !wide) {
+            a.Extend(from, from, 4, true);
+        }
+        Write(o.Defines[0], from);
+    }
+
+    static (long Low, ulong High) Limits(Kind k) => k switch {
+        Kind.I8 => (sbyte.MinValue, (ulong)sbyte.MaxValue), Kind.I16 => (short.MinValue, (ulong)short.MaxValue), Kind.I32 => (int.MinValue, int.MaxValue),
+        Kind.U8 => (0, byte.MaxValue), Kind.U16 => (0, ushort.MaxValue), Kind.U32 => (0, uint.MaxValue), Kind.U64 => (0, ulong.MaxValue), _ => (long.MinValue, long.MaxValue),
+    };
+
+    void Saturate(Operation o) {
+        var (x, y, k) = (o.Uses[0], o.Uses[1], o.Kind);
+        var (low, high) = Limits(k);
+        Into(Rax, x);
+        if (Selector.Size(k) == 8 && Selector.Signed(k)) {
+            // On overflow the exact result has the sign of x for + and -, and of x × y for ×.
+            a.Move(R10, Rax);
+            if (o.Arith == Arith.Mul) {
+                With(Alu.Xor, R10, y);
+            }
+            a.Shifted(Shift.ArithmeticRight, R10, 63);
+            a.Move(R11, (ulong)long.MaxValue);
+            a.Arith(Alu.Xor, R10, R11);
+            if (o.Arith == Arith.Mul) {
+                a.Multiply(Rax, Read(y, R11));
+            } else {
+                With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, Rax, y);
+            }
+            a.Select(Cc.Overflow, Rax, R10);
+        } else if (o.Arith == Arith.Sub && !Selector.Signed(k)) {
+            a.Zero(R10);
+            With(Alu.Sub, Rax, y);
+            a.Select(Cc.Below, Rax, R10);
+        } else if (k == Kind.U64) {
+            a.Move(R10, ulong.MaxValue);
+            if (o.Arith == Arith.Mul) {
+                a.MultiplyWide(Read(y, R11), false);
+                a.Select(Cc.Overflow, Rax, R10);
+            } else {
+                With(Alu.Add, Rax, y);
+                a.Select(Cc.Below, Rax, R10);
+            }
+        } else {
+            // 32 bits and less are exact in 64: limit the exact result.
+            if (o.Arith == Arith.Mul) {
+                a.Multiply(Rax, Read(y, R10));
+            } else {
+                With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, Rax, y);
+            }
+            Limit(Rax, low, high, Selector.Signed(k));
+        }
+        Write(o.Defines[0], Rax);
+    }
+
+    /// <summary>Holds a register between two bounds, through r10.</summary>
+    void Limit(Gpr d, long low, ulong high, bool signed) {
+        a.Move(R10, high);
+        a.Arith(Alu.Cmp, d, R10);
+        a.Select(signed ? Cc.Greater : Cc.Above, d, R10);
+        if (signed) {
+            a.Move(R10, (ulong)low);
+            a.Arith(Alu.Cmp, d, R10);
+            a.Select(Cc.Less, d, R10);
+        }
+    }
+
+    void Unary(Operation o) {
+        if (o.Kind == Kind.F32) {
+            ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(o.Uses[0]))]);
+            if (o.UnaryOp == UnaryOp.Neg) {
+                a.Move(R10, 0x80000000);
+                a.Arith(Alu.Xor, Rax, R10);
+            } else {
+                a.And32(Rax, int.MaxValue);
+            }
+            Write(o.Defines[0], Rax);
+            return;
+        }
+        var d = Target(o.Defines[0], Rax);
+        if (o.UnaryOp == UnaryOp.Abs) {
+            Into(Rax, o.Uses[0]);
+            a.Move(R10, Rax);
+            a.Negate(R10);
+            a.Select(Cc.NoSign, Rax, R10);
+            d = Rax;
+        } else {
+            Into(d, o.Uses[0]);
+            if (o.UnaryOp == UnaryOp.Neg) {
+                a.Negate(d);
+            } else if (o.Kind == Kind.Bool) {
+                a.Arith(Alu.Xor, d, 1);
+            } else {
+                a.Not(d);
+                Normalize(d, o.Kind);
+            }
+        }
+        Write(o.Defines[0], d);
+    }
+
+    // ---- fixed point (spec/arithmetic.md §2)
+
+    /// <summary>Puts ±MAX in rax by the sign in a register that is all ones or all zeros, out of the way of the code.</summary>
+    void Saturated(Gpr sign, Label from, Label back) => cold.Add(() => {
+        a.Bind(from);
+        a.Move(Rax, MaxFixed);
+        a.Arith(Alu.Xor, Rax, sign);
+        a.Arith(Alu.Sub, Rax, sign);
+        a.Jump(back);
+    });
+
+    void FixedArith(Operation o) {
+        var (x, y) = (o.Uses[0], o.Uses[1]);
+        var narrow = o.Kind == Kind.Fixed32;
+        switch (o.Arith) {
+            case Arith.Add or Arith.Sub:
+                Into(Rax, x);
+                With(o.Arith == Arith.Add ? Alu.Add : Alu.Sub, Rax, y);
+                if (narrow) {
+                    Limit(Rax, -int.MaxValue, int.MaxValue, true);
+                } else {
+                    // Overflow wraps the sign, so the exact result's is the other one. MIN itself is not a value.
+                    var (over, least, done) = (a.NewLabel(), a.NewLabel(), a.NewLabel());
+                    a.Jump(Cc.Overflow, over);
+                    a.Arith(Alu.Cmp, Rax, 1);
+                    a.Jump(Cc.Overflow, least);
+                    a.Bind(done);
+                    cold.Add(() => {
+                        a.Bind(over);
+                        a.Shifted(Shift.ArithmeticRight, Rax, 63);
+                        a.Not(Rax);
+                        a.Move(R10, MaxFixed);
+                        a.Arith(Alu.Xor, R10, Rax);
+                        a.Arith(Alu.Sub, R10, Rax);
+                        a.Move(Rax, R10);
+                        a.Jump(done);
+                        a.Bind(least);
+                        a.Arith(Alu.Add, Rax, 1);
+                        a.Jump(done);
+                    });
+                }
+                break;
+            case Arith.Mul when narrow:
+                Into(Rax, x);
+                a.Multiply(Rax, Read(y, R10));
+                RoundHalfToEven();
+                a.Arith(Alu.Add, Rax, R10);
+                a.Shifted(Shift.ArithmeticRight, Rax, 16);
+                Limit(Rax, -int.MaxValue, int.MaxValue, true);
+                break;
+            case Arith.Mul: {
+                var by = Read(y, R11);
+                Into(Rax, x);
+                a.MultiplyWide(by, true);                              // rdx:rax = the exact product
+                RoundHalfToEven();
+                a.Arith(Alu.Add, Rax, R10);
+                a.Arith(Alu.Adc, Rdx, 0);
+                a.Move(R10, Rdx);
+                a.ShiftRightDouble(Rax, Rdx, 16);
+                a.Shifted(Shift.ArithmeticRight, R10, 63);
+                a.Shifted(Shift.ArithmeticRight, Rdx, 15);             // bits 79 to 127 of the product are all its sign,
+                var (over, done) = (a.NewLabel(), a.NewLabel());
+                a.Arith(Alu.Cmp, Rdx, R10);
+                a.Jump(Cc.NotEqual, over);                             // or it is past 63 bits
+                a.Arith(Alu.Cmp, Rax, 1);
+                a.Jump(Cc.Overflow, over);                             // or it is MIN
+                a.Bind(done);
+                Saturated(R10, over, done);
+                break;
+            }
+            default:
+                FixedDivide(x, y, narrow);
+                break;
+        }
+        Write(o.Defines[0], Rax);
+    }
+
+    /// <summary>
+    /// r10 = what to add to rax before dropping its low 16 bits: 0x7FFF, and one more when the kept part is odd. That
+    /// carries exactly when the dropped part is over half, or is half and the kept part odd.
+    /// </summary>
+    void RoundHalfToEven() {
+        a.Move(R10, Rax);
+        a.Shifted(Shift.Right, R10, 16);
+        a.And32(R10, 1);
+        a.Arith(Alu.Add, R10, 0x7FFF);
+    }
+
+    /// <summary>
+    /// RNE(x × 2^16 / y) by magnitudes: an unsigned 128 by 64 division whose quotient is known to fit, rounded by
+    /// comparing twice the remainder with the divisor, then given its sign.
+    /// </summary>
+    void FixedDivide(Operand x, Operand y, bool narrow) {
+        Into(R11, y);
+        Into(Rax, x);
+        a.Move(R10, Rax);
+        a.Arith(Alu.Xor, R10, R11);
+        a.Shifted(Shift.ArithmeticRight, R10, 63);     // r10 = the quotient's sign, spread
+        Magnitude(Rax);
+        Magnitude(R11);
+        var (over, done) = (a.NewLabel(), a.NewLabel());
+        if (narrow) {
+            a.Shifted(Shift.Left, Rax, 16);
+            a.Zero(Rdx);
+        } else {
+            a.Move(Rdx, Rax);
+            a.Shifted(Shift.Right, Rdx, 48);
+            a.Shifted(Shift.Left, Rax, 16);
+            a.Arith(Alu.Cmp, Rdx, R11);
+            a.Jump(Cc.AboveEqual, over);               // a quotient of 2^64 or more: div would fault, and it saturates
+        }
+        a.Divide(R11, false);
+        if (!narrow) {
+            a.Test(Rax, Rax);
+            a.Jump(Cc.Sign, over);
+        }
+        var keep = a.NewLabel();
+        var up = a.NewLabel();
+        a.Arith(Alu.Add, Rdx, Rdx);                    // twice the remainder: under 2^64, since y's magnitude is under 2^63
+        a.Arith(Alu.Cmp, Rdx, R11);
+        a.Jump(Cc.Below, keep);
+        a.Jump(Cc.Above, up);
+        a.Move(Rdx, Rax);
+        a.And32(Rdx, 1);
+        a.Arith(Alu.Add, Rax, Rdx);
+        a.Jump(keep);
+        a.Bind(up);
+        a.Arith(Alu.Add, Rax, 1);
+        a.Bind(keep);
+        if (narrow) {
+            a.Move(Rdx, int.MaxValue);
+            a.Arith(Alu.Cmp, Rax, Rdx);
+            a.Select(Cc.Above, Rax, Rdx);
+        } else {
+            a.Test(Rax, Rax);
+            a.Jump(Cc.Sign, over);                     // rounded up to 2^63
+        }
+        a.Arith(Alu.Xor, Rax, R10);
+        a.Arith(Alu.Sub, Rax, R10);
+        a.Bind(done);
+        if (!narrow) {
+            Saturated(R10, over, done);
+        }
+    }
+
+    /// <summary>|d|, through rdx.</summary>
+    void Magnitude(Gpr d) {
+        a.Move(Rdx, d);
+        a.Shifted(Shift.ArithmeticRight, Rdx, 63);
+        a.Arith(Alu.Xor, d, Rdx);
+        a.Arith(Alu.Sub, d, Rdx);
+    }
+
+    // ---- conversions
+
+    void Convert(Operation o) {
+        var (x, from, to) = (o.Uses[0], o.From, o.Kind);
+        if (to == Kind.F32) {
+            ToFloat(o);
+            return;
+        }
+        switch (o.ConvertOp) {
+            case ConvertOp.Convert when from == Kind.Snorm16:
+                // v × 65536 / 32767 = 2v + 2v / 32767, and the second term rounds to (|v| + 8192) >> 14 with v's sign.
+                Into(Rax, x);
+                Magnitude(Rax);                                        // rdx = the sign, spread
+                a.Move(R10, (ulong)short.MaxValue);
+                a.Arith(Alu.Cmp, Rax, R10);
+                a.Select(Cc.Above, Rax, R10);                          // -32768 reads as -32767
+                a.Address(R10, new Mem(Rax, 8192));
+                a.Shifted(Shift.Right, R10, 14);
+                a.Address(Rax, new Mem(R10, 0, Rax, 2));
+                a.Arith(Alu.Xor, Rax, Rdx);
+                a.Arith(Alu.Sub, Rax, Rdx);
+                break;
+            case ConvertOp.Convert when from == Kind.U64:
+                Into(Rax, x);
+                a.Move(R10, to == Kind.Fixed ? MaxFixed >> 16 : int.MaxValue >> 16);
+                a.Move(Rdx, Rax);
+                a.Shifted(Shift.Left, Rax, 16);
+                a.Move(R11, to == Kind.Fixed ? MaxFixed : int.MaxValue);
+                a.Arith(Alu.Cmp, Rdx, R10);
+                a.Select(Cc.Above, Rax, R11);
+                break;
+            case ConvertOp.Convert: {
+                // An integer past the range's whole part saturates; every other is exact.
+                Into(Rax, x);
+                if (Selector.Size(from) < 8 && to == Kind.Fixed) {
+                    a.Shifted(Shift.Left, Rax, 16);
+                    break;
+                }
+                a.Move(Rdx, Rax);
+                a.Shifted(Shift.ArithmeticRight, Rdx, 63);
+                a.Move(R11, to == Kind.Fixed ? MaxFixed : int.MaxValue);
+                a.Arith(Alu.Xor, R11, Rdx);
+                a.Arith(Alu.Sub, R11, Rdx);                            // ±MAX by x's sign
+                a.Move(R10, Rax);
+                a.Arith(Alu.Xor, R10, Rdx);
+                a.Arith(Alu.Sub, R10, Rdx);                            // |x|; MIN's stays MIN, which is above as unsigned
+                a.Shifted(Shift.Left, Rax, 16);
+                a.Move(Rdx, (to == Kind.Fixed ? MaxFixed : int.MaxValue) >> 16);
+                a.Arith(Alu.Cmp, R10, Rdx);
+                a.Select(Cc.Above, Rax, R11);
+                break;
+            }
+            case ConvertOp.Round:
+                Into(Rax, x);
+                a.Move(Rdx, Rax);
+                a.Extend(Rdx, Rdx, 2, false);                          // the fraction
+                a.Shifted(Shift.ArithmeticRight, Rax, 16);
+                a.Move(R10, Rax);
+                a.And32(R10, 1);
+                a.Address(Rdx, new Mem(Rdx, 0x7FFF, R10));
+                a.Shifted(Shift.Right, Rdx, 16);
+                a.Arith(Alu.Add, Rax, Rdx);
+                break;
+            case ConvertOp.Floor:
+                Into(Rax, x);
+                a.Shifted(Shift.ArithmeticRight, Rax, 16);
+                break;
+            case ConvertOp.Wrap:
+                Into(Rax, x);
+                Normalize(Rax, to);
+                break;
+            case ConvertOp.Narrow when to == Kind.Fixed32:
+                Into(Rax, x);
+                Limit(Rax, -int.MaxValue, int.MaxValue, true);
+                break;
+            default: {
+                var (low, high) = Limits(to);
+                Into(Rax, x);
+                if (from is Kind.U64) {
+                    Limit(Rax, 0, high, false);
+                } else {
+                    Limit(Rax, low, Math.Min(high, long.MaxValue), true);
+                }
+                break;
+            }
+        }
+        Write(o.Defines[0], Rax);
+    }
+
+    void ToFloat(Operation o) {
+        var x = Xmm.X15;
+        if (o.From == Kind.U64) {
+            // Past 2^63, halve it, keeping the lost bit so the rounding is still one rounding, and double the result.
+            var (high, done) = (a.NewLabel(), a.NewLabel());
+            Into(Rax, o.Uses[0]);
+            a.Test(Rax, Rax);
+            a.Jump(Cc.Sign, high);
+            a.Convert(x, Rax);
+            a.Bind(done);
+            cold.Add(() => {
+                a.Bind(high);
+                a.Move(R10, Rax);
+                a.And32(R10, 1);
+                a.Shifted(Shift.Right, Rax, 1);
+                a.Arith(Alu.Or, Rax, R10);
+                a.Convert(x, Rax);
+                a.Arith(Sse.Add, x, x);
+                a.Jump(done);
+            });
+        } else {
+            a.Zero(x);
+            a.Convert(x, Read(o.Uses[0], Rax));
+            var scale = o.From switch { Kind.Fixed or Kind.Fixed32 => 1f / 65536, _ => 1f };
+            if (o.From == Kind.Snorm16) {
+                a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(32767f));
+                a.Move(Xmm.X14, Rax);
+                a.Arith(Sse.Div, x, Xmm.X14);
+                a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(-1f));
+                a.Move(Xmm.X14, Rax);
+                a.Arith(Sse.Max, x, Xmm.X14);
+            } else if (scale != 1f) {
+                a.Move(Rax, (uint)BitConverter.SingleToInt32Bits(scale));
+                a.Move(Xmm.X14, Rax);
+                a.Arith(Sse.Mul, x, Xmm.X14);
+            }
+        }
+        Write(o.Defines[0], x);
+    }
+
+    // ---- comparisons and choices
+
+    static Cc Condition(Cmp c, bool signed) => c switch {
+        Cmp.Eq => Cc.Equal, Cmp.Ne => Cc.NotEqual,
+        Cmp.Lt => signed ? Cc.Less : Cc.Below, Cmp.Le => signed ? Cc.LessEqual : Cc.BelowEqual,
+        Cmp.Gt => signed ? Cc.Greater : Cc.Above, _ => signed ? Cc.GreaterEqual : Cc.AboveEqual,
+    };
+
+    static Cc Not(Cc c) => (Cc)((int)c ^ 1);
+
+    /// <summary>Sets the flags for a compare, and says which condition holds it.</summary>
+    Cc Compared(Operation o) {
+        var x = Read(o.Uses[0], Rax);
+        if (o.Uses[1] is { IsConstant: true, Constant: 0 } && o.Cmp is Cmp.Eq or Cmp.Ne) {
+            a.Test(x, x);
+        } else {
+            With(Alu.Cmp, x, o.Uses[1]);
+        }
+        return Condition(o.Cmp, Selector.Signed(o.Kind));
+    }
+
+    /// <summary>
+    /// The flags of ucomiss, operands placed so that "above" means the answer and an unordered pair answers no
+    /// (IEEE 754); equality also asks that the pair is ordered.
+    /// </summary>
+    Cc FloatCompared(Operation o) {
+        var (x, y) = (Read(o.Uses[0], Xmm.X14), Read(o.Uses[1], Xmm.X15));
+        if (o.Cmp is Cmp.Lt or Cmp.Le) {
+            a.Compare(y, x);
+        } else {
+            a.Compare(x, y);
+        }
+        return o.Cmp switch { Cmp.Eq => Cc.Equal, Cmp.Ne => Cc.NotEqual, Cmp.Lt or Cmp.Gt => Cc.Above, _ => Cc.AboveEqual };
+    }
+
+    void FloatCompare(Operation o) {
+        var c = FloatCompared(o);
+        a.SetByte(c, Rax);
+        if (o.Cmp is Cmp.Eq or Cmp.Ne) {
+            a.SetByte(o.Cmp == Cmp.Eq ? Cc.NoParity : Cc.Parity, Rdx);
+            if (o.Cmp == Cmp.Eq) {
+                a.AndByte(Rax, Rdx);
+            } else {
+                a.OrByte(Rax, Rdx);
+            }
+        }
+        a.Extend(Rax, Rax, 1, false);
+        Write(o.Defines[0], Rax);
+    }
+
+    void JumpUnless(Operation o) {
+        var label = labels[o.Number];
+        if (o.Kind != Kind.F32) {
+            a.Jump(Not(Compared(o)), label);
+            return;
+        }
+        var c = FloatCompared(o);
+        if (o.Cmp == Cmp.Eq) {
+            a.Jump(Cc.Parity, label);
+            a.Jump(Cc.NotEqual, label);
+        } else if (o.Cmp == Cmp.Ne) {
+            var differs = a.NewLabel();
+            a.Jump(Cc.Parity, differs);
+            a.Jump(Cc.Equal, label);
+            a.Bind(differs);
+        } else {
+            a.Jump(Not(c), label);
+        }
+    }
+
+    void Select(Operation o) {
+        var condition = Read(o.Uses[0], R11);
+        ParallelMove.Emit(a, [(Spot.Of(Rax), SpotOf(o.Uses[2])), (Spot.Of(R10), SpotOf(o.Uses[1]))]);
+        a.Test(condition, condition);
+        a.Select(Cc.NotEqual, Rax, R10);
+        Write(o.Defines[0], Rax);
+    }
+
+    // ---- floats
+
+    void FloatArith(Operation o) {
+        var d = homes.Homes[o.Defines[0]].InRegister ? (Xmm)homes.Homes[o.Defines[0]].Number : Xmm.X15;
+        var y = Read(o.Uses[1], Xmm.X14);
+        if (y == d) {
+            a.Move(Xmm.X14, y);
+            y = Xmm.X14;
+        }
+        ParallelMove.Emit(a, [(Spot.Of(d), SpotOf(o.Uses[0]))]);
+        a.Arith(o.Arith switch { Arith.Add => Sse.Add, Arith.Sub => Sse.Sub, Arith.Mul => Sse.Mul, Arith.Div => Sse.Div, Arith.Min => Sse.Min, _ => Sse.Max }, d, y);
+        Write(o.Defines[0], d);
+    }
+}
