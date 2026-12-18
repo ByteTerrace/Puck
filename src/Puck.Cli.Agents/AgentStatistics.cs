@@ -25,7 +25,6 @@ public sealed record AgentStatsReport(string Store, IReadOnlyList<AgentStatsRun>
         return new AgentStatsAnswer(Before: page.Before, Older: page.Older, Runs: page.Items, Store: PuckPaths.Slashed(path: Store));
     }
 }
-
 /// <summary>What <c>stats</c> answers: the groups, or one page of the runs they sum.</summary>
 /// <param name="Store">The run store, with forward slashes.</param>
 /// <param name="Groups">The runs summed by CLI, model and effort.</param>
@@ -39,7 +38,6 @@ public sealed record AgentStatsAnswer(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? Older = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Before = null
 );
-
 /// <summary>What one run did.</summary>
 /// <param name="Id">The run.</param>
 /// <param name="Cli">Its CLI.</param>
@@ -54,7 +52,7 @@ public sealed record AgentStatsAnswer(
 /// is every class of a run that reported no usage.</param>
 /// <param name="Commits">The commits it made, or <see langword="null"/> when Git cannot say.</param>
 /// <param name="LinesChanged">The lines those commits changed, or <see langword="null"/> when Git cannot say.</param>
-/// <param name="Converged">Whether it is a relay leg that succeeded without a commit.</param>
+/// <param name="Converged">Whether it is a relay leg that explicitly converged with current evidence.</param>
 /// <param name="SharedWorktree">Whether another run worked in its worktree at the same time, so Git cannot tell their
 /// changes apart.</param>
 /// <param name="CreatedUtc">When it started.</param>
@@ -62,14 +60,12 @@ public sealed record AgentStatsAnswer(
 public sealed record AgentStatsRun(string Id, AgentCli Cli, string Model, string? ModelAsked, string Effort, string? RelayOf, AgentRunState State, int Turns, double Minutes,
     AgentTokens Tokens, int? Commits, int? LinesChanged, bool Converged, bool SharedWorktree, DateTimeOffset CreatedUtc,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentFollower? FollowedBy = null);
-
 /// <summary>The run that next took a run's worktree over.</summary>
 /// <param name="Id">That run.</param>
 /// <param name="Cli">Its CLI.</param>
 /// <param name="Commits">The commits it made.</param>
 /// <param name="LinesChanged">The lines they changed.</param>
 public sealed record AgentFollower(string Id, AgentCli Cli, int? Commits, int? LinesChanged);
-
 /// <summary>The runs of one CLI, model and effort, summed.</summary>
 /// <param name="Cli">The CLI.</param>
 /// <param name="Model">The model, as each run counts under it.</param>
@@ -84,7 +80,7 @@ public sealed record AgentFollower(string Id, AgentCli Cli, int? Commits, int? L
 /// <param name="SharedWorktreeRuns">How many shared their worktree at once and are left out of the change totals.</param>
 /// <param name="FollowedRuns">How many another run took over after.</param>
 /// <param name="LinesChangedAfter">The lines those successors changed, where neither run shared its worktree.</param>
-/// <param name="ConvergedLegs">How many were relay legs that succeeded without a commit.</param>
+/// <param name="ConvergedLegs">How many were relay legs that explicitly converged with current evidence.</param>
 public sealed record AgentStatsGroup(AgentCli Cli, string Model, string Effort, int Runs, IReadOnlyDictionary<AgentRunState, int> States, double MedianMinutes,
     AgentTokens Tokens, int UnreportedUsageRuns, int Commits, int LinesChanged, int SharedWorktreeRuns, int FollowedRuns, int LinesChangedAfter, int ConvergedLegs);
 
@@ -121,7 +117,7 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
 
         foreach (var fact in facts) {
             cancellationToken.ThrowIfCancellationRequested();
-            var until = (fact.EndCommit ?? after.GetValueOrDefault(key: fact.Run.Id)?.Run.BaseCommit ?? "HEAD");
+            var until = (fact.EndCommit ?? (after.GetValueOrDefault(key: fact.Run.Id)?.Run.BaseCommit ?? "HEAD"));
 
             change[fact.Run.Id] = await changes.OfAsync(cancellationToken: cancellationToken, run: fact.Run, until: until).ConfigureAwait(continueOnCapturedContext: false);
         }
@@ -169,14 +165,14 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
         return new AgentStatsRun(
             Cli: fact.Run.Cli,
             Commits: own?.Commits,
-            Converged: ((fact.Run.RelayOf is not null) && (fact.State == AgentRunState.Succeeded) && (own?.Commits == 0)),
+            Converged: fact.Converged,
             CreatedUtc: fact.Run.CreatedUtc,
             Effort: (fact.Run.Effort ?? Unnamed),
             FollowedBy: ((after is null) ? null : new AgentFollower(Cli: after.Run.Cli, Commits: theirs?.Commits, Id: after.Run.Id, LinesChanged: theirs?.Lines)),
             Id: fact.Run.Id,
             LinesChanged: own?.Lines,
             Minutes: fact.Minutes,
-            Model: (fact.Observed ?? fact.Run.Model ?? Unnamed),
+            Model: (fact.Observed ?? (fact.Run.Model ?? Unnamed)),
             ModelAsked: fact.Run.Model,
             RelayOf: fact.Run.RelayOf,
             SharedWorktree: shared,
@@ -192,7 +188,7 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
         string? observed = null;
         var minutes = 0.0;
 
-        for (var turn = 1; turn <= latest.Number; turn++) {
+        for (var turn = 1; (turn <= latest.Number); turn++) {
             var view = ((turn == latest.Number) ? latest : turns.View(number: turn, run: run));
 
             tokens = run.Cli.CountTokens(previous: tokens, usage: view.Reading.Usage);
@@ -203,6 +199,7 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
         }
 
         return new Facts(
+            Converged: ((run.RelayOf is not null) && (latest.State == AgentRunState.Succeeded) && (latest.End?.Converged == true)),
             EndCommit: latest.End?.EndCommit,
             Minutes: minutes,
             Observed: observed,
@@ -215,7 +212,7 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
 
         // A lost supervisor cannot accrue time forever or make every future run in its directory look shared.
         DateTimeOffset Through(AgentTurnView view) => (view.End?.EndedUtc ??
-            ((view.State == AgentRunState.Running) ? now : (view.BeatUtc ?? view.Launch?.CreatedUtc ?? run.CreatedUtc)));
+            ((view.State == AgentRunState.Running) ? now : (view.BeatUtc ?? (view.Launch?.CreatedUtc ?? run.CreatedUtc))));
     }
     private static AgentStatsGroup Sum(IReadOnlyList<AgentStatsRun> group, IReadOnlySet<string> shared) {
         var alone = group.Where(predicate: static row => !row.SharedWorktree).ToList();
@@ -248,5 +245,5 @@ internal sealed class AgentStatistics(AgentRunStore store, AgentTurns turns, Age
     }
 
     // What a run's own records say of it. Its span runs from its start to its last turn's end, or to now while it runs.
-    private sealed record Facts(AgentRunRecord Run, int Turns, AgentRunState State, double Minutes, AgentTokens Tokens, string? Observed, string? EndCommit, DateTimeOffset SpanEnd);
+    private sealed record Facts(AgentRunRecord Run, int Turns, AgentRunState State, double Minutes, AgentTokens Tokens, string? Observed, string? EndCommit, DateTimeOffset SpanEnd, bool Converged);
 }

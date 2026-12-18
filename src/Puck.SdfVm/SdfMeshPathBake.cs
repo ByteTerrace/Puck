@@ -3798,14 +3798,14 @@ public sealed partial class SdfMeshPathBake {
                 var planning = new Refusable(work: listing);
 
                 Advance(dropped: listing.Dispose, work: planning, then: () => Prepared(final: final, group: group, points: default,
-                    refusal: planning.Refusal, started: started, surface: ((planning.Refusal is null) ? final.Sampled.PlanSurfaceRows(maximumRows: SurfaceChunkRows) : (0, 0L))));
+                    refusal: planning.Refusal, started: started, surface: ((planning.Refusal is null) ? final.Sampled.PlanSurfaceRows(maximumRows: SurfaceChunkRows) : default)));
                 return;
             }
             if (!points.IsEmpty) { final.Stage = FinalStage.Refinement; }
-            Prepared(final: final, group: group, points: points, refusal: refusal, started: started, surface: (0, 0L));
+            Prepared(final: final, group: group, points: points, refusal: refusal, started: started, surface: default);
         }
     }
-    private void Prepared(Group group, FinalLattice final, ReadOnlyMemory<Vector4> points, string? refusal, SdfMeshBakeReport.StageStart started, (int Rows, long Bytes) surface) {
+    private void Prepared(Group group, FinalLattice final, ReadOnlyMemory<Vector4> points, string? refusal, SdfMeshBakeReport.StageStart started, (int Rows, long Bytes, long ReleasedBytes) surface) {
         Account(detail: new(Count: points.Length, Dims: final.Lattice.Dims, Factor: final.Sampled?.Refinement, Measured: final.Sampled?.MeasuredCells), group: group, since: started, stage: BakeStage.Prepare);
 
         if ((refusal is null) && (surface.Rows > 0)) {
@@ -3989,22 +3989,32 @@ public sealed partial class SdfMeshPathBake {
         var planning = sampled.BeginSurfaceRowsPlan(maximumRows: SurfaceChunkRows);
 
         Advance(dropped: planning.Dispose, work: planning, then: () => {
-            var (rows, bytes) = sampled.PlanSurfaceRows(maximumRows: SurfaceChunkRows);
+            var surface = sampled.PlanSurfaceRows(maximumRows: SurfaceChunkRows);
 
-            final.CrossingTicks = Account(detail: new(Count: rows, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
+            final.CrossingTicks = Account(detail: new(Count: surface.Rows, Dims: final.Lattice.Dims, Factor: sampled.Refinement, Measured: sampled.MeasuredCells),
                 group: group, since: started, stage: BakeStage.Crossings);
             _ = Interlocked.Add(location1: ref m_accounts.NearMissed, value: sampled.NearCells.Missed);
-            AwaitSurfaceRoom(final: final, group: group, surface: (rows, bytes));
+            AwaitSurfaceRoom(final: final, group: group, surface: surface);
         });
     }
     // Every answer stays indexed until contouring, while only one ticket's input vectors
     // stand at a time. Later windows reuse that reservation without waiting for more room.
-    private void AwaitSurfaceRoom(Group group, FinalLattice final, (int Rows, long Bytes) surface) {
+    private void AwaitSurfaceRoom(Group group, FinalLattice final, (int Rows, long Bytes, long ReleasedBytes) surface) {
         final.SurfaceRows = surface.Rows;
         final.Answered = 0;
-        Refinement.Enqueue(bake: this, group: group, final: final, peak: checked((group.Memory.Bytes + surface.Bytes)),
+        // The keys already price extraction. Under a host bar reserve the larger simultaneous peak
+        // before buying any answers. Otherwise an impossible tier can fill millions of rows and
+        // hold them through the entire exchange window only to give them all back.
+        var peak = checked((group.Memory.Bytes + surface.Bytes));
+
+        if (LandsAhead && HostAccount.BoundsAuthoring) {
+            peak = checked((peak + Math.Max(val1: 0L, val2: (ExtractionBytes(lattice: final.Sampled!) - surface.ReleasedBytes))));
+        }
+        Refinement.Enqueue(bake: this, group: group, final: final, peak: peak,
             run: static (bake, group, final) => bake.PublishSurface(final: final, group: group));
     }
+    private static long ExtractionBytes(SdfSampledLattice lattice) => checked((lattice.ContourWorkspaceBytes +
+        ((lattice.Geometry is null) ? 0L : SdfGeometryPackets.Bytes(kind: SdfGeometryKind.Contour, rows: SdfGeometryPackets.MaxContourRows))));
     // List the next window on a worker. Nothing can take the group until this input is complete.
     private void PublishSurface(Group group, FinalLattice final) {
         if (!RefinementIsCurrent(final: final, group: group)) { return; }
@@ -4019,7 +4029,7 @@ public sealed partial class SdfMeshPathBake {
         if (final.Answered == 0) {
             _ = Interlocked.Add(location1: ref m_accounts.CertifiedFine, value: sampled.CertifiedSamples);
             _ = Interlocked.Add(location1: ref m_accounts.CertifiedGradientCells, value: sampled.CertifiedGradientCells);
-            group.Memory.Narrow(peak: group.Memory.Bytes);
+            if (!LandsAhead || !HostAccount.BoundsAuthoring) { group.Memory.Narrow(peak: group.Memory.Bytes); }
         }
         (final.Points, final.Edges) = sampled.ListedSurfaceRows;
         final.Stage = FinalStage.Surface;
@@ -4326,12 +4336,7 @@ public sealed partial class SdfMeshPathBake {
         final.Points = final.Edges = default;
         var release = lattice.BeginReleaseSurfaceRows();
 
-        Advance(work: release, then: () => {
-            var packet = ((lattice.Geometry is null) ? 0L :
-                SdfGeometryPackets.Bytes(kind: SdfGeometryKind.Contour, rows: SdfGeometryPackets.MaxContourRows));
-
-            WithWorkspace(group: group, extra: checked((lattice.ContourWorkspaceBytes + packet)), work: () => Contour(group: group, lattice: lattice));
-        }, dropped: release.Dispose);
+        Advance(work: release, then: () => WithWorkspace(group: group, extra: ExtractionBytes(lattice: lattice), work: () => Contour(group: group, lattice: lattice)), dropped: release.Dispose);
     });
     private void ScheduleSplit(Group group) => ScheduleStage(group, () =>
         WithWorkspace(group: group, extra: FinishBytes(contour: group.Contour!), work: () => Split(group: group)));

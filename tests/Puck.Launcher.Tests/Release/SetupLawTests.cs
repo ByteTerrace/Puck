@@ -33,12 +33,51 @@ public sealed class SetupLawTests : IDisposable {
         Assert.Null(@object: refusal);
         Assert.Equal(actual: subscription, expected: new ChannelSubscription(Channel: "player", Source: "https://puck.byteterrace.com/official/releases", TrustAnchor: OfficialRelease.Current.TrustAnchor));
     }
+    // Everything an install writes is under its data folder: an install with --data baked its meshes into the shared Puck
+    // folder once, where nothing of its own should go. Its versions share the store, and none of another install's.
+    [Fact]
+    public void AnInstallsBakesGoIntoItsOwnDataFolder() {
+        var data = Path.Combine(path1: m_root.RootPath, path2: "data");
+        var configured = SetupInstall.Configure(channel: "test", data: data, installRoot: Install, start: SetupArguments.DefaultStart);
+        var version = Directory.CreateDirectory(path: Path.Combine(path1: Install, path2: "versions", path3: "1.0.0")).FullName;
+
+        File.WriteAllText(contents: """{"complete":true}""", path: Path.Combine(path1: version, path2: PlayerBuildLayout.RecordName));
+        var (writable, package) = PlayerBuildLayout.MeshDirectories(cacheRoot: Path.Combine(path1: version, path2: PlayerBuildLayout.CacheDirectoryName), installCaches: configured.CachesDirectory, userMeshes: Path.Combine(path1: m_root.RootPath, path2: "shared"));
+
+        Assert.Equal(expected: Path.Combine(path1: data, path2: "caches", path3: "test"), actual: configured.CachesDirectory);
+        Assert.Equal(expected: Path.Combine(path1: data, path2: "caches", path3: "test", path4: PlayerBuildLayout.MeshesDirectoryName), actual: writable);
+        Assert.Equal(expected: Path.Combine(path1: version, path2: PlayerBuildLayout.CacheDirectoryName, path3: PlayerBuildLayout.MeshesDirectoryName), actual: package);
+    }
+    // A person who opened the installer plays when it is done; a script that told it where, or to start nothing, does not.
+    [InlineData(true)]
+    [InlineData(false, "--to", "elsewhere")]
+    [InlineData(false, "--data", "elsewhere")]
+    [InlineData(false, "--no-shortcuts")]
+    [InlineData(false, "--no-start")]
+    [Theory]
+    public void OnlyAPersonsInstallStartsTheGame(bool plays, params string[] arguments) {
+        Assert.Equal(expected: plays, actual: SetupArguments.Parse(args: arguments).Plays);
+        Assert.Contains(actualString: SetupArguments.Usage, expectedSubstring: "--no-start");
+    }
     [Fact]
     public async Task AnUnconfirmedOfficialKeyInstallsNothing() =>
         Assert.Contains(actualString: (await Subscribe(official: (OfficialRelease.Current with { Confirmed = null }))).Refusal, expectedSubstring: "before anybody confirmed the official root key");
     [Fact]
     public async Task TheOfficialReleaseIsReadOverHttpsAlone() =>
         Assert.Contains(actualString: (await Subscribe(official: (Confirmed with { Source = "http://puck.byteterrace.com/official/releases" }))).Refusal, expectedSubstring: "only read over https");
+    [Fact]
+    public async Task AnOfficialMirrorCannotBecomeATestChannelOrConfirmItsOwnKey() {
+        const string Mirror = "https://mirror.invalid";
+        var pin = Confirmed.TrustAnchor.Domain;
+
+        PublishKey(anchor: Confirmed.TrustAnchor, channel: "player");
+        Assert.Contains(actualString: (await Subscribe(Confirmed, Tree, "--trust", pin, "--test")).Refusal, expectedSubstring: "not a test channel");
+        Assert.Contains(actualString: (await Subscribe(Confirmed, Tree, "--trust", pin)).Refusal, expectedSubstring: "only read over https");
+        Assert.Contains(actualString: (await Subscribe(Confirmed, "http://mirror.invalid", "--trust", pin)).Refusal, expectedSubstring: "only read over https");
+        Assert.Contains(actualString: (await Subscribe(Confirmed with { Confirmed = null }, Mirror, "--trust", pin)).Refusal, expectedSubstring: "before anybody confirmed");
+        Assert.Equal(expected: new ChannelSubscription(Channel: "player", Source: Mirror, TrustAnchor: Confirmed.TrustAnchor),
+            actual: (await Subscribe(Confirmed, Mirror, "--trust", pin)).Subscription);
+    }
     // A served key proves nothing: every other channel is trusted for the fingerprint the person names.
     [Fact]
     public async Task AnotherChannelIsTrustedOnlyForTheKeyThePersonNames() {

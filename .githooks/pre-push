@@ -2,6 +2,20 @@
 # Protect main from direct pushes or deletion, and block non-fast-forward (force) pushes.
 # Enabled via: git config core.hooksPath .githooks
 
+# Git runs pre-push from the worktree root. Compare Git directories as well
+# so a standalone clone with the same path components keeps its own policy.
+top=$(git rev-parse --show-toplevel) || exit 1
+case "$top/" in
+    */.claude/worktrees/*/)
+        here=$(git rev-parse --absolute-git-dir) || exit 1
+        common=$(git rev-parse --path-format=absolute --git-common-dir) || exit 1
+        if [ "$here" != "$common" ]; then
+            echo "pre-push: agent worktrees cannot push. Hand the branch to the lead for landing." >&2
+            exit 1
+        fi
+        ;;
+esac
+
 zero="0000000000000000000000000000000000000000"
 
 while read -r local_ref local_sha remote_ref remote_sha; do

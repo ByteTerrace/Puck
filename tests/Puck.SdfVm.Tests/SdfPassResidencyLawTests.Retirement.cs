@@ -11,6 +11,17 @@ namespace Puck.SdfVm.Tests;
 // that no frame follows can read the registry between the hand-over and the disposal.
 public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
     [Fact]
+    public void CrossingResidenciesReturnsBothSetsOfBuffers() {
+        var rig = new TemporalRig(views: 1, secondResidency: true);
+
+        using (rig) {
+            rig.Selected = rig.Second!;
+            rig.Produce();
+            Assert.True(condition: (rig.BufferBytes > 0));
+        }
+        Assert.Equal(expected: 0UL, actual: rig.BufferBytes);
+    }
+    [Fact]
     public void AReleasedResidencyLeavesTheHostsWaitsBeforeAnyDrain() {
         var baseline = HostWaits.RegisteredServices;
         var rig = new TemporalRig(views: 1, cadence: true) { DrainsOnDispose = false };

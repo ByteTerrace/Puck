@@ -39,7 +39,7 @@ public sealed class CodeAnalysis(CodeTarget target) : IDisposable {
             if (query.Declarations is { } declarations) { return await DeclarationsAsync(cancellationToken: cancellationToken, declarations: declarations, query: query).ConfigureAwait(continueOnCapturedContext: false); }
             var workspace = m_workspace;
             var neededProjects = ((query.Project is { } scoped) ? new HashSet<string>(comparer: PuckPaths.Comparer) { scoped } : null);
-            var snapshot = await workspace.MoveAsync(cancellationToken: cancellationToken, mayBuild: mayBuild, neededProjects: neededProjects).ConfigureAwait(continueOnCapturedContext: false);
+            var snapshot = await workspace.MoveAsync(cancellationToken: cancellationToken, mayBuild: mayBuild, neededProjects: neededProjects, requireWhole: !query.AllowPartial).ConfigureAwait(continueOnCapturedContext: false);
 
             m_tree = snapshot.Tree;
             if (Kept(query: query, state: snapshot.Tree.State) is { Coverage: { } prior } kept) {

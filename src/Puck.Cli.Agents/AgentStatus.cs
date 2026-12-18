@@ -23,10 +23,11 @@ public enum AgentRunState {
     [JsonStringEnumMemberName(name: "stopped")] Stopped,
     /// <summary>The supervisor ended the turn at its time limit.</summary>
     [JsonStringEnumMemberName(name: "timed-out")] TimedOut,
+    /// <summary>The session could not clear its checks.</summary>
+    [JsonStringEnumMemberName(name: "checks-failed")] ChecksFailed,
     /// <summary>No end is recorded and nothing shows the turn alive: its supervisor is gone.</summary>
     [JsonStringEnumMemberName(name: "lost")] Lost,
 }
-
 /// <summary>What a run's latest turn is: its record, its state and what the agent last did, said and spent, and the tokens
 /// the run spent so far. A brief status (a list's, a probe's) leaves out the members only a full status reads from Git and
 /// the relay.</summary>
@@ -57,6 +58,9 @@ public enum AgentRunState {
 /// <param name="UncommittedFiles">The worktree's changed files; full status, in a git worktree.</param>
 /// <param name="Relay">The relay the run is a leg of; full status.</param>
 /// <param name="Files">Where the latest turn's logs are; full status.</param>
+/// <param name="Owner">The parent run.</param>
+/// <param name="Check">Outcome of the checks.</param>
+/// <param name="Obligations">The hand-off ledger evaluated against the current revision.</param>
 public sealed record AgentStatus(
     string Id,
     AgentCli Cli,
@@ -87,45 +91,41 @@ public sealed record AgentStatus(
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentCommit>? Commits = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] int? UncommittedFiles = null,
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentRelayStatus? Relay = null,
-    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentStatusFiles? Files = null
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] AgentStatusFiles? Files = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Owner = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? Check = null,
+    [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] IReadOnlyList<AgentEvidence>? Obligations = null
 );
-
 /// <summary>One commit a run's worktree gained.</summary>
 /// <param name="Commit">Its abbreviated hash.</param>
 /// <param name="Subject">Its subject line.</param>
 public sealed record AgentCommit(string Commit, string Subject);
-
 /// <summary>Where a turn's records are.</summary>
 /// <param name="Prompt">The turn's prompt.</param>
 /// <param name="Events">The CLI's event stream.</param>
 /// <param name="Stderr">The CLI's standard error.</param>
 /// <param name="Supervisor">The supervisor's own log.</param>
 public sealed record AgentStatusFiles(string Prompt, string Events, string Stderr, string Supervisor);
-
 /// <summary>The relay a run is a leg of, first leg to last.</summary>
 /// <param name="Legs">The legs that started, in order.</param>
 /// <param name="Next">The successor asked of the last leg and not yet started, or <see langword="null"/>.</param>
 /// <param name="Held">Why the last leg's relay did not fire, or <see langword="null"/>.</param>
-/// <param name="Converged">Whether several legs started, none is pending, and the last succeeded without a commit.</param>
+/// <param name="Converged">Whether the final leg declared convergence with evidence valid at the end of its turn.</param>
 public sealed record AgentRelayStatus(IReadOnlyList<AgentRelayLeg> Legs, AgentRelayNext? Next, AgentHoldReason? Held, bool Converged);
-
 /// <summary>One leg of a relay.</summary>
 /// <param name="Id">Its run id.</param>
 /// <param name="Cli">Its CLI.</param>
 /// <param name="State">Its latest turn's state.</param>
 /// <param name="Commits">The commits it made, from its base to its recorded end; <see langword="null"/> when Git cannot say.</param>
 public sealed record AgentRelayLeg(string Id, AgentCli Cli, AgentRunState State, int? Commits);
-
 /// <summary>The successor a relay waits to start.</summary>
 /// <param name="Id">Its run id, fixed when it was asked.</param>
 /// <param name="Cli">Its CLI.</param>
 /// <param name="Waiting">Always <see langword="true"/>: it starts when the leg before it ends.</param>
-/// <param name="OnlyIfChanged">Whether it is a plan leg, which starts only after a successful leg that committed.</param>
 /// <param name="Then">The plan's later legs, each <c>cli[:model[:effort]]</c>.</param>
 /// <param name="Cycle">Whether the plan repeats.</param>
 /// <param name="MaxLegs">The most legs the relay runs, its first included.</param>
-public sealed record AgentRelayNext(string Id, AgentCli Cli, bool Waiting, bool OnlyIfChanged, IReadOnlyList<string> Then, bool Cycle, int? MaxLegs);
-
+public sealed record AgentRelayNext(string Id, AgentCli Cli, bool Waiting, IReadOnlyList<string> Then, bool Cycle, int? MaxLegs);
 /// <summary>An operation's answer: the run's status, or why the operation was refused.</summary>
 public sealed record AgentAnswer {
     private AgentAnswer(AgentStatus? status, string? refusal) {

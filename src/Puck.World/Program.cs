@@ -420,14 +420,17 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
     Console.Error.WriteLine(value: $"[run: {playerBuild.Description}; world {worldPath}; saves in {stateRoot.FullPath}{((parseResult.GetValue(option: stateDirOption) is null) ? string.Empty : " (--state-dir)")}]");
     // The device caches are per user rather than under the state root, since each holds a pure function of its inputs and
     // the build, never of a run's state. Their per-user defaults are named here and nowhere else, like the state root's.
-    // A player's build keeps every one of them with its own version, so it and a local build never read each other's.
+    // A player's versions share their device caches in the install's data folder.
     var cacheRoot = (parseResult.GetValue(option: cacheDirOption) ?? playerBuild.CacheDirectory);
     var runsAsPlayer = playerBuild.IsPlayer;
-    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot: cacheRoot, userMeshes: PuckUserDirectory.Resolve(name: "meshes"));
+    // A player's install keeps its bakes in its own data folder; --cache-dir names a store of its own.
+    var installCaches = ((parseResult.GetValue(option: cacheDirOption) is null) ? playerBuild.InstallCaches : null);
+    var meshes = Puck.Launcher.Release.PlayerBuildLayout.MeshDirectories(cacheRoot: cacheRoot, installCaches: installCaches, userMeshes: PuckUserDirectory.Resolve(name: "meshes"));
 
     Puck.Assets.DerivedBytes.DefaultDirectory = ((cacheRoot is null) ? null : Path.Join(path1: cacheRoot, path2: "derived"));
     PrepareCodeIdentities();
-    var devices = Puck.Launcher.Release.PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cacheRoot);
+    var devices = Puck.Launcher.Release.PlayerBuildLayout.DeviceCacheDirectories(cacheRoot: cacheRoot,
+        perUser: ((installCaches is null) ? null : name => Path.Join(path1: installCaches, path2: name)));
     var caches = new WorldCacheRoots(
         compilations: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compilations") : Path.Join(path1: cacheRoot, path2: "compilations")),
         compiledWorlds: ((cacheRoot is null) ? PuckUserDirectory.Resolve(name: "compiled-worlds") : Path.Join(path1: cacheRoot, path2: "compiled-worlds")),
@@ -535,7 +538,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             ) {
                 throw new ArgumentException(message: "Connection authentication requires --connect and cannot be combined with --federation-key-file.");
             }
-            if (!Puck.Networking.PeerEndpoint.TryParse(value: connectTarget, endpoint: out var issuerEndpoint)) {
+            if (!Puck.Networking.PeerEndpoint.TryParse(endpoint: out var issuerEndpoint, value: connectTarget)) {
                 throw new ArgumentException(message: $"--connect '{connectTarget}' names no ip:port or host:port the issuer is reached at.");
             }
             // The desktop host runs on system time; the provider's token deadlines and the exchange's read it.
@@ -913,7 +916,7 @@ static async Task<int> RunWorldAsync(string[] args, string? script, WorldTestHos
             : parseResult.GetValue(option: debugLayersOption)),
         Software = parseResult.GetValue(option: softwareGpuOption),
         WithheldGpu = (parseResult.GetValue(option: withholdGpuOption) ?? []).Aggregate(seed: GpuOptionalCapabilities.None,
-            func: static (withheld, name) => (GpuOptionalCapabilitiesSpelling.TryParse(name: name, capability: out var capability) ? withheld | capability : withheld)),
+            func: static (withheld, name) => (GpuOptionalCapabilitiesSpelling.TryParse(capability: out var capability, name: name) ? withheld | capability : withheld)),
         ExtensionsConfiguration = extensionsConfiguration,
         FederationKeyFile = parseResult.GetValue(option: federationKeyFileOption),
         Issuer = issuer,

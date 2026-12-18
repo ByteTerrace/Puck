@@ -19,17 +19,11 @@ namespace Puck.Cli.Assemble;
 /// <param name="BackendNames">The backends whose caches are prewarmed, or none for every one this machine has.</param>
 /// <param name="TargetNames">The devices the build is checked for, or none for the default one.</param>
 /// <param name="Bake">Whether the baking boots run.</param>
-/// <param name="BakeSeconds">Seconds a boot waits for its bakes at each place.</param>
-/// <param name="BakePlaces">The places the boots stand at, the world's first spawn points; zero for all of them.</param>
 /// <param name="WorldsOnly">Whether to stop after the worlds.</param>
 /// <param name="Agility">Whether the Direct3D 12 Agility SDK ships.</param>
 /// <param name="WaitSeconds">Seconds to wait for the heavy lease.</param>
 public sealed record PlayerAssembly(string Package, string Output, string Rid, string? From, IReadOnlyList<string> Extensions, string? SignIn, IReadOnlyList<string> BackendNames, IReadOnlyList<string> TargetNames,
-    bool Bake, int BakeSeconds, int BakePlaces, bool WorldsOnly, bool Agility, int WaitSeconds) {
-    /// <summary>Creates the option that limits the places a baking boot stands at.</summary>
-    /// <returns>The option.</returns>
-    public static Option<int> BakePlacesOption() => CliOptions.Count(defaultValue: 0, description: "Stand the baking boots at only the world's first this many spawn points, where a start begins; a player's machine bakes what the others show. 0, every spawn point.", minimum: 0, name: "--bake-places");
-
+    bool Bake, bool WorldsOnly, bool Agility, int WaitSeconds) {
     /// <summary>Gets this machine's runtime.</summary>
     public static string HostRid => System.Runtime.InteropServices.RuntimeInformation.RuntimeIdentifier;
 
@@ -45,8 +39,8 @@ public sealed record PlayerAssembly(string Package, string Output, string Rid, s
 /// <remarks>The caches are filled by the published engine itself (its baking boots run with the folder's own cache
 /// root), so every identity it derives is the one the consumer derives: the mesh store keys by the bake's code and
 /// kernel bytecode, never by the adapter. One boot a backend fills the store under the engine's ladder policy
-/// (<see cref="Puck.SdfVm.SdfMeshCachePolicy.Ladder"/>): every tier of every mesh it draws, at every place the world's
-/// documents author, so the tiers a target's window size, distance or memory budget asks are all there, with no boot
+/// (<see cref="Puck.SdfVm.SdfMeshCachePolicy.Ladder"/>): every reachable tier of each mesh at every authored place,
+/// up to the host profile's capacity, with no fill
 /// per target and no list of tiers kept here. Each <c>--target</c> is then booted as a player's build boots
 /// (<see cref="Puck.SdfVm.SdfMeshCachePolicy.Stored"/>), and the folder is complete when every such boot settles at
 /// every place. A shipped cache is a warm start, never a precondition: a tier a check boot asked that the fill did not
@@ -101,8 +95,6 @@ public static class AssemblePlayerCommand {
         var targets = new Option<string[]>(name: "--target") { AllowMultipleArgumentsPerToken = true, Description = "A device the build is checked for: its profile and window size, [profile@]WIDTHxHEIGHT (rtx2060@1920x1080); a profile is a name of the world's render.devices, or auto for this adapter's own. Each is booted once per backend as a player's build boots. Repeatable; omitted checks auto@2560x1440." };
         var worldsOnly = new Option<bool>(name: "--worlds-only") { Description = "Stop after worlds/: compose the entry, compile and copy the packages it reads, and build no engine, launcher, cache or boot. The folder stays marked incomplete. It shows what a build ships in seconds, with no GPU and no publish." };
         var noBake = new Option<bool>(name: "--no-bake") { Description = "Skip the baking boots, which need a GPU: one headless boot derives the device-free caches instead, and the mesh store stays empty until a cache set fills it (puck channel caches fetch)." };
-        var bakeSeconds = CliOptions.Count(defaultValue: 600, description: "Seconds a boot waits for its bakes to settle at each place it stands, 1 to 600.", maximum: 600, minimum: 1, name: "--bake-seconds");
-        var bakePlaces = PlayerAssembly.BakePlacesOption();
         // This machine's runtime is a described default, so the command tree a host generates (EngineCommands.generated.json)
         // is the same on every host.
         var rid = new Option<string>(name: "--rid") { DefaultValueFactory = static _ => PlayerAssembly.HostRid, Description = $"The runtime the folder is for: {string.Join(separator: " or ", values: Puck.Launcher.Release.PlayerBuildLayout.Platforms)}. Another than this machine's needs --from." }.DescribedDefault(description: "this machine's runtime");
@@ -110,7 +102,7 @@ public static class AssemblePlayerCommand {
         var agility = new Option<bool>(name: "--direct3d-agility") { Description = "Ship Microsoft's Direct3D 12 Agility SDK runtime in the engine's D3D12/ folder, so its Direct3D 12 devices come from that runtime rather than the operating system's. An opt-in vendor package: its licence asks the distributor to bind end users to terms protecting Microsoft and to indemnify it (docs/decisions/runtime-and-delivery.md, vendor binaries). Omitted, the build carries no Microsoft binary." };
         var wait = HeavyLease.WaitOption();
         var command = new Command(description: "Assemble the folder a consumer machine runs: a self-contained Release engine, its launcher (stub and installer), the package compiled, and its caches prewarmed (the AGB BIOS and Rust guests, specialized shading kernels, compiled worlds and compiles, prepared cartridges and the baked mesh store per backend and target).", name: "player") {
-            package, output, rid, from, extensions, signIn, backends, targets, noBake, worldsOnly, bakeSeconds, bakePlaces, agility, wait,
+            package, output, rid, from, extensions, signIn, backends, targets, noBake, worldsOnly, agility, wait,
         };
 
         command.Detail(detail: """
@@ -128,7 +120,7 @@ public static class AssemblePlayerCommand {
             --cache-dir cache, once per backend with --mesh-cache ladder (the fill) and then once per backend and --target
             with --mesh-cache stored on the target's device profile (the check). Every boot waits for its bakes to settle
             where it spawns and at each spawn point the world's documents author, posing the first body there. The fill
-            bakes every tier of every mesh those places draw into cache/ (meshes, compiled-worlds, compilations, derived)
+            bakes each mesh up to the host's capacity into cache/ (meshes, compiled-worlds, compilations, derived)
             under the identities a consumer's boot of the same folder derives; a bake's intermediates land in
             cache/meshes-intermediates/, which a rerun reuses and a release never ships. The check is what a player's boot
             does: it draws stored tiers alone, and reads the engine's sdf.mesh-cache counters. With --no-bake, one headless
@@ -156,8 +148,6 @@ public static class AssemblePlayerCommand {
                 Agility: parse.GetValue(option: agility),
                 BackendNames: (parse.GetValue(option: backends) ?? []),
                 Bake: !parse.GetValue(option: noBake),
-                BakeSeconds: parse.GetValue(option: bakeSeconds),
-                BakePlaces: parse.GetValue(option: bakePlaces),
                 Extensions: (parse.GetValue(option: extensions) ?? []),
                 From: ((parse.GetValue(option: from) is { } source) ? Path.GetFullPath(path: source) : null),
                 Output: Path.GetFullPath(path: parse.GetRequiredValue(option: output)),
@@ -177,7 +167,7 @@ public static class AssemblePlayerCommand {
     /// <returns>The verb's exit code.</returns>
     public static async Task<int> RunAsync(PlayerAssembly options, CancellationToken cancellationToken) {
         ArgumentNullException.ThrowIfNull(argument: options);
-        var (package, output, rid, from, extensions, signIn, backendNames, targetNames, bake, bakeSeconds, bakePlaces, worldsOnly, agility, waitSeconds) = options;
+        var (package, output, rid, from, extensions, signIn, backendNames, targetNames, bake, worldsOnly, agility, waitSeconds) = options;
 
         if (!CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repository)) { return 2; }
         if (!Puck.Launcher.Release.PlayerBuildLayout.Platforms.Contains(value: rid)) {
@@ -206,14 +196,14 @@ public static class AssemblePlayerCommand {
                 return CliExit.Refuse(verb: Verb, what: $"--sign-in {CliPaths.ToDisplay(fullPath: signIn)}", why: $"is not a sign-in configuration: {exception.Message}");
             }
         }
-        if (!ComposedWorlds.TryResolvePrimary(primary: package, entry: out var entry, reason: out var refusal)) {
+        if (!ComposedWorlds.TryResolvePrimary(entry: out var entry, primary: package, reason: out var refusal)) {
             return CliExit.Refuse(verb: Verb, what: CliPaths.ToDisplay(fullPath: package), why: refusal);
         }
 
         var targets = new List<BakeTarget>();
 
         foreach (var name in ((targetNames.Count == 0) ? ["auto@2560x1440"] : targetNames)) {
-            if (!BakeTarget.TryParse(text: name, target: out var target)) {
+            if (!BakeTarget.TryParse(target: out var target, text: name)) {
                 return CliExit.Refuse(verb: Verb, what: $"--target {name}", why: "is not [profile@]WIDTHxHEIGHT.");
             }
             targets.Add(item: target!);
@@ -304,13 +294,21 @@ public static class AssemblePlayerCommand {
                 PrepareCartridges(cache: Path.Combine(path1: output, path2: CacheName, path3: "derived"), composed: plan.Compositions[0]);
             }
 
-            var composed = plan.Compositions[0];
-            var shipment = plan.Shipment;
-
             // A package folder boots through its manifest's entry; a source or document inside one boots as its document.
             var world = (Directory.Exists(path: package)
                 ? Path.Combine(path1: output, path2: "worlds", path3: Path.GetRelativePath(path: packageRoot, relativeTo: worldsRoot))
-                : Path.Combine(path1: output, path2: "worlds", path3: Path.GetRelativePath(path: Path.GetDirectoryName(path: entry)!, relativeTo: worldsRoot), path4: WorldDocumentName.DocumentFile(name: composed.PrimaryName)));
+                : Path.Combine(path1: output, path2: "worlds", path3: Path.GetRelativePath(path: Path.GetDirectoryName(path: entry)!, relativeTo: worldsRoot), path4: WorldDocumentName.DocumentFile(name: plan.Compositions[0].PrimaryName)));
+            // The places a body may be posed at, as the primary world's documents author them (the composition lists the
+            // primary world first), and the packages shipped: all the boots and the record read of the composition.
+            var spawnPoints = plan.Compositions[0].Worlds[0].Definition.SpawnPoints.Select(selector: static point => point.Id).ToArray();
+            var packages = plan.Shipment.Packages.ToArray();
+
+            // The composing is done: the boots run in processes of their own, for hours on a large world. Let go of the
+            // composition (an async method's locals live as long as it runs) and of what compiling it left in this
+            // process (the session's compiles, kept evaluations and parses, and the composed images), which held about
+            // half a gigabyte through a release's bakes.
+            plan = null!;
+            Puck.World.Transpiler.WorldCompileSession.FinishBatchCompilation();
 
             var verified = new JsonObject();
             // Why the folder is not a build a player may run: a boot that did not settle, or a fill whose set is gone.
@@ -323,18 +321,14 @@ public static class AssemblePlayerCommand {
                 // The places a body may be posed at, as the primary world's documents author them: each boot stands at
                 // every one, so the residencies a place opens (a portal's far side, a screen's session) are drawn there.
                 // The composition lists the primary world first.
-                // A release that cannot wait for every place stands at the first ones, where a start begins; a player's machine
-                // bakes the rest as it goes there.
-                var places = composed.Worlds[0].Definition.SpawnPoints.Select(selector: static point => point.Id).Take(count: ((bakePlaces > 0) ? bakePlaces : int.MaxValue)).ToArray();
-                // One boot a backend fills the store: under the ladder policy it bakes every tier of every mesh it draws,
-                // whatever the window or the device's memory would have demanded, so no boot per target is needed to
-                // cover a target's tiers. It runs on this adapter's own profile, at the largest target's window.
+                var places = spawnPoints;
+                // One fill per backend, on this adapter's own profile at the largest target's window.
                 var widest = targets.MaxBy(keySelector: static target => (((long)target.Width) * target.Height))!;
                 var sets = KeepOwnMeshSets(backends: backends, output: output);
 
                 foreach (var backend in backends) {
                     var key = $"fill {WorldBackendTokens.Token(backend: backend)}";
-                    var reading = Boot(backend: backend, bakeSeconds: bakeSeconds, logs: logs, output: output, pass: "fill", places: places, policy: "ladder", target: (widest with { Profile = "auto" }), world: world);
+                    var reading = Boot(backend: backend, cancellationToken: cancellationToken, logs: logs, output: output, pass: "fill", places: places, policy: "ladder", target: (widest with { Profile = "auto" }), world: world);
 
                     verified[key] = reading.ToJson();
                     incomplete.AddRange(collection: reading.Unsettled.Select(selector: place => $"{key}: not settled at {place}"));
@@ -353,7 +347,7 @@ public static class AssemblePlayerCommand {
                 foreach (var backend in backends) {
                     foreach (var target in targets) {
                         var key = $"check {WorldBackendTokens.Token(backend: backend)}-{target}";
-                        var reading = Boot(backend: backend, bakeSeconds: bakeSeconds, logs: logs, output: output, pass: "check", places: places, policy: "stored", target: target, world: world);
+                        var reading = Boot(backend: backend, cancellationToken: cancellationToken, logs: logs, output: output, pass: "check", places: places, policy: "stored", target: target, world: world);
 
                         verified[key] = reading.ToJson();
                         incomplete.AddRange(collection: reading.Unsettled.Select(selector: place => $"{key}: not settled at {place}"));
@@ -370,11 +364,10 @@ public static class AssemblePlayerCommand {
             }
             WriteReadme(commit: commit, extensions: installed, output: output, rid: rid, signIn: shipped, world: Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output));
             var drawnWith = WorldBackendTokens.Token(backend: PlayerAssembly.BackendOf(rid: rid));
-            var spawnPoints = composed.Worlds[0].Definition.SpawnPoints.Count;
 
             CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: new JsonObject {
-                ["meshSet"] = MeshSet(backend: drawnWith, fill: verified[$"fill {drawnWith}"], of: spawnPoints, present: HoldsMeshes(backend: drawnWith, folder: output)),
-                ["meshPlaces"] = spawnPoints,
+                ["meshSet"] = MeshSet(backend: drawnWith, fill: verified[$"fill {drawnWith}"], of: spawnPoints.Length, present: HoldsMeshes(backend: drawnWith, folder: output)),
+                ["meshPlaces"] = spawnPoints.Length,
                 ["schema"] = "puck.player-build.v1",
                 ["complete"] = (incomplete.Count == 0),
                 ["incomplete"] = new JsonArray([.. incomplete.Select(selector: static reason => JsonValue.Create(value: reason))]),
@@ -383,7 +376,7 @@ public static class AssemblePlayerCommand {
                 ["sources"] = sources,
                 ["runtime"] = rid,
                 ["world"] = Puck.Abstractions.PuckPaths.Relative(path: world, relativeTo: output),
-                ["packages"] = new JsonArray([.. shipment.Packages.Select(selector: root => JsonValue.Create(value: Puck.Abstractions.PuckPaths.Relative(path: root, relativeTo: worldsRoot)))]),
+                ["packages"] = new JsonArray([.. packages.Select(selector: root => JsonValue.Create(value: Puck.Abstractions.PuckPaths.Relative(path: root, relativeTo: worldsRoot)))]),
                 ["cacheDirectory"] = CacheName,
                 ["backends"] = new JsonArray([.. backends.Select(selector: static backend => JsonValue.Create(value: WorldBackendTokens.Token(backend: backend)))]),
                 ["targets"] = new JsonArray([.. (bake ? targets : []).Select(selector: static target => JsonValue.Create(value: target.ToString()))]),
@@ -465,6 +458,10 @@ public static class AssemblePlayerCommand {
                 own["meshSet"] = MeshSet(backend: backend, fill: record["checked"]?[$"fill {backend}"], of: (((int?)record["meshPlaces"]) ?? 0), present: Directory.Exists(path: ChannelCachesCommand.SetDirectory(folder: output, identity: drawn)));
                 own.Remove(propertyName: "checked");
                 own["assembledFrom"] = PlayerAssembly.HostRid;
+                if (!Puck.SourceTreeStamp.TryRead(checkout: repository, head: out var headNow, reason: out _, tree: out var editsNow) ||
+                    (((editsNow.Length == 0) ? headNow : $"{headNow}+{editsNow}") != sources)) {
+                    throw new InvalidOperationException(message: $"the checkout's sources changed while {rid} was assembled.");
+                }
                 CliFiles.WriteJson(path: Path.Combine(path1: output, path2: MarkerName), value: own);
             }
             ReportSizes(output: output);
@@ -661,7 +658,7 @@ public static class AssemblePlayerCommand {
     /// <param name="RungsFilled">The tiers a ladder boot baked beyond its demand.</param>
     /// <param name="Loaded">The groups the boot's bakes loaded from the store, summed over every start it reported.</param>
     /// <param name="Missed">The tiers missed that a cache answers for, each with where the boot stood when it asked.</param>
-    /// <param name="RefusedGroups">The groups whose last bake the engine refused, which the set lacks.</param>
+    /// <param name="RefusedGroups">Groups with a tier still refused at the end of the boot.</param>
     public sealed record BootReading(int Places, IReadOnlyList<string> Unsettled, long Dispatches, long LiveDispatches, long GroupsBaked, long LiveBaked, long RungsMissed, long RungsMissedLive, long LoadsDeclined, long RungsFilled, int Loaded, IReadOnlyList<MissedTier> Missed, int RefusedGroups = 0) {
         /// <summary>Gets whether the boot took from the store everything a cache can hold: no lattice dispatched and
         /// no group baked but for geometry the world made as it ran, and no tier missed but live geometry's.</summary>
@@ -739,17 +736,14 @@ public static class AssemblePlayerCommand {
     // visits, since the boot's answer is already no. The counts are read from the engine's own counters once the last
     // wait ends, so a settle is told apart from a bake: a boot can settle having baked, and can bake nothing while its
     // detail still moves between stored tiers.
-    private static BootReading Boot(WorldBackendPreference backend, BakeTarget target, string policy, IReadOnlyList<string> places, string output, string world, string logs, int bakeSeconds, string pass) {
+    private static BootReading Boot(WorldBackendPreference backend, BakeTarget target, string policy, IReadOnlyList<string> places, string output, string world, string logs, CancellationToken cancellationToken, string pass) {
         var name = $"{WorldBackendTokens.Token(backend: backend)}-{target.Profile}-{target.Width}x{target.Height}";
         var directory = Path.Combine(path1: logs, path2: $"{pass}-{name}");
-        // The World's own exit backstop, should the verb die: the verb ends the boot itself. A place waits again for as long as
-        // its bakes still land (a fill's first place bakes the whole world's tiers), so no count of waits bounds it.
-        var deadline = TimeSpan.FromSeconds(seconds: Math.Max(val1: 7200L, val2: (300L + ((places.Count + 1L) * (bakeSeconds + 90L)))));
         var request = new WorldLaunchRequest(Artifact: Path.Combine(path1: output, path2: "Puck.World.dll"), Step: Verb) {
             Arguments = ["--width", target.Width.ToString(provider: CultureInfo.InvariantCulture), "--height", target.Height.ToString(provider: CultureInfo.InvariantCulture),
                 "--cache-dir", Path.Combine(path1: output, path2: CacheName), "--mesh-cache", policy],
             Backend = backend,
-            ExitAfterSeconds = WorldLaunch.Backstop(deadline: deadline),
+            ExitAfterSeconds = 0, // WorldLaunch contains the process. A cold fill has no deadline.
             Shape = WorldShape.Windowed,
             StateDirectory = Path.Combine(path1: directory, path2: "state"),
             WorkingDirectory = output,
@@ -760,13 +754,13 @@ public static class AssemblePlayerCommand {
 
         WorldProcess started;
 
-        using (var launch = WorldLaunch.Admit(request: request)) {
+        using (var launch = WorldLaunch.Admit(cancellationToken: cancellationToken, request: request)) {
             started = launch.Start(logDirectory: directory);
         }
         using var process = started;
 
         try {
-            _ = process.RunScript(lines: ["world.wait ready 300"], timeout: TimeSpan.FromSeconds(seconds: 320));
+            _ = process.RunScript(cancellationToken: cancellationToken, lines: ["world.wait ready"], timeout: Timeout.InfiniteTimeSpan);
             if (!string.Equals(a: target.Profile, b: "auto", comparisonType: StringComparison.Ordinal)) {
                 var applied = process.RunScript(lines: [$"world.device-profile {target.Profile}"], timeout: TimeSpan.FromSeconds(seconds: 60));
 
@@ -820,15 +814,17 @@ public static class AssemblePlayerCommand {
                 }
             }
 
-            // The groups whose last bake the engine refused, so the set lacks them: a set baked with refusals is partial.
+            // Landing a different tier does not clear an outstanding refusal.
             int Refused() {
-                var last = new Dictionary<string, string>(comparer: StringComparer.Ordinal);
+                var refused = new HashSet<(string? Residency, string? Group, string? Tier)>();
 
                 foreach (var row in process.LinesFrom(from: 0)) {
                     if (!row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[sdf.mesh-bake] bake-ended ")) { continue; }
-                    last[$"{CliLineFields.Field(line: row.Text, name: "residency")}/{CliLineFields.Field(line: row.Text, name: "group")}"] = (CliLineFields.Field(line: row.Text, name: "outcome") ?? string.Empty);
+                    var key = (CliLineFields.Field(line: row.Text, name: "residency"), CliLineFields.Field(line: row.Text, name: "group"), CliLineFields.Field(line: row.Text, name: "tier"));
+
+                    if (CliLineFields.Field(line: row.Text, name: "outcome")?.EndsWith(comparisonType: StringComparison.Ordinal, value: "Refused") == true) { _ = refused.Add(item: key); } else { _ = refused.Remove(item: key); }
                 }
-                return last.Values.Count(predicate: static outcome => outcome.EndsWith(comparisonType: StringComparison.Ordinal, value: "Refused"));
+                return refused.DistinctBy(keySelector: static key => (key.Residency, key.Group)).Count();
             }
             // The engine's own counts of what the boot has asked of its mesh cache so far.
             BootReading Read() {
@@ -854,45 +850,21 @@ public static class AssemblePlayerCommand {
                 );
             }
 
-            var before = Read();
-
-            // Waits for the bakes where the body stands; false when they did not settle. A wait that released while
-            // the bakes were still landing work (a fill's first place bakes the whole world's tiers, past one wait's
-            // longest hold) waits again, for as long as each wait dispatched or filled more; one that released with
-            // nothing landed since is the boot's answer.
+            // A single cold group can take longer than a whole warm boot. Only the engine knows when the
+            // work is done. Its unsolicited settles lack the release mark and may belong to a previous pose.
             bool Settle(string place) {
-                var settled = Wait(place: place);
+                var mark = process.LineCount;
 
+                Console.WriteLine(value: $"{Verb}: {pass} {name}: waiting at {place} ({++stood}/{(places.Count + 1)}).");
+                _ = process.RunScript(cancellationToken: cancellationToken, lines: ["world.wait bakes"], timeout: Timeout.InfiniteTimeSpan);
+                var answer = process.WaitFor(accept: static row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:") && row.Text.Contains(comparisonType: StringComparison.Ordinal, value: Puck.World.WorldReadinessLines.ReleasedBy)), cancellation: cancellationToken, from: mark, timeout: TimeSpan.FromSeconds(seconds: 60));
+
+                cancellationToken.ThrowIfCancellationRequested();
+                if (answer is null) { throw new InvalidOperationException(message: $"{name}: world.wait bakes gave no answer at {place}; its logs are in {CliPaths.ToDisplay(fullPath: directory)}."); }
                 Collect(place: place);
-                return settled;
-            }
-            bool Wait(string place) {
-                stood++;
-                // A place waits again while its bakes still land, for at most ten waits: a trickle of bakes the engine keeps
-                // retrying would otherwise hold the boot for ever.
-                for (var waits = 1; ; waits++) {
-                    var mark = process.LineCount;
-
-                    _ = process.RunScript(lines: [string.Create(provider: CultureInfo.InvariantCulture, handler: $"world.wait bakes {bakeSeconds}")], timeout: TimeSpan.FromSeconds(seconds: (bakeSeconds + 60)));
-
-                    // The World also prints its settles on its own; only the wait's answer carries the release mark.
-                    var answer = process.WaitFor(accept: static row => (row.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes:") && row.Text.Contains(comparisonType: StringComparison.Ordinal, value: Puck.World.WorldReadinessLines.ReleasedBy)), from: mark, timeout: TimeSpan.FromSeconds(seconds: 60));
-
-                    if (answer is null) { throw new InvalidOperationException(message: $"{name}: world.wait bakes gave no answer at {place}; its logs are in {CliPaths.ToDisplay(fullPath: directory)}."); }
-                    if (answer.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes: settled")) { return true; }
-
-                    var after = Read();
-                    var landed = ((after.Dispatches > before.Dispatches) || (after.RungsFilled > before.RungsFilled));
-
-                    before = after;
-                    if (landed && (waits < 10)) { continue; }
-
-                    // The answer, with what holds each bake, without the residency reports it appends after them.
-                    var report = answer.Text.IndexOf(comparisonType: StringComparison.Ordinal, value: " [sdf.mesh-bake]");
-
-                    unsettled.Add(item: $"{place} ({((report > 0) ? answer.Text[..report] : answer.Text).Trim(trimChars: ['[', ']'])})");
-                    return false;
-                }
+                if (answer.Text.StartsWith(comparisonType: StringComparison.Ordinal, value: "[bakes: settled")) { return true; }
+                unsettled.Add(item: $"{place} ({answer.Text})");
+                return false;
             }
 
             if (Settle(place: "its spawn")) {
@@ -908,7 +880,7 @@ public static class AssemblePlayerCommand {
             return reading;
         } finally {
             // A windowed World can outlive its quit; one that does not exit is stopped by its process.
-            if (!process.Quit() || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
+            if (cancellationToken.IsCancellationRequested || !process.Quit() || (process.WaitForExit(timeout: TimeSpan.FromSeconds(seconds: 60)) is null)) {
                 process.Kill();
             }
         }
