@@ -1,0 +1,199 @@
+using System.Buffers.Binary;
+using Puck.Executables;
+using Puck.Formats;
+using Puck.Pir;
+
+namespace Puck.Compiler.X64;
+
+/// <summary>A function in the text: where it lies, its unwind data, and the most stack a call of it takes.</summary>
+public sealed record PlacedFunction(string Name, int Offset, int Size, byte[]? Unwind, ulong Stack);
+
+/// <summary>
+/// A set of functions as machine code: 16-aligned in one text, with the read-only tables beside it. References to other
+/// sections are left as <see cref="Fixups"/>, since an image and an executable place those differently.
+/// </summary>
+public sealed record MachineCode(byte[] Text, byte[] Tables, IReadOnlyList<PlacedFunction> Functions, IReadOnlyList<Fixup> Fixups,
+    IReadOnlyDictionary<string, int> TableOffsets, IReadOnlyList<External> Imports, IReadOnlyList<string> Cells) {
+    public PlacedFunction Function(string name) => Functions.First(f => f.Name == name);
+}
+
+public static class Linker {
+    /// <summary>What code outside our sight is charged of the stack: a foreign function, or an entry of the host.</summary>
+    public const ulong ForeignStack = 64 * 1024;
+
+    /// <summary>
+    /// Compiles the functions <paramref name="roots"/> reach. An executable links several modules into one text, where
+    /// another module's export is a direct call; an image is one module, and reaches another through a binding slot.
+    /// </summary>
+    public static MachineCode Compile(IReadOnlyList<Module> modules, IEnumerable<string> roots, bool executable, Func<External, ulong>? importStack = null) {
+        var functions = new Dictionary<string, (Module Module, Function Function)>(StringComparer.Ordinal);
+        for (var m = 0; m < modules.Count; m++) {
+            foreach (var f in modules[m].Functions.Where(f => f.Stage == Stage.None && f.Effect != Effect.Gpu)) {
+                functions.Add(Qualified(modules, m, f.Name), (modules[m], f));
+            }
+        }
+        var imports = new List<External>();
+        foreach (var e in modules.SelectMany(m => m.Externals).Where(e => !executable || e.Convention != Convention.Puck)) {
+            if (imports.All(i => i.Name != e.Name)) {
+                imports.Add(e);
+            }
+        }
+        var made = new Dictionary<string, FunctionCode>(StringComparer.Ordinal);
+        var order = new List<string>();
+        var waiting = new Queue<string>(roots);
+        while (waiting.TryDequeue(out var name)) {
+            if (made.ContainsKey(name)) {
+                continue;
+            }
+            var code = Make(name);
+            made.Add(name, code);
+            order.Add(name);
+            // A fixup names every function the code reaches, by a call or by its address.
+            foreach (var next in code.Fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
+                waiting.Enqueue(next.Target.Name);
+            }
+        }
+
+        FunctionCode Make(string name) {
+            if (name.StartsWith("out ", StringComparison.Ordinal)) {
+                return Thunks.MakeOutbound(Signature.Parse(name[4..]));
+            }
+            if (name.StartsWith("in ", StringComparison.Ordinal)) {
+                var (_, g) = functions[name[3..]];
+                return Thunks.MakeInbound(name[3..], g.Inbound, SignatureOf(g).Args, SignatureOf(g).Result);
+            }
+            if (name == "start") {
+                var exit = imports.First(i => i.Symbol is "ExitProcess" or "exit");
+                return Thunks.MakeStart(exit.Convention == Convention.Win64, exit.Name);
+            }
+            if (!functions.TryGetValue(name, out var f)) {
+                throw new Refusal("PIR09", $"nothing linked defines @{name}; give the module that exports it");
+            }
+            var code = Emitter.Emit(Selector.Select(f.Module, f.Function, executable));
+            return code with { Name = name, Fixups = [.. code.Fixups.Select(x => x with { Target = Resolve(modules, f.Module, x.Target) })] };
+        }
+
+        var text = new List<byte>();
+        var placed = new List<PlacedFunction>();
+        var fixups = new List<Fixup>();
+        var offsets = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var name in order) {
+            while (text.Count % 16 != 0) {
+                text.Add(0xCC);
+            }
+            var code = made[name];
+            offsets.Add(name, text.Count);
+            fixups.AddRange(code.Fixups.Select(x => new Fixup(x.At + text.Count, x.Next + text.Count, x.Target)));
+            placed.Add(new PlacedFunction(name, text.Count, code.Code.Length, code.Unwind, StackOf(name)));
+            text.AddRange(code.Code);
+        }
+        // Calls inside the text are final: both ends move together.
+        var bytes = text.ToArray();
+        foreach (var x in fixups.Where(x => x.Target.Kind == SymbolKind.Function)) {
+            BinaryPrimitives.WriteInt32LittleEndian(bytes.AsSpan(x.At), offsets[x.Target.Name] - x.Next);
+        }
+        var tables = new List<byte>();
+        var tableOffsets = new Dictionary<string, int>(StringComparer.Ordinal);
+        for (var m = 0; m < modules.Count; m++) {
+            foreach (var t in modules[m].Tables) {
+                while (tables.Count % 16 != 0) {
+                    tables.Add(0);
+                }
+                tableOffsets.Add(Qualified(modules, m, t.Name), tables.Count);
+                foreach (var v in t.Values) {
+                    tables.AddRange(BitConverter.GetBytes(v).AsSpan(0, Selector.Size(t.Element.Kind)));
+                }
+            }
+        }
+        return new MachineCode(bytes, [.. tables], placed, [.. fixups.Where(x => x.Target.Kind != SymbolKind.Function)], tableOffsets, imports,
+            [.. modules.SelectMany((m, i) => m.Cells.Select(c => Qualified(modules, i, c)))]);
+
+        ulong StackOf(string name) {
+            var code = made[name];
+            var deepest = code.Callees.Where(made.ContainsKey).Select(StackOf).DefaultIfEmpty(0UL).Max();
+            if (functions.TryGetValue(name, out var f)) {
+                foreach (var i in Instructions(f.Function.Body)) {
+                    if (i is CallPointer) {
+                        deepest = Math.Max(deepest, ForeignStack);
+                    } else if (i is Call c && f.Module.Externals.FirstOrDefault(e => e.Name == c.Callee) is { } e && !(executable && e.Convention == Convention.Puck)) {
+                        deepest = Math.Max(deepest, e.Convention == Convention.Puck ? importStack?.Invoke(e) ?? ForeignStack : ForeignStack);
+                    }
+                }
+            }
+            return (ulong)code.FrameBytes + deepest;
+        }
+    }
+
+    static IEnumerable<Instr> Instructions(Region r) => r.Body.SelectMany(i => i.Regions.SelectMany(Instructions).Prepend(i));
+
+    /// <summary>In an executable each module's names are its own; the first module's stand as they are.</summary>
+    static string Qualified(IReadOnlyList<Module> modules, int module, string name) => module == 0 ? name : $"{modules[module].Name}.{name}";
+
+    static Symbol Resolve(IReadOnlyList<Module> modules, Module from, Symbol s) {
+        var index = Enumerable.Range(0, modules.Count).First(i => ReferenceEquals(modules[i], from));
+        if (index == 0 && !(s.Kind == SymbolKind.Function && from.Externals.Any(e => e.Name == s.Name))) {
+            return s;
+        }
+        if (s.Kind == SymbolKind.Import || s.Name.StartsWith("out ", StringComparison.Ordinal)) {
+            return s;
+        }
+        if (s.Kind == SymbolKind.Function && from.Externals.FirstOrDefault(e => e.Name == s.Name) is { } e) {
+            var target = Enumerable.Range(0, modules.Count).FirstOrDefault(i => modules[i].Name == e.Library, -1);
+            return target < 0 ? throw new Refusal("PIR09", $"@{e.Name} is in module '{e.Library}', which is not linked; give its source too") : s with { Name = Qualified(modules, target, e.Symbol) };
+        }
+        return s.Name.StartsWith("in ", StringComparison.Ordinal) ? s with { Name = "in " + Qualified(modules, index, s.Name[3..]) } : s with { Name = Qualified(modules, index, s.Name) };
+    }
+
+    /// <summary>A function's signature, for an export or an inbound thunk.</summary>
+    public static Signature SignatureOf(Function f) {
+        AbiType Of(PType t) => !t.IsVector && Checker.AbiOf(t) is { } x ? x : throw new Refusal("ABI03", $"{t} cannot cross a foreign boundary in v1; pass a pointer to it instead");
+        return new Signature(Convention.Puck, f.Params.Select(p => Of(p.Type)).ToArray(), f.Results.Count == 0 ? null : Of(f.Results.Single()));
+    }
+
+    /// <summary>
+    /// The module's PKM image (spec/image.md §2): text; const holding the tables, then each frame's UNWIND_INFO, then the
+    /// RUNTIME_FUNCTION rows; and a binding slot per import, the functions first and the data cells after them.
+    /// </summary>
+    public static Pkm Image(MachineCode code, Digest interfaceHash, Digest key, IEnumerable<(string Name, Signature Signature)> exports, Func<External, (Digest Interface, uint Ordinal)> resolve) {
+        var constants = new ByteWriter().Bytes(code.Tables).AlignTo(4);
+        var framed = code.Functions.Where(f => f.Unwind is not null).ToList();
+        var infos = new List<int>();
+        foreach (var f in framed) {
+            infos.Add(constants.Length);
+            constants.Bytes(f.Unwind);
+        }
+        var constRva = (uint)((code.Text.Length + Pkm.Page - 1) / Pkm.Page * Pkm.Page);
+        var rows = framed.Count == 0 ? 0 : constRva + (uint)constants.Length;
+        for (var i = 0; i < framed.Count; i++) {
+            constants.U32(framed[i].Offset).U32(framed[i].Offset + framed[i].Size).U32(constRva + (uint)infos[i]);
+        }
+        var imports = code.Imports.Select(e => {
+            var (target, ordinal) = resolve(e);
+            return PkmImport.Function(target, new Signature(Convention.Puck, e.Params.Select(p => Checker.AbiOf(p)!.Value).ToArray(), e.Results.Count == 0 ? null : Checker.AbiOf(e.Results[0])).Hash, ordinal);
+        }).Concat(code.Cells.Select(_ => PkmImport.Cell())).ToArray();
+        var bindingRva = constRva + (uint)((constants.Length + Pkm.Page - 1) / Pkm.Page * Pkm.Page);
+        var text = (byte[])code.Text.Clone();
+        foreach (var x in code.Fixups) {
+            var target = x.Target.Kind switch {
+                SymbolKind.Table => constRva + (uint)code.TableOffsets[x.Target.Name],
+                SymbolKind.Import => bindingRva + 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name),
+                _ => bindingRva + 8 * (uint)(code.Imports.Count + code.Cells.ToList().IndexOf(x.Target.Name)),
+            };
+            BinaryPrimitives.WriteInt32LittleEndian(text.AsSpan(x.At), (int)((long)target - x.Next));
+        }
+        return new Pkm(interfaceHash, key, text, constants.ToArray(), imports,
+            exports.Select((e, i) => code.Function(e.Name) is var f ? new PkmExport((uint)i, (uint)f.Offset, (uint)f.Size, e.Signature.Hash) : null!).ToArray(), rows, (uint)framed.Count);
+    }
+
+    /// <summary>The stub's image for the executable writers (bootstrap/Executables): the sections and what they patch.</summary>
+    public static ExecutableImage Executable(MachineCode code, ExecutablePlatform platform) {
+        var fixups = code.Fixups.Select(x => x.Target.Kind switch {
+            SymbolKind.Table => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.ReadOnly, (uint)code.TableOffsets[x.Target.Name]),
+            SymbolKind.Import => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Import, 8 * (uint)code.Imports.ToList().FindIndex(e => e.Name == x.Target.Name)),
+            _ => new Rel32Fixup((uint)x.At, (uint)x.Next, FixupTarget.Data, 64 * (uint)code.Cells.ToList().IndexOf(x.Target.Name)),
+        }).ToList();
+        return new ExecutableImage(platform, code.Text, code.Tables, new byte[64 * code.Cells.Count],
+            [.. code.Imports.Select(e => new ExecutableImport(e.Library, e.Symbol, e.Version))], fixups, (uint)code.Function("start").Offset,
+            [.. code.Functions.Where(f => f.Unwind is not null).Select(f => new UnwindEntry((uint)f.Offset, (uint)(f.Offset + f.Size), f.Unwind))]);
+    }
+}

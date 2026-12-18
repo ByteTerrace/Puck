@@ -96,20 +96,22 @@ public readonly record struct Spot(byte Kind, int Number, Mem Memory, ulong Cons
 public static class ParallelMove {
     /// <summary>
     /// Moves that happen at once, in an order that never reads what it already wrote; a cycle goes through r10 (or
-    /// xmm15), and memory to memory through rax. Moves only: the flags survive.
+    /// xmm15), and memory to memory through whichever of rax and r11 the moves leave alone: a call's results come in rax,
+    /// and its target goes in r11. Moves only: the flags survive.
     /// </summary>
     public static void Emit(Assembler a, IEnumerable<(Spot To, Spot From)> moves) {
         var pending = moves.Where(m => m.To != m.From).ToList();
+        var through = pending.Any(m => m.To == Spot.Of(Gpr.Rax) || m.From == Spot.Of(Gpr.Rax)) ? Gpr.R11 : Gpr.Rax;
         while (pending.Count > 0) {
             var ready = pending.FindIndex(m => pending.All(o => o.From != m.To));
             if (ready >= 0) {
-                One(a, pending[ready].To, pending[ready].From);
+                One(a, pending[ready].To, pending[ready].From, through);
                 pending.RemoveAt(ready);
                 continue;
             }
             var held = pending[0].To;
             var spare = held.Kind == 1 ? Spot.Of(Xmm.X15) : Spot.Of(Gpr.R10);
-            One(a, spare, held);
+            One(a, spare, held, through);
             for (var i = 0; i < pending.Count; i++) {
                 if (pending[i].From == held) {
                     pending[i] = (pending[i].To, spare);
@@ -118,7 +120,7 @@ public static class ParallelMove {
         }
     }
 
-    static void One(Assembler a, Spot to, Spot from) {
+    static void One(Assembler a, Spot to, Spot from, Gpr through) {
         switch (to.Kind, from.Kind) {
             case (0, 0): a.Move(to.Gpr, from.Gpr); break;
             case (0, 2): a.Load(to.Gpr, from.Memory); break;
@@ -128,21 +130,21 @@ public static class ParallelMove {
             case (1, 2): a.Load(to.Xmm, from.Memory); break;
             case (1, 0): a.Move(to.Xmm, from.Gpr); break;
             case (1, 3):
-                a.Move(Gpr.Rax, from.Constant);
-                a.Move(to.Xmm, Gpr.Rax);
+                a.Move(through, from.Constant);
+                a.Move(to.Xmm, through);
                 break;
             case (2, 0): a.Store(to.Memory, from.Gpr, 8); break;
             case (2, 1): a.Store(to.Memory, from.Xmm); break;
             case (2, 2):
-                a.Load(Gpr.Rax, from.Memory);
-                a.Store(to.Memory, Gpr.Rax, 8);
+                a.Load(through, from.Memory);
+                a.Store(to.Memory, through, 8);
                 break;
             case (2, 3) when (long)from.Constant is >= int.MinValue and <= int.MaxValue:
                 a.Store(to.Memory, (int)(long)from.Constant, 8);
                 break;
             case (2, 3):
-                a.Move(Gpr.Rax, from.Constant);
-                a.Store(to.Memory, Gpr.Rax, 8);
+                a.Move(through, from.Constant);
+                a.Store(to.Memory, through, 8);
                 break;
         }
     }
@@ -772,10 +774,9 @@ public sealed class Emitter {
             a.Move(Rdx, int.MaxValue);
             a.Arith(Alu.Cmp, Rax, Rdx);
             a.Select(Cc.Above, Rax, Rdx);
-        } else {
-            a.Test(Rax, Rax);
-            a.Jump(Cc.Sign, over);                     // rounded up to 2^63
         }
+        // A wide quotient cannot round up to 2^63: that needs |x| × 2^16 = |y| × 2^63 - r with 0 < r <= |y| / 2, and
+        // r is a multiple of 2^16, so |y| >= 2^17 and |x| >= 2^63.
         a.Arith(Alu.Xor, Rax, R10);
         a.Arith(Alu.Sub, Rax, R10);
         a.Bind(done);
