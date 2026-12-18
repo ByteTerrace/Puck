@@ -1,0 +1,64 @@
+probe code 384394af9f750ab4be38cb2bed778617b59094f9
+
+VK_LAYER_KHRONOS_validation enabled for both attack-gpu runs
+attack-gpu out/ours
+device=NVIDIA GeForce RTX 4070 driver=9B4BC000
+1x1 raw=4 size=512 align=1024 types=3
+511x513 raw=1048572 size=1310720 align=1024 types=3
+512x512 raw=1048576 size=1048576 align=1024 types=3
+pipeline ms (first, then ten repeats, no explicit cache): 0.3235 0.0627 0.0363 0.0307 0.0287 0.0275 0.0275 0.0272 0.0268 0.0283 0.0280
+attack-gpu out/opt
+device=NVIDIA GeForce RTX 4070 driver=9B4BC000
+1x1 raw=4 size=512 align=1024 types=3
+511x513 raw=1048572 size=1310720 align=1024 types=3
+512x512 raw=1048576 size=1048576 align=1024 types=3
+pipeline ms (first, then ten repeats, no explicit cache): 0.3218 0.0926 0.0386 0.0292 0.0279 0.0275 0.0275 0.0274 0.0273 0.0275 0.0273
+
+aco fixtures 0, identical stdout with and without validation
+device[0]=NVIDIA GeForce RTX 4070 driver=9B4BC000 NVIDIA 621.47 id=4
+ours graphics[0] VS stages=0x1 subgroup=32
+  Register Count=16 [2] Number of temporary registers used by this shader stage
+  Binary Size=768 [2] Size in bytes of the executable for this stage
+  Stack Size=0 [2] Size in bytes required for the shader stack
+  Local Memory Size=68719476736 [2] Size in bytes required per-thread for local memory
+  Input Count=1 [2] Number of scalar inputs used by this shader stage
+  Output Count=0 [2] Number of scalar outputs used by this shader stage
+  no internal representations
+ours graphics[1] FS stages=0x10 subgroup=32
+  Register Count=16 [2] Number of temporary registers used by this shader stage
+  Binary Size=384 [2] Size in bytes of the executable for this stage
+  Stack Size=0 [2] Size in bytes required for the shader stack
+  Local Memory Size=68719476736 [2] Size in bytes required per-thread for local memory
+  Input Count=1 [2] Number of scalar inputs used by this shader stage
+  Output Colors=1 [2] Number of colors output by the fragment shader
+  no internal representations
+ours compute[0] CS stages=0x20 subgroup=32
+  Register Count=16 [2] Number of temporary registers used by this shader stage
+  Binary Size=384 [2] Size in bytes of the executable for this stage
+  Stack Size=0 [2] Size in bytes required for the shader stack
+  Local Memory Size=68719476736 [2] Size in bytes required per-thread for local memory
+  Shared Memory Size=0 [2] Size in bytes used for shared memory
+  no internal representations
+opt graphics[0] VS stages=0x1 subgroup=32
+  Register Count=16 [2] Number of temporary registers used by this shader stage
+  Binary Size=768 [2] Size in bytes of the executable for this stage
+  Stack Size=0 [2] Size in bytes required for the shader stack
+  Local Memory Size=68719476736 [2] Size in bytes required per-thread for local memory
+  Input Count=1 [2] Number of scalar inputs used by this shader stage
+  Output Count=0 [2] Number of scalar outputs used by this shader stage
+  no internal representations
+opt graphics[1] FS stages=0x10 subgroup=32
+  Register Count=16 [2] Number of temporary registers used by this shader stage
+  Binary Size=384 [2] Size in bytes of the executable for this stage
+  Stack Size=0 [2] Size in bytes required for the shader stack
+  Local Memory Size=68719476736 [2] Size in bytes required per-thread for local memory
+  Input Count=1 [2] Number of scalar inputs used by this shader stage
+  Output Colors=1 [2] Number of colors output by the fragment shader
+  no internal representations
+opt compute[0] CS stages=0x20 subgroup=32
+  Register Count=16 [2] Number of temporary registers used by this shader stage
+  Binary Size=384 [2] Size in bytes of the executable for this stage
+  Stack Size=0 [2] Size in bytes required for the shader stack
+  Local Memory Size=68719476736 [2] Size in bytes required per-thread for local memory
+  Shared Memory Size=0 [2] Size in bytes used for shared memory
+  no internal representations
