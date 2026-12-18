@@ -50,9 +50,12 @@ public sealed class Session {
             var (tree, found) = stages.Run("parse", () => Parse(s));
             errors.AddRange(found);
             foreach (var n in tree.Root.Nodes.Where(n => n.Kind is SyntaxKind.Module or SyntaxKind.World)) {
-                var name = Checker.NameOf(n, 1) ?? "Main";
+                // Missing names already have S001 and an insertion. They declare no symbol until repaired.
+                if (n.Token(TokenKind.Name, 1) is not { } token) {
+                    continue;
+                }
+                var name = n.TextOf(token);
                 if (!(n.Kind == SyntaxKind.Module ? modules : worlds).TryAdd(name, n)) {
-                    var token = n.Token(TokenKind.Name, 1)!.Value;
                     errors.Add(new Diagnostic("N002", tree.Source, token.Span, $"another {(n.Kind == SyntaxKind.Module ? "module" : "world")} is named '{name}'; names are distinct", [new Edit(token.Span, name + "2")]));
                 }
             }

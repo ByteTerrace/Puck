@@ -125,7 +125,9 @@ public static class Program {
             }
             foreach (var (now, _) in next.Zip(sources).Where(p => p.First.Text != p.Second.Text)) {
                 File.WriteAllText(Path.Combine(root, now.Path), now.Text, new UTF8Encoding(false));
-                Console.WriteLine($"fixed {now.Path}");
+                if (!json) {
+                    Console.WriteLine($"fixed {now.Path}");
+                }
             }
             sources = next;
             result = new Session().Check(sources);
