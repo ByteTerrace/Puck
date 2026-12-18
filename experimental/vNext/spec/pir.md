@@ -24,6 +24,14 @@ https://shokado.org/). It costs the x86-64 back end nothing.
   of its region and in every region nested inside it. Nothing defined inside a region is visible outside it except
   through the `if`'s or `loop`'s results.
 
+The declaration starts with `module name`. Function headers put the effect after the results, then the optional
+stage and push block. For example, these are the two headers of `stripes.pir`.
+
+```
+fn @stripe(%limit: u32, %start: u32) -> (vec2<u32>) effect pure {
+fn @stripes(%pixel: vec4<f32> @frag_coord) -> (vec4<f32> @location(0)) effect gpu stage fragment {
+```
+
 ## 2. Types
 
 | Type | Meaning |
@@ -158,7 +166,9 @@ generator emits no `OpFunctionCall` and no `OpSRem`; and which SPIR-V version it
 `bootstrap/Pir/fixtures/shape.pir` is the slice: `@tick` (shape's tick, `vel = vel × drag + dir × accel`, `pos =
 clamp(pos + vel, −1, 1)`, reading the seat through `TickEnv.read[0]`), `@draw_vertex` and `@draw_fragment` with the
 push block of `spec/vectors/layout/push-draw`. `control.pir` exercises an `if` with merged results inside a counted loop,
-an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. `fixtures/refuse/*.pir`
+an early-exit loop, a `pure` function called from `sim` and `gpu` code, and a compute entry. In `stripes.pir`, adjacent
+fragments take different exits from a two-carry loop in a twice-inlined helper. `gpu/stripes-readback` checks both
+results in the colour attachment after validation with `spirv-val`. `fixtures/refuse/*.pir`
 hold one refusal each, the expected code on their first line.
 
 Laws: `pir/shape`, `pir/control` (parse, verify, print, and the printed text equals the fixture with its comment lines
@@ -172,4 +182,4 @@ tick over a stick trace).
 
 ## Vectors
 
-The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir` and `fixtures/refuse/*.pir`, one law each.
+The fixtures of §7: `fixtures/shape.pir`, `fixtures/control.pir`, `fixtures/stripes.pir` and `fixtures/refuse/*.pir`, one law each.
