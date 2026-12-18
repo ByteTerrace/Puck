@@ -239,15 +239,6 @@ public sealed class WindowHostPresentation {
                 activated = true;
                 Puck.Abstractions.ProcessClock.Mark(name: "presenter");
 
-                if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
-                    m_logger.LogInformation(
-                        "Opened native window \"{Title}\" ({Width}x{Height}); hosting the primary engine.",
-                        window.Title,
-                        window.Width,
-                        window.Height
-                    );
-                }
-
                 // The extent the frame is composed at: the window's client area, or while the window has none (minimized,
                 // where WM_SIZE reports 0x0) the last one it had, for occasional offscreen frames (see the frame
                 // body below). Read before Show, which a launch that starts minimized makes 0x0 at once.
@@ -268,6 +259,14 @@ public sealed class WindowHostPresentation {
                 void PresentOpening() {
                     if (opened || !CanPresent()) { return; }
                     opened = true;
+                    if (m_logger.IsEnabled(logLevel: LogLevel.Information)) {
+                        m_logger.LogInformation(
+                            "Opened native window \"{Title}\" ({Width}x{Height}); hosting the primary engine.",
+                            window.Title,
+                            window.Width,
+                            window.Height
+                        );
+                    }
                     try {
                         m_presenter.BeginFrame(height: window.Height, width: window.Width);
                         var first = m_waitScreen.Open(height: window.Height, openedAt: openedAt, root: m_root, width: window.Width);

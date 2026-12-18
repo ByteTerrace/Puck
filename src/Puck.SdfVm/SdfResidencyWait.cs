@@ -8,6 +8,8 @@ public enum SdfResidencyWaitKind {
     Shaders,
     /// <summary>The meshes of the groups a view sees, which a first start bakes and a later start reads back.</summary>
     Shapes,
+    /// <summary>The bake or device could not supply some of the requested geometry.</summary>
+    ShapesUnavailable,
     /// <summary>The residency's waking from parked.</summary>
     Waking,
     /// <summary>The convergence of its lighting.</summary>
@@ -21,4 +23,12 @@ public enum SdfResidencyWaitKind {
 /// <param name="Total">For <see cref="SdfResidencyWaitKind.Shaders"/>, how many pipelines the residency leases.</param>
 /// <param name="Owed">For <see cref="SdfResidencyWaitKind.Shapes"/>, how many mesh groups still owe the frame
 /// (<see cref="SdfMeshPathBake.OwedGroups"/>).</param>
-public readonly record struct SdfResidencyWait(SdfResidencyWaitKind Kind, int Built = 0, int Total = 0, int Owed = 0);
+public readonly record struct SdfResidencyWait(SdfResidencyWaitKind Kind, int Built = 0, int Total = 0, int Owed = 0) {
+    internal static SdfResidencyWait ForShapes(int owed, SdfProductOutcome geometry, SdfProductOutcome placement) {
+        static bool Unavailable(SdfProductOutcome outcome) => outcome is SdfProductOutcome.Refused or SdfProductOutcome.ShapeRefused or SdfProductOutcome.Failed;
+
+        return (Unavailable(outcome: geometry) || Unavailable(outcome: placement))
+            ? new(Kind: SdfResidencyWaitKind.ShapesUnavailable)
+            : new(Kind: SdfResidencyWaitKind.Shapes, Owed: owed);
+    }
+}

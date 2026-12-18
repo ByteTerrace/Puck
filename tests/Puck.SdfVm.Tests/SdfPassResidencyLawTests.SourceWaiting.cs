@@ -5,6 +5,17 @@ using Xunit;
 namespace Puck.SdfVm.Tests;
 
 public sealed partial class SdfPassResidencyLawTests : SdfWorldPassesTestBase {
+    [Theory]
+    [InlineData(SdfProductOutcome.Pending, SdfProductOutcome.Refused)]
+    [InlineData(SdfProductOutcome.ShapeRefused, SdfProductOutcome.Pending)]
+    [InlineData(SdfProductOutcome.Failed, SdfProductOutcome.Pending)]
+    [InlineData(SdfProductOutcome.Ready, SdfProductOutcome.Failed)]
+    public void AnUnavailableShapeCannotReadAsACompletedBake(SdfProductOutcome geometry, SdfProductOutcome placement) {
+        var wait = SdfResidencyWait.ForShapes(geometry: geometry, placement: placement, owed: 0);
+        Assert.Equal(expected: SdfResidencyWaitKind.ShapesUnavailable, actual: wait.Kind);
+        Assert.Equal(expected: SdfResidencyWaitKind.Shapes, actual: SdfResidencyWait.ForShapes(geometry: SdfProductOutcome.Ready, placement: SdfProductOutcome.Pending, owed: 0).Kind);
+    }
+
     [Fact]
     public void APredictedArrivalStagesWithoutRenderingAndAnUnreadNeighbourCostsNoCapture() {
         var source = new WaitingFrameSource(Frame());

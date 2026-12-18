@@ -147,7 +147,7 @@ public sealed class HostWaitScreen {
         if (refused) { m_reason = produced.Render.Reason; }
         if (m_stillSince == 0L) { m_stillSince = now; }
         if (!m_active) {
-            if (!refused && !replace && m_rootShown && (Seconds(from: m_stillSince, to: now) < HeldGrace.TotalSeconds)) { return surface; }
+            if (!refused && !replace && m_rootShown && (Seconds(from: m_stillSince, to: now) < HeldGrace.TotalSeconds)) { return default; }
 
             Begin(now: now, render: produced.Render);
         }
@@ -183,7 +183,6 @@ public sealed class HostWaitScreen {
             return;
         }
 
-        if (!m_active) { return; } // The same held image presented again during the grace period.
         var now = m_time.GetTimestamp();
 
         if (m_refused && (m_reported != m_activity)) {

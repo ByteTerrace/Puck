@@ -18,6 +18,12 @@ public sealed class WorldWaitWordsLawTests {
 
         Assert.Equal(expected: ("Building the world's shapes", 0, 400), actual: (first.Activity, first.Done, first.Total));
         Assert.Equal(expected: (300, 400, 0.75), actual: (later.Done, later.Total, later.Progress));
+        var placing = words.Of(wait: new SdfResidencyWait(Kind: SdfResidencyWaitKind.Shapes));
+        Assert.Equal(expected: "Placing the world's shapes", actual: placing.Activity);
+        Assert.Null(@object: placing.Progress);
+        var failed = words.Of(wait: new SdfResidencyWait(Kind: SdfResidencyWaitKind.ShapesUnavailable));
+        Assert.Equal(expected: "Some shapes could not be loaded", actual: failed.Activity);
+        Assert.Null(@object: failed.Progress);
         // Another wait between two shapes waits starts the count again.
         _ = words.Of(wait: new SdfResidencyWait(Kind: SdfResidencyWaitKind.Content));
         Assert.Equal(expected: (0, 50), actual: (words.Of(wait: new SdfResidencyWait(Kind: SdfResidencyWaitKind.Shapes, Owed: 50)).Done, 50));

@@ -531,7 +531,7 @@ public sealed partial class SdfWorldResidency : IDisposable {
                 return new SdfResidencyWait(Kind: SdfResidencyWaitKind.Content);
             }
             if (HoldingCut || MeshesFirstArriving) {
-                return new SdfResidencyWait(Kind: SdfResidencyWaitKind.Shapes, Owed: MeshPathBake.OwedGroups);
+                return SdfResidencyWait.ForShapes(owed: MeshPathBake.OwedGroups, geometry: MeshPathBake.GeometryOutcome, placement: m_tables.MeshReadiness.Outcome);
             }
 
             return new SdfResidencyWait(Kind: ((Waking is not null)

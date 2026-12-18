@@ -132,9 +132,9 @@ public sealed class HostWaitScreenLawTests {
 
         screen.Presented(surface: screen.Open(height: Height, openedAt: 5_000_000L, root: root, width: Width));
         _ = Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.Rendered), root: root, width: Width));
-        // A hold under the grace keeps the world's image: the root's held image, or nothing, which leaves it standing.
+        // Leave the last present standing. Even during the grace an incomplete new output could be blank.
         clock.Advance(seconds: 0.1);
-        Assert.Equal(expected: Image, actual: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: Image, completion: FrameCompletion.NotYetRenderable), root: root, width: Width)));
+        Assert.True(condition: screen.Choose(height: Height, produced: Frame(surface: OtherImage, completion: FrameCompletion.NotYetRenderable), root: root, width: Width).IsEmpty);
         clock.Advance(seconds: (HostWaitScreen.HeldGrace.TotalSeconds - 0.2));
         Assert.True(condition: Accept(screen, screen.Choose(height: Height, produced: Frame(surface: default, completion: FrameCompletion.NotYetRenderable), root: root, width: Width)).IsEmpty);
         Assert.False(condition: screen.IsShowing);

@@ -23,6 +23,11 @@ public sealed class WorldWaitWords {
         switch (wait.Kind) {
             case SdfResidencyWaitKind.Shaders:
                 return new HostWait(Activity: "Preparing shaders for this device", Done: wait.Built, Total: wait.Total, FirstStartWork: true);
+            case SdfResidencyWaitKind.ShapesUnavailable:
+                return new HostWait(Activity: "Some shapes could not be loaded");
+            case SdfResidencyWaitKind.Shapes when (wait.Owed == 0):
+                // The groups are baked. The draw still has to place and upload them.
+                return new HostWait(Activity: "Placing the world's shapes");
             case SdfResidencyWaitKind.Shapes:
                 m_shapesOwedPeak = Math.Max(val1: m_shapesOwedPeak, val2: wait.Owed);
 
@@ -74,12 +79,10 @@ public sealed class WorldBootNotice(WorldIterationClock iterations, OverlayToast
 
         var wait = waitingOn().Wait;
 
-        if (wait.Kind == SdfResidencyWaitKind.Content) { return; }
-
         var words = m_words.Of(wait: wait);
         var elapsed = ((int)Puck.Abstractions.ProcessClock.SecondsAt(timestamp: now));
 
         m_said = true;
-        toasts.Publish(isError: false, message: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{words.Activity}{((words.Total > 0) ? $": {words.Done} of {words.Total}" : string.Empty)} - {(elapsed / 60)}:{(elapsed % 60):00}{(words.FirstStartWork ? ". A first start on this device takes longer." : string.Empty)}"));
+        toasts.Publish(isError: (wait.Kind == SdfResidencyWaitKind.ShapesUnavailable), message: string.Create(provider: CultureInfo.InvariantCulture, handler: $"{words.Activity}{((words.Total > 0) ? $": {words.Done} of {words.Total}" : string.Empty)} - {(elapsed / 60)}:{(elapsed % 60):00}{(words.FirstStartWork ? ". A first start on this device takes longer." : string.Empty)}"));
     }
 }

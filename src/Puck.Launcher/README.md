@@ -49,7 +49,8 @@ render root produces its first frame, and the screen holds the display until the
 root's first image: a first start on a device has no earlier image to keep while
 its pipelines build and its shapes bake. It comes back whenever the root's image
 has lacked a current frame for a second. An incomplete frame can have a new
-image handle even while the scene is blank. Only a rendered frame ends the wait. It says
+image handle even while the scene is blank. The last present stands during the
+grace period. Only a rendered frame ends the wait. The screen says
 what the root waits for in a player's words (`IRenderRoot.DescribeWait`, a
 `HostWait`), fills its bar where the progress is known, sweeps it and counts the
 wait's clock so it never reads as hung, and says a refused root has stopped. It is
