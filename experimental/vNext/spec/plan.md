@@ -130,7 +130,9 @@ Blocks do not overlap, lie inside the arena, and each starts at a multiple of 64
 including its entries and padding (input.md §5) fits the world block. Every export fits the arena (`PLN08`).
 An instance's `read` offsets
 point at the seats, ports and exported fields it is bound to, in its interface's input order; its `write` offsets at
-the outbound event ports it emits into. The scheduler builds each instance's `TickEnv` (`spec/abi.md` §1) from these
+the outbound event ports it emits into. A sampled read points to the record (`port.offset + 40`), so the same tick
+can consume either a seat or a sampled record. Event reads and writes point to the start of the port state.
+The scheduler builds each instance's `TickEnv` (`spec/abi.md` §1) from these
 once per plan.
 
 ## 4. One tick, in order

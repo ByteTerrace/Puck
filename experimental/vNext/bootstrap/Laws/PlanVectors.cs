@@ -70,7 +70,7 @@ public static class Plans {
         int Off(string key) => wb.Locate(key).Offset;
         var blocks = new Block[] {
             new("_world", Seq<string>.Empty, wb.Hash, 0, (uint)wb.Size, Block.None, Block.None, Block.None, Seq<uint>.Empty, Seq<uint>.Empty),
-            new("shape", Seq<string>.Empty, Puck.Laws.Slice.Shape.Hash, 576, 32, 0, 0, Block.None, new uint[] { (uint)Off("port_visitor") }, new uint[] { (uint)Off("port_departures") }),
+            new("shape", Seq<string>.Empty, Puck.Laws.Slice.Shape.Hash, 576, 32, 0, 0, Block.None, new uint[] { (uint)Off("port_visitor/record") }, new uint[] { (uint)Off("port_departures") }),
         };
         var stick = Puck.Laws.Slice.StickLayout.Hash;
         var plan = Slice with {
