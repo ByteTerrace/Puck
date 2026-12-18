@@ -1,0 +1,99 @@
+// Byte strings the stub builds and reads: copies, comparisons, lengths, hex and decimal. No OS.
+module Bytes
+
+const digits: [u8; 16] = (48, 49, 50, 51, 52, 53, 54, 55, 56, 57, 97, 98, 99, 100, 101, 102)
+
+export fn copy(to: ptr, from: ptr, count: u64) {
+  for i in 0..count bound 4294967295 {
+    store(u8, to + i, load(u8, from + i))
+  }
+}
+
+export fn fill(to: ptr, value: u8, count: u64) {
+  for i in 0..count bound 4294967295 {
+    store(u8, to + i, value)
+  }
+}
+
+export fn equal(a: ptr, b: ptr, count: u64) -> bool {
+  for i in 0..count bound 4294967295 {
+    if load(u8, a + i) != load(u8, b + i) { return false }
+  }
+  return true
+}
+
+// The length of a zero-terminated string, at most limit.
+export fn length(text: ptr, limit: u64) -> u64 {
+  for i in 0..limit bound 4294967295 {
+    if load(u8, text + i) == 0 { return i }
+  }
+  return limit
+}
+
+// Appends a zero-terminated string (at most 65,536 bytes) at to + at; gives the new length (the terminator is written,
+// not counted).
+export fn append(to: ptr, at: u32, text: ptr) -> u64 {
+  let n = min(length(text, 65536), 65536)
+  copy(to + u64(at), text, n)
+  store(u8, to + u64(at) + n, 0)
+  return u64(at) + n
+}
+
+// Lowercase hex of count bytes, 2 * count characters and a zero.
+export fn hex(to: ptr, from: ptr, count: u32) {
+  for i in 0..count bound 4294967295 {
+    let b = load(u8, from + i)
+    store(u8, to + 2 * u64(i), digits[b >> 4])
+    store(u8, to + 2 * u64(i) + 1, digits[b & 15])
+  }
+  store(u8, to + 2 * u64(count), 0)
+}
+
+fn nibble(c: u8) -> u32 {
+  if c >= 48 and c <= 57 { return u32(c) - 48 }
+  if c >= 97 and c <= 102 { return u32(c) - 87 }
+  return 16
+}
+
+// count bytes from 2 * count lowercase hex characters; false at anything else.
+export fn unhex(to: ptr, from: ptr, count: u32) -> bool {
+  var good = true
+  for i in 0..count bound 4294967295 {
+    let high = nibble(load(u8, from + 2 * u64(i)))
+    let low = nibble(load(u8, from + 2 * u64(i) + 1))
+    good = good and high <= 15 and low <= 15
+    store(u8, to + u64(i), u8(((high & 15) << 4) | (low & 15)))
+  }
+  return good
+}
+
+// Writes value in decimal at to, with a zero; gives its length.
+export fn decimal(to: ptr, value: u64) -> u64 {
+  let scratch = stack(24)
+  var n: u64 = 0
+  var v = value
+  for i in 0..20 {
+    store(u8, scratch + i, u8(48 + v % 10))
+    v = v / 10
+    n = u64(i) + 1
+    if v == 0 { break }
+  }
+  for i in 0..n bound 20 {
+    store(u8, to + i, load(u8, scratch + wrap(n - 1 - i)))
+  }
+  store(u8, to + n, 0)
+  return n
+}
+
+// The decimal number in count characters at text, no sign or leading zero; 0xFFFFFFFFFFFFFFFF if it is none or too big.
+export fn number(text: ptr, count: u64) -> u64 {
+  if count == 0 or count > 19 { return 18446744073709551615 }
+  if count > 1 and load(u8, text) == 48 { return 18446744073709551615 }
+  var v: u64 = 0
+  for i in 0..count bound 19 {
+    let c = load(u8, text + i)
+    if c < 48 or c > 57 { return 18446744073709551615 }
+    v = sat(sat(v * 10) + u64(c - 48))
+  }
+  return v
+}

@@ -1,0 +1,135 @@
+// SHA-256 (FIPS 180-4 §6.2), streaming: begin, update, finish over a 112-byte context the caller owns
+// (the eight words, the byte count, the buffered bytes and their count), and hash for one buffer.
+module Sha256
+
+const k: [u32; 64] = (
+  0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+  0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+  0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+  0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+  0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+  0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+  0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+  0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2)
+const initial: [u32; 8] = (0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19)
+
+fn rotr(x: u32, n: u32) -> u32 {
+  let m = clamp(n, 1, 31)
+  return (x >> m) | wrap(x << (32 - m))
+}
+
+fn big(p: ptr) -> u32 {
+  return (u32(load(u8, p)) << 24) | (u32(load(u8, p + 1)) << 16) | (u32(load(u8, p + 2)) << 8) | u32(load(u8, p + 3))
+}
+
+// FIPS 180-4 §6.2.2: one 64-byte block into the eight words at state.
+export fn compress(state: ptr, block: ptr) {
+  let w = stack(256)
+  for i in 0..16 {
+    store(u32, w + u64(i) * 4, big(block + u64(i) * 4))
+  }
+  for i in 16..64 {
+    let a = load(u32, w + u64(i - 15) * 4)
+    let b = load(u32, w + u64(i - 2) * 4)
+    let s0 = rotr(a, 7) ^ rotr(a, 18) ^ (a >> 3)
+    let s1 = rotr(b, 17) ^ rotr(b, 19) ^ (b >> 10)
+    store(u32, w + u64(i) * 4, wrap(load(u32, w + u64(i - 16) * 4) + s0 + load(u32, w + u64(i - 7) * 4) + s1))
+  }
+  var a = load(u32, state)
+  var b = load(u32, state + 4)
+  var c = load(u32, state + 8)
+  var d = load(u32, state + 12)
+  var e = load(u32, state + 16)
+  var f = load(u32, state + 20)
+  var g = load(u32, state + 24)
+  var h = load(u32, state + 28)
+  for i in 0..64 {
+    let t1 = wrap(h + (rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)) + ((e & f) ^ (~e & g)) + k[i] + load(u32, w + u64(i) * 4))
+    let t2 = wrap((rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)) + ((a & b) ^ (a & c) ^ (b & c)))
+    h = g
+    g = f
+    f = e
+    e = wrap(d + t1)
+    d = c
+    c = b
+    b = a
+    a = wrap(t1 + t2)
+  }
+  store(u32, state, wrap(load(u32, state) + a))
+  store(u32, state + 4, wrap(load(u32, state + 4) + b))
+  store(u32, state + 8, wrap(load(u32, state + 8) + c))
+  store(u32, state + 12, wrap(load(u32, state + 12) + d))
+  store(u32, state + 16, wrap(load(u32, state + 16) + e))
+  store(u32, state + 20, wrap(load(u32, state + 20) + f))
+  store(u32, state + 24, wrap(load(u32, state + 24) + g))
+  store(u32, state + 28, wrap(load(u32, state + 28) + h))
+}
+
+export fn begin(context: ptr) {
+  for i in 0..8 {
+    store(u32, context + u64(i) * 4, initial[i])
+  }
+  store(u64, context + 32, 0)
+  store(u32, context + 40, 0)
+}
+
+// Adds count bytes at data: the buffered bytes topped up to a block, whole blocks straight from data, the rest buffered.
+// One call takes at most (2^32 - 1) whole blocks (256 GiB); callers stream larger inputs in parts. The context's byte
+// count is kept modulo 2^64, as FIPS 180-4 allows (messages under 2^64 bits).
+export fn update(context: ptr, data: ptr, count: u64) {
+  store(u64, context + 32, wrap(load(u64, context + 32) + count))
+  let used = u64(load(u32, context + 40) & 63)
+  let take = if used == 0 then 0 else min(64 - used, count)
+  for i in 0..64 {
+    if u64(i) >= take { break }
+    store(u8, context + 48 + used + u64(i), load(u8, data + u64(i)))
+  }
+  if used > 0 {
+    if used + take < 64 {
+      store(u32, context + 40, u32(used + take))
+      return
+    }
+    compress(context, context + 48)
+  }
+  let rest = wrap(count - take)
+  let blocks = rest / 64
+  for b in 0..blocks bound 4294967295 {
+    compress(context, data + take + b * 64)
+  }
+  let tail = rest % 64
+  let from = data + take + blocks * 64
+  for i in 0..64 {
+    if u64(i) >= tail { break }
+    store(u8, context + 48 + u64(i), load(u8, from + u64(i)))
+  }
+  store(u32, context + 40, u32(tail))
+}
+
+// FIPS 180-4 §5.1.1's padding, then the eight words big-endian into the 32 bytes at out.
+export fn finish(context: ptr, out: ptr) {
+  let bits = wrap(load(u64, context + 32) * 8)
+  let pad = stack(64)
+  store(u8, pad, 0x80)
+  let used = u64(load(u32, context + 40) & 63)
+  let zeros = if used < 56 then 55 - used else 119 - used
+  update(context, pad, zeros + 1)
+  let length = stack(8)
+  for i in 0..8 {
+    store(u8, length + u64(i), u8((bits >> (56 - u64(i) * 8)) & 255))
+  }
+  update(context, length, 8)
+  for i in 0..8 {
+    let word = load(u32, context + u64(i) * 4)
+    store(u8, out + u64(i) * 4, u8(word >> 24))
+    store(u8, out + u64(i) * 4 + 1, u8((word >> 16) & 255))
+    store(u8, out + u64(i) * 4 + 2, u8((word >> 8) & 255))
+    store(u8, out + u64(i) * 4 + 3, u8(word & 255))
+  }
+}
+
+export fn hash(data: ptr, count: u64, out: ptr) {
+  let context = stack(112)
+  begin(context)
+  update(context, data, count)
+  finish(context, out)
+}

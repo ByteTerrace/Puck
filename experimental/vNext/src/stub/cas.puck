@@ -1,0 +1,212 @@
+// The stub's local store (spec/channel.md §4, spec/abi.md §5 object, fetch, store), laid out as bootstrap/Channel's Store:
+// objects under <root>/objects/<hex name>, nothing else ever there. A writer streams into <root>/tmp/<random> while it hashes,
+// keeps the bytes only if they hash to the name, makes them durable, then renames them into place, so a reader never sees
+// a partial or wrong object and an interrupted write leaves none. Named records (the install record) are written the same
+// way and renamed over their old file. Paths are ASCII with '/', which both platforms take.
+module Cas
+import Os
+import Bytes
+import Sha256
+
+// A writer is 1,024 bytes the caller owns: at 0 the file (u64), at 8 the count written (u64), at 16 the SHA-256 context
+// (112 bytes), at 128 the temporary file's path.
+
+fn object_path(root: ptr, name: ptr, out: ptr) {
+  let n = Bytes.append(out, 0, root)
+  let m = Bytes.append(out, u32(min(n, 512)), "/objects/")
+  Bytes.hex(out + min(m, 600), name, 32)
+}
+
+fn ensure(root: ptr) -> bool {
+  let path = stack(1024)
+  let n = Bytes.append(path, 0, root)
+  if not Os.make_dir(path) { return false }
+  Bytes.append(path, u32(min(n, 512)), "/objects")
+  if not Os.make_dir(path) { return false }
+  Bytes.append(path, u32(min(n, 512)), "/tmp")
+  return Os.make_dir(path)
+}
+
+// Whether the store holds the object named by the 32 bytes at name.
+export fn has(root: ptr, name: ptr) -> bool {
+  let path = stack(1024)
+  object_path(root, name, path)
+  let file = Os.open_read(path)
+  if file == 0 { return false }
+  Os.close(file)
+  return true
+}
+
+// Reads the object whole into fresh read-write pages and checks its SHA-256 against its name (PKM20's check): 0 with the
+// pages' address at view and the length at count, 1 absent, 2 the bytes do not hash to the name, 3 the OS refused.
+export fn open_object(root: ptr, name: ptr, view: ptr, count: ptr) -> u32 {
+  let path = stack(1024)
+  object_path(root, name, path)
+  let file = Os.open_read(path)
+  if file == 0 { return 1 }
+  let size = Os.file_size(file)
+  if size > 0x100000000 {
+    Os.close(file)
+    return 3
+  }
+  let pages = Os.reserve(max(size, 1))
+  if u64(pages) == 0 {
+    Os.close(file)
+    return 3
+  }
+  var at: u64 = 0
+  while at < size bound 4294967295 {
+    let got = Os.read(file, pages + at, wrap(size - at))
+    if got == 0 or got == 18446744073709551615 { break }
+    at = wrap(at + got)
+  }
+  Os.close(file)
+  let digest = stack(32)
+  Sha256.hash(pages, at, digest)
+  if at != size or not Bytes.equal(digest, name, 32) {
+    Os.release(pages)
+    return 2
+  }
+  store(ptr, view, pages)
+  store(u64, count, size)
+  return 0
+}
+
+// Ends a view open_object gave.
+export fn drop(view: ptr) { Os.release(view) }
+
+// Starts a writer in the 1,024 bytes at writer: a fresh temporary file under <root>/tmp.
+export fn begin(root: ptr, writer: ptr) -> bool {
+  if not ensure(root) { return false }
+  let random = stack(16)
+  if not Os.random(random, 16) { return false }
+  let path = writer + 128
+  let n = Bytes.append(path, 0, root)
+  let m = Bytes.append(path, u32(min(n, 512)), "/tmp/")
+  Bytes.hex(path + min(m, 700), random, 16)
+  let file = Os.open_new(path)
+  if file == 0 { return false }
+  store(u64, writer, file)
+  store(u64, writer + 8, 0)
+  Sha256.begin(writer + 16)
+  return true
+}
+
+// Appends count bytes, hashing them as they go.
+export fn part(writer: ptr, bytes: ptr, count: u64) -> bool {
+  Sha256.update(writer + 16, bytes, count)
+  store(u64, writer + 8, wrap(load(u64, writer + 8) + count))
+  return Os.write(load(u64, writer), bytes, count)
+}
+
+// Ends a writer under the bytes' own SHA-256, which goes to name: finish's codes.
+export fn keep(writer: ptr, root: ptr, name: ptr) -> u32 {
+  Sha256.finish(writer + 16, name)
+  return install(writer, root, name, name)
+}
+
+// Ends a writer: 0 when the bytes hash to name and are now the object (or it was there already), 2 when they hash to
+// another name (nothing is kept), 3 when the OS refused. The temporary file is gone either way.
+export fn finish(writer: ptr, root: ptr, name: ptr) -> u32 {
+  let digest = stack(32)
+  Sha256.finish(writer + 16, digest)
+  return install(writer, root, digest, name)
+}
+
+fn install(writer: ptr, root: ptr, digest: ptr, name: ptr) -> u32 {
+  let file = load(u64, writer)
+  let durable = Os.sync(file)
+  Os.close(file)
+  let temporary = writer + 128
+  if not Bytes.equal(digest, name, 32) {
+    Os.remove(temporary)
+    return 2
+  }
+  if not durable {
+    Os.remove(temporary)
+    return 3
+  }
+  let path = stack(1024)
+  object_path(root, name, path)
+  if not Os.rename(temporary, path, false) {
+    Os.remove(temporary)
+    if has(root, name) { return 0 }
+    return 3
+  }
+  let objects = stack(1024)
+  let n = Bytes.append(objects, 0, root)
+  Bytes.append(objects, u32(min(n, 512)), "/objects")
+  if not Os.sync_dir(objects) { return 3 }
+  return 0
+}
+
+// Abandons a writer: its temporary file is removed.
+export fn abandon(writer: ptr) {
+  Os.close(load(u64, writer))
+  Os.remove(writer + 128)
+}
+
+// Stores count bytes at bytes under name, if they hash to it (finish's codes).
+export fn put(root: ptr, name: ptr, bytes: ptr, count: u64) -> u32 {
+  let writer = stack(1024)
+  if not begin(root, writer) { return 3 }
+  if not part(writer, bytes, count) {
+    abandon(writer)
+    return 3
+  }
+  return finish(writer, root, name)
+}
+
+// Replaces the named record <root>/<record> with count bytes: a temporary file, synced, renamed over it, the directory
+// synced (spec/release.md §4).
+export fn write_record(root: ptr, record: ptr, bytes: ptr, count: u64) -> bool {
+  if not ensure(root) { return false }
+  let random = stack(16)
+  if not Os.random(random, 16) { return false }
+  let temporary = stack(1024)
+  let n = Bytes.append(temporary, 0, root)
+  let m = Bytes.append(temporary, u32(min(n, 512)), "/tmp/")
+  Bytes.hex(temporary + min(m, 700), random, 16)
+  let file = Os.open_new(temporary)
+  if file == 0 { return false }
+  let written = Os.write(file, bytes, count) and Os.sync(file)
+  Os.close(file)
+  if not written {
+    Os.remove(temporary)
+    return false
+  }
+  let path = stack(1024)
+  let p = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(p, 512)), "/")
+  Bytes.append(path, u32(min(p, 512) + 1), record)
+  if not Os.rename(temporary, path, true) {
+    Os.remove(temporary)
+    return false
+  }
+  return Os.sync_dir(root)
+}
+
+// Reads the named record <root>/<record> into buffer (capacity bytes); gives its length, or 0xFFFFFFFFFFFFFFFF if it is
+// missing or larger.
+export fn read_record(root: ptr, record: ptr, buffer: ptr, capacity: u64) -> u64 {
+  let path = stack(1024)
+  let p = Bytes.append(path, 0, root)
+  Bytes.append(path, u32(min(p, 512)), "/")
+  Bytes.append(path, u32(min(p, 512) + 1), record)
+  let file = Os.open_read(path)
+  if file == 0 { return 18446744073709551615 }
+  let size = Os.file_size(file)
+  if size > capacity {
+    Os.close(file)
+    return 18446744073709551615
+  }
+  var at: u64 = 0
+  while at < size bound 4294967295 {
+    let got = Os.read(file, buffer + at, wrap(size - at))
+    if got == 0 or got == 18446744073709551615 { break }
+    at = wrap(at + got)
+  }
+  Os.close(file)
+  if at != size { return 18446744073709551615 }
+  return size
+}

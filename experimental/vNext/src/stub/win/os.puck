@@ -1,0 +1,250 @@
+// The stub's operating system on Windows: the console, files, memory, unwind tables, sockets, time and randomness,
+// through kernel32, ws2_32 and bcrypt (Win64). Its exports are the same as stub/linux/os.puck's, so one stub links for
+// either platform with one of the two. Handles and sockets are u64; 0 is "none".
+module Os
+
+cell network
+
+foreign win64 "kernel32.dll" {
+  fn GetStdHandle(which: u32) -> ptr
+  fn WriteFile(file: ptr, bytes: ptr, count: u32, written: ptr, overlapped: ptr) -> i32
+  fn ReadFile(file: ptr, bytes: ptr, count: u32, read: ptr, overlapped: ptr) -> i32
+  fn CreateFileA(path: ptr, access: u32, share: u32, security: ptr, disposition: u32, flags: u32, template: ptr) -> ptr
+  fn CloseHandle(handle: ptr) -> i32
+  fn FlushFileBuffers(handle: ptr) -> i32
+  fn GetFileSizeEx(handle: ptr, size: ptr) -> i32
+  fn MoveFileExA(from: ptr, to: ptr, flags: u32) -> i32
+  fn DeleteFileA(path: ptr) -> i32
+  fn CreateDirectoryA(path: ptr, security: ptr) -> i32
+  fn GetLastError() -> u32
+  fn VirtualAlloc(address: ptr, size: u64, kind: u32, protect: u32) -> ptr
+  fn VirtualProtect(address: ptr, size: u64, protect: u32, previous: ptr) -> i32
+  fn VirtualFree(address: ptr, size: u64, kind: u32) -> i32
+  fn FlushInstructionCache(process: ptr, address: ptr, size: u64) -> i32
+  fn GetCurrentProcess() -> ptr
+  fn RtlAddFunctionTable(rows: ptr, count: u32, base: u64) -> u32
+  fn QueryPerformanceCounter(count: ptr) -> i32
+  fn QueryPerformanceFrequency(frequency: ptr) -> i32
+  fn GetCommandLineA() -> ptr
+  fn Sleep(milliseconds: u32)
+  fn LoadLibraryA(name: ptr) -> ptr
+  fn GetProcAddress(library: ptr, name: ptr) -> ptr
+}
+foreign win64 "bcrypt.dll" {
+  fn BCryptGenRandom(algorithm: ptr, bytes: ptr, count: u32, flags: u32) -> i32
+}
+foreign win64 "ws2_32.dll" {
+  fn WSAStartup(version: u32, data: ptr) -> i32
+  fn socket(family: i32, kind: i32, protocol: i32) -> u64
+  fn connect(s: u64, address: ptr, length: i32) -> i32
+  fn send(s: u64, bytes: ptr, count: i32, flags: i32) -> i32
+  fn recv(s: u64, bytes: ptr, count: i32, flags: i32) -> i32
+  fn closesocket(s: u64) -> i32
+}
+
+export fn platform() -> u32 { return 1 }
+
+// The platform's C convention (spec/abi.md §2): 1 sysv, 2 win64. The Windows stub's is win64.
+export fn convention() -> u32 { return 2 }
+
+// Writes count bytes to standard output; false if the OS refused.
+export fn out(bytes: ptr, count: u64) -> bool {
+  let written = stack(8)
+  let console = GetStdHandle(4294967285)
+  var at: u64 = 0
+  while at < count bound 4294967295 {
+    let part = min(wrap(count - at), 1048576)
+    if WriteFile(console, bytes + at, u32(part), written, null) == 0 { return false }
+    let done = u64(load(u32, written))
+    if done == 0 { return false }
+    at = wrap(at + done)
+  }
+  return true
+}
+
+fn handle(h: ptr) -> u64 {
+  let v = u64(h)
+  if v == 18446744073709551615 { return 0 }
+  return v
+}
+
+// Opens an existing file for reading (shared with readers and with a rename or delete of it).
+export fn open_read(path: ptr) -> u64 {
+  return handle(CreateFileA(path, 0x80000000, 7, null, 3, 0x80, null))
+}
+
+// Creates a file that must not exist yet, for writing.
+export fn open_new(path: ptr) -> u64 {
+  return handle(CreateFileA(path, 0x40000000, 0, null, 1, 0x80, null))
+}
+
+// Opens or creates a directory handle; Windows makes a rename durable with MOVEFILE_WRITE_THROUGH, so this is unused.
+export fn file_size(file: u64) -> u64 {
+  let size = stack(8)
+  if GetFileSizeEx(ptr(file), size) == 0 { return 18446744073709551615 }
+  return load(u64, size)
+}
+
+// Reads up to count bytes; gives how many (0 at the end), or 0xFFFFFFFFFFFFFFFF if the OS refused.
+export fn read(file: u64, buffer: ptr, count: u64) -> u64 {
+  let got = stack(8)
+  let part = min(count, 1048576)
+  if ReadFile(ptr(file), buffer, u32(part), got, null) == 0 { return 18446744073709551615 }
+  return u64(load(u32, got))
+}
+
+export fn write(file: u64, bytes: ptr, count: u64) -> bool {
+  let written = stack(8)
+  var at: u64 = 0
+  while at < count bound 4294967295 {
+    let part = min(wrap(count - at), 1048576)
+    if WriteFile(ptr(file), bytes + at, u32(part), written, null) == 0 { return false }
+    let done = u64(load(u32, written))
+    if done == 0 { return false }
+    at = wrap(at + done)
+  }
+  return true
+}
+
+// Makes what was written durable before it is renamed into place (FlushFileBuffers).
+export fn sync(file: u64) -> bool { return FlushFileBuffers(ptr(file)) != 0 }
+
+export fn close(file: u64) { CloseHandle(ptr(file)) }
+
+// Renames from to to: replacing an existing to, or refusing to, and written through, so the rename itself is
+// durable when this returns (MOVEFILE_WRITE_THROUGH).
+export fn rename(from: ptr, to: ptr, replace: bool) -> bool {
+  let flags: u32 = if replace then 9 else 8
+  return MoveFileExA(from, to, flags) != 0
+}
+
+// After a rename the directory is durable already on Windows (see rename); Linux syncs it.
+export fn sync_dir(path: ptr) -> bool { return true }
+
+export fn remove(path: ptr) -> bool { return DeleteFileA(path) != 0 }
+
+// Creates a directory; true if it exists afterwards.
+export fn make_dir(path: ptr) -> bool {
+  if CreateDirectoryA(path, null) != 0 { return true }
+  return GetLastError() == 183
+}
+
+// Zeroed, committed, read-write pages.
+export fn reserve(bytes: u64) -> ptr { return VirtualAlloc(null, bytes, 0x3000, 4) }
+
+// Makes pages read and execute (executable) or read only; no page is ever writable and executable.
+export fn protect(at: ptr, bytes: u64, executable: bool) -> bool {
+  let previous = stack(8)
+  let protection: u32 = if executable then 0x20 else 2
+  if VirtualProtect(at, bytes, protection, previous) == 0 { return false }
+  if executable and FlushInstructionCache(GetCurrentProcess(), at, bytes) == 0 { return false }
+  return true
+}
+
+export fn release(at: ptr) { VirtualFree(at, 0, 0x8000) }
+
+// Registers count RUNTIME_FUNCTION rows for code at base, so unwinders walk through it.
+export fn add_unwind(rows: ptr, count: u32, base: ptr) -> bool {
+  if count == 0 { return true }
+  return RtlAddFunctionTable(rows, count, u64(base)) & 255 != 0
+}
+
+// Connects to an IPv4 address (four bytes, most significant first) and port; gives the socket, or 0.
+export fn connect_tcp(ipv4: u32, port: u32) -> u64 {
+  if load(u32, address(network)) == 0 {
+    let data = stack(512)
+    if WSAStartup(0x0202, data) != 0 { return 0 }
+    store(u32, address(network), 1)
+  }
+  let s = socket(2, 1, 6)
+  if s == 18446744073709551615 { return 0 }
+  let to = stack(16)
+  store(u16, to, 2)
+  store(u8, to + 2, u8((port >> 8) & 255))
+  store(u8, to + 3, u8(port & 255))
+  store(u8, to + 4, u8(ipv4 >> 24))
+  store(u8, to + 5, u8((ipv4 >> 16) & 255))
+  store(u8, to + 6, u8((ipv4 >> 8) & 255))
+  store(u8, to + 7, u8(ipv4 & 255))
+  if connect(s, to, 16) != 0 {
+    closesocket(s)
+    return 0
+  }
+  return s
+}
+
+export fn send_all(s: u64, bytes: ptr, count: u64) -> bool {
+  var at: u64 = 0
+  while at < count bound 4294967295 {
+    let part = min(wrap(count - at), 1048576)
+    let done = send(s, bytes + at, i32(part), 0)
+    if done <= 0 { return false }
+    at = wrap(at + u64(done))
+  }
+  return true
+}
+
+// Receives up to count bytes; gives how many, 0 when the peer closed or on failure.
+export fn receive(s: u64, buffer: ptr, count: u64) -> u64 {
+  let part = min(count, 1048576)
+  let got = recv(s, buffer, i32(part), 0)
+  if got <= 0 { return 0 }
+  return u64(got)
+}
+
+export fn close_socket(s: u64) { closesocket(s) }
+
+// Monotonic nanoseconds (QueryPerformanceCounter), for timing only, never simulation.
+export fn now_ns() -> u64 {
+  let count = stack(8)
+  let frequency = stack(8)
+  QueryPerformanceCounter(count)
+  QueryPerformanceFrequency(frequency)
+  let f = max(load(u64, frequency), 1)
+  let c = load(u64, count)
+  return wrap((c / f) * 1000000000 + ((c % f) * 1000000000) / f)
+}
+
+export fn random(buffer: ptr, count: u32) -> bool { return BCryptGenRandom(null, buffer, count, 2) == 0 }
+
+export fn sleep_ms(milliseconds: u32) { Sleep(milliseconds) }
+
+// The address of symbol in library (LoadLibraryA, GetProcAddress), or null.
+export fn symbol(library: ptr, name: ptr) -> ptr {
+  let module_handle = LoadLibraryA(library)
+  if u64(module_handle) == 0 { return null }
+  return GetProcAddress(module_handle, name)
+}
+
+// The index-th argument of the command line (0 is the program), copied with a zero into buffer of capacity bytes;
+// gives its length, or 0xFFFFFFFFFFFFFFFF if there is none. Arguments are split at spaces; double quotes group.
+export fn argument(start: ptr, index: u32, buffer: ptr, capacity: u64) -> u64 {
+  let line = GetCommandLineA()
+  var at: u64 = 0
+  var which: u32 = 0
+  while which <= index bound 1024 {
+    while load(u8, line + at) == 32 bound 65536 { at = wrap(at + 1) }
+    if load(u8, line + at) == 0 { return 18446744073709551615 }
+    var n: u64 = 0
+    var quoted = false
+    while load(u8, line + at) != 0 bound 65536 {
+      let c = load(u8, line + at)
+      if c == 34 {
+        quoted = not quoted
+      } else {
+        if c == 32 and not quoted { break }
+        if which == index and wrap(n + 1) < capacity {
+          store(u8, buffer + n, c)
+          n = wrap(n + 1)
+        }
+      }
+      at = wrap(at + 1)
+    }
+    if which == index {
+      store(u8, buffer + n, 0)
+      return n
+    }
+    which = wrap(which + 1)
+  }
+  return 18446744073709551615
+}
