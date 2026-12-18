@@ -213,11 +213,11 @@ public static class AgentsCommand {
         CliOptions.Exclusive(command, briefOption, promptOption);
         command.Detail(detail: """
             Use: puck agents send <id> (--brief <file> | --prompt <text>) [--timeout-minutes <minutes>] [--wait] [--json]
-            The CLI continues the session the run's turns have used (codex exec resume, agy --conversation,
-            claude --resume). Send settles a queued relay before resuming. A leg can resume only when
-            the whole relay is idle. Prints a receipt, or with --wait the full status.
+            During a turn, queue for live Claude or Codex delivery or for the next Antigravity turn.
+            After stop, resume the session and restore its queued plan. --goal and --constraints replace
+            the chain's instructions. Prints a receipt, or with --wait the full status.
             Exit codes: 0 sent (with --wait: the turn succeeded); 1 with --wait, the turn ended without
-            succeeding; 2 refused (no such run, missing worktree, busy relay, running turn, or no session to continue).
+            succeeding; 2 refused (no such run, missing worktree, busy relay or no session to continue).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "send", act: async (result, runs, cancellationToken) => {
             if (ReadPrompt(brief: result.GetValue(option: briefOption), prompt: result.GetValue(option: promptOption), why: out var why) is not { } prompt) {
@@ -306,7 +306,7 @@ public static class AgentsCommand {
         command.Detail(detail: $"""
             Use: puck agents wait <id> [--relay] [--seconds <n>] [--json]
             --relay waits silently across hand-offs and returns the chain and reason. Repeat with any leg id.
-            Exit codes for --relay: 0 succeeded, converged or max-legs, 1 needs attention, 2 no such relay, {StillRunning} pending.
+            Exit codes for --relay: 0 succeeded, 1 failed, 2 no such relay, {StillRunning} pending, 4 converged, 5 max-legs, 6 stopped, 7 checks-failed.
             A single turn wait prints a progress line on standard error every 30 seconds.
             Exit codes: 0 the turn succeeded; 1 it ended without succeeding (failed, exhausted, stopped, timed-out or
             lost); {StillRunning} it still runs when --seconds ran out; 2 refused (no such run).
@@ -387,17 +387,14 @@ public static class AgentsCommand {
                    [--brief <file> | --prompt <note>] [--timeout-minutes <minutes>] [--then <cli[:model[:effort]]>]...
                    [--cycle --max-legs <n>] [--wait] [--json] [-- <cli arguments>...]
             A relay passes the work itself, not a review of it: the next leg starts in the same worktree, on the
-            same branch, from a baton built from the run store (the relay's goal, which is its first leg's first
-            prompt; the previous leg's hand-off; the commits so far; and the note given here). It fixes what it
-            judges wrong and carries the work on. A leg that changes nothing ends the relay: its status reports
-            relay.converged. Asked while the run's turn is running, the relay waits for that turn to end (its
+            same branch, with the current goal, constraints, checkout guidance, previous hand-off, commits and note.
+            A successful leg can declare convergence with evidence at HEAD for every obligation. Asked while the run's turn is running, the relay waits for that turn to end (its
             supervisor starts the next leg), so two agents never work in the worktree at once; asked after,
             the next leg starts at once regardless of the outcome. A run takes one successor. A held request
             can be replaced. A failed, timed-out, stopped or lost turn holds a queued relay even if it
             committed, as does a next leg refused before it starts (not-started). An exhausted turn (the
             provider refused the account) passes unfinished work to a different CLI and holds for the same CLI.
-            Each --then follows a successful leg only if it committed. A zero count holds the plan as converged,
-            an unavailable count as unknown-commits. --cycle repeats the legs up to --max-legs. Every plan leg
+            A failed fast gate gives the session three attempts in all, then holds as checks-failed. --cycle repeats the legs up to --max-legs. Every plan leg
             gets the note and timeout. Arguments after -- reach the next leg only. The baton tells each leg
             its run's name and what its CLI's environment needs. Prints the source run's receipt, naming the
             next leg and whether it waits, or with --wait that leg's full status.
@@ -482,7 +479,7 @@ public static class AgentsCommand {
             A turn's end keeps its range while the worktree and branch exist, so removing them erases nothing.
             Stats estimate a lost turn's end from its last heartbeat or, without one, its launch.
             Group totals exclude overlapping runs. The count of lines changed after a run excludes pairs where
-            either run shared its worktree. A converged leg is a relay leg that succeeded without a commit.
+            either run shared its worktree. A converged leg explicitly reported current evidence for every obligation.
             Exit codes: 0 printed; 2 refused (not in a git repository, or no run has the --before id).
             """);
         command.SetAction(action: WithRuns(checkout: checkout, clock: clock, verb: "stats", act: async (result, runs, cancellationToken) => {

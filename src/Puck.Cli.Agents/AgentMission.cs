@@ -5,7 +5,7 @@ using Puck.Confinement;
 namespace Puck.Cli.Agents;
 
 /// <summary>The objective and current constraints are shared by a chain. Guidance comes from the checkout at delivery.</summary>
-internal sealed record AgentMission(string Goal, string? Constraints, IReadOnlyList<string> Obligations) {
+internal sealed record AgentMission(string Goal, IReadOnlyList<string> Obligations, string? Constraints = null) {
     private const string FileName = "mission.json";
 
     internal static AgentMission Read(AgentRunStore store, AgentRunRecord run) {

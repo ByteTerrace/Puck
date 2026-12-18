@@ -592,13 +592,13 @@ The session owns no agent runs. Closing it leaves them running.
 | Tool | Arguments | Result |
 |---|---|---|
 | `puck_agents` | Optional `clis` array of CLI names (`claude`, `codex`, `agy`, omitted or empty probes all three), `models` (list each CLI's models) and `before` (a run id). | The probe gives `machine` (with `gpuMemoryUsedGb` null if above `gpuMemoryGb`), `clis` (including each CLI's resolved repository `default`) and `runs`. The latter gives the `store`, every `running` run, the eight newest of the rest in `recent`, how many are `older`, and the id to pass as `before` for them. With `before` only `runs` returns, omitting `running`. Each run is a brief. `clis` does not filter the runs. |
-| `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (see below). | A receipt as soon as the supervisor starts. Keep the `id` for later calls. |
+| `puck_agent_start` | Required **cli** (`claude`, `codex` or `agy`) and `prompt`. Optional `worktree` (absolute or relative to the adapter checkout, which is the default) or `newWorktree` (create and set up a branch and worktree of this name under the main checkout's `.claude/worktrees`). Only `newWorktree` accepts `base` (default `HEAD`). Optional `constraints`, `obligations` (stable evidence ids), `model`, `effort`, `name` (run id), `timeoutMinutes` and `args` (see below). | A receipt as soon as the supervisor starts. Keep the `id` for later calls. |
 | `puck_agent_relay` | Required `id` and **cli**. Optional `model`, `effort`, `name` (next run id), `note`, `timeoutMinutes` and `args`. Optional plan: `then` (array of `cli[:model[:effort]]` legs after the next one), `cycle` (repeat the plan; requires `maxLegs`) and `maxLegs` (2 or more, the first leg included). | The source run's receipt, whose `relay` names the next leg. The next run takes over the same worktree and branch. |
 | `puck_agent_status` | Required `id`. | Full status of the latest turn. |
 | `puck_agent_stats` | Optional `runs` (answer a page of the runs instead of the totals) and, with it, `before` (a run id: the page older than it). | Totals by CLI, model and effort in `groups`; or ten runs, newest first, in `runs`, with how many are `older` and the id to pass as `before`. `tokens` gives fresh input, cache writes, cache reads and output (reasoning included) apart, null for a class the CLI does not report; a group sums the runs that report each class and counts in `unreportedUsageRuns` those that reported none. A turn's end keeps its commit range's figures, so removing the worktree or branch afterwards erases nothing. Read-only. |
 | `puck_agent_wait` | Required `id`. Optional `waitMs` (0–3600000; default the call's [window](#waiting-for-an-operation)). | A receipt the moment the turn ends, with the agent's whole last `message` and any `error`, or without them when the wait ends first. If `state` is `running`, wait again with the same id. |
 | `puck_wait` | `relay` set to any leg id, optional `waitMs`. | Follows the entire relay. A completed wait returns the [CLI answer](../../docs/reference/cli.md#puck-agents-waitwait-for-a-turn-or-a-relay) in `relay`, including `legs`, `reason`, `state`, `next` and `exitCode`. A pending wait is an operation. Repeating the leg id joins this session's outstanding wait. Cancelling that operation leaves the relay alone. |
-| `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`. | A receipt. Continues the same session after the turn ends. Requires the worktree to exist. Settles any queued hand-off first and refuses to resume while the relay is busy. |
+| `puck_agent_send` | Required `id` and `prompt`. Optional `timeoutMinutes`, `goal` and `constraints`. | A receipt. Queues a live correction for Claude or Codex, or a follow-up for Antigravity. After stop, continues the session and restores the plan. Requires the worktree to exist. Settles any queued hand-off first and refuses to resume while the relay is busy. |
 | `puck_agent_stop` | Required `id`. | A receipt. Records `stopped`, ends the process tree and holds a queued relay. The supervisor also checks for a stop every five seconds. Send and relay can refuse until the processes exit. Completed turns, worktrees and logs are kept. |
 
 Turns have no time limit by default. An explicit `timeoutMinutes` includes
@@ -657,22 +657,21 @@ leg, the previous leg's message and state, commits so far and the optional note,
 with its own run id and what its CLI's environment needs.
 After an uncertain outcome, check `puck_agent_status` on the source id.
 
-A plan advances automatically after each successful leg that made a commit,
+A plan advances automatically after each successful leg unless it declares convergence with current evidence,
 as [`puck agents relay`](../../docs/reference/cli.md#puck-agents-relayhand-the-work-to-a-new-run)
 describes. Every plan leg gets the note and `timeoutMinutes`. `args` reach only
 the next leg. An unknown CLI in `then` is refused.
 
 `relayOf` names the predecessor or is null. Full status for a relay includes
 `relay.legs` in order with id, CLI, state and commit count, and `relay.next`
-with the pending id, CLI, `waiting: true`, `onlyIfChanged` and the plan's
+with the pending id, CLI, `waiting: true` and the plan's
 remaining `then`, `cycle` and `maxLegs`, or null. Follow any leg with
 `puck_wait` and its `relay` argument. `relay.held` says why a relay stopped: `converged`,
-`failed`, `timed-out`, `exhausted`, `stopped`, `lost`, `unknown-commits`
-when Git cannot establish the count, `max-legs`, or `not-started`. The count ends at the
+`failed`, `timed-out`, `exhausted`, `stopped`, `lost`, `checks-failed`, `max-legs`, or `not-started`. The count ends at the
 leg's recorded `endCommit` when available. Stats and plans count first-parent
 commits excluding merges and fast-forwards identified by the worktree reflog.
 `relay.converged` requires multiple legs, no pending successor and a final leg
-that succeeded with zero commits. Check `uncommittedFiles` separately.
+that declared convergence with current evidence for each obligation. A dirty hand-off or failed fast gate gets up to three attempts before `checks-failed`.
 
 The supervisor's 30-second heartbeat keeps a running turn visible for up to
 90 seconds after each beat even if the reader cannot see the process.
@@ -681,7 +680,7 @@ sandbox even if summary publication fails.
 For a lost turn, stats use the last heartbeat or, without one, the launch
 as the estimated end for timing, overlap and succession.
 After an end event the CLI has 60 seconds to exit before the supervisor ends
-its tree and evaluates the event. On Windows the turn job allows explicit
+its tree. A killed CLI fails. On Windows the turn job prevents explicit
 breakaway, so a nested supervisor can outlive it when enclosing jobs permit.
 CLI turn waits print progress to standard error every 30 seconds. The relay
 wait is silent until it answers. MCP waits use

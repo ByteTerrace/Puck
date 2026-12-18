@@ -39,10 +39,10 @@ status.
 
 | Part | What it carries | What makes it useful |
 |---|---|---|
-| Goal | The first leg's first prompt, unchanged across legs | The observable outcome, scope, constraints and checks that distinguish done from unfinished. A brief that names the failing case and the result expected gives every leg the same stopping point. |
+| Goal | Current goal and constraints, corrected with `send --goal` or `send --constraints` | The observable outcome, scope, constraints and checks that distinguish done from unfinished. A brief that names the failing case and the result expected gives every leg the same stopping point. |
 | Hand-off | The previous leg's latest message, run id, CLI and state | What changed and why, evidence for decisions, commands run and their results, what remains open or unverified, and any local edits the commits miss. This is where the reason for a surprising choice survives. |
 | Commits | Subjects and short hashes from the first leg's starting commit to `HEAD`, oldest first | A map into the actual changes. `git show <hash>` gives the detail behind a decision. The range spans the relay even when the hand-off covers only one leg. |
-| Environment | For Codex and Antigravity, what the CLI's sandbox needs to take work over | The commands that must run outside the sandbox or in the foreground, and the Operator tools that reach other runs. |
+| Environment | Each CLI's environment hint and the checkout's `.agents/working-terms.md` | The commands that must run outside the sandbox or in the foreground, and the Operator tools that reach other runs. |
 | Note | Optional text given to `relay` | A new observation, a narrowed question or a constraint for the next leg and every leg of its plan. A later `send` leaves the goal unchanged. |
 
 For example, a goal of “make waits scriptable” leaves room for conflicting
@@ -71,8 +71,7 @@ unavailable to the relay's `--print` turns. In Codex and Antigravity, use
 `puck_wait` with `relay` set to the id for a wait that outlives the call.
 If any client gets `pending`, run `puck mcp wait "<record>"` once with the
 returned path or resume by `operationId`. The answer gives the chain and
-reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
-2 means no relay, and 3 means a bounded wait expired. Repeating is safe.
+reason. Exit 0 means an ordinary successful end. Failure returns 1, no relay 2, a pending wait 3, convergence 4, max-legs 5, a stop 6 and checks-failed 7. Repeating is safe.
 
 | In `puck agents` | Operator | Effect |
 |---|---|---|
@@ -83,8 +82,8 @@ reason. Exit 0 means success, convergence or max-legs, 1 needs attention,
 | `status <id> --json` | `puck_agent_status` | Shows the latest turn, message, activity, commits, local changes, log paths and relay. |
 | `wait <id> [--seconds <n>]` | `puck_agent_wait` | Follows the named run's latest turn. A bounded wait can return `running`. |
 | `wait <id> --relay` | `puck_wait` with `relay` | Follows every hand-off. A lost leg or a successor overdue by two minutes ends the wait even when the request is still queued. |
-| `send <id> --brief <file>` | `puck_agent_send` | Continues the same CLI session once the turn ends and its relay is idle. |
-| `stop <id>` | `puck_agent_stop` | Stops a running turn and keeps the tree and records. |
+| `send <id> --brief <file>` | `puck_agent_send` | Steers Claude and Codex. Antigravity takes the next turn. After a stop, resumes the session and restores the plan. |
+| `stop <id>` | `puck_agent_stop` | Stops a running turn, preserving its tree, records and plan. |
 | `stats [--runs [--before <id>]] --json` | `puck_agent_stats` | What this repository's runs did by CLI, model and effort, or with `runs` a page of the runs themselves. |
 | `prune --days <n> [--dry-run]` | — | Removes ended runs older than `<n>` days, relays whole, never a running run. |
 
@@ -135,7 +134,7 @@ legs, each with its own clock.
 
 Start and relay forward arguments after `--` verbatim on each turn of the new
 run. MCP takes the same strings in `args` without the separator. The supervisor
-delivers the prompt on stdin. `--brief -` reads stdin at the launcher too.
+delivers the prompt on stdin. Claude acknowledges stream messages with replay UUIDs. Codex uses app-server steering. Antigravity reads sequential prompts. `--brief -` reads stdin at the launcher too.
 
 A request during a turn appears as `relay.next` with `waiting: true`. The
 supervisor decides whether to start the successor after turn cleanup.
@@ -155,48 +154,35 @@ shows what happened.
 A caller outside the run can use `relay --wait` to wait through the next
 leg's first turn. A leg waiting for its own successor would block the hand-off.
 
-A successful turn passes the work to the requested successor. In a plan,
-advancing to a later leg also requires a commit. A failed, timed-out,
-stopped or lost turn holds a queued relay even if it committed. A provider refusal can
-leave a leg `exhausted`. Its unfinished work passes to the next CLI even
-without a commit if that CLI differs. The baton flags the interruption.
-The same CLI would use the same account, so the relay holds instead.
-
-`--cycle` repeats the plan until a hold and requires `--max-legs`,
-which counts the first leg. Every plan leg gets the note and timeout.
-Arguments after `--` reach only the next leg. `relay.next` shows the
-remaining plan and `onlyIfChanged`.
+A successful turn advances the plan until explicit convergence or its bound.
+An exhausted account can hand off to a different CLI. Other failures hold
+the plan. A new relay replaces a held plan. A cycle requires `--max-legs`
+and counts the first leg. Only the next leg receives arguments after `--`.
 
 ## Reading the result
 
-A leg that finds the goal met, sees nothing worth changing and leaves the
-work untouched can say so in its hand-off. That is convergence. Full status
-reports `relay.converged` when multiple legs have started, no successor is
-pending, and the last leg succeeded with exactly zero commits of its own.
-Stats and plan decisions count first-parent commits, skipping merges and
-fast-forwards identified by the worktree's HEAD reflog. A base merge alone
-can converge. Each count ends at the leg's recorded `endCommit`, falling back to the next
-leg's base or `HEAD` for the last leg. A missing count cannot establish
-convergence. The message, `uncommittedFiles` and
-verification results distinguish a genuine finish from a blocked or dirty
-turn that happened to report success.
+At start, give each required outcome a stable `--obligation <id>` (default
+`goal`). Use `--constraints` for instructions that might change. The
+supervisor reads working guidance afresh on each turn. A correction
+sent with `--goal` or `--constraints` replaces that part for later legs.
+A plain message leaves both intact. Use the shared run id to reach a
+different session. A CLI's native agent list can be limited to its own
+session. The Operator and CLI use the same local store.
 
-`relay.held` distinguishes `converged` from `failed`, `timed-out`,
-`exhausted`, `stopped` and `lost`. `unknown-commits` means Git could not
-establish whether the leg made a commit. `max-legs` means the bound was
-reached. `not-started` means the next leg was refused before it existed,
-for example because its worktree is gone or an unrelated run took its name
-while it waited. A fresh `relay`
-request can replace a held request, for example with a clarified note.
-The store keeps the previous request and reason in numbered files.
-A pending request or an existing successor rules out another relay.
+Begin a hand-off with one line per obligation. For example, use
+`PUCK parser passed <full HEAD hash> empty-input law passed` or
+`PUCK renderer blocked no adapter`. Other states are `failed` and
+`unverified`. A clean revision and complete evidence let the leg declare
+`PUCK converged` on a line by itself. Read the actual diff and evidence
+before accepting work. Missing or stale rows remain unverified.
+Commit counts are descriptive. Repeated edits to the same lines are a
+reason to inspect the rationale and clarify the goal.
 
-| Hazard | Evidence the relay gives the next owner |
-|---|---|
-| Spending a leg on taste | The original acceptance checks and the diff show whether a change fixes an observable shortfall. An equivalent spelling needs no commit to justify a leg. Each such commit keeps a plan running. |
-| Undoing each other's work | The hand-off explains the decision. Earlier run ids lead to messages, event logs and the commits behind it. Reproducing the earlier failure before reversing a fix protects the case that motivated it. A plan whose legs keep reversing each other commits every leg until `max-legs`. Per-leg commit counts and the commit subjects show the churn. |
-| A goal too vague to converge | The first prompt exposes the missing criterion. A note can carry a clarified example, and the hand-off can preserve the agreed interpretation and any remaining uncertainty. Without a way to tell, a quiet turn alone proves little. |
-| Work left uncommitted | A plan reads only commits. A leg that edits without committing and succeeds ends the plan as `converged`. `uncommittedFiles` and the hand-off show the difference. |
+The supervisor queues starts at 90% observed commit charge. A dirty
+hand-off or failed fast gate returns feedback to the same session.
+After three attempts, or if there is no session to continue, it reports
+`checks-failed`. The gate uses the leg's starting commit and waits for
+10 GiB free. Full qualification remains a separate decision.
 
 ## Turn and host hazards
 
@@ -206,21 +192,20 @@ A pending request or an existing successor rules out another relay.
   for writing also shows the turn is live. With no end record and no sign of
   life or launch in progress, the turn is `lost`. `files.supervisor` and `files.stderr` help
   explain a missing leg.
-- `succeeded` needs a successful CLI end event and an exit. A failed exit
+- `succeeded` needs a successful CLI end event, exit zero and applicable checks. A failed exit
   with evidence of a provider refusal in failure events or stderr reads
   `exhausted`. Other unsuccessful exits and failed launches read `failed`. Explicit
   `stopped` and `timed-out` ends take precedence. A CLI still alive 60 seconds
   after its end event is ended with its tree. Foreground verification keeps
   background work from disappearing at turn cleanup.
-- Windows turn jobs allow explicit breakaway for nested supervisors. An outer
-  sandbox can still prevent detachment (`detached: false`). An Operator outside
+- Windows turn jobs keep nested processes in the job. An enclosing job can prevent detachment (`detached: false`). An Operator outside
   that sandbox can launch runs, or `--wait` keeps the caller alive. CLI turn
   waits print progress on stderr every 30 seconds.
 - Linked worktrees can need write access to the main checkout's common `.git`,
   `.claude/agents` and `.claude/leases`. Runs acquire no build or GPU lease for
   their work. A brief can capture the machine's permission and lease constraints.
 - Every worktree shares one stash, and uncommitted work cannot be recovered, so
-  the deny rules in `.claude/settings.json` and Codex's `.codex/rules/git.rules`
+  the deny rules in `.claude/settings.json`, Codex's `.codex/rules/git.rules` and Antigravity's session settings
   refuse `git stash drop`, `pop` and `clear`, hard resets, `git clean`,
   `git checkout -- <paths>` and merging pull requests. Set work aside with a WIP
   commit instead.

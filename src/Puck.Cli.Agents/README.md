@@ -73,13 +73,13 @@ A turn with no end record is running while its summary is younger than
 is within `AgentRuns.LaunchGrace`. On Windows an open supervisor log writer
 also shows liveness across a sandbox even if publication fails. A turn with
 none of these signals is lost. An ended turn is what
-its end record says; `exited` succeeds only on the CLI's own successful
-end-of-turn event, reads `exhausted` when a provider refusal appears in the
-CLI's failure events or its stderr tail, and `failed` otherwise.
+its end record says. `exited` requires both exit zero and the CLI's own successful
+end-of-turn event. A provider refusal in failure events or the stderr tail reads `exhausted`.
+Claude's zero-turn task notifications cannot start the shutdown timer.
 
 ## Passing the work
 
-`send` continues an ended session. A missing worktree refuses continuation
+`send` writes a numbered message during a turn. `AgentInput` acknowledges Claude replay UUIDs and Codex steer replies. `AgentRuns.CompleteAsync` takes undelivered messages, including Antigravity's sequential input, into a new turn before settlement. A send after a stop restores the plan. A missing worktree refuses continuation
 before a new turn can mask the last recorded end. `relay` gives a new session the same
 worktree and branch. `AgentRelays` records one successor in `.claude/agents/<id>/relay.json` and
 fires it once the turn has ended, or holds it with an `AgentHoldReason` in
@@ -102,13 +102,12 @@ A successor must point back to its source. If another run takes
 the queued name first, the request holds as `not-started` and can be retried.
 
 The baton is the next run's first prompt: the leg's number and run id, the
-relay's protocol, the first leg's prompt as the goal, the previous leg's message
+relay's protocol, the chain's current goal and constraints, the previous leg's message
 and state, the commits since the first leg's base, what the next CLI's
 environment needs (`AgentCli.BatonHint`) and an optional note. A plan
 (`AgentRelayRequest.Then`, `Cycle`, `MaxLegs`) writes each leg's own request
-for the following `AgentLegSpec` before the leg starts, marked `WhenChanged`,
-so a successful leg must commit to advance; zero commits hold as `converged`
-and an unknown count as `unknown-commits`. Full status shows the ordered
+for the following `AgentLegSpec` before the leg starts. Only a successful leg reporting `PUCK converged` with current evidence for every id ends a plan as `converged`.
+`AgentMission` reads the checkout's working terms at each delivery. `AgentChecks` rejects a dirty hand-off and checks committed changes through `puck gate --fast`. Failed checks return their tail to the session for up to three attempts in total. Full status shows the ordered
 `relay.legs` with per-leg commit counts, any pending `relay.next`, the hold and
 `relay.converged`.
 
@@ -148,10 +147,7 @@ through settlement of its relay.
 
 `AgentLauncher` starts the supervisor from the caller's immutable CLI and
 waits for it to pin that build and open its turn log. The supervisor keeps
-its own pin for the turn. On Windows the turn's job ends its remaining members when closed but
-allows explicit breakaway, so a nested supervisor can outlive the turn when
-enclosing jobs permit; `DetachedProcess` reports `detached: false` when it
-cannot break away. A CLI still running 60 seconds after its end-of-turn event is
+its own pin for the turn. A create-only ownership record arbitrates a slow launch against its timeout. Each Windows supervisor joins a lifetime job before spawning the CLI. The inner turn job denies breakaway and closes before verification. Linux uses a separate process group when setsid is installed. Nested runs report the parent run when its CLI can be identified by PID and start time. The supervisor waits at 90% observed commit charge before starting the CLI. A CLI still running 60 seconds after its end-of-turn event is
 ended with its tree. Turns have no time limit by default; an explicit
 `--timeout-minutes` records `timed-out` if it wins. The supervisor watches
 both deadlines while it delivers the prompt, even if the CLI never reads stdin.
