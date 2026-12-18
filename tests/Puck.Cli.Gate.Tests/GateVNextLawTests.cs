@@ -5,8 +5,8 @@ using Xunit;
 namespace Puck.Cli.Gate.Tests;
 
 public sealed class GateVNextLawTests : GateRunLaws {
-    private const string Solution = "experimental/vNext/vNext.slnx";
     private const string Project = "experimental/vNext/bootstrap/Laws";
+    private const string Solution = "experimental/vNext/vNext.slnx";
 
     private static GateStep[] Fast(AffectedPlan plan) => [.. GatePlan.Fast(plan: GatePlan.Expand(
         affected: plan, fileList: "", gpu: false, gpuJobs: 1, sources: false))];
@@ -31,11 +31,10 @@ public sealed class GateVNextLawTests : GateRunLaws {
         Assert.Equal(expected: ["run", "--project", Project, "-c", "Release", "--no-build", "--", "--fast"], actual: steps[1].Arguments);
         using var description = new StringWriter();
 
-        AffectedCommand.Describe(plan: affected, into: description);
+        AffectedCommand.Describe(into: description, plan: affected);
         Assert.Contains(actualString: description.ToString(), expectedSubstring: $"dotnet {string.Join(separator: ' ', value: steps[0].Arguments)}");
         Assert.Contains(actualString: description.ToString(), expectedSubstring: $"dotnet run --project {Project} -c Release --no-build");
     }
-
     [Fact]
     public void ExperimentalSiblingsSelectNothingEvenForADeletion() {
         using var branches = new Branches();
@@ -49,11 +48,10 @@ public sealed class GateVNextLawTests : GateRunLaws {
         var affected = Plan(branches: branches, target: since).Affected;
         using var description = new StringWriter();
 
-        AffectedCommand.Describe(plan: affected, into: description);
+        AffectedCommand.Describe(into: description, plan: affected);
         Assert.Empty(collection: description.ToString());
         Assert.Empty(collection: Fast(plan: affected));
     }
-
     [Fact]
     public void RootChangesKeepTheirOwnChecksAndAddVNextOnlyOnceWhenMixed() {
         using var branches = new Branches();
@@ -68,7 +66,6 @@ public sealed class GateVNextLawTests : GateRunLaws {
 
         Assert.Equal(expected: ["vNext build", "vNext laws", "build Example.Tests", "suites", "docs check"], actual: mixed.Select(selector: static step => step.Name));
     }
-
     [InlineData(false, 0)]
     [InlineData(true, 1)]
     [Theory]
@@ -76,7 +73,7 @@ public sealed class GateVNextLawTests : GateRunLaws {
         using var branches = new Branches();
         using var directory = new TemporaryDirectory(prefix: "puck-gate-vnext-");
         const string Missing = "gpu/draw (1.0 ms): not run: no device";
-        const string Counts = "1 of 2 laws hold, 0 failed, 1 not run (2 ms)";
+        const string Counts = "1 of 2 laws hold, 0 failed, 1 not run, 0 skipped (2 ms)";
         var runner = new FakeRunner(build: new GateStepResult(ExitCode: 0, Output: "")) {
             Laws = new GateStepResult(ExitCode: exit, Output: (gpu ? $"FAIL {Missing}" : $"{Missing}\n{Counts}")),
         };
@@ -88,7 +85,7 @@ public sealed class GateVNextLawTests : GateRunLaws {
         string[] args = ["run", "--project", Project, "-c", "Release", "--no-build"];
 
         Assert.Equal(expected: (gpu ? [.. args, "--", "--require", "gpu/"] : args), actual: Assert.Single(collection: runner.Runs));
-        Assert.Equal(expected: exit, actual: result.ExitCode);
+        Assert.Equal(actual: result.ExitCode, expected: exit);
         Assert.Contains(actualString: result.Output, expectedSubstring: Missing);
         if (!gpu) { Assert.Contains(actualString: result.Output, expectedSubstring: Counts); }
     }

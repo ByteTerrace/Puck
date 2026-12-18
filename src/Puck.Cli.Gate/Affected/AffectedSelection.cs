@@ -40,6 +40,7 @@ public static class AffectedSelection {
     private static readonly string[] BuildInfrastructure = ["build/", "Directory.Build.props", "Directory.Build.targets", "Directory.Packages.props", "global.json", "Puck.slnx", "NuGet.config"];
     // Trees whose changes no suite or canary observes: prose, agent material, editors.
     private static readonly string[] Inert = ["docs/", ".claude/", "editors/"];
+
     internal const string VNextRoot = "experimental/vNext";
 
     /// <summary>Trees a change in which reaches only the projects whose project files declare them, with an item that
@@ -133,8 +134,8 @@ public static class AffectedSelection {
         foreach (var path in changed) {
             // vNext owns its whole tree, including trivia, prose and deletions. No experimental
             // path is an input to the root checks.
-            if (IsUnder(path: path, directory: "experimental")) {
-                vNext |= IsUnder(path: path, directory: VNextRoot);
+            if (IsUnder(directory: "experimental", path: path)) {
+                vNext |= IsUnder(directory: VNextRoot, path: path);
                 continue;
             }
             if (triviaOnly?.Invoke(arg: path) == true) {
