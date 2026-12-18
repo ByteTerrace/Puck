@@ -222,6 +222,12 @@ public sealed class AgentRunStore(string root) {
         }
         return null;
     }
+    // A timeout and the first instruction of a slow supervisor race for this single decision.
+    // A PID, an open log or an observation of a missing end cannot arbitrate that race.
+    public bool TryOwnLaunch(string id, int turn, bool supervisor) => TryWriteOnce(
+        path: TurnFile(id: id, turn: turn, suffix: "ownership.json"), type: AgentStoreContext.Default.Boolean, value: supervisor
+    );
+
     /// <summary>Writes a turn's supervisor record once.</summary>
     public bool TryWriteSupervisor(string id, int turn, AgentSupervisorRecord supervisor) => TryWriteOnce(
         path: TurnFile(id: id, turn: turn, suffix: "supervisor.json"),

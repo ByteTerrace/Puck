@@ -8,7 +8,10 @@ namespace Puck.Cli.Agents;
 /// leg's state and any successor still due. A hold uses the store's own reason.</summary>
 public sealed record AgentRelayResult(string Id, string Reason, IReadOnlyList<string> Legs, AgentRunState? State = null, string? Next = null, string? Error = null) {
     public int ExitCode => Reason switch {
-        "converged" or "max-legs" => CliExit.Success,
+        "converged" => 4,
+        "max-legs" => 5,
+        "stopped" => 6,
+        "checks-failed" => 7,
         "ended" when State == AgentRunState.Succeeded => CliExit.Success,
         "pending" => AgentsCommand.StillRunning,
         "no-run" or "not-relay" => 2,

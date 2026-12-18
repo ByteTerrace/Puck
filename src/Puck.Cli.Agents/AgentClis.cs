@@ -66,7 +66,9 @@ public abstract partial class AgentCli {
                     return reading;
                 case "result":
                     var succeeded = ((Flag(member: "is_error", node: element) is false) && (Text(member: "subtype", node: element) == "success"));
-                    var said = Text(member: "result", node: element);
+                    // A resumed background task reports a zero-turn result before Claude starts our prompt.
+                if (succeeded && (Member(member: "num_turns", node: element) is { ValueKind: JsonValueKind.Number } count) && count.TryGetInt32(value: out var turns) && (turns == 0)) { return reading; }
+                var said = Text(member: "result, node: element);
 
                     reading = reading with { Finished = true, Message = (said ?? reading.Message), Succeeded = succeeded, Usage = Usage(node: element) };
                     if (succeeded) { return reading; }
@@ -223,11 +225,22 @@ public abstract partial class AgentCli {
                 ? (exact.Slug, null)
                 : (Newest(catalog: catalog, family: family, keep: null)?.Slug, effort));
         public override IReadOnlyList<string> TurnArguments(AgentTurnLaunch launch) => [
-            "--input-format", "stream-json", "--output-format", "stream-json",
+            "--input-format", "stream-json", "--output-format", "stream-json", "--settings", Permissions(worktree: launch.Worktree),
             .. ((launch.Session is { } session) ? (string[])["--conversation", session] : []),
             .. ModelAndEffort(launch: launch),
             .. launch.Extra,
         ];
+        // agy matches the whole line on Windows. Preserve the account's allow/ask rules and
+        // include its denials too, since a session override can replace an array.
+        private static string Permissions(string worktree) {
+            var profile = Environment.GetFolderPath(folder: Environment.SpecialFolder.UserProfile);
+            var path = Path.Combine(path1: profile, path2: ".gemini/antigravity-cli/settings.json");
+            var deny = ((File.Exists(path: path) ? JsonNode.Parse(json: File.ReadAllText(path: path), documentOptions: new JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = JsonCommentHandling.Skip })?["permissions"]?["deny"]?.DeepClone().AsArray() : null) ?? []);
+            deny.Add(value: @"command(regex:(?i).*\bgh\s+(pr\s+merge\b.*|api\s+.*merge.*))");
+            deny.Add(value: @"command(regex:(?i).*\bgit\s+(stash\s+(drop|pop|clear)|reset\s+.*--hard|clean|checkout\s+--|push\s+(-f|--force|--force-with-lease|--force-if-includes|--mirror|--all|--branches|--delete|-d|--prune|origin\s+(HEAD:)?(refs/heads/)?main))(\s.*|=.*|$))");
+            deny.Add(value: $"write_file({PuckPaths.Slashed(path: Path.Combine(path1: worktree, path2: "experimental"))})");
+            return new JsonObject { ["permissions"] = new JsonObject { ["deny"] = deny } }.ToJsonString();
+        }
         public override string TurnInput(string prompt) => (new JsonObject { ["event"] = "user", ["message"] = new JsonObject { ["content"] = prompt } }.ToJsonString() + "\n");
         public override IReadOnlyList<AgentModel> Models(string stdout) => [.. stdout.Split(separator: '\n')
             .Select(selector: static line => line.TrimEnd(trimChar: '\r').Split(separator: '\t'))

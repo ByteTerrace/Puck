@@ -60,6 +60,7 @@ public static class AgentSupervisor {
     /// <returns>The CLI's exit code, or <see cref="CliExit.Failed"/> when it never ran.</returns>
     public static async Task<int> RunAsync(AgentRunStore store, string id, int turn, TimeProvider clock) {
         using var log = new StreamWriter(append: true, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false), path: store.SupervisorLogOf(id: id, turn: turn)) { AutoFlush = true };
+        if (!store.TryOwnLaunch(id: id, turn: turn, supervisor: true)) { return CliExit.Failed; }
         var supervisor = new Supervision(clock: clock, id: id, log: log, store: store, turn: turn);
         var end = await supervisor.RunAsync().ConfigureAwait(continueOnCapturedContext: false);
 

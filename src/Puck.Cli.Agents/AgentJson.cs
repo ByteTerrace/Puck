@@ -101,6 +101,7 @@ public static class AgentJson {
 [JsonSerializable(typeof(AgentSupervisorRecord))]
 [JsonSerializable(typeof(AgentProcessRecord))]
 [JsonSerializable(typeof(AgentEndRecord))]
+[JsonSerializable(typeof(bool))]
 [JsonSerializable(typeof(AgentTurnSummary))]
 [JsonSerializable(typeof(AgentChangeRecord))]
 [JsonSerializable(typeof(AgentRelayRecord))]

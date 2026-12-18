@@ -172,6 +172,9 @@ public sealed class AgentRuns {
             // claim replace the turn whose changes and relay decision are due.
             await SettleHeldAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
             if (m_relays.Conflict(run: run) is { } why) { return AgentAnswer.Refuse(why: why); }
+            if ((Store.RelayHold(id: id)?.Reason == AgentHoldReason.Stopped) && (Store.Relay(id: id) is { } plan)) {
+                Store.ReplaceHeldRelay(id: id, relay: plan with { RequestedUtc = m_clock.GetUtcNow(), AfterEnd = false });
+            }
             return await LaunchAsync(
                 cancellationToken: cancellationToken,
                 prompt: prompt,
@@ -394,6 +397,9 @@ public sealed class AgentRuns {
         try {
             await m_launcher.LaunchAsync(run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
         } catch (Exception exception) when ((exception is Win32Exception or IOException or UnauthorizedAccessException)) {
+            if (!Store.TryOwnLaunch(id: run.Id, turn: turn, supervisor: false)) {
+                return await AnswerAsync(cancellationToken: cancellationToken, run: run).ConfigureAwait(continueOnCapturedContext: false);
+            }
             var why = $"the supervisor did not start: {exception.Message}";
 
             await TryEndAsync(cancellationToken: cancellationToken, detail: why, reason: AgentEndReason.NotStarted, run: run, turn: turn).ConfigureAwait(continueOnCapturedContext: false);
