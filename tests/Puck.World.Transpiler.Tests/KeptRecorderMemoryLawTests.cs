@@ -7,7 +7,7 @@ namespace Puck.World.Transpiler.Tests;
 /// are gone: a thread keeps the recorders its evaluations finished with, so a recording allocates its collections once,
 /// and a recorder a large evaluation grew is not kept with that storage for the thread's life. A release's orchestrator
 /// that had finished compiling held 116 MB of such storage through an hour's bake (a recorder's reads, 23 MB at the
-/// largest, and the set that dedups them).</summary>
+/// largest, and the set that dedups them), and the lowering lane's idle thread kept the last compilation whole.</summary>
 [Collection(name: nameof(KeptRecorderMemoryCollection))]
 public sealed class KeptRecorderMemoryLawTests {
     // One kept call that reads this many document constants, each a distinct read of its recording.
@@ -25,9 +25,10 @@ public sealed class KeptRecorderMemoryLawTests {
 
         var retained = (Settled() - before);
 
-        // The recording's reads and the set deduping them are about 10 MB at this size; a spare kept with that storage is
-        // that much retained.
-        Assert.True(condition: (retained < (2L << 20)), userMessage: $"a finished compile left {(retained >> 10)} KiB retained");
+        // A spare recorder kept with this recording's storage retained 21 MB, and the lane's idle thread holding the
+        // compilation another 53 MB. What the rest of a test host keeps moves by a megabyte or two between readings (2.1 MB
+        // in a full run of the suite).
+        Assert.True(condition: (retained < (8L << 20)), userMessage: $"a finished compile left {(retained >> 10)} KiB retained");
     }
 
     // Compiles, in a session of its own that is dropped at once, `constants` document constants and one kept call
