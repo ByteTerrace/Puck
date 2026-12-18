@@ -67,6 +67,22 @@ public sealed class WorldFolderTrustBootLawTests {
     public async Task TheLaunchFolderDoesNotSupplyHostConfiguration() {
         using var files = new TemporaryDirectory(bestEffortDelete: true, prefix: "puck-trust-config-");
         _ = files.WriteText(name: "appsettings.json", text: "invalid host configuration");
+        await RunHeadless(files: files);
+    }
+    [Fact]
+    public async Task OnlyAProducerWritesCodeIdentitiesIntoThePlayerFolder() {
+        using var files = new TemporaryDirectory(prefix: "puck-player-code-");
+        var record = files.WriteText(name: "player.json", text: """{"complete":true}""");
+        var code = files.PathOf(name: "cache/derived/code");
+
+        await RunHeadless(files: files);
+        Assert.False(condition: Directory.Exists(path: code), userMessage: code);
+
+        File.WriteAllText(contents: """{"complete":false}""", path: record);
+        await RunHeadless(files: files);
+        Assert.True(condition: Directory.Exists(path: code), userMessage: code);
+    }
+    private static async Task RunHeadless(TemporaryDirectory files) {
         File.WriteAllBytes(bytes: Fixtures.DefaultWorldBytes(), path: files.PathOf(name: "entry.world.json"));
         // The test output shares Hosting with the silo via the ASP.NET Core framework. Use that same framework
         // selection for the desktop entry point in this output.
