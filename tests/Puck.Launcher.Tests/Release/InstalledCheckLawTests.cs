@@ -1,5 +1,8 @@
 using System.Diagnostics;
 using System.Text.Json;
+using Puck.Assets;
+using Puck.Confinement;
+using Puck.Launcher.Release;
 using Puck.Launcher.Setup;
 using Xunit;
 
@@ -76,6 +79,60 @@ public sealed class InstalledCheckLawTests {
         for (var index = 0; index < 600; index++) { run.Intervals[index] = 22.22; }
         report.Measure(run);
         Assert.Equal("fail", report.Checks["frames"].Status);
+    }
+
+    [Fact]
+    public void AQuickInputWindowDoesNotProveThePadOrPostWakeInput() {
+        var report = new CheckReport();
+        var input = Gallery("input");
+        report.Measure(input);
+        Assert.Equal("fail", report.Checks["input"].Status);
+        Assert.Equal("blocked", report.Checks["pad"].Status);
+        Assert.Equal("blocked", report.Checks["resume"].Status);
+    }
+
+    [Fact]
+    public async Task AnAppliedOfferWithoutARunningPlayerFailsAndTheRealRootStaysPut() {
+        using var temp = new TempStagingRoot();
+        var root = temp.RootPath;
+        var feed = Path.Combine(root, "feed");
+        var install = Path.Combine(root, "player");
+        var file = Path.Combine(root, "result.json");
+        var chain = new ReleaseChainFixture();
+        var directory = Directory.CreateDirectory(Path.Combine(feed, "test"));
+        var bytes = "only a file, no player"u8.ToArray();
+        new ContentAddressedStore(feed).Put(bytes);
+        var stamp = DateTimeOffset.UtcNow.ToUnixTimeSeconds();
+        var manifest = chain.Sign(new ReleaseManifest(App: "puck.world", Channel: "test", MinimumSupported: null, Notes: null,
+            Payloads: [new ReleasePayload(Rid: UpdateService.CurrentRid(), Files: [new ReleasePayloadFile(Path: "marker", Hash: ContentPin.Compute(bytes).ToString(), Size: bytes.Length, Executable: false)])],
+            Revoked: null, Rollout: new ReleaseRollout(Percent: 100), Schema: ReleaseManifest.CurrentSchema, Signature: null, StateGeneration: 1, Version: "1.0.2"),
+            sequence: 2, notBefore: stamp - 60, notAfter: stamp + 3600);
+        File.WriteAllBytes(Path.Combine(directory.FullName, ChannelSubscription.ManifestFileName), ReleaseChainFixture.ToWireBytes(manifest));
+        InstallSeed.Install(install, "1.0.0");
+        new ChannelSubscription(feed, "test", chain.TrustAnchor, Test: true).Write(install);
+        File.WriteAllBytes(Path.Combine(install, InstallLayout.StubConfigFileName), SetupInstall.Configure(install, "test", SetupArguments.DefaultStart, root).Serialize());
+        File.WriteAllText(Path.Combine(install, InstallLayout.StateDirectoryName, InstallLayout.SequenceMarkFileName), "puck.release.sequence.v1\n");
+        var version = Path.Combine(install, InstallLayout.VersionsDirectoryName, "1.0.0");
+        File.WriteAllText(Path.Combine(version, PlayerBuildLayout.RecordName), """{"complete":true}""");
+        File.Copy(OperatingSystem.IsWindows() ? Path.Combine(Environment.SystemDirectory, "hostname.exe") : "/bin/true", SetupInstall.StubOf(install));
+        var policy = InstallSeed.Policy(install);
+        var start = new ProcessStartInfo("dotnet") {
+            ArgumentList = { typeof(SetupArguments).Assembly.Location, "--to", install, "--check", file },
+            UseShellExecute = false,
+        };
+        using var process = Process.Start(start)!;
+        await process.WaitForExitAsync(TestContext.Current.CancellationToken);
+        Assert.Equal(1, process.ExitCode);
+        using var report = JsonDocument.Parse(File.ReadAllText(file));
+        var rows = report.RootElement.GetProperty("checks");
+        var update = rows.GetProperty("update");
+        Assert.Equal("fail", update.GetProperty("status").GetString());
+        Assert.Equal("1.0.2", update.GetProperty("numbers").GetProperty("offered").GetString());
+        Assert.Equal("pass", rows.GetProperty("cleanup").GetProperty("status").GetString());
+        Assert.Equal("fail", rows.GetProperty("captures").GetProperty("status").GetString());
+        Assert.Equal(policy.Current, InstallSeed.Current(install));
+        Assert.False(Directory.Exists(Path.Combine(install, InstallLayout.VersionsDirectoryName, "1.0.2")));
+        Assert.False(Directory.Exists(Path.Combine(root, "saves")));
     }
 
     [Fact]
