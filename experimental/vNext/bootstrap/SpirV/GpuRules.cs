@@ -94,10 +94,10 @@ public static class GpuRules {
             Fail("call-free", $"{functions} functions");
         }
         var constants = new Dictionary<uint, uint[]>();
-        var arrays = new HashSet<uint>();
-        var pointees = new Dictionary<uint, uint>();
+        var aggregates = new Dictionary<uint, int>();
+        var localPointerTypes = new Dictionary<uint, uint>();
+        var localPointees = new Dictionary<uint, uint>();
         var globals = new HashSet<uint>();
-        var localArrays = new HashSet<uint>();
         var inFunction = false;
         for (var i = 0; i < insts.Count; i++) {
             var (info, at, _) = insts[i];
@@ -115,17 +115,18 @@ public static class GpuRules {
                 case Ops.ConstantComposite:
                     constants[o[1]] = [.. o[2..].ToArray().SelectMany(p => constants.TryGetValue(p, out var l) ? l : [])];
                     break;
-                case Ops.TypeArray:
-                    arrays.Add(o[0]);
+                case Ops.TypeArray or Ops.TypeStruct:
+                    aggregates[o[0]] = i;
                     break;
-                case Ops.TypePointer:
-                    pointees[o[0]] = o[2];
+                case Ops.TypePointer when o[1] == 7: // Function
+                    localPointerTypes[o[0]] = o[2];
                     break;
-                case Ops.Variable:
-                    if (o[2] != 7) {
-                        globals.Add(o[1]);
-                    } else if (pointees.TryGetValue(o[0], out var t) && arrays.Contains(t)) {
-                        localArrays.Add(o[1]);
+                case Ops.Variable when o[2] != 7:
+                    globals.Add(o[1]);
+                    break;
+                case Ops.Variable or Ops.AccessChain or Ops.InBoundsAccessChain:
+                    if (localPointerTypes.TryGetValue(o[0], out var pointee)) {
+                        localPointees[o[1]] = pointee;
                     }
                     break;
             }
@@ -156,9 +157,25 @@ public static class GpuRules {
                     }
                     break;
                 }
-                case Ops.AccessChain or Ops.InBoundsAccessChain:
-                    if (localArrays.Contains(o[2]) && o[3..].ToArray().Any(x => !constants.ContainsKey(x))) {
-                        Fail("no-dynamic-local-array", $"{info.Name} at word {at} indexes the Function-storage array %{o[2]} by a value that is not a constant");
+                case Ops.AccessChain or Ops.InBoundsAccessChain when localPointees.TryGetValue(o[2], out var type):
+                    // SPIR-V OpAccessChain walks the base pointer's type, one aggregate per index.
+                    // A struct member can itself be an array, reached in this chain or a later one.
+                    foreach (var index in o[3..]) {
+                        if (!aggregates.TryGetValue(type, out var decl)) {
+                            break;
+                        }
+                        var aggregate = Words(decl);
+                        if (!constants.TryGetValue(index, out var value) || value.Length != 1) {
+                            Fail("no-dynamic-local-array", $"{info.Name} at word {at} indexes local type %{type} with non-constant %{index}");
+                            break;
+                        }
+                        if (insts[decl].Info.Code == Ops.TypeArray) {
+                            type = aggregate[1];
+                        } else if (value[0] < aggregate.Length - 1) {
+                            type = aggregate[1 + (int)value[0]];
+                        } else {
+                            Fail("no-dynamic-local-array", $"{info.Name} at word {at} selects missing member {value[0]} of local struct %{type}");
+                        }
                     }
                     break;
             }
