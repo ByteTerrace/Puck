@@ -32,7 +32,7 @@ registers the way ISA 1 builds on System V's; the layout rules and PIR are alrea
 | MXCSR | `0x1F80` (all exceptions masked, round to nearest, no FTZ or DAZ) on entry to Puck code; code that changes it restores it before it calls out or returns |
 | Direction flag | clear on every call and return |
 | Upper `ymm` | `vzeroupper` before calling foreign code or returning to it |
-| Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §4) |
+| Addressing | position-independent: code reaches its own text, const and binding slots `rip`-relative only (`spec/image.md` §3) |
 
 Simulation code passes only integers, fixed values and pointers, so the bytes a tick computes cannot depend on the
 calling convention of the machine it runs on.
@@ -93,7 +93,7 @@ and pointers; aggregates by value are refused at compile time.
 - **Both:** narrow arguments are extended as the Puck ABI requires; a narrow result is extended by the thunk after the
   call (neither foreign ABI guarantees the upper bits); MXCSR is `0x1F80` around the call; `vzeroupper` before it.
 
-**Inbound (foreign → Puck)**: only through gates (§5), which save what Puck does not preserve: on Win64 `rdi`, `rsi` and
+**Inbound (foreign → Puck)**: only through gates (§6), which save what Puck does not preserve: on Win64 `rdi`, `rsi` and
 `xmm6`–`xmm15` (callee-saved there, caller-saved in Puck), and on both the foreign MXCSR (whose control bits are
 callee-saved in both foreign ABIs). The gate moves Win64 arguments to Puck registers (`rcx rdx r8 r9 [rsp+40] [rsp+48]`
 on entry to `rdi rsi rdx rcx r8 r9`) and extends narrow ones by the declared type.
@@ -154,7 +154,7 @@ with `PKM25`.
 | 8 | `unmap` | `fn(u64)->()` | retires a mapped plan; the stub unmaps it once every thread has been quiescent since (§6) |
 | 9 | `export` | `fn(u64,u32,u32)->ptr` | handle, instance index, export ordinal → the export's address in that instance's mapped binding, or 0 |
 | 10 | `reserve` | `fn(u32,u64)->ptr` | pool number, bytes → a reservation, during node start only; 0 afterwards |
-| 11 | `seal` | `fn()->()` | ends node start: `reserve` returns 0 from then on, so no allocation path remains (`spec/budget.md` §3) |
+| 11 | `seal` | `fn()->()` | ends node start: `reserve` returns 0 from then on, so no allocation path remains (`spec/budget.md` §5) |
 | 12 | `commit` | `fn(ptr,u64)->u32` | commits pages inside a reservation (address, bytes), at prepare: Windows commit charge, Linux touched pages; 0 ok, 1 refused |
 | 13 | `decommit` | `fn(ptr,u64)->()` | returns committed pages to their reservation |
 | 14 | `thread` | `fn(u32,u64,u64)->u32` | worker export ordinal of the node plan, argument, stack bytes (committed whole) → thread id, 0 on failure |
@@ -206,7 +206,7 @@ returned to the stub, called `quiescent`, or blocked in `wait`, and the node has
 ## 7. The data-import cell
 
 A callback with no user-data argument (a console handler's `DWORD`, an X error handler) finds its context through a
-**data-import cell**: an import of kind 2 (`spec/image.md` §3), whose slot the stub fills with the address of a 64-byte,
+**data-import cell**: an import of kind 2 (`spec/image.md` §2), whose slot the stub fills with the address of a 64-byte,
 64-aligned, zeroed, writable cell it owns, one per mapped binding and import. The module stores its context there once
 and reads it in the callback. The image itself stays read-only; the cell dies with the mapped binding.
 
