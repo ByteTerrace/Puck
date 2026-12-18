@@ -18,6 +18,9 @@ public static class Program {
             makes this machine's signing secret (ECDSA P-384) in the file if it has none, and prints its public key
         puck-channel certify <root secret file> <signer public key file> <channel>[,<channel>...] <not-after, Unix seconds>
             prints a signer certificate (spec/release.md §2) for the key printed by 'key', signed by the root
+        puck-channel sign build <secret file> <body file> <certificate file>
+        puck-channel sign lease|prepare|report <secret file> <body file>
+            reads the exact signing input and writes the complete record to stdout (lease and prepare are binary)
         puck-channel publish <host:port> <channel> <secret file> <certificate file> <product>...
             publishes the next release: each product is stub:<platform>=<file>, node:<platform>=<file>,
             world:<family>=<file> or object=<file>; prints the new head's sequence and name
@@ -31,13 +34,16 @@ public static class Program {
                 ["root", var file] => Key(file),
                 ["key", var file] => Key(file),
                 ["certify", var rootSecret, var key, var channels, var notAfter] => Certify(rootSecret, key, channels, notAfter),
+                ["sign", "build", var secret, var body, var cert] => SignBuild(Secret(secret), body, cert),
+                ["sign", "lease" or "prepare" or "report", var secret, var body] => SignInput(args[1], Secret(secret), File.ReadAllBytes(body)),
                 ["publish", var server, var channel, var secret, var certificate, .. var products] when products.Length > 0 =>
                     await Publish(server, channel, secret, certificate, products),
                 _ => Fail(Usage, 2),
             };
         } catch (Refusal r) {
             return Fail(r.Message, 1);
-        } catch (Exception e) when (e is IOException or SocketException or InvalidOperationException or ArgumentException or FormatException or UnauthorizedAccessException) {
+        } catch (Exception e) when (e is IOException or SocketException or InvalidOperationException or ArgumentException or FormatException
+            or UnauthorizedAccessException or System.Security.Cryptography.CryptographicException or PlatformNotSupportedException) {
             return Fail(e.Message, 1);
         }
     }
@@ -74,9 +80,38 @@ public static class Program {
         return 0;
     }
 
+    static int SignBuild(byte[] secret, string body, string cert) {
+        var build = BuildAssociation.ParseBody(Encoding.Latin1.GetString(File.ReadAllBytes(body)));
+        Console.Write(Signatures.Sign(build, ReadCertificate(cert), secret).Text);
+        return 0;
+    }
+
+    static int SignInput(string kind, byte[] secret, byte[] body) {
+        var signer = Signatures.NodeId(EcdsaP384.PublicKey(secret));
+        if (kind == "lease") {
+            var lease = Lease.DecodeBody(body);
+            Console.OpenStandardOutput().Write(lease.Signed(signer, Signatures.SignRecord(body, secret)));
+        } else if (kind == "prepare") {
+            var prepare = Prepare.DecodeBody(body);
+            if (prepare.Node != signer) {
+                return Fail("the prepare names another node", 1);
+            }
+            Console.OpenStandardOutput().Write(prepare.Signed(Signatures.SignRecord(body, secret)));
+        } else {
+            var report = Report.ParseBody(Encoding.Latin1.GetString(body));
+            if (report.Node != signer) {
+                return Fail("the report names another node", 1);
+            }
+            Console.Write(Signatures.Sign(report, secret));
+        }
+        return 0;
+    }
+
+    static Certificate ReadCertificate(string path) => Certificate.Parse(Encoding.Latin1.GetString(File.ReadAllBytes(path)));
+
     static async Task<int> Publish(string server, string channel, string secretFile, string certificateFile, string[] products) {
         var (host, port) = HostPort(server);
-        var certificate = Certificate.Parse(File.ReadAllText(certificateFile, Encoding.Latin1));
+        var certificate = ReadCertificate(certificateFile);
         List<(string, byte[])> stubs = [], nodes = [], worlds = [];
         List<byte[]> objects = [];
         foreach (var p in products) {

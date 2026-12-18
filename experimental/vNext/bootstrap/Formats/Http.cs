@@ -140,6 +140,21 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
 
     public static BuildAssociation Parse(string text) {
         var c = new Lines.Cursor(Lines.Split(text, "build association"), "build association");
+        var b = ReadBody(c) with { Signature = Lines.Signed(c.Take("signature", 2), "the build association's signature") };
+        c.End();
+        Require.That(b.Text == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");
+        return b;
+    }
+
+    public static BuildAssociation ParseBody(string text) {
+        var c = new Lines.Cursor(Lines.Split(text, "build association"), "build association");
+        var b = ReadBody(c);
+        c.End();
+        Require.That(b.SigningInput == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");
+        return b;
+    }
+
+    static BuildAssociation ReadBody(Lines.Cursor c) {
         c.Exact("puck-build 1");
         var channel = c.Take("channel", 1)[0];
         Require.That(Lines.Channel().IsMatch(channel), "REL05", $"channel name '{channel}' is not 1 to 32 of a-z, 0-9 and -; rename the channel");
@@ -152,10 +167,7 @@ public sealed record BuildAssociation(string Channel, Digest Key, Product Image,
             shaders.Add(new Product(Lines.Hash(f[0]), Lines.Number(f[1])));
         }
         Lines.Sorted(shaders.Select(s => s.Hash.ToString()), "shader");
-        var b = new BuildAssociation(channel, key, new Product(Lines.Hash(image[0]), Lines.Number(image[1])), new Product(Lines.Hash(iface[0]), Lines.Number(iface[1])),
-            shaders.ToArray(), Lines.Hash(c.Take("signer", 1)[0]), Lines.Signed(c.Take("signature", 2), "the build association's signature"));
-        c.End();
-        Require.That(b.Text == text, "REL01", "build association line 1 is not canonical; write the build association as spec/channel.md §5 shows");
-        return b;
+        return new BuildAssociation(channel, key, new Product(Lines.Hash(image[0]), Lines.Number(image[1])), new Product(Lines.Hash(iface[0]), Lines.Number(iface[1])),
+            shaders.ToArray(), Lines.Hash(c.Take("signer", 1)[0]), "");
     }
 }

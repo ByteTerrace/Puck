@@ -10,13 +10,14 @@ import { createInterface } from 'node:readline';
 import { setTimeout as delay } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
-import { certificate, checkText, hash } from './verify.mjs';
+import { certificate, checkRecord, checkText, hash } from './verify.mjs';
 
 const bin = fileURLToPath(new URL('../../bootstrap/Channel/bin/Release/net11.0/', import.meta.url));
 const cli = join(bin, process.platform === 'win32' ? 'puck-channel.exe' : 'puck-channel');
 const cwd = mkdtempSync(join(bin, 'loopback-'));
 const options = { cwd, windowsHide: true };
 const run = async (...args) => (await promisify(execFile)(cli, args, { ...options, timeout: 30000 })).stdout;
+const sign = async (...args) => (await promisify(execFile)(cli, ['sign', ...args], { ...options, encoding: 'buffer', timeout: 30000 })).stdout;
 const save = (name, bytes) => writeFileSync(join(cwd, name), bytes);
 const path = '/c/test/head';
 let server, address;
@@ -95,6 +96,27 @@ try {
         }
         head = next;
     }
+    // Independently compose signing inputs for the other four kinds (channel.md §5, input.md §4 and §6).
+    const node = (await run('key', 'node-key')).trim();
+    const id = hash(Buffer.from(node, 'hex'));
+    const rootId = hash(Buffer.from(root, 'hex'));
+    const digest = s => Buffer.from(hash(s), 'hex');
+    const build = Buffer.from(['puck-build 1', 'channel test', 'key ' + hash('build'),
+        'image ' + hash('image') + ' 5', 'interface ' + hash('interface') + ' 9', 'signer ' + hash(cert), ''].join('\\n'));
+    const report = Buffer.from(['puck-report 1', 'world ' + hash('world'), 'node ' + id, 'epoch 0',
+        'release ' + hash(head.bytes), 'plan ' + hash('plan'), 'outcome accepted 301', ''].join('\\n'));
+    const lease = Buffer.concat([Buffer.from('puck.lease.v1\\0'), digest('world'), Buffer.alloc(4), Buffer.from(rootId, 'hex'),
+        Buffer.from([1, 0, 0, 0, 0, 0, 0, 0]), Buffer.alloc(64)]);
+    const prepare = Buffer.concat([Buffer.from('puck.prepare.v1\\0'), digest('world'), Buffer.alloc(4), Buffer.from(id, 'hex'),
+        digest('plan'), digest('candidate'), Buffer.from([1, 0, 0, 0, 0, 0])]);
+    for (const [name, bytes] of Object.entries({ build, report, lease, prepare })) save(name, bytes);
+    assert.deepEqual(checkText(await sign('build', 'seed', 'build', 'cert'), signer), build);
+    assert.deepEqual(checkText(await sign('report', 'node-key', 'report'), node), report);
+    assert.deepEqual(checkRecord('lease', await sign('lease', 'owner', 'lease'), root), lease);
+    assert.deepEqual(checkRecord('prepare', await sign('prepare', 'node-key', 'prepare'), node), prepare);
+    await assert.rejects(sign('prepare', 'seed', 'prepare'), /node/);
+    await assert.rejects(sign('report', 'seed', 'report'), /node/);
+    console.log('pass fresh build, lease, prepare and report, including node identity checks');
     const object = '/o/' + hash(world);
     for (const [first, last] of [[0, 127], [2048, 4095]]) {
         const span = first + '-' + last;

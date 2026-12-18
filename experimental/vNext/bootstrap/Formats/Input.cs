@@ -324,8 +324,20 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
 
     /// <summary>Reads a report (the signing input, then 'signature ecdsa-p384-sha384' and its hex), giving the report and the signature.</summary>
     public static (Report Report, byte[] Signature) Decode(string text) {
+        int at = text.LastIndexOf("\nsignature ", StringComparison.Ordinal) + 1;
+        Require.That(at > 0 && text.EndsWith('\n'), "INP12", "report line 8 must give the signature and end with LF");
+        var report = ParseBody(text[..at]);
+        var sig = text[(at + "signature ".Length)..^1].Split(' ');
+        Require.That(sig.Length == 2 && sig[0] == P384Signature.Scheme && sig[1].Length == 2 * P384Signature.Size && Hex.IsLower(sig[1]), "INP17",
+            $"the report's signature must be {P384Signature.Scheme} with 96 bytes");
+        var signature = Convert.FromHexString(sig[1]);
+        P384Signature.CheckInput(signature);
+        return (report, signature);
+    }
+
+    public static Report ParseBody(string text) {
         var lines = text.Split('\n');
-        Require.That(lines.Length == 9 && lines[^1] == "", "INP12", $"the report has {lines.Length - 1} lines (and must end with a newline) but a report has 8; write the report as spec/input.md §6 does");
+        Require.That(lines.Length == 8 && lines[^1] == "", "INP12", "the report body must have seven LF-terminated lines");
         string Line(int n, string key) {
             var l = lines[n];
             Require.That(l.StartsWith(key + " ", StringComparison.Ordinal), "INP12", $"report line {n + 1} is '{l}' but must be '{key} ...'; write the report as spec/input.md §6 does");
@@ -349,13 +361,8 @@ public sealed record Report(Digest World, Digest Node, uint Epoch, Digest Releas
             var when = rest[..space];
             report = new Report(world, node, (uint)epoch, release, plan, false, when == "prepare" ? null : Decimal(when, 7), rest[(space + 1)..]);
         }
-        var sig = Line(7, "signature").Split(' ');
-        Require.That(sig.Length == 2 && sig[0] == P384Signature.Scheme && sig[1].Length == 2 * P384Signature.Size && Hex.IsLower(sig[1]), "INP17",
-            $"the report's signature must be {P384Signature.Scheme} with 96 bytes");
-        var signature = Convert.FromHexString(sig[1]);
-        P384Signature.CheckInput(signature);
-        Require.That(report.Text(signature) == text, "INP12", "report line 1 is not canonical; write the report as spec/input.md §6 does");
-        return (report, signature);
+        Require.That(report.SigningInput() == text, "INP12", "report line 1 is not canonical; write the report as spec/input.md §6 does");
+        return report;
     }
 
     static ulong Decimal(string s, int line) {
