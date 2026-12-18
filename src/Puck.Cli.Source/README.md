@@ -25,6 +25,9 @@ parameters can supply state. The full report reads all types.
 Generators run in dependency order. Projects ready together can run in
 parallel. A consumer's key includes declarations from the current generated
 sources of its dependencies, including constant values and attribute arguments.
+If loading the projects already rules out a whole-solution answer, analysis skips
+generation for that request. Scoped and explicitly partial questions still run
+the generators they need. Only a complete snapshot compiles ahead between questions.
 
 ## Documentation
 

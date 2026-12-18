@@ -21,7 +21,10 @@ and the absence of counts on skipped details.
 profiles from fixture Vulkan types and heaps and Direct3D 12 values, pins one
 policy for each of four synthetic devices, and reads one `GpuRegion`'s bytes
 back under all three policies through `UploadModelGpu`, the shared memory model
-in `tests/Shared` that runs the copy kernel.
+in `tests/Shared` that runs the copy kernel. Large simulated buffers back written
+pages only. Asking for a whole array materializes a live view for the rest of
+that buffer's lifetime. `UploadModelMemoryLawTests` bounds a transfer across
+page boundaries and checks a clear through a borrowed view.
 
 `CacheRetentionLawTests` holds the per-user caches' one retention policy: least
 recently used out under a count and a byte bound, the entry in use kept and

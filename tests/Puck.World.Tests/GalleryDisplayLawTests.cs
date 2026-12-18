@@ -7,11 +7,13 @@ using Xunit;
 
 namespace Puck.World.Tests;
 
-public sealed class GalleryDisplayLawTests {
+[Collection(typeof(GalleryCollection))]
+public sealed class GalleryDisplayLawTests(GalleryDefinition gallery) {
+    [Fact]
+    public void LoadingGalleryLeavesNoProductsInTheSharedCompiler() => Assert.Equal(expected: (0L, 0), actual: gallery.Retained);
     [Fact]
     public void TheGalleryFollowsTheDisplayAndTheDeckRespondsToTimedViews() {
-        using var fixture = CompiledWorldFixtures.BootAuthored(relative: "worlds/gallery/gallery.puck");
-        var definition = fixture.Server.Definition;
+        var definition = gallery.Definition;
         var host = definition.Host;
         var profile = WorldDeviceProfiles.Select(render: definition.Render, adapterName: "AMD Custom GPU 0932 (RADV VANGOGH)");
 

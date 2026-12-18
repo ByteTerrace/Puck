@@ -1,4 +1,4 @@
-using System.Text.RegularExpressions;
+using Puck.Abstractions.Counting;
 using Puck.Testing;
 using Xunit;
 
@@ -10,24 +10,33 @@ namespace Puck.World.Tests;
 /// assembly dropped from the catalog's anchors, or one anchored that declares none, fails here, and the catalog lists
 /// as many refusals as those sources tag.
 /// </summary>
-public sealed partial class RefusalCatalogAnchorLawTests {
-    [GeneratedRegex(pattern: @"^\s*\[Refusal\(", options: RegexOptions.Multiline)]
-    private static partial Regex RefusalTag();
+public sealed class RefusalCatalogAnchorLawTests {
+    [Fact]
+    public void FindingARefusalDoesNotAllocateTheSourceOrItsLongestLine() {
+        using var repository = new TemporaryDirectory();
 
+        _ = repository.WriteText(name: "src/Puck.World/Puck.World.csproj", text: "<Project />");
+        _ = repository.WriteText(name: "src/Puck.World/Tag.cs", text: (new string(c: ' ', count: ((1 << 19) - 3)) + "[Refusal(\"door\")]\n"));
+
+        void Scan() {
+            var (projects, tags) = RefusalDeclaringProjects.Of(repositoryRoot: repository.RootPath);
+            Assert.Equal(expected: "Puck.World", actual: Assert.Single(collection: projects));
+            Assert.Equal(actual: tags, expected: 1);
+        }
+
+        Scan();
+        Assert.InRange(actual: AllocationWindow.Measure(window: Scan), low: 0L, high: (128L << 10));
+    }
     [Fact]
     public void TheCatalogAnchorsExactlyTheProjectsThatDeclareTheWorldsRefusals() {
         var root = RepositoryPaths.RequireRoot();
-        var projects = RefusalDeclaringProjects.Of(repositoryRoot: root);
+
+        var (projects, tagged) = RefusalDeclaringProjects.Of(repositoryRoot: root);
 
         Assert.Equal(
             expected: projects,
             actual: [.. RefusalCatalog.AnchoredAssemblies.Select(selector: static assembly => assembly.GetName().Name!).Order(comparer: StringComparer.Ordinal)]
         );
-
-        var tagged = projects.Sum(selector: project => Directory
-            .EnumerateFiles(path: Path.Combine(path1: root, path2: "src", path3: project), searchPattern: "*.cs", searchOption: SearchOption.AllDirectories)
-            .Where(predicate: static file => (!file.Replace(newChar: '/', oldChar: '\\').Contains(comparisonType: StringComparison.Ordinal, value: "/obj/") && !file.Replace(newChar: '/', oldChar: '\\').Contains(comparisonType: StringComparison.Ordinal, value: "/bin/")))
-            .Sum(selector: static file => RefusalTag().Count(input: File.ReadAllText(path: file))));
 
         Assert.Equal(expected: tagged, actual: RefusalCatalog.All().Count);
     }

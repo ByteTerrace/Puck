@@ -15,7 +15,7 @@ public sealed class RefusalCensusLawTests {
     public void TheCensusCountsExactlyTheProjectsThatDeclareTheWorldsRefusals() {
         Assert.True(condition: CliPaths.TryGetRepositoryRoot(repositoryRoot: out var repositoryRoot));
         Assert.Equal(
-            expected: RefusalDeclaringProjects.Of(repositoryRoot: repositoryRoot),
+            expected: RefusalDeclaringProjects.Of(repositoryRoot: repositoryRoot).Projects,
             actual: [.. RefusalCensus.Projects.Order(comparer: StringComparer.Ordinal)]
         );
 

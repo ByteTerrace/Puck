@@ -54,6 +54,8 @@ public static class GateRun {
             return CliExit.Refuse(verb: Verb, what: refused, why: error);
         }
 
+        // Only the selected steps need to survive while the suites run.
+        Puck.World.Transpiler.WorldCompileSession.FinishBatchCompilation();
         return Execute(change: change, clock: clock, directory: directory, gpu: gpu, gpuJobs: gpuJobs, repositoryRoot: repositoryRoot, runner: runner, suiteJobs: suiteJobs);
     }
     /// <summary>Reads what a run qualifies, once: the change against the merge base of HEAD and <paramref name="target"/>,
@@ -93,8 +95,8 @@ public static class GateRun {
         var stepsPath = Path.Combine(path1: directory, path2: "gate.steps");
         var shownLog = CliPaths.ToDisplay(fullPath: logPath);
         var shownSteps = CliPaths.ToDisplay(fullPath: stepsPath);
-        using var log = new StreamWriter(logPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
-        using var summary = new StreamWriter(stepsPath, false, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
+        using var log = new StreamWriter(path: logPath, append: false, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+        using var summary = new StreamWriter(path: stepsPath, append: false, encoding: new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
         var fileList = Path.Combine(path1: directory, path2: "format-sources.json");
         var sources = FormatSourcesOf(changed: changed, repositoryRoot: repositoryRoot);
 
@@ -139,7 +141,7 @@ public static class GateRun {
                         case GateStepKind.Analysis:
                         case GateStepKind.FileApp:
                         case GateStepKind.DeviceSuite:
-                            result = runner.Dotnet(repositoryRoot, step.Arguments);
+                            result = runner.Dotnet(repositoryRoot: repositoryRoot, arguments: step.Arguments);
                             break;
                         case GateStepKind.Suites:
                             // The plan's suites run side by side on the build step's output, from this process.

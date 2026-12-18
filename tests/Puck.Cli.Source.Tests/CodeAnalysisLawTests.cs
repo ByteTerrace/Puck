@@ -11,6 +11,29 @@ namespace Puck.Cli.Source.Tests;
 /// were kept. Every answer names the state it describes, and one that lacks a project never reads as whole.
 /// </summary>
 public sealed class CodeAnalysisLawTests {
+    [Fact]
+    public async Task ARefusedSolutionRunsNoGeneratorsAndKeepsNoProjectsToCompileAhead() {
+        using var scratch = await CodeScratchSolution.CreateAsync();
+
+        Directory.Delete(scratch.PathOf(name: "src/Side/obj"), recursive: true);
+        using var analysis = new CodeAnalysis(target: scratch.Target);
+        var token = TestContext.Current.CancellationToken;
+        var refused = await analysis.AnswerAsync(query: scratch.References("Made"), mayBuild: true, cancellationToken: token);
+
+        Assert.Equal(expected: 2, actual: refused.ExitCode);
+        Assert.Contains(expectedSubstring: "dotnet restore", actualString: refused.Messages[0]);
+        var projects = 0;
+
+        await analysis.WarmAsync(jobs: 1, cancellationToken: token, mayContinue: () => { projects++; return false; });
+        var outputs = Directory.EnumerateFiles(path: CodeWorkspace.StoreOf(root: scratch.Root), searchPattern: "names", searchOption: SearchOption.AllDirectories).Count();
+
+        Assert.Equal(actual: (projects, outputs), expected: (0, 0));
+        var partial = await analysis.AnswerAsync(query: scratch.References("Made", partial: true), mayBuild: true, cancellationToken: token);
+
+        Assert.Equal(expected: 0, actual: partial.ExitCode);
+        Assert.NotEmpty(collection: partial.Output);
+    }
+
     private static IEnumerable<CodeQuery> Questions(CodeScratchSolution scratch) {
         foreach (var name in new[] { "Counter", "Next", "Area", "Common", "One", "Made", "Added", "Renamed", "Peek", "Extra" }) { yield return scratch.References(name: name); }
         yield return scratch.References(name: "IShape", relation: ReferencesRelation.Impl);
