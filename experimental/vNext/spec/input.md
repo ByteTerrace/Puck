@@ -36,8 +36,9 @@ u16  n, events[n]            {u16 port, D sender world, u64 seq, u32 length, byt
 u16  n, acks[n]              {u16 port, u64 floor}: sorted by port, unique; event outbound ports only
 ```
 
-Seat and port numbers index the plan's sorted `seats` and `ports` (`spec/plan.md` §2) of the plan tick `t` runs under:
-the switch's plan when there is one. Nothing in a `TickInput` names a plan by index: a switch names the plan by its full
+Validate each command and sample against its layout descriptor before copying it (layout.md §8, `INP14`).
+Seat and port numbers index the sorted `seats` and `ports` (`spec/plan.md` §2) of the proposed plan on a switch,
+even if its migration later refuses (§6), and of the running plan otherwise. A switch names the plan by its full
 hash, and the chain names the plan of every tick (the attack on C 1's two readings of index 1 cannot arise).
 
 ## 3. The chain

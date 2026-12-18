@@ -67,7 +67,7 @@ public static partial class VectorFiles {
             Func<ushort, (ulong, ulong)>? state = expect.TryGetValue("in.port-state", out var ps)
                 ? port => ps.Split(' ').Select(x => x.Split(':')).Where(x => x[0] == port.ToString()).Select(x => (ulong.Parse(x[1]), ulong.Parse(x[2]))).First()
                 : null;
-            input.Check(plan, i => Plans.Layouts(plan.Seats[i].Layout), state);
+            input.Check(plan, Plans.Layouts, state);
         }
         yield return V("tick", input.Tick);
         yield return V("switch", input.Switch?.ToString() ?? "none");
@@ -137,6 +137,7 @@ public static partial class VectorFiles {
         yield return Bad("refuse-zero", (right with { Commands = new[] { new Command(0, new byte[6]) } }).Encode(), "INP05", "an all-zero command, which must be omitted", "command bytes all zero");
         yield return Bad("refuse-port", (all with { Samples = new[] { all.Samples[0] with { Port = 0 } } }).Encode(), "INP06", "a sample on port 0 (arrivals), an event port", "sample port 0", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
         yield return Bad("refuse-sample-length", (all with { Samples = new[] { all.Samples[0] with { Bytes = [1, 2] } } }).Encode(), "INP07", "a 2-byte sample for a 6-byte record", "sample length 2", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
+        yield return Bad("refuse-sample-axis", (all with { Samples = new[] { all.Samples[0] with { Bytes = [0, 128, 0, 0, 0, 0] } } }).Encode(), "INP14", "an invalid Stick arriving as a sampled record", "sample x is -32768", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:2:6"));
         yield return Bad("refuse-seq", all.Encode(), "INP08", "events 4 and 5 when the port's floor is 4: seq 4 is a duplicate", "the port state says floor 4", ("in.plan", "ports"), ("in.port-state", "0:4:0 1:2:6"));
         yield return Bad("refuse-ack", all.Encode(), "INP09", "an acknowledgement of 3 when 3 is already acknowledged", "the port state says acked 3", ("in.plan", "ports"), ("in.port-state", "0:3:0 1:3:6"));
         yield return Bad("refuse-trailing", [.. r, 0], "INP10", "slice-right with one byte after its acknowledgements", "one zero byte appended");

@@ -134,12 +134,13 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
     /// Checks the input against the plan tick t runs under and the world block's port state before the tick
     /// (INP04, INP06-INP09). <paramref name="portState"/> gives (floor or acked, next seq) for a port; null skips those checks.
     /// </summary>
-    public void Check(Plan plan, Func<int, LayoutDescriptor> seatLayout, Func<ushort, (ulong Floor, ulong NextSeq)>? portState = null) {
+    public void Check(Plan plan, Func<Digest, LayoutDescriptor> layouts, Func<ushort, (ulong Floor, ulong NextSeq)>? portState = null) {
         foreach (var c in Commands) {
             Require.That(c.Seat < plan.Seats.Count, "INP06", $"a command names port {c.Seat}, which is not a seat port of the plan; record it against the right port");
-            var size = seatLayout(c.Seat).Size;
+            var layout = layouts(plan.Seats[c.Seat].Layout);
+            var size = layout.Size;
             Require.That(c.Bytes.Length == size, "INP04", $"seat {c.Seat} has {c.Bytes.Length} command bytes but its layout is {size}; quantize the command to the seat's type");
-            Value(seatLayout(c.Seat), c.Bytes, $"seat {c.Seat}'s command");
+            Value(layout, c.Bytes, $"seat {c.Seat}'s command");
         }
         Port PortOf(ushort port, PortKind kind, string what) {
             var ok = port < plan.Ports.Count && plan.Ports[port].Kind == kind;
@@ -149,6 +150,7 @@ public sealed record TickInput(ulong Tick, Digest? Switch, Seq<Route> Routes, Se
         foreach (var s in Samples) {
             var p = PortOf(s.Port, PortKind.SampledIn, "a sample");
             Require.That(s.Bytes.Length == p.MaxBytes, "INP07", $"port {s.Port}'s sample has {s.Bytes.Length} bytes but its record is {p.MaxBytes}; record the whole export record");
+            Value(layouts(p.Layout), s.Bytes, $"port {s.Port}'s sample");
         }
         foreach (var group in Events.GroupBy(e => e.Port)) {
             var p = PortOf(group.Key, PortKind.EventIn, "an event");

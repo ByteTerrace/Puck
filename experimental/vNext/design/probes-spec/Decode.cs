@@ -122,7 +122,7 @@ internal static class Decode {
                     var cmd = Take(Small());
                     Require(cmd.ContainsAnyExcept((byte)0), "INP05");
                     if (plan != null) {
-                        Require(id == 0, "INP04");
+                        Require(id == 0, "INP06");
                         Stick(cmd, "INP04");
                     }
                     fields = Hex(cmd);

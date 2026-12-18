@@ -25,7 +25,7 @@ internal static class Compare {
         if (name != null) {
             var p = Plans.Named(name);
             var ports = state?.Split(' ').Select(s => s.Split(':')).ToDictionary(a => ushort.Parse(a[0]));
-            t.Check(p, i => Plans.Layouts(p.Seats[i].Layout), ports == null ? null :
+            t.Check(p, Plans.Layouts, ports == null ? null :
                 i => (ulong.Parse(ports[i][1]), ulong.Parse(ports[i][2])));
         }
         yield return $"{t.Tick} {t.Switch?.ToString() ?? "none"}";
