@@ -220,6 +220,8 @@ public sealed class McpInteropTests {
         using var release = new EventWaitHandle(initialState: false, mode: EventResetMode.ManualReset, name: signal);
         using var releaseSuccessor = new EventWaitHandle(initialState: false, mode: EventResetMode.ManualReset, name: successorSignal);
 
+        // Keep the real supervisor's run store out of the fixture's hand-off diff, as in this checkout.
+        checkout.Write(name: ".gitignore", text: "/.claude/agents/\n");
         checkout.Write(name: "file", text: "base");
         var baseline = checkout.Commit(message: "baseline");
         var compilation = CSharpCompilation.Create(

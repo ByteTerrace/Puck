@@ -14,6 +14,10 @@ public sealed class AgentSupervisorLawTests {
 
     private static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(seconds: 15);
 
+    // A host under pressure may wait indefinitely. Only the admission law changes
+    // this input, independently of the virtual deadlines and process fixtures.
+    private static (long Charge, long Limit)? Room() => (1L << 30, 8L << 30);
+
     // A CLI can stall before it reads a single byte. A prompt larger than the pipe must not prevent
     // either deadline from ending the process. Only the virtual clock can expire the deadlines.
     [Theory]
@@ -39,7 +43,7 @@ public sealed class AgentSupervisorLawTests {
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
+            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, memory: Room, store: store, turn: 1);
             var deadline = (reportsEnd ? AgentSupervisor.EndGrace : limit);
 
             if (reason == AgentEndReason.Stopped) {
@@ -84,7 +88,7 @@ public sealed class AgentSupervisorLawTests {
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
+            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, memory: Room, store: store, turn: 1);
             await clock.ExpireAsync(ct: Token, dueTime: AgentSupervisor.EndGrace, pending: turn).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
@@ -112,7 +116,7 @@ public sealed class AgentSupervisorLawTests {
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, store: store, turn: 1);
+            turn = AgentSupervisor.RunAsync(clock: clock, id: run.Id, memory: Room, store: store, turn: 1);
             var exit = await turn.WaitAsync(timeout: HangGuard, cancellationToken: Token);
 
             Assert.Equal(actual: exit, expected: 0);
@@ -144,14 +148,14 @@ public sealed class AgentSupervisorLawTests {
 
         scratch.Claim(id: "ended", turn: 1, at: clock.GetUtcNow());
         scratch.End(id: "ended", turn: 1, reason: AgentEndReason.Stopped, at: clock.GetUtcNow());
-        Assert.Equal(expected: CliExit.Failed, actual: await AgentSupervisor.RunAsync(clock: clock, id: "ended", store: store, turn: 1));
+        Assert.Equal(expected: CliExit.Failed, actual: await AgentSupervisor.RunAsync(clock: clock, id: "ended", memory: Room, store: store, turn: 1));
         Assert.Null(@object: store.Process(id: "ended", turn: 1));
 
         var missing = scratch.Run(created: clock.GetUtcNow(), id: "missing-prompt");
 
         Assert.True(condition: store.TryCreate(run: missing));
         Assert.True(condition: store.TryClaimTurn(id: missing.Id, turn: new AgentTurnRecord(Turn: 1, CreatedUtc: clock.GetUtcNow(), TimeoutMinutes: null)));
-        Assert.Equal(expected: CliExit.Failed, actual: await AgentSupervisor.RunAsync(clock: clock, id: missing.Id, store: store, turn: 1));
+        Assert.Equal(expected: CliExit.Failed, actual: await AgentSupervisor.RunAsync(clock: clock, id: missing.Id, memory: Room, store: store, turn: 1));
         Assert.Equal(expected: AgentEndReason.NotStarted, actual: store.End(id: missing.Id, turn: 1)?.Reason);
         Assert.Null(@object: store.Process(id: missing.Id, turn: 1));
     }
@@ -176,7 +180,7 @@ public sealed class AgentSupervisorLawTests {
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: 1).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+            await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, memory: Room, store: store, turn: 1).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             var status = await new AgentRuns(store: store, clock: TimeProvider.System).StatusAsync(id: run.Id, cancellationToken: Token);
 
             Assert.Equal(expected: "checks-failed", actual: AgentText.Name(state: status!.State));
@@ -259,7 +263,7 @@ public sealed class AgentSupervisorLawTests {
             for (var attempt = 1; (attempt <= 3); attempt++) {
                 Assert.Equal(expected: attempt, actual: store.LastTurn(id: run.Id));
                 if (attempt > 1) { Assert.Contains(expectedSubstring: "Uncommitted paths", actualString: File.ReadAllText(path: store.PromptOf(id: run.Id, turn: attempt))); }
-                await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: attempt, launcher: launcher).WaitAsync(timeout: HangGuard, cancellationToken: Token);
+                await AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, memory: Room, store: store, turn: attempt, launcher: launcher).WaitAsync(timeout: HangGuard, cancellationToken: Token);
             }
             Assert.Equal(expected: 3, actual: store.LastTurn(id: run.Id));
             Assert.Equal(expected: AgentHoldReason.ChecksFailed, actual: store.RelayHold(id: run.Id)?.Reason);
@@ -289,7 +293,7 @@ public sealed class AgentSupervisorLawTests {
         try {
             Environment.SetEnvironmentVariable(variable: "PATH", value: ((scratch.Worktree + Path.PathSeparator) + path));
             Assert.Equal(expected: fixture, actual: Puck.Abstractions.ChildProcess.FindExecutable(name: run.Cli.Name));
-            task = AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, store: store, turn: 1);
+            task = AgentSupervisor.RunAsync(clock: TimeProvider.System, id: run.Id, memory: Room, store: store, turn: 1);
             var ready = Path.Combine(path1: scratch.Worktree, path2: "ready");
 
             while (!File.Exists(path: ready)) { await Task.Delay(millisecondsDelay: 25, cancellationToken: bound.Token); }
