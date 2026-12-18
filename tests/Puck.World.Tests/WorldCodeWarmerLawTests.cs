@@ -6,17 +6,59 @@ using Xunit;
 namespace Puck.World.Tests;
 
 /// <summary>Laws for <see cref="WorldCodeWarmer"/>: it prepares the methods with IL of their own that the engine's
-/// assemblies declare, follows the engine's own references only, reports what it did, and stops rather than throws.</summary>
+/// assemblies declare, follows the engine's own references only, passes over another operating system's, reports what it
+/// did, and stops rather than throws.</summary>
 public sealed class WorldCodeWarmerLawTests {
+    // The assemblies only Windows runs, which the World ships on every system; the Linux platform's two are their twins.
+    private static readonly string[] WindowsAssemblies = ["Puck.DirectX", "Puck.DirectX.Presentation", "Puck.Launcher.Windows", "Puck.Platform.Windows"];
+    private static readonly string[] LinuxAssemblies = ["Puck.Launcher.Linux", "Puck.Platform.Linux"];
+    // The Windows SDK's projection, which a Linux install does not carry.
+    private static readonly string[] WindowsProjection = ["Microsoft.Windows.SDK.NET", "WinRT.Runtime"];
+
     [Fact]
     public void TheClosureHoldsTheEntryAndEachPuckReferenceOnce() {
-        var closure = WorldCodeWarmer.PuckClosure(entry: typeof(WorldCodeWarmer).Assembly);
+        var closure = WorldCodeWarmer.PuckClosure(entry: typeof(WorldCodeWarmer).Assembly, runsOn: OperatingSystem.IsOSPlatform);
         var names = closure.Select(selector: static assembly => assembly.GetName().Name).ToArray();
 
         Assert.Equal(expected: typeof(WorldCodeWarmer).Assembly, actual: closure[0]);
         Assert.Contains(collection: names, expected: "Puck.World.Server");
         Assert.All(collection: names, action: static name => Assert.StartsWith(actualString: name, expectedStartString: "Puck"));
         Assert.Equal(expected: names.Length, actual: names.Distinct().Count());
+    }
+    // The Deck's first run: the warmer walked into Puck.Platform.Windows on Linux and stopped at the Windows SDK projection
+    // it names, preparing nothing of the assemblies after it.
+    [Fact]
+    public void OnLinuxTheClosureReachesNoWindowsCode() {
+        var closure = WorldCodeWarmer.PuckClosure(entry: typeof(WorldCodeWarmer).Assembly, runsOn: static system => string.Equals(a: system, b: "linux", comparisonType: StringComparison.OrdinalIgnoreCase));
+        var names = closure.Select(selector: static assembly => assembly.GetName().Name!).ToArray();
+
+        Assert.All(collection: WindowsAssemblies, action: name => Assert.DoesNotContain(collection: names, expected: name));
+        Assert.All(collection: LinuxAssemblies, action: name => Assert.Contains(collection: names, expected: name));
+        Assert.All(collection: closure, action: static assembly => Assert.DoesNotContain(collection: assembly.GetReferencedAssemblies().Select(selector: static reference => reference.Name), filter: static name => WindowsProjection.Contains(value: name)));
+        Assert.Contains(collection: names, expected: "Puck.SdfVm");
+        Assert.Contains(collection: names, expected: "Puck.Vulkan");
+    }
+    [Fact]
+    public void OnWindowsTheClosureReachesNoLinuxCode() {
+        var names = WorldCodeWarmer.PuckClosure(entry: typeof(WorldCodeWarmer).Assembly, runsOn: static system => string.Equals(a: system, b: "windows", comparisonType: StringComparison.OrdinalIgnoreCase)).Select(selector: static assembly => assembly.GetName().Name!).ToArray();
+
+        Assert.All(collection: LinuxAssemblies, action: name => Assert.DoesNotContain(collection: names, expected: name));
+        Assert.All(collection: WindowsAssemblies, action: name => Assert.Contains(collection: names, expected: name));
+    }
+    // A new assembly that names the Windows projection, or the Windows platform's code, is Windows code too: stamped, the
+    // warmer passes over it on Linux.
+    [Fact]
+    public void EveryAssemblyThatNamesWindowsCodeIsStampedForWindows() {
+        var reached = Puck.Assets.AssemblyReach.Of(root: typeof(WorldCodeWarmer).Assembly);
+        var windows = reached.Values.Where(predicate: static assembly => !WorldCodeWarmer.ServesThisSystem(assembly: assembly, runsOn: static system => (system != "windows"))).Select(selector: static assembly => assembly.GetName().Name!).ToHashSet();
+
+        Assert.Equal(expected: WindowsAssemblies, actual: windows.Order(comparer: StringComparer.Ordinal));
+        foreach (var assembly in reached.Values) {
+            var references = assembly.GetReferencedAssemblies().Select(selector: static reference => reference.Name!).ToArray();
+            var namesWindows = (references.Any(predicate: static name => WindowsProjection.Contains(value: name)) || ((assembly.GetName().Name is not ("Puck.World")) && references.Any(predicate: windows.Contains)));
+
+            Assert.True(condition: (!namesWindows || windows.Contains(item: assembly.GetName().Name!)), userMessage: $"{assembly.GetName().Name} names Windows code but is not stamped PuckOperatingSystem=windows.");
+        }
     }
     [Fact]
     public void PreparingCountsOnlyTheMethodsWithIlOfTheirOwn() {
@@ -69,7 +111,8 @@ public sealed class WorldCodeWarmerLawTests {
         Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.Start(entry: typeof(Specimens).Assembly, error: null!));
         Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.Run(assemblies: null!, error: error));
         Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.Run(assemblies: static () => [], error: null!));
-        Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.PuckClosure(entry: null!));
+        Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.PuckClosure(entry: null!, runsOn: OperatingSystem.IsOSPlatform));
+        Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.PuckClosure(entry: typeof(Specimens).Assembly, runsOn: null!));
         Assert.Throws<ArgumentNullException>(testCode: () => WorldCodeWarmer.Prepare(assemblies: null!));
     }
 

@@ -8,7 +8,9 @@ The Windows concrete backends behind `Puck.Platform`'s contracts.
   `Win32NativeWindowBackend`), `Win32ClipboardService`, VRR/EDID handling,
   and live placement (`Win32NativeWindow.Placement`: client size through
   `AdjustWindowRectEx` and `SetWindowPos`, centring in the monitor's work area,
-  the borderless fullscreen Alt+Enter also toggles).
+  the borderless fullscreen Alt+Enter also toggles). The pump reads `IsWindowVisible`
+  and `IsIconic` independently of focus and client size. Starting maximized can
+  skip `WM_SHOWWINDOW`.
 - **Camera/capture**—`Win32MediaFoundationCameraService` (the webcam,
   Media Foundation plus the camera frame server), `Win32NativeImageCaptureService`
   (Windows Graphics Capture desktop/window feeds).

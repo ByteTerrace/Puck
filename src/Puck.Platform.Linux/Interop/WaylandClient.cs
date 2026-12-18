@@ -9,11 +9,12 @@ namespace Puck.Platform.Linux.Interop;
 /// <c>wl_compositor_interface</c>, <c>wl_pointer_interface</c> and the rest) are exported data symbols of
 /// libwayland-client and are resolved with <see cref="NativeLibrary"/>, so they are correct by construction. The
 /// tables of protocols libwayland does not ship (xdg-shell, <c>zwp_relative_pointer_v1</c>,
-/// <c>zwp_pointer_constraints_v1</c> and <c>wp_cursor_shape_v1</c>) are hand-built here at version 1, each listing
+/// <c>zwp_pointer_constraints_v1</c> and <c>wp_cursor_shape_v1</c>) are hand-built here at xdg-shell version 6 and extension version 1, each listing
 /// every event its protocol XML declares at that version and its requests up to the last one sent, in the XML's order.
 /// Requests are issued through <c>wl_proxy_marshal_array_flags</c>; the parent proxy's own interface drives argument
 /// serialization. This code only runs on Linux; the declarations compile everywhere.</remarks>
 internal static unsafe partial class WaylandClient {
+    public const int XdgVersion = 6;
     public const uint WlMarshalFlagDestroy = 1;
 
     // wl_display / wl_registry core opcodes.
@@ -154,6 +155,8 @@ internal static unsafe partial class WaylandClient {
     public static nint CreateSurface(nint compositor) => Create(@interface: SurfaceInterface, opcode: WlCompositorCreateSurfaceOpcode, parent: compositor);
     public static nint GetXdgSurface(nint wmBase, nint surface) => Create(parent: wmBase, opcode: XdgWmBaseGetXdgSurfaceOpcode, @interface: XdgSurfaceInterface, surface);
     public static nint GetToplevel(nint xdgSurface) => Create(@interface: XdgToplevelInterface, opcode: XdgSurfaceGetToplevelOpcode, parent: xdgSurface);
+    public static void Maximize(nint toplevel) => Request(proxy: toplevel, opcode: 9);
+    public static void Fullscreen(nint toplevel) => Request(proxy: toplevel, opcode: 11, 0);
     public static void SetToplevelTitle(nint toplevel, nint titleUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetTitleOpcode, titleUtf8);
     public static void SetToplevelAppId(nint toplevel, nint appIdUtf8) => Request(proxy: toplevel, opcode: XdgToplevelSetAppIdOpcode, appIdUtf8);
     public static void AckConfigure(nint xdgSurface, uint serial) => Request(proxy: xdgSurface, opcode: XdgSurfaceAckConfigureOpcode, (nint)serial);
@@ -468,20 +471,30 @@ internal static unsafe partial class WaylandClient {
 
             // Build order respects cross-references: toplevel <- surface <- wm_base.
             XdgToplevelInterfaceHandle = BuildInterface(
-                eventCount: 2,
+                eventCount: 4,
                 events: BuildMessages(messages: [
                     ("configure", "iia", null),
-                    ("close", "", null)
+                    ("close", "", null),
+                    ("configure_bounds", "4ii", null),
+                    ("wm_capabilities", "5a", null)
                 ]),
-                methodCount: 4,
+                methodCount: 12,
                 methods: BuildMessages(messages: [
                     ("destroy", "", null),
                     ("set_parent", "?o", null),
                     ("set_title", "s", null),
-                    ("set_app_id", "s", null)
+                    ("set_app_id", "s", null),
+                    ("show_window_menu", "ouii", null),
+                    ("move", "ou", null),
+                    ("resize", "ouu", null),
+                    ("set_max_size", "ii", null),
+                    ("set_min_size", "ii", null),
+                    ("set_maximized", "", null),
+                    ("unset_maximized", "", null),
+                    ("set_fullscreen", "?o", null)
                 ]),
                 name: "xdg_toplevel",
-                version: 1
+                version: XdgVersion
             );
             XdgSurfaceInterfaceHandle = BuildInterface(
                 eventCount: 1,
@@ -497,7 +510,7 @@ internal static unsafe partial class WaylandClient {
                     ("ack_configure", "u", null)
                 ]),
                 name: "xdg_surface",
-                version: 1
+                version: XdgVersion
             );
             XdgWmBaseInterfaceHandle = BuildInterface(
                 eventCount: 1,
@@ -512,7 +525,7 @@ internal static unsafe partial class WaylandClient {
                     ("pong", "u", null)
                 ]),
                 name: "xdg_wm_base",
-                version: 1
+                version: XdgVersion
             );
             Initialized = true;
         }

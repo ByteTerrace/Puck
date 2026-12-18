@@ -48,4 +48,8 @@ public readonly record struct FrameRender(FrameCompletion Completion, string? Re
 /// <param name="Context">The context the root actually rendered with; <see langword="null"/> for a root that has none to
 /// report, which rendered with the host's. The host paces a capture on it, so the host and the graph hold one render
 /// clock (the World's root renders on the delivered snapshot's clock, not the host's).</param>
-public readonly record struct RootFrame(Surface Surface, FrameRender Render, FrameContext? Context = null);
+public readonly record struct RootFrame(Surface Surface, FrameRender Render, FrameContext? Context = null) {
+    /// <summary>Gets whether a completed output is still a placeholder for content arriving in the background.
+    /// A window keeps its loading view. A tick or capture may still use the completed frame.</summary>
+    public bool IsPlaceholder { get; init; }
+}

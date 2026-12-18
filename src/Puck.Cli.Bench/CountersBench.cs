@@ -123,8 +123,7 @@ public static class CountersBench {
                 return CliExit.Refuse(verb: Verb, what: "the counters workload", why: worldError.ReplaceLineEndings(replacementText: " "));
             }
 
-            width = workload.Host.Width;
-            height = workload.Host.Height;
+            (width, height) = workload.Host.InitialExtent;
         } catch (Exception exception) when ((exception is IOException or UnauthorizedAccessException or JsonException or KeyNotFoundException or InvalidOperationException or FormatException)) {
             return CliExit.Refuse(verb: Verb, what: "the counters workload", why: exception.Message.ReplaceLineEndings(replacementText: " "));
         }

@@ -80,7 +80,9 @@ public sealed partial class WorldRenderSettings {
         }
         return false;
     }
-    /// <summary>Checks a pin against the range it has while enabled, refusing its view and value by name.</summary>
+    /// <summary>Checks a pin against the range it holds (<see cref="PinRange"/>) on the tiers' lattice
+    /// (<see cref="WorldRenderScaleTiers.Snap"/>), refusing its view and value by name in the words the
+    /// <c>world.render-scale</c> echo uses.</summary>
     public bool CanPin(string view, float scale, out string? refusal) {
         if (view == "*") {
             foreach (var name in m_renderViews.Keys) {
@@ -96,28 +98,43 @@ public sealed partial class WorldRenderSettings {
             refusal = null;
             return true;
         }
-        var ceiling = Authored(view: view);
+        var (floor, ceiling) = PinRange(view: view);
+        var snapped = WorldRenderScaleTiers.Snap(scale: scale);
 
-        if (RenderGraphExtent.Quantize(fraction: ceiling) >= 1d) {
-            ceiling = WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter);
-        }
-        if (!float.IsFinite(f: scale) || (scale < Math.Min(val1: Floor(view: view), val2: ceiling)) || (scale > ceiling)) {
-            refusal = $"pin '{scale}' for '{view}' is outside floor {Math.Min(val1: Floor(view: view), val2: ceiling)}..ceiling {ceiling}";
+        // The range compares on the lattice too, so a bound spelled as the echo spells it is inside; the stored pin is
+        // clamped to the range itself (SetResolution).
+        if (!float.IsFinite(f: scale) || (snapped < WorldRenderScaleTiers.Snap(scale: floor)) || (snapped > WorldRenderScaleTiers.Snap(scale: ceiling))) {
+            refusal = $"pin {WorldRenderScaleTiers.Spell(scale: scale)} for '{view}' is outside its range {WorldRenderScaleTiers.Spell(scale: floor)}..{WorldRenderScaleTiers.Spell(scale: ceiling)}{(Governed(view: view) ? ", or 1 for native" : string.Empty)}";
             return false;
         }
         refusal = null;
         return true;
+    }
+    /// <summary>The range a pin holds the view in and its controller adapts within, the one the
+    /// <c>world.render-scale</c> echo reports: from its floor to the ceiling it allocates while it adapts or holds a pin,
+    /// which for a ceiling that quantizes to native is three-quarter, since a native view reconstructs nothing. A player
+    /// view's pin of exactly 1 renders native besides (<see cref="CanPin"/>).</summary>
+    /// <param name="view">The view's name.</param>
+    /// <returns>The floor and the ceiling, on the tiers' lattice.</returns>
+    public (float Floor, float Ceiling) PinRange(string view) {
+        var ceiling = AdaptiveCeiling(scale: Authored(view: view));
+
+        return (Math.Min(val1: TierFloor(view: view), val2: ceiling), ceiling);
     }
     /// <summary>The view's effective allocation ceiling, retaining the native reconstruction rule.</summary>
     public float Ceiling(string view) {
         if (NativePin(view)) { return 1f; }
         var scale = Authored(view: view);
 
-        return ((Enabled(view: view) && (RenderGraphExtent.Quantize(fraction: scale) >= 1d))
-            ? WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter) : scale);
+        return (Enabled(view: view) ? AdaptiveCeiling(scale: scale) : scale);
     }
     /// <summary>The saved quality or tier floor, bounded by the view's ceiling.</summary>
-    public float Floor(string view) {
+    public float Floor(string view) => Math.Min(val1: TierFloor(view: view), val2: Ceiling(view: view));
+    // A view adapts or holds a pin below native: an authored ceiling that quantizes to native allocates at three-quarter.
+    private static float AdaptiveCeiling(float scale) => ((RenderGraphExtent.Quantize(fraction: scale) >= 1d)
+        ? WorldRenderScaleTiers.Scale(tier: WorldRenderScaleTier.ThreeQuarter) : scale);
+    // The saved quality's or the selected tier's floor, before any ceiling bounds it.
+    private float TierFloor(string view) {
         var quality = Quality(view: view);
         var defaults = (Governed(view: view) ? Quality(view: "*") : null);
         var selectedTier = (quality?.Tier ?? GraphTier(view: view));
@@ -127,7 +144,7 @@ public sealed partial class WorldRenderSettings {
             (((defaults?.Tier is { } inherited) ? m_resolutionDefinition?.Render.Preset(tier: inherited)?.RenderScaleFloor : null) ??
             WorldRenderScaleTier.Quarter))));
 
-        return Math.Min(val1: WorldRenderScaleTiers.Scale(tier: tier), val2: Ceiling(view: view));
+        return WorldRenderScaleTiers.Scale(tier: tier);
     }
     /// <summary>Whether this view adapts or holds a pin; never while the views render their reference.</summary>
     public bool Enabled(string view) {
@@ -161,6 +178,9 @@ public sealed partial class WorldRenderSettings {
         }
         if ((operation == WorldRenderScaleOperation.Pin) && !CanPin(refusal: out refusal, scale: scale, view: view)) {
             return false;
+        }
+        if ((operation == WorldRenderScaleOperation.Pin) && (scale != 1f)) {
+            scale = WorldRenderScaleTiers.Snap(scale: scale);
         }
         if (operation is WorldRenderScaleOperation.Ceiling or WorldRenderScaleOperation.Floor) {
             m_qualityChanged = true;

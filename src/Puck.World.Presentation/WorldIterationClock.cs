@@ -67,17 +67,16 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
     private Func<SdfWorldResidency?>? m_presented;
 
     private readonly TaskCompletionSource m_firstFrame = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
-    private readonly TaskCompletionSource m_worldDrawn = new(creationOptions: TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Gets a task that completes when the boot's first frame is produced, so work the first frame does not
     /// need (a background warm-up) waits behind it rather than contending with the start. Never completes on a host
     /// that produces no frame.</summary>
     public Task FirstFrame => m_firstFrame.Task;
-    /// <summary>Gets a task that completes at the boot's first frame that draws the world: its own program, with the meshes
-    /// its own bake made, which is what a person waiting at the start first sees. Never completes on a host that produces
-    /// no frame.</summary>
-    public Task WorldDrawn => m_worldDrawn.Task;
 
+    /// <summary>Gets whether the boot's world shows whole: every mesh group its program draws draws its own geometry
+    /// (the boot loop's <c>shown</c> stage), or the boot loop has ended, or there is none. Until then a first start
+    /// shows a world still arriving, which the boot's notice (<see cref="WorldBootNotice"/>) says.</summary>
+    public bool BootShowsWhole => ((m_boot is not { } boot) || (boot.Shown is not null) || !boot.Open);
     /// <inheritdoc/>
     public long Loops =>((Chain.Latest ?? m_boot)?.Number ?? Chain.Count);
 
@@ -201,15 +200,9 @@ public sealed class WorldIterationClock(WorldPresentationFeed feed) : IWorldIter
             Advance(bakes: bakes, loop: boot, now: now, previous: previous, probe: probe);
             if (previous == 0L) { _ = m_firstFrame.TrySetResult(); }
         }
-        // Whatever loops run, the first frame whose view draws the world's own program with its own meshes is the one a
-        // person waiting at the start first sees.
-        if (!m_worldDrawn.Task.IsCompleted && (Presented() is { } presented) && (CompositionOf(probe: probe, residency: presented) is { } drawn) &&
-            ReferenceEquals(objA: presented.MeshPathBake.Program, objB: drawn.Program) && presented.MeshPathBake.DrawsOwn) {
-            _ = m_worldDrawn.TrySetResult();
-        }
         m_followed = (now, previous);
         Chain.Follow(advance: (m_follow ??= Followed));
-        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, promised: Puck.Hosting.Jobs.MemoryAccount.Shared.Read().Reserved, tick: feed.CompletedTick);
+        m_readiness.Observe(bakes: bakes, engineReady: probe.IsReady, tick: feed.CompletedTick);
     }
 
     // The World's own readiness lines, read over the same produced frames.

@@ -38,7 +38,6 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
     private const uint WlSeatCapabilityPointer = 1;
     private const uint WlSeatCapabilityKeyboard = 2;
     private const uint WlSeatCapabilityTouch = 4;
-    private const uint XdgWmBaseMaxVersion = 1;
     private const uint ExtensionMaxVersion = 1;
 
     private static readonly Lock ListenerLock = new();
@@ -69,6 +68,8 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
     private bool m_hasPainted;
     private bool m_isOpen = true;
     private bool m_isVisible;
+    private bool m_suspended;
+    private bool m_pendingSuspended;
     private nint m_registry;
     private GCHandle m_selfHandle;
     private nint m_surface;
@@ -120,6 +121,11 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
         AddListener(listener: ToplevelListener, proxy: m_toplevel);
 
         ApplyTitleAndAppId();
+        if (m_options.StartFullscreen || LinuxWindowExtent.InGamescope(environment: Environment.GetEnvironmentVariable)) {
+            WaylandClient.Fullscreen(toplevel: m_toplevel);
+        } else if (m_options.StartMaximized) {
+            WaylandClient.Maximize(toplevel: m_toplevel);
+        }
 
         WaylandClient.Commit(surface: m_surface);
         _ = WaylandClient.wl_display_roundtrip(display: m_display);
@@ -129,7 +135,7 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
     public bool HasPainted => m_hasPainted;
     public uint Height { get; private set; }
     public bool IsOpen => (!m_disposed && m_isOpen);
-    public bool IsVisible => m_isVisible;
+    public bool IsVisible => (m_isVisible && !m_suspended);
     public ulong ResizeCount { get; private set; }
     public string Title => m_options.Title;
     public uint Width { get; private set; }
@@ -239,7 +245,9 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
             ]);
             ToplevelListener = BuildListener(functionPointers: [
                 ((nint)((delegate* unmanaged[Cdecl]<nint, nint, int, int, nint, void>)&ToplevelConfigure)),
-                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, void>)&ToplevelClose))
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, void>)&ToplevelClose)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, int, int, void>)&ToplevelBounds)),
+                ((nint)((delegate* unmanaged[Cdecl]<nint, nint, nint, void>)&ToplevelCapabilities))
             ]);
             SeatListener = BuildListener(functionPointers: [
                 ((nint)((delegate* unmanaged[Cdecl]<nint, nint, uint, void>)&SeatCapabilities)),
@@ -318,7 +326,7 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
                 m_compositor = BindGlobal(interfacePointer: WaylandClient.CompositorInterface, name: name, offered: version, supported: WlCompositorMaxVersion);
                 return;
             case "xdg_wm_base":
-                m_wmBase = BindGlobal(interfacePointer: WaylandClient.XdgWmBaseInterface, name: name, offered: version, supported: XdgWmBaseMaxVersion);
+                m_wmBase = BindGlobal(interfacePointer: WaylandClient.XdgWmBaseInterface, name: name, offered: version, supported: WaylandClient.XdgVersion);
                 return;
             // The first seat is the one whose devices the window reads; a second seat's devices are not this window's.
             case "wl_seat" when (m_seat == 0):
@@ -389,7 +397,14 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
         m_isOpen = false;
         m_isVisible = false;
     }
-    private void OnToplevelConfigure(int width, int height) {
+    internal static bool Suspended(ReadOnlySpan<uint> states) => states.Contains(value: 9U); // xdg_toplevel.state.suspended, v6
+
+    private void OnToplevelConfigure(int width, int height, nint states) {
+        // wl_array is { size_t size, size_t alloc, void *data }. Read the state even for a 0x0
+        // configure, which leaves the size to the client. The following surface configure commits it.
+        var bytes = Marshal.ReadIntPtr(ptr: states);
+        var data = Marshal.ReadIntPtr(ptr: states, ofs: (2 * IntPtr.Size));
+        m_pendingSuspended = Suspended(states: new ReadOnlySpan<uint>(pointer: (void*)data, length: (int)(bytes / sizeof(uint))));
         if (
             (width <= 0) ||
             (height <= 0)
@@ -418,7 +433,7 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
             xdgSurface: m_xdgSurface
         );
         m_hasPainted = true;
-        m_isVisible = true;
+        m_suspended = m_pendingSuspended;
         WaylandClient.Commit(surface: m_surface);
     }
     // Reads whatever the compositor has sent without blocking and dispatches it. Another thread's Vulkan WSI may read
@@ -506,8 +521,13 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
         FromData(data: data)?.OnToplevelClose();
     }
     [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ToplevelBounds(nint data, nint toplevel, int width, int height) { }
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static void ToplevelCapabilities(nint data, nint toplevel, nint capabilities) { }
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
     private static void ToplevelConfigure(nint data, nint toplevel, int width, int height, nint states) {
         FromData(data: data)?.OnToplevelConfigure(
+            states: states,
             height: height,
             width: width
         );
@@ -570,7 +590,7 @@ internal sealed unsafe partial class WaylandNativeWindow : INativeWindow, INativ
 
         RepeatHeldKey();
     }
-    public void Show() {
+    public void Show(Puck.Abstractions.Presentation.Surface opening = default) {
         ObjectDisposedException.ThrowIf(
             condition: m_disposed,
             instance: this

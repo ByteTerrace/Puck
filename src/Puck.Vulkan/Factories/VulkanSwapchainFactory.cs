@@ -232,6 +232,9 @@ public sealed class VulkanSwapchainFactory : IVulkanSwapchainFactory {
         }
 
         return new(
+            // Read before anything presents, so a cycle the presentation engine answers before it knows the display's is
+            // never taken for the display's (VulkanSwapchain.RefreshCycleNanoseconds).
+            createdRefreshCycle: VulkanSwapchain.RefreshCycleOf(device: logicalDevice.Commands, swapchainHandle: swapchainHandle),
             device: logicalDevice.Commands,
             imageExtentHeight: height,
             imageExtentWidth: width,

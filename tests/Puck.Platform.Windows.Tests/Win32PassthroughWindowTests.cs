@@ -8,7 +8,29 @@ using Xunit;
 namespace Puck.Platform.Windows.Tests;
 
 // A hidden Puck window stands in for a captured window: what the passthrough posts, its own window procedure reads back.
-public sealed class Win32PassthroughWindowTests {
+public sealed partial class Win32PassthroughWindowTests {
+    [System.Runtime.InteropServices.LibraryImport("user32.dll")]
+    private static partial int ShowWindow(nint window, int command);
+
+    [Fact]
+    public void StartingMaximizedIsVisibleThroughMinimizeRestoreAndHide() {
+        if (!OperatingSystem.IsWindows()) { Assert.Skip(reason: "Requires Win32."); return; }
+        using var services = new ServiceCollection().AddWindowsPlatformWindowing().BuildServiceProvider();
+        using var window = services.GetServices<INativeWindowBackend>()
+            .Single(predicate: x => (x.Kind == NativeDisplayKind.Win32)).Create(options: new NativeWindowOptions { StartMaximized = true, Title = "Puck visibility verification" });
+        var handle = window.CreateSurfaceBinding().Win32!.Value.WindowHandle;
+
+        Assert.False(condition: window.IsVisible);
+        window.Show();
+        Assert.True(condition: window.IsVisible);
+        _ = ShowWindow(command: 7, window: handle); // SW_SHOWMINNOACTIVE
+        Assert.False(condition: window.IsVisible);
+        _ = ShowWindow(command: 9, window: handle); // SW_RESTORE
+        Assert.True(condition: window.IsVisible);
+        _ = ShowWindow(command: 0, window: handle); // SW_HIDE
+        Assert.False(condition: window.IsVisible);
+    }
+
     private static SourcePassthroughPoint At(float x, float y) => new(
         InClient: true,
         Logical: new Vector2(

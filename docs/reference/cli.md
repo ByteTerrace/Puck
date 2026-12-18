@@ -3863,8 +3863,9 @@ puck bench compare artifacts/route/<earlier run id> artifacts/route/<later run i
   passes, `world.residency`, the render counters) is absent.
 - **Size.** A windowed World opens at the device profile's frame bar (`Puck.World --frame-bar`, from `render.devices`'
   `frameBar`: 2560 by 1440 on the RTX 4070, 1920 by 1080 on the RTX 2060) unless `--width` and `--height` both name a
-  size; `--profile <name>` names the profile whose bar applies. The World refuses a boot whose adapter no profile with a
-  bar matches, naming the profiles that author one.
+  size; `--profile <name>` names the profile whose bar applies from the first frame. Otherwise the window takes the bar of
+  the profile the opened device selects as that selection applies, and a World whose device no profile with a bar matches
+  says so, naming the profiles that author one, and keeps its window's size.
 - **Topology and seats.** `--remote local` composes a delta over the world's entry into the run directory (`remote/world/`, with the documents the
   world's references reach, as `puck test` stages its worlds; nothing is written beside the entry) with its own namespace, a
   wildcard arrival row admitting one remote player, and a row pinning the authority's federation key under its namespace and one pinning the
@@ -3928,8 +3929,8 @@ puck bench compare artifacts/route/<earlier run id> artifacts/route/<later run i
   the tick and the place: a stick held while the body goes nowhere, a step out of the places its path crosses, a lost path, a pose that did
   not land, its time limit).
 - **Profile and console settings.** `--profile <name|auto|none>` (default `auto`) applies a device profile before the first chapter, by
-  sending the World `world.device-profile`: a name of the world's `render.devices` rows, the row whose `match` the
-  adapter's name contains, or none. Applying writes the profile's quality table through the `world.quality` levers
+  sending the World `world.device-profile`: a name of the world's `render.devices` rows, the first row with a `match` entry in
+  the name the opened device reports, or none. Applying writes the profile's quality table through the `world.quality` levers
   (windowed or offscreen) and caps the device and host memory pools at the profile's bars. Repeatable
   `--setting <console-line>` applies single-line console commands right after `world.device-profile` and before
   settling (for example `--setting 'world.shadows low'`), recording them under `conditions.settings` so comparisons

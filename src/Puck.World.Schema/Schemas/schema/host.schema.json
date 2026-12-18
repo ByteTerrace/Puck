@@ -6,12 +6,13 @@
   ],
   "properties": {
     "presentation": {
-      "description": "Which boot shape the world composes \u2014 see WorldHostPresentation. Defaults to Windowed, so every world authored before this field existed boots byte-identically; the --headless CLI flag reflects None for a single run without editing the document.",
+      "description": "Which boot shape the world composes \u2014 see WorldHostPresentation. Defaults to Windowed within a host section. The --headless CLI flag reflects None for a single run without editing the document.",
       "enum": [
         "Windowed",
         "None",
         "Offscreen"
       ],
+      "default": "Windowed",
       "title": "WorldHostPresentation",
       "x-enumDescriptions": {
         "Windowed": "Boot a native window, GPU device, and swapchain \u2014 World\u0027s original, still-default shape.",
@@ -20,15 +21,18 @@
       }
     },
     "width": {
-      "description": "The window client width in pixels.",
-      "type": "integer"
+      "description": "The window client width in pixels. Omit both dimensions to let the display choose.",
+      "type": "integer",
+      "default": 0
     },
     "height": {
-      "description": "The window client height in pixels.",
-      "type": "integer"
+      "description": "The window client height in pixels. Omit both dimensions to let the display choose.",
+      "type": "integer",
+      "default": 0
     },
     "surfaceFormat": {
       "description": "The preferred swapchain format: R8G8B8A8Unorm or B8G8R8A8Unorm, authored as r8g8b8a8 or b8g8r8a8.",
+      "default": "r8g8b8a8",
       "title": "GpuPixelFormat",
       "type": "string",
       "enum": [
@@ -38,7 +42,8 @@
     },
     "fullscreen": {
       "description": "Whether the window enters borderless fullscreen when first shown.",
-      "type": "boolean"
+      "type": "boolean",
+      "default": false
     },
     "presentMode": {
       "description": "The swapchain presentation algorithm.",
@@ -48,15 +53,18 @@
         "Immediate",
         "Adaptive"
       ],
+      "default": "Vsync",
       "title": "PresentMode"
     },
     "targetHertz": {
       "description": "The boot present-pacing target in Hz; 0 selects automatic display pacing. The world.target live lever owns \u0022now\u0022 thereafter.",
-      "type": "number"
+      "type": "number",
+      "default": 0
     },
     "exitAfterSeconds": {
       "description": "Seconds before the world auto-exits; 0 runs until the window is closed.",
-      "type": "integer"
+      "type": "integer",
+      "default": 0
     },
     "genlock": {
       "description": "The external-clock election policy, consumed at boot by the clock registry (which tolerates an unknown source id): null for the launcher\u0027s automatic election, or a non-whitespace source id / off. Shape-only validation (null or non-whitespace); the registry, not the validator, interprets the id.",
@@ -153,16 +161,6 @@
       "default": null
     }
   },
-  "required": [
-    "presentation",
-    "width",
-    "height",
-    "surfaceFormat",
-    "fullscreen",
-    "presentMode",
-    "targetHertz",
-    "exitAfterSeconds"
-  ],
   "additionalProperties": false,
   "default": null,
   "title": "WorldHostDefaults"

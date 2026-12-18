@@ -63,7 +63,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             ? "on"
             : "off")} dynamic-resolution={(settings.DynamicResolution
             ? "on"
-            : "off")} render-scale={RenderScaleName(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} tolerance-scale={settings.ToleranceScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} reflections={ReflectionsName(reflections: settings.Reflections)} particles={(settings.ParticleQuality ?? SdfParticleQuality.Default).Budget}/{(settings.ParticleQuality ?? SdfParticleQuality.Default).LightTexel}px]";
+            : "off")} render-scale={WorldRenderScaleTiers.Spell(scale: settings.RenderScale)} upscale={UpscaleSharpnessName(sharpness: settings.UpscaleSharpness)} sky={SkyQualityName(tier: settings.SkyQuality)} sky-field-scale={settings.SkyFieldScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} indirect={settings.IndirectTier.ToString().ToLowerInvariant()} distant-shadows={DistantShadowsName(map: settings.DistantShadows)} far-shadows={FarShadowsName(rate: settings.FarShadows)} shadow-texels={WorldRenderSettings.ResolveShadowTexels(row: settings.ShadowTexels)} indirect-budget={IndirectBudgetName(budget: settings.IndirectBudget)} tolerance-scale={settings.ToleranceScale.ToString(format: "0.###", provider: CultureInfo.InvariantCulture)} reflections={ReflectionsName(reflections: settings.Reflections)} particles={(settings.ParticleQuality ?? SdfParticleQuality.Default).Budget}/{(settings.ParticleQuality ?? SdfParticleQuality.Default).LightTexel}px]";
     }
     private static string ReflectionsName(bool reflections) => (reflections ? "on" : "off");
     // The distant shadow map's spelling in an echo: off, or its reach, texels, light tolerance and the frames a redraw spans.
@@ -183,12 +183,13 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         var controller = state.Controller;
         var ceiling = settings.Ceiling(view: view);
         var enabled = settings.Enabled(view: view);
-        var mode = (!enabled ? "off" : ((state.Pin > 0f) ? $"pin {RenderScaleName(scale: state.Pin)}" : "auto"));
+        var mode = (!enabled ? "off" : ((state.Pin > 0f) ? $"pin {WorldRenderScaleTiers.Spell(scale: state.Pin)}" : "auto"));
         var grid = settings.Grid(view: view);
         var signal = (enabled ? controller.Signal : WorldDynamicResolutionSignal.Off);
+        var (low, high) = settings.PinRange(view: view);
 
         return string.Create(CultureInfo.InvariantCulture,
-            $"[world.render-scale: view={view} {mode} ceiling={RenderScaleName(scale: ceiling)} floor={RenderScaleName(scale: settings.Floor(view: view))} grid={RenderScaleName(scale: ((float)grid))} over={controller.OverGrid} signal={signal.ToString().ToLowerInvariant()} load-ms={(controller.MeanLoad * 1000d):0.00} budget-ms={(controller.Budget * 1000d):0.00}]");
+            $"[world.render-scale: view={view} {mode} ceiling={WorldRenderScaleTiers.Spell(scale: ceiling)} floor={WorldRenderScaleTiers.Spell(scale: settings.Floor(view: view))} range={WorldRenderScaleTiers.Spell(scale: low)}..{WorldRenderScaleTiers.Spell(scale: high)} grid={WorldRenderScaleTiers.Spell(scale: ((float)grid))} over={controller.OverGrid} signal={signal.ToString().ToLowerInvariant()} load-ms={(controller.MeanLoad * 1000d):0.00} budget-ms={(controller.Budget * 1000d):0.00}]");
     }
     // The world.temporal echo.
     private string TemporalEcho(WorldRenderSettings settings) {
@@ -216,18 +217,6 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
         }
 
         return null;
-    }
-    private static string RenderScaleName(float scale) {
-        foreach (var tier in Enum.GetValues<WorldRenderScaleTier>()) {
-            if (MathF.Abs(x: (scale - WorldRenderScaleTiers.Scale(tier: tier))) <= (0.5f / 255f)) {
-                return WorldRenderScaleTiers.Name(tier: tier);
-            }
-        }
-
-        return string.Create(
-            provider: CultureInfo.InvariantCulture,
-            handler: $"{(scale * 100f):0.#}%"
-        );
     }
     // The world.shadows echo.
     private static string ShadowEcho(WorldRenderSettings settings) =>
@@ -952,7 +941,7 @@ public sealed partial class WorldRenderLeverCommandModule(WorldRenderSettings se
             bindability: CommandBindability.Bindable,
             name: "world.render-scale",
             forms: WorldRenderScaleForms,
-            description: $"Controls view resolution with {WorldRenderScaleForms.Spelling}. No argument echoes ceiling, saved quality floor, grid and signal. A session pin stays between floor and ceiling except that pin 1 explicitly renders player views at native resolution with the selected temporal mode. Auto releases the pin and restores the adaptive ceiling. A raised ceiling can rebuild the graph once. A lowered ceiling gives its storage back once it has stood a while. The floor defaults to Quarter.",
+            description: $"Controls view resolution with {WorldRenderScaleForms.Spelling}. No argument echoes the ceiling the view allocates now, its saved quality floor, the range (floor..ceiling) a pin holds and adaptation moves within, which tops out at three-quarter for a native ceiling since an adapting view reconstructs, and the grid and signal. A pin is read on the tiers' 1/255 lattice, so 0.5 and 50% are quarter; it stays inside the range except that pin 1 explicitly renders player views at native resolution with the selected temporal mode. Auto releases the pin and restores the adaptive ceiling. A raised ceiling can rebuild the graph once. A lowered ceiling gives its storage back once it has stood a while. The floor defaults to Quarter.",
             handler: (context, args) => {
                 settings.ReadQuality(definition: server.ReadView(context: context).Definition);
                 if (!WorldRenderScaleCommand.TryParse(args: in args, command: out var command, refusal: out var refusal)) {

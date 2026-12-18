@@ -23,7 +23,8 @@ internal static class WorldRunReport {
     /// <summary>Starts the report.</summary>
     /// <param name="device">The device the host renders on, or <see langword="null"/> for a host without one.</param>
     /// <param name="firstFrame">Completes when the first frame is produced.</param>
-    /// <param name="worldDrawn">Completes at the first frame that draws the world.</param>
+    /// <param name="worldDrawn">Completes when the world is first drawn: the window's wait screen gave way to the root's
+    /// first current image (<see cref="Puck.Launcher.HostWaitScreen.WorldShown"/>).</param>
     /// <param name="frames">The host's frame timeline, or <see langword="null"/> for a host without frames.</param>
     /// <param name="output">Where the lines go.</param>
     /// <param name="stopping">Ends the report.</param>

@@ -61,6 +61,8 @@ public sealed record WorldHostSettings(
     DisplayColorSpace ColorSpace,
     double PaperWhiteNits
 ) {
+    /// <summary>Gets whether the display sizes the window when shown. Width and height then name its restored size.</summary>
+    public bool StartMaximized { get; init; }
     /// <summary>Whether this boot composes the authoritative core alone — no window, no GPU device, no swapchain, no
     /// audio device. One of the three predicates <c>Program.cs</c> branches boot-shape registration on.</summary>
     public bool Headless => (Presentation == WorldHostPresentation.None);
@@ -154,14 +156,8 @@ public sealed record WorldHostSettings(
             BackendFromCli: fromCli,
             BackendUnsatisfiable: unsatisfiable,
             BackendDowngraded: downgraded,
-            Width: Math.Max(
-                val1: 1,
-                val2: (widthOverride ?? defaults.Width)
-            ),
-            Height: Math.Max(
-                val1: 1,
-                val2: (heightOverride ?? defaults.Height)
-            ),
+            Width: (widthOverride ?? defaults.InitialExtent.Width),
+            Height: (heightOverride ?? defaults.InitialExtent.Height),
             SurfaceFormat: defaults.SurfaceFormat,
             Fullscreen: defaults.Fullscreen,
             PresentMode: (presentModeOverride ?? defaults.PresentMode),
@@ -173,6 +169,10 @@ public sealed record WorldHostSettings(
             Icon: defaults.Icon,
             ColorSpace: defaults.ColorSpace,
             PaperWhiteNits: (defaults.PaperWhiteNits ?? DisplayOutput.SdrWhiteNits)
-        ) { ListenWithheld = listener.Withheld };
+        ) {
+            ListenWithheld = listener.Withheld,
+            StartMaximized = ((presentationOverride ?? defaults.Presentation) == WorldHostPresentation.Windowed) &&
+                !defaults.Fullscreen && (widthOverride is null) && (heightOverride is null) && ((defaults.Width, defaults.Height) == (0, 0)),
+        };
     }
 }

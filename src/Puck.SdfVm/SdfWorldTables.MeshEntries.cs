@@ -90,6 +90,17 @@ public sealed partial class SdfWorldTables {
     // Whether a staged row draws: its record names an entry that shows a mesh.
     private bool RowShows(int row) => SdfMeshRegion.Shows(entry: EntryWordsOf(entry: SdfMeshRegion.EntryOf(record: RecordWordsOf(row: row))));
 
+    /// <summary>Gets whether at least one staged row points at drawable geometry. The boot screen reads
+    /// this only until the first mesh arrives, since even a nonempty draw table can contain only absent entries.</summary>
+    public bool HasDrawableMesh {
+        get {
+            for (var row = 0; (row < m_meshDrawCount); row++) {
+                if (RowShows(row: row)) { return true; }
+            }
+            return false;
+        }
+    }
+
     // Like the draw region, report what a refused growth can still hold. SelectDraws admits
     // rows and their distinct look entries together, before any changes to the store's names.
     private int EnsureMeshEntryCapacity(int count) {

@@ -200,6 +200,10 @@ public sealed unsafe class VulkanDeviceCommands {
     public readonly delegate* unmanaged[Cdecl]<nint, VkPipelineInfoKhr*, uint*, VkPipelineExecutablePropertiesKhr*, VkResult> GetPipelineExecutablePropertiesKhr;
     /// <summary>The <c>vkGetPipelineExecutableStatisticsKHR</c> entry point; <see langword="null"/> unless <c>VK_KHR_pipeline_executable_properties</c> is enabled.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, VkPipelineExecutableInfoKhr*, uint*, VkPipelineExecutableStatisticKhr*, VkResult> GetPipelineExecutableStatisticsKhr;
+    /// <summary>The <c>vkGetRefreshCycleDurationGOOGLE</c> entry point, whose third argument is the
+    /// <c>VkRefreshCycleDurationGOOGLE</c> it fills, one <c>uint64_t</c> of nanoseconds; <see langword="null"/> unless
+    /// <c>VK_GOOGLE_display_timing</c> is enabled.</summary>
+    public readonly delegate* unmanaged[Cdecl]<nint, nint, ulong*, VkResult> GetRefreshCycleDurationGoogle;
     /// <summary>The <c>vkGetSwapchainImagesKHR</c> entry point; <see langword="null"/> unless <c>VK_KHR_swapchain</c> is enabled.</summary>
     public readonly delegate* unmanaged[Cdecl]<nint, nint, ref uint, nint, VkResult> GetSwapchainImagesKhr;
     /// <summary>The <c>vkImportSemaphoreWin32HandleKHR</c> entry point; <see langword="null"/> unless <c>VK_KHR_external_semaphore_win32</c> is enabled.</summary>
@@ -588,6 +592,10 @@ public sealed unsafe class VulkanDeviceCommands {
         GetPipelineExecutableStatisticsKhr = ((delegate* unmanaged[Cdecl]<nint, VkPipelineExecutableInfoKhr*, uint*, VkPipelineExecutableStatisticKhr*, VkResult>)procedures.ResolveOptionalDeviceProc(
             deviceHandle: deviceHandle,
             functionName: "vkGetPipelineExecutableStatisticsKHR"u8
+        ));
+        GetRefreshCycleDurationGoogle = ((delegate* unmanaged[Cdecl]<nint, nint, ulong*, VkResult>)procedures.ResolveOptionalDeviceProc(
+            deviceHandle: deviceHandle,
+            functionName: "vkGetRefreshCycleDurationGOOGLE"u8
         ));
         GetSwapchainImagesKhr = ((delegate* unmanaged[Cdecl]<nint, nint, ref uint, nint, VkResult>)procedures.ResolveOptionalDeviceProc(
             deviceHandle: deviceHandle,

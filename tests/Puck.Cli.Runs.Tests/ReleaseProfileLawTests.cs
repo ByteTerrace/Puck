@@ -141,7 +141,7 @@ public sealed class ReleaseProfileLawTests {
             DeviceMemoryMiB: deviceMiB,
             FrameBar: new WorldFrameBar(Height: height, Hertz: 60, Width: width),
             HostMemoryMiB: hostMiB,
-            Match: name,
+            Match: [name],
             Name: name,
             Quality: QualityTier.High
         );
