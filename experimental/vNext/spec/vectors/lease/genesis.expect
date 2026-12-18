@@ -1,0 +1,7 @@
+meaning: full lease named by transfer-body, with zero signature for P3
+expect: accept
+sha256: f4695e4a44ea8b224cdf49050725ac5b7b0c5e82e42877816e1a82607ff0b122
+in.record: signed
+epoch: 0
+from-tick: 1
+signer: 0101010101010101010101010101010101010101010101010101010101010101

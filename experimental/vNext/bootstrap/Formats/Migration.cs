@@ -73,6 +73,7 @@ public abstract record MigrationOp {
 public static class Arena {
     /// <summary>The plan's default arena: every block's default image at its offset, gaps zero.</summary>
     public static byte[] Defaults(Plan plan, Func<Digest, LayoutDescriptor> layouts) {
+        plan.CheckLayouts(layouts);
         var arena = new byte[plan.ArenaSize];
         foreach (var b in plan.Blocks) {
             var d = layouts(b.Layout);
@@ -84,6 +85,7 @@ public static class Arena {
 
     /// <summary>Checks a whole restored arena (spec/layout.md §6, §8): its size, every block, and zero gaps (LAY10).</summary>
     public static void CheckRestore(Plan plan, Func<Digest, LayoutDescriptor> layouts, ReadOnlySpan<byte> arena) {
+        plan.CheckLayouts(layouts);
         Require.That(arena.Length == plan.ArenaSize, "LAY10", $"restored bytes break the layout at offset 0: the arena is {arena.Length} bytes, the plan's {plan.ArenaSize}; the snapshot is corrupt or from another layout, so fetch it again by hash");
         var covered = new bool[arena.Length];
         foreach (var b in plan.Blocks) {
@@ -134,15 +136,23 @@ public static class Arena {
     /// </summary>
     public static byte[] Migrate(Seq<MigrationOp> program, ReadOnlySpan<byte> old, Plan next, Func<Digest, LayoutDescriptor> layouts,
         Digest world, ulong tick, Func<uint, byte[], byte[], string?>? call = null) {
+        MigrationOp.Check(program, next);
+        // Validate every source before touching staging or invoking an authored migration.
+        foreach (var op in program) {
+            switch (op) {
+                case MigrationOp.CopyBytes c: In(old, c.From, c.Length); break;
+                case MigrationOp.Extend e: In(old, e.From, (ulong)e.Count * e.FromSize); break;
+                case MigrationOp.Shrink s: In(old, s.Pool, 8 * ((s.OldCapacity + 63UL) / 64)); break;
+                case MigrationOp.Call c: In(old, c.OldOffset, c.OldSize); break;
+            }
+        }
         var arena = Defaults(next, layouts);
         foreach (var op in program) {
             switch (op) {
                 case MigrationOp.CopyBytes c:
-                    In(old, c.From, c.Length);
                     old.Slice((int)c.From, (int)c.Length).CopyTo(arena.AsSpan((int)c.To));
                     break;
                 case MigrationOp.Extend e:
-                    In(old, e.From, e.Count * e.FromSize);
                     for (var i = 0; i < e.Count; i++) {
                         var src = old.Slice((int)(e.From + i * e.FromSize), e.FromSize);
                         long v = e.FromSize switch {
@@ -214,6 +224,8 @@ public static class Derive {
             }
             matched.Add(oi);
             var ob = old.Blocks[oi];
+            foreach (var alias in ob.Was)
+                Require.That(nb.Was.Contains(alias), "LAY07", $"instance '{nb.Key}' lost the earlier key '{alias}'; keep its rename lineage");
             if (ob.Layout == nb.Layout) {
                 ops.Add(new MigrationOp.CopyBytes(ob.Offset, nb.Offset, nb.Size));
                 continue;
@@ -255,15 +267,19 @@ public static class Derive {
                     continue;
                 }
                 used.Add(j);
-                Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key));
+                foreach (var alias in o.Fields[j].Was)
+                    Require.That(f.Was.Contains(alias), "LAY07", $"field '{Join(path, f.Key)}' lost the earlier key '{alias}'; keep its rename lineage");
+                Value(o.Fields[j].Type, oAt + oOff[j], f.Type, nAt + nOff[i], Join(path, f.Key), dropped);
             }
             for (var j = 0; j < o.Fields.Count; j++) {
                 if (used.Contains(j)) {
                     continue;
                 }
                 var key = o.Fields[j].Key;
-                Require.That(n.Retired.Contains(key), "LAY07", $"field '{Join(path, key)}' disappeared but its key is not retired; add '{key}' to the struct's retired keys, or keep the field");
-                dropped.Add($"{instance}/{Join(path, key)}");
+                foreach (var k in o.Fields[j].Was.Prepend(key))
+                    Require.That(n.Retired.Contains(k), "LAY07", $"field '{Join(path, k)}' disappeared but its key is not retired; add '{k}' to the struct's retired keys, or keep the field");
+                var removed = $"{instance}/{Join(path, key)}";
+                if (!dropped.Contains(removed)) dropped.Add(removed);
             }
         }
 
@@ -310,7 +326,7 @@ public static class Derive {
             }
         }
 
-        void Value(LType o, int oAt, LType n, int nAt, string path) {
+        void Value(LType o, int oAt, LType n, int nAt, string path, List<string> dropped) {
             if (o == n) {
                 ops.Add(new MigrationOp.CopyBytes((uint)oAt, (uint)nAt, (uint)Measure.Of(n, rule).Size));
                 return;
@@ -330,12 +346,12 @@ public static class Derive {
                         return;
                     }
                     for (var i = 0; i < oa.Count; i++) {
-                        Value(oa.Element, oAt + i * Measure.Round(os, oal), na.Element, nAt + i * Measure.Round(ns, nal), path);
+                        Value(oa.Element, oAt + i * Measure.Round(os, oal), na.Element, nAt + i * Measure.Round(ns, nal), path, dropped);
                     }
                     return;
                 }
                 case (StructType ost, StructType nst):
-                    Struct(ost, oAt, nst, nAt, path, []);
+                    Struct(ost, oAt, nst, nAt, path, dropped);
                     return;
                 case (PoolType op, PoolType np): {
                     var o1 = Measure.Pool(op, rule);
@@ -352,7 +368,7 @@ public static class Derive {
                         ops.Add(new MigrationOp.CopyBytes((uint)(oAt + o1.Slots), (uint)(nAt + n1.Slots), (uint)(keep * o1.Stride)));
                     } else {
                         for (var i = 0; i < keep; i++) {
-                            Value(op.Element, oAt + o1.Slots + i * o1.Stride, np.Element, nAt + n1.Slots + i * n1.Stride, path);
+                            Value(op.Element, oAt + o1.Slots + i * o1.Stride, np.Element, nAt + n1.Slots + i * n1.Stride, path, dropped);
                         }
                     }
                     return;

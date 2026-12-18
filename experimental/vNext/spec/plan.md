@@ -10,7 +10,8 @@ the reference migration interpreter are `bootstrap/Formats/Plan.cs` and `Migrati
 
 ```
 source_hash = SHA-256(tag("puck.source.v1") ‖ u32 n ‖ (str path ‖ u64 length ‖ bytes)*n)
-                 the module's files sorted by path (bytewise on UTF-8); paths relative, '/'-separated, no '.' or '..'
+                 the module's files sorted by path (bytewise on UTF-8), paths unique, relative, '/'-separated,
+                 no empty, '.' or '..' segments (PLN99)
 compiler_id = SHA-256 of the compiler's product: in the bootstrap, the bytes of its deterministic Release build
               (vNext's build maps every path and drops every commit stamp, so equal sources give equal bytes)
 build_key   = SHA-256(tag("puck.build.v1") ‖ source_hash ‖ compiler_id ‖ str target ‖ str options ‖
@@ -98,7 +99,9 @@ u32 n   migrations          {D from: a predecessor's arena digest (§6), program
 ```
 
 Lists are sorted: seats, ports and exports by key (bytewise), migrations by `from`; blocks and the code table are in
-the composer's order, which is part of the plan.
+the composer's order, which is part of the plan. All block keys and their `was` entries are pairwise distinct
+(`PLN09`). Read offsets must fall inside a block (`PLN08`). An instance read outside the world block must
+point into an earlier scheduled instance (`PLN07`).
 
 ### The present section
 
@@ -124,9 +127,16 @@ arena digest = SHA-256(tag("puck.arena.v1") ‖ u32 arena size ‖ u32 n ‖ (st
 over the blocks in plan order. Two plans with equal arena digests carry state by identity: a code-only or
 presentation-only edit needs no migration at all.
 
-Blocks do not overlap, lie inside the arena, and each starts at a multiple of 64 (PLN05). An instance's `read` offsets
+Blocks do not overlap, lie inside the arena, and each starts at a multiple of 64 (PLN05). Every port's complete state
+including its entries and padding (input.md §5) fits the world block. Every export fits the arena (`PLN08`).
+At compose and admission, resolve the descriptors (`Plan.CheckLayouts`). Each sampled export size and sampled
+port maximum equals its record descriptor's size. Each seat fits both the world block and a u16 command length.
+In `plan/ports` the `pos` record is `layout/position` (16 bytes), a prefix of the 32-byte instance.
+An instance's `read` offsets
 point at the seats, ports and exported fields it is bound to, in its interface's input order; its `write` offsets at
-the outbound event ports it emits into. The scheduler builds each instance's `TickEnv` (`spec/abi.md` §1) from these
+the outbound event ports it emits into. A sampled read points to the record (`port.offset + 40`), so the same tick
+can consume either a seat or a sampled record. Event reads and writes point to the start of the port state.
+The scheduler builds each instance's `TickEnv` (`spec/abi.md` §1) from these
 once per plan.
 
 ## 4. One tick, in order
@@ -154,6 +164,10 @@ Each present field copies `length` bytes from the arena after the tick into the 
 those some presentation code reads through `shown(...)`, so the frame reads nothing else of the world.
 
 ## 6. Migration programs
+
+Check all writes against the candidate arena when reading the plan. Once the predecessor is known, check all
+reads against its arena, including the complete occupancy words of `shrink` and the old block of `call`. A range
+error refuses the program (`PLN11`) before any op runs.
 
 A migration takes the old arena (read-only) and a new arena that starts as the new plan's default images (every
 block's descriptor's defaults, gaps zero), and runs its ops in order. A program is `u32 n`, then `n` ops; each op is `u8 op`, three zero bytes, then:
@@ -188,9 +202,9 @@ The composer refuses, before anything is published, with the language's diagnost
 |---|---|
 | `PLN01` | `plan ends inside {field}; the bytes are truncated: fetch the plan again by hash` |
 | `PLN02` | `magic is not PUCKPLN version 1; this is not a plan, or it is from a newer composer` |
-| `PLN03` | `{field} is {value}; a world plan has kind 1 and os 0, a node plan kind 2 and os 1 or 2` |
+| `PLN03` | `{field} is {value}; a world plan has kind 1 and os 0, a node plan kind 2 and os 1 or 2`. For entry fields, `entry block {block} and run ordinal {ordinal} must name a node instance and its run export, or both be 0xffffffff for a world; recompose the plan` |
 | `PLN04` | `rate {rate} does not divide 50400; choose a rate such as 30, 60 or 120` |
-| `PLN05` | `block '{key}' at {offset} (size {size}) overlaps another, leaves the arena of {arena} bytes, or is not 64-aligned; recompose the plan` |
+| `PLN05` | `block '{key}' at {offset} (size {size}) overlaps another, leaves the arena of {arena} bytes, or is not 64-aligned; recompose the plan` or `block 0 must be '_world' at arena offset 0 with no code or exports; recompose the plan` |
 | `PLN06` | `code entry {entry} slot {slot} names entry {target}, which does not exist, or the imports form a cycle; recompose the plan` |
 | `PLN07` | `the schedule is not each instance once in an order where every read follows its writer: {detail}; recompose, and break a same-tick cycle with prev` |
 | `PLN08` | `{what} offset {offset} (length {length}) is outside the arena or the world block; recompose the plan` |

@@ -1,0 +1,5 @@
+meaning: tick 2 immediately after genesis
+defect: missing tick 1
+expect: refuse INP11
+in.world: 6adffdc80fda66420446411d653ccfdde10a06598641fe536064766446873f61
+in.plan: slice
