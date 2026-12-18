@@ -1,0 +1,10 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The stub's executable writers (spec/release.md §5): PE32+ (P3) and ELF64 (P2), from one ExecutableImage
+         the compiler (P1) produces. -->
+    <PropertyGroup>
+        <RootNamespace>Puck.Executables</RootNamespace>
+        <AssemblyName>Puck.Executables</AssemblyName>
+    </PropertyGroup>
+
+</Project>

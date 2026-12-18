@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+    <!-- The bootstrap compiler, puckc (P1): front end, PIR lowering, the x86-64 back end, PKM, compose, serve, publish. -->
+    <PropertyGroup>
+        <RootNamespace>Puck.Compiler</RootNamespace>
+        <AssemblyName>puckc</AssemblyName>
+    </PropertyGroup>
+
+    <ItemGroup>
+        <ProjectReference Include="../Pir/Pir.csproj" />
+        <ProjectReference Include="../Formats/Formats.csproj" />
+        <ProjectReference Include="../SpirV/SpirV.csproj" />
+        <ProjectReference Include="../Executables/Executables.csproj" />
+        <ProjectReference Include="../Crypto/Crypto.csproj" />
+    </ItemGroup>
+
+</Project>
