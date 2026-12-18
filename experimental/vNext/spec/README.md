@@ -12,7 +12,7 @@ language's one page) is the lead's, from `../design/syntax/form-a.md`.
 |---|---|
 | [abi.md](abi.md) | the Puck ABI per ISA, the calling-convention table and generated thunks, the HostTable v1, gates, safe points, data-import cells |
 | [image.md](image.md) | PKM, mapped bindings, the two-phase map, refusals, unwind, retirement, ahead-of-time linking (a door) |
-| [pir.md](pir.md) | PIR's meaning; the records and text form in `bootstrap/Pir` are the definition; its lowering to SPIR-V and Shokado |
+| [pir.md](pir.md) | PIR's meaning; the records and text form in `bootstrap/Pir` are the definition; its lowering to SPIR-V |
 | [layout.md](layout.md) | sizes and alignment, the layout descriptor, field identity by name with `from` lineage, pools and handles, the state hash, present slots |
 | [plan.md](plan.md) | `build_key`, the interface hash, the plan's bytes, a tick's steps, migration programs, what compose refuses |
 | [input.md](input.md) | `TickInput`, the chain, lease, checkpoint, port states and deliveries, prepare, switch, the report |

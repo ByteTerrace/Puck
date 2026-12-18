@@ -201,32 +201,23 @@ A **push block** is declared at module level with each member's offset, which mu
 spec/layout.md §2), and its size; an entry names the one it reads (`push draw`) and reads members by name. Its
 descriptor is the one the frame program names (spec/frame.md §3), so the CPU writes the same offsets the shader reads.
 
-## 6. Lowering to SPIR-V or to Shokado IR
+## 6. Lowering to SPIR-V
 
-The wire target is SPIR-V 1.6, checked by `spirv-val` (frame.md §2). The [Shokado evaluation](../design/shokado/report.md)
-recommends direct emission for P2. The comparison below uses [Shokado at 6eceee0](https://github.com/shokado/shokado/tree/6eceee0bb121da408050d79a5162bf80756bf925),
-its source tables (`src/lib/shokado/tab/ir_opcode.inl`, `ir_builtin.inl`, `ir_stage.inl`, `layout.inl`, `skd_ir.h`)
-and the builder probe. It introduces no build or runtime dependency.
+P2 lowers the GPU subset directly to SPIR-V 1.6, checked by `spirv-val` and the GPU rules (frame.md §2). Why our own
+emitter and not Shokado's IR is in the [evaluation](../design/shokado/report.md).
 
-| PIR | SPIR-V | Shokado IR |
-|---|---|---|
-| region with parameters | a block with `OpPhi`s | a block; parameters become `phi`s at its head |
-| `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block | `if` (condition, then, else blocks), arms end in `yield`, results as `phi` |
-| `loop … bound N … next v while c` | `OpLoopMerge` with a header block: `OpPhi` for the index and carries, `i + 1 < N && c` branches to the continue target or the merge | `loop` with a body block, `phi`s for the index and carries, the `i + 1 < N && c` test choosing `continue` or `break` (Shokado's loops carry no trip count, so the bound is that explicit test) |
-| `add sub mul div rem min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpSDiv`/`OpUDiv`, `OpUMod`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … | `fadd`/`iadd`, `idiv`/`udiv`, `urem`, `fmin`/`imin`/`umin`, … (opcodes are typed by kind; a scalar operand of a vector op splats, typing `SAME_SPLAT`) |
-| `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … | `feq`, `ilt`, `ult`, `flt`, … |
-| `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` | `select`, `fclamp`/`iclamp`/`uclamp` |
-| `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` | `convert`, `construct`, `extract`, `insert` |
-| `call` | inlined (no `OpFunctionCall` in the output) | inline in PIR before lowering. Shokado's inliner can decline a call |
-| entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` | a stage entry (`Vertex`, `Fragment`, `Compute`) with bound inputs and outputs; builtins `position` and friends (`ir_builtin.inl`) |
-| push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member | an immediate (`SKDIRImmediate {offset, type}`; Bento's `[[immediate]]`), layout `Std430` |
-
-The [builder probe](../design/shokado/bridge.c) binds vertex index through `SKD_IR_CONTEXT_VERTEXID` and
-global invocation ID through `SKD_IR_CONTEXT_DISPATCHTHREADID`. Its three optimized fixtures have version word
-`0x00010600` at byte 4. The evaluation describes explicit PHI placement. It does not establish that every lowering
-emits legal code. P2 checks the emitted words for calls and signed remainder, validates the two stages, then runs
-them on RADV and the 2060. A future second shader target would reopen the comparison, including `instance_index`
-and `frag_coord` tests.
+| PIR | SPIR-V |
+|---|---|
+| region with parameters | a block with `OpPhi`s |
+| `if %c -> (T) { yield a } else { yield b }` | `OpSelectionMerge`, `OpBranchConditional`, `OpPhi` in the merge block |
+| `loop … bound N … next v while c` | `OpLoopMerge` with a header block: `OpPhi` for the index and carries, `i + 1 < N && c` branches to the continue target or the merge |
+| `add sub mul div rem min max` on `f32` / `i32` / `u32` | `OpFAdd`/`OpIAdd`, `OpSDiv`/`OpUDiv`, `OpUMod`, `GLSL.std.450` `FMin`/`SMin`/`UMin`, … |
+| `eq lt …` | `OpFOrdEqual`, `OpSLessThan`, `OpULessThan`, … |
+| `select`, `clamp` | `OpSelect`, `GLSL.std.450` `FClamp`/`SClamp`/`UClamp` |
+| `convert`, `vec`, `extract`, `insert` | `OpConvert*`, `OpCompositeConstruct`, `OpCompositeExtract`, `OpCompositeInsert` |
+| `call` | inlined (no `OpFunctionCall` in the output) |
+| entry parameters and results with bindings | `Input`/`Output` variables with `BuiltIn` or `Location`, all listed in `OpEntryPoint` |
+| push block member | an `OpAccessChain` into a `Block`-decorated `PushConstant` struct, `Offset` per member |
 
 ## 7. Fixtures
 
