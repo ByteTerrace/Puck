@@ -83,6 +83,15 @@ foreach ($form in 'a','b','c') {
             Pop-Location
         }
     }
+    # Adapt the page's two-field migration to the extra coordinate and third field id in T4.
+    $edit = $blocks[1].Groups[1].Value.Replace('height','x').Replace('offset','travel').
+        Replace('#2','#3').Replace('@id(2)','@id(3)')
+    $declaration, $migration = $edit -split '\r?\n', 2
+    $separator = if ($form -eq 'c') { ', ' } else { ' ' }
+    $migration = $migration.Replace('x = old.x', "x = old.x$separator" + 'y = old.y')
+    $updated = $examples[4] -replace '(?m)^.*travel.*:.* = 0\.25.*$', $declaration
+    $updated = $updated -replace '(?s)migrate [^}]+\}', $migration
+    Test-Snapshot $form 4 $updated 'narrowing and migration from page'
     $worlds = $blocks[2].Groups[1].Value.Replace('Lift','Mover').Replace('lever','stick').
         Replace('Pilot','Player').Replace('Hall','Zone').Replace('drive','intent').Replace('link','visitor')
     $peer = $examples[6].Substring(0, $examples[6].IndexOf('world Player')) + $worlds
@@ -110,6 +119,7 @@ foreach ($form in 'a','b','c') {
     Test-Edit 4 'travel = narrow(old.travel)' 'x = old.x' COVER 'travel'
     Test-Edit 4 'narrow(old.travel)' 'f32(old.travel)' FLOAT
     Test-Edit 4 'narrow(old.travel)' 'narrow(old.x)' '' # Well formed, loses data.
+    Test-Edit 4 'narrow(old.travel)' 'old.travel' TYPE 'narrow'
     Test-Edit 6 'Player.intent' 'Player.typo' NAME 'intent'
     Test-Edit 6 'visitor' 'wrong' NAME 'visitor'
     Test-Edit 6 'east' 'wrong' NAME 'east'
@@ -120,6 +130,7 @@ foreach ($form in 'a','b','c') {
     Test-Snapshot $form 1 '' 'empty file' SYNTAX
     switch ($form) {
         a {
+            Test-Edit 5 ' from x' '' '' # Missing rename lineage is judged across snapshots.
             Test-Edit 1 'x = clamp' 'stick.x = clamp' WRITE
             Test-Edit 1 '0.8, 0.8' '0.8, 0.8f' FLOAT '0.8'
             Test-Edit 1 'x: fixed = 0' 'x: fixed' DEFAULT
@@ -129,6 +140,7 @@ foreach ($form in 'a','b','c') {
             Test-Edit 1 'x: fixed = 0' 'x: fixed = 0 x: fixed = 0' NAME
         }
         b {
+            Test-Edit 5 'east#1' 'east#9' ''
             Test-Edit 1 'x = clamp' 'stick = clamp' WRITE
             Test-Edit 1 '0.8fx, 0.8fx' '0.8fx, 0.8f' FLOAT '0.8fx'
             Test-Edit 1 'x#1: fx = 0fx' 'x#1: fx' DEFAULT
@@ -143,6 +155,7 @@ foreach ($form in 'a','b','c') {
             Test-Edit 6 'bind visitor' 'bind pad' NAME 'visitor'
         }
         c {
+            Test-Edit 5 '@id(1) east' '@id(9) east' ''
             Test-Edit 1 'q48::from_q15(stick.x)' '(s.x as f32)' FLOAT
             Test-Edit 1 's.x = clamp' 'stick.x = clamp' WRITE
             Test-Edit 1 '0.8m, 0.8m' '0.8m, 0.8f' FLOAT '0.8m'
